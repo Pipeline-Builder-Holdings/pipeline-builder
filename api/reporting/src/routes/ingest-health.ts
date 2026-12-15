@@ -11,7 +11,7 @@ import { requireIngestScope } from '../middleware/require-ingest-scope.js';
 
 /**
  * Per-org ingestion health. The AWS events Lambda periodically posts
- * its forwarded/dropped counters + the last event timestamp so the Reports UI
+ * its forwarded/refused/dropped counters + the last event timestamp so the Reports UI
  * can surface flowing / stale / dropping. Machine endpoint — authorized by the
  * `reporting:ingest` token scope (same credential the ingest Lambda holds).
  *
@@ -31,6 +31,9 @@ const healthSchema = z.object({
   // lands under the key the org's own GET reads.
   orgId: z.string().trim().toLowerCase().min(1).optional(),
   forwarded: z.number().int().min(0).optional(),
+  // Events the ingest refused (400/413/422) and the forwarder dropped since its
+  // last accepted heartbeat. They never reach the DLQ, so `dropped` misses them.
+  refused: z.number().int().min(0).optional(),
   dropped: z.number().int().min(0).optional(),
   lastEventAt: z.string().datetime({ offset: true }).optional(),
 });
@@ -121,7 +124,7 @@ export function createIngestHealthRoutes(quotaService: QuotaService): Router {
       source: 'ingest-health',
       affectedOrgId: targetOrgId,
       outcome: 'success',
-      counts: { forwarded: health.forwarded ?? 0, dropped: health.dropped ?? 0 },
+      counts: { forwarded: health.forwarded ?? 0, refused: health.refused ?? 0, dropped: health.dropped ?? 0 },
     });
     sendSuccess(res, 200, { ok: true });
   }, { requireOrgId: false }));

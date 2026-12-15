@@ -118,6 +118,12 @@ export const notifyOfferEmailSchema = z.object({
   orgId: required(),
   subject: required(),
   text: required(),
+  /**
+   * The one-click unsubscribe endpoint (RFC 8058) for this mail, minted by
+   * billing. Platform sets `List-Unsubscribe` / `List-Unsubscribe-Post` from
+   * it. Absent when billing has no public URL to point at.
+   */
+  unsubscribeUrl: z.string().max(2048).url().refine((u) => /^https?:\/\//.test(u), 'must be an http(s) URL').optional(),
 });
 
 /**
@@ -131,6 +137,20 @@ export const notifyAlertEmailSchema = z.object({
   subject: required(),
   text: required(),
 });
+
+/**
+ * Alert-destination VERIFICATION leg (`ops-center` only): one confirmation
+ * mail to the address an org admin just configured as an `email` alert
+ * destination. Platform writes the subject and text itself, so this leg can
+ * carry nothing but a link: an unverified address can never be sent alert
+ * content, nor any text the caller chose.
+ */
+export const notifyAlertVerifyEmailSchema = z.object({
+  alertVerify: z.literal(true),
+  orgId: required(),
+  to: singleEmailAddress(),
+  verifyUrl: z.string().max(2048).url().refine((u) => /^https?:\/\//.test(u), 'must be an http(s) URL'),
+}).strict();
 
 /** Report recipients per send — the ceiling on a compromised reporting token. */
 export const REPORT_EMAIL_MAX_RECIPIENTS = 50;
@@ -148,12 +168,12 @@ export const notifyReportEmailSchema = z.object({
 });
 
 /** Which relay leg a notify-email body is for. */
-export type NotifyEmailLeg = 'report' | 'quota' | 'offer' | 'alert' | 'ecosystem' | 'tenant';
+export type NotifyEmailLeg = 'report' | 'quota' | 'offer' | 'alert' | 'alertVerify' | 'ecosystem' | 'tenant';
 
 /**
  * The relay leg a body is for, decided by its keys exactly as the relay
  * dispatches: `reportRecipients`, then `quotaNotice`, then `offerNotice`, then
- * `alertEmail`, then an ecosystem notice's `recipients` RULES; anything else is
+ * `alertEmail`, then `alertVerify`, then an ecosystem notice's `recipients` RULES; anything else is
  * the tenant leg.
  */
 export function notifyEmailLegOf(raw: unknown): NotifyEmailLeg {
@@ -162,6 +182,7 @@ export function notifyEmailLegOf(raw: unknown): NotifyEmailLeg {
     if ('quotaNotice' in raw) return 'quota';
     if ('offerNotice' in raw) return 'offer';
     if ('alertEmail' in raw) return 'alert';
+    if ('alertVerify' in raw) return 'alertVerify';
     if ('recipients' in raw) return 'ecosystem';
   }
   return 'tenant';
@@ -174,6 +195,7 @@ export type NotifyEmailBody =
   | z.output<typeof notifyOfferEmailSchema>
   | z.output<typeof notifyReportEmailSchema>
   | z.output<typeof notifyAlertEmailSchema>
+  | z.output<typeof notifyAlertVerifyEmailSchema>
   | EcosystemNotifyRequest;
 
 /** Any leg's body, validated by the leg its keys select (the relay's own dispatch). */
@@ -191,7 +213,8 @@ const NotifyEmailBodySchema = z.unknown().transform((raw, ctx): NotifyEmailBody 
     : leg === 'quota' ? notifyQuotaEmailSchema
       : leg === 'offer' ? notifyOfferEmailSchema
         : leg === 'alert' ? notifyAlertEmailSchema
-          : notifyEmailSchema;
+          : leg === 'alertVerify' ? notifyAlertVerifyEmailSchema
+            : notifyEmailSchema;
   const result = schema.safeParse(raw);
   if (!result.success) {
     for (const issue of result.error.issues) ctx.addIssue({ code: 'custom', message: issue.message, path: issue.path });
@@ -214,6 +237,8 @@ const NotifyEmailResponse = z.object({
   inApp: z.number().optional().catch(undefined),
   emailed: z.number().optional().catch(undefined),
   suppressed: z.number().optional().catch(undefined),
+  /** alertVerify leg: the address is an active member's, so nothing was sent and it counts as verified. */
+  member: z.boolean().optional().catch(undefined),
 });
 
 // ---------------------------------------------------------------------------
@@ -550,7 +575,7 @@ export const PLATFORM_INTERNAL = {
     service: 'platform',
     method: 'GET',
     path: '/internal/ai/access/:orgId',
-    callers: ['ask-agent', 'pipeline', 'plugin', 'reporting'],
+    callers: ['ask-agent', 'message', 'pipeline', 'plugin', 'reporting'],
     auth: AI_AUTH,
     params: z.object({
       orgId: z.string({ error: ORG_ID_MESSAGE }).regex(AI_ORG_ID, ORG_ID_MESSAGE).transform((s) => s.toLowerCase()),

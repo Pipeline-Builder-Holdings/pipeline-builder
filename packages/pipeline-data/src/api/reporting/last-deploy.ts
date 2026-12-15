@@ -20,7 +20,7 @@ import { createLogger } from '@pipeline-builder/api-core';
 import { eq, sql } from 'drizzle-orm';
 import type { IngestCaller } from './types.js';
 import { schema } from '../../database/drizzle-schema.js';
-import { withTenantTx } from '../../database/tenancy.js';
+import { withTenantTxRead } from '../../database/tenancy.js';
 import { drizzleRows } from '../crud-service.js';
 
 const logger = createLogger('reporting-last-deploy');
@@ -65,7 +65,7 @@ export async function getLastDeployedCommit(
   const unrestricted = caller === undefined || caller.crossTenant === true;
   const allowed = new Set(caller?.allowedOrgIds ?? []);
 
-  return withTenantTx(async (tx) => {
+  return withTenantTxRead(async (tx) => {
     const [registry] = await tx
       .select({ orgId: schema.pipelineRegistry.orgId })
       .from(schema.pipelineRegistry)

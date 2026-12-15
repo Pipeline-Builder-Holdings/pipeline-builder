@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { join } from 'node:path';
-import { envInt, MAX_TIMER_MS, envStr } from '@pipeline-builder/api-core';
+import { envInt, envParsed, MAX_TIMER_MS, envStr } from '@pipeline-builder/api-core';
 
 /**
  * The Ask service's env-tunable settings, in one place.
@@ -13,8 +13,16 @@ import { envInt, MAX_TIMER_MS, envStr } from '@pipeline-builder/api-core';
  * (`PLATFORM_MODEL_SCHEDULE_*`).
  */
 interface AppConfig {
+  /**
+   * `ASK_AGENT_ENABLED` (exactly true|false, default true), the same setting
+   * platform serves the dashboard. False: every question route refuses with 503
+   * `ASK_DISABLED` before anything is resolved or reserved, and availability says
+   * `disabled-by-deployment`. Help topics, `/feedback`, the Bedrock proxy and
+   * `/internal/*` are unaffected. Read per access, like ai-core's switches.
+   */
+  readonly enabled: boolean;
   rateLimits: {
-    /** Ask requests per org per minute (every `/ask-agent` route). */
+    /** Ask QUESTIONS per org per minute (`POST /ask-agent`, `/stream`, `/agent/stream`). */
     askPerMin: number;
     /** `GET /ask-agent/availability` checks per user per minute. */
     availabilityPerMin: number;
@@ -42,6 +50,13 @@ interface AppConfig {
 }
 
 export const config: AppConfig = {
+  get enabled() {
+    return envParsed<boolean>('ASK_AGENT_ENABLED', true, (raw) => {
+      if (raw === 'true') return true;
+      if (raw === 'false') return false;
+      throw new Error('must be exactly true or false');
+    });
+  },
   rateLimits: {
     askPerMin: envInt('ASK_RATE_LIMIT_PER_MIN', 30, { min: 1 }),
     availabilityPerMin: envInt('ASK_AVAILABILITY_RATE_LIMIT_PER_MIN', 30, { min: 1 }),

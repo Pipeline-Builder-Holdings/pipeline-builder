@@ -155,6 +155,27 @@ describe('POST /reports/ingest-health', () => {
     }));
   });
 
+  it('stores and audits the events the forwarder reports the ingest REFUSED', async () => {
+    await getHandler()({
+      __orgId: 'tenant-a',
+      user: { sub: 'sa-1', scope: 'reporting:ingest', organizationId: 'tenant-a' },
+      body: { forwarded: 0, refused: 4, dropped: 0 },
+    }, res());
+    expect(mockRecordHealth).toHaveBeenCalledWith('tenant-a', { forwarded: 0, refused: 4, dropped: 0 });
+    expect(mockRecordAudit).toHaveBeenCalledWith(expect.objectContaining({
+      details: expect.objectContaining({ refused: 4 }),
+    }));
+  });
+
+  it('refuses a negative or fractional refused count', async () => {
+    for (const refused of [-1, 1.5]) {
+      jest.clearAllMocks();
+      await getHandler()({ __orgId: 'tenant-a', user: { scope: 'reporting:ingest' }, body: { refused } }, res());
+      expect(mockRecordHealth).not.toHaveBeenCalled();
+      expect(mockSendBadRequest).toHaveBeenCalled();
+    }
+  });
+
   it('lets a tenant key name its OWN org redundantly', async () => {
     await getHandler()({
       __orgId: 'tenant-a',

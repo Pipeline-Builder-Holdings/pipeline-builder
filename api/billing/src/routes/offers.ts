@@ -8,6 +8,7 @@ import {
   ErrorCode,
   errorMessage,
   getParam,
+  getServiceAuthHeader,
   normalizeOrgId,
   parsePage,
   recordAudit,
@@ -24,15 +25,19 @@ import { withRoute } from '@pipeline-builder/api-server';
 import { Router, type RequestHandler } from 'express';
 import { isValidObjectId } from 'mongoose';
 import { config } from '../config.js';
+import { fetchUsageProfile } from '../helpers/downstream-client.js';
 import { frequencyVerdict } from '../helpers/offers-gates.js';
+import { recallOfferNotices } from '../helpers/offers-notify.js';
 import { measureLift } from '../helpers/offers-outcome.js';
 import { runForAccount } from '../helpers/offers-run.js';
+import { redeemUnsubscribeToken, UNSUBSCRIBE_TOKEN_PATTERN } from '../helpers/offers-unsubscribe.js';
 import { refuseTeamBilling } from '../helpers/root-org-guard.js';
 import { MANAGEABLE_SUBSCRIPTION_STATUSES } from '../helpers/subscription-status.js';
 import { OfferExclusion } from '../models/offer-exclusion.js';
 import { Offer, type OfferDocument } from '../models/offer.js';
 import { Subscription } from '../models/subscription.js';
 import {
+  AdminOfferFilterSchema,
   bodyErrorMessage,
   OfferDeclineSchema,
   OfferExclusionSchema,
@@ -135,6 +140,15 @@ export function createOfferRoutes(): Router {
       }).sort({ sentAt: -1 }).lean(),
       Offer.findOne({ orgId, sentAt: { $exists: true, $ne: null } }).sort({ sentAt: -1 }).lean(),
     ]);
+    // LIVE consent, as the cycle reads it: an account that turned offers off
+    // after this one was sent must stop seeing it now, not when it expires.
+    // Read only when there is a card to show, and failing CLOSED like the
+    // cycle: an unreadable switch is not consent.
+    const consented = live
+      ? await fetchUsageProfile(orgId, getServiceAuthHeader({ serviceName: 'billing', orgId, role: 'member' }))
+        .then((p) => p?.offersEnabled === true)
+        .catch(() => false)
+      : false;
     const freq = frequencyVerdict({
       lastSentAt: lastSent?.sentAt ?? null,
       lastWasDeclined: lastSent?.status === 'declined',
@@ -143,7 +157,7 @@ export function createOfferRoutes(): Router {
       now,
     });
     return sendSuccess(res, 200, {
-      offer: live ? toOfferResponse(live as never) : null,
+      offer: live && consented ? toOfferResponse(live as never) : null,
       // Null means "nothing is holding this account back" — the card then says
       // so instead of implying a wait that does not exist.
       quietUntil: freq.allowed ? null : (freq.nextAllowedAt?.toISOString() ?? null),
@@ -152,6 +166,36 @@ export function createOfferRoutes(): Router {
       offersEnabledOnInstance: config.offersEnabled && config.enabled,
     });
   }));
+
+  /**
+   * POST /billing/offers/unsubscribe?token=… — an offer email's one-click
+   * unsubscribe (RFC 8058). PUBLIC: the mail client posts it with no session.
+   *
+   * POST only, so a link-prefetching mail scanner cannot unsubscribe anyone.
+   * The token rides the QUERY STRING because RFC 8058 fixes the body to
+   * `List-Unsubscribe=One-Click`; a `token` body field is accepted for a page
+   * that posts on a person's behalf. The token is random and stored hashed on
+   * the offer row; redeeming it switches the account's offers OFF in quota,
+   * which audits the consent change.
+   *
+   * Answers success for an unknown or expired token as well: a second click
+   * wants the same outcome, and a distinct answer would be an oracle for
+   * guessing tokens. Only a failure to tell quota is an error (503).
+   */
+  router.post('/offers/unsubscribe', withRoute(async ({ req, res, ctx }) => {
+    const fromQuery = typeof req.query?.token === 'string' ? req.query.token : undefined;
+    const fromBody = (req.body as { token?: unknown } | undefined)?.token;
+    const token = fromQuery ?? (typeof fromBody === 'string' ? fromBody : undefined);
+    if (!token || !UNSUBSCRIBE_TOKEN_PATTERN.test(token)) {
+      return sendError(res, 400, 'An unsubscribe token is required', ErrorCode.VALIDATION_ERROR);
+    }
+    const outcome = await redeemUnsubscribeToken(token);
+    ctx.log('COMPLETED', 'Offer unsubscribe processed', { outcome });
+    if (outcome === 'failed') {
+      return sendError(res, 503, 'Could not switch offers off just now. Try again shortly.', ErrorCode.SERVICE_UNAVAILABLE);
+    }
+    return sendSuccess(res, 200, { unsubscribed: true });
+  }, { requireOrgId: false }));
 
   /**
    * POST /billing/offers/:id/decline — "no".
@@ -243,37 +287,39 @@ export function createOfferRoutes(): Router {
   // -------------------------------------------------------------------------
 
   /**
-   * GET /billing/admin/offers — what the agent has been doing.
+   * GET /billing/admin/offers — what the agent has been doing, one page at a time.
    *
-   * The per-reason suppression counts are the headline rather than a detail: a
-   * feature suppressing almost everything is misconfigured rather than careful,
-   * and that is only visible if every reason is counted separately.
+   * Filterable by `orgId`, `status`, `reason` (suppression reason), `source`
+   * and a `from`/`to` creation range, so "why did account X get this?" is one
+   * query rather than a page-through. Indexed: `{createdAt:-1}`,
+   * `{orgId:1,createdAt:-1}`, `{status:1,createdAt:-1}`,
+   * `{suppressedReason:1,createdAt:-1}`, `{source:1,createdAt:-1}`.
    *
-   * Holdout membership is reported as a COUNT beside the rest, because the
-   * holdout's whole value is that it was decided before the rules ran — a
-   * surface that let it be edited per account would destroy the only control
-   * group the feature has.
+   * The fleet-wide counts and the lift are NOT here: they are aggregates over
+   * the whole collection, and recomputing them on every page click cost three
+   * full scans per page. They live on `/admin/offers/summary`, fetched once.
    */
   router.get(
     '/admin/offers',
     requireAuth as RequestHandler,
     ...requireSystemOrgPermission('subscriptions:read'),
     withRoute(async ({ req, res, ctx }) => {
+      const parsed = AdminOfferFilterSchema.safeParse(req.query ?? {});
+      if (!parsed.success) {
+        return sendBadRequest(res, parsed.error.issues[0]?.message ?? 'Invalid filter', ErrorCode.VALIDATION_ERROR);
+      }
+      const f = parsed.data;
       const { limit, offset } = parsePage(req.query as Record<string, unknown>, { def: 50, max: 200 });
-      const [rows, total, byStatus, bySuppression, holdout, lift] = await Promise.all([
-        Offer.find({}).sort({ createdAt: -1 }).skip(offset).limit(limit).lean(),
-        Offer.countDocuments({}),
-        Offer.aggregate<{ _id: string; count: number }>([{ $group: { _id: '$status', count: { $sum: 1 } } }]),
-        Offer.aggregate<{ _id: string | null; count: number }>([
-          { $match: { suppressedReason: { $exists: true } } },
-          { $group: { _id: '$suppressedReason', count: { $sum: 1 } } },
-        ]),
-        Offer.countDocuments({ holdout: true }),
-        // Offered against holdout. Computed per request rather than cached: the
-        // holdout's whole value is that it was fixed before any rule ran, and a
-        // stored aggregate is one that can be computed once, wrongly, and then
-        // believed.
-        measureLift(),
+      const filter: Record<string, unknown> = {
+        ...(f.orgId ? { orgId: f.orgId } : {}),
+        ...(f.status ? { status: f.status } : {}),
+        ...(f.reason ? { suppressedReason: f.reason } : {}),
+        ...(f.source ? { source: f.source } : {}),
+        ...(f.from || f.to ? { createdAt: { ...(f.from ? { $gte: f.from } : {}), ...(f.to ? { $lte: f.to } : {}) } } : {}),
+      };
+      const [rows, total] = await Promise.all([
+        Offer.find(filter).sort({ createdAt: -1, _id: -1 }).skip(offset).limit(limit).lean(),
+        Offer.countDocuments(filter),
       ]);
       ctx.log('COMPLETED', 'Listed offer decisions', { total, limit, offset });
       return sendSuccess(res, 200, {
@@ -285,15 +331,64 @@ export function createOfferRoutes(): Router {
           suppressedReason: r.suppressedReason ?? null,
           holdUntil: r.holdUntil?.toISOString() ?? null,
           cycleKey: r.cycleKey,
+          signal: r.signal ? {
+            consulted: r.signal.consulted,
+            degraded: r.signal.degraded,
+            frustrated: r.signal.frustrated,
+            confidence: r.signal.confidence,
+            promptVersion: r.signal.promptVersion ?? null,
+          } : null,
           createdAt: r.createdAt.toISOString(),
         })),
         total,
         limit,
         offset,
+      });
+    }, { requireOrgId: false }),
+  );
+
+  /**
+   * GET /billing/admin/offers/summary — the fleet-wide totals.
+   *
+   * The per-reason suppression counts are the headline rather than a detail: a
+   * feature suppressing almost everything is misconfigured rather than careful,
+   * and that is only visible if every reason is counted separately.
+   *
+   * Holdout membership is reported as a COUNT beside the rest, because the
+   * holdout's whole value is that it was decided before the rules ran — a
+   * surface that let it be edited per account would destroy the only control
+   * group the feature has.
+   *
+   * `sentWithDegradedSignal` counts offers that went out while the frustration
+   * read was an absence (model down, capped, unreachable): the guard was off
+   * for those accounts.
+   */
+  router.get(
+    '/admin/offers/summary',
+    requireAuth as RequestHandler,
+    ...requireSystemOrgPermission('subscriptions:read'),
+    withRoute(async ({ res, ctx }) => {
+      const [byStatus, bySuppression, holdout, sentWithDegradedSignal, lift] = await Promise.all([
+        Offer.aggregate<{ _id: string; count: number }>([{ $group: { _id: '$status', count: { $sum: 1 } } }]),
+        Offer.aggregate<{ _id: string | null; count: number }>([
+          { $match: { suppressedReason: { $exists: true } } },
+          { $group: { _id: '$suppressedReason', count: { $sum: 1 } } },
+        ]),
+        Offer.countDocuments({ holdout: true }),
+        Offer.countDocuments({ 'sentAt': { $exists: true, $ne: null }, 'signal.consulted': true, 'signal.degraded': true }),
+        // Offered against holdout. Computed per request rather than cached: the
+        // holdout's whole value is that it was fixed before any rule ran, and a
+        // stored aggregate is one that can be computed once, wrongly, and then
+        // believed.
+        measureLift(),
+      ]);
+      ctx.log('COMPLETED', 'Summarised offer decisions', { holdout });
+      return sendSuccess(res, 200, {
         counts: {
           byStatus: Object.fromEntries(byStatus.map((b) => [b._id, b.count])),
           bySuppressionReason: Object.fromEntries(bySuppression.map((b) => [b._id ?? 'unknown', b.count])),
           holdout,
+          sentWithDegradedSignal,
         },
         // `lift` can be NEGATIVE and is reported as computed: it means the
         // accounts we solicited converted LESS than the ones we left alone,
@@ -440,11 +535,15 @@ export function createOfferRoutes(): Router {
       const actor = parsed.value.actor || OFFERS_AGENT_ACTOR_ID;
       const since = new Date(Date.now() - minutes * 60 * 1000);
 
-      const result = await Offer.updateMany(
-        { actorId: actor, status: 'sent', createdAt: { $gte: since } },
-        { $set: { status: 'withdrawn', resolvedAt: new Date() } },
-      );
+      const filter: Record<string, unknown> = { actorId: actor, status: 'sent', createdAt: { $gte: since } };
+      // The inbox notices to take back, read before the rows are closed: a
+      // withdrawn offer must not leave its price quoted in the inbox.
+      const notices = await Offer.find({ ...filter, inboxMessageId: { $exists: true } })
+        .select({ orgId: 1, inboxMessageId: 1 })
+        .lean();
+      const result = await Offer.updateMany(filter, { $set: { status: 'withdrawn', resolvedAt: new Date() } });
       const withdrawn = result.modifiedCount ?? 0;
+      const noticesRecalled = notices.length > 0 ? await recallOfferNotices(notices) : 0;
 
       recordAudit({
         action: 'billing.offer.withdrawn',
@@ -455,7 +554,7 @@ export function createOfferRoutes(): Router {
         // recalled, and the offers themselves carry the per-account detail.
         details: { recalledActor: actor, sinceMinutes: minutes, withdrawn },
       });
-      ctx.log('COMPLETED', 'Offers withdrawn', { recalledActor: actor, withdrawn });
+      ctx.log('COMPLETED', 'Offers withdrawn', { recalledActor: actor, withdrawn, noticesRecalled });
       return sendSuccess(res, 200, { withdrawn, actor, sinceMinutes: minutes });
     }, { requireOrgId: false }),
   );

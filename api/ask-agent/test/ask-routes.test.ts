@@ -10,9 +10,10 @@
  * done. The grounding/answer logic itself is covered in `@pipeline-builder/ai-core`.
  */
 
-import { jest, describe, it, expect, beforeEach } from '@jest/globals';
+import { jest, describe, it, expect, beforeEach, afterEach } from '@jest/globals';
 import type { AnyFn } from '@pipeline-builder/api-core/testing';
 import { stubModule } from '@pipeline-builder/api-core/testing';
+import { aiRequestMetricsOver } from './helpers/ai-request-metrics.js';
 import { apiCoreMock } from './helpers/mock-api-core.js';
 
 // -- Mocks (before imports) ---------------------------------------------------
@@ -31,6 +32,7 @@ const mockStreamHowTo = jest.fn<(...a: any[]) => any>();
 const mockGetAvailableProviders = jest.fn<(...a: any[]) => any>(() => [{ id: 'anthropic', name: 'Anthropic', models: [{ id: 'claude-sonnet-5', name: 'Claude Sonnet 5' }] }]);
 
 jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipeline-builder/ai-core', {
+  AI_ROUTE_TIMEOUT_MS: 135_000,
   // GET /providers reports the Platform model default; none here.
   platformDefault: jest.fn(() => null),
   platformModelWindow: (...a: unknown[]) => mockPlatformModelWindow(...a),
@@ -95,11 +97,19 @@ const mockIncCounter = jest.fn<(...a: any[]) => void>();
 const mockObserve = jest.fn<(...a: any[]) => void>();
 /** Options each `rateLimitByOrg` limiter was built with, and the middleware it returned. */
 const limiters: Array<{ opts: Record<string, unknown>; mw: unknown }> = [];
+/** Every extendRequestTimeout(ms) the routes asked for: the middleware, tagged with its ms. */
+const deadlineLayers: Array<{ ms: number; handle: (req: unknown, res: unknown, next: () => void) => void }> = [];
 jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', {
+  ...aiRequestMetricsOver({ incCounter: (...a: [string, Record<string, string>, number?]) => mockIncCounter(...a), observe: (...a: [string, Record<string, string>, number]) => mockObserve(...a) }),
   rateLimitByOrg: (opts: Record<string, unknown>) => {
     const mw = (_req: unknown, _res: unknown, next: () => void) => next();
     limiters.push({ opts, mw });
     return mw;
+  },
+  extendRequestTimeout: (ms: number) => {
+    const handle = (_req: unknown, _res: unknown, next: () => void) => next();
+    deadlineLayers.push({ ms, handle });
+    return handle;
   },
   withAiCallReservation: (...a: any[]) => realWithAiCallReservation(...a),
   reserveAiCallSlot: (...a: any[]) => realReserveAiCallSlot(...a),
@@ -226,7 +236,32 @@ describe('GET /ask-agent/availability', () => {
       reason: 'own-key-only',
       message: 'This platform has no model of its own — choose an AI provider and key.',
       requiresProvider: true,
+      // What WOULD work: the org's saved-key providers (ids only).
+      orgProviders: ['openai'],
     });
+  });
+
+  it('names no orgProviders when the org has no saved key, or when a provider would not help', async () => {
+    mockPlatformModelWindow.mockReturnValue({ state: 'disabled', message: 'm', resumesAt: null, closesAt: null });
+    mockFetchOrgAIAccess.mockResolvedValue({ aiEnabled: true, providers: [] });
+    expect(await availability()).not.toHaveProperty('orgProviders');
+    mockAskWindow.mockReturnValue({ state: 'closed', message: 'closed', resumesAt: '2026-12-15T12:45:00.000Z', closesAt: null });
+    mockFetchOrgAIAccess.mockResolvedValue({ aiEnabled: true, providers: ['openai'] });
+    expect(await availability()).not.toHaveProperty('orgProviders');
+  });
+
+  it('says when the org\'s aiCalls are spent (a Platform-model question would 429), read with the caller\'s token', async () => {
+    mockQuotaService.check = jest.fn(async () => ({ allowed: false, limit: 100, used: 100, remaining: 0, resetAt: '2026-12-31T00:00:00Z', unlimited: false }));
+    expect(await availability()).toEqual({ available: true, aiCallsExhausted: true });
+    expect(mockQuotaService.check).toHaveBeenCalledWith('org-1', 'aiCalls', 'Bearer USER-BEARER-tok');
+    // Room left, unlimited, or the quota service unreachable (fail-open): nothing said.
+    mockQuotaService.check = jest.fn(async () => ({ allowed: true, limit: 100, used: 3, remaining: 97, resetAt: 'x', unlimited: false }));
+    expect(await availability()).toEqual({ available: true });
+    mockQuotaService.check = jest.fn(async () => ({ allowed: true, limit: -1, used: 0, remaining: -1, resetAt: 'x', unlimited: true, failOpen: true }));
+    expect(await availability()).toEqual({ available: true });
+    mockQuotaService.check = jest.fn(async () => { throw new Error('down'); });
+    expect(await availability()).toEqual({ available: true });
+    delete mockQuotaService.check;
   });
 
   it('outside the window → scheduled-off with resumesAt, requiring a provider', async () => {
@@ -301,6 +336,15 @@ describe('GET /ask-agent/availability', () => {
 });
 
 describe('POST /ask-agent', () => {
+  it('gives the JSON answer the AI route deadline and leaves the stream on its own', () => {
+    const chainOf = (path: string) => (router as any).stack
+      .find((l: any) => l.route?.path === path && l.route?.methods.post).route.stack.map((l: any) => l.handle);
+    const json = chainOf('/');
+    expect(deadlineLayers.find((d) => json.includes(d.handle))?.ms).toBe(135_000);
+    const stream = chainOf('/stream');
+    expect(deadlineLayers.some((d) => stream.includes(d.handle))).toBe(false);
+  });
+
   const handler = getHandler('post', '/');
 
   it('reserves aiCalls with a SERVICE-minted header, not the user bearer', async () => {
@@ -639,6 +683,68 @@ describe.each([['/'], ['/stream']])('POST /ask-agent%s outside Ask\'s own window
   });
 });
 
+describe.each([['/', 'howto'], ['/stream', 'howto-stream']])('POST %s — a failed turn says WHY, in the audit row and the metric', (path, route) => {
+  it('records the bounded error code (a provider 429 is RATE_LIMIT_EXCEEDED), never the provider\'s text', async () => {
+    failsBeforeProvider(Object.assign(new Error('ThrottlingException for org ORG-1'), { statusCode: 429 }));
+    await getHandler('post', path)(mockReq({ query: 'how do I deploy' }), mockRes());
+    expect(auditRecord).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'ask.query', outcome: 'failure', details: expect.objectContaining({ errorCode: 'RATE_LIMIT_EXCEEDED' }) }),
+      'ask-agent',
+    );
+    expect(mockIncCounter).toHaveBeenCalledWith('ai_requests_total', expect.objectContaining({ route, outcome: 'error', code: 'RATE_LIMIT_EXCEEDED' }));
+    expect(JSON.stringify(auditRecord.mock.calls)).not.toContain('ThrottlingException');
+  });
+
+  it('labels a success code="none"', async () => {
+    answersWith({ text: 'answer', sources: [] });
+    await getHandler('post', path)(mockReq({ query: 'how do I deploy' }), mockRes());
+    expect(mockIncCounter).toHaveBeenCalledWith('ai_requests_total', expect.objectContaining({ route, outcome: 'success', code: 'none' }));
+  });
+});
+
+describe('ASK_AGENT_ENABLED=false: the deployment turned Ask off', () => {
+  afterEach(() => { delete process.env.ASK_AGENT_ENABLED; });
+
+  it.each([['/', 'howto'], ['/stream', 'howto-stream']])('POST %s refuses with 503 ASK_DISABLED before resolving or reserving, even with a BYOK key', async (path, route) => {
+    process.env.ASK_AGENT_ENABLED = 'false';
+    const { handleAIError } = await import('@pipeline-builder/api-core') as unknown as { handleAIError: jest.Mock };
+    await getHandler('post', path)(mockReq({ query: 'how do I deploy', provider: 'anthropic', apiKey: 'k'.repeat(24) }), mockRes());
+    expect(ai.resolveOrgModelSelection).not.toHaveBeenCalled();
+    expect(mockReserveQuota).not.toHaveBeenCalled();
+    expect(mockStreamHowTo).not.toHaveBeenCalled();
+    expect(handleAIError).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ statusCode: 503, code: 'ASK_DISABLED' }), expect.any(String), undefined);
+    expect(mockIncCounter).toHaveBeenCalledWith('ai_requests_total', expect.objectContaining({ route, outcome: 'ask_disabled' }));
+  });
+
+  it('GET /availability says disabled-by-deployment, offers no provider, and outranks every other reason', async () => {
+    process.env.ASK_AGENT_ENABLED = 'false';
+    mockAskWindow.mockReturnValue(ASK_CLOSED);
+    mockFetchOrgAIAccess.mockResolvedValue({ aiEnabled: false, providers: [] });
+    const res = mockRes();
+    await getHandler('get', '/availability')(mockReq(undefined), res);
+    expect(res.json.mock.calls[0]?.[0]?.data).toEqual({
+      available: false,
+      reason: 'disabled-by-deployment',
+      message: expect.any(String),
+      requiresProvider: false,
+    });
+  });
+
+  it('POST /feedback still records (help topics stay)', async () => {
+    process.env.ASK_AGENT_ENABLED = 'false';
+    const res = mockRes();
+    await getHandler('post', '/feedback')(mockReq({ kind: 'help-search-miss' }), res);
+    expect(res.status).toHaveBeenCalledWith(200);
+  });
+
+  it('a value other than exactly true|false leaves Ask on (the boot refuses it)', async () => {
+    process.env.ASK_AGENT_ENABLED = 'no';
+    answersWith({ text: 'answer', sources: [] });
+    await getHandler('post', '/')(mockReq({ query: 'how do I deploy' }), mockRes());
+    expect(mockStreamHowTo).toHaveBeenCalled();
+  });
+});
+
 describe('POST /ask-agent — the client left before the answer was collected', () => {
   it('records "aborted", audits a failure with the slot KEPT, and sends nothing', async () => {
     const res = mockRes();
@@ -654,5 +760,66 @@ describe('POST /ask-agent — the client left before the answer was collected', 
     expect(mockIncCounter).toHaveBeenCalledWith('ai_requests_total', expect.objectContaining({ route: 'howto', outcome: 'aborted' }));
     expect(auditRecord).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'failure', details: expect.objectContaining({ quota: expect.objectContaining({ slot: 'kept' }) }) }), 'ask-agent');
     expect(mockDecrementQuota).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /ask-agent/feedback — a thumbs-down reason', () => {
+  it('counts the allowlisted reason and audits it with the cited docs, never a vote', async () => {
+    auditRecord.mockClear();
+    mockIncCounter.mockClear();
+    const res = mockRes();
+    await getHandler('post', '/feedback')(mockReq({ kind: 'answer-reason', reason: 'outdated', sources: ['billing.md'] }), res);
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(mockIncCounter).toHaveBeenCalledWith('ask_feedback_reason_total', { reason: 'outdated' });
+    expect(mockIncCounter).not.toHaveBeenCalledWith('ask_feedback_total', expect.anything());
+    expect(auditRecord).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'ask.feedback', details: { reason: 'outdated', sources: ['billing.md'] },
+    }), 'ask-agent');
+  });
+
+  it('refuses a reason outside the allowlist', async () => {
+    const res = mockRes();
+    await getHandler('post', '/feedback')(mockReq({ kind: 'answer-reason', reason: 'free text here' }), res);
+    expect(res.status).toHaveBeenCalledWith(400);
+  });
+});
+
+describe('a how-to answer cut at the output cap is reported as incomplete', () => {
+  const cutShort = () => mockStreamHowTo.mockReturnValue({
+    sources: [],
+    events: (async function* () {
+      yield { type: 'provider-responded' };
+      yield { type: 'text', text: 'half an ans' };
+      yield { type: 'usage', usage: { inputTokens: 1, outputTokens: 2048 }, finishReason: 'length' };
+    })(),
+  });
+  const auditDetails = (): Record<string, unknown> => (auditRecord.mock.calls.at(-1)?.[0] as { details: Record<string, unknown> }).details;
+
+  it('POST /ask-agent answers with incomplete:"length", audits it and counts it', async () => {
+    cutShort();
+    const res = mockRes();
+    await getHandler('post', '/')(mockReq({ query: 'how do I deploy' }), res);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ data: { text: 'half an ans', sources: [], incomplete: 'length' } }));
+    expect(auditDetails().incomplete).toBe('length');
+    expect(mockIncCounter).toHaveBeenCalledWith('ask_turn_incomplete_total', { route: 'howto', reason: 'length' });
+  });
+
+  it('POST /ask-agent/stream puts incomplete:"length" on the done event', async () => {
+    cutShort();
+    const res = mockRes();
+    await getHandler('post', '/stream')(mockReq({ query: 'how do I deploy' }), res);
+    const frames = res.write.mock.calls.map((c: any[]) => String(c[0]));
+    const done = JSON.parse(frames.find((f: string) => f.includes('"type":"done"'))!.replace(/^data: /, '').trim());
+    expect(done.data.incomplete).toBe('length');
+    expect(auditDetails().incomplete).toBe('length');
+    expect(mockIncCounter).toHaveBeenCalledWith('ask_turn_incomplete_total', { route: 'howto-stream', reason: 'length' });
+  });
+
+  it('a whole answer carries no incomplete', async () => {
+    answersWith({ text: 'all of it', sources: [] });
+    const res = mockRes();
+    await getHandler('post', '/')(mockReq({ query: 'how do I deploy' }), res);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ data: { text: 'all of it', sources: [] } }));
+    expect(mockIncCounter).not.toHaveBeenCalledWith('ask_turn_incomplete_total', expect.anything());
   });
 });

@@ -213,7 +213,7 @@ export default function CreatePluginModal({ canPublish, onClose, onCreated, init
 
   const tabs = (
     <div className="px-6">
-      <TabBar
+      <TabBar ariaLabel="Ways to create a plugin"
         items={tabItems}
         activeId={activeTab}
         // Lock tab-switching mid-build so the SSE subscription isn't torn down.

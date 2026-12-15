@@ -230,3 +230,33 @@ describe('concurrent callers on a cold container', () => {
     expect(spy).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('invalidateCredential(staleToken)', () => {
+  it('two concurrent 401s for one token make exactly 2 exchanges, not 3', async () => {
+    let n = 0;
+    (globalThis as { fetch: unknown }).fetch = jest.fn(async () => {
+      n += 1;
+      return { ok: true, status: 200, json: async () => ({ data: { accessToken: `t${n}`, expiresIn: 300 } }) };
+    });
+    const stale = await getAuthToken();
+    invalidateCredential(stale);
+    const a = getAuthToken();
+    invalidateCredential(stale); // the second 401, arriving while the re-exchange runs
+    const b = getAuthToken();
+    await expect(Promise.all([a, b])).resolves.toEqual(['t2', 't2']);
+    invalidateCredential(stale); // a late 401 once the new token is cached
+    await expect(getAuthToken()).resolves.toBe('t2');
+    expect(n).toBe(2);
+  });
+
+  it('still invalidates when the stale token IS the cached one', async () => {
+    let n = 0;
+    (globalThis as { fetch: unknown }).fetch = jest.fn(async () => {
+      n += 1;
+      return { ok: true, status: 200, json: async () => ({ data: { accessToken: `t${n}`, expiresIn: 300 } }) };
+    });
+    const first = await getAuthToken();
+    invalidateCredential(first);
+    await expect(getAuthToken()).resolves.toBe('t2');
+  });
+});

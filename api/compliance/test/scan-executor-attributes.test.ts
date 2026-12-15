@@ -24,7 +24,7 @@ const { toComplianceAttributes } = await import('@pipeline-builder/api-core/lib/
 const { schema } = await import('@pipeline-builder/pipeline-data/lib/database/drizzle-schema.js');
 
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({ toComplianceAttributes }));
-jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', { incCounter: () => undefined }));
+jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', { incCounter: () => undefined, observe: () => undefined }));
 jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@pipeline-builder/pipeline-data', {
   schema,
   withTenantTx: async (fn: (tx: unknown) => unknown) => fn(rdb.tx),
@@ -45,7 +45,7 @@ jest.unstable_mockModule('../src/helpers/compliance-notifier.js', () => ({
   notifyComplianceWarnings: async () => undefined,
 }));
 
-const { executeScan, recoverStaleScans } = await import('../src/helpers/scan-executor.js');
+const { executeScan, recoverStaleScans, scanColumnNames } = await import('../src/helpers/scan-executor.js');
 
 function rule(overrides: Record<string, unknown>) {
   return {
@@ -67,9 +67,9 @@ function rule(overrides: Record<string, unknown>) {
 function scanResults(target: string, entities: unknown[]) {
   return [
     [{ id: 'scan-1', orgId: 'org-a', target, status: 'running', triggeredBy: 'manual', userId: 'u-1' }], // claim
-    entities, // entity page (short → last page)
+    [{ n: entities.length }], // count(*) up front
     [{ id: 'scan-1' }], // totalEntities update (guarded on running)
-    [{ status: 'running' }], // cancellation check
+    entities, // entity page (short → last page)
     [{ id: 'scan-1' }], // progress update
     [{ id: 'scan-1' }], // completed update
   ];
@@ -96,11 +96,18 @@ describe('executeScan — evaluates real entity attributes', () => {
 
     await executeScan('scan-1');
 
-    // The entity page is a full-row select, not `select "id", "name"`.
-    const page = rdb.statements[1];
+    // The total comes from a count, before any row is loaded.
+    expect(rdb.statements[1].sql).toMatch(/^select count\(\*\)/);
+    // The entity page selects every column a rule (or a derived image fact) reads —
+    // not `select "id", "name"` — and nothing else: no README, Dockerfile or scan summary.
+    const page = rdb.statements[3];
     expect(page.sql).toContain('from "plugins"');
     expect(page.sql).toContain('"version"');
     expect(page.sql).toContain('"env"');
+    expect(page.sql).toContain('"image_digest"');
+    expect(page.sql).not.toContain('"readme_md"');
+    expect(page.sql).not.toContain('"dockerfile"');
+    expect(page.sql).not.toContain('"scan_summary"');
 
     const byEntity = new Map(logComplianceCheckMock.mock.calls.map((c) => [c[4], c[6] as any]));
     expect(byEntity.get('p1').blocked).toBe(false);
@@ -130,6 +137,13 @@ describe('executeScan — evaluates real entity attributes', () => {
     expect(byEntity.get('pl1').blocked).toBe(false);
     expect(byEntity.get('pl2').blocked).toBe(true);
     expect(logComplianceCheckMock.mock.calls.find((c) => c[4] === 'pl1')?.[5]).toBe('prod-api');
+  });
+});
+
+describe('scanColumnNames', () => {
+  it.each(['plugin', 'pipeline'] as const)('names only real %s columns (a missing one would silently drop a rule field)', (target) => {
+    const table = (target === 'plugin' ? schema.plugin : schema.pipeline) as unknown as Record<string, unknown>;
+    for (const name of scanColumnNames(target)) expect([name, table[name] !== undefined]).toEqual([name, true]);
   });
 });
 

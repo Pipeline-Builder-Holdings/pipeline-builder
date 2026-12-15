@@ -7,7 +7,7 @@ import { loadEventsConfig } from './config.js';
 import { arnRef, BoundedMap, CACHE_MAX_ENTRIES, dnsSuffixForPartition, fetchWithTimeout, loadSdk, log } from './util.js';
 
 // Delivery health + self-healing DLQ redrive.
-// After a SUCCESSFUL batch POST we (throttled, best-effort):
+// After a batch REACHED the ingest — delivered, or refused outright — we (throttled, best-effort):
 //   1. POST an ingest-health signal to /api/reports/ingest-health so the Reports UI
 //      can show flowing / stale / dropping.
 //   2. If the DLQ is non-empty, no move task is already running, AND the oldest DLQ
@@ -75,6 +75,10 @@ async function sqsClient(region: string): Promise<SqsClientLike> {
 // (`dropped`) is the connector's one DLQ — a single snapshot posted alongside
 // each org bucket's health.
 const forwardedByOrg = new BoundedMap<string, number>(CACHE_MAX_ENTRIES);
+// Events the ingest REFUSED (400/413/422) and the forwarder dropped. They never
+// reach the DLQ, so `dropped` cannot show them; without this count a connector
+// whose every event is refused looked quiet ("stale") instead of broken.
+const refusedByOrg = new BoundedMap<string, number>(CACHE_MAX_ENTRIES);
 const lastEventAtByOrg = new BoundedMap<string, string>(CACHE_MAX_ENTRIES);
 let lastHealthAt = 0;
 /** Ingest-health posts in flight at once during a tick. */
@@ -155,7 +159,7 @@ async function startMoveTask(region: string, dlqArn: string, mainArn: string): P
 /** POST one org's ingest-health signal. Returns true only on a confirmed 2xx so the
  *  caller resets that org's `forwarded` counter ONLY when the signal was accepted
  *  (a dropped/failed POST must not silently zero the accumulated count). */
-async function postIngestHealth(baseUrl: string, body: { orgId?: string; forwarded: number; dropped: number; lastEventAt?: string }, requestId: string): Promise<boolean> {
+async function postIngestHealth(baseUrl: string, body: { orgId?: string; forwarded: number; refused: number; dropped: number; lastEventAt?: string }, requestId: string): Promise<boolean> {
   try {
     const token = await getAuthToken();
     const res = await fetchWithTimeout(`${baseUrl}/api/reports/ingest-health`, {
@@ -176,8 +180,8 @@ async function postIngestHealth(baseUrl: string, body: { orgId?: string; forward
 
 /**
  * Throttled, best-effort post-success work: emit per-org ingest-health and self-heal
- * the DLQ. Never throws. `forwarded`/`lastEventAt` accumulate PER ORG across batches
- * between health posts; `dropped` is the connector's DLQ depth snapshot. A per-org
+ * the DLQ. Never throws. `forwarded`/`refused`/`lastEventAt` accumulate PER ORG across
+ * batches between health posts; `dropped` is the connector's DLQ depth snapshot. A per-org
  * counter is zeroed only after that org's health POST is confirmed 2xx. `requestId`
  * is the batch's request id (see index.ts), sent as `X-Request-Id`.
  */
@@ -200,7 +204,7 @@ export async function reportHealthAndRedrive(baseUrl: string, mainQueueArn: stri
     // Post one health signal per resolved org, attributing its own forwarded count +
     // last event time. `dropped` (the connector's DLQ depth) rides along on each.
     // Snapshot the keys first so we don't mutate the map while iterating.
-    const orgKeys = new Set([...forwardedByOrg.keys(), ...lastEventAtByOrg.keys()]);
+    const orgKeys = new Set([...forwardedByOrg.keys(), ...refusedByOrg.keys(), ...lastEventAtByOrg.keys()]);
     if (orgKeys.size === 0) orgKeys.add(''); // nothing forwarded yet → still report depth
     // Bounded fan-out: one post per org, a few at a time, so a forwarder that has
     // seen several OrgId buckets does not spend the invocation's budget on serial posts.
@@ -210,17 +214,22 @@ export async function reportHealthAndRedrive(baseUrl: string, mainQueueArn: stri
       while (next < keys.length) {
         const key = keys[next++];
         const forwarded = forwardedByOrg.get(key) ?? 0;
+        const refused = refusedByOrg.get(key) ?? 0;
         const lastEventAt = lastEventAtByOrg.get(key);
         const ok = await postIngestHealth(baseUrl, {
           ...(key ? { orgId: key } : {}),
           forwarded,
+          refused,
           dropped: depth,
           lastEventAt,
         }, requestId);
         // Subtract what was REPORTED, only on a confirmed 2xx: a failed/dropped
         // POST keeps the count for the next tick, and events forwarded while the
         // POST was in flight are not lost.
-        if (ok) forwardedByOrg.set(key, (forwardedByOrg.get(key) ?? 0) - forwarded);
+        if (ok) {
+          forwardedByOrg.set(key, (forwardedByOrg.get(key) ?? 0) - forwarded);
+          refusedByOrg.set(key, (refusedByOrg.get(key) ?? 0) - refused);
+        }
       }
     };
     await Promise.all(Array.from({ length: Math.min(HEALTH_POST_CONCURRENCY, keys.length) }, postNext));
@@ -273,6 +282,14 @@ export function recordForwarded(events: ReadonlyArray<{ orgId: string | null; co
   }
 }
 
+/** Count events the ingest refused (and the forwarder dropped) toward each org's health report. */
+export function recordRefused(events: ReadonlyArray<{ orgId: string | null }>): void {
+  for (const e of events) {
+    const key = e.orgId ?? '';
+    refusedByOrg.set(key, (refusedByOrg.get(key) ?? 0) + 1);
+  }
+}
+
 // -- The account connector's last-event stamp ----------------------------------
 
 interface SsmModule {
@@ -312,6 +329,7 @@ export function _resetLastEventForTests(): void {
 /** @internal Test-only: forget health counters and throttles. */
 export function _resetHealthForTests(): void {
   forwardedByOrg.clear();
+  refusedByOrg.clear();
   lastEventAtByOrg.clear();
   lastHealthAt = 0;
   lastRedriveAt = 0;

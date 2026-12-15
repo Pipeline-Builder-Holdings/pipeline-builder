@@ -55,10 +55,12 @@ jest.unstable_mockModule('../src/config.js', () => ({
 
 const recordAudit = jest.fn<AnyFn>();
 const assertSafeUrl = jest.fn<AnyFn>(async () => undefined);
+const encryptSecret = jest.fn<AnyFn>(async (plain: string) => ({ alg: 'aes-256-gcm-v1', iv: 'iv', ciphertext: `enc(${plain.length})` }));
 let sysadmin = false;
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   recordAudit,
   assertSafeUrl,
+  encryptSecret,
   isSystemAdmin: () => sysadmin,
   requireAuth: (_req: any, _res: any, next: any) => next(),
   getParam: (p: any, k: string) => p[k],
@@ -75,14 +77,14 @@ jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipe
 
 const { createUsageRoutes } = await import('../src/routes/usage-routes.js');
 
-function getStack(method: 'get' | 'put', path: string): Array<Function> {
+function getStack(method: 'get' | 'put' | 'post', path: string): Array<Function> {
   const router = createUsageRoutes();
   const layer = (router as any).stack.find((l: any) => l.route?.path === path && l.route?.methods[method]);
   if (!layer) throw new Error(`no ${method} ${path}`);
   return layer.route.stack.map((s: any) => s.handle);
 }
 
-async function run(method: 'get' | 'put', path: string, req: any, res: any) {
+async function run(method: 'get' | 'put' | 'post', path: string, req: any, res: any) {
   const handlers = getStack(method, path);
   let i = 0;
   const next = async (): Promise<void> => {
@@ -90,6 +92,9 @@ async function run(method: 'get' | 'put', path: string, req: any, res: any) {
     if (h) await h(req, res, next);
   };
   await next();
+  // A middleware may call next() without returning its promise: let the rest
+  // of the chain settle before the test reads the response.
+  for (let k = 0; k < 5; k++) await new Promise((r) => setImmediate(r));
 }
 
 function makeRes() {
@@ -353,6 +358,56 @@ describe('notice settings', () => {
     });
   });
 
+  it('PUT setting a webhook mints a signing secret, stores it encrypted, and shows it ONCE', async () => {
+    settingsFindOne.mockResolvedValue({ orgId: 'root', enabled: true, webhookUrl: null, webhookSecret: null });
+    settingsFindOneAndUpdate.mockImplementation(async (_q: unknown, u: any) => ({ orgId: 'root', ...u.$set }));
+    const res = makeRes();
+    await run('put', '/:orgId/notice-settings', { user: member('root', ['billing:manage']), params: { orgId: 'root' }, body: { webhookUrl: 'https://hooks.example.com/q' } }, res);
+    const update = settingsFindOneAndUpdate.mock.calls[0][1] as { $set: Record<string, unknown> };
+    expect(String(update.$set.webhookSecret)).toContain('aes-256-gcm-v1');
+    const data = res.json.mock.calls[0][0].data;
+    expect(data.webhookSigningSecret).toMatch(/^whsec_[A-Za-z0-9_-]{43}$/);
+    expect(data.settings.webhookSigned).toBe(true);
+    expect(JSON.stringify(data.settings)).not.toContain('whsec_');
+  });
+
+  it('PUT changing the URL keeps an existing secret (no new one shown)', async () => {
+    settingsFindOne.mockResolvedValue({ orgId: 'root', webhookUrl: 'https://old.example.com', webhookSecret: '{"alg":"aes-256-gcm-v1"}' });
+    settingsFindOneAndUpdate.mockResolvedValue({ orgId: 'root', webhookUrl: 'https://new.example.com', webhookSecret: '{"alg":"aes-256-gcm-v1"}' });
+    const res = makeRes();
+    await run('put', '/:orgId/notice-settings', { user: member('root', ['billing:manage']), params: { orgId: 'root' }, body: { webhookUrl: 'https://new.example.com' } }, res);
+    expect((settingsFindOneAndUpdate.mock.calls[0][1] as any).$set).not.toHaveProperty('webhookSecret');
+    expect(res.json.mock.calls[0][0].data).not.toHaveProperty('webhookSigningSecret');
+  });
+
+  it('PUT clearing the webhook clears its secret too', async () => {
+    settingsFindOneAndUpdate.mockResolvedValue(null);
+    const res = makeRes();
+    await run('put', '/:orgId/notice-settings', { user: member('root', ['billing:manage']), params: { orgId: 'root' }, body: { webhookUrl: null } }, res);
+    expect((settingsFindOneAndUpdate.mock.calls[0][1] as any).$set).toMatchObject({ webhookUrl: null, webhookSecret: null });
+  });
+
+  it('POST rotate replaces the signing secret, returns it once, and audits without it', async () => {
+    settingsFindOne.mockResolvedValue({ orgId: 'root', webhookUrl: 'https://hooks.example.com/q', webhookSecret: '{"alg":"aes-256-gcm-v1"}' });
+    settingsFindOneAndUpdate.mockImplementation(async (_q: unknown, u: any) => ({ orgId: 'root', webhookUrl: 'https://hooks.example.com/q', ...u.$set }));
+    const res = makeRes();
+    await run('post', '/:orgId/notice-webhook-secret', { user: member('root', ['billing:manage']), params: { orgId: 'root' }, body: {} }, res);
+    expect(res.status).toHaveBeenCalledWith(200);
+    const secret = res.json.mock.calls[0][0].data.webhookSigningSecret as string;
+    expect(secret).toMatch(/^whsec_/);
+    expect(recordAudit).toHaveBeenCalledWith(expect.objectContaining({ details: { webhookSecretRotated: true } }));
+    expect(JSON.stringify(recordAudit.mock.calls)).not.toContain(secret);
+    expect(forgetNoticeSettings).toHaveBeenCalledWith('root');
+  });
+
+  it('POST rotate refuses an account with no webhook', async () => {
+    settingsFindOne.mockResolvedValue({ orgId: 'root', webhookUrl: null });
+    const res = makeRes();
+    await run('post', '/:orgId/notice-webhook-secret', { user: member('root', ['billing:manage']), params: { orgId: 'root' }, body: {} }, res);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(settingsFindOneAndUpdate).not.toHaveBeenCalled();
+  });
+
   it('PUT rejects an empty body and a non-https webhook', async () => {
     for (const body of [{}, { webhookUrl: 'http://h.example.com' }]) {
       const res = makeRes();
@@ -449,5 +504,31 @@ describe('notice settings', () => {
     await run('put', '/:orgId/notice-settings', { user: member('root', ['quotas:read']), params: { orgId: 'root' }, body: { enabled: false } }, res);
     expect(res.status).toHaveBeenCalledWith(403);
     expect(settingsFindOneAndUpdate).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /quotas/internal/:orgId/offers-opt-out — an offer email\'s one-click unsubscribe (BILL-12)', () => {
+  const handler = () => {
+    const stack = getStack('post' as never, '/internal/:orgId/offers-opt-out');
+    return stack[stack.length - 1]!;
+  };
+  const billing = { sub: 'service:billing', principalType: 'service', organizationId: 'acct-1' };
+
+  it('switches offers off on the ACCOUNT root, forgets the cached settings, and audits the consent change', async () => {
+    resolveRootOrgId.mockResolvedValue('acct-root');
+    settingsFindOneAndUpdate.mockResolvedValue({ orgId: 'acct-root', offersEnabled: false });
+    const res = makeRes();
+    await handler()({ user: billing, params: { orgId: 'team-1' }, query: {} }, res);
+    expect(settingsFindOneAndUpdate).toHaveBeenCalledWith(
+      { orgId: 'acct-root' },
+      { $set: expect.objectContaining({ offersEnabled: false }) },
+      expect.objectContaining({ upsert: true }),
+    );
+    expect(forgetNoticeSettings).toHaveBeenCalledWith('acct-root');
+    expect(recordAudit).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'quota.notice_settings.update', affectedOrgId: 'acct-root', details: { offersEnabled: false, via: 'email-unsubscribe' },
+    }));
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.json.mock.calls[0][0].data).toEqual({ offersEnabled: false });
   });
 });

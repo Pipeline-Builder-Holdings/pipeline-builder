@@ -3,7 +3,7 @@
 
 import { requireAssurance, requireAuth, requireInternalService, requireStepUp, requireSystemOrg, audited, NotFoundError, sendSuccess, sendBadRequest, sendError, sendQuotaExceeded, ErrorCode, getParam, validateBody, actorId, recordAudit, SYSTEM_ORG_ID } from '@pipeline-builder/api-core';
 import type { QuotaType } from '@pipeline-builder/api-core';
-import { incCounter, withRoute } from '@pipeline-builder/api-server';
+import { idempotencyMiddleware, incCounter, withRoute } from '@pipeline-builder/api-server';
 import { Router } from 'express';
 import type { RequestHandler } from 'express';
 import { resolveRootOrgId } from '../helpers/org-hierarchy.js';
@@ -337,6 +337,10 @@ export function createUpdateQuotaRoutes(svc: QuotaService = defaultQuotaService)
     authorizeOrg() as RequestHandler,
     // Internal service-to-service only — same gate and reasoning as /increment.
     requireInternalCaller as RequestHandler,
+    // api-core's quota client sends a per-call Idempotency-Key and retries a
+    // rollback once on no response; a retry whose original DID land replays
+    // the first answer here instead of refunding the slot twice.
+    idempotencyMiddleware() as RequestHandler,
     withRoute(async ({ req, res, ctx }) => {
       const targetOrgId = getParam(req.params, 'orgId')!;
 

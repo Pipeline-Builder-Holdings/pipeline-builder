@@ -2,13 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useRef, useState } from 'react';
-import Head from 'next/head';
 import { useRouter } from 'next/router';
-import Link from 'next/link';
 import { LinkButton } from '@/components/ui/LinkButton';
-import { CheckCircle, XCircle, ArrowLeft } from 'lucide-react';
+import { CheckCircle, XCircle } from 'lucide-react';
 import { LoadingSpinner } from '@/components/ui/Loading';
-import { Card } from '@/components/ui/Card';
+import { AuthPageShell } from '@/components/auth/AuthPageShell';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
 
@@ -54,46 +52,33 @@ export default function VerifyEmailPage() {
   }, [router.isReady, router.query.token]);
 
   return (
-    <>
-      <Head><title>Verify email - Pipeline Builder</title></Head>
-      <div className="min-h-screen px-6 py-10">
-        <div className="max-w-sm mx-auto mb-6">
-          <Link href="/" className="inline-flex items-center gap-1 text-sm text-fg-muted hover:text-fg transition-colors">
-            <ArrowLeft className="w-3.5 h-3.5" /> Back
-          </Link>
-        </div>
-
-        <div className="page-reveal max-w-sm mx-auto">
-          <Card className="p-8 text-center" role="status" aria-live="polite">
-            {status === 'pending' && (
-              <>
-                <LoadingSpinner size="md" className="mx-auto mb-3" />
-                <p className="font-bold">Verifying your email…</p>
-              </>
-            )}
-            {status === 'success' && (
-              <>
-                <CheckCircle className="w-10 h-10 text-success mx-auto mb-3" />
-                <p className="font-bold">Email verified</p>
-                <p className="text-sm text-fg-muted mt-1">{message}</p>
-                <LinkButton href="/dashboard" fullWidth className="text-sm mt-4">
-                  Go to dashboard
-                </LinkButton>
-              </>
-            )}
-            {status === 'error' && (
-              <>
-                <XCircle className="w-10 h-10 text-danger mx-auto mb-3" />
-                <p className="font-bold">Verification failed</p>
-                <p className="text-sm text-fg-muted mt-1">{message}</p>
-                <LinkButton href="/dashboard/settings?tab=profile" variant="secondary" fullWidth className="text-sm mt-4">
-                  Resend from settings
-                </LinkButton>
-              </>
-            )}
-          </Card>
-        </div>
-      </div>
-    </>
+    <AuthPageShell title="Verify email" backHref="/" cardClassName="p-8 text-center" status>
+      {status === 'pending' && (
+        <>
+          <LoadingSpinner size="md" className="mx-auto mb-3" />
+          <AuthPageShell.Heading>Verifying your email…</AuthPageShell.Heading>
+        </>
+      )}
+      {status === 'success' && (
+        <>
+          <CheckCircle className="w-10 h-10 text-success mx-auto mb-3" />
+          <AuthPageShell.Heading>Email verified</AuthPageShell.Heading>
+          <p className="text-sm text-fg-muted mt-1">{message}</p>
+          <LinkButton href="/dashboard" fullWidth className="text-sm mt-4">
+            Go to dashboard
+          </LinkButton>
+        </>
+      )}
+      {status === 'error' && (
+        <>
+          <XCircle className="w-10 h-10 text-danger mx-auto mb-3" />
+          <AuthPageShell.Heading>Verification failed</AuthPageShell.Heading>
+          <p className="text-sm text-fg-muted mt-1">{message}</p>
+          <LinkButton href="/dashboard/settings?tab=profile" variant="secondary" fullWidth className="text-sm mt-4">
+            Resend from settings
+          </LinkButton>
+        </>
+      )}
+    </AuthPageShell>
   );
 }

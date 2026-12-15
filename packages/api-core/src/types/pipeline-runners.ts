@@ -2595,6 +2595,12 @@ export interface QueuedDeployDto {
   runnerLabel: string;
   region: string;
   reused: boolean;
+  /**
+   * What the deploy will run into, when anything: steps that use an
+   * auto-created PLACEHOLDER plugin, which fails its step by design until the
+   * plugin is implemented. Absent when there is nothing to say.
+   */
+  warnings?: string[];
 }
 
 /** `GET /pipelines/:pipelineId/deploys/latest` and `GET /pipelines/:pipelineId/deploys/:requestId`. */

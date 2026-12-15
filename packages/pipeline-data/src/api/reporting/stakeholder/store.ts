@@ -526,13 +526,20 @@ export class StakeholderReportStore {
   async setRunNotes(
     orgId: string,
     id: string,
-    patch: { leadNotes?: string; aiDraft?: string },
+    patch: {
+      leadNotes?: string;
+      /** `null` discards the stored draft (the lead dismissed it). */
+      aiDraft?: string | null;
+      /** Why the last draft attempt produced none; `null` clears it. */
+      aiDraftRefusal?: { reason: string; message: string } | null;
+    },
   ): Promise<ReportRun> {
     const run = await this.requireRun(orgId, id);
     if (run.status === 'published' || run.publishedAt) throw this.publishedRunConflict(id, run);
     const set: Record<string, unknown> = { updatedAt: new Date() };
     if (patch.leadNotes !== undefined) set.leadNotes = patch.leadNotes;
     if (patch.aiDraft !== undefined) set.aiDraft = patch.aiDraft;
+    if (patch.aiDraftRefusal !== undefined) set.aiDraftRefusal = patch.aiDraftRefusal;
     // Conditional on still being unpublished: a publish racing this edit wins, and
     // the edit is refused rather than rewriting what the recipients were sent.
     const rows = await withTenantTx((tx) => tx.update(schema.reportRun).set(set)

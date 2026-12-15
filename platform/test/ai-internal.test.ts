@@ -20,14 +20,16 @@ const ORG = 'aaaaaaaaaaaaaaaaaaaaaaaa';
 const mockAudit = jest.fn();
 const mockAccess = jest.fn<(...a: unknown[]) => Promise<unknown>>();
 const mockKey = jest.fn<(...a: unknown[]) => Promise<unknown>>();
+const mockCounter = jest.fn();
 
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   getParam: (params: Record<string, unknown>, key: string) => params?.[key],
   isServicePrincipal: (req: any) => req.user?.principalType === 'service',
-  sendError: (res: any, status: number, msg: string) => res.status(status).json({ success: false, message: msg }),
+  sendError: (res: any, status: number, msg: string, code?: string) => res.status(status).json({ success: false, message: msg, code }),
   sendSuccess: (res: any, status: number, data: unknown) => res.status(status).json({ success: true, data }),
 }));
 jest.unstable_mockModule('../src/helpers/controller-helper.js', () => controllerHelperMock());
+jest.unstable_mockModule('../src/observability/metrics.js', () => ({ incCounter: (...a: unknown[]) => mockCounter(...a) }));
 jest.unstable_mockModule('../src/helpers/audit.js', () => ({ audit: (...a: unknown[]) => mockAudit(...a) }));
 jest.unstable_mockModule('../src/services/index.js', () => ({
   organizationService: {
@@ -37,6 +39,7 @@ jest.unstable_mockModule('../src/services/index.js', () => ({
 }));
 
 const { getOrgAIAccess, getOrgAIKey } = await import('../src/controllers/ai-internal.js');
+const { OrgAIKeyUnreadableError } = await import('../src/services/org-errors.js');
 
 function mockRes() {
   const res: any = { statusCode: 0, body: undefined };
@@ -48,7 +51,7 @@ function mockRes() {
 const svc = (orgId = ORG) => ({ principalType: 'service', sub: 'service:ask-agent', organizationId: orgId });
 const call = async (fn: unknown, params: Record<string, string>, user: unknown = svc()) => {
   const res = mockRes();
-  const req: any = { params, user, headers: {} };
+  const req: any = { method: 'GET', originalUrl: '/internal/ai/x', params, user, headers: {} };
   await (fn as any)(req, res);
   return { res, req };
 };
@@ -56,7 +59,7 @@ const call = async (fn: unknown, params: Record<string, string>, user: unknown =
 beforeEach(() => {
   jest.clearAllMocks();
   mockAccess.mockResolvedValue({ aiEnabled: true, providers: ['anthropic'] });
-  mockKey.mockResolvedValue({ apiKey: 'sk-ant-PLAINTEXT' });
+  mockKey.mockResolvedValue({ apiKey: 'sk-ant-PLAINTEXT', sourceOrgId: ORG });
 });
 
 describe('GET /internal/ai/access/:orgId', () => {
@@ -70,6 +73,15 @@ describe('GET /internal/ai/access/:orgId', () => {
     expect((await call(getOrgAIAccess, { orgId: ORG }, svc('bbbbbbbbbbbbbbbbbbbbbbbb'))).res.statusCode).toBe(403);
     expect((await call(getOrgAIAccess, { orgId: ORG }, { sub: 'u', organizationId: ORG })).res.statusCode).toBe(403);
     expect(mockAccess).not.toHaveBeenCalled();
+    expect(mockCounter).toHaveBeenCalledWith('platform_org_ai_access_reads_total', { result: 'forbidden' });
+  });
+
+  it('counts access reads', async () => {
+    await call(getOrgAIAccess, { orgId: ORG });
+    expect(mockCounter).toHaveBeenCalledWith('platform_org_ai_access_reads_total', { result: 'ok' });
+    mockAccess.mockResolvedValue(null);
+    await call(getOrgAIAccess, { orgId: ORG });
+    expect(mockCounter).toHaveBeenCalledWith('platform_org_ai_access_reads_total', { result: 'not_found' });
   });
 
   it('400s a malformed org id and 404s an unknown org', async () => {
@@ -85,21 +97,54 @@ describe('GET /internal/ai/keys/:orgId/:provider', () => {
     expect(res.statusCode).toBe(200);
     expect(res.body.data).toEqual({ provider: 'anthropic', apiKey: 'sk-ant-PLAINTEXT' });
     expect(mockAudit).toHaveBeenCalledWith(req, 'org.ai-key.read', {
-      targetType: 'organization', targetId: ORG, affectedOrgId: ORG, details: { provider: 'anthropic' },
+      targetType: 'organization', targetId: ORG, affectedOrgId: ORG, details: { provider: 'anthropic', sourceOrgId: ORG },
     });
     expect(JSON.stringify(mockAudit.mock.calls)).not.toContain('PLAINTEXT');
   });
 
   it('returns an Amazon Bedrock key WITH its region, and audits the region but never the key', async () => {
     const bedrockKey = 'ABSK' + 'Qm'.repeat(30);
-    mockKey.mockResolvedValue({ apiKey: bedrockKey, region: 'eu-west-1' });
+    mockKey.mockResolvedValue({ apiKey: bedrockKey, region: 'eu-west-1', sourceOrgId: ORG });
     const { res, req } = await call(getOrgAIKey, { orgId: ORG, provider: 'amazon-bedrock' });
     expect(res.statusCode).toBe(200);
     expect(res.body.data).toEqual({ provider: 'amazon-bedrock', apiKey: bedrockKey, region: 'eu-west-1' });
     expect(mockAudit).toHaveBeenCalledWith(req, 'org.ai-key.read', {
-      targetType: 'organization', targetId: ORG, affectedOrgId: ORG, details: { provider: 'amazon-bedrock', region: 'eu-west-1' },
+      targetType: 'organization', targetId: ORG, affectedOrgId: ORG, details: { provider: 'amazon-bedrock', region: 'eu-west-1', sourceOrgId: ORG },
     });
     expect(JSON.stringify(mockAudit.mock.calls)).not.toContain(bedrockKey);
+  });
+
+  it('a team reading its parent\'s key is audited against the HOLDER, naming the source', async () => {
+    const PARENT = 'cccccccccccccccccccccccc';
+    mockKey.mockResolvedValue({ apiKey: 'sk-ant-PLAINTEXT', sourceOrgId: PARENT });
+    const { res, req } = await call(getOrgAIKey, { orgId: ORG, provider: 'anthropic' });
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data).toEqual({ provider: 'anthropic', apiKey: 'sk-ant-PLAINTEXT' });
+    expect(mockAudit).toHaveBeenCalledWith(req, 'org.ai-key.read', {
+      targetType: 'organization', targetId: ORG, affectedOrgId: PARENT, details: { provider: 'anthropic', sourceOrgId: PARENT },
+    });
+  });
+
+  it('answers a key that does not decrypt with 409 ORG_AI_KEY_UNREADABLE, audited and counted (PLAT-4)', async () => {
+    mockKey.mockRejectedValue(new OrgAIKeyUnreadableError(ORG));
+    const { res, req } = await call(getOrgAIKey, { orgId: ORG, provider: 'openai' });
+    expect(res.statusCode).toBe(409);
+    expect(res.body.code).toBe('ORG_AI_KEY_UNREADABLE');
+    expect(res.body.message).toMatch(/re-save/);
+    expect(mockAudit).toHaveBeenCalledWith(req, 'org.ai-key.read', expect.objectContaining({
+      affectedOrgId: ORG, outcome: 'failure', details: { provider: 'openai', outcome: 'unreadable', sourceOrgId: ORG },
+    }));
+    expect(mockCounter).toHaveBeenCalledWith('platform_org_ai_key_reads_total', { provider: 'openai', result: 'unreadable' });
+  });
+
+  it('counts every key read by result', async () => {
+    await call(getOrgAIKey, { orgId: ORG, provider: 'anthropic' });
+    expect(mockCounter).toHaveBeenCalledWith('platform_org_ai_key_reads_total', { provider: 'anthropic', result: 'ok' });
+    mockKey.mockResolvedValue(null);
+    await call(getOrgAIKey, { orgId: ORG, provider: 'openai' });
+    expect(mockCounter).toHaveBeenCalledWith('platform_org_ai_key_reads_total', { provider: 'openai', result: 'not_found' });
+    await call(getOrgAIKey, { orgId: ORG, provider: 'openai' }, svc('bbbbbbbbbbbbbbbbbbbbbbbb'));
+    expect(mockCounter).toHaveBeenCalledWith('platform_org_ai_key_reads_total', { provider: 'openai', result: 'forbidden' });
   });
 
   it('refuses a Platform-model or unknown provider, and 404s (unaudited) when the org has no key', async () => {
@@ -110,9 +155,12 @@ describe('GET /internal/ai/keys/:orgId/:provider', () => {
     expect(mockAudit).not.toHaveBeenCalled();
   });
 
-  it('never reads a key for a token scoped to a different org', async () => {
-    const { res } = await call(getOrgAIKey, { orgId: ORG, provider: 'anthropic' }, svc('bbbbbbbbbbbbbbbbbbbbbbbb'));
+  it('never reads a key for a token scoped to a different org, and records the refusal as authz.denied', async () => {
+    const { res, req } = await call(getOrgAIKey, { orgId: ORG, provider: 'anthropic' }, svc('bbbbbbbbbbbbbbbbbbbbbbbb'));
     expect(res.statusCode).toBe(403);
     expect(mockKey).not.toHaveBeenCalled();
+    expect(mockAudit).toHaveBeenCalledWith(req, 'authz.denied', expect.objectContaining({
+      outcome: 'failure', affectedOrgId: ORG, details: expect.objectContaining({ method: 'GET', required: expect.stringContaining('scoped') }),
+    }));
   });
 });

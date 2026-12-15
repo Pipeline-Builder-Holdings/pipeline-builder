@@ -18,9 +18,9 @@
 import { describe, it, expect, jest } from '@jest/globals';
 import type { Response } from 'express';
 import {
-  AIConfigurationError, AIDisabledError, AIOutputInvalidError, AIProviderRequiredError, AskScheduledOffError, PlatformModelScheduledOffError,
+  AIConfigurationError, AIDisabledError, AIOutputInvalidError, AIProviderRequiredError, AskDisabledError, AskScheduledOffError, PlatformModelScheduledOffError,
 } from '../src/errors/app-errors.js';
-import { handleAIError } from '../src/helpers/sse-helpers.js';
+import { aiErrorCode, handleAIError } from '../src/helpers/sse-helpers.js';
 import { ErrorCode } from '../src/types/error-codes.js';
 
 function mockRes(headersSent = false) {
@@ -248,5 +248,36 @@ describe('handleAIError — the Platform model\'s availability', () => {
       expect(res.body.message).toBe(err.message);
       expect(res.body.details).toEqual({ resumesAt: '2026-12-16T13:00:00.000Z' });
     }
+  });
+});
+
+describe('ASK_DISABLED — the deployment turned Ask off', () => {
+  it('is a 503 with its own code and a sentence naming the help topics, whoever\'s key it is', () => {
+    const err = new AskDisabledError();
+    expect(err.name).toBe('AskDisabledError');
+    expect(err.statusCode).toBe(503);
+    expect(err.code).toBe(ErrorCode.ASK_DISABLED);
+    const res = mockRes();
+    handleAIError(res, err, 'fallback', undefined);
+    expect(res.statusCode).toBe(503);
+    expect(res.body.code).toBe('ASK_DISABLED');
+    expect(res.body.message).toMatch(/help topics/);
+  });
+});
+
+describe('aiErrorCode — the bounded code a failed AI call is metered and audited under', () => {
+  it('is the code handleAIError would answer with (ours, a provider status, or the fallback), and TIMEOUT for a timeout', () => {
+    expect(aiErrorCode(new AIOutputInvalidError('truncated', 'bad'))).toBe('AI_OUTPUT_INVALID');
+    expect(aiErrorCode(Object.assign(new Error('slow down'), { statusCode: 429 }))).toBe('RATE_LIMIT_EXCEEDED');
+    expect(aiErrorCode(Object.assign(new Error('boom'), { statusCode: 500 }))).toBe('SERVICE_UNAVAILABLE');
+    // A timeout shares the wire code of a provider 5xx; its label tells them apart.
+    expect(aiErrorCode(Object.assign(new Error('t'), { name: 'TimeoutError' }))).toBe('TIMEOUT');
+    expect(aiErrorCode(new AskDisabledError())).toBe('ASK_DISABLED');
+    expect(aiErrorCode(new Error('anything else'))).toBe('INTERNAL_ERROR');
+  });
+
+  it('unwraps the SDK\'s RetryError to the provider\'s last answer', () => {
+    const last = Object.assign(new Error('throttled'), { statusCode: 429 });
+    expect(aiErrorCode(Object.assign(new Error('retries'), { name: 'AI_RetryError', lastError: last }))).toBe('RATE_LIMIT_EXCEEDED');
   });
 });

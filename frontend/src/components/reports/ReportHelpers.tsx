@@ -6,6 +6,7 @@ import { usePolling } from '@/hooks/usePolling';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
+import { SegmentedFilter } from '@/components/ui/SegmentedFilter';
 import { downloadCsv } from '@/lib/csv-export';
 
 // ─── Formatting ─────────────────────────────────────────
@@ -217,11 +218,11 @@ export function DateRangePicker({ from, to, onFromChange, onToChange, maxRangeDa
  * 1,200 calls an hour for reports that move with pipeline runs, not seconds.
  */
 const REFRESH_OPTIONS = [
-  { label: 'Off', value: 0 },
-  { label: '1m', value: 60_000 },
-  { label: '5m', value: 300_000 },
-  { label: '15m', value: 900_000 },
-];
+  { label: 'Off', value: '0' },
+  { label: '1m', value: '60000' },
+  { label: '5m', value: '300000' },
+  { label: '15m', value: '900000' },
+] as const;
 
 interface AutoRefreshProps {
   onRefresh: () => void;
@@ -236,24 +237,15 @@ export function AutoRefresh({ onRefresh, loading }: AutoRefreshProps) {
 
   return (
     <div className="flex items-center gap-2">
-      <div className="flex items-center gap-1 border border-default rounded-lg overflow-hidden">
-        {REFRESH_OPTIONS.map((opt) => (
-          <button
-            key={opt.value}
-            type="button"
-            onClick={() => setInterval_(opt.value)}
-            className={`px-2 py-1 text-xs font-medium transition-colors ${
-              interval === opt.value
-                ? 'bg-brand-solid text-white'
-                : 'text-fg-muted hover:bg-surface-muted'
-            }`}
-          >
-            {opt.label}
-          </button>
-        ))}
-      </div>
+      {/* A named group of pressed/unpressed buttons: the cadence is said, not only coloured. */}
+      <SegmentedFilter
+        ariaLabel="Auto-refresh"
+        options={REFRESH_OPTIONS}
+        value={String(interval)}
+        onChange={(v) => setInterval_(Number(v))}
+      />
       {interval > 0 && (
-        <Timer className="w-3.5 h-3.5 text-brand animate-pulse" />
+        <Timer className="w-3.5 h-3.5 text-brand animate-pulse" aria-hidden="true" />
       )}
       {/* Icon-only, so it carries its own name — a screen reader otherwise
           announces an unnamed button. */}

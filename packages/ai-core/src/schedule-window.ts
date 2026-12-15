@@ -12,7 +12,7 @@
  */
 
 import {
-  civilIn, isUsableTimeZone, nextCronRun, parseCron, timeZoneAbbreviation, weekdayOf,
+  civilIn, isUsableTimeZone, nextCronRun, parseCron, previousCronRun, timeZoneAbbreviation, weekdayOf,
   type ParsedCron,
 } from '@pipeline-builder/api-core';
 
@@ -126,6 +126,18 @@ function daysPhrase(days: ReadonlySet<number>): string {
   return ` on ${names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`}`;
 }
 
+/**
+ * The first instant after `now` at which `cron` fires. `nextCronRun` alone
+ * searches from `now`'s CIVIL minute, so inside the hour after a spring-forward
+ * it skips a firing that was shifted out of the gap (02:30 → 03:30 EDT) when
+ * the clock already reads 03:10. Walking from two hours earlier finds it.
+ */
+function nextFiringAfter(cron: ParsedCron, now: Date, tz: string): Date | null {
+  let next = nextCronRun(cron, new Date(now.getTime() - 2 * 3_600_000), tz);
+  while (next && next.getTime() <= now.getTime()) next = nextCronRun(cron, next, tz);
+  return next;
+}
+
 /** A schedule evaluated at an instant, with what its sentences need. */
 export type EvaluatedSchedule =
   | { kind: 'always-on' }
@@ -140,13 +152,18 @@ export function evaluateSchedule(settings: ScheduleWindowSettings, now: Date): E
   if (!parsed.ok || !isUsableTimeZone(tz)) return { kind: 'always-on' };
   const s = parsed.schedule;
   const c = civilIn(now, tz);
-  const minute = c.hour * 60 + c.minute;
   const span = `${asClock(s.startMinute)}-${asClock(s.endMinute)} ${timeZoneAbbreviation(now, tz)}`;
-  const dayAllowed = s.days === null || s.days.has(weekdayOf(c));
-  if (dayAllowed && minute >= s.startMinute && minute < s.endMinute) {
-    return { kind: 'open', closesAt: nextCronRun(s.down, now, tz)! };
+  // Open iff UP fired more recently than DOWN, compared as INSTANTS, not civil
+  // minutes: on the fall-back day a DOWN in the repeated hour has already fired
+  // the first time round, so the second pass through that hour stays closed;
+  // on the spring-forward day an UP in the gap opens when the cron actually
+  // fires (the same instant `resumesAt` names), not as soon as the clock is past it.
+  const lastUp = previousCronRun(s.up, now, tz);
+  const lastDown = previousCronRun(s.down, now, tz);
+  if (lastUp && (!lastDown || lastUp.getTime() > lastDown.getTime())) {
+    return { kind: 'open', closesAt: nextFiringAfter(s.down, now, tz)! };
   }
-  const resumesAt = nextCronRun(s.up, now, tz)!;
+  const resumesAt = nextFiringAfter(s.up, now, tz)!;
   const r = civilIn(resumesAt, tz);
   const sameDay = r.year === c.year && r.month === c.month && r.day === c.day;
   const when = s.days === null ? span : `${span}${daysPhrase(s.days)},`;

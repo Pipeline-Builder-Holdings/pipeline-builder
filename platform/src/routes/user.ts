@@ -28,6 +28,7 @@ import {
   updatePreferences,
   updateUser,
 } from '../controllers/index.js';
+import { extendExportTimeout } from '../middleware/export-timeout.js';
 import { requireAuth } from '../middleware/index.js';
 
 const router: Router = Router();
@@ -43,7 +44,7 @@ router.get('/profile', requireAuth, getUser);
 router.patch('/profile', requireAuth, gateWhen('changes the sign-in email', changesOwnEmail, requireStepUp), audited('user.profile.update'), updateUser);
 
 /** GET /user/export - Download the caller's own data (step-up: bulk personal data). */
-router.get('/export', requireAuth, requireStepUp, audited('user.export'), exportOwnData);
+router.get('/export', requireAuth, extendExportTimeout, requireStepUp, audited('user.export'), exportOwnData);
 
 /** GET /user/account/deletion - What deleting the account would do (which owned
  *  orgs go with it, which block it). */

@@ -181,3 +181,27 @@ describe('changedAiProviderRegions (audit details)', () => {
     expect(JSON.stringify(changedAiProviderRegions({ [BEDROCK]: LONG_TERM, regions: { [BEDROCK]: REGION } }))).not.toContain('ABSK');
   });
 });
+
+describe('every provider key: no whitespace or control characters, at least 20 characters', () => {
+  const good = 'sk-' + 'a'.repeat(30);
+  it.each([
+    ['a trailing newline', good + '\n'],
+    ['a trailing space', good + ' '],
+    ['an inner tab', 'sk-' + 'a'.repeat(10) + '\t' + 'a'.repeat(10)],
+    ['all spaces', ' '.repeat(30)],
+    ['a control character', 'sk-' + 'a'.repeat(20) + '\u0007'],
+    ['too short', 'sk-' + 'a'.repeat(10)],
+  ])('refuses %s with ORG_AI_KEY_INVALID, storing nothing', async (_label, value) => {
+    for (const provider of ['anthropic', 'openai', 'google', 'xai']) {
+      const keys: Record<string, string | undefined> = {};
+      await expect(applyAIProviderKeyUpdates(keys, { [provider]: value }, 'org1')).rejects.toThrow(errors.ORG_AI_KEY_INVALID);
+      expect(keys).toEqual({});
+    }
+  });
+
+  it('stores a well-formed key', async () => {
+    const keys: Record<string, string | undefined> = {};
+    await applyAIProviderKeyUpdates(keys, { openai: good }, 'org1');
+    expect(keys.openai).toBe(`enc(${good.length})`);
+  });
+});

@@ -1,6 +1,6 @@
 // GENERATED FROM docs/ai-generation.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 767ee693f722221eb774e3c263526f0894dd8a80277ef8f057bce74d6b7798a8
+// SOURCE-SHA256: e473b705163997fad4c298e54ba7e37b89a96d6dad4fb06bb42fc53c84fea24b
 // SPDX-License-Identifier: Apache-2.0
 import { Sparkles } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -91,6 +91,10 @@ export const aiGenerationTopic: HelpTopic = {
         {
           "type": "text",
           "content": "The other providers are bring your own key (BYOK). A key comes from one of two places: an administrator saves one per provider under Settings → AI providers (an Amazon Bedrock key is saved with its region), or a user types one into the dialog for a single request. A service never reads a cloud provider key from its environment."
+        },
+        {
+          "type": "text",
+          "content": "On Settings → Organization → AI providers, Test key checks a saved key with one small call to its provider, and a new key is tested the same way before it is saved: a key the provider rejects is not saved, while a provider that cannot be reached does not block the save. The page also says whether the Platform model is the members' default right now, and why not when it is not. To move an Amazon Bedrock key to another region, choose Update, leave the key empty and pick the new region."
         }
       ],
       "anchor": "supported-ai-providers"
@@ -138,7 +142,11 @@ export const aiGenerationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Ask runs on the Platform model while it is available. While it is not, the panel opens on the help topics with the reason and a Use an AI provider button, which opens the model settings with no provider selected; you can send once a provider and key (and region) are set."
+          "content": "Ask runs on the Platform model while it is available. While it is not, the panel opens on the help topics with the reason and a Use an AI provider button, which opens the model settings with no provider selected; you can send once a provider and key (and region) are set. When your organization has saved a key, the button names it instead (Use your organization's Anthropic key) and selects that provider. An answer cut at the output cap, or an agent turn that ran out of steps, ends with \"Answer cut short. Ask a narrower question\"."
+        },
+        {
+          "type": "text",
+          "content": "Ask switched off by the deployment. With ASK_AGENT_ENABLED=false the panel offers help topics only, every question route answers 503 ASK_DISABLED before anything is reserved, and availability answers reason: 'disabled-by-deployment'. The ask-agent service still runs: it serves the Platform model's Bedrock proxy to pipeline, plugin and message."
         },
         {
           "type": "text",
@@ -156,7 +164,7 @@ export const aiGenerationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Background features have no picker. Stakeholder-report AI summaries are drafted only on a key your organization saved, for the provider the report names (chosen when drafting by hand, or set as the report's aiProvider for scheduled runs), with that provider's catalog default model. They never use the Platform model and never switch to another provider. With no provider set, or its key removed, the lead is asked to write the summary. The offers sentiment read is the platform's own: it sends masked support-ticket text to the Platform model (inside the platform's AWS account or cluster), charges no customer, and only ever holds an offer back. An operator turns it off with OFFERS_SENTIMENT_ENABLED=false."
+          "content": "Background features have no picker. Stakeholder-report AI summaries are drafted only on a key your organization saved, for the provider the report names (chosen when drafting by hand, or set as the report's aiProvider for scheduled runs), with that provider's catalog default model. They never use the Platform model and never switch to another provider. With no provider set, or its key removed, the lead is asked to write the summary. The offers sentiment read is the platform's own: it sends masked support-ticket text to the Platform model (inside the platform's AWS account or cluster), charges no customer, and only ever holds an offer back. It reads nothing for an organization that switched AI off. It reads cases updated in the window, any status, with their replies; a case scored 1–2 for satisfaction, or one still waiting past its first-response deadline, holds the offer back without asking the model. A model answer is cached for 24 hours per organization and evidence, so an unchanged set of cases is not read twice. An operator turns it off with OFFERS_SENTIMENT_ENABLED=false."
         }
       ],
       "anchor": "which-model-answers"

@@ -18,6 +18,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { jest, describe, it, expect, beforeEach, afterAll, beforeAll } from '@jest/globals';
 import { stubModule } from '@pipeline-builder/api-core/testing';
+import { aiRequestMetricsOver } from './helpers/ai-request-metrics.js';
 import { apiCoreMock } from './helpers/mock-api-core.js';
 
 let seenSignal: AbortSignal | undefined;
@@ -70,6 +71,7 @@ const streamHowTo = jest.fn((opts: { abortSignal?: AbortSignal }) => {
   };
 });
 jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipeline-builder/ai-core', {
+  AI_ROUTE_TIMEOUT_MS: 135_000,
   // Ask's own window: always on here (its behaviour is ai-core's schedule suite).
   askWindow: jest.fn(() => ({ state: 'always-on', message: null, resumesAt: null, closesAt: null })),
   resolveOrgModelSelection: jest.fn(async () => ({ model: { id: 'model' }, provider: 'anthropic', modelId: 'claude-sonnet-5-5', keySource: 'platform' })),
@@ -116,7 +118,9 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
 let realWithAiCallReservation: (...a: any[]) => unknown;
 let realReserveAiCallSlot: (...a: any[]) => unknown;
 jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', {
-  // The /availability per-user limiter, built when the Ask routes are; not under test here.
+  extendRequestTimeout: () => (_req: unknown, _res: unknown, next: () => void) => next(),
+  ...aiRequestMetricsOver({ incCounter: () => undefined, observe: () => undefined }),
+  // The /availability per-user limiter and the per-org question limit, built when the routes are; not under test here.
   rateLimitByOrg: () => (_req: unknown, _res: unknown, next: () => void) => next(),
   withAiCallReservation: (...a: any[]) => realWithAiCallReservation(...a),
   reserveAiCallSlot: (...a: any[]) => realReserveAiCallSlot(...a),
@@ -141,6 +145,7 @@ jest.unstable_mockModule('../src/services/internal-http.js', () => ({
   reportingClient: jest.fn(),
   quotaClient: jest.fn(),
   readInstanceEmailStatus: jest.fn(async () => 'enabled' as const),
+  GENERATION_TIMEOUT_MS: 150_000,
 }));
 const auditRecord = jest.fn();
 

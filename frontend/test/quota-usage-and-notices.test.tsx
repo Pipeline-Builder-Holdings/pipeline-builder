@@ -26,12 +26,14 @@ const getQuotaUsage = jest.fn<AnyFn>();
 const downloadQuotaUsageCsv = jest.fn<AnyFn>();
 const getQuotaNoticeSettings = jest.fn<AnyFn>();
 const updateQuotaNoticeSettings = jest.fn<AnyFn>();
+const rotateQuotaWebhookSecret = jest.fn<AnyFn>();
 jest.mock('@/lib/api', () => {
   const api = {
     getQuotaUsage: (...a: unknown[]) => getQuotaUsage(...a),
     downloadQuotaUsageCsv: (...a: unknown[]) => downloadQuotaUsageCsv(...a),
     getQuotaNoticeSettings: (...a: unknown[]) => getQuotaNoticeSettings(...a),
     updateQuotaNoticeSettings: (...a: unknown[]) => updateQuotaNoticeSettings(...a),
+    rotateQuotaWebhookSecret: (...a: unknown[]) => rotateQuotaWebhookSecret(...a),
   };
   return { __esModule: true, default: api };
 });
@@ -222,5 +224,32 @@ describe('QuotaNoticeSettingsCard — AI controls', () => {
     fireEvent.change(await screen.findByLabelText('Per-member share (%)'), { target: { value: '150' } });
     expect(screen.getByText(/whole number from 1 to 100/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save AI controls' })).toBeDisabled();
+  });
+});
+
+describe('QuotaNoticeSettingsCard — signed webhook', () => {
+  const settings = (over: Record<string, unknown> = {}) => ({
+    success: true,
+    data: { settings: { orgId: 'root', enabled: true, webhookUrl: null, thresholds: [80, 100], aiCallsPerMemberPct: null, aiTokenBudget: null, ...over } },
+  });
+  const secret = `whsec_${'k'.repeat(43)}`;
+
+  it('shows the signing secret ONCE when setting the webhook minted it', async () => {
+    getQuotaNoticeSettings.mockResolvedValue(settings());
+    updateQuotaNoticeSettings.mockResolvedValue({ success: true, data: { settings: {}, webhookSigningSecret: secret } });
+    render(<QuotaNoticeSettingsCard orgId="root" />);
+    fireEvent.change(await screen.findByLabelText(/webhook/i), { target: { value: 'https://hooks.example.com/q' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(secret)).toBeInTheDocument();
+  });
+
+  it('says the webhook is signed and rotates its secret', async () => {
+    getQuotaNoticeSettings.mockResolvedValue(settings({ webhookUrl: 'https://hooks.example.com/q', webhookSigned: true }));
+    rotateQuotaWebhookSecret.mockResolvedValue({ success: true, data: { settings: {}, webhookSigningSecret: secret } });
+    render(<QuotaNoticeSettingsCard orgId="root" />);
+    expect(await screen.findByText(/Signed: every event carries X-PB-Timestamp/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Rotate signing secret' }));
+    expect(await screen.findByText(secret)).toBeInTheDocument();
+    expect(rotateQuotaWebhookSecret).toHaveBeenCalledWith('root');
   });
 });

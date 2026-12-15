@@ -94,6 +94,9 @@ jest.unstable_mockModule('../src/controllers/alert-destinations.js', () => ({
   restoreAlertDestination: handler('restoreAlertDestination'),
   purgeAlertDestination: handler('purgeAlertDestination'),
   testAlertDestination: handler('testAlertDestination'),
+  resendAlertDestinationVerification: handler('resendAlertDestinationVerification'),
+  confirmAlertDestination: handler('confirmAlertDestination'),
+  rotateAlertDestinationSigningSecret: handler('rotateAlertDestinationSigningSecret'),
   alertWebhook: handler('alertWebhook'),
 }));
 

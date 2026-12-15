@@ -67,7 +67,7 @@ When validating an entity the engine merges:
 
 Results are cached per org + target (configurable TTL, default 60s), and caches are invalidated automatically on rule mutations and subscription changes.
 
-Inline validation on upload or create is synchronous and blocking. Existing entities are re-evaluated **asynchronously**: plugin and pipeline mutations enqueue events on a Redis-backed BullMQ queue that a background worker drains under each event's own tenant scope. Bulk and scheduled scans reuse the same engine to sweep an org's entire inventory.
+Inline validation on upload or create is synchronous and blocking. Existing entities are re-evaluated **asynchronously**: plugin and pipeline mutations enqueue events on a Redis-backed BullMQ queue that a background worker drains under each event's own tenant scope. Bulk and scheduled scans reuse the same engine to sweep an org's entire inventory. A scan counts the org's entities first (the total, and the safety bound, come from that count), then reads and evaluates them one keyset page at a time — only the columns a rule or a derived fact reads — so memory holds one page, not the whole estate. Its duration is recorded on `compliance_scan_duration_seconds{target, outcome}`.
 
 ## Configuration
 
@@ -81,7 +81,7 @@ Inline validation on upload or create is synchronous and blocking. Existing enti
    ```
 
 4. **Create or subscribe to rules.** Author org-scoped rules with `POST /compliance/rules`, or browse `GET /compliance/published-rules` and subscribe. **Subscriptions start inactive** — activate the ones you want enforced.
-5. **Preview before enabling.** `POST /compliance/subscriptions/preview/impact` reports how many of your existing entities a rule would fail, with samples, before it starts blocking anything. It evaluates them exactly as enforcement does, derived fields included, and also reports `fieldAbsent` (entities missing a field the rule reads) and `notEvaluated` (entities a derived field couldn't be resolved for).
+5. **Preview before enabling.** `POST /compliance/subscriptions/preview/impact` reports how many of your existing entities a rule would fail, with samples, before it starts blocking anything. It evaluates them exactly as enforcement does, derived fields included, and also reports `fieldAbsent` (entities missing a field the rule reads) and `notEvaluated` (entities a derived field couldn't be resolved for). It is the most expensive read a member can make, so it is limited to **10 per minute per organization** (`429` past it) and stops evaluating when the caller disconnects; the `sampleAttributes` dry run on `POST /compliance/subscriptions/preview` has its own 60-per-minute bucket.
 6. **Set the notification preference** with `PUT /compliance/notification-preferences` (org admin/owner). `notifyOnBlock` is on by default; `notifyOnWarning` is opt-in.
 7. **Add a scan schedule** if you want recurring sweeps: `POST /compliance/scan-schedules` with a standard 5-field cron expression, read in **UTC**. Month and weekday names (`JAN`, `MON`) and the macros `@daily`, `@weekly`, `@monthly`, `@yearly` and `@hourly` are accepted.
 8. **Tune the limits** if the defaults don't suit — regex length, attribute depth and key count, scan concurrency, retention. See [Environment Variables](#environment-variables).
@@ -380,7 +380,7 @@ When a check **blocks** an operation (and, opt-in, when it raises non-blocking *
 |---------|------|-------|
 | In-app inbox | Always (when the severity gate passes) | Posted to the org's message inbox |
 | Email | When `emailEnabled` | Sent to `targetUsers`, or all org admins when unset. The platform service owns delivery + recipient resolution (compliance has no mail transport) |
-| Webhook | When `webhookUrl` is set | `POST`s the notification JSON; signed `X-PB-Signature: sha256=<hmac>` when `webhookSecret` is set |
+| Webhook | When `webhookUrl` is set | `POST`s the notification JSON; signed when `webhookSecret` is set: `X-PB-Timestamp` (unix seconds) and `X-PB-Signature: sha256=<hmac of "timestamp.body">` (see [verifying a signed webhook](notifications.md#organization-alert-destinations)) |
 
 **Digest batching** — `digestMode` is `immediate` (default), `daily`, or `weekly`. Under `daily`/`weekly`, notifications are parked and a background scheduler aggregates them into a single digest per window. The scheduler uses a Redis leader lock so that with multiple compliance replicas only one pod flushes per window (the scan scheduler is guarded the same way). Tune via `DIGEST_SCHEDULER_INTERVAL_MS`, `DIGEST_LOCK_TTL_MS`, and `SCAN_LOCK_TTL_MS` (see [Environment Variables](#environment-variables)).
 
@@ -494,8 +494,8 @@ Add your own by creating `deploy/compliance/standard/rules/<name>/rule.json` + `
 | `COMPLIANCE_MAX_ATTRIBUTE_KEYS` | `100` | Max number of attribute keys evaluated |
 | `COMPLIANCE_SCAN_CONCURRENCY` | `10` | Concurrent entities evaluated per bulk scan |
 | `COMPLIANCE_SCAN_PROGRESS_BATCH_SIZE` | `10` | Scan progress flush batch size |
-| `COMPLIANCE_SCAN_ENTITY_PAGE_SIZE` | `1000` | Page size when a scan reads a target's entities (every page is evaluated) |
-| `COMPLIANCE_SCAN_ENTITY_MAX_TOTAL` | `100000` | Most entities one scan reads per target; over it the scan fails rather than truncating |
+| `COMPLIANCE_SCAN_ENTITY_PAGE_SIZE` | `1000` | Page size when a scan reads a target's entities (each page is evaluated before the next is read; every page is evaluated) |
+| `COMPLIANCE_SCAN_ENTITY_MAX_TOTAL` | `100000` | Most entities one scan evaluates per target, checked against the up-front count; over it the scan fails before evaluating anything rather than truncating |
 | `COMPLIANCE_NOTIFY_TIMEOUT_MS` | `5000` | Per-channel notification delivery timeout |
 | `COMPLIANCE_SCAN_SWEEP_BATCH_SIZE` | `10` | Scans and schedules picked up per scheduler tick (1–1000) |
 | `COMPLIANCE_DIGEST_PAGE_SIZE` | `500` | Notifications in one digest (1–10000) |

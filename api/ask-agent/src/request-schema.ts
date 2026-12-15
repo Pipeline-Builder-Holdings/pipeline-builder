@@ -27,7 +27,8 @@ export const AskBodySchema = z.object({
   // is refused here rather than carried that far.
   provider: z.string().max(64).optional(),
   model: z.string().max(256).optional(),
-  apiKey: z.string().max(1000).optional(),
+  // A blank key is a 400, never "no key": that would quietly bill the org's saved key.
+  apiKey: z.string().trim().min(1, 'apiKey must not be blank (omit it to use the organization\'s key)').max(1000).optional(),
   /**
    * The AWS region of a BYOK Amazon Bedrock key — required exactly when
    * `provider === 'amazon-bedrock'` carries an `apiKey` (the generators' own rule,
@@ -67,15 +68,28 @@ export const ASK_DOC_ID_PATTERN = /^[A-Za-z0-9/_.-]+\.md(#[a-z0-9-]+)?$/;
  * answer cited (`authentication.md`), which name the thing to fix and are not
  * user input.
  */
+/**
+ * Why a reader marked an answer "not helpful" — an allowlist, so the reason
+ * carries no free text either. `unanswered` = "Didn't answer".
+ */
+export const ASK_FEEDBACK_REASONS = ['wrong', 'outdated', 'unanswered'] as const;
+
 export const AskFeedbackSchema = z.object({
-  kind: z.enum(['answer', 'help-search-miss']),
+  /** `answer-reason`: the optional reason given after a thumbs-down, sent as
+   *  its own record so the vote itself is counted once. */
+  kind: z.enum(['answer', 'answer-reason', 'help-search-miss']),
   /** Required for `answer`; meaningless for a search miss. */
   rating: z.enum(['up', 'down']).optional(),
+  /** Required for `answer-reason`. */
+  reason: z.enum(ASK_FEEDBACK_REASONS).optional(),
   /** Doc ids the rated answer cited. Bounded — an answer cites a handful. */
   sources: z.array(z.string().max(200).regex(ASK_DOC_ID_PATTERN, 'each source must be a doc id (e.g. authentication.md)')).max(20).optional(),
 }).refine((v) => v.kind !== 'answer' || v.rating !== undefined, {
   message: 'rating is required when kind is "answer"',
   path: ['rating'],
+}).refine((v) => v.kind !== 'answer-reason' || v.reason !== undefined, {
+  message: 'reason is required when kind is "answer-reason"',
+  path: ['reason'],
 });
 
 /**

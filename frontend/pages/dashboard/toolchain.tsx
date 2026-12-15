@@ -21,13 +21,11 @@
  */
 
 import { useState } from 'react';
-import { Wrench } from 'lucide-react';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
 import { useFetch } from '@/hooks/useFetch';
 import { useGroupedUrlTab } from '@/hooks/useGroupedUrlTab';
 import { AccessDenied } from '@/components/ui/AccessDenied';
 import { DashboardLayout } from '@/components/ui/DashboardLayout';
-import { EmptyState } from '@/components/ui/EmptyState';
 import { InlineLoading, LoadingPage } from '@/components/ui/Loading';
 import { RetryError } from '@/components/ui/RetryError';
 import { GroupedTabs, type GroupedTabItem } from '@/components/ui/GroupedTabs';
@@ -39,7 +37,6 @@ import { ToolchainCleanupPanel } from '@/components/toolchain/ToolchainCleanupPa
 import { ToolchainFixesCard } from '@/components/toolchain/ToolchainFixesCard';
 import { ToolchainHistoryPanel } from '@/components/toolchain/ToolchainHistoryPanel';
 import { ToolchainReleasesPanel } from '@/components/toolchain/ToolchainReleasesPanel';
-import { isSystemOrgActive } from '@/lib/ecosystem-access';
 import api from '@/lib/api';
 import { hasPermission } from '@/lib/auth-helpers';
 import { formatError } from '@/lib/constants';
@@ -69,7 +66,10 @@ export default function ToolchainConsolePage() {
   const { tab, section, select } = useGroupedUrlTab(TOOLCHAIN_TABS);
   const [picked, setPicked] = useState<string | null>(null);
 
-  const allowed = isReady && isSystemOrgActive(user);
+  // The page gate (nav: `toolchain:operate`, `systemOrgOnly`) has refused
+  // everyone else by the time the guard is ready, a deep link from a tenant org
+  // included.
+  const allowed = isReady;
   const releases = useFetch(
     async (signal) => {
       const { data } = await api.listToolchainReleases({ signal });
@@ -102,13 +102,7 @@ export default function ToolchainConsolePage() {
 
   return (
     <DashboardLayout title="Toolchain" subtitle="Managed pipeline toolchain releases, canary and the platform default">
-      {!allowed ? (
-        <EmptyState
-          icon={Wrench}
-          title="Not available"
-          description="The Toolchain console is only available in the system organization, to holders of the toolchain:operate permission (Platform Operator)."
-        />
-      ) : !view ? (
+      {!view ? (
         releases.error
           ? <RetryError message={formatError(releases.error, 'Could not load toolchain releases')} onRetry={releases.refetch} />
           : <InlineLoading className="py-6 text-sm text-fg-muted" />

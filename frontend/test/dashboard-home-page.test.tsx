@@ -16,11 +16,14 @@
 import { localDay } from '../src/lib/local-day';
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import { GIT_URL_CREDENTIALS_MESSAGE } from '@pipeline-builder/api-core/pipeline-source';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { mockAuthGuard, pageToast } from './helpers/pageMocks';
 import { apiFn, resetApiMock } from './helpers/apiMock';
+import { __resetUnreadCountStoreForTests, setUnreadCount } from '../src/lib/unread-count-store';
 
 jest.mock('@/lib/api', () => require('./helpers/apiMock').apiMockModule());
+// The unread-count store reads through the session client: the same mock.
+jest.mock('@/lib/api/session-client', () => require('./helpers/apiMock').apiMockModule());
 jest.mock('@/hooks/useAuthGuard', () => require('./helpers/pageMocks').authGuardModule());
 // The pipeline editor's Toolchain selector reads the active org (it re-reads on an org switch).
 jest.mock('@/hooks/useAuth', () => require('./helpers/pageMocks').authModule(() => ({ user: { organizationId: 'org-1' } })));
@@ -66,6 +69,7 @@ const PROPS = { project: 'web', organization: 'acme', synth: { source: { type: '
 
 beforeEach(() => {
   resetApiMock();
+  __resetUnreadCountStoreForTests();
   try { localStorage.clear(); } catch { /* none */ }
   mockAuthGuard({ user: { id: 'u1', organizationId: 'org-1', username: 'dana' }, can: () => true });
   apiFn('getExecutionCount').mockResolvedValue({ success: true, data: { pipelines: EXEC } });
@@ -77,7 +81,21 @@ beforeEach(() => {
 });
 
 describe('dashboard home — member', () => {
+  it('shows the shared unread count, follows it, and sends no request of its own', async () => {
+    setUnreadCount(2);
+    render(<DashboardPage />);
+    expect(await screen.findByText('unread messages')).toBeInTheDocument();
+    expect(screen.getByText('2')).toBeInTheDocument();
+    // A mark-read (or SSE update) moves the sidebar badge; the tile follows it.
+    act(() => setUnreadCount(1));
+    expect(await screen.findByText('unread message')).toBeInTheDocument();
+    // The layout polls the count; the page must not fetch a second copy.
+    expect(apiFn('getUnreadCount')).not.toHaveBeenCalled();
+  });
+
   it('shows recent runs, the inbox, stats and the trend; the window re-reads the report', async () => {
+    // The layout's poll has published the count to the shared store.
+    setUnreadCount(3);
     render(<DashboardPage />);
     expect(await screen.findByText('7')).toBeInTheDocument(); // pipeline total, not the 2 in the exec report
     expect(screen.getByText('15')).toBeInTheDocument(); // total executions

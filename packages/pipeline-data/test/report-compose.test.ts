@@ -383,6 +383,12 @@ describe('composeSnapshot', () => {
     expect(note.message).toContain('Read the counts, not the rate');
   });
 
+  it('stores the sample size on the section, so a snapshot reader can hedge it', async () => {
+    const source = stubSource({ getExecutionCount: [{ total: 250 }] });
+    const snap = await composeSnapshot(['execution_count'], opts({ source }));
+    expect(snap.sections[0]?.sampleSize).toBe(250);
+  });
+
   it('does not flag a healthy sample', async () => {
     const source = stubSource({ getExecutionCount: [{ total: 250 }] });
     const snap = await composeSnapshot(['execution_count'], opts({ source }));

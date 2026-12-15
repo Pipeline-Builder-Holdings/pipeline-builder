@@ -254,6 +254,14 @@ export async function fetchUsageProfile(orgId: string, auth: string): Promise<Us
   return data?.profile ?? null;
 }
 
+/**
+ * Switch the account's expansion offers OFF (`POST /quotas/internal/:orgId/offers-opt-out`),
+ * on an offer email's verified one-click unsubscribe. True when quota confirmed it.
+ */
+export async function optOutOfOffers(orgId: string, auth: string): Promise<boolean> {
+  return (await getContractJson(config.quotaService, QUOTA_INTERNAL.offersOptOut, orgId, auth)) !== null;
+}
+
 /** Seats held against members who actually used them, over a window. */
 export interface SeatActivityRead {
   orgId: string;

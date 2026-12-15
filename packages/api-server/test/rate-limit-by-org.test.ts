@@ -14,9 +14,19 @@ import type { Request, RequestHandler, Response } from 'express';
 import { apiCoreMock } from './helpers/mock-api-core.js';
 
 const mockSendError = jest.fn<AnyFn>();
+const mockEmitCounter = jest.fn<AnyFn>();
+const mockRateLimitWarn = jest.fn<AnyFn>();
 
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   sendError: mockSendError,
+  emitCounter: mockEmitCounter,
+  // Capture the limiter telemetry logger's warnings; every other logger is a no-op stub.
+  createLogger: (name: string) => ({
+    debug: jest.fn(),
+    info: jest.fn(),
+    error: jest.fn(),
+    warn: name === 'rate-limit' ? mockRateLimitWarn : jest.fn(),
+  }),
   // In-memory store path (no Redis configured).
   createEnvRedisClient: () => null,
   // A request is a service principal iff we tagged it so.
@@ -53,7 +63,7 @@ function run(mw: RequestHandler, req: MockReq): Promise<{ nexted: boolean }> {
 }
 
 describe('rateLimitByOrg', () => {
-  beforeEach(() => { mockSendError.mockReset(); });
+  beforeEach(() => { mockSendError.mockReset(); mockEmitCounter.mockReset(); mockRateLimitWarn.mockReset(); });
 
   it('allows up to the cap then 429s the same org', async () => {
     const mw = rateLimitByOrg({ name: 'test-a', max: 2, windowMs: 60_000 });
@@ -125,6 +135,23 @@ describe('rateLimitByOrg', () => {
     const mw = rateLimitByOrg({ name: 'test-broken-open', max: 1, windowMs: 60_000 });
     expect((await run(mw, { ip: '10.0.0.1', user: { organizationId: 'org-1' } })).nexted).toBe(true);
     expect(mockSendError).not.toHaveBeenCalled();
+  });
+
+  it('a store error that fails open is counted per limiter and warned once a minute, not per request', async () => {
+    const mw = rateLimitByOrg({ name: 'test-broken-metric', max: 1, windowMs: 60_000 });
+    for (let i = 0; i < 3; i++) await run(mw, { ip: '10.0.0.1', user: { organizationId: 'org-1' } });
+    const storeErrors = mockEmitCounter.mock.calls.filter(([n]) => n === 'api_rate_limit_store_errors_total');
+    expect(storeErrors).toHaveLength(3);
+    expect(storeErrors[0][1]).toEqual({ limiter: 'test-broken-metric' });
+    expect(mockRateLimitWarn).toHaveBeenCalledTimes(1);
+    expect(mockRateLimitWarn.mock.calls[0][1]).toEqual(expect.objectContaining({ limiter: 'test-broken-metric' }));
+  });
+
+  it('counts each 429 on api_rate_limit_rejected_total by limiter name', async () => {
+    const mw = rateLimitByOrg({ name: 'test-reject-metric', max: 1, windowMs: 60_000 });
+    await run(mw, { ip: '10.0.0.1', user: { organizationId: 'org-r' } });
+    await run(mw, { ip: '10.0.0.1', user: { organizationId: 'org-r' } });
+    expect(mockEmitCounter).toHaveBeenCalledWith('api_rate_limit_rejected_total', { limiter: 'test-reject-metric' });
   });
 
   it('failClosed: a store error refuses the request with 503 (never unlimited), the cap still applies', async () => {

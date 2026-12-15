@@ -13,24 +13,33 @@
  * picked implicitly). Both windows are ai-core's readings, so the panel, the
  * pickers and the server's 409/503 cannot disagree.
  *
+ * Ahead of both windows sits the deployment's own switch, `ASK_AGENT_ENABLED`
+ * (`config.enabled`): false turns Ask off outright, whatever the windows say.
+ *
  * What stays here is Ask's own use of them:
  *  - {@link askModelAvailability}: `GET /ask-agent/availability` asks BEFORE a
  *    question is sent, so the panel can open on help topics with the reason:
- *    `ask-scheduled-off` (Ask's window is closed: `requiresProvider: false`, no
+ *    `disabled-by-deployment` (`ASK_AGENT_ENABLED=false`: `requiresProvider:
+ *    false`), `ask-scheduled-off` (Ask's window is closed: `requiresProvider: false`, no
  *    provider would help), else `own-key-only` / `scheduled-off` for the
  *    Platform model (`requiresProvider: true`, since a turn naming no provider
  *    would be refused with 409 `AI_PROVIDER_REQUIRED`).
- *  - {@link assertAskOpen}: the question routes refuse outside Ask's window
- *    with 503 `ASK_SCHEDULED_OFF` before anything is resolved or reserved.
- *  - {@link failureKind}: whether a failed turn was one of the two windows, so
- *    it is metered apart from errors.
+ *  - {@link assertAskOpen}: the question routes refuse on a deployment that
+ *    turned Ask off (503 `ASK_DISABLED`) and outside Ask's window (503
+ *    `ASK_SCHEDULED_OFF`), before anything is resolved or reserved.
+ *  - {@link failureKind}: whether a failed turn was the switch or one of the two
+ *    windows, so it is metered apart from errors.
  */
 
 import { askWindow, platformModelWindow } from '@pipeline-builder/ai-core';
-import { AskScheduledOffError, ErrorCode } from '@pipeline-builder/api-core';
+import { AskDisabledError, AskScheduledOffError, ErrorCode } from '@pipeline-builder/api-core';
+
+import { config } from '../config.js';
 
 /** Why the assistant cannot answer, when it cannot. */
 export type AskUnavailableReason =
+  /** This deployment turned Ask off (`ASK_AGENT_ENABLED=false`): no question is taken, and nothing brings it back but the operator. */
+  | 'disabled-by-deployment'
   /** Ask is outside its own window (`ASK_AGENT_SCHEDULE_*`): no question is taken, whatever the provider. Comes back by itself (`resumesAt`). */
   | 'ask-scheduled-off'
   /** The Platform model is disabled: this deployment has no model of its own, so a turn must name a provider and key. */
@@ -46,6 +55,8 @@ export type AskAvailability =
     readonly available: true;
     /** When Ask's own window closes (ISO). Present only while a scheduled window is open. */
     readonly closesAt?: string;
+    /** The org's `aiCalls` are spent: a Platform-model question would 429 (set by the route). */
+    readonly aiCallsExhausted?: boolean;
   }
   | {
     readonly available: false;
@@ -59,6 +70,13 @@ export type AskAvailability =
      * the Platform model is unavailable, false while Ask's own window is closed.
      */
     readonly requiresProvider?: boolean;
+    /**
+     * Provider ids the organization has saved a key for (set by the route, only
+     * while a provider would help): what the panel can offer in one click.
+     */
+    readonly orgProviders?: readonly string[];
+    /** The org's `aiCalls` are spent: a Platform-model question would 429 (set by the route). */
+    readonly aiCallsExhausted?: boolean;
   };
 
 /**
@@ -71,6 +89,9 @@ export type AskAvailability =
  * @param now - Injectable clock.
  */
 export function askModelAvailability(now: Date = new Date()): AskAvailability {
+  if (!config.enabled) {
+    return { available: false, reason: 'disabled-by-deployment', message: ASK_DISABLED_MESSAGE, requiresProvider: false };
+  }
   const ask = askWindow(now);
   if (ask.state === 'closed') {
     return {
@@ -97,25 +118,32 @@ export function askModelAvailability(now: Date = new Date()): AskAvailability {
   return ask.closesAt ? { available: true, closesAt: ask.closesAt } : { available: true };
 }
 
+/** What the panel and a refused question are told on a deployment with `ASK_AGENT_ENABLED=false`. */
+export const ASK_DISABLED_MESSAGE = 'The assistant is turned off on this deployment. The help topics cover the same material.';
+
 /**
- * Refuse a question outside Ask's own window: throws 503 `ASK_SCHEDULED_OFF`
- * (with `details.resumesAt`), whatever the provider or key. The question routes
- * call it before a model is resolved, so nothing is reserved or charged.
+ * Refuse a question Ask does not take right now, whatever the provider or key:
+ * 503 `ASK_DISABLED` on a deployment with `ASK_AGENT_ENABLED=false`, else 503
+ * `ASK_SCHEDULED_OFF` (with `details.resumesAt`) outside Ask's own window. The
+ * question routes call it before a model is resolved, so nothing is reserved or
+ * charged.
  *
  * @param now - Injectable clock.
  */
 export function assertAskOpen(now: Date = new Date()): void {
+  if (!config.enabled) throw new AskDisabledError(ASK_DISABLED_MESSAGE);
   const ask = askWindow(now);
   if (ask.state === 'closed') throw new AskScheduledOffError(ask.message ?? '', ask.resumesAt);
 }
 
 /**
- * Which window, if either, a failed turn ran into: Ask's own (503
- * `ASK_SCHEDULED_OFF`) or the Platform model's (503 `PLATFORM_MODEL_SCHEDULED_OFF`).
- * Null for anything else.
+ * Which deliberate setting, if any, a failed turn ran into: the deployment's
+ * switch (503 `ASK_DISABLED`), Ask's own window (503 `ASK_SCHEDULED_OFF`) or the
+ * Platform model's (503 `PLATFORM_MODEL_SCHEDULED_OFF`). Null for anything else.
  */
-export function failureKind(error: unknown): 'ask_scheduled_off' | 'scheduled_off' | null {
+export function failureKind(error: unknown): 'ask_disabled' | 'ask_scheduled_off' | 'scheduled_off' | null {
   const code = (error as { code?: unknown } | null)?.code;
+  if (code === ErrorCode.ASK_DISABLED) return 'ask_disabled';
   if (code === ErrorCode.ASK_SCHEDULED_OFF) return 'ask_scheduled_off';
   if (code === ErrorCode.PLATFORM_MODEL_SCHEDULED_OFF) return 'scheduled_off';
   return null;

@@ -51,7 +51,12 @@ export interface CallOptions {
    * the ordinary {@link HTTP_TIMEOUT_MS}.
    */
   generation?: boolean;
+  /** An explicit per-call timeout (ms), overriding the one `generation` picks (a turn with less time left than that). */
+  timeoutMs?: number;
 }
+
+/** The circuit-breaker route class of a delegated generation (api-core `circuitBreakerKey`). */
+export const GENERATION_BREAKER_CLASS = 'ai-generation';
 
 /** Minimal service client that forwards the caller's Authorization header. */
 export interface ServiceClient {
@@ -152,7 +157,12 @@ function makeClient(host: string, port: number, authHeader: string, onBehalf?: O
       // The marker is minted per call (it expires in 120 s; a turn can run longer).
       headers: { Authorization: authHeader, ...(onBehalf ? onBehalfHeaders(onBehalf) : {}) },
       ...(requestId ? { requestId } : {}),
-      timeout: opts.generation ? GENERATION_TIMEOUT_MS : HTTP_TIMEOUT_MS,
+      timeout: opts.timeoutMs ?? (opts.generation ? GENERATION_TIMEOUT_MS : HTTP_TIMEOUT_MS),
+      // A delegated generation's failures (an unusable answer, the Platform
+      // model's window closing, one tenant's broken key, a provider brownout)
+      // trip their OWN breaker on the peer, never the default one every read tool
+      // shares: five failed drafts must not take list/inspect down for everyone.
+      ...(opts.generation ? { breakerClass: GENERATION_BREAKER_CLASS } : {}),
       // No automatic retries: every call already sits inside a model turn with its
       // own budget, a GET retried twice at 30 s would triple a hung peer's cost,
       // and a 429 is a quota REFUSAL the tool must report (with its code), not a

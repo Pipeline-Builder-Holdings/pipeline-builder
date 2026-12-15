@@ -74,8 +74,10 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({ recor
 
 // scan-executor imports incCounter from api-server; stub it so the real
 // api-server module (and its api-core named imports) isn't linked in.
+const mockObserve = jest.fn();
 jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', {
   incCounter: (...args: unknown[]) => mockIncCounter(...args),
+  observe: (...args: unknown[]) => mockObserve(...args),
 }));
 
 jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@pipeline-builder/pipeline-data', {
@@ -145,6 +147,7 @@ describe('executeScan', () => {
     mockResolveParentOrgId.mockResolvedValue(undefined);
     mockRecordAudit.mockClear();
     mockIncCounter.mockClear();
+    mockObserve.mockClear();
   });
 
   it('exits early when scan does not exist', async () => {
@@ -206,8 +209,7 @@ describe('executeScan', () => {
       [{ id: 'scan-1' }], // totalEntities (guarded on running)
     ];
     selectResults = [
-      // entities for plugin target
-      [{ id: 'p1', name: 'p1' }, { id: 'p2', name: 'p2' }],
+      [{ n: 2 }], // count(*) for the plugin target
     ];
     mockFindActiveByOrgAndTarget.mockResolvedValue([]);
 
@@ -215,6 +217,8 @@ describe('executeScan', () => {
 
     expect(mockFindActiveByOrgAndTarget).toHaveBeenCalledWith('org-1', 'plugin', undefined);
     expect(mockEvaluateRules).not.toHaveBeenCalled();
+    // Nothing to evaluate, so no entity row is loaded at all — the count is the answer.
+    expect(dbSelect).toHaveBeenCalledTimes(1);
     // Atomic claim + totalEntities update + final "completed" update.
     expect(dbUpdate).toHaveBeenCalled();
   });
@@ -224,7 +228,7 @@ describe('executeScan', () => {
       [{ id: 'scan-1', status: 'running', orgId: 'team-1', target: 'plugin', userId: 'u', triggeredBy: 'scheduled' }],
       [{ id: 'scan-1' }], // totalEntities (guarded on running)
     ];
-    selectResults = [[]]; // no entities → still resolves rules once
+    selectResults = [[{ n: 0 }]]; // no entities → still resolves rules once
     mockResolveParentOrgId.mockResolvedValue('root-1');
     mockFindActiveByOrgAndTarget.mockResolvedValue([]);
 
@@ -240,6 +244,7 @@ describe('executeScan', () => {
       [{ id: 'scan-1' }], // totalEntities (guarded on running)
     ];
     selectResults = [
+      [{ n: 1 }], // count(*)
       [{ id: 'p1', name: 'p1' }],
       [], // exemptions fetch
     ];
@@ -264,7 +269,7 @@ describe('executeScan', () => {
       [{ id: 'scan-1', status: 'running', orgId: 'org-1', target: 'plugin', userId: 'u', triggeredBy: 'manual' }],
       [{ id: 'scan-1' }],
     ];
-    selectResults = [[{ id: 'p1', name: 'p1' }], []];
+    selectResults = [[{ n: 1 }], [{ id: 'p1', name: 'p1' }], []];
     mockFindActiveByOrgAndTarget.mockResolvedValue([{ id: 'rule-1' }]);
     mockEvaluateRules.mockReturnValue({ blocked: false, violations: [], warnings: [], rulesEvaluated: 1 });
     let releaseAudit!: () => void;
@@ -285,7 +290,7 @@ describe('executeScan', () => {
       [{ id: 'scan-1', status: 'running', orgId: 'org-1', target: 'plugin', userId: 'u', triggeredBy: 'manual' }],
       [{ id: 'scan-1' }],
     ];
-    selectResults = [[{ id: 'p1', name: 'p1' }], []];
+    selectResults = [[{ n: 1 }], [{ id: 'p1', name: 'p1' }], []];
     mockFindActiveByOrgAndTarget.mockResolvedValue([{ id: 'rule-1' }]);
     mockEvaluateRules.mockReturnValue({ blocked: false, violations: [], warnings: [{ ruleName: 'w' }], rulesEvaluated: 1 });
     mockLogComplianceCheck.mockRejectedValueOnce(new Error('db down'));
@@ -300,6 +305,7 @@ describe('executeScan', () => {
       [{ id: 'scan-1' }], // totalEntities (guarded on running)
     ];
     selectResults = [
+      [{ n: 1 }],
       [{ id: 'p1', name: 'p1' }],
       [],
     ];
@@ -323,6 +329,7 @@ describe('executeScan', () => {
       [{ id: 'scan-1' }], // totalEntities (guarded on running)
     ];
     selectResults = [
+      [{ n: 1 }],
       [{ id: 'p1', name: 'p1' }],
       [],
     ];
@@ -345,7 +352,7 @@ describe('executeScan', () => {
       [{ id: 'scan-1', status: 'running', orgId: 'org-1', target: 'plugin', userId: 'u', triggeredBy: 'manual' }],
     ];
     selectResults = [
-      [{ id: 'p1', name: 'p1' }], // entities
+      [{ n: 1 }], // count(*)
     ];
     // findActive throws, executor enters catch → marks failed
     mockFindActiveByOrgAndTarget.mockRejectedValue(new Error('rule lookup down'));
@@ -372,9 +379,11 @@ describe('executeScan', () => {
     // ENTITY_PAGE_SIZE is 2 for this suite: a full page (2 rows) forces another
     // fetch; the short page (1 row) ends pagination. 3 entities across 2 pages.
     selectResults = [
+      [{ n: 3 }], // count(*)
       [{ id: 'p1', name: 'p1' }, { id: 'p2', name: 'p2' }], // page 1 (full → keep paging)
+      [], // page 1's exemptions
       [{ id: 'p3', name: 'p3' }], // page 2 (short → stop)
-      [], // exemptions fetch
+      [], // page 2's exemptions
     ];
     mockFindActiveByOrgAndTarget.mockResolvedValue([{ id: 'rule-1' }]);
     mockEvaluateRules.mockReturnValue({ blocked: false, violations: [], warnings: [], rulesEvaluated: 1 });
@@ -400,6 +409,7 @@ describe('executeScan', () => {
       [{ id: 'scan-1' }], // totalEntities (guarded on running)
     ];
     selectResults = [
+      [{ n: 1 }], // count(*)
       [{ id: 'p1', name: 'p1' }], // entities (single short page)
       new Error('exemption store transient error'), // exemption fetch REJECTS
     ];
@@ -418,24 +428,23 @@ describe('executeScan', () => {
     expect(updateSets.some((s) => s.status === 'completed')).toBe(false);
   });
 
-  // Seven entities across three pages (page size 2 → 2,2,2,1) evaluated in
-  // batches of 3 → processed 3, 6, 7. With a progress interval of 4 a modulo
-  // cadence never lands on a multiple of 4 until the final batch; the
-  // since-last-write counter writes after 6 and again after the last batch.
-  it('writes progress every PROGRESS_BATCH_SIZE entities even when batches do not divide it', async () => {
+  // Seven entities across four pages (page size 2 → 2,2,2,1), each page evaluated as
+  // it arrives → processed 2, 4, 6, 7. With a progress interval of 4 the
+  // since-last-write counter writes after 4 and again after the last page.
+  it('writes progress every PROGRESS_BATCH_SIZE entities, and after the last page', async () => {
     updateReturning = [
       [{ id: 'scan-1', status: 'running', orgId: 'org-1', target: 'plugin', userId: 'u', triggeredBy: 'manual' }],
       [{ id: 'scan-1' }], // totalEntities (guarded on running)
-      [{ id: 'scan-1' }], // progress after 6
-      [{ id: 'scan-1' }], // progress after 7 (last batch)
+      [{ id: 'scan-1' }], // progress after 4
+      [{ id: 'scan-1' }], // progress after 7 (last page)
       [{ id: 'scan-1' }], // completion
     ];
     selectResults = [
-      [{ id: 'p1' }, { id: 'p2' }],
-      [{ id: 'p3' }, { id: 'p4' }],
-      [{ id: 'p5' }, { id: 'p6' }],
-      [{ id: 'p7' }],
-      [], // exemptions
+      [{ n: 7 }],
+      [{ id: 'p1' }, { id: 'p2' }], [],
+      [{ id: 'p3' }, { id: 'p4' }], [],
+      [{ id: 'p5' }, { id: 'p6' }], [],
+      [{ id: 'p7' }], [],
     ];
     mockFindActiveByOrgAndTarget.mockResolvedValue([{ id: 'rule-1' }]);
     mockEvaluateRules.mockReturnValue({ blocked: false, violations: [], warnings: [], rulesEvaluated: 1 });
@@ -445,7 +454,7 @@ describe('executeScan', () => {
     const progress = updateSets
       .filter((s) => s.status === undefined && 'processedEntities' in s)
       .map((s) => s.processedEntities);
-    expect(progress).toEqual([6, 7]);
+    expect(progress).toEqual([4, 7]);
     expect(updateSets.find((s) => s.status === 'completed')).toMatchObject({ processedEntities: 7, passCount: 7 });
   });
 
@@ -456,20 +465,21 @@ describe('executeScan', () => {
       [], // first progress write matches no running row → cancelled
     ];
     selectResults = [
-      [{ id: 'p1' }, { id: 'p2' }],
-      [{ id: 'p3' }, { id: 'p4' }],
-      [{ id: 'p5' }, { id: 'p6' }],
-      [{ id: 'p7' }],
-      [], // exemptions
+      [{ n: 7 }],
+      [{ id: 'p1' }, { id: 'p2' }], [],
+      [{ id: 'p3' }, { id: 'p4' }], [],
+      [{ id: 'p5' }, { id: 'p6' }], [],
+      [{ id: 'p7' }], [],
     ];
     mockFindActiveByOrgAndTarget.mockResolvedValue([{ id: 'rule-1' }]);
     mockEvaluateRules.mockReturnValue({ blocked: false, violations: [], warnings: [], rulesEvaluated: 1 });
 
     await executeScan('scan-1');
 
-    // Stopped at the first progress write (after 6 entities); the 7th never ran.
-    expect(mockEvaluateRules).toHaveBeenCalledTimes(6);
-    // 4 entity pages + 1 exemption fetch — no status SELECTs between batches.
+    // Stopped at the first progress write (after 4 entities); the rest never ran —
+    // and the pages after it were never even loaded.
+    expect(mockEvaluateRules).toHaveBeenCalledTimes(4);
+    // The count + 2 entity pages + their 2 exemption fetches — no status SELECTs between batches.
     expect(dbSelect).toHaveBeenCalledTimes(5);
     // Never stamped completed or failed over the cancellation.
     expect(updateSets.some((s) => s.status === 'completed' || s.status === 'failed')).toBe(false);
@@ -483,7 +493,7 @@ describe('executeScan', () => {
       [{ id: 'scan-1', status: 'running', orgId: 'org-1', target: 'plugin', userId: 'u', triggeredBy: 'manual' }],
       [], // totalEntities matches no running row → cancelled
     ];
-    selectResults = [[{ id: 'p1' }], []];
+    selectResults = [[{ n: 1 }]];
     mockFindActiveByOrgAndTarget.mockResolvedValue([{ id: 'rule-1' }]);
     mockEvaluateRules.mockReturnValue({ blocked: true, violations: [{ ruleId: 'rule-1' }], warnings: [], rulesEvaluated: 1 });
 
@@ -503,7 +513,7 @@ describe('executeScan', () => {
       [{ id: 'scan-1' }],
       [{ id: 'scan-1' }],
     ];
-    selectResults = [[{ id: 'p1' }], []];
+    selectResults = [[{ n: 1 }], [{ id: 'p1' }], []];
     mockFindActiveByOrgAndTarget.mockResolvedValue([{ id: 'rule-1' }]);
     mockEvaluateRules.mockImplementation(() => { throw new Error('bad rule'); });
 
@@ -519,8 +529,8 @@ describe('executeScan', () => {
       [{ id: 'scan-1' }], // totalEntities (guarded on running)
     ];
     selectResults = [
-      [], // plugin entities
-      [], // pipeline entities
+      [{ n: 0 }], // plugin count
+      [{ n: 0 }], // pipeline count
     ];
     mockFindActiveByOrgAndTarget.mockResolvedValue([]);
 
@@ -529,5 +539,56 @@ describe('executeScan', () => {
     expect(mockFindActiveByOrgAndTarget).toHaveBeenCalledTimes(2);
     expect(mockFindActiveByOrgAndTarget).toHaveBeenCalledWith('org-1', 'plugin', undefined);
     expect(mockFindActiveByOrgAndTarget).toHaveBeenCalledWith('org-1', 'pipeline', undefined);
+  });
+
+  it('evaluates each page BEFORE the next is loaded (memory holds one page, not the estate)', async () => {
+    updateReturning = [
+      [{ id: 'scan-1', status: 'running', orgId: 'org-1', target: 'plugin', userId: 'u', triggeredBy: 'rule-dry-run' }],
+      [{ id: 'scan-1' }], [{ id: 'scan-1' }], [{ id: 'scan-1' }],
+    ];
+    selectResults = [[{ n: 3 }], [{ id: 'p1' }, { id: 'p2' }], [], [{ id: 'p3' }], []];
+    mockFindActiveByOrgAndTarget.mockResolvedValue([{ id: 'rule-1' }]);
+    const selectsAtEvaluation: number[] = [];
+    mockEvaluateRules.mockImplementation(() => {
+      selectsAtEvaluation.push(dbSelect.mock.calls.length);
+      return { blocked: false, violations: [], warnings: [], rulesEvaluated: 1 };
+    });
+
+    await executeScan('scan-1');
+
+    // p1, p2 evaluated after count + page 1 + its exemptions (3 selects) — before page 2.
+    expect(selectsAtEvaluation).toEqual([3, 3, 5]);
+  });
+
+  it('writes the total from a count BEFORE any entity is loaded', async () => {
+    updateReturning = [
+      [{ id: 'scan-1', status: 'running', orgId: 'org-1', target: 'plugin', userId: 'u', triggeredBy: 'rule-dry-run' }],
+      [{ id: 'scan-1' }], [{ id: 'scan-1' }], [{ id: 'scan-1' }],
+    ];
+    selectResults = [[{ n: 1 }], [{ id: 'p1' }], []];
+    mockFindActiveByOrgAndTarget.mockResolvedValue([{ id: 'rule-1' }]);
+    mockEvaluateRules.mockReturnValue({ blocked: false, violations: [], warnings: [], rulesEvaluated: 1 });
+
+    await executeScan('scan-1');
+
+    // The second UPDATE (after the claim) is the total, and only the count had run then.
+    expect(updateSets[1]).toEqual({ totalEntities: 1 });
+  });
+
+  it('observes the scan duration by target and terminal outcome', async () => {
+    updateReturning = [
+      [{ id: 'scan-1', status: 'running', orgId: 'org-1', target: 'plugin', userId: 'u', triggeredBy: 'manual' }],
+      [{ id: 'scan-1' }], [{ id: 'scan-1' }],
+    ];
+    selectResults = [[{ n: 0 }]];
+    mockFindActiveByOrgAndTarget.mockResolvedValue([]);
+    await executeScan('scan-1');
+    expect(mockObserve).toHaveBeenCalledWith('compliance_scan_duration_seconds', { target: 'plugin', outcome: 'completed' }, expect.any(Number));
+
+    // Nothing claimed → nothing observed.
+    mockObserve.mockClear();
+    updateReturning = [[]];
+    await executeScan('scan-2');
+    expect(mockObserve).not.toHaveBeenCalled();
   });
 });

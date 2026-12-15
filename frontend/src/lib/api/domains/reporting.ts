@@ -178,6 +178,8 @@ interface IngestHealth {
   forwarded: number | null;
   /** Cumulative events dropped — non-zero means data loss upstream of the reports. */
   dropped: number | null;
+  /** Events the ingest refused (and the forwarder dropped) since its previous heartbeat. */
+  refused?: number | null;
 }
 
 /**

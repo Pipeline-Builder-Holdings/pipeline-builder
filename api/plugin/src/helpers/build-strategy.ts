@@ -60,6 +60,8 @@ export interface BuildDeps {
    * stream by the worker so the user sees build progress, not just a final status.
    */
   onLine?: BuildLineSink;
+  /** Aborted when the build is cancelled: kills the build / push process in flight. */
+  signal?: AbortSignal;
 }
 
 interface BaseBuildStrategy {
@@ -130,7 +132,7 @@ const buildImageStrategy: ImageBuildStrategy = {
   },
   async produceImage(req, deps) {
     const buildkitAddr = await deps.getBuildkitAddr();
-    return buildAndPush(req, { buildkitAddr, buildSize: deps.buildSize, onLine: deps.onLine });
+    return buildAndPush(req, { buildkitAddr, buildSize: deps.buildSize, onLine: deps.onLine, signal: deps.signal });
   },
 };
 
@@ -149,7 +151,7 @@ const prebuiltStrategy: ImageBuildStrategy = {
     if (!existsSync(tarPath)) {
       throw new Error('Prebuilt plugin is missing image.tar in ZIP archive');
     }
-    return loadAndPush(tarPath, req.name, req.version, req.registry, req.orgId, { onLine: deps.onLine });
+    return loadAndPush(tarPath, req.name, req.version, req.registry, req.orgId, { onLine: deps.onLine, signal: deps.signal });
   },
 };
 

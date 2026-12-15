@@ -34,6 +34,7 @@ import type { ComposedSection } from '@/lib/api/domains/stakeholder-reports';
 import { getSharedReport, sharedReportPdfUrl, type SharedReport } from '@/lib/api/domains/stakeholder-reports-public';
 import { ApiError } from '@/lib/api/errors';
 import { tokenFromQuery } from '@/lib/plugin-submissions/status';
+import { formatDate } from '@/lib/format';
 
 type State =
   | { kind: 'loading' }
@@ -145,7 +146,7 @@ function ReadOnlyReport({ report, expiresAt, token }: {
             <CalendarDays className="mr-1.5 inline h-4 w-4" aria-hidden="true" />
             {report.periodLabel}
             {report.version > 1 && <> · revision {report.version}</>}
-            {report.publishedAt && <> · published {new Date(report.publishedAt).toLocaleDateString()}</>}
+            {report.publishedAt && <> · published {formatDate(report.publishedAt)}</>}
           </p>
         </div>
         {/* A LINK, not a button calling fetch. The reader has no session, so there is no
@@ -192,7 +193,7 @@ function ReadOnlyReport({ report, expiresAt, token }: {
       {/* Said plainly, because a reader who bookmarks this will otherwise find it broken
           later and assume something went wrong. */}
       <p className="text-xs text-fg-muted">
-        This link expires on {new Date(expiresAt).toLocaleDateString()}. The numbers above are
+        This link expires on {formatDate(expiresAt)}. The numbers above are
         frozen for the period shown and will not change.
       </p>
     </>

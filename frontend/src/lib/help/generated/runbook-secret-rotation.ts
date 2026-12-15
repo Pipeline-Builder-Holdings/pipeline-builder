@@ -1,6 +1,6 @@
 // GENERATED FROM docs/runbooks/secret-rotation.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 49b9644572a85dbd9ec5b0bcbf9d1ab5b5dc6f380a880de12bb1562fcc8a0cd4
+// SOURCE-SHA256: 110884f4020b3edafaefa1754c34aa3ce055389fa64fcf8d8f7d035fcba65c56
 // SPDX-License-Identifier: Apache-2.0
 import { KeyRound } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -868,6 +868,10 @@ export const runbookSecretRotationTopic: HelpTopic = {
         {
           "type": "text",
           "content": "kms:Decrypt grant): that is not counted as unreadable secrets. The check fails, the sweep reports a failed cycle, and the check runs again after a 5-minute lease. Fix KMS access first (POST .../kms-config/test)."
+        },
+        {
+          "type": "text",
+          "content": "Between checks (a customer disables or revokes their CMK later), an AI request for that org reads its key through GET /internal/ai/keys and gets 409 ORG_AI_KEY_UNREADABLE instead of a bare 500, audited as org.ai-key.read with details.outcome: 'unreadable' and counted in platform_org_ai_key_reads_total{provider,result=\"unreadable\"} (beside ok, not_found and forbidden; access reads are platform_org_ai_access_reads_total{result}). The AI settings page shows the key as readable: false. A sustained unreadable rate for one org is the customer's KMS key, not a platform bug."
         },
         {
           "type": "text",

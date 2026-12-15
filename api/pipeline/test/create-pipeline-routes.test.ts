@@ -153,7 +153,9 @@ jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipe
   },
 }));
 
+const mockDescribeOperations = jest.fn<AnyFn>(() => ({ errors: [], warnings: [] }));
 jest.unstable_mockModule('@pipeline-builder/pipeline-core', () => stubModule('@pipeline-builder/pipeline-core', {
+  describeOperationsMetadata: (...a: unknown[]) => mockDescribeOperations(...a),
   replaceNonAlphanumeric: jest.fn((str: string, replacement: string) =>
     str.replace(/[^a-zA-Z0-9]/g, replacement),
   ),
@@ -729,6 +731,31 @@ describe('POST /pipelines (create) — the source must be deployable', () => {
       message: expect.stringContaining('source connection'),
     }));
     expect(mockCreateAsDefault).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /pipelines (create) — operations metadata', () => {
+  const handler = getHandler('post', '/');
+  const props = { synth: { source: { type: 'github', options: { repo: 'acme/app', branch: 'main' } }, plugin: { name: 'cdk-synth' } } };
+  beforeEach(() => { jest.clearAllMocks(); insertedResult = true; mockDescribeOperations.mockImplementation(() => ({ errors: [], warnings: [] })); });
+
+  it('refuses operations metadata the deploy would fail on (400 PIPELINE_OPERATIONS_INVALID), before reserving quota', async () => {
+    const errors = [{ key: 'aws:cdk:operations:artifactretentiondays', message: 'retention "0" must be a whole number of days, at least 1' }];
+    mockDescribeOperations.mockImplementation(() => ({ errors, warnings: [] }));
+    const res = mockRes();
+    await handler(mockReq({ body: { project: 'my-project', props } }), res);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'PIPELINE_OPERATIONS_INVALID', errors }));
+    expect(mockReserveQuota).not.toHaveBeenCalled();
+    expect(mockCreateAsDefault).not.toHaveBeenCalled();
+  });
+
+  it('returns its warnings with the created pipeline', async () => {
+    mockDescribeOperations.mockImplementation(() => ({ errors: [], warnings: [{ key: 'aws:cdk:notifications:events', message: '"FAILURE" is not an event name' }] }));
+    const res = mockRes();
+    await handler(mockReq({ body: { project: 'my-project', props } }), res);
+    const body = (res.json as any).mock.calls[0][0];
+    expect(JSON.stringify(body)).toContain('\\"FAILURE\\" is not an event name');
   });
 });
 

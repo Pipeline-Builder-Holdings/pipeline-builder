@@ -86,6 +86,12 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
     for (const item of items) await fn(item);
   },
   logAuditEvent,
+  // The step-up gate, as its contract: 401 STEP_UP_REQUIRED unless the request
+  // carries a (here: fake) verified `X-Step-Up-Token`.
+  requireStepUp: (req: { headers: Record<string, unknown> }, res: Res, next: () => void) => (
+    req.headers['x-step-up-token'] === 'ok'
+      ? next()
+      : res.status(401).json({ success: false, message: 'Re-verify to continue', code: 'STEP_UP_REQUIRED' })),
 }));
 
 // SUT + express imported AFTER mocks are registered (ESM linking order).
@@ -105,7 +111,8 @@ let baseUrl: string;
  * principal, not for the permission the test is about.
  */
 const SYSTEM_ORG = '000000000000000000000001';
-const MFA_SESSION = { organizationId: SYSTEM_ORG, aal: 2, principalType: 'user' as const, token_use: 'access' as const };
+// `auth_time` is "now": the one-manifest DELETE demands a sign-in from the last 15 minutes.
+const MFA_SESSION = { organizationId: SYSTEM_ORG, aal: 2, principalType: 'user' as const, token_use: 'access' as const, auth_time: Math.floor(Date.now() / 1000) };
 
 // Every identity is a member of the system org on an MFA-grade session, so the
 // ONLY thing that differs between them is which registry permission they hold —
@@ -162,11 +169,13 @@ const req = async (
   path: string,
   who: string | undefined,
   body?: unknown,
+  stepUp = false,
 ) => {
   const res = await fetch(`${baseUrl}${path}`, {
     method,
     headers: {
       ...(who ? { 'x-test-user': who } : {}),
+      ...(stepUp ? { 'x-step-up-token': 'ok' } : {}),
       ...(body ? { 'content-type': 'application/json' } : {}),
     },
     ...(body ? { body: JSON.stringify(body) } : {}),
@@ -192,9 +201,16 @@ describe('registry:read gate — GET /api/images (representative read)', () => {
 });
 
 describe('registry:purge gate — DELETE /api/images/:name (representative purge)', () => {
-  it('allows a superadmin (implicit-all)', async () => {
-    const { status } = await req('DELETE', '/api/images/library%2Ffoo', 'super');
+  it('allows a superadmin (implicit-all) who has stepped up', async () => {
+    const { status } = await req('DELETE', '/api/images/library%2Ffoo', 'super', undefined, true);
     expect(status).toBe(200);
+  });
+
+  it('refuses the whole-repo delete without a step-up (401), on an aal2 session of any age', async () => {
+    const { status, body } = await req('DELETE', '/api/images/library%2Ffoo', 'super');
+    expect(status).toBe(401);
+    expect(body.code).toBe('STEP_UP_REQUIRED');
+    expect(listTags).not.toHaveBeenCalled();
   });
 
   it('rejects an authenticated non-superadmin without registry:purge (403)', async () => {
@@ -216,6 +232,22 @@ describe('registry:purge gate — DELETE /api/images/:name (representative purge
     expect(status).toBe(403);
     expect(body.message).toMatch(/registry:purge/);
     expect(listTags).not.toHaveBeenCalled();
+  });
+});
+
+describe('registry:purge + recent sign-in — DELETE /api/images/:name/manifests/:reference', () => {
+  it('refuses a manifest delete on a session signed in more than 15 minutes ago (401 REAUTH_REQUIRED)', async () => {
+    USERS.stale = { ...MFA_SESSION, isSuperAdmin: true, auth_time: Math.floor(Date.now() / 1000) - 16 * 60 };
+    const { status, body } = await req('DELETE', '/api/images/library%2Ffoo/manifests/1.0', 'stale');
+    expect(status).toBe(401);
+    expect(body.code).toBe('REAUTH_REQUIRED');
+    expect(getManifest).not.toHaveBeenCalled();
+  });
+
+  it('lets a recently signed-in superadmin through WITHOUT a step-up (bulk delete issues many)', async () => {
+    const { status } = await req('DELETE', '/api/images/library%2Ffoo/manifests/1.0', 'super');
+    expect(status).not.toBe(401);
+    expect(getManifest).toHaveBeenCalled();
   });
 });
 

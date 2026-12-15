@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { AlertTriangle, ArrowDown, ArrowRight, ArrowUp, Download, Link2, Lock, Sparkles, Trash2 } from 'lucide-react';
 import { AIDisabledNotice } from '@/components/ui/AIServedBy';
 import { AIQuotaHint } from '@/components/ui/AIQuotaHint';
@@ -14,6 +15,7 @@ import { CopyButton } from '@/components/ui/CopyButton';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import { FormField } from '@/components/ui/FormField';
 import { InfoAlert } from '@/components/ui/InfoAlert';
+import { RetryError } from '@/components/ui/RetryError';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { useAIQuota } from '@/hooks/useAIQuota';
@@ -24,6 +26,8 @@ import api from '@/lib/api';
 import { formatAIError } from '@/lib/ai-errors';
 import { ApiError } from '@/lib/api/errors';
 import { formatError } from '@/lib/constants';
+import { formatDate } from '@/lib/format';
+import { orgSettingsHref } from '@/lib/org-settings-sections';
 import { triggerBlobDownload } from '@/lib/download';
 import { DeliveryStatus } from './DeliveryStatus';
 import type {
@@ -217,7 +221,7 @@ function ShareLinks({ runId, published, canShare, readOnly, externalSharing }: {
                 <span className="ml-2">
                   {link.viewCount} {link.viewCount === 1 ? 'view' : 'views'}
                   {link.redactNames && ' · names and error messages hidden'}
-                  {' · expires '}{new Date(link.expiresAt).toLocaleDateString()}
+                  {' · expires '}{formatDate(link.expiresAt)}
                 </span>
               </span>
               {!link.revokedAt && (
@@ -262,7 +266,7 @@ function periodRange(start: string, endExclusive: string, timeZone?: string): st
       return new Date(ms).toLocaleDateString(undefined, timeZone ? { timeZone } : undefined);
     } catch {
       // An unknown zone name: the viewer's zone beats no date at all.
-      return new Date(ms).toLocaleDateString();
+      return formatDate(ms);
     }
   };
   return `${fmt(Date.parse(start))} – ${fmt(Date.parse(endExclusive) - 1)}`;
@@ -282,11 +286,11 @@ interface ReportReviewProps {
 
 /** Why there is no "Draft with AI": summaries are drafted only on the organization's own saved key. */
 export const REPORT_NO_ORG_KEY_MESSAGE =
-  'AI drafting uses your organization\'s own AI provider key, and none is saved. An organization administrator can add a provider key in Settings → Organization → AI providers. Until then, write the summary yourself.';
+  'AI drafting uses your organization\'s own AI provider key, and none is saved. An organization administrator can add a provider key in the AI providers settings. Until then, write the summary yourself.';
 
 /** The org's AI config could not be read, so there is no saved key to name. */
 const REPORT_AI_CONFIG_UNREADABLE =
-  'Your organization\'s AI providers could not be read, so AI drafting is unavailable right now. Reload to try again, or write the summary yourself.';
+  'Your organization\'s AI providers could not be read, so AI drafting is unavailable right now. Retry, or write the summary yourself.';
 
 /**
  * The review screen: the numbers beside the editable summary.
@@ -308,6 +312,10 @@ export function ReportReview({ run, canAuthor, canShare, externalSharing, readOn
   const [notice, setNotice] = useState<string | null>(null);
   const [drafting, setDrafting] = useState(false);
   const [draftNotice, setDraftNotice] = useState<string | null>(null);
+  // The STORED draft (a scheduled run's, or a manual one never saved into the notes)
+  // is offered until the lead uses it, dismisses it, or drafts a new one here.
+  const [storedDraftHandled, setStoredDraftHandled] = useState(false);
+  const dismiss = useFormState();
   const published = run.status === 'published';
 
   // The org's AI switch and saved keys, read up front so a disabled org sees a
@@ -341,6 +349,7 @@ export function ReportReview({ run, canAuthor, canShare, externalSharing, readOn
       const data = res.data;
       if (data?.drafted) {
         setNotes(data.aiDraft);
+        setStoredDraftHandled(true);
         setDraftNotice('Drafted by AI — review it against the numbers, edit, then save.');
       } else if (data) {
         if (data.reason === 'ai_disabled') setAiRefusedDisabled(true);
@@ -362,6 +371,34 @@ export function ReportReview({ run, canAuthor, canShare, externalSharing, readOn
   };
 
   useEffect(() => { setNotes(run.leadNotes ?? ''); }, [run.id, run.leadNotes]);
+  useEffect(() => { setStoredDraftHandled(false); }, [run.id, run.aiDraft]);
+
+  // A stored draft that is not already what the notes say. Shown as its own block, never
+  // pasted into the box unasked: the lead's saved words are the approved narrative.
+  const storedDraft = !published && canAuthor && !storedDraftHandled && run.aiDraft
+    && run.aiDraft !== (run.leadNotes ?? '') && run.aiDraft !== notes
+    ? run.aiDraft
+    : null;
+  // Why there is no draft, when the last attempt (often a scheduled one nobody watched)
+  // was refused. The org-switch and no-key reasons have their own notices below.
+  const refusal = !published && canAuthor && !run.aiDraft && !draftNotice
+    && run.aiDraftRefusal && run.aiDraftRefusal.reason !== 'ai_disabled' && run.aiDraftRefusal.reason !== 'no_org_key'
+    ? run.aiDraftRefusal
+    : null;
+
+  const applyStoredDraft = () => {
+    if (!run.aiDraft) return;
+    setNotes(run.aiDraft);
+    setStoredDraftHandled(true);
+    setDraftNotice('Drafted by AI — review it against the numbers, edit, then save.');
+  };
+
+  const dismissStoredDraft = async () => {
+    await dismiss.run(
+      async () => { await api.dismissReportAIDraft(run.id); },
+      { onSuccess: () => { setStoredDraftHandled(true); onChanged(); } },
+    );
+  };
   // Publish sends the STORED summary (the route takes no body), so an edit — or
   // an AI draft — still sitting in the box would silently not be what the
   // recipients get, in a delivery that cannot be recalled. Save it first.
@@ -483,13 +520,39 @@ export function ReportReview({ run, canAuthor, canShare, externalSharing, readOn
             placeholder="We paused deploys on Tuesday for the database migration, which is most of the dip."
           />
         </FormField>
+        {storedDraft && (
+          <div className="mt-2 rounded-lg border border-default p-3" data-testid="stored-ai-draft">
+            <p className="flex items-center gap-1.5 text-sm font-medium text-fg">
+              <Sparkles className="h-4 w-4" aria-hidden="true" />
+              AI draft (not reviewed)
+            </p>
+            <p className="mt-1 whitespace-pre-wrap text-sm text-fg-muted">{storedDraft}</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button size="sm" variant="secondary" onClick={applyStoredDraft} readOnly={readOnly} data-testid="use-ai-draft">
+                Use AI draft
+              </Button>
+              <Button size="sm" variant="secondary" onClick={dismissStoredDraft} loading={dismiss.loading} readOnly={readOnly} data-testid="dismiss-ai-draft">
+                Dismiss
+              </Button>
+            </div>
+            <ErrorAlert message={dismiss.error} onDismiss={dismiss.reset} />
+          </div>
+        )}
+        {refusal && <InfoAlert message={`No AI draft: ${refusal.message}`} className="mt-2" />}
         <ErrorAlert message={form.error ?? publish.error} onDismiss={() => { form.reset(); publish.reset(); }} />
         {form.success && <p className="text-xs text-success-strong" role="status">{form.success}</p>}
         {notice && <InfoAlert message={notice} className="mt-2" />}
         {draftNotice && !aiDisabled && <InfoAlert message={draftNotice} className="mt-2" />}
         {!published && canAuthor && snapshot && aiDisabled && <AIDisabledNotice className="mt-2" />}
-        {!published && canAuthor && snapshot && !aiDisabled && noOrgKey && <InfoAlert message={REPORT_NO_ORG_KEY_MESSAGE} className="mt-2" />}
-        {!published && canAuthor && snapshot && !aiDisabled && configUnreadable && <InfoAlert message={REPORT_AI_CONFIG_UNREADABLE} className="mt-2" />}
+        {!published && canAuthor && snapshot && !aiDisabled && noOrgKey && (
+          <InfoAlert
+            className="mt-2"
+            message={<><span>{REPORT_NO_ORG_KEY_MESSAGE}</span>{' '}<Link href={orgSettingsHref('ai')} className="text-link">Open AI providers settings</Link></>}
+          />
+        )}
+        {!published && canAuthor && snapshot && !aiDisabled && configUnreadable && (
+          <RetryError className="mt-2" message={REPORT_AI_CONFIG_UNREADABLE} onRetry={() => { void orgKeys.refetch(); }} />
+        )}
         {!published && canAuthor && snapshot && canDraftWithAI && (
           <>
             <AIQuotaHint quota={quota} keySource="org" className="mt-2" />

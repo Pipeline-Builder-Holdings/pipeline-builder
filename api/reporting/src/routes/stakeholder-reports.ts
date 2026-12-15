@@ -139,6 +139,11 @@ const transferBody = z.object({
 
 const notesBody = z.object({
   leadNotes: z.string().max(10_000).optional(),
+  /**
+   * Only `null`: the lead DISMISSES the stored AI draft. A draft is never written
+   * through this route — only `POST /runs/:id/summary` produces one.
+   */
+  aiDraft: z.null().optional(),
 }).strict();
 
 const runBody = z.object({
@@ -223,6 +228,8 @@ function runView(r: ReportRun, opts: { snapshot?: boolean } = {}) {
     status: r.status,
     leadNotes: r.leadNotes,
     aiDraft: r.aiDraft,
+    // Why the last draft attempt produced none (a scheduled one included), or null.
+    aiDraftRefusal: r.aiDraftRefusal ?? null,
     failureReason: r.failureReason,
     publishedAt: r.publishedAt?.toISOString() ?? null,
     publishedBy: r.publishedBy,
@@ -572,6 +579,7 @@ export function createStakeholderReportRoutes(): Router {
         definition,
         ...(label ? { periodLabel: label } : {}),
         ...(regenerate ? { regenerate } : {}),
+        trigger: 'manual',
         features: req.user?.features ?? [],
         // The STRICT subtree read rather than the request-driven `rollupIds`: the
         // scope lives on the DEFINITION, not in a query parameter, and an
@@ -630,10 +638,14 @@ export function createStakeholderReportRoutes(): Router {
    * that saving a copy for yourself is the same decision as sending it outside the company,
    * and it is not — the sharing boundary is the LINK, which has its own permission.
    *
-   * THE INTERNAL COPY IS THE FULL ONE: real names, and the executive summary. A member
-   * already sees both on the review page, so withholding them from the file would make the
-   * download strictly less useful than the screen without protecting anything. The shared
-   * copy, which is the one that leaves, is rendered separately and carries less.
+   * THE INTERNAL COPY HAS REAL NAMES. A member already sees them on the review page, so
+   * withholding them from the file would make the download strictly less useful than the
+   * screen without protecting anything. The shared copy, which is the one that leaves, is
+   * rendered separately and carries less.
+   *
+   * NEVER THE AI DRAFT. The lead's saved notes are the approved narrative; the raw draft is
+   * unreviewed model text that can contradict the lead's edit (or repeat it word for word
+   * once accepted), and a downloaded file gets forwarded as if it were the report.
    */
   router.get('/runs/:id/pdf',
     requirePermission('reports:read'),
@@ -659,11 +671,10 @@ export function createStakeholderReportRoutes(): Router {
         version: run.version,
         publishedAt: run.publishedAt?.toISOString() ?? null,
         leadNotes: run.leadNotes,
-        executiveSummary: run.aiDraft,
         snapshot: run.snapshot as unknown as Parameters<typeof renderReportHtml>[0]['snapshot'],
         renderedAt: new Date().toISOString(),
       });
-      const result = await renderPdf(html);
+      const result = await renderPdf(html, { source: 'member' });
       if (!result.ok) return sendPdfRefusal(res, result);
       emitCounter('report_pdf_downloaded_total', { source: 'member' });
       ctx.log('COMPLETED', 'Served report PDF', { runId: run.id, ms: result.ms, bytes: result.pdf.length });
@@ -738,6 +749,17 @@ export function createStakeholderReportRoutes(): Router {
           ErrorCode.CONFLICT,
         );
       }
+      // A version a regenerate replaced can never be published (the publish route
+      // refuses it), so a draft for it is a paid call nobody can use.
+      if (run.supersededBy) {
+        return sendError(res, 409, 'A newer version of this report exists — draft the summary on that one instead.', ErrorCode.CONFLICT);
+      }
+      // The rollup grant could have been withdrawn since the run was composed: its
+      // snapshot carries the descendant teams' figures, and sending them to a provider
+      // is reading them. The same re-check the compose route makes.
+      const definition = await stakeholderReportStore.requireDefinition(orgId, run.definitionId);
+      const rollupRefused = refuseUnauthorizedRollup(req, definition.scope.kind);
+      if (rollupRefused) return sendError(res, 403, rollupRefused, ErrorCode.INSUFFICIENT_PERMISSIONS);
       // The named provider must be one of the org's saved keys (400 otherwise). With AI
       // switched off, or no saved key at all, the draft answers its own refusal
       // (`ai_disabled` first, then `no_org_key`) as a 200 like every other refusal —

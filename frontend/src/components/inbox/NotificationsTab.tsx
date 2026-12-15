@@ -17,6 +17,7 @@ import { TAP_TARGET } from '@/components/ui/responsive';
 import api from '@/lib/api';
 import { queries } from '@/lib/api-cache';
 import { remediationHref } from '@/lib/remediation-basics';
+import { refreshUnreadCount, useUnreadCount } from '@/lib/unread-count-store';
 import type { PluginRemediationDto } from '@/types/plugin-remediation';
 import type { LucideIcon } from 'lucide-react';
 
@@ -129,12 +130,20 @@ export default function NotificationsTab() {
     return res.data;
   }, [active, canReviewCompliance]);
 
-  // Unread messages — a single summary item.
+  // Unread messages — a single summary item. The COUNT shown is the shared
+  // store's (the sidebar badge's), so a mark-read or SSE update moves both
+  // together; this read only refreshes that store and records whether the
+  // source answered, which the store does not keep.
+  const { unreadCount } = useUnreadCount();
   const unread = useFetch(async () => {
     if (!active || !canReadMessages) return null;
-    const res = await api.getUnreadCount();
-    if (!(res.success && res.data)) throw new Error('source unavailable');
-    return res.data.count ?? 0;
+    const count = await refreshUnreadCount(async () => {
+      const res = await api.getUnreadCount();
+      if (!(res.success && res.data)) throw new Error('source unavailable');
+      return res.data.count ?? 0;
+    });
+    if (count === null) throw new Error('source unavailable');
+    return count;
   }, [active, canReadMessages]);
 
   // Plugin security fixes that need someone (approval, owner, paused rollout, rollbacks).
@@ -196,17 +205,17 @@ export default function NotificationsTab() {
     if (!canReadMessages) return undefined;
     if (unread.error) return null;
     if (unread.data == null) return undefined;
-    return unread.data > 0
+    return unreadCount > 0
       ? [{
         id: 'messages:unread',
         kind: 'messages',
-        title: `${unread.data} unread message${unread.data === 1 ? '' : 's'}`,
+        title: `${unreadCount} unread message${unreadCount === 1 ? '' : 's'}`,
         href: '/dashboard/inbox?tab=messages',
         severity: 'low',
         icon: MessageSquare,
       }]
       : [];
-  }, [canReadMessages, unread.data, unread.error]);
+  }, [canReadMessages, unread.data, unread.error, unreadCount]);
 
   const remediationItems = useMemo((): InboxItem[] | null | undefined => {
     if (!canReadPlugins) return undefined;

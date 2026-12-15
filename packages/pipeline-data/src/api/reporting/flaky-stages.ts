@@ -30,7 +30,7 @@ import { assertReportInterval, bucketKey, notOvertaken, periodBucket, startedAtW
 import type { BucketOptions, FlakyStage, FlakyStageTrendPoint } from './types.js';
 import { schema } from '../../database/drizzle-schema.js';
 import { resultRows } from '../../database/pg-result.js';
-import { withTenantTx } from '../../database/tenancy.js';
+import { withTenantTxRead } from '../../database/tenancy.js';
 
 /**
  * One row per (pipeline, execution, stage) that reached an outcome, flagged
@@ -112,7 +112,7 @@ export async function getFlakyStages(
       HAVING COUNT(*) FILTER (WHERE x.flaky) > 0
       ORDER BY flaky_runs DESC, flake_pct DESC, x.pipeline_name, x.stage_name
       LIMIT ${limit}`;
-  const exec = () => withTenantTx((tx) => tx.execute(query)).then((r) => resultRows<FlakyStage>(r));
+  const exec = () => withTenantTxRead((tx) => tx.execute(query)).then((r) => resultRows<FlakyStage>(r));
   return runReport(`${orgId}:flaky-stages:${from}:${to}:${limit}`, multi, exec);
 }
 
@@ -140,7 +140,7 @@ export async function getFlakyStageTrend(
       FROM per_exec x
       GROUP BY period
       ORDER BY period`;
-  const exec = () => withTenantTx((tx) => tx.execute(query)).then((r) => resultRows<FlakyStageTrendPoint>(r));
+  const exec = () => withTenantTxRead((tx) => tx.execute(query)).then((r) => resultRows<FlakyStageTrendPoint>(r));
   const key = `${orgId}:flaky-trend:${interval}:${from}:${to}:${pipelineId ?? ''}:${stageName ?? ''}:${bucketKey(tz, weekStart)}`;
   return runReport(key, multi, exec);
 }

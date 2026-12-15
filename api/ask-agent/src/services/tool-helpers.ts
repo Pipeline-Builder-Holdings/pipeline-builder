@@ -16,6 +16,7 @@
  */
 
 import { platformModelWindow } from '@pipeline-builder/ai-core';
+import { z } from 'zod';
 
 import { DownstreamError } from './downstream-error.js';
 
@@ -277,6 +278,23 @@ export function buildDiff(
 export const CATALOG_PAGE = 20;
 /** The most characters of a catalog entry's free-text description the model is shown. */
 export const CATALOG_DESCRIPTION_CHARS = 200;
+
+/**
+ * A model-supplied catalog-list filter (`list_pipelines`, `list_templates`):
+ * optional, trimmed, and bounded so a runaway value is refused at the tool call.
+ */
+export const ListFilter = z.string().trim().min(1).max(128).optional();
+
+/**
+ * The `&key=value` suffix for the filters that are set, each value URL-encoded
+ * (a keyword with `&` must not become a second parameter).
+ */
+export function listQuery(filters: Record<string, string | undefined>): string {
+  return Object.entries(filters)
+    .filter((e): e is [string, string] => typeof e[1] === 'string' && e[1].length > 0)
+    .map(([k, v]) => `&${k}=${encodeURIComponent(v)}`)
+    .join('');
+}
 
 /**
  * One page of a paginated list route (`{ <key>: [...], pagination: { hasMore } }`),

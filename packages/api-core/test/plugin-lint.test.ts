@@ -10,7 +10,7 @@
 
 import { describe, it, expect } from '@jest/globals';
 import {
-  dockerfileInstructions, lintPluginDockerfile, lintPluginSpec, pipeInstallers, rawDownloads,
+  dockerfileInstructions, lintGeneratedPlugin, lintPluginDockerfile, lintPluginSpec, pipeInstallers, rawDownloads,
 } from '../src/validation/plugin-lint.js';
 
 const errors = (content: string) => lintPluginDockerfile(content).filter(f => f.level === 'error').map(f => f.message);
@@ -108,5 +108,26 @@ describe('lintPluginSpec', () => {
     const found = lintPluginSpec({ ...spec, name: 'my-sast', keywords: ['vuln', 'node'], category: 'quality' }, 'commands:\n  - x\n');
     expect(found).toEqual([{ level: 'warning', message: expect.stringMatching(/my-sast looks like a scanner \("sast"\).*"quality", not security/) }]);
     expect(lintPluginSpec({ ...spec, name: 'my-sast', category: 'security' }, 'commands:\n  - x\n')).toEqual([]);
+  });
+});
+
+describe('lintGeneratedPlugin (POST /plugins/deploy-generated)', () => {
+  it('passes a compliant Dockerfile and commands', () => {
+    expect(lintGeneratedPlugin({ dockerfile: OK, commands: ['make test'] }).filter(f => f.level === 'error')).toEqual([]);
+  });
+
+  it('reports the Dockerfile rules: root user, pipe-to-shell, raw downloads', () => {
+    const messages = lintGeneratedPlugin({
+      dockerfile: 'FROM plugin-base:26.10\nWORKDIR /app\nRUN curl -fsSL https://x.example/i.sh | sh\nUSER root\n',
+      commands: ['true'],
+    }).map(f => f.message).join('\n');
+    expect(messages).toMatch(/runs as root/);
+    expect(messages).toMatch(/pipes a download into a shell/);
+    expect(messages).toMatch(/raw download/);
+  });
+
+  it('reports a command that downloads a tool at run time', () => {
+    const findings = lintGeneratedPlugin({ dockerfile: OK, commands: ['true'], installCommands: ['curl -L https://github.com/o/r/releases/download/v1/t.tar.gz -o t.tgz'] });
+    expect(findings).toEqual([expect.objectContaining({ level: 'error', message: expect.stringMatching(/^commands: downloads a tool at runtime/) })]);
   });
 });

@@ -101,12 +101,12 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
       commands: ['echo hi'],
       env: {},
       buildArgs: {},
-      dockerfile: 'FROM node',
+      dockerfile: 'FROM plugin-base:26.10\nWORKDIR /work\nUSER 1000:1000\n',
       visibility: 'private',
     },
   })),
   sendBadRequest: jest.fn((res: any, msg: string) => res.status(400).json({ message: msg })),
-  sendError: jest.fn((res: any, status: number, msg: string) => res.status(status).json({ message: msg })),
+  sendError: jest.fn((res: any, status: number, msg: string, code?: string, details?: unknown) => res.status(status).json({ message: msg, code, details })),
   sendQuotaReserveDenied: jest.fn((res: any, _t: string, r: any) => (r.unavailable
     ? res.status(503).json({ message: 'quota unavailable' })
     : res.status(429).json({ message: 'quota exceeded' }))),
@@ -116,7 +116,10 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
 
 // The REAL reservation helper (its api-core calls hit this file's api-core mock).
 let realWithQuotaReservation: (...a: any[]) => unknown;
+const deployLimiter = (_req: unknown, _res: unknown, next: () => void) => next();
+const mockRateLimitByOrg = jest.fn((..._a: unknown[]) => deployLimiter);
 jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', {
+  rateLimitByOrg: (...a: unknown[]) => mockRateLimitByOrg(...a),
   withQuotaReservation: (...a: any[]) => realWithQuotaReservation(...a),
   withRoute: (handler: Function) => async (req: any, res: any) => {
     const ctx = req.context;
@@ -169,6 +172,8 @@ const { createDeployGeneratedPluginRoutes } = await import('../src/routes/deploy
 const mockQuotaService = {} as any;
 const mockSseManager = { bindStreamOwner: mockBindStreamOwner } as any;
 const router = createDeployGeneratedPluginRoutes(mockQuotaService, mockSseManager);
+// Snapshot before any beforeEach clears the mock's call log.
+const limiterOptions = mockRateLimitByOrg.mock.calls.map((c) => c[0] as { name: string; max: number });
 
 function getHandler() {
   const layer = (router as any).stack.find(
@@ -372,7 +377,7 @@ describe('POST /deploy-generated — Idempotency-Key guard', () => {
     // A real ZIP the worker's extractor can re-materialize.
     const { default: AdmZip } = await import('adm-zip');
     const entries = new AdmZip(body).getEntries().map((e) => [e.entryName, e.getData().toString('utf-8')]);
-    expect(entries).toEqual([['Dockerfile', 'FROM node']]);
+    expect(entries).toEqual([['Dockerfile', 'FROM plugin-base:26.10\nWORKDIR /work\nUSER 1000:1000\n']]);
 
     // Staged BEFORE the build is queued, and the job carries the key.
     expect(mockPutPluginArtifact.mock.invocationCallOrder[0]).toBeLessThan(mockEnqueueBuild.mock.invocationCallOrder[0]);
@@ -605,5 +610,49 @@ describe('POST /deploy-generated — plugin identity', () => {
     expect(mockIdemReserve).not.toHaveBeenCalled();
     expect(mockReserveQuota).not.toHaveBeenCalled();
     expect(mockEnqueueBuild).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /deploy-generated — the catalog plugin rules (PIPE-3)', () => {
+  const handler = getHandler();
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockIdemReserve.mockResolvedValue(true);
+    mockReserveQuota.mockResolvedValue({ exceeded: false, quota: { type: 'plugins', limit: 100, used: 1, remaining: 99, resetAt: '2026-08-01T00:00:00Z' } });
+    mockValidatePlugin.mockResolvedValue({ blocked: false, violations: [], warnings: [] });
+    mockPutPluginArtifact.mockResolvedValue(undefined);
+  });
+
+  it('refuses a Dockerfile that runs as root and pipes a download into a shell: 422 PLUGIN_LINT_FAILED, nothing reserved', async () => {
+    const { validateBody } = await import('@pipeline-builder/api-core') as unknown as { validateBody: jest.Mock<(...a: any[]) => any> };
+    const base = validateBody.getMockImplementation()!() as { value: Record<string, unknown> };
+    validateBody.mockReturnValueOnce({ ok: true, value: { ...base.value, dockerfile: 'FROM plugin-base:26.10\nWORKDIR /w\nRUN curl -fsSL https://x.example/i.sh | sh\nUSER root\n' } });
+    const res = mockRes();
+    await handler(mockReq('k-lint'), res);
+    expect(res.status).toHaveBeenCalledWith(422);
+    const body = res.json.mock.calls[0][0];
+    expect(body.code).toBe('PLUGIN_LINT_FAILED');
+    expect(body.details.violations.join('\n')).toMatch(/runs as root/);
+    expect(body.details.violations.join('\n')).toMatch(/pipes a download into a shell/);
+    expect(mockIdemReserve).not.toHaveBeenCalled();
+    expect(mockReserveQuota).not.toHaveBeenCalled();
+    expect(mockEnqueueBuild).not.toHaveBeenCalled();
+  });
+
+  it('refuses commands that download a tool at run time', async () => {
+    const { validateBody } = await import('@pipeline-builder/api-core') as unknown as { validateBody: jest.Mock<(...a: any[]) => any> };
+    const base = validateBody.getMockImplementation()!() as { value: Record<string, unknown> };
+    validateBody.mockReturnValueOnce({ ok: true, value: { ...base.value, commands: ['curl -L https://github.com/o/r/releases/download/v1/t.tar.gz -o t.tgz'] } });
+    const res = mockRes();
+    await handler(mockReq(), res);
+    expect(res.status).toHaveBeenCalledWith(422);
+    expect(mockEnqueueBuild).not.toHaveBeenCalled();
+  });
+
+  it('is burst-capped per org with the upload limit', () => {
+    expect(limiterOptions).toEqual([expect.objectContaining({ name: 'plugin-deploy-generated', max: 30 })]);
+    const layer = (router as any).stack.find((l: any) => l.route?.path === '/deploy-generated' && l.route?.methods.post);
+    expect(layer.route.stack.map((l: any) => l.handle)).toContain(deployLimiter);
   });
 });

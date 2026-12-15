@@ -15,6 +15,8 @@ SPDX-License-Identifier: Apache-2.0
 The Registry page (Platform → Registry) browses the platform's Docker registry: repositories, tags and manifests. Repositories are namespaced: `system/*` holds the platform's own images, including the Official plugin builds; `library/*` holds shared base images; `org-<orgId>/*` holds each organization's private builds; and `public/<publisher>/<name>` holds the images of plugins listed in the public plugin directory.
 
 > The page needs `registry:read`, which only the system organization can hold (the Platform Operator and Platform Observer roles carry it). A holder who is not a superadmin sees `system/*`, `library/*` and `public/*`, never an organization's `org-*` repositories. Copying a tag needs `registry:write` (the Registry Operator role). Deleting tags and running GC need `registry:purge`, which only a superadmin holds. Org members see their own org's plugins on the Plugins page; they don't need the raw registry view.
+>
+> The repository list is filled to the page size even when most of a `_catalog` page belongs to other organizations (or is empty, with `nonEmpty=true`): the service reads up to 5 registry pages per request, then returns what it has with a `next` cursor.
 
 ## The public/* namespace
 
@@ -53,7 +55,9 @@ The registry deletes manifests by digest, not by tag. The confirm dialog resolve
 - Deleting a tag that other tags share is refused. The dialog then offers to delete the digest, which removes all of those tags.
 - A per-architecture image still listed by a tagged multi-arch index is refused; delete that tag instead.
 - An image a pipeline still references is refused, whoever asks.
-- Delete needs `registry:purge` and an MFA-grade session.
+- Delete needs `registry:purge`, an MFA-grade session, and proof you are at the keyboard now:
+  - deleting a tag or digest needs a sign-in from the last 15 minutes (`401 REAUTH_REQUIRED` otherwise; sign in again). Not a step-up, because a bulk delete issues one delete per digest;
+  - deleting a whole repository needs a step-up (the re-verify dialog), as does a real (not dry-run) GC run (`POST /api/admin/gc`). A dry run needs neither.
 
 Deletes are audited as `registry.image.delete` with the resolved digest.
 

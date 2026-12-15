@@ -355,7 +355,8 @@ describe('every target runs pb_platform_model_env (through pb_check_ai_env or th
     const before = env.slice(Math.max(0, at - 1800), at);
     expect(before).toMatch(/on by default/i);
     expect(before).toMatch(/24\/7 by default/);
-    // false hides only the question box: ask-agent keeps running for the Bedrock proxy.
+    // false refuses every question in ask-agent, which keeps running for the Bedrock proxy.
+    expect(before.replace(/\n#\s*/g, ' ')).toContain('ask-agent refuses every question (503 ASK_DISABLED)');
     expect(before.replace(/\n#\s*/g, ' ')).toContain('the ask-agent service still runs, because it also hosts the Bedrock proxy that message and plugin use');
   });
 });
@@ -487,6 +488,33 @@ describe('ASK_AGENT_SCHEDULE_* reaches ask-agent and nothing else', () => {
     const setup = read('deploy/local/docker/bin/setup.sh');
     expect(setup).toMatch(/pb_platform_model_env "\$DEPLOY_DIR\/\.env" docker "\$PB_PM_ENV" "" "\$PB_PM_MESSAGE_ENV" "\$PB_PM_ASK_ENV"/);
     expect(setup).toMatch(/^\. "\$PB_PM_ASK_ENV"$/m);
+  });
+});
+
+// ---- ASK_AGENT_ENABLED reaches BOTH platform (the dashboard) and ask-agent (the refusal)
+
+describe('ASK_AGENT_ENABLED reaches platform and ask-agent on every target', () => {
+  it('docker: both services are given it, defaulting to true', () => {
+    const compose = parseDocument(read('deploy/local/docker/docker-compose.yml'), { merge: true }).toJSON() as Doc;
+    for (const name of ['platform', 'ask-agent']) {
+      expect([name, compose.services[name]?.environment?.ASK_AGENT_ENABLED]).toEqual([name, '${ASK_AGENT_ENABLED:-true}']);
+    }
+  });
+
+  it('k8s: pb_split_app_env puts it in the shared app-env', () => {
+    const dir = tmp('ask-enabled-split-');
+    writeFileSync(join(dir, 'clean.env'), 'ASK_AGENT_ENABLED=false\n');
+    const r = spawnSync('bash', ['-c', `. "${K8S_RES}" >/dev/null 2>&1; pb_split_app_env "${dir}/clean.env" "${dir}/cfg" "${dir}/sec"`], { encoding: 'utf-8' });
+    expect(r.status).toBe(0);
+    expect(readFileSync(join(dir, 'cfg'), 'utf-8')).toMatch(/^ASK_AGENT_ENABLED=false$/m);
+  });
+
+  it.each(K8S_TARGETS)('%s: platform and ask-agent both read app-env', (target) => {
+    for (const name of ['platform', 'ask-agent']) {
+      const d = yamlDocs<Doc>(`${target}/k8s/${name}.yaml`).find((x) => x?.kind === 'Deployment' && x.metadata?.name === name);
+      const c = ((d?.spec.template.spec.containers ?? []) as Container[]).find((x) => x.name === name);
+      expect([target, name, (c?.envFrom ?? []).map((e) => e.configMapRef?.name)]).toEqual([target, name, expect.arrayContaining(['app-env'])]);
+    }
   });
 });
 

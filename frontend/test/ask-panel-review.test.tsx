@@ -251,7 +251,8 @@ describe('F6 — accessibility', () => {
     type('anything');
     fireEvent.click(screen.getByLabelText('Send'));
     expect(await screen.findByRole('alert')).toHaveTextContent(/model unavailable/);
-    expect(screen.getByRole('status')).toHaveTextContent(/Assistant failed: .*model unavailable/);
+    // Announced once — by the alert; the status line does not repeat it.
+    expect(screen.getByRole('status')).not.toHaveTextContent(/model unavailable/);
   });
 });
 

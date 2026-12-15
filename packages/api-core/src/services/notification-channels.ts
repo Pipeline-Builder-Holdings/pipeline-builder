@@ -81,6 +81,19 @@ export interface NotificationChannel<M extends NotificationMessage = Notificatio
   deliver(msg: M, target: ChannelTarget, signal?: AbortSignal): Promise<DeliveryResult>;
 }
 
+/**
+ * The signature headers for one webhook body: `X-PB-Timestamp` (unix seconds)
+ * and `X-PB-Signature: sha256=<hex HMAC of "<timestamp>.<body>">`. Exported so
+ * a service that signs outside the channel signs identically.
+ */
+export function signWebhookBody(secret: string, body: string, nowMs: number = Date.now()): Record<'X-PB-Timestamp' | 'X-PB-Signature', string> {
+  const ts = String(Math.floor(nowMs / 1000));
+  return {
+    'X-PB-Timestamp': ts,
+    'X-PB-Signature': `sha256=${createHmac('sha256', secret).update(`${ts}.${body}`).digest('hex')}`,
+  };
+}
+
 /** Options for {@link createWebhookChannel}. */
 export interface WebhookChannelOptions<M extends NotificationMessage = NotificationMessage> {
   /** Channel name (default `'webhook'`). */
@@ -100,8 +113,12 @@ export interface WebhookChannelOptions<M extends NotificationMessage = Notificat
  * host is resolved and vetted, the vetted IP is PINNED into the socket (no
  * DNS-rebinding window between the check and the connect), and redirects are
  * refused — a 3xx is a FAILED delivery, never a pivot to an unvetted host and
- * never recorded green. Signed with `X-PB-Signature` when the target carries a
- * secret; targets without one (alert destinations) stay unsigned.
+ * never recorded green.
+ *
+ * Signed when the target carries a secret: `X-PB-Timestamp` is the send time in
+ * unix seconds and `X-PB-Signature` is `sha256=` + hex HMAC-SHA256 of
+ * `${timestamp}.${body}` under the secret. The timestamp is INSIDE the HMAC, so
+ * a receiver that rejects stale timestamps also rejects a replayed delivery.
  */
 export function createWebhookChannel<M extends NotificationMessage = NotificationMessage>(
   opts: WebhookChannelOptions<M> = {},
@@ -113,9 +130,7 @@ export function createWebhookChannel<M extends NotificationMessage = Notificatio
       if (!target.value) return { ok: false, error: 'no webhook url' };
       const body = JSON.stringify(render(msg));
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (target.secret) {
-        headers['X-PB-Signature'] = `sha256=${createHmac('sha256', target.secret).update(body).digest('hex')}`;
-      }
+      if (target.secret) Object.assign(headers, signWebhookBody(target.secret, body));
       try {
         const resp = await safeFetch(target.value, {
           method: 'POST',
@@ -160,6 +175,14 @@ export interface EmailChannelOptions {
    * re-sent. Omit/0 to disable.
    */
   dedupeTtlMs?: number;
+  /**
+   * Shared dedupe store, so the window holds across replicas: resolve true when
+   * `key` was free and is now claimed for `ttlMs`, false when it is already
+   * held. A throw falls back to the in-process window. Omit for in-process only.
+   */
+  claim?: (key: string, ttlMs: number) => Promise<boolean>;
+  /** Give a claim back after a FAILED send, so the next attempt on any replica sends. */
+  release?: (key: string) => Promise<void>;
 }
 
 /**
@@ -195,6 +218,18 @@ export function createEmailChannel<M extends NotificationMessage = NotificationM
       if (dedupeKey && seenRecently(dedupeKey)) {
         return { ok: true, skipped: true };
       }
+      // The shared store, when there is one, decides across replicas. A store
+      // that fails leaves the in-process window as the only guard.
+      let claimed = false;
+      if (dedupeKey && opts.claim) {
+        try {
+          if (!(await opts.claim(dedupeKey, ttl))) return { ok: true, skipped: true };
+          claimed = true;
+        } catch { /* in-process window only */ }
+      }
+      const giveBack = async () => {
+        if (claimed && dedupeKey && opts.release) await opts.release(dedupeKey).catch(() => undefined);
+      };
       try {
         const sent = await opts.send({
           to: target.value,
@@ -205,8 +240,10 @@ export function createEmailChannel<M extends NotificationMessage = NotificationM
         });
         // Record only on success, so a failed send is retried by the next event.
         if (sent && dedupeKey) recent.set(dedupeKey, Date.now() + ttl);
+        if (!sent) await giveBack();
         return sent ? { ok: true } : { ok: false, error: 'email-send-failed' };
       } catch (err) {
+        await giveBack();
         return { ok: false, error: errorMessage(err) };
       }
     },

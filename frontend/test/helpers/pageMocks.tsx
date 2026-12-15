@@ -54,7 +54,7 @@ export interface PageAuthGuard {
   isReady: boolean;
   /** Set to a denial (see `AccessDenial`) to exercise a page's access-denied
    *  render; `null` (the default) is "the route's read gate passed". */
-  accessDenied: { kind: 'permission' | 'admin' | 'systemAdmin'; permission?: string; pathname: string } | null;
+  accessDenied: { kind: 'permission' | 'admin' | 'systemAdmin' | 'systemOrg' | 'billingDisabled'; permission?: string; pathname: string } | null;
   isAuthenticated: boolean;
   isSuperAdmin: boolean;
   isOrgAdminUser: boolean;

@@ -105,6 +105,57 @@ describe('withTenantTx', () => {
     expect(stmt).toContain('statement_timeout');
   });
 
+  it('bounds idle-in-transaction and lock waits in the same single statement', async () => {
+    const saved = { idle: process.env.DB_IDLE_IN_TX_TIMEOUT_MS, lock: process.env.DB_LOCK_TIMEOUT_MS };
+    process.env.DB_IDLE_IN_TX_TIMEOUT_MS = '45678';
+    process.env.DB_LOCK_TIMEOUT_MS = '9876';
+    try {
+      await runWithTenantContext({ orgId: 'org-l', isSuperAdmin: false }, async () => {
+        await withTenantTx(async () => 'ok');
+      });
+      expect(mockExecute).toHaveBeenCalledTimes(1);
+      const stmt = chunksOf(mockExecute.mock.calls[0][0]);
+      expect(stmt).toContain('idle_in_transaction_session_timeout');
+      expect(stmt).toContain('45678');
+      expect(stmt).toContain('lock_timeout');
+      expect(stmt).toContain('9876');
+    } finally {
+      for (const [k, v] of [['DB_IDLE_IN_TX_TIMEOUT_MS', saved.idle], ['DB_LOCK_TIMEOUT_MS', saved.lock]] as const) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  });
+
+  it('defaults to a 60s idle-in-transaction and a 10s lock timeout', async () => {
+    await runWithTenantContext({ orgId: 'org-d', isSuperAdmin: false }, async () => {
+      await withTenantTx(async () => 'ok');
+    });
+    const stmt = chunksOf(mockExecute.mock.calls[0][0]);
+    expect(stmt).toContain('"60000"');
+    expect(stmt).toContain('"10000"');
+  });
+
+  it('omits idle-in-transaction and lock timeouts when disabled with 0', async () => {
+    const saved = { idle: process.env.DB_IDLE_IN_TX_TIMEOUT_MS, lock: process.env.DB_LOCK_TIMEOUT_MS };
+    process.env.DB_IDLE_IN_TX_TIMEOUT_MS = '0';
+    process.env.DB_LOCK_TIMEOUT_MS = '0';
+    try {
+      await runWithTenantContext({ orgId: 'org-o', isSuperAdmin: false }, async () => {
+        await withTenantTx(async () => 'ok');
+      });
+      const stmt = chunksOf(mockExecute.mock.calls[0][0]);
+      expect(stmt).not.toContain('idle_in_transaction_session_timeout');
+      expect(stmt).not.toContain('lock_timeout');
+      expect(stmt).toContain('statement_timeout');
+    } finally {
+      for (const [k, v] of [['DB_IDLE_IN_TX_TIMEOUT_MS', saved.idle], ['DB_LOCK_TIMEOUT_MS', saved.lock]] as const) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  });
+
   it('binds statement_timeout from the env value in the combined statement', async () => {
     const ORIGINAL_TIMEOUT = process.env.DB_STATEMENT_TIMEOUT_MS;
     process.env.DB_STATEMENT_TIMEOUT_MS = '12345';

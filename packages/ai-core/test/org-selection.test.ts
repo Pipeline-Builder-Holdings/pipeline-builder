@@ -75,13 +75,13 @@ describe('resolveOrgModelSelection', () => {
     expect(createModelWithKey).toHaveBeenCalledWith('anthropic', 'claude-sonnet-5-5', 'org-key', undefined);
   });
 
-  it('an org Amazon Bedrock key is called in the org\'s saved region (a request region overrides it)', async () => {
+  it('an org Amazon Bedrock key is ALWAYS called in the org\'s saved region: a request cannot move it (data residency)', async () => {
     const fetchKey = orgKey('absk', 'eu-west-1');
     const saved = await resolveOrgModelSelection({ orgId: 'o', provider: 'amazon-bedrock' }, { assertEnabled: enabled(['amazon-bedrock']), fetchKey });
     expect(saved).toMatchObject({ provider: 'amazon-bedrock', modelId: 'anthropic.claude-haiku-5-5', keySource: 'org' });
     expect(createModelWithKey).toHaveBeenLastCalledWith('amazon-bedrock', 'anthropic.claude-haiku-5-5', 'absk', 'eu-west-1');
     await resolveOrgModelSelection({ orgId: 'o', provider: 'amazon-bedrock', region: 'us-east-1' }, { assertEnabled: enabled(['amazon-bedrock']), fetchKey });
-    expect(createModelWithKey).toHaveBeenLastCalledWith('amazon-bedrock', 'anthropic.claude-haiku-5-5', 'absk', 'us-east-1');
+    expect(createModelWithKey).toHaveBeenLastCalledWith('amazon-bedrock', 'anthropic.claude-haiku-5-5', 'absk', 'eu-west-1');
   });
 
   it('FAILS when the org key cannot be loaded — never falls back to the Platform model', async () => {

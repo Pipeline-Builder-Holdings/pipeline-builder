@@ -2,12 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useState } from 'react';
-import Head from 'next/head';
-import Link from 'next/link';
 import { useRouter } from 'next/router';
-import { ArrowLeft, CheckCircle, KeyRound, XCircle } from 'lucide-react';
+import { CheckCircle, KeyRound, XCircle } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
-import { Card } from '@/components/ui/Card';
+import { AuthPageShell } from '@/components/auth/AuthPageShell';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import { Input } from '@/components/ui/Input';
 import { LinkButton } from '@/components/ui/LinkButton';
@@ -78,92 +76,85 @@ export default function ResetPasswordPage() {
   };
 
   return (
-    <>
-      <Head>
-        <title>Choose a new password - Pipeline Builder</title>
-        {/* The token is in this page's URL — never hand it to another site. */}
-        <meta name="referrer" content="no-referrer" />
-      </Head>
-      <div className="min-h-screen px-6 py-10">
-        <div className="max-w-sm mx-auto mb-6">
-          <Link href="/" className="inline-flex items-center gap-1 text-sm text-fg-muted hover:text-fg transition-colors">
-            <ArrowLeft className="w-3.5 h-3.5" /> Back to sign in
-          </Link>
+    <AuthPageShell
+      title="Choose a new password"
+      // The token is in this page's URL — never hand it to another site.
+      head={<meta name="referrer" content="no-referrer" />}
+      backHref="/"
+      backLabel="Back to sign in"
+    >
+      {!router.isReady ? (
+        <>
+          <AuthPageShell.Heading className="sr-only">Choose a new password</AuthPageShell.Heading>
+          <LoadingSpinner size="md" className="mx-auto" />
+        </>
+      ) : view.kind === 'done' ? (
+        <div className="text-center" role="status" aria-live="polite">
+          <CheckCircle className="w-10 h-10 text-success mx-auto mb-3" />
+          <AuthPageShell.Heading>Password reset</AuthPageShell.Heading>
+          <p className="text-sm text-fg-muted mt-1">Sign in with your new password.</p>
+          <p className="text-xs text-fg-muted mt-2">
+            You were signed out everywhere
+            {view.accessKeysRevoked > 0
+              ? ` and ${view.accessKeysRevoked} access key${view.accessKeysRevoked === 1 ? ' was' : 's were'} revoked — create new ones for your CLI and automation.`
+              : '.'}
+          </p>
+          <LinkButton href="/" fullWidth className="text-sm mt-4">Sign in</LinkButton>
         </div>
-        <div className="max-w-sm mx-auto">
-          <Card className="p-8">
-            {!router.isReady ? (
-              <LoadingSpinner size="md" className="mx-auto" />
-            ) : view.kind === 'done' ? (
-              <div className="text-center" role="status" aria-live="polite">
-                <CheckCircle className="w-10 h-10 text-success mx-auto mb-3" />
-                <p className="font-bold">Password reset</p>
-                <p className="text-sm text-fg-muted mt-1">Sign in with your new password.</p>
-                <p className="text-xs text-fg-muted mt-2">
-                  You were signed out everywhere
-                  {view.accessKeysRevoked > 0
-                    ? ` and ${view.accessKeysRevoked} access key${view.accessKeysRevoked === 1 ? ' was' : 's were'} revoked — create new ones for your CLI and automation.`
-                    : '.'}
-                </p>
-                <LinkButton href="/" fullWidth className="text-sm mt-4">Sign in</LinkButton>
-              </div>
-            ) : view.kind === 'invalid' ? (
-              <div className="text-center" role="alert">
-                <XCircle className="w-10 h-10 text-danger mx-auto mb-3" />
-                <p className="font-bold">This reset link is invalid or has expired</p>
-                <p className="text-sm text-fg-muted mt-1">Each link works once and only for a short time.</p>
-                <LinkButton href="/auth/forgot-password" variant="secondary" fullWidth className="text-sm mt-4">
-                  Request a new link
-                </LinkButton>
-              </div>
-            ) : view.kind === 'sso' ? (
-              <div className="text-center" role="alert">
-                <KeyRound className="w-10 h-10 text-fg-muted mx-auto mb-3" />
-                <p className="font-bold">Your organization requires SSO</p>
-                <p className="text-sm text-fg-muted mt-1">
-                  Sign in with your organization&apos;s identity provider instead — enter your email on the sign-in page and
-                  choose single sign-on.
-                </p>
-                <LinkButton href="/" fullWidth className="text-sm mt-4">Go to sign in</LinkButton>
-              </div>
-            ) : (
-              <form onSubmit={submit} className="space-y-3">
-                <h1 className="font-bold text-lg">Choose a new password</h1>
-                <p className="text-xs text-fg-muted">
-                  At least {PLATFORM_MIN_LENGTH} characters, with an uppercase letter, a lowercase letter and a digit. Your
-                  organization may require a longer one. Resetting signs you out everywhere and revokes your access keys.
-                </p>
-                <ErrorAlert message={error} />
-                <Input
-                  id="reset-new-password"
-                  type="password"
-                  autoComplete="new-password"
-                  required
-                  placeholder="New password"
-                  aria-label="New password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  disabled={submitting}
-                />
-                <Input
-                  id="reset-confirm-password"
-                  type="password"
-                  autoComplete="new-password"
-                  required
-                  placeholder="Confirm new password"
-                  aria-label="Confirm new password"
-                  value={confirm}
-                  onChange={(e) => setConfirm(e.target.value)}
-                  disabled={submitting}
-                />
-                <Button type="submit" fullWidth disabled={submitting || !password || !confirm} className="text-sm">
-                  {submitting ? <><LoadingSpinner size="sm" className="mr-2" label={null} /> Resetting…</> : 'Reset password'}
-                </Button>
-              </form>
-            )}
-          </Card>
+      ) : view.kind === 'invalid' ? (
+        <div className="text-center" role="alert">
+          <XCircle className="w-10 h-10 text-danger mx-auto mb-3" />
+          <AuthPageShell.Heading>This reset link is invalid or has expired</AuthPageShell.Heading>
+          <p className="text-sm text-fg-muted mt-1">Each link works once and only for a short time.</p>
+          <LinkButton href="/auth/forgot-password" variant="secondary" fullWidth className="text-sm mt-4">
+            Request a new link
+          </LinkButton>
         </div>
-      </div>
-    </>
+      ) : view.kind === 'sso' ? (
+        <div className="text-center" role="alert">
+          <KeyRound className="w-10 h-10 text-fg-muted mx-auto mb-3" />
+          <AuthPageShell.Heading>Your organization requires SSO</AuthPageShell.Heading>
+          <p className="text-sm text-fg-muted mt-1">
+            Sign in with your organization&apos;s identity provider instead — enter your email on the sign-in page and
+            choose single sign-on.
+          </p>
+          <LinkButton href="/" fullWidth className="text-sm mt-4">Go to sign in</LinkButton>
+        </div>
+      ) : (
+        <form onSubmit={submit} className="space-y-3">
+          <AuthPageShell.Heading className="text-lg">Choose a new password</AuthPageShell.Heading>
+          <p className="text-xs text-fg-muted">
+            At least {PLATFORM_MIN_LENGTH} characters, with an uppercase letter, a lowercase letter and a digit. Your
+            organization may require a longer one. Resetting signs you out everywhere and revokes your access keys.
+          </p>
+          <ErrorAlert message={error} />
+          <Input
+            id="reset-new-password"
+            type="password"
+            autoComplete="new-password"
+            required
+            placeholder="New password"
+            aria-label="New password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            disabled={submitting}
+          />
+          <Input
+            id="reset-confirm-password"
+            type="password"
+            autoComplete="new-password"
+            required
+            placeholder="Confirm new password"
+            aria-label="Confirm new password"
+            value={confirm}
+            onChange={(e) => setConfirm(e.target.value)}
+            disabled={submitting}
+          />
+          <Button type="submit" fullWidth disabled={submitting || !password || !confirm} className="text-sm">
+            {submitting ? <><LoadingSpinner size="sm" className="mr-2" label={null} /> Resetting…</> : 'Reset password'}
+          </Button>
+        </form>
+      )}
+    </AuthPageShell>
   );
 }

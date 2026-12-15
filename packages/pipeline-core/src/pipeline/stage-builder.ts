@@ -1,7 +1,10 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { isFailOnlyCategory, stepExemptionPluginMismatch, type ActiveStepExemption } from '@pipeline-builder/api-core';
+import {
+  CODEPIPELINE_MAX_ACTIONS_PER_STAGE, CODEPIPELINE_MAX_STAGES, isFailOnlyCategory, PIPELINE_MAX_STAGES, PIPELINE_MAX_STEPS_PER_STAGE,
+  stepExemptionPluginMismatch, type ActiveStepExemption,
+} from '@pipeline-builder/api-core';
 import { Annotations } from 'aws-cdk-lib';
 import type { ComputeType as CdkComputeType, IBuildImage } from 'aws-cdk-lib/aws-codebuild';
 import { CodePipeline, type FileSet } from 'aws-cdk-lib/pipelines';
@@ -97,6 +100,52 @@ export interface StageBuilderProps {
  * });
  * ```
  */
+/**
+ * Refuse a BUILT pipeline that breaks CodePipeline's structural limits, naming
+ * the stage. Run after `buildPipeline()`: it judges what CDK Pipelines really
+ * produced, asset-publishing stages included, which the API's props caps
+ * (PIPELINE_MAX_STAGES, PIPELINE_MAX_STEPS_PER_STAGE) cannot see.
+ *
+ *  - More than 50 stages: CloudFormation refuses the pipeline after the stack
+ *    update has started.
+ *  - A declared stage with more than 50 actions: CDK Pipelines splits it into
+ *    `<name>.1`, `<name>.2`, … — renaming the stage that the deploy attribution
+ *    (`pb.deploys`), step keys and exemptions name, and spending extra stages.
+ *  - Any stage still over 50 actions (defensive; CodePipeline refuses it).
+ *
+ * `declared` is the CodePipeline name of each of the props' stages.
+ */
+export function assertPipelineLimits(
+  pipeline: { readonly stages: ReadonlyArray<{ readonly stageName: string; readonly actions: ReadonlyArray<unknown> }> },
+  declared: readonly string[],
+): void {
+  const names = pipeline.stages.map((s) => s.stageName);
+  for (const name of declared) {
+    if (names.includes(name)) continue;
+    const parts = names.filter((n) => n.startsWith(`${name}.`) && /^\d+$/.test(n.slice(name.length + 1)));
+    if (parts.length > 1) {
+      throw new Error(
+        `PIPELINE_LIMIT_EXCEEDED: stage "${name}" has more than ${CODEPIPELINE_MAX_ACTIONS_PER_STAGE} actions, so CDK Pipelines would split it into `
+        + `${parts.map((p) => `"${p}"`).join(', ')} (renaming the stage deploys and exemptions are keyed by). `
+        + `Give it at most ${PIPELINE_MAX_STEPS_PER_STAGE} steps, or split it into two stages yourself.`,
+      );
+    }
+  }
+  for (const stage of pipeline.stages) {
+    if (stage.actions.length > CODEPIPELINE_MAX_ACTIONS_PER_STAGE) {
+      throw new Error(
+        `PIPELINE_LIMIT_EXCEEDED: stage "${stage.stageName}" has ${stage.actions.length} actions (CodePipeline allows ${CODEPIPELINE_MAX_ACTIONS_PER_STAGE}).`,
+      );
+    }
+  }
+  if (pipeline.stages.length > CODEPIPELINE_MAX_STAGES) {
+    throw new Error(
+      `PIPELINE_LIMIT_EXCEEDED: the pipeline has ${pipeline.stages.length} stages (CodePipeline allows ${CODEPIPELINE_MAX_STAGES}, `
+      + `including the builder's Source, Build, UpdatePipeline and Assets stages). Declare at most ${PIPELINE_MAX_STAGES} stages.`,
+    );
+  }
+}
+
 export class StageBuilder {
   private readonly scope: Construct;
   private readonly pluginLookup: PluginLookup;

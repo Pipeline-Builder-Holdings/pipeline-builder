@@ -17,6 +17,12 @@ const mockAudit = jest.fn();
 const mockUpdateAIConfig = jest.fn<(...a: unknown[]) => Promise<unknown>>();
 const mockGetAIConfig = jest.fn<(...a: unknown[]) => Promise<unknown>>();
 const mockUpdateOrg = jest.fn<(...a: unknown[]) => Promise<unknown>>();
+const mockPublishAIChange = jest.fn<(...a: unknown[]) => Promise<unknown>>();
+/** What `organizationService.updateAIConfig` resolves to: the view plus the org's own switch before/after. */
+const updated = (aiEnabled = true, before = aiEnabled) => ({
+  view: { providers: {}, aiEnabled, inherited: { providers: {} } },
+  aiSwitch: { before, after: aiEnabled },
+});
 
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   getParam: (params: Record<string, unknown>, key: string) => params?.[key],
@@ -27,6 +33,9 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
     res.status(status).json({ success: true, statusCode: status, data, message }),
 }));
 
+jest.unstable_mockModule('../src/helpers/org-ai-change.js', () => ({
+  publishOrgAIConfigChange: (...a: unknown[]) => mockPublishAIChange(...a),
+}));
 jest.unstable_mockModule('../src/helpers/audit.js', () => ({ audit: (...a: unknown[]) => mockAudit(...a) }));
 
 jest.unstable_mockModule('../src/helpers/controller-helper.js', () => controllerHelperMock());
@@ -78,7 +87,7 @@ beforeEach(() => {
 
 describe('updateOrgAIConfig audit — admin.org.ai-config.update', () => {
   it('records only the changed provider slot NAMES, never a key value', async () => {
-    mockUpdateAIConfig.mockResolvedValue({ providers: { openai: { configured: true } }, aiEnabled: true });
+    mockUpdateAIConfig.mockResolvedValue(updated());
 
     const req: any = {
       user: { sub: 'admin-1', organizationId: 'org-acme' },
@@ -102,7 +111,7 @@ describe('updateOrgAIConfig audit — admin.org.ai-config.update', () => {
 
   it('records an Amazon Bedrock key save with its region and never the key', async () => {
     const bedrockKey = 'ABSK' + 'Qm'.repeat(30);
-    mockUpdateAIConfig.mockResolvedValue({ providers: {}, aiEnabled: true });
+    mockUpdateAIConfig.mockResolvedValue(updated());
     const req: any = {
       user: { sub: 'admin-1', organizationId: 'org-acme' },
       body: { 'amazon-bedrock': bedrockKey, 'regions': { 'amazon-bedrock': 'eu-west-1' } },
@@ -117,7 +126,7 @@ describe('updateOrgAIConfig audit — admin.org.ai-config.update', () => {
   });
 
   it('records the cleared region when the Bedrock key is cleared', async () => {
-    mockUpdateAIConfig.mockResolvedValue({ providers: {}, aiEnabled: true });
+    mockUpdateAIConfig.mockResolvedValue(updated());
     const req: any = { user: { sub: 'admin-1', organizationId: 'org-acme' }, body: { 'amazon-bedrock': null } };
     await (updateOrgAIConfig as any)(req, mockRes());
     const call = mockAudit.mock.calls.find((c) => c[1] === 'admin.org.ai-config.update')!;
@@ -164,19 +173,52 @@ describe('updateOrgAIConfig audit — admin.org.ai-config.update', () => {
   });
 
   it('accepts a request with no JSON body as a no-op save', async () => {
-    mockUpdateAIConfig.mockResolvedValue({ providers: {}, aiEnabled: true });
+    mockUpdateAIConfig.mockResolvedValue(updated());
     const res = mockRes();
     await (updateOrgAIConfig as any)({ user: { sub: 'admin-1', organizationId: 'org-acme' }, body: undefined }, res);
     expect(res.status).toHaveBeenCalledWith(200);
   });
 
   it('records the org AI switch with its before/after when it changes', async () => {
-    mockGetAIConfig.mockResolvedValue({ providers: {}, aiEnabled: true });
-    mockUpdateAIConfig.mockResolvedValue({ providers: {}, aiEnabled: false });
+    mockUpdateAIConfig.mockResolvedValue(updated(false, true));
     const req: any = { user: { sub: 'admin-1', organizationId: 'org-acme' }, body: { aiEnabled: false } };
     await (updateOrgAIConfig as any)(req, mockRes());
     const call = mockAudit.mock.calls.find((c) => c[1] === 'admin.org.ai-config.update')!;
     expect((call[2] as { details: unknown }).details).toMatchObject({ aiEnabled: { before: true, after: false } });
+    // The before/after come from the write itself: no separate pre-read (PLAT-10).
+    expect(mockGetAIConfig).not.toHaveBeenCalled();
+    // The actor is recorded with the key slots it saves (PLAT-11).
+    expect(mockUpdateAIConfig).toHaveBeenCalledWith('org-acme', { aiEnabled: false }, 'admin-1');
+  });
+
+  it('publishes the change to every AI service cache after a successful save (PLAT-5)', async () => {
+    mockUpdateAIConfig.mockResolvedValue(updated());
+    await (updateOrgAIConfig as any)({ user: { sub: 'admin-1', organizationId: 'org-acme' }, body: { openai: null } }, mockRes());
+    expect(mockPublishAIChange).toHaveBeenCalledWith('org-acme');
+  });
+
+  it('400s an unknown top-level field, naming it, before any write (PLAT-9)', async () => {
+    for (const body of [{ amazon_bedrock: 'x' }, { Anthropic: 'x' }, { region: 'us-east-1' }]) {
+      const res = mockRes();
+      await (updateOrgAIConfig as any)({ user: { sub: 'admin-1', organizationId: 'org-acme' }, body }, res);
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(res.json.mock.calls[0][0].message).toBe(`unknown field ${Object.keys(body)[0]}`);
+      expect(res.json.mock.calls[0][0].code).toBe('VALIDATION_ERROR');
+    }
+    expect(mockUpdateAIConfig).not.toHaveBeenCalled();
+    expect(mockPublishAIChange).not.toHaveBeenCalled();
+  });
+
+  it('answers a team turning AI on under a parent that has it off with 409 ORG_AI_DISABLED_BY_PARENT, and a malformed key with 400 ORG_AI_KEY_INVALID', async () => {
+    const errs = await import('../src/services/org-errors.js');
+    for (const [code, status] of [[errs.ORG_AI_DISABLED_BY_PARENT, 409], [errs.ORG_AI_KEY_INVALID, 400]] as const) {
+      mockUpdateAIConfig.mockRejectedValueOnce(new Error(code));
+      const res = mockRes();
+      await (updateOrgAIConfig as any)({ user: { sub: 'admin-1', organizationId: 'org-team' }, body: { aiEnabled: true } }, res);
+      expect(res.status).toHaveBeenCalledWith(status);
+      expect(res.json.mock.calls[0][0].code).toBe(code);
+    }
+    expect(mockAudit).not.toHaveBeenCalled();
   });
 });
 

@@ -125,6 +125,19 @@ describe('streamHowTo', () => {
     expect(streamText).toHaveBeenCalledTimes(1);
   });
 
+  it('carries the finishReason with the usage, so an answer cut at the output cap is not a plain success', async () => {
+    streamParts = [
+      { type: 'start-step' },
+      { type: 'text-delta', delta: 'half an ans' },
+      { type: 'finish-step' },
+      { type: 'finish', finishReason: 'length', totalUsage: { inputTokens: 120, outputTokens: 2048 } },
+    ];
+    const index = buildGroundingIndex(docs);
+    const events: unknown[] = [];
+    for await (const e of streamHowTo({ model: fakeModel, query: 'stripe', index }).events) events.push(e);
+    expect(events.at(-1)).toEqual({ type: 'usage', usage: { inputTokens: 120, outputTokens: 2048 }, finishReason: 'length' });
+  });
+
   it('THROWS a provider error instead of ending as an empty answer', async () => {
     // A failed provider call: `start` then a bare `error`, no `start-step`.
     streamParts = [{ type: 'start' }, { type: 'error', error: new Error('invalid api key') }];

@@ -44,7 +44,8 @@ describe('buildContentSecurityPolicy', () => {
   it('pins every other directive', () => {
     expect(buildContentSecurityPolicy('n').split('; ').filter((d) => !d.startsWith('script-src'))).toEqual([
       "default-src 'self'", "worker-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:",
-      "font-src 'self'", "connect-src 'self'", "frame-ancestors 'none'", "base-uri 'self'",
+      "font-src 'self'", "connect-src 'self'", "frame-ancestors 'none'",
+      "frame-src 'none'", "child-src 'none'", "manifest-src 'self'", "base-uri 'self'",
       "form-action 'self'", "object-src 'none'", 'report-uri /client-errors', 'report-to csp',
     ]);
   });
@@ -52,6 +53,13 @@ describe('buildContentSecurityPolicy', () => {
   it('adds upgrade-insecure-requests only over HTTPS', () => {
     expect(buildContentSecurityPolicy('n')).not.toContain('upgrade-insecure-requests');
     expect(buildContentSecurityPolicy('n', { https: true }).split('; ')).toContain('upgrade-insecure-requests');
+  });
+
+  it('frames nothing, so frame-src does not fall back to default-src', () => {
+    const csp = buildContentSecurityPolicy('n');
+    expect(directive(csp, 'frame-src')).toBe("frame-src 'none'");
+    expect(directive(csp, 'child-src')).toBe("child-src 'none'");
+    expect(directive(csp, 'manifest-src')).toBe("manifest-src 'self'");
   });
 
   it('reports to the same-origin relay the Reporting-Endpoints header names', () => {
@@ -101,6 +109,14 @@ describe('proxy', () => {
     const csp = res.headers.get('content-security-policy');
     expect(res.headers.get('x-middleware-request-content-security-policy')).toBe(csp);
     expect(res.headers.get('reporting-endpoints')).toBe(REPORTING_ENDPOINTS);
+  });
+
+  it('sends no Trusted Types policy, report-only or enforced', () => {
+    // Next's own client runtime writes to a script sink outside its `nextjs`
+    // policies, so even report-only, every page view raised a violation.
+    const res = proxy(new NextRequest('https://app.example/plugins'));
+    expect(res.headers.get('content-security-policy-report-only')).toBeNull();
+    expect(res.headers.get('content-security-policy')).not.toContain('trusted-types');
   });
 
   it('upgrades insecure requests only when the gateway saw HTTPS', () => {

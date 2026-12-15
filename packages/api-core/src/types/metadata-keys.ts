@@ -138,8 +138,8 @@ export const METADATA_KEY_CATALOG = {
   NOTIFICATION_EVENTS: { key: 'aws:cdk:notifications:events', category: 'Notifications', label: 'Notification Events', type: 'string' },
 
   // ── Pipeline operations (namespace: operations — custom synth in PipelineBuilder) ──
-  ENABLE_EXECUTION_EVENTS: { key: 'aws:cdk:operations:executionevents', category: 'Operations', label: 'Enable execution event tracking', type: 'boolean' },
-  ENABLE_METRICS: { key: 'aws:cdk:operations:metrics', category: 'Operations', label: 'Enable CloudWatch failure alarms', type: 'boolean' },
+  ENABLE_EXECUTION_EVENTS: { key: 'aws:cdk:operations:executionevents', category: 'Operations', label: 'Enable execution event tracking (forwards every state change to the SNS topic, in place of the notification rule)', type: 'boolean' },
+  ENABLE_METRICS: { key: 'aws:cdk:operations:metrics', category: 'Operations', label: 'Enable CloudWatch failure alarms (notifies the SNS topic when one is set)', type: 'boolean' },
   ARTIFACT_RETENTION_DAYS: { key: 'aws:cdk:operations:artifactretentiondays', category: 'Operations', label: 'Artifact retention in days', type: 'string' },
   PIPELINE_VARIABLES: { key: 'aws:cdk:operations:variables', category: 'Operations', label: 'Pipeline runtime variables (JSON)', type: 'string' },
   // Adds a report-only verify step per stage that grades the plugin images the

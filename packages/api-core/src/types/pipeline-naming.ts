@@ -233,6 +233,22 @@ function trimDashes(value: string): string {
 }
 
 /** Longest pipeline description (a template's bound too: it instantiates into one). */
+/** CodePipeline's own caps: stages per pipeline, and actions per stage. */
+export const CODEPIPELINE_MAX_STAGES = 50;
+export const CODEPIPELINE_MAX_ACTIONS_PER_STAGE = 50;
+/**
+ * The stages PipelineBuilder always adds around a pipeline's own (CDK Pipelines'
+ * Source, Build, UpdatePipeline and Assets), plus one for the further Assets
+ * stage CDK opens once the first holds 50 publishing actions.
+ */
+export const PIPELINE_BUILDER_STAGES = 5;
+/** The actions PipelineBuilder may add to each of a pipeline's stages (the runtime vulnerability check). */
+export const PIPELINE_BUILDER_ACTIONS_PER_STAGE = 1;
+/** Stages a pipeline's props may declare (`props.stages`). */
+export const PIPELINE_MAX_STAGES = CODEPIPELINE_MAX_STAGES - PIPELINE_BUILDER_STAGES;
+/** Steps one stage may declare (`props.stages[].steps`). */
+export const PIPELINE_MAX_STEPS_PER_STAGE = CODEPIPELINE_MAX_ACTIONS_PER_STAGE - PIPELINE_BUILDER_ACTIONS_PER_STAGE;
+
 export const PIPELINE_DESCRIPTION_MAX = 2000;
 /** Most keywords on a pipeline. */
 export const PIPELINE_KEYWORDS_MAX = 50;
@@ -258,7 +274,7 @@ export function pipelineKeywordsError(keywords: readonly string[]): string | nul
  * them — the `stage` each problem or warning in its report names. The pipeline
  * service tags its findings with these and the create modal's Check reads them.
  */
-export const PIPELINE_CHECK_STAGES = ['schema', 'name', 'source', 'template', 'contract', 'plugin', 'compliance', 'quota'] as const;
+export const PIPELINE_CHECK_STAGES = ['schema', 'name', 'source', 'operations', 'template', 'contract', 'plugin', 'compliance', 'quota'] as const;
 export type PipelineCheckStage = (typeof PIPELINE_CHECK_STAGES)[number];
 
 /** One reason a create would be refused (a problem) or might misbehave (a warning), tagged with the check that found it. */

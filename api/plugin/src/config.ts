@@ -383,6 +383,8 @@ export const config = {
     get notifyBatch(): number { return envInt('ECOSYSTEM_NOTIFY_BATCH', 200, { min: 1, max: 5_000 }); },
     /** Send attempts before a queued notice is given up on. */
     get notifyMaxAttempts(): number { return envInt('ECOSYSTEM_NOTIFY_MAX_ATTEMPTS', 8, { min: 1, max: 50 }); },
+    /** Days a DELIVERED notification row (recipient ids in its payload) is kept before the maintenance pass deletes it. */
+    get notificationRetentionDays(): number { return envInt('ECOSYSTEM_NOTIFICATION_RETENTION_DAYS', 30, { min: 1 }); },
     /** How often (ms) directory stats (ratings, installs, adoption) are recomputed. */
     get statsIntervalMs(): number { return envInt('ECOSYSTEM_STATS_INTERVAL_MS', 15 * 60_000, { min: 60_000, max: MAX_TIMER_MS }); },
     /** How often (ms) the upkeep pass (Verified grace periods, re-sign jobs) runs. */

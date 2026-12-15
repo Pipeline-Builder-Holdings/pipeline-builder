@@ -32,6 +32,7 @@
  */
 
 import { createLogger, emitCounter, errorMessage } from '@pipeline-builder/api-core';
+import { recallOfferNotices } from './offers-notify.js';
 import { Offer, type OfferType } from '../models/offer.js';
 
 const logger = createLogger('offers-outcome');
@@ -79,9 +80,14 @@ export async function attributeConversion(orgId: string, purchase: Purchase, now
       await recordAccountConversion(orgId, purchase, cutoff, now);
       return false;
     }
-    // Past its own expiry is not a conversion, even inside the window above:
-    // the account was told the offer had lapsed.
-    if (offer.expiresAt && offer.expiresAt < now) return false;
+    // Past its own expiry is not an OFFER conversion, even inside the window
+    // above: the account was told the offer had lapsed. The purchase still
+    // counts for the lift (intent-to-treat, as the holdout arm's does), or the
+    // offered arm reads low until the daily sweep runs.
+    if (offer.expiresAt && offer.expiresAt < now) {
+      await recordAccountConversion(orgId, purchase, cutoff, now);
+      return false;
+    }
 
     const conversionMs = now.getTime() - offer.sentAt.getTime();
     // Conditional on the row STILL being open: a read-then-save let two
@@ -200,6 +206,10 @@ function conversionBucketExpr(): Record<string, unknown> {
  */
 export async function sweepExpiredOffers(now: Date = new Date()): Promise<number> {
   try {
+    // The notices to take back, read before the rows are closed: an expired
+    // offer must not leave its price quoted in the inbox. Best effort — a
+    // failed read leaves the notice to the notification age-out.
+    const notices = await expiringNotices(now);
     const result = await Offer.updateMany(
       { status: 'sent', expiresAt: { $lt: now } },
       { $set: { status: 'expired', resolvedAt: now } },
@@ -209,10 +219,23 @@ export async function sweepExpiredOffers(now: Date = new Date()): Promise<number
       emitCounter('billing_offers_expired_total', {}, n);
       logger.info('Expired offers swept', { count: n });
     }
+    if (notices.length > 0) await recallOfferNotices(notices);
     return n;
   } catch (err) {
     logger.warn('Offer expiry sweep failed', { error: errorMessage(err) });
     return 0;
+  }
+}
+
+/** The inbox notices of the offers the sweep is about to expire. */
+async function expiringNotices(now: Date): Promise<Array<{ orgId: string; inboxMessageId?: string }>> {
+  try {
+    return await Offer.find({ status: 'sent', expiresAt: { $lt: now }, inboxMessageId: { $exists: true } })
+      .select({ orgId: 1, inboxMessageId: 1 })
+      .lean();
+  } catch (err) {
+    logger.warn('Could not read the notices of expiring offers', { error: errorMessage(err) });
+    return [];
   }
 }
 

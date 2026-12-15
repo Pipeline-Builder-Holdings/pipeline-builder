@@ -153,6 +153,13 @@ export const reportRun = pgTable('report_runs', {
   snapshot: jsonb('snapshot').$type<Record<string, unknown>>(),
   /** AI-generated executive summary, from the snapshot's numbers only. */
   aiDraft: text('ai_draft'),
+  /**
+   * Why the last AI draft attempt (scheduled or manual) produced no draft — the refusal's
+   * reason code and the message the lead reads. Cleared when a draft succeeds. Without it
+   * a scheduled report's refusal lived only in the audit trail, and the lead opening the
+   * review screen saw an empty box with no explanation.
+   */
+  aiDraftRefusal: jsonb('ai_draft_refusal').$type<{ reason: string; message: string }>(),
   /** The lead's own words. The context the data cannot supply. */
   leadNotes: text('lead_notes'),
   // `asks` was DELETED here, and it is the removal most worth explaining, because the idea

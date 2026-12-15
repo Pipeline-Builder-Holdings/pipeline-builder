@@ -94,7 +94,7 @@ describe('TabBar — state tabs', () => {
 
   it('ignores other keys', () => {
     const onSelect = jest.fn<AnyFn>();
-    render(<TabBar items={ITEMS} activeId="a" onSelect={onSelect} />);
+    render(<TabBar ariaLabel="Sections" items={ITEMS} activeId="a" onSelect={onSelect} />);
     fireEvent.keyDown(screen.getByRole('tab', { name: 'Alpha' }), { key: 'ArrowDown' });
     expect(onSelect).not.toHaveBeenCalled();
   });
@@ -123,7 +123,7 @@ describe('TabBar — navigation tabs', () => {
   ];
 
   it('stays a nav of links with aria-current on the current page', () => {
-    render(<TabBar items={LINKS} activeId="failed" />);
+    render(<TabBar ariaLabel="Sections" items={LINKS} activeId="failed" />);
     expect(screen.queryByRole('tablist')).toBeNull();
     expect(screen.getByRole('navigation')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Failed' })).toHaveAttribute('aria-current', 'page');
@@ -131,7 +131,7 @@ describe('TabBar — navigation tabs', () => {
   });
 
   it('renders a disabled link as inert text', () => {
-    render(<TabBar items={LINKS} activeId="queue" disabledIds={['failed']} />);
+    render(<TabBar ariaLabel="Sections" items={LINKS} activeId="queue" disabledIds={['failed']} />);
     expect(screen.queryByRole('link', { name: 'Failed' })).toBeNull();
     expect(screen.getByText('Failed')).toHaveAttribute('aria-disabled', 'true');
   });

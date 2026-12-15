@@ -1,6 +1,6 @@
 // GENERATED FROM docs/pipeline-manager.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 592d46e21093135378c91d52f30eb67a6b6800551b74501f994b6cdb530940f7
+// SOURCE-SHA256: c27f9eed84d4011e114796152359a8a2893a56f117ca3fd7d91e8f1cd4c37931
 // SPDX-License-Identifier: Apache-2.0
 import { Terminal } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -498,7 +498,7 @@ export const cliReferenceTopic: HelpTopic = {
             "AI-optional. Set ANTHROPIC_API_KEY (or AI_PROVIDER + its key) to parse a natural-language --prompt and add free-form failure diagnosis; without a key it falls back to the deterministic issue matcher.",
             "Bootstrap a fresh machine (--repo). Without a checkout, --repo git-clones the platform repo first, then runs from it. The clone is sparse + partial (--filter=blob:none + cone sparse-checkout, git ≥ 2.27 — else a full-clone fallback): it materializes only the deploy folders the selected target + options need. Re-syncs are additive — a single --workdir can accumulate multiple targets. Override with --repo <url>, --ref <branch|tag>, --workdir <dir>.",
             "Run in Docker, zero host installs. deploy/bin/provision-docker.sh runs infra provision inside a throwaway node:26-slim container, installing only the tools the chosen target needs. Args pass straight through. (On macOS the container can't drive Docker Desktop's CLI, so run local on the host instead — the wrapper shines for the AWS targets.)",
-            "Post-install steps. After deploy + health, infra provision registers the admin (non-interactive with --admin-email/--admin-password) and runs opt-in loads — passed as flags or offered interactively after the clone when none are given: --with-plugins (adds deploy/plugins), --with-compliance, --with-samples, --with-all, --with-smoke-test, --with-events (AWS event ingestion: four infra store-token runs write the platform, reporting:ingest, registry:push and pipeline_registry:write service-account keys to Secrets Manager, then infra setup-account --no-runner deploys the account connector's reporting part — EventBridge → SQS → Lambda — and its key renewal), and repeatable --post-step \"<cmd>\". Default is register-only; --init skip skips even that. All steps are idempotent."
+            "Post-install steps. After deploy + health, infra provision registers the admin (non-interactive with --admin-email plus a password: the PLATFORM_PASSWORD env var, --admin-password-stdin to read it from the first line of stdin, or --admin-password, which warns because it lands in shell history and ps) and runs opt-in loads — passed as flags or offered interactively after the clone when none are given: --with-plugins (adds deploy/plugins), --with-compliance, --with-samples, --with-all, --with-smoke-test, --with-events (AWS event ingestion: four infra store-token runs write the platform, reporting:ingest, registry:push and pipeline_registry:write service-account keys to Secrets Manager, then infra setup-account --no-runner deploys the account connector's reporting part — EventBridge → SQS → Lambda — and its key renewal), and repeatable --post-step \"<cmd>\". Default is register-only; --init skip skips even that. All steps are idempotent."
           ]
         },
         {
@@ -568,7 +568,7 @@ export const cliReferenceTopic: HelpTopic = {
             ],
             [
               "pipeline register",
-              "Re-register a deployed pipeline and drain pending intents queued by prior failed deploys (recovery path; exits non-zero if any registration still fails). --runner <runner> (with --id) names the account connector, by id or name, to link it through — one of the connectors the dashboard's Register deployment dialog offers; an unknown, ambiguous or unreachable connector is refused"
+              "Re-register a deployed pipeline and drain pending intents queued by prior failed deploys (recovery path; exits non-zero if any registration still fails). Each intent records the platform and org it belongs to and when it was saved: only intents for the current platform and org are sent, the rest are listed as pending elsewhere, an intent whose pipeline the platform no longer has (404) is deleted with a warning, and one older than 30 days is skipped with a warning. --list-pending lists the intents on this machine; --discard <pipelineId> deletes one. --runner <runner> (with --id) names the account connector, by id or name, to link it through — one of the connectors the dashboard's Register deployment dialog offers; an unknown, ambiguous or unreachable connector is refused"
             ],
             [
               "pipeline deregister",
@@ -749,7 +749,7 @@ export const cliReferenceTopic: HelpTopic = {
             ],
             [
               "infra redrive-events",
-              "Manual fallback for the events Lambda's self-healing redrive: move dead-lettered CodePipeline events from an account connector's reporting dead-letter queue back onto its event queue via SQS StartMessageMoveTask (--stack <name> names the connector stack; default: the region's only connector stack with reporting, read from its EventDeadLetterQueueUrl output). Skips the move when the DLQ is empty or a move task is already running; idempotent ingest prevents double-counting"
+              "Manual fallback for the events Lambda's self-healing redrive: move dead-lettered CodePipeline events from an account connector's reporting dead-letter queue back onto its event queue via SQS StartMessageMoveTask (--stack <name> names the connector stack; default: the region's only connector stack with reporting, read from its EventDeadLetterQueueUrl output). Shows the DLQ's depth and oldest-message age (CloudWatch ApproximateAgeOfOldestMessage) and warns when that age is past the events Lambda's 6-hour redrive ceiling, where old events are often poison. --peek <n> (1-10) shows message id, detail type, pipeline and age for up to n messages and moves nothing; --json prints {dlqArn, depth, oldestAgeSec, taskHandle}. Skips the move when the DLQ is empty or a move task is already running; idempotent ingest prevents double-counting"
             ]
           ]
         },
@@ -763,7 +763,7 @@ export const cliReferenceTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Every gate is the server's. The CLI checks nothing and prints a refusal as the server worded it; reports:write covers create and run, reports:publish covers publish and link, and the whole surface needs the stakeholder_reports feature."
+          "content": "Every gate is the server's. The CLI checks only the shape of what it sends (the --template, --cadence, --scope and --week-start choices, --expires-days 1-180) and prints a refusal as the server worded it; reports:write covers create, update, delete and run, reports:publish covers publish, redeliver, link and link-revoke, and the whole surface needs the stakeholder_reports feature. list, create, update, delete, runs, run, publish, redeliver, link, links, link-revoke and recipients take --json, which prints the response's data and nothing else on stdout."
         },
         {
           "type": "table",
@@ -778,7 +778,19 @@ export const cliReferenceTopic: HelpTopic = {
             ],
             [
               "report create",
-              "Save a new scheduled report. The creator owns it — a scheduled run is authorized as the owner, so the API refuses an ownerId here. Timezone and week start fall back to the org's report defaults."
+              "Save a new scheduled report (--template, --cadence, defaulting to the template's own, --scope, --projects, --recipients <ids> from report recipients). The creator owns it — a scheduled run is authorized as the owner, so the API refuses an ownerId here. Timezone and week start fall back to the org's report defaults."
+            ],
+            [
+              "report update",
+              "Rename a report (--name), replace its recipients (--recipients) or pause / resume it (--paused, --active)."
+            ],
+            [
+              "report delete",
+              "Delete a report and stop its schedule (--id, --yes)."
+            ],
+            [
+              "report runs",
+              "A report's runs (--id): the run IDs publish, redeliver, link and pdf take."
             ],
             [
               "report run",
@@ -789,12 +801,28 @@ export const cliReferenceTopic: HelpTopic = {
               "Publish a composed run (--run <id>). Idempotent: two publishes send one report, so a retried script is safe."
             ],
             [
+              "report redeliver",
+              "Re-send a published run (--run <id>) to whoever its delivery missed."
+            ],
+            [
               "report link",
               "Mint an expiring read-only link (--run <id>, --expires-days, --redact-names, which hides project/pipeline names and error text but keeps stage and action names and the numbers). Shown once — only a hash is stored, so a lost link is replaced, not recovered."
             ],
             [
+              "report links",
+              "A run's share links (--run <id>): expiry, views and revocation, never the token."
+            ],
+            [
+              "report link-revoke",
+              "Revoke a share link at once (--link <id>)."
+            ],
+            [
+              "report recipients",
+              "The organization's distribution list, with each address's recipient ID and whether it is deliverable."
+            ],
+            [
               "report pdf",
-              "Download a run as a PDF (--run <id>, --out <file>). Defaults to the file name the server chose, which carries the report title and the revision. Exits non-zero if the instance has no PDF renderer, so a scripted board pack cannot carry on believing it has a file."
+              "Download a run as a PDF (--run <id>, --out <file>, --force). Defaults to the file name the server chose, which carries the report title and the revision, made safe: only A-Z a-z 0-9 . _ -  and space, no leading dot, always ending .pdf. An existing file is never overwritten without --force. Downloads over 50 MiB are refused. Exits non-zero if the instance has no PDF renderer, so a scripted board pack cannot carry on believing it has a file."
             ],
             [
               "report transfer",
@@ -979,6 +1007,10 @@ export const cliReferenceTopic: HelpTopic = {
         },
         {
           "type": "text",
+          "content": "A request that fails on the way (connection reset or refused, timeout, DNS failure) or with a 502, 503 or 504 is retried, up to 3 attempts in all, with jittered backoff from 500 ms capped at 5 s; a 503's Retry-After is honoured up to the cap. Only reads (GET, HEAD) and the idempotent plugin lookups are retried, never a write, so a retry cannot apply a change twice. DEBUG=true shows each retry, and a request still failing after the last attempt says so. A binary download (report pdf) is refused past its size bound (50 MiB)."
+        },
+        {
+          "type": "text",
           "content": "A config file's api.rejectUnauthorized: false turns TLS verification off for a dev platform, like PLATFORM_TLS_VERIFY=false, and is ignored the same way under NODE_ENV=production (with a warning; verification stays on)."
         },
         {
@@ -1112,6 +1144,11 @@ export const cliReferenceTopic: HelpTopic = {
               "google \\",
               "xai \\",
               "bedrock)"
+            ],
+            [
+              "AI_TIMEOUT_MS",
+              "No",
+              "Limit on one infra provision AI call (ms, default 60000). A stalled provider is abandoned with a warning and the advisor carries on without AI help"
             ]
           ]
         },

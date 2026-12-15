@@ -176,12 +176,9 @@ describe('ai-plugin-generation-service', () => {
   // getAvailableProviders
 
   describe('getAvailableProviders', () => {
-    it('returns providers with configured env vars', () => {
-      process.env.ANTHROPIC_API_KEY = 'test-key';
-      // Registry is lazily initialized; first call triggers init
-      const providers = getAvailableProviders();
-      expect(providers.length).toBeGreaterThanOrEqual(1);
-      expect(providers.find((p) => p.id === 'anthropic')).toBeDefined();
+    it('never registers an env-key provider: a service serves only the Platform model and BYOK keys', () => {
+      process.env.ANTHROPIC_API_KEY = 'x'.repeat(24);
+      expect(getAvailableProviders().find((p) => p.id === 'anthropic')).toBeUndefined();
     });
   });
 

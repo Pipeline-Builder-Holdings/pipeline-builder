@@ -2,15 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useRef, useState } from 'react';
-import Head from 'next/head';
 import { useRouter } from 'next/router';
 import { takeReturnPath } from '@/lib/return-to';
-import Link from 'next/link';
-import { XCircle, ArrowLeft } from 'lucide-react';
+import { XCircle } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { useMutation } from '@/hooks/useMutation';
 import { LoadingSpinner } from '@/components/ui/Loading';
-import { Card } from '@/components/ui/Card';
+import { AuthPageShell } from '@/components/auth/AuthPageShell';
 import { LinkButton } from '@/components/ui/LinkButton';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -181,65 +179,52 @@ export default function OAuthCallbackPage() {
   }, [router.isReady, router.query, refreshUser, router]);
 
   return (
-    <>
-      <Head><title>Signing in… - Pipeline Builder</title></Head>
-      <div className="min-h-screen px-6 py-10">
-        <div className="max-w-sm mx-auto mb-6">
-          <Link href="/" className="inline-flex items-center gap-1 text-sm text-fg-muted hover:text-fg transition-colors">
-            <ArrowLeft className="w-3.5 h-3.5" /> Back
-          </Link>
+    <AuthPageShell title="Signing in…" backHref="/" cardClassName="p-8 text-center" status>
+      {reauth ? (
+        <>
+          <AuthPageShell.Heading>Confirmed</AuthPageShell.Heading>
+          <p className="text-sm text-fg-muted mt-1">You can close this window.</p>
+        </>
+      ) : pwChange ? (
+        <div className="space-y-3 text-left">
+          <AuthPageShell.Heading className="text-center">Choose a new password</AuthPageShell.Heading>
+          {error && <p className="text-sm text-danger text-center" role="alert">{error}</p>}
+          <PasswordChangeStep flow={passwordChange} minLength={pwChange.minLength} />
         </div>
-
-        <div className="page-reveal max-w-sm mx-auto">
-          <Card className="p-8 text-center" role="status" aria-live="polite">
-            {reauth ? (
-              <>
-                <p className="font-bold">Confirmed</p>
-                <p className="text-sm text-fg-muted mt-1">You can close this window.</p>
-              </>
-            ) : pwChange ? (
-              <div className="space-y-3 text-left">
-                <p className="font-bold text-center">Choose a new password</p>
-                {error && <p className="text-sm text-danger text-center" role="alert">{error}</p>}
-                <PasswordChangeStep flow={passwordChange} minLength={pwChange.minLength} />
-              </div>
-            ) : mfaChallenge ? (
-              <form onSubmit={(e) => { void submitMfa(e); }} className="space-y-3 text-left">
-                <p className="font-bold text-center">Two-factor authentication</p>
-                <p className="text-sm text-fg-muted text-center">Enter the code from your authenticator app, or a recovery code.</p>
-                {error && <p className="text-sm text-danger text-center" role="alert">{error}</p>}
-                <Input
-                  value={mfaCode}
-                  onChange={(e) => setMfaCode(e.target.value)}
-                  autoComplete="one-time-code"
-                  inputMode="text"
-                  aria-label="Authentication code"
-                  autoFocus
-                  disabled={mfaBusy}
-                />
-                <Button type="submit" variant="primary" fullWidth loading={mfaBusy} disabled={!mfaCode.trim()}>
-                  Verify
-                </Button>
-              </form>
-            ) : !error ? (
-              <>
-                <LoadingSpinner size="md" className="mx-auto mb-3" />
-                <p className="font-bold">Completing sign-in…</p>
-                <p className="text-sm text-fg-muted mt-1">Verifying your account.</p>
-              </>
-            ) : (
-              <>
-                <XCircle className="w-10 h-10 text-danger mx-auto mb-3" />
-                <p className="font-bold">Sign-in failed</p>
-                <p className="text-sm text-fg-muted mt-1">{error}</p>
-                <LinkButton href="/" variant="primary" fullWidth className="text-sm mt-4">
-                  Back to sign in
-                </LinkButton>
-              </>
-            )}
-          </Card>
-        </div>
-      </div>
-    </>
+      ) : mfaChallenge ? (
+        <form onSubmit={(e) => { void submitMfa(e); }} className="space-y-3 text-left">
+          <AuthPageShell.Heading className="text-center">Two-factor authentication</AuthPageShell.Heading>
+          <p className="text-sm text-fg-muted text-center">Enter the code from your authenticator app, or a recovery code.</p>
+          {error && <p className="text-sm text-danger text-center" role="alert">{error}</p>}
+          <Input
+            value={mfaCode}
+            onChange={(e) => setMfaCode(e.target.value)}
+            autoComplete="one-time-code"
+            inputMode="text"
+            aria-label="Authentication code"
+            autoFocus
+            disabled={mfaBusy}
+          />
+          <Button type="submit" variant="primary" fullWidth loading={mfaBusy} disabled={!mfaCode.trim()}>
+            Verify
+          </Button>
+        </form>
+      ) : !error ? (
+        <>
+          <LoadingSpinner size="md" className="mx-auto mb-3" />
+          <AuthPageShell.Heading>Completing sign-in…</AuthPageShell.Heading>
+          <p className="text-sm text-fg-muted mt-1">Verifying your account.</p>
+        </>
+      ) : (
+        <>
+          <XCircle className="w-10 h-10 text-danger mx-auto mb-3" />
+          <AuthPageShell.Heading>Sign-in failed</AuthPageShell.Heading>
+          <p className="text-sm text-fg-muted mt-1">{error}</p>
+          <LinkButton href="/" variant="primary" fullWidth className="text-sm mt-4">
+            Back to sign in
+          </LinkButton>
+        </>
+      )}
+    </AuthPageShell>
   );
 }

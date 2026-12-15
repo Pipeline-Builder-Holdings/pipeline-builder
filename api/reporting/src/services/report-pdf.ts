@@ -300,7 +300,7 @@ async function destroy(browser: PdfBrowser): Promise<void> {
  * reader can navigate it. Without it a PDF of a table is a bag of positioned glyphs, and
  * every accessibility property the HTML carefully carries is discarded at the last step.
  */
-export async function renderPdf(html: string): Promise<PdfResult | PdfRefusal> {
+export async function renderPdf(html: string, opts: { source: 'member' | 'share_link' }): Promise<PdfResult | PdfRefusal> {
   if (!await pdfAvailable()) {
     return {
       ok: false,
@@ -371,7 +371,9 @@ export async function renderPdf(html: string): Promise<PdfResult | PdfRefusal> {
     emitCounter('report_pdf_rendered_total');
     // A histogram, not just a count: the number that matters is the tail. A p50 of 800ms
     // with a p99 of 19s says the timeout is about to start firing, and a mean would hide it.
-    observe('report_pdf_render_duration_seconds', {}, ms / 1000);
+    // Labelled by who asked: a member's download and a share-link viewer's draw on the
+    // same pool, and telling them apart is what says which one is starving it.
+    observe('report_pdf_render_duration_seconds', { source: opts.source }, ms / 1000);
     // A short digest, not the file: enough to tell "the manager and I are looking at the
     // same document" apart from "they have an older copy", without logging the report.
     logger.info('Rendered a report PDF', {

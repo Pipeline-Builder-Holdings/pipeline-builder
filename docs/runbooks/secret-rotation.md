@@ -549,6 +549,15 @@ secret under the current config:
   fails, the sweep reports a failed cycle, and the check runs again after a
   5-minute lease. Fix KMS access first (`POST .../kms-config/test`).
 
+**Between checks** (a customer disables or revokes their CMK later), an AI
+request for that org reads its key through `GET /internal/ai/keys` and gets
+409 `ORG_AI_KEY_UNREADABLE` instead of a bare 500, audited as `org.ai-key.read`
+with `details.outcome: 'unreadable'` and counted in
+`platform_org_ai_key_reads_total{provider,result="unreadable"}` (beside `ok`,
+`not_found` and `forbidden`; access reads are `platform_org_ai_access_reads_total{result}`).
+The AI settings page shows the key as `readable: false`. A sustained
+`unreadable` rate for one org is the customer's KMS key, not a platform bug.
+
 The marker survives a restart, and it is claimed by a conditional update, so
 only one replica runs each check. A crash mid-check leaves the lease, which
 comes due again. A second change before the check runs moves the marker, so

@@ -157,7 +157,8 @@ export interface OrganizationData {
   usage: QuotaUsageTracking;
   /**
    * The org's AI switch. `false` turns EVERY AI entry point off for this org — Ask,
-   * the agent, pipeline/plugin generation, report summaries — enforced by each
+   * the agent, pipeline/plugin generation, report summaries, the offers sentiment
+   * read of its support tickets — enforced by each
    * service through `requireOrgAIEnabled` / `resolveOrgModelSelection`, which read it
    * via `GET /internal/ai/access/:orgId`. Admin-editable (`PUT /organization/ai-config`,
    * step-up, audited). Absent = enabled.
@@ -187,6 +188,13 @@ export interface OrganizationData {
   aiProviderRegions?: {
     'amazon-bedrock'?: string;
   };
+  /**
+   * Per saved BYOK key: when it was set and by whom (written with the key,
+   * removed with it), and when an AI service last read it (`GET
+   * /internal/ai/keys`, recorded at most once an hour). Lets admins run a
+   * rotation policy and spot an unused key. Plaintext: none of it is secret.
+   */
+  aiProviderKeyMeta?: Partial<Record<'anthropic' | 'openai' | 'google' | 'xai' | 'amazon-bedrock', AIProviderKeyMeta>>;
   /**
    * Per-org AWS IAM role for build / runtime AWS API calls. When set,
    * services that need AWS credentials for this org call `sts:AssumeRole`
@@ -331,6 +339,23 @@ export interface OrganizationData {
 }
 
 export type OrganizationDocument = HydratedDocument<OrganizationData>;
+
+/** One saved BYOK key's record ({@link OrganizationData.aiProviderKeyMeta}). */
+export interface AIProviderKeyMeta {
+  setAt: Date;
+  /** The user id that saved the key. */
+  setBy?: string;
+  lastReadAt?: Date;
+}
+
+const aiProviderKeyMetaSchema = new Schema<AIProviderKeyMeta>(
+  {
+    setAt: { type: Date, required: true },
+    setBy: { type: String, default: undefined },
+    lastReadAt: { type: Date, default: undefined },
+  },
+  { _id: false },
+);
 
 const quotaUsageSchema = new Schema<QuotaUsage>(
   {
@@ -668,6 +693,14 @@ const organizationSchema = new Schema<OrganizationData>(
     // Plaintext, beside the encrypted keys (see interface docs).
     aiProviderRegions: {
       'amazon-bedrock': { type: String, default: undefined },
+    },
+    // Set/used record per key slot (see interface docs).
+    aiProviderKeyMeta: {
+      'anthropic': { type: aiProviderKeyMetaSchema, default: undefined },
+      'openai': { type: aiProviderKeyMetaSchema, default: undefined },
+      'google': { type: aiProviderKeyMetaSchema, default: undefined },
+      'xai': { type: aiProviderKeyMetaSchema, default: undefined },
+      'amazon-bedrock': { type: aiProviderKeyMetaSchema, default: undefined },
     },
     awsConfig: {
       assumeRoleArn: { type: String, default: undefined },

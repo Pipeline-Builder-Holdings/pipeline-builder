@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { BookOpen, Clock, KeyRound, Search, Sparkles } from 'lucide-react';
 import Link from 'next/link';
 import { Skeleton } from '@/components/ui/Skeleton';
+import { RetryError } from '@/components/ui/RetryError';
 import { HelpSearchResultCard } from '@/components/help/HelpSearchResult';
 import { HelpTopicGroup } from '@/components/help/HelpTopicGroup';
 import { useHelpSearch } from '@/lib/help/use-help-search';
@@ -26,6 +27,11 @@ export interface AskHelpTopicsProps {
    * or their own is not stuck on the docs.
    */
   onUseProvider?: () => void;
+  /**
+   * The provider the organization has saved a key for (its display name), when
+   * availability named one: the button then offers THAT key by name.
+   */
+  orgProviderName?: string;
   /** Closes the drawer when the reader leaves for the full help page. */
   onClose: () => void;
 }
@@ -52,12 +58,12 @@ export interface AskHelpTopicsProps {
  * is only ever reached from the lazily-loaded AskPanel, so neither the corpus
  * nor this file touches the signed-out landing page's chunk.
  */
-export function AskHelpTopics({ notice, temporary, onUseProvider, onClose }: AskHelpTopicsProps) {
+export function AskHelpTopics({ notice, temporary, onUseProvider, orgProviderName, onClose }: AskHelpTopicsProps) {
   const [query, setQuery] = useState('');
   // The same corpus load, search and miss reporting the Help page runs — a
   // reader who lands here because the assistant is off is exactly whose unmet
   // searches matter, so the two must count them identically.
-  const { groups, results, searching } = useHelpSearch(query);
+  const { groups, results, searching, error, retry } = useHelpSearch(query);
 
   return (
     <div className="flex flex-col min-h-0 flex-1">
@@ -74,7 +80,8 @@ export function AskHelpTopics({ notice, temporary, onUseProvider, onClose }: Ask
                 onClick={onUseProvider}
                 className="mt-2 flex items-center gap-1 text-xs font-medium action-link"
               >
-                <KeyRound className="w-3.5 h-3.5" aria-hidden="true" /> Use an AI provider
+                <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+                {orgProviderName ? ` Use your organization's ${orgProviderName} key` : ' Use an AI provider'}
               </button>
             )}
           </span>
@@ -97,7 +104,12 @@ export function AskHelpTopics({ notice, temporary, onUseProvider, onClose }: Ask
       </label>
 
       <div className="mt-3 flex-1 min-h-0 overflow-y-auto space-y-3">
-        {groups === null
+        {/* A failed corpus load shows a Retry rather than skeletons, which
+            would otherwise spin forever — and this view is the last help
+            surface when the assistant is off. */}
+        {error ? (
+          <RetryError title="Couldn't load help topics" message="Check your connection and try again." onRetry={retry} />
+        ) : groups === null
           ? [0, 1, 2].map((i) => <Skeleton key={i} className="h-20 w-full" />)
           : searching
             ? (results.length === 0

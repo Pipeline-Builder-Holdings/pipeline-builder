@@ -235,7 +235,10 @@ describe('ecosystem console nav entry', () => {
     expect(eco({ permissions: ['plugins:read', 'messages:read'] }, true)).toBe(false);
   });
 
-  it('declares no page gate the tenant could satisfy (the page refuses itself)', () => {
-    expect(resolvePageGate(ECO)).toEqual({});
+  it('its visibility rule is also its page gate: system org, and either ecosystem permission', () => {
+    expect(resolvePageGate(ECO)).toEqual({
+      systemOrgOnly: true,
+      anyOf: [{ permission: 'plugins:moderate' }, { permission: 'publishers:verify' }],
+    });
   });
 });

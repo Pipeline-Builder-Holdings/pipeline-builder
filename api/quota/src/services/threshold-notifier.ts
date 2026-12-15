@@ -51,13 +51,14 @@ import {
 import type { QuotaType } from '@pipeline-builder/api-core';
 import { tunables } from '../config/tunables.js';
 import { config } from '../config.js';
+import { readWebhookSecret } from '../helpers/webhook-secret.js';
 import { QUOTA_NOTICE_THRESHOLDS, QuotaNotice, QuotaNoticeSettings, type QuotaNoticeThreshold } from '../models/quota-notice.js';
 
 /** `root|type|period|threshold` of every notice this pod knows is claimed. */
 const claimedNotices = new Set<string>();
 
 /** Memoized notice settings per root. */
-const settingsMemo = new Map<string, { value: { enabled?: boolean; webhookUrl?: string | null } | null; expires: number }>();
+const settingsMemo = new Map<string, { value: { enabled?: boolean; webhookUrl?: string | null; webhookSecret?: string | null } | null; expires: number }>();
 
 function noticeKey(input: ThresholdInput, threshold: QuotaNoticeThreshold): string {
   return `${input.rootOrgId}|${input.quotaType}|${input.resetAt ?? 'unknown'}|${threshold}`;
@@ -71,7 +72,7 @@ function rememberClaimed(key: string): void {
   claimedNotices.add(key);
 }
 
-async function noticeSettings(rootOrgId: string): Promise<{ enabled?: boolean; webhookUrl?: string | null } | null> {
+async function noticeSettings(rootOrgId: string): Promise<{ enabled?: boolean; webhookUrl?: string | null; webhookSecret?: string | null } | null> {
   const hit = settingsMemo.get(rootOrgId);
   if (hit && hit.expires > Date.now()) return hit.value;
   const value = await QuotaNoticeSettings.findOne({ orgId: rootOrgId }).lean();
@@ -290,7 +291,7 @@ export async function notifyThresholds(input: ThresholdInput): Promise<void> {
         continue;
       }
       await deliverEmail(input, threshold, text);
-      if (settings?.webhookUrl) await deliverWebhook(settings.webhookUrl, input, threshold, text.subject);
+      if (settings?.webhookUrl) await deliverWebhook(settings.webhookUrl, settings.webhookSecret ?? null, input, threshold, text.subject);
     }
   } catch (err) {
     emitCounter(NOTICES_METRIC, { type: input.quotaType, threshold: 'any', outcome: 'failed' });
@@ -374,7 +375,25 @@ export function thresholdWebhookPayload(input: ThresholdInput, threshold: QuotaN
   };
 }
 
-async function deliverWebhook(url: string, input: ThresholdInput, threshold: QuotaNoticeThreshold, subject: string): Promise<void> {
+async function deliverWebhook(
+  url: string,
+  storedSecret: string | null,
+  input: ThresholdInput,
+  threshold: QuotaNoticeThreshold,
+  subject: string,
+): Promise<void> {
+  // A secret that cannot be read FAILS the delivery: sending unsigned to a
+  // receiver that checks signatures would only teach it to accept unsigned.
+  let secret: string | undefined;
+  if (storedSecret) {
+    try {
+      secret = await readWebhookSecret(storedSecret, input.rootOrgId);
+    } catch (err) {
+      emitCounter('quota_threshold_webhooks_total', { type: input.quotaType, outcome: 'failed' });
+      logger.warn('quota.threshold webhook secret unreadable; not sent', { rootOrgId: input.rootOrgId, error: errorMessage(err) });
+      return;
+    }
+  }
   const payload = thresholdWebhookPayload(input, threshold);
   const result = await webhook.deliver({
     recipientOrgId: input.rootOrgId,
@@ -383,7 +402,7 @@ async function deliverWebhook(url: string, input: ThresholdInput, threshold: Quo
     priority: threshold >= 100 ? 'high' : 'normal',
     messageType: 'announcement',
     payload,
-  }, { value: url, orgId: input.rootOrgId });
+  }, { value: url, orgId: input.rootOrgId, ...(secret ? { secret } : {}) });
   emitCounter('quota_threshold_webhooks_total', { type: input.quotaType, outcome: result.ok ? 'delivered' : 'failed' });
   if (!result.ok) logger.warn('quota.threshold webhook not delivered', { rootOrgId: input.rootOrgId, code: result.code, error: result.error });
 }

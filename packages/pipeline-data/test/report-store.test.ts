@@ -38,6 +38,8 @@ jest.unstable_mockModule('../src/database/tenancy.js', () => ({
   },
   getTenantContext: () => undefined,
   tenantContext: { run: <T>(_ctx: unknown, fn: () => T) => fn(), getStore: () => undefined },
+  withTenantTxRead: (fn: (t: unknown) => unknown) => fn(tx.tx),
+  runAsSysadminRead: <T>(fn: () => T) => fn(),
 }));
 
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock());
@@ -490,6 +492,16 @@ describe('StakeholderReportStore', () => {
       const set = tx.of('update')[0].arg('set') as Record<string, unknown>;
       expect(set.aiDraft).toBe('draft');
       expect('leadNotes' in set).toBe(false);
+    });
+
+    it('records a draft refusal, and clears it (or discards the draft) with null', async () => {
+      tx.queue([run()], [run()]);
+      await store.setRunNotes(ORG, 'run-1', { aiDraftRefusal: { reason: 'over_quota', message: 'm' } });
+      expect(tx.of('update')[0].arg('set')).toMatchObject({ aiDraftRefusal: { reason: 'over_quota', message: 'm' } });
+      tx.reset();
+      tx.queue([run()], [run()]);
+      await store.setRunNotes(ORG, 'run-1', { aiDraft: null, aiDraftRefusal: null });
+      expect(tx.of('update')[0].arg('set')).toMatchObject({ aiDraft: null, aiDraftRefusal: null });
     });
 
     /**

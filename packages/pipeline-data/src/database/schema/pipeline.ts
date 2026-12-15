@@ -457,6 +457,7 @@ export const ingestHealth = pgTable('ingest_health', {
   orgId: varchar('org_id', { length: 255 }).primaryKey(),
   lastEventAt: timestamp('last_event_at', { withTimezone: true }),
   forwarded: bigint('forwarded', { mode: 'number' }),
+  refused: bigint('refused', { mode: 'number' }),
   dropped: bigint('dropped', { mode: 'number' }),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });

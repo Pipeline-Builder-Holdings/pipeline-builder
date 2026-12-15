@@ -5,7 +5,7 @@ import { useState, useMemo, useEffect, useId } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
 // lucide-react v1 removed brand icons (e.g. Slack); use a generic messaging glyph.
-import { Bell, Plus, Trash2, Edit2, Send } from 'lucide-react';
+import { Bell, Plus, Trash2, Edit2, Send, MailCheck, KeyRound } from 'lucide-react';
 import type { AlertChannel, AlertRuleSeverity } from '@pipeline-builder/api-core/wire-vocabulary';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
 import { AccessDenied } from '@/components/ui/AccessDenied';
@@ -24,6 +24,7 @@ import { FilterInput } from '@/components/ui/FilterInput';
 import { FilterSelect } from '@/components/ui/FilterSelect';
 import { RetryError } from '@/components/ui/RetryError';
 import { CopyableId } from '@/components/ui/CopyableId';
+import { SecretReveal } from '@/components/ui/SecretReveal';
 import { DataTable, type Column } from '@/components/ui/DataTable';
 import { DeleteConfirmModal } from '@/components/ui/DeleteConfirmModal';
 import { useDelete } from '@/hooks/useDelete';
@@ -31,7 +32,7 @@ import { useMutation } from '@/hooks/useMutation';
 import { RecentlyDeletedPanel } from '@/components/RecentlyDeletedPanel';
 import { AlertDeliveryStatus } from '@/components/observability/AlertDeliveryStatus';
 import api from '@/lib/api';
-import type { AlertDestination, AlertDestinationWrite } from '@/types/observability';
+import type { AlertDestination, AlertDestinationResponse, AlertDestinationWrite } from '@/types/observability';
 import { ALERT_CHANNEL_IDS, ALERT_CHANNEL_META, ALERT_SEVERITY_IDS, ALERT_SEVERITY_META, alertChannelMeta, alertSeverityMeta } from '@/lib/alerting';
 import { formatError } from '@/lib/constants';
 
@@ -108,6 +109,34 @@ export default function AlertDestinationsPage() {
     }
   };
 
+  // A webhook signing secret, shown ONCE after a create or a rotate.
+  const [revealedSecret, setRevealedSecret] = useState<{ label: string; secret: string } | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const onResend = async (d: AlertDestination) => {
+    setBusyId(d.id);
+    try {
+      const res = await api.resendAlertDestinationVerification(d.id);
+      toast.success(res.data?.verificationEmail === 'member' ? 'Address confirmed' : 'Confirmation link sent');
+      void refresh();
+    } catch (err) {
+      toast.error(formatError(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
+  const onRotate = async (d: AlertDestination) => {
+    setBusyId(d.id);
+    try {
+      const res = await api.rotateAlertDestinationSigningSecret(d.id);
+      if (res.data?.signingSecret) setRevealedSecret({ label: d.label, secret: res.data.signingSecret });
+      void refresh();
+    } catch (err) {
+      toast.error(formatError(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   // Cross-tenant view: one flat table (sorted by org, then label) with search +
   // channel filters.
   const filtered = useMemo(() => {
@@ -152,7 +181,14 @@ export default function AlertDestinationsPage() {
     { id: 'label', header: 'Label', cellClassName: 'font-medium text-fg', render: (d) => d.label },
     { id: 'severity', header: 'Min severity', render: (d) => <Badge color={alertSeverityMeta(d.minSeverity).color}>≥ {d.minSeverity}</Badge> },
     { id: 'enabled', header: 'Enabled', render: (d) => (d.enabled ? <Badge color="green">enabled</Badge> : <Badge color="gray">disabled</Badge>) },
-    { id: 'delivery', header: 'Delivery', render: (d) => <AlertDeliveryStatus delivery={d.delivery} /> },
+    {
+      id: 'delivery', header: 'Delivery',
+      render: (d) => (d.verification === 'pending'
+        ? <Badge color="yellow">Pending confirmation</Badge>
+        : d.verification === 'expired'
+          ? <Badge color="gray">Confirmation link expired</Badge>
+          : <AlertDeliveryStatus delivery={d.delivery} />),
+    },
     {
       id: 'target', header: 'Target', cellClassName: 'font-mono text-xs text-fg-muted',
       render: (d) => (d.channel === 'in-app' ? '(in-app messages)' : d.hasTarget ? d.target : '— no target set —'),
@@ -168,6 +204,22 @@ export default function AlertDestinationsPage() {
             >
               <Send className="w-3.5 h-3.5" /> {testingId === d.id ? 'Sending…' : 'Send test'}
             </Button>
+            {(d.verification === 'pending' || d.verification === 'expired') && (
+              <Button
+                variant="ghost" size="xs" onClick={() => void onResend(d)} disabled={busyId === d.id}
+                title="Email a fresh confirmation link to this address" className="gap-1"
+              >
+                <MailCheck className="w-3.5 h-3.5" /> Resend confirmation
+              </Button>
+            )}
+            {d.channel === 'webhook' && (
+              <Button
+                variant="ghost" size="xs" onClick={() => void onRotate(d)} disabled={busyId === d.id}
+                title="Replace the signing secret (the current one stops verifying)" className="gap-1"
+              >
+                <KeyRound className="w-3.5 h-3.5" /> Rotate secret
+              </Button>
+            )}
             <IconButton onClick={() => setEditing(d)} aria-label="Edit destination"><Edit2 className="w-4 h-4" /></IconButton>
             <IconButton onClick={() => del.open(d)} tone="danger" aria-label="Delete destination"><Trash2 className="w-4 h-4" /></IconButton>
           </div>
@@ -212,6 +264,17 @@ export default function AlertDestinationsPage() {
       </div>
 
       {error && <RetryError message={formatError(error, 'Failed to load alert destinations')} onRetry={refetch} className="mb-4" />}
+
+      {revealedSecret && (
+        <SecretReveal
+          className="mb-4"
+          label={`Signing secret for “${revealedSecret.label}”`}
+          note="Copy it now — it won't be shown again. Every delivery carries X-PB-Timestamp and X-PB-Signature (sha256 HMAC of “timestamp.body”) so your receiver can reject forged or replayed events."
+          filename="alert-webhook-signing-secret.txt"
+          value={revealedSecret.secret}
+          onDone={() => setRevealedSecret(null)}
+        />
+      )}
 
       {viewingAll ? (
         /* ───── Sysadmin cross-tenant view (read-only, sorted by org) ───── */
@@ -283,7 +346,10 @@ export default function AlertDestinationsPage() {
         <DestinationModal
           existing={editing}
           onClose={() => { setCreateOpen(false); setEditing(null); }}
-          onSaved={async () => { await refresh(); setCreateOpen(false); setEditing(null); }}
+          onSaved={async (saved) => {
+            if (saved?.signingSecret) setRevealedSecret({ label: saved.destination.label, secret: saved.signingSecret });
+            await refresh(); setCreateOpen(false); setEditing(null);
+          }}
         />
       )}
 
@@ -309,7 +375,7 @@ function ChannelIcon({ channel }: { channel: AlertDestination['channel'] }) {
 function DestinationModal(props: {
   existing: AlertDestination | null;
   onClose: () => void;
-  onSaved: () => Promise<void>;
+  onSaved: (saved: AlertDestinationResponse | undefined) => Promise<void>;
 }) {
   const uid = useId();
   const { existing, onClose, onSaved } = props;
@@ -322,16 +388,19 @@ function DestinationModal(props: {
   const channelMeta = alertChannelMeta(channel);
   const save = useMutation({
     fn: async (body: AlertDestinationWrite) => {
-      if (existing) await api.updateAlertDestination(existing.id, body);
-      else await api.createAlertDestination(body);
+      const res = existing ? await api.updateAlertDestination(existing.id, body) : await api.createAlertDestination(body);
+      return res.data;
     },
     scopeKey: existing?.id,
     toast: { error: true },
     // Toasted here, not via `toast.success`: `onSaved` closes (unmounts) this
     // modal, which would drop a toast queued after it.
-    onSuccess: async () => {
+    onSuccess: async (saved) => {
       toast.success(existing ? 'Destination updated' : 'Destination created');
-      await onSaved();
+      // An email address receives nothing until its owner confirms it.
+      if (saved?.verificationEmail === 'sent') toast.success('Confirmation link emailed — the address gets alerts once it is confirmed');
+      if (saved?.verificationEmail === 'failed') toast.error('The confirmation email could not be sent; use “Resend confirmation”');
+      await onSaved(saved);
     },
   });
   const saving = save.pending;

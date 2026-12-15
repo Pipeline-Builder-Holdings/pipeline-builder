@@ -605,9 +605,19 @@ export function adminApi(core: ApiCore) {
       aiCallsPerMemberPct?: number | null;
       aiTokenBudget?: number | null;
     }) => {
-      return core.request<ApiResponse<{ settings: QuotaNoticeSettings }>>(
+      // `webhookSigningSecret` only when this write set a webhook on an account
+      // with no secret yet: the one time it is shown.
+      return core.request<ApiResponse<{ settings: QuotaNoticeSettings; webhookSigningSecret?: string }>>(
         `/api/quota/${encodeURIComponent(orgId)}/notice-settings`,
         { method: 'PUT', body: JSON.stringify(data) },
+      );
+    },
+
+    /** Replace the `quota.threshold` webhook's signing secret; the new one is in this response only. */
+    rotateQuotaWebhookSecret: async (orgId: string) => {
+      return core.request<ApiResponse<{ settings: QuotaNoticeSettings; webhookSigningSecret: string }>>(
+        `/api/quota/${encodeURIComponent(orgId)}/notice-webhook-secret`,
+        { method: 'POST' },
       );
     },
 

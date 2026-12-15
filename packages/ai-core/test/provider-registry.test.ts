@@ -7,7 +7,8 @@
  *  - A SERVICE (after `readEveryAiCoreSetting`) registers ONLY the Platform model,
  *    `platform-bedrock` (the deployment's IAM role, models = AI_BEDROCK_PROFILES).
  *    Never an env key.
- *  - The CLI (no service start-up) keeps registering env-key providers.
+ *  - The CLI (after its explicit `enableCliEnvKeys`) keeps registering env-key
+ *    providers. A bare import is service mode: forgetting a call never opens env keys.
  *  - BYOK Amazon Bedrock (`amazon-bedrock`) is a separate provider that only ever
  *    takes a customer's long-term key and a region, and can never fall back to SigV4.
  *  - A request naming no provider is the Platform model's, or a 409 when it is
@@ -49,8 +50,16 @@ const ENV_KEYS = [
   'PLATFORM_MODEL_BEDROCK_PROXY_URL', 'SERVICE_NAME',
 ];
 
-/** A fresh registry, in CLI mode (no service start-up). */
+/** A fresh registry, in CLI mode (the CLI's explicit `enableCliEnvKeys`). */
 async function cliImport() {
+  jest.resetModules();
+  const registry = await import('../src/provider-registry.js');
+  (await import('../src/config.js')).enableCliEnvKeys();
+  return registry;
+}
+
+/** A fresh registry with NO start-up call at all. */
+async function bareImport() {
   jest.resetModules();
   return import('../src/provider-registry.js');
 }
@@ -150,7 +159,7 @@ describe('registry: a service registers only the Platform model', () => {
 });
 
 describe('registry: platform-bedrock through the Bedrock proxy (a pod without AWS credentials)', () => {
-  const PROXY = 'http://ask-agent:3000/internal/platform-model/bedrock';
+  const PROXY = 'http://ask-agent:3000/internal/bedrock';
   type ProxyOpts = {
     region: string;
     baseURL: string;
@@ -202,6 +211,33 @@ describe('registry: platform-bedrock through the Bedrock proxy (a pod without AW
     const claims = JSON.parse(Buffer.from(auth.split('.')[1]!, 'base64url').toString()) as { sub: string; principalType: string };
     expect(claims).toMatchObject({ sub: 'service:plugin', principalType: 'service' });
     expect(headers['content-type']).toBe('application/json');
+  });
+
+  it('carries the calling request\'s X-Request-Id, so the proxied call joins the turn or draft that caused it', async () => {
+    const opts = await proxied();
+    const { runWithAuditContext } = await import('@pipeline-builder/api-core');
+    const realFetch = globalThis.fetch;
+    const seen: Array<Record<string, string>> = [];
+    globalThis.fetch = (async (_input: string, init?: { headers?: Record<string, string> }) => {
+      seen.push(init?.headers ?? {});
+      return new Response('{}');
+    }) as never;
+    try {
+      await runWithAuditContext({ requestId: 'req-draft-7' }, () => opts.fetch(`${PROXY}/model/x/converse`, { method: 'POST', body: '{}', headers: {} }));
+      await opts.fetch(`${PROXY}/model/x/converse`, { method: 'POST', body: '{}', headers: {} });
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+    expect(seen[0]!['x-request-id']).toBe('req-draft-7');
+    expect(seen[1]!).not.toHaveProperty('x-request-id');
+  });
+});
+
+describe('registry: a bare import (a service that forgot its start-up read)', () => {
+  it('never registers an env key: service mode is the default', async () => {
+    process.env.ANTHROPIC_API_KEY = 'x'.repeat(24);
+    const { getAvailableProviders } = await bareImport();
+    expect(getAvailableProviders().map((p) => p.id)).not.toContain('anthropic');
   });
 });
 

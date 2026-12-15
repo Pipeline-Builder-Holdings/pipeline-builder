@@ -90,6 +90,33 @@ describe('createRateLimiter', () => {
   });
 });
 
+describe('createRateLimiter refund', () => {
+  it('gives one hit back, never below zero, in process and in Redis; a Redis error is swallowed', async () => {
+    let now = 0;
+    const local = createRateLimiter(null, () => now);
+    expect(await local.hit('k', 1, 1000)).toBe(true);
+    await local.refund('k');
+    await local.refund('k');
+    expect(await local.hit('k', 1, 1000)).toBe(true);
+    expect(await local.hit('k', 1, 1000)).toBe(false);
+
+    const kv = new Map<string, number>();
+    const redis = {
+      set: jest.fn(async () => 'OK'),
+      eval: jest.fn(async (script: string, _n: number, k: string) => {
+        const n = kv.get(k) ?? 0;
+        if (script.includes('DECR')) { if (n > 0) kv.set(k, n - 1); return Math.max(0, n - 1); }
+        kv.set(k, n + 1); return n + 1;
+      }),
+    };
+    const lim = createRateLimiter(redis);
+    expect(await lim.hit('k', 1, 60_000)).toBe(true);
+    await lim.refund('k');
+    expect(await lim.hit('k', 1, 60_000)).toBe(true);
+    await expect(createRateLimiter(fakeRedis(true)).refund('k')).resolves.toBeUndefined();
+  });
+});
+
 describe('createHierarchyClient', () => {
   it('walks parents nearest first, cycle- and failure-safe; names fail soft', async () => {
     mockParent.mockImplementation(async (id: string) => ({ b: 'c', c: 'a' } as Record<string, string>)[id]);

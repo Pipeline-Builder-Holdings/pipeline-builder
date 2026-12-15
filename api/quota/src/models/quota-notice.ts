@@ -70,10 +70,16 @@ export interface QuotaNoticeSettingsDocument {
   /**
    * Optional HTTPS endpoint that receives a `quota.threshold` event alongside
    * the in-app notice. Delivered through api-core's SSRF-safe webhook channel
-   * (vetted + pinned IP, redirects refused). Unsigned: the body carries no
-   * secret and nothing actionable beyond the numbers the org's own dashboard shows.
+   * (vetted + pinned IP, redirects refused), and SIGNED with `webhookSecret`
+   * so a receiver can tell a real event from a forged one.
    */
   webhookUrl?: string | null;
+  /**
+   * The webhook's HMAC signing secret: an api-core `EncryptedBlob` (JSON) under
+   * the root's key. Minted when the webhook is first set, shown once, replaced
+   * on rotate, cleared with the webhook. Never read back.
+   */
+  webhookSecret?: string | null;
   /**
    * OPTIONAL AI control (default unset = none): the most any ONE member may
    * spend of the account's `aiCalls` per period, as a percent (1–100) of the
@@ -98,6 +104,7 @@ const quotaNoticeSettingsSchema = new Schema<QuotaNoticeSettingsDocument>({
   // and both read as "may be offered to" at the decision site.
   offersEnabled: { type: Boolean, default: null },
   webhookUrl: { type: String, default: null },
+  webhookSecret: { type: String, default: null },
   aiCallsPerMemberPct: { type: Number, default: null },
   aiTokenBudget: { type: Number, default: null },
   updatedAt: { type: Date, default: Date.now },

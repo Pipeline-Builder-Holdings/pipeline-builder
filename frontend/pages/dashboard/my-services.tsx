@@ -226,7 +226,7 @@ export default function MyServicesPage() {
       }
     >
       <div className="page-section">
-        <TabBar items={tabItems} activeId={tab} onSelect={(id) => setTab(id as Tab)} />
+        <TabBar ariaLabel="Service types" items={tabItems} activeId={tab} onSelect={(id) => setTab(id as Tab)} />
 
         {tab === 'pipelines' ? (
           <ResourceList<OwnedPipeline>

@@ -1,6 +1,6 @@
 // GENERATED FROM docs/plugin-installing.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: bf698d940d8567a473181608b9e513a29a31e3f424a80163a22ec41f29b446fa
+// SOURCE-SHA256: 38dccdf2418da5d90f4e68203e590c179f20cbb89d0b7c619eb5ab8e955a8d3a
 // SPDX-License-Identifier: Apache-2.0
 import { PackagePlus } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -1008,7 +1008,7 @@ export const pluginInstallingTopic: HelpTopic = {
             [
               "Webhook URL",
               "None",
-              "An https URL that gets each notice as JSON. With a signing secret, every delivery carries X-PB-Signature: sha256=<HMAC>. The secret is never shown again once saved."
+              "An https URL that gets each notice as JSON. With a signing secret, every delivery carries X-PB-Timestamp and X-PB-Signature: sha256=<HMAC of \"timestamp.body\"> (see verifying a signed webhook). The secret is never shown again once saved."
             ],
             [
               "External address",

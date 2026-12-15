@@ -21,6 +21,12 @@ import {
 } from '@pipeline-builder/api-core';
 import { parseSchedule } from './schedule-window.js';
 
+/**
+ * Where ask-agent mounts its Bedrock proxy, and so the path
+ * `PLATFORM_MODEL_BEDROCK_PROXY_URL` must have. Shared by both sides.
+ */
+export const BEDROCK_PROXY_PREFIX = '/internal/bedrock';
+
 /** `true` | `false`, exactly; unset → `def`. */
 function exactBool<T extends boolean | null>(name: string, def: T): boolean | T {
   return envParsed<boolean | T>(name, def, (raw) => {
@@ -96,6 +102,11 @@ export const aiCoreConfig: AiCoreConfig = {
           throw new Error('must be an http(s) URL');
         }
         if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('must be an http(s) URL');
+        // A wrong path boots cleanly and then turns every Platform model call
+        // into a 404 that reads as an AI failure: refuse it here instead.
+        if (url.pathname.replace(/\/+$/, '') !== BEDROCK_PROXY_PREFIX) {
+          throw new Error(`must be ask-agent's Bedrock proxy, whose path is ${BEDROCK_PROXY_PREFIX} (e.g. http://ask-agent:3000${BEDROCK_PROXY_PREFIX})`);
+        }
         return raw.replace(/\/+$/, '');
       });
     },
@@ -151,15 +162,32 @@ export function platformBedrockProfiles(): string[] {
   return bedrockDefaultProfiles(aiCoreConfig.platformModel.awsRegion) ?? [];
 }
 
-let serviceMode = false;
+/** The Platform model's AWS region (`AWS_REGION`, else `AWS_DEFAULT_REGION`); '' = unset. */
+export function platformBedrockRegion(): string {
+  return aiCoreConfig.platformModel.awsRegion;
+}
+
+// Service mode by DEFAULT: a service (or a script building the registry) that
+// forgot its start-up read must still never serve tenants on an env cloud key.
+// Only the CLI opts out, explicitly ({@link enableCliEnvKeys}).
+let serviceMode = true;
 
 /**
- * True once a service's start-up ran {@link readEveryAiCoreSetting}: only the Platform
- * model is registered (never an env key), and a request naming no provider while it
- * is unavailable is a 409. False in the CLI.
+ * True unless the CLI called {@link enableCliEnvKeys}: only the Platform model is
+ * registered (never an env key), and a request naming no provider while it is
+ * unavailable is a 409.
  */
 export function aiCoreServiceMode(): boolean {
   return serviceMode;
+}
+
+/**
+ * The CLI's opt-out of service mode: registers the env-key providers
+ * (`ANTHROPIC_API_KEY`, …) and lets a request with no provider fall back to them.
+ * Called by `pipeline-manager` before it resolves a model; never by a service.
+ */
+export function enableCliEnvKeys(): void {
+  serviceMode = false;
 }
 
 /** The cross-setting problems a service refuses to start with. */

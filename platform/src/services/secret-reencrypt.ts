@@ -102,6 +102,20 @@ export async function captureOrgSecrets(orgId: string): Promise<CapturedSecrets>
 }
 
 /**
+ * Whether one stored secret blob decrypts for `orgId` under the provider active
+ * now. Never throws for a decrypt failure and never exposes the plaintext: the
+ * cheap "is it readable" check the AI-config view and the KMS verification share.
+ */
+export async function secretOpens(raw: string, orgId: string, field: string): Promise<boolean> {
+  try {
+    await unwrapEncrypted(raw, orgId, field);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * The post-change verification (services/kms-config-verify.ts): try to decrypt
  * every secret {@link captureOrgSecrets} covers under whatever provider is
  * active now, and name each one that does not open. Unlike the capture it never
@@ -112,11 +126,7 @@ export async function captureOrgSecrets(orgId: string): Promise<CapturedSecrets>
 export async function findUnreadableOrgSecrets(orgId: string): Promise<string[]> {
   const unreadable: string[] = [];
   const opens = async (raw: string, field: string): Promise<void> => {
-    try {
-      await unwrapEncrypted(raw, orgId, field);
-    } catch {
-      unreadable.push(field);
-    }
+    if (!(await secretOpens(raw, orgId, field))) unreadable.push(field);
   };
 
   const org = await Organization.findById(toOrgId(orgId)).select('aiProviderKeys').lean();

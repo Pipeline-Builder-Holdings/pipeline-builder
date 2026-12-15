@@ -58,6 +58,7 @@ export { BILLING_INTERNAL, INCIDENT_KEY_PATTERN } from './billing.js';
 export {
   MESSAGE_INTERNAL,
   NOTIFY_CONTENT_MAX,
+  RECALL_MAX_IDS,
   notifyBodyErrorCode,
   type NotifyBody,
   type NotifyBodyErrorCode,
@@ -96,6 +97,7 @@ export {
   SINGLE_EMAIL_ADDRESS_PATTERN,
   isSingleEmailAddress,
   notifyAlertEmailSchema,
+  notifyAlertVerifyEmailSchema,
   notifyEmailLegOf,
   notifyEmailSchema,
   notifyOfferEmailSchema,

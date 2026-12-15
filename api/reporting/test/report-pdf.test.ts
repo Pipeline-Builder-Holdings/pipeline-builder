@@ -166,7 +166,7 @@ describe('availability', () => {
 
   it('refuses with a reason a caller can turn into a 503, not an exception', async () => {
     process.env.REPORT_PDF_CHROMIUM_PATH = '/nonexistent/chromium';
-    const result = await renderPdf('<html></html>');
+    const result = await renderPdf('<html></html>', { source: 'member' });
     expect(result.ok).toBe(false);
     if (result.ok) throw new Error('unreachable');
     expect(result.reason).toBe('unavailable');
@@ -204,7 +204,7 @@ describe('a successful render', () => {
   it('returns the bytes and passes the executable path and flags through', async () => {
     const browser = fakeBrowser();
     const { options } = useBrowser(browser);
-    const result = await renderPdf('<html><body>hi</body></html>');
+    const result = await renderPdf('<html><body>hi</body></html>', { source: 'member' });
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error('unreachable');
     expect(result.pdf.subarray(0, 4).toString()).toBe('%PDF');
@@ -217,7 +217,7 @@ describe('a successful render', () => {
     // to the first and exits, so raising REPORT_PDF_CONCURRENCY broke every render past one.
     process.env.REPORT_PDF_CONCURRENCY = '2';
     const { options } = useBrowser(fakeBrowser());
-    const [a, b] = await Promise.all([renderPdf('<html></html>'), renderPdf('<html></html>')]);
+    const [a, b] = await Promise.all([renderPdf('<html></html>', { source: 'member' }), renderPdf('<html></html>', { source: 'member' })]);
     expect(a.ok && b.ok).toBe(true);
     const dirs = options.map((o) => o.args.find((x) => x.startsWith('--user-data-dir='))!.slice('--user-data-dir='.length));
     expect(new Set(dirs).size).toBe(2);
@@ -231,7 +231,7 @@ describe('a successful render', () => {
   it('asks for a TAGGED pdf — without it every accessibility property is discarded', async () => {
     const browser = fakeBrowser();
     useBrowser(browser);
-    await renderPdf('<html></html>');
+    await renderPdf('<html></html>', { source: 'member' });
     const opts = (browser.page.pdf as jest.Mock).mock.calls[0]?.[0] as Record<string, unknown>;
     expect(opts.tagged).toBe(true);
   });
@@ -239,7 +239,7 @@ describe('a successful render', () => {
   it('prints with the document\'s own page size and zero engine margins', async () => {
     const browser = fakeBrowser();
     useBrowser(browser);
-    await renderPdf('<html></html>');
+    await renderPdf('<html></html>', { source: 'member' });
     const opts = (browser.page.pdf as jest.Mock).mock.calls[0]?.[0] as Record<string, unknown>;
     // The HTML owns its @page margins. Setting them here as well applies both and silently
     // doubles them.
@@ -250,14 +250,14 @@ describe('a successful render', () => {
   it('emulates PRINT media, so @page breaks apply and tables do not split mid-row', async () => {
     const browser = fakeBrowser();
     useBrowser(browser);
-    await renderPdf('<html></html>');
+    await renderPdf('<html></html>', { source: 'member' });
     expect(browser.page.emulateMediaType).toHaveBeenCalledWith('print');
   });
 
   it('sets the content directly rather than navigating to a URL', async () => {
     const browser = fakeBrowser();
     useBrowser(browser);
-    await renderPdf('<html><body>x</body></html>');
+    await renderPdf('<html><body>x</body></html>', { source: 'member' });
     expect(browser.page.setContent).toHaveBeenCalled();
     expect((browser.page.setContent as jest.Mock).mock.calls[0]?.[0]).toContain('<body>x</body>');
   });
@@ -265,7 +265,7 @@ describe('a successful render', () => {
   it('closes the browser afterwards and frees the slot', async () => {
     const browser = fakeBrowser();
     useBrowser(browser);
-    await renderPdf('<html></html>');
+    await renderPdf('<html></html>', { source: 'member' });
     expect(browser.closed).toBe(1);
     expect(pdfQueueDepth()).toEqual({ active: 0, queued: 0 });
   });
@@ -275,14 +275,14 @@ describe('the page gets no network', () => {
   it('switches the page offline', async () => {
     const browser = fakeBrowser();
     useBrowser(browser);
-    await renderPdf('<html></html>');
+    await renderPdf('<html></html>', { source: 'member' });
     expect(browser.page.setOfflineMode).toHaveBeenCalledWith(true);
   });
 
   it('aborts every request the document still tries to make', async () => {
     const browser = fakeBrowser();
     useBrowser(browser);
-    await renderPdf('<html></html>');
+    await renderPdf('<html></html>', { source: 'member' });
     expect(browser.page.setRequestInterception).toHaveBeenCalledWith(true);
     const handler = (browser.page.on as jest.Mock).mock.calls
       .find((c) => c[0] === 'request')?.[1] as (r: { abort(): void; continue(): void }) => void;
@@ -297,7 +297,7 @@ describe('the page gets no network', () => {
   it('survives an abort that throws, rather than failing the whole render', async () => {
     const browser = fakeBrowser();
     useBrowser(browser);
-    await renderPdf('<html></html>');
+    await renderPdf('<html></html>', { source: 'member' });
     const handler = (browser.page.on as jest.Mock).mock.calls
       .find((c) => c[0] === 'request')?.[1] as (r: { abort(): void; continue(): void }) => void;
     // Puppeteer throws if the request was already handled. A render must not die for it.
@@ -310,7 +310,7 @@ describe('the page gets no network', () => {
     // interception must not crash the render.
     const browser = fakeBrowser({ omitInterception: true });
     useBrowser(browser);
-    const result = await renderPdf('<html></html>');
+    const result = await renderPdf('<html></html>', { source: 'member' });
     expect(result.ok).toBe(true);
   });
 });
@@ -319,7 +319,7 @@ describe('failures', () => {
   it('reports render_failed and frees the slot when the page throws', async () => {
     const browser = fakeBrowser({ pdfImpl: async () => { throw new Error('layout exploded'); } });
     useBrowser(browser);
-    const result = await renderPdf('<html></html>');
+    const result = await renderPdf('<html></html>', { source: 'member' });
     expect(result.ok).toBe(false);
     if (result.ok) throw new Error('unreachable');
     expect(result.reason).toBe('render_failed');
@@ -330,7 +330,7 @@ describe('failures', () => {
 
   it('reports a launch failure rather than propagating it', async () => {
     setPdfLauncher(async () => { throw new Error('spawn ENOENT'); });
-    const result = await renderPdf('<html></html>');
+    const result = await renderPdf('<html></html>', { source: 'member' });
     expect(result.ok).toBe(false);
     if (result.ok) throw new Error('unreachable');
     expect(result.reason).toBe('render_failed');
@@ -345,7 +345,7 @@ describe('failures', () => {
       closeImpl: () => new Promise<void>(() => undefined),
     });
     useBrowser(browser);
-    const result = await renderPdf('<html></html>');
+    const result = await renderPdf('<html></html>', { source: 'member' });
     expect(result.ok).toBe(false);
     if (result.ok) throw new Error('unreachable');
     expect(result.reason).toBe('timeout');
@@ -363,7 +363,7 @@ describe('failures', () => {
     // The launch resolves only after the render has already timed out and freed its slot:
     // without the late cleanup this Chromium would run on, outside the concurrency cap.
     setPdfLauncher(() => new Promise((resolve) => { arrive = () => resolve(browser as never); }));
-    const result = await renderPdf('<html></html>');
+    const result = await renderPdf('<html></html>', { source: 'member' });
     expect(result.ok).toBe(false);
     if (result.ok) throw new Error('unreachable');
     expect(result.reason).toBe('timeout');
@@ -377,7 +377,7 @@ describe('failures', () => {
   it('does not kill a browser that closed cleanly', async () => {
     const browser = fakeBrowser();
     useBrowser(browser);
-    await renderPdf('<html></html>');
+    await renderPdf('<html></html>', { source: 'member' });
     expect(browser.killed).toEqual([]);
   });
 
@@ -392,7 +392,7 @@ describe('failures', () => {
     // in the cleanup path.
     browser.process = jest.fn<AnyFn>(() => ({ kill: () => { throw new Error('ESRCH'); } }));
     useBrowser(browser);
-    const result = await renderPdf('<html></html>');
+    const result = await renderPdf('<html></html>', { source: 'member' });
     expect(result.ok).toBe(false);
     if (result.ok) throw new Error('unreachable');
     expect(result.reason).toBe('timeout');
@@ -407,7 +407,7 @@ describe('failures', () => {
     });
     browser.process = jest.fn<AnyFn>(() => null);
     useBrowser(browser);
-    const result = await renderPdf('<html></html>');
+    const result = await renderPdf('<html></html>', { source: 'member' });
     expect(result.ok).toBe(false);
     expect(pdfQueueDepth().active).toBe(0);
   }, 15_000);
@@ -429,10 +429,10 @@ describe('the concurrency cap', () => {
     });
     useBrowser(browser);
 
-    const first = renderPdf('<html>1</html>');
+    const first = renderPdf('<html>1</html>', { source: 'member' });
     // Let the first render take the only slot before the second asks for one.
     await new Promise((r) => setTimeout(r, 20));
-    const second = await renderPdf('<html>2</html>');
+    const second = await renderPdf('<html>2</html>', { source: 'member' });
 
     expect(second.ok).toBe(false);
     if (second.ok) throw new Error('unreachable');
@@ -469,9 +469,9 @@ describe('the concurrency cap', () => {
     });
     useBrowser(browser);
 
-    const first = renderPdf('<html>1</html>');
+    const first = renderPdf('<html>1</html>', { source: 'member' });
     await new Promise((r) => setTimeout(r, 20));
-    const second = renderPdf('<html>2</html>');
+    const second = renderPdf('<html>2</html>', { source: 'member' });
     await new Promise((r) => setTimeout(r, 20));
     expect(pdfQueueDepth().queued).toBe(1);
 
@@ -501,9 +501,9 @@ describe('the concurrency cap', () => {
     });
     useBrowser(browser);
 
-    const first = renderPdf('<html>1</html>');
+    const first = renderPdf('<html>1</html>', { source: 'member' });
     await new Promise((r) => setTimeout(r, 20));
-    const second = await renderPdf('<html>2</html>');
+    const second = await renderPdf('<html>2</html>', { source: 'member' });
     expect(second.ok).toBe(false);
     if (second.ok) throw new Error('unreachable');
     // Waiting past the render budget is pointless: nobody is still holding the connection.

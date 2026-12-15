@@ -1,10 +1,21 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { SYSTEM_ACTOR_ID, createLogger, errorMessage, recordAudit, runWithAuditContext, isSystemOrgId, toComplianceAttributes, type ComplianceScanTarget } from '@pipeline-builder/api-core';
-import { incCounter } from '@pipeline-builder/api-server';
+import {
+  RULE_FIELDS,
+  SYSTEM_ACTOR_ID,
+  createLogger,
+  errorMessage,
+  recordAudit,
+  runWithAuditContext,
+  isSystemOrgId,
+  toComplianceAttributes,
+  type ComplianceScanTarget,
+  type PluginImageRow,
+} from '@pipeline-builder/api-core';
+import { incCounter, observe } from '@pipeline-builder/api-server';
 import { schema, withTenantTx, runWithTenantContext, type RuleTarget } from '@pipeline-builder/pipeline-data';
-import { eq, and, gt, lt, asc } from 'drizzle-orm';
+import { eq, and, gt, lt, asc, count } from 'drizzle-orm';
 import { logComplianceCheck } from './compliance-check-log.js';
 import { notifyComplianceBlock, notifyComplianceWarnings } from './compliance-notifier.js';
 import { ruleTargetsOf } from './compliance-vocabulary.js';
@@ -88,7 +99,8 @@ export async function recoverStaleScans(now: Date = new Date()): Promise<number>
 }
 
 /**
- * Execute a compliance scan: fetch entities, evaluate rules, write audit entries.
+ * Execute a compliance scan: count entities, then page through them evaluating rules
+ * and writing audit entries page by page.
  * Handles status transitions (pending → running → completed/failed/cancelled).
  *
  * Runs as a privileged server-side scanner — establishes a sysadmin tenant
@@ -123,6 +135,17 @@ function auditScanOutcome(scan: ScanRow, outcome: 'success' | 'failure', details
 }
 
 async function executeScanInternal(scanId: string): Promise<void> {
+  const started = Date.now();
+  const outcome = await runScan(scanId);
+  // One observation per claimed scan, by its terminal outcome: the slowest job in the
+  // service, so its tail (not a count) is what says a large org is starting to time out.
+  if (outcome) observe('compliance_scan_duration_seconds', { target: outcome.target, outcome: outcome.outcome }, (Date.now() - started) / 1000);
+}
+
+/** How a claimed scan ended, for the duration histogram; null when nothing was claimed. */
+type ScanEnd = { target: string; outcome: 'completed' | 'cancelled' | 'failed' | 'skipped_system_org' } | null;
+
+async function runScan(scanId: string): Promise<ScanEnd> {
   // Atomic claim: transition pending → running in a single UPDATE … RETURNING.
   // If another scheduler tick (e.g. a peer replica) already grabbed this scan,
   // the RETURNING clause is empty and we bail without touching it — no
@@ -136,7 +159,8 @@ async function executeScanInternal(scanId: string): Promise<void> {
     ))
     .returning());
 
-  if (!scan) return;
+  if (!scan) return null;
+  const end = (outcome: NonNullable<ScanEnd>['outcome']): ScanEnd => ({ target: scan.target, outcome });
 
   // Domain metric — a scan was claimed and is now executing. Tagged by outcome
   // only; orgId is deliberately omitted to keep label cardinality bounded.
@@ -152,7 +176,7 @@ async function executeScanInternal(scanId: string): Promise<void> {
     });
     if (!completed) {
       incCounter('compliance_scans_total', { outcome: 'cancelled' });
-      return;
+      return end('cancelled');
     }
     // Every `started` gets a terminal outcome and an audit row, so a claimed
     // scan never vanishes from the metric or the trail.
@@ -160,7 +184,7 @@ async function executeScanInternal(scanId: string): Promise<void> {
     auditScanOutcome(scan, 'success', {
       status: 'completed', skipped: 'system_org', totalEntities: 0, processedEntities: 0, passCount: 0, warnCount: 0, blockCount: 0, isDryRun,
     });
-    return;
+    return end('skipped_system_org');
   }
 
   try {
@@ -174,63 +198,74 @@ async function executeScanInternal(scanId: string): Promise<void> {
     // org resolves to undefined (no parent) and proceeds normally.
     const parentOrgId = await resolveParentOrgId(scan.orgId);
 
-    // Fetch entities based on target
     const targets = ruleTargetsOf(scan.target as ComplianceScanTarget);
 
     let passCount = 0;
     let warnCount = 0;
     let blockCount = 0;
     let processedEntities = 0;
-    let totalEntities = 0;
 
+    // The TOTAL up front, from a count rather than by loading every row first: progress
+    // has a denominator from the start, and an org past the safety bound fails here —
+    // honestly, before anything is evaluated or notified — instead of after its whole
+    // estate was materialized in memory.
+    const counts = new Map<RuleTarget, number>();
     for (const target of targets) {
-      const entities = await fetchEntities(target, scan.orgId);
-      totalEntities += entities.length;
+      const n = await countEntities(target, scan.orgId);
+      if (n > ENTITY_MAX_TOTAL) throw new Error(`entity count for ${target} exceeded safety bound ${ENTITY_MAX_TOTAL}`);
+      counts.set(target, n);
+    }
+    const totalEntities = [...counts.values()].reduce((a, b) => a + b, 0);
 
-      // Update total count — guarded like every progress write, so a scan
-      // cancelled while its entities loaded stops here.
-      if (!(await updateRunningScan(scanId, { totalEntities }))) {
-        logger.info('Scan no longer running, aborting executor', { scanId });
-        incCounter('compliance_scans_total', { outcome: 'cancelled' });
-        return;
-      }
+    // Guarded like every progress write, so a scan cancelled meanwhile stops here.
+    if (!(await updateRunningScan(scanId, { totalEntities }))) {
+      logger.info('Scan no longer running, aborting executor', { scanId });
+      incCounter('compliance_scans_total', { outcome: 'cancelled' });
+      return end('cancelled');
+    }
 
+    const concurrency = Math.max(1, SCAN_CONCURRENCY);
+    for (const target of targets) {
       const rules = await complianceRuleService.findActiveByOrgAndTarget(scan.orgId, target, parentOrgId);
       if (rules.length === 0) {
-        processedEntities += entities.length;
-        passCount += entities.length;
+        // Nothing to evaluate: every entity passes, and none needs loading.
+        const n = counts.get(target) ?? 0;
+        processedEntities += n;
+        passCount += n;
         continue;
       }
 
-      // Batch-fetch approved, non-expired exemptions for all entities in this target
-      const entityIds = entities.map(e => e.id).filter(Boolean);
-      const exemptionMap = await fetchExemptions(scan.orgId, entityIds);
-
-      // Evaluate in concurrency-bounded batches, writing progress once at least
-      // PROGRESS_BATCH_SIZE entities have been processed since the last write
-      // (and after the target's final batch). The progress write is guarded on
-      // status='running', so it doubles as the cancellation check: zero rows
-      // updated means the scan was cancelled (or otherwise left running).
-      const concurrency = Math.max(1, SCAN_CONCURRENCY);
+      // PAGE BY PAGE: each keyset page is evaluated (with its own exemptions) as it
+      // arrives, so memory holds one page, never the org's whole estate. Progress is
+      // written once at least PROGRESS_BATCH_SIZE entities have been processed since the
+      // last write, and after the target's last page. The progress write is guarded on
+      // status='running', so it doubles as the cancellation check: zero rows updated
+      // means the scan was cancelled (or otherwise left running).
       let sinceLastProgress = 0;
-      for (let i = 0; i < entities.length; i += concurrency) {
-        const slice = entities.slice(i, i + concurrency);
-        const counts = await evaluateBatch(slice, rules, exemptionMap, { scanId, scan, target, isDryRun, parentOrgId });
-        passCount += counts.pass;
-        warnCount += counts.warn;
-        blockCount += counts.block;
-        processedEntities += slice.length;
-        sinceLastProgress += slice.length;
-
-        const isLastBatch = i + concurrency >= entities.length;
-        if (sinceLastProgress >= PROGRESS_BATCH_SIZE || isLastBatch) {
-          sinceLastProgress = 0;
-          if (!(await updateRunningScan(scanId, { processedEntities, passCount, warnCount, blockCount }))) {
-            logger.info('Scan no longer running, aborting executor', { scanId });
-            incCounter('compliance_scans_total', { outcome: 'cancelled' });
-            return;
+      for await (const page of entityPages(target, scan.orgId)) {
+        const exemptionMap = await fetchExemptions(scan.orgId, page.map((e) => e.id).filter(Boolean));
+        for (let i = 0; i < page.length; i += concurrency) {
+          const slice = page.slice(i, i + concurrency);
+          const batch = await evaluateBatch(slice, rules, exemptionMap, { scanId, scan, target, isDryRun, parentOrgId });
+          passCount += batch.pass;
+          warnCount += batch.warn;
+          blockCount += batch.block;
+          processedEntities += slice.length;
+          sinceLastProgress += slice.length;
+          if (sinceLastProgress >= PROGRESS_BATCH_SIZE) {
+            sinceLastProgress = 0;
+            if (!(await updateRunningScan(scanId, { processedEntities, passCount, warnCount, blockCount }))) {
+              logger.info('Scan no longer running, aborting executor', { scanId });
+              incCounter('compliance_scans_total', { outcome: 'cancelled' });
+              return end('cancelled');
+            }
           }
         }
+      }
+      if (sinceLastProgress > 0 && !(await updateRunningScan(scanId, { processedEntities, passCount, warnCount, blockCount }))) {
+        logger.info('Scan no longer running, aborting executor', { scanId });
+        incCounter('compliance_scans_total', { outcome: 'cancelled' });
+        return end('cancelled');
       }
     }
 
@@ -238,7 +273,9 @@ async function executeScanInternal(scanId: string): Promise<void> {
     const completed = await updateRunningScan(scanId, {
       status: 'completed',
       completedAt: new Date(),
-      totalEntities,
+      // What was actually processed when rows were added since the count; the count
+      // otherwise. Never a total smaller than what was evaluated.
+      totalEntities: Math.max(totalEntities, processedEntities),
       processedEntities,
       passCount,
       warnCount,
@@ -248,7 +285,7 @@ async function executeScanInternal(scanId: string): Promise<void> {
     if (!completed) {
       logger.info('Scan no longer running at completion (likely cancelled)', { scanId });
       incCounter('compliance_scans_total', { outcome: 'cancelled' });
-      return;
+      return end('cancelled');
     }
 
     // Domain metric — scan reached a terminal completed state. `passed` means
@@ -264,7 +301,8 @@ async function executeScanInternal(scanId: string): Promise<void> {
       blockCount,
       isDryRun,
     });
-    auditScanOutcome(scan, 'success', { status: 'completed', totalEntities, processedEntities, passCount, warnCount, blockCount, isDryRun });
+    auditScanOutcome(scan, 'success', { status: 'completed', totalEntities: Math.max(totalEntities, processedEntities), processedEntities, passCount, warnCount, blockCount, isDryRun });
+    return end('completed');
   } catch (err) {
     // Domain metric — scan hit an unrecoverable error and will be marked failed.
     incCounter('compliance_scans_total', { outcome: 'failed' });
@@ -274,6 +312,7 @@ async function executeScanInternal(scanId: string): Promise<void> {
     if (await updateRunningScan(scanId, { status: 'failed', completedAt: new Date() })) {
       auditScanOutcome(scan, 'failure', { status: 'failed', isDryRun });
     }
+    return end('failed');
   }
 }
 
@@ -360,27 +399,63 @@ async function evaluateBatch(
 }
 
 /** Page size for entity pagination. Entities are fetched in keyset-paginated
- *  pages of this size and ALL pages are evaluated — there is no truncation.
+ *  pages of this size, each evaluated before the next is read, and ALL pages are
+ *  evaluated — there is no truncation.
  *  Override via `COMPLIANCE_SCAN_ENTITY_PAGE_SIZE`. */
 const ENTITY_PAGE_SIZE = config.scan.entityPageSize;
 
-/** Absolute safety bound on total entities materialized per target per scan.
- *  Pagination evaluates every entity; this only guards against pathological
- *  unbounded memory. Exceeding it FAILS the scan (honest terminal state) rather
- *  than silently truncating to a green "all pass". Override via
- *  `COMPLIANCE_SCAN_ENTITY_MAX_TOTAL`. */
+/** Absolute safety bound on entities per target per scan. Checked against the
+ *  up-front count (and again while paging, for rows added since), and exceeding it
+ *  FAILS the scan (honest terminal state) rather than silently truncating to a green
+ *  "all pass". Override via `COMPLIANCE_SCAN_ENTITY_MAX_TOTAL`. */
 const ENTITY_MAX_TOTAL = config.scan.entityMaxTotal;
 
 /**
- * Fetch ALL active entities for a target via keyset (id-ordered) pagination,
- * looping until a short page signals the end — a truncated fetch would report a
- * green "all pass" that never evaluated the rest. `ENTITY_MAX_TOTAL` is a
- * pathological-memory guard: if an org exceeds it we throw so the caller marks
- * the scan `failed` — never a green scan that skipped entities.
+ * The columns a scan reads: the id, the display name, every stored root a rule of the
+ * target can read (rules are refused any other field), and — for a plugin — the stored
+ * columns its derived image facts come from. Not `select()`: a pipeline's or plugin's
+ * full row carries large config/JSON nothing here reads, multiplied by every page.
  */
-async function fetchEntities(target: RuleTarget, orgId: string): Promise<EntityRecord[]> {
+const PLUGIN_IMAGE_COLUMNS = [
+  'buildType', 'pluginType', 'imageDigest', 'scannedAt', 'vulnCritical', 'vulnHigh', 'vulnMedium', 'vulnLow',
+  'vulnCriticalFixable', 'vulnHighFixable', 'runAsRoot', 'keywords', 'labels',
+] as const satisfies readonly (keyof PluginImageRow)[];
+
+/** Exported for tests: the column NAMES a scan of `target` selects. */
+export function scanColumnNames(target: RuleTarget): string[] {
+  const roots = RULE_FIELDS[target].filter((f) => !f.derived).map((f) => f.path.split('.')[0]!);
+  const extra = target === 'plugin' ? ['name', ...PLUGIN_IMAGE_COLUMNS] : ['pipelineName'];
+  return [...new Set(['id', ...extra, ...roots])];
+}
+
+function scanColumns(target: RuleTarget): Record<string, never> {
+  const table = (target === 'plugin' ? schema.plugin : schema.pipeline) as unknown as Record<string, unknown>;
+  return Object.fromEntries(scanColumnNames(target).filter((k) => table[k] !== undefined).map((k) => [k, table[k]])) as Record<string, never>;
+}
+
+/** The org's active entities of `target`. The scan's denominator and safety check. */
+async function countEntities(target: RuleTarget, orgId: string): Promise<number> {
+  const table = target === 'plugin' ? schema.plugin : schema.pipeline;
+  const [row] = await withTenantTx(async (tx) => tx
+    .select({ n: count() })
+    .from(table)
+    .where(and(eq(table.isActive, true), eq(table.orgId, orgId))));
+  return Number((row as { n?: unknown } | undefined)?.n ?? 0);
+}
+
+/**
+ * Every active entity of a target, one keyset (id-ordered) page at a time, until a
+ * short page signals the end — a truncated fetch would report a green "all pass" that
+ * never evaluated the rest. A generator, so the caller evaluates each page before the
+ * next is loaded. `ENTITY_MAX_TOTAL` still bounds what is read (rows added after the
+ * count included): past it the scan fails rather than completing over fewer entities
+ * than the org has.
+ */
+async function* entityPages(target: RuleTarget, orgId: string): AsyncGenerator<EntityRecord[]> {
   const pageSize = Math.max(1, ENTITY_PAGE_SIZE);
-  const all: EntityRecord[] = [];
+  const table = target === 'plugin' ? schema.plugin : schema.pipeline;
+  const columns = scanColumns(target);
+  let read = 0;
   // Keyset cursor: the id of the last row of the previous page (id-ordered asc).
   // Keyset (id > cursor) rather than OFFSET so page N doesn't get slower as the
   // table grows.
@@ -388,47 +463,28 @@ async function fetchEntities(target: RuleTarget, orgId: string): Promise<EntityR
   try {
     // Only scan the org's own entities — system org entities are exempt from compliance
     for (;;) {
-      let rows: EntityRecord[];
-      if (target === 'plugin') {
-        const page = await withTenantTx(async (tx) => tx
-          .select()
-          .from(schema.plugin)
-          .where(and(
-            eq(schema.plugin.isActive, true),
-            eq(schema.plugin.orgId, orgId),
-            ...(cursor === undefined ? [] : [gt(schema.plugin.id, cursor)]),
-          ))
-          .orderBy(asc(schema.plugin.id))
-          .limit(pageSize));
-        rows = page.map((r: typeof schema.plugin.$inferSelect) => toEntityRecord(r as unknown as Record<string, unknown>, r.name));
-      } else {
-        const page = await withTenantTx(async (tx) => tx
-          .select()
-          .from(schema.pipeline)
-          .where(and(
-            eq(schema.pipeline.isActive, true),
-            eq(schema.pipeline.orgId, orgId),
-            ...(cursor === undefined ? [] : [gt(schema.pipeline.id, cursor)]),
-          ))
-          .orderBy(asc(schema.pipeline.id))
-          .limit(pageSize));
-        rows = page.map((r: typeof schema.pipeline.$inferSelect) => toEntityRecord(r as unknown as Record<string, unknown>, r.pipelineName));
-      }
+      const page = await withTenantTx(async (tx) => tx
+        .select(columns)
+        .from(table)
+        .where(and(
+          eq(table.isActive, true),
+          eq(table.orgId, orgId),
+          ...(cursor === undefined ? [] : [gt(table.id, cursor)]),
+        ))
+        .orderBy(asc(table.id))
+        .limit(pageSize)) as Array<Record<string, unknown>>;
+      const rows = page.map((r) => toEntityRecord(r, target === 'plugin' ? r.name : r.pipelineName));
+      read += rows.length;
 
-      all.push(...rows);
-
-      // Pathological-memory guard, checked BEFORE the last-page exit so a short
-      // final page cannot carry the total past the bound unnoticed. Failing
-      // here is deliberate: a truncated green scan is a false pass; an honest
-      // failure is not.
-      if (all.length > ENTITY_MAX_TOTAL) {
-        throw new Error(
-          `entity count for ${target} exceeded safety bound ${ENTITY_MAX_TOTAL}`,
-        );
+      // Checked BEFORE the page is handed out, so a short final page cannot carry the
+      // total past the bound unnoticed.
+      if (read > ENTITY_MAX_TOTAL) {
+        throw new Error(`entity count for ${target} exceeded safety bound ${ENTITY_MAX_TOTAL}`);
       }
+      if (rows.length > 0) yield rows;
 
       // A short page (fewer rows than requested) is the last page.
-      if (rows.length < pageSize) break;
+      if (rows.length < pageSize) return;
 
       // Advance the cursor to the last id we saw. If for some reason the id is
       // missing we can't paginate safely — fail rather than loop forever or
@@ -439,11 +495,10 @@ async function fetchEntities(target: RuleTarget, orgId: string): Promise<EntityR
       }
       cursor = lastId;
     }
-    return all;
   } catch (err) {
-    // Do NOT swallow to `[]` — a failed entity load would look like "0
-    // entities, all clear" and the scan would complete green (false-positive
-    // pass). Rethrow so the caller marks the scan `failed` (honest gating).
+    // Do NOT swallow — a failed entity load would look like "0 entities, all clear"
+    // and the scan would complete green (false-positive pass). Rethrow so the caller
+    // marks the scan `failed` (honest gating).
     logger.error(`Failed to fetch ${target} entities`, { orgId, error: errorMessage(err) });
     throw err;
   }

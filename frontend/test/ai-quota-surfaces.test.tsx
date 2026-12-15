@@ -252,7 +252,8 @@ describe('ReportReview "Draft with AI"', () => {
     getOwnQuotas.mockResolvedValue(quotaResponse(summary()));
     renderReview();
     expect(await screen.findByText(REPORT_NO_ORG_KEY_MESSAGE)).toBeInTheDocument();
-    expect(REPORT_NO_ORG_KEY_MESSAGE).toMatch(/administrator can add .*key in Settings → Organization → AI providers/);
+    expect(REPORT_NO_ORG_KEY_MESSAGE).toMatch(/administrator can add .*key in the AI providers settings/);
+    expect(screen.getByRole('link', { name: 'Open AI providers settings' })).toHaveAttribute('href', '/dashboard/settings?tab=organization&section=ai');
     expect(screen.queryByTestId('draft-summary-ai')).toBeNull();
     // Never counted against the platform's AI calls: there is no Platform model path.
     expect(screen.queryByText(/AI calls left/)).toBeNull();

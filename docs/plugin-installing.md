@@ -395,7 +395,7 @@ N30 and N31 go where your organization says, under **Settings â†’ Organization â
 | Recipients | The uploader and everyone who can write plugins | Or only the members you choose. |
 | Rescan findings | On | Turn off to stop N31. Blocked versions (N30) are always sent. |
 | Rescan delivery | Immediately | Or a daily or weekly digest. N30 is never batched. |
-| Webhook URL | None | An `https` URL that gets each notice as JSON. With a signing secret, every delivery carries `X-PB-Signature: sha256=<HMAC>`. The secret is never shown again once saved. |
+| Webhook URL | None | An `https` URL that gets each notice as JSON. With a signing secret, every delivery carries `X-PB-Timestamp` and `X-PB-Signature: sha256=<HMAC of "timestamp.body">` (see [verifying a signed webhook](notifications.md#organization-alert-destinations)). The secret is never shown again once saved. |
 | External address | None | One address outside your organization, such as a security team's mailbox. Saving it emails that address a confirmation link, valid for 24 hours and usable once. The link opens a page with a **Confirm address** button, so mail scanners that open links can't confirm it. The address gets nothing until it's confirmed. You can resend the link or remove the address. |
 
 **Send test** sends a test notice to every configured channel, so you can check the webhook and the addresses before a real notice.

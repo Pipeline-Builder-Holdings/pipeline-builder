@@ -146,8 +146,8 @@ export function ProposalCard({ proposal, status, error, commitAllowed, isReadOnl
           reviewed, so the approved diff is no longer the diff that
           would be applied — and nothing was written. */}
       {status === 'stale' && (
-        <p className="mt-1 flex items-start gap-1 text-xs text-warning-strong" data-testid="ask-stale">
-          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+        <p role="status" className="mt-1 flex items-start gap-1 text-xs text-warning-strong" data-testid="ask-stale">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>{error}</span>
         </p>
       )}

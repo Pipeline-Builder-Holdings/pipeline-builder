@@ -57,6 +57,18 @@ export const orgAlertDestination = pgTable('org_alert_destinations', {
     .notNull(),
   enabled: boolean('enabled').default(true).notNull(),
 
+  /** When an `email` target was confirmed (or found to be an active member's
+   *  address). An email destination with no `verifiedAt` receives nothing but
+   *  its one confirmation mail. Other channels ignore it. */
+  verifiedAt: timestamp('verified_at', { withTimezone: true }),
+  /** sha256 (hex) of the pending single-use confirmation token; null once used. */
+  verifyTokenHash: varchar('verify_token_hash', { length: 64 }),
+  /** When the pending confirmation token stops working. */
+  verifyExpiresAt: timestamp('verify_expires_at', { withTimezone: true }),
+  /** `webhook` channel: the HMAC signing secret, an api-core `EncryptedBlob`
+   *  (JSON) under the org's key. Returned once at create/rotate, never read back. */
+  signingSecret: text('signing_secret'),
+
   /** Soft delete so we keep audit history of who-deleted-what. */
   deletedAt: timestamp('deleted_at', { withTimezone: true }),
   deletedBy: text('deleted_by'),
@@ -66,6 +78,9 @@ export const orgAlertDestination = pgTable('org_alert_destinations', {
 }, (table) => ({
   // Partial index over just the tombstones — drives the retention purge sweep.
   purgeIdx: index('org_alert_destination_purge_idx').on(table.purgeAfter).where(sql`deleted_at IS NOT NULL`),
+  // The public confirm endpoint looks a pending token up by its hash.
+  verifyTokenIdx: uniqueIndex('org_alert_destination_verify_token_idx')
+    .on(table.verifyTokenHash).where(sql`verify_token_hash IS NOT NULL`),
   // Per-org listing  the only access path.
   orgIdx: index('org_alert_destination_org_idx')
     .on(table.orgId, table.enabled).where(sql`deleted_at IS NULL`),

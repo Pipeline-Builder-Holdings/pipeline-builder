@@ -32,7 +32,7 @@ function chain(terminal: () => Promise<unknown[]>): Record<string, unknown> {
 const evaluateEntity = jest.fn();
 
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({ recordAudit: jest.fn() }));
-jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', { incCounter: () => undefined }));
+jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', { incCounter: () => undefined, observe: () => undefined }));
 jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@pipeline-builder/pipeline-data', {
   schema: {
     complianceScan: { id: 'id', status: 'status' },
@@ -62,13 +62,26 @@ jest.unstable_mockModule('../src/helpers/compliance-notifier.js', () => ({
 const { executeScan } = await import('../src/helpers/scan-executor.js');
 
 describe('scan entity safety bound', () => {
-  it('fails the scan when the SHORT last page carries the total past the bound', async () => {
+  it('fails the scan from the up-front COUNT, before a single row is loaded', async () => {
+    updateSets.length = 0;
     updateReturning.push([{ id: 'scan-1', status: 'running', orgId: 'org-1', target: 'plugin', userId: 'u', triggeredBy: 'manual' }]);
-    selectPages.push([{ id: 'p1' }, { id: 'p2' }], [{ id: 'p3' }]);
+    selectPages.push([{ n: 3 }]);
 
     await executeScan('scan-1');
 
     expect(evaluateEntity).not.toHaveBeenCalled();
+    expect(selectPages).toEqual([]);
+    expect(updateSets.some((s) => s.status === 'failed')).toBe(true);
+  });
+
+  it('fails the scan when the SHORT last page carries the total past the bound', async () => {
+    updateReturning.push([{ id: 'scan-1', status: 'running', orgId: 'org-1', target: 'plugin', userId: 'u', triggeredBy: 'manual' }]);
+    // The count said 2 (within the bound); a row added since carries the read past it.
+    updateSets.length = 0;
+    selectPages.push([{ n: 2 }], [{ id: 'p1' }, { id: 'p2' }], [{ id: 'p3' }]);
+
+    await executeScan('scan-1');
+
     expect(updateSets.some((s) => s.status === 'failed')).toBe(true);
     expect(updateSets.some((s) => s.status === 'completed')).toBe(false);
   });

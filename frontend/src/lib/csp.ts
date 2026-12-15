@@ -89,6 +89,13 @@ export function buildContentSecurityPolicy(nonce: string, { dev = false, https =
     // never the collector directly. The app calls no third-party origin.
     "connect-src 'self'",
     "frame-ancestors 'none'",
+    // The app frames nothing and embeds nothing. Without these, frames and the
+    // manifest fell back to `default-src 'self'`, so an HTML injection that can
+    // run no script could still frame any same-origin page (an authenticated
+    // dashboard, `/api/*` JSON) for UI redress inside the origin.
+    "frame-src 'none'",
+    "child-src 'none'",
+    "manifest-src 'self'",
     "base-uri 'self'",
     // Every form submits through a JS handler to the same origin; there is no
     // cross-origin form target (IdP and Checkout hand-offs are navigations).
@@ -99,6 +106,13 @@ export function buildContentSecurityPolicy(nonce: string, { dev = false, https =
     `report-to ${CSP_REPORT_GROUP}`,
   ].join('; ');
 }
+
+/*
+ * No Trusted Types (`require-trusted-types-for`), not even report-only: Next's
+ * own client runtime writes to a script sink outside its `nextjs` /
+ * `nextjs#bundler` policies, so every page view raised a violation. Revisit
+ * when Next's runtime is Trusted-Types clean.
+ */
 
 /**
  * The nonce the proxy attached to this request, for server-side code that

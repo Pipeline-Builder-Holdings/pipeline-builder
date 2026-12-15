@@ -18,11 +18,13 @@ import { apiCoreMock } from './helpers/mock-api-core.js';
 const ORG = 'aaaaaaaaaaaaaaaaaaaaaaaa';
 const SCOPE = [ORG, 'team-1'];
 const mockAggregate = jest.fn<(pipeline: Array<Record<string, any>>) => Promise<unknown[]>>();
+const mockAudit = jest.fn();
 
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   sendSuccess: (res: any, status: number, data: unknown) => res.status(status).json({ success: true, data }),
   sendError: (res: any, status: number, message: string) => res.status(status).json({ success: false, message }),
 }));
+jest.unstable_mockModule('../src/helpers/audit.js', () => ({ audit: (...a: unknown[]) => mockAudit(...a) }));
 jest.unstable_mockModule('../src/helpers/org-hierarchy.js', () => ({ expandOrgScope: async () => SCOPE }));
 jest.unstable_mockModule('../src/helpers/org-id.js', () => ({ toOrgId: (v: string) => v }));
 jest.unstable_mockModule('../src/models/user-organization.js', () => ({
@@ -92,6 +94,9 @@ describe('GET /internal/offers/seat-activity/:orgId', () => {
       expect(res.statusCode).toBe(403);
     }
     expect(mockAggregate).not.toHaveBeenCalled();
+    // Each refusal is on the authz.denied trail (the shared internal-scope check).
+    expect(mockAudit).toHaveBeenCalledTimes(3);
+    expect(mockAudit).toHaveBeenCalledWith(expect.anything(), 'authz.denied', expect.objectContaining({ outcome: 'failure', affectedOrgId: ORG }));
   });
 
   it('400s an org id that is not an ObjectId', async () => {

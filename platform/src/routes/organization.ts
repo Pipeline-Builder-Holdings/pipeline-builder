@@ -69,6 +69,7 @@ import {
   listMfaResets,
   requestMfaReset,
 } from '../controllers/mfa-reset.js';
+import { testOrgAIKey } from '../controllers/org-ai-key-test.js';
 import {
   createOrgIdpGroupMapping,
   deleteOrgIdpGroupMapping,
@@ -105,6 +106,7 @@ import {
 } from '../controllers/org-setup-guide.js';
 import { completeSsoTest, startSsoTest } from '../controllers/sso-test.js';
 import { isBootstrapSetupRequest, resolveBootstrapSetupWindow } from '../helpers/bootstrap-admin.js';
+import { extendExportTimeout } from '../middleware/export-timeout.js';
 import { requireAuth } from '../middleware/index.js';
 import { createLimiter, userOrIpKey } from '../middleware/rate-limiter.js';
 import { serviceOrUserGates } from '../middleware/service-or-user-gates.js';
@@ -173,6 +175,15 @@ router.post('/names', requireAuth, requireServicePrincipal, getOrganizationNames
  * AI Provider Configuration (must be before /:id routes)
  */
 
+/** The AI key test per ORG (the verified token's org; requireAuth runs first). */
+const aiKeyTestLimiter = createLimiter({
+  name: 'ai-key-test',
+  windowMs: AUTH_RATE_LIMITS.aiKeyTest.windowMs,
+  max: AUTH_RATE_LIMITS.aiKeyTest.max,
+  keyGenerator: (req) => (req.user?.organizationId ? `org:${String(req.user.organizationId)}` : userOrIpKey(req)),
+  message: 'Too many key tests for this organization. Wait a minute and try again.',
+});
+
 /** GET /organization/ai-config - Get org AI provider config */
 router.get('/ai-config', requireAuth, getOrgAIConfig);
 
@@ -181,6 +192,12 @@ router.get('/ai-config', requireAuth, getOrgAIConfig);
  *  IdP routes. The frontend (AIProviderConfig) mirrors OrgKmsConfigModal — it
  *  acquires a step-up token via StepUpModal and forwards it as `X-Step-Up-Token`. */
 router.put('/ai-config', requireAuth, requirePermission('org_settings:write'), requireStepUp, audited('admin.org.ai-config.update'), updateOrgAIConfig);
+
+/** POST /organization/ai-config/test - Test a typed key, or the org's saved key for a
+ *  provider, with one minimal provider call (controllers/org-ai-key-test.ts). Same
+ *  permission as saving, but no step-up: a test stores and reveals nothing. Limited
+ *  per org (`aiKeyTest`), since each call reaches the provider. */
+router.post('/ai-config/test', requireAuth, requirePermission('org_settings:write'), aiKeyTestLimiter, audited('ai.key.test'), testOrgAIKey);
 
 /** GET /organization/deleted-summary - The caller's org's "recently deleted"
  *  counts across every service (read-only). Literal path, so it's declared
@@ -294,17 +311,21 @@ router.patch('/:id/session-policy', requireAuth, requirePermission('org_settings
 
 // -- Domain-based join — `org_settings:write` holders manage verified domains + approve
 //    join requests. Gated by `org_settings:write` (capability) + `canManageOrgScope`
-//    (tenancy) in each controller, same as the identity route above.
+//    (tenancy) in each controller, same as the identity route above. The actions that
+//    grant membership — a join decision, and the join mode (immediate join admits
+//    everyone at the domain) — carry the org's admin-actions MFA policy (`adminMfa`),
+//    as a direct member add does. Changing the mode or deleting a domain also takes
+//    a fresh step-up, like sharing one.
 router.get('/:id/domains', requireAuth, requirePermission('org_settings:write'), listOrgDomains);
 router.post('/:id/domains', requireAuth, requirePermission('org_settings:write'), audited('org.domain.add'), addOrgDomain);
 router.post('/:id/domains/:domainId/verify', requireAuth, requirePermission('org_settings:write'), domainVerifyLimiter, audited('org.domain.verify'), verifyOrgDomain);
-router.patch('/:id/domains/:domainId', requireAuth, requirePermission('org_settings:write'), audited('org.domain.mode'), setOrgDomainMode);
+router.patch('/:id/domains/:domainId', requireAuth, requirePermission('org_settings:write'), adminMfa, requireStepUp, audited('org.domain.mode'), setOrgDomainMode);
 // Sharing a ROOT domain with the account's teams delegates identity trust (their
 // IdPs / SCIM may then vouch for addresses at it), so it takes a fresh step-up.
 router.patch('/:id/domains/:domainId/team-sharing', requireAuth, requirePermission('org_settings:write'), requireStepUp, audited('org.domain.share'), setOrgDomainSharing);
-router.delete('/:id/domains/:domainId', requireAuth, requirePermission('org_settings:write'), audited('org.domain.delete'), deleteOrgDomain);
+router.delete('/:id/domains/:domainId', requireAuth, requirePermission('org_settings:write'), requireStepUp, audited('org.domain.delete'), deleteOrgDomain);
 router.get('/:id/join-requests', requireAuth, requirePermission('org_settings:write'), listOrgJoinRequests);
-router.post('/:id/join-requests/:reqId/:decision', requireAuth, requirePermission('org_settings:write'), audited('org.join.approve', 'org.join.deny'), decideOrgJoinRequest);
+router.post('/:id/join-requests/:reqId/:decision', requireAuth, requirePermission('org_settings:write'), adminMfa, audited('org.join.approve', 'org.join.deny'), decideOrgJoinRequest);
 router.delete('/:id/join-requests/:reqId', requireAuth, requirePermission('org_settings:write'), audited('org.join.reset'), resetOrgJoinRequest);
 
 /** PATCH /organization/:id/tier - Change pricing tier (sysadmin only).
@@ -334,7 +355,7 @@ router.post('/:id/restore', requireAuth, requirePermission('org_settings:write')
  *  is the capability gate (org_settings:write, in the admin/owner bundle). Step-up
  *  gated: it is a bulk read of every row the org owns, which a stolen session must
  *  not take without a fresh factor (the same rule as the caller's own GET /user/export). */
-router.get('/:id/export', requireAuth, requirePermission('org_settings:write'), requireStepUp, audited('admin.org.export'), exportOrganization);
+router.get('/:id/export', requireAuth, extendExportTimeout, requirePermission('org_settings:write'), requireStepUp, audited('admin.org.export'), exportOrganization);
 
 /** Billing is the ONE service that syncs and reads an account's seat /
  *  entitlement window; any other service token is refused, exactly as on the

@@ -26,7 +26,7 @@ import type {
 } from './types.js';
 import { schema } from '../../database/drizzle-schema.js';
 import { LEAD_TIME_GAPS, type LeadTimeGap } from '../../database/schema/reporting-analytics.js';
-import { withTenantTx } from '../../database/tenancy.js';
+import { withTenantTxRead } from '../../database/tenancy.js';
 import { drizzleRows } from '../crud-service.js';
 
 /**
@@ -169,7 +169,7 @@ export async function getDoraMetrics(
         AND d.deployed_at >= ${from}::timestamptz AND d.deployed_at <= ${to}::timestamptz
       GROUP BY d.environment, d.lead_time_gap`;
 
-  const exec = () => withTenantTx(async (tx) => {
+  const exec = () => withTenantTxRead(async (tx) => {
     // Scan order is load-bearing for the generated-SQL tests: 0=deploy,
     // 1=outcomes, 2=mttr, 3=coverage, 4=incidents, 5=lead-time gaps (each
     // appended last so the earlier indices stay stable).
@@ -768,7 +768,7 @@ export async function getDoraTrend(
     incidentEnvClause: environment ? sql`AND i.environment = ${environment}` : sql``,
     bucket: { interval, tz, weekStart },
   });
-  const exec = () => withTenantTx(async (tx) => {
+  const exec = () => withTenantTxRead(async (tx) => {
     const deployRows = drizzleRows<DeployRow & { period?: string | null }>((await tx.execute(deploySql)).rows);
     const outcomeRows = drizzleRows<OutcomeRow>((await tx.execute(outcomeSql)).rows);
     const incidentRows = drizzleRows<IncidentRow>((await tx.execute(incidentSql)).rows);
@@ -799,7 +799,7 @@ export async function getBuildHealth(
   orgIds?: string[],
 ): Promise<BuildHealth> {
   const { pred, multi } = orgScope(orgId, orgIds);
-  const exec = () => withTenantTx(async (tx) => {
+  const exec = () => withTenantTxRead(async (tx) => {
     const rows = drizzleRows<BuildHealthStage>((await tx.execute(sql`
       WITH stage_runs AS (
         SELECT

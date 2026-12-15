@@ -3,7 +3,7 @@
 
 import type { ApiCore } from '../core';
 import { buildQuery } from '../util';
-import type { ApiResponse, Plan, Subscription, SubscriptionStatus, Bundle, ComboDiscount, AddonResult, AddonPriceBreakdown, BillingEvent, BillingInterval, CrossoverVerdict, PlanChangePreview, UsageRollup, Discount, Campaign, AccountOffer, OfferState, AdminOfferSummary, AdminOfferDecision, OfferExclusion, SupportFloorAgreement } from '@/types';
+import type { ApiResponse, Plan, Subscription, SubscriptionStatus, Bundle, ComboDiscount, AddonResult, AddonPriceBreakdown, BillingEvent, BillingInterval, CrossoverVerdict, PlanChangePreview, UsageRollup, Discount, Campaign, AccountOffer, OfferState, AdminOfferSummary, AdminOfferPage, AdminOfferFilter, AdminOfferDecision, OfferExclusion, SupportFloorAgreement } from '@/types';
 
 /** Itemized, display-only price breakdown returned by a discount preview/apply.
  *  Concrete mirror of the billing service's `DiscountBreakdown`
@@ -240,13 +240,19 @@ export function billingApi(core: ApiCore) {
       );
     },
 
-    /** What the agent has been doing, fleet-wide (`GET /billing/admin/offers`, F8). */
-    listAdminOffers: async (params?: { limit?: number; offset?: number }, opts?: { signal?: AbortSignal }) => {
+    /** What the agent has been doing, one filtered page (`GET /billing/admin/offers`). */
+    listAdminOffers: async (params?: AdminOfferFilter, opts?: { signal?: AbortSignal }) => {
       const qs = new URLSearchParams();
-      if (params?.limit !== undefined) qs.set('limit', String(params.limit));
-      if (params?.offset !== undefined) qs.set('offset', String(params.offset));
+      for (const [k, v] of Object.entries(params ?? {})) {
+        if (v !== undefined && v !== '') qs.set(k, String(v));
+      }
       const suffix = qs.toString() ? `?${qs.toString()}` : '';
-      return core.request<ApiResponse<AdminOfferSummary>>(`/api/billing/admin/offers${suffix}`, { signal: opts?.signal });
+      return core.request<ApiResponse<AdminOfferPage>>(`/api/billing/admin/offers${suffix}`, { signal: opts?.signal });
+    },
+
+    /** The fleet-wide counts and the lift (`GET /billing/admin/offers/summary`), read once per visit. */
+    getAdminOfferSummary: async (opts?: { signal?: AbortSignal }) => {
+      return core.request<ApiResponse<AdminOfferSummary>>('/api/billing/admin/offers/summary', { signal: opts?.signal });
     },
 
     /**

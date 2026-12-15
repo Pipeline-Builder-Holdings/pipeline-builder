@@ -130,7 +130,7 @@ export default function SecurityPage() {
             the only page it can use.
           </Callout>
         ) : (
-          <TabBar items={[...tabs]} activeId={activeTab} onSelect={(id) => changeTab(id as SecurityTab)} />
+          <TabBar ariaLabel="Security sections" items={[...tabs]} activeId={activeTab} onSelect={(id) => changeTab(id as SecurityTab)} />
         )}
         {/* Everything here is a write the backend's read-only guard rejects
             during impersonation, on every tab — including the org's service

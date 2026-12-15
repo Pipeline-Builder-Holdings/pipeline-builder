@@ -2,12 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useState } from 'react';
-import Head from 'next/head';
-import Link from 'next/link';
 import { useRouter } from 'next/router';
-import { ArrowLeft, MailCheck } from 'lucide-react';
+import { MailCheck } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
-import { Card } from '@/components/ui/Card';
+import { AuthPageShell } from '@/components/auth/AuthPageShell';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import { Input } from '@/components/ui/Input';
 import { LoadingSpinner } from '@/components/ui/Loading';
@@ -58,50 +56,38 @@ export default function ForgotPasswordPage() {
   };
 
   return (
-    <>
-      <Head><title>Reset your password - Pipeline Builder</title></Head>
-      <div className="min-h-screen px-6 py-10">
-        <div className="max-w-sm mx-auto mb-6">
-          <Link href="/" className="inline-flex items-center gap-1 text-sm text-fg-muted hover:text-fg transition-colors">
-            <ArrowLeft className="w-3.5 h-3.5" /> Back to sign in
-          </Link>
+    <AuthPageShell title="Reset your password" backHref="/" backLabel="Back to sign in">
+      {sent ? (
+        <div className="text-center" role="status" aria-live="polite">
+          <MailCheck className="w-10 h-10 text-success mx-auto mb-3" />
+          <AuthPageShell.Heading>Check your email</AuthPageShell.Heading>
+          <p className="text-sm text-fg-muted mt-1">{RESET_REQUESTED_MESSAGE}</p>
+          <p className="text-xs text-fg-muted mt-3">
+            The link works once and expires soon. Accounts that sign in only with Google, GitHub or
+            single sign-on have no password to reset — sign in with that provider instead.
+          </p>
         </div>
-        <div className="max-w-sm mx-auto">
-          <Card className="p-8">
-            {sent ? (
-              <div className="text-center" role="status" aria-live="polite">
-                <MailCheck className="w-10 h-10 text-success mx-auto mb-3" />
-                <p className="font-bold">Check your email</p>
-                <p className="text-sm text-fg-muted mt-1">{RESET_REQUESTED_MESSAGE}</p>
-                <p className="text-xs text-fg-muted mt-3">
-                  The link works once and expires soon. Accounts that sign in only with Google, GitHub or
-                  single sign-on have no password to reset — sign in with that provider instead.
-                </p>
-              </div>
-            ) : (
-              <form onSubmit={submit} className="space-y-3">
-                <h1 className="font-bold text-lg">Reset your password</h1>
-                <p className="text-sm text-fg-muted">Enter your account&apos;s email and we&apos;ll send a link to choose a new password.</p>
-                <ErrorAlert message={error} />
-                <Input
-                  id="reset-email"
-                  type="email"
-                  autoComplete="email"
-                  required
-                  placeholder="Email"
-                  aria-label="Email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  disabled={submitting}
-                />
-                <Button type="submit" fullWidth disabled={submitting || !email.trim()} className="text-sm">
-                  {submitting ? <><LoadingSpinner size="sm" className="mr-2" label={null} /> Sending…</> : 'Send reset link'}
-                </Button>
-              </form>
-            )}
-          </Card>
-        </div>
-      </div>
-    </>
+      ) : (
+        <form onSubmit={submit} className="space-y-3">
+          <AuthPageShell.Heading className="text-lg">Reset your password</AuthPageShell.Heading>
+          <p className="text-sm text-fg-muted">Enter your account&apos;s email and we&apos;ll send a link to choose a new password.</p>
+          <ErrorAlert message={error} />
+          <Input
+            id="reset-email"
+            type="email"
+            autoComplete="email"
+            required
+            placeholder="Email"
+            aria-label="Email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            disabled={submitting}
+          />
+          <Button type="submit" fullWidth disabled={submitting || !email.trim()} className="text-sm">
+            {submitting ? <><LoadingSpinner size="sm" className="mr-2" label={null} /> Sending…</> : 'Send reset link'}
+          </Button>
+        </form>
+      )}
+    </AuthPageShell>
   );
 }

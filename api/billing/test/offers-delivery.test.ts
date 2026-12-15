@@ -17,18 +17,20 @@ import { apiCoreMock } from './helpers/mock-api-core.js';
 process.env.MONGODB_URI ||= 'mongodb://127.0.0.1:27017/billing-offers-delivery';
 
 const mockNotify = jest.fn<AnyFn>();
+const mockRecall = jest.fn<AnyFn>(async () => 0);
 const mockPost = jest.fn<AnyFn>();
 const mockCounter = jest.fn<AnyFn>();
 
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
-  sendSystemNotification: mockNotify,
+  postSystemNotification: mockNotify,
+  recallSystemNotifications: mockRecall,
   emitCounter: mockCounter,
   createSafeClient: () => ({ post: mockPost }),
   serviceEndpoint: () => ({ host: 'platform', port: 3000 }),
   getServiceAuthHeader: () => 'Bearer svc',
 }));
 
-const { deliverOffer } = await import('../src/helpers/offers-notify.js');
+const { deliverOffer, recallOfferNotices } = await import('../src/helpers/offers-notify.js');
 
 type Facts = Parameters<typeof deliverOffer>[0]['facts'];
 
@@ -50,7 +52,7 @@ function emailOutcomes(): string[] {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockNotify.mockResolvedValue(true);
+  mockNotify.mockResolvedValue({ delivered: true, id: 'm-1' });
   mockPost.mockResolvedValue({ statusCode: 200, body: { data: { recipientCount: 2 } } });
 });
 
@@ -91,7 +93,7 @@ describe('unpriceable copy is refused on both surfaces', () => {
 describe('the two surfaces', () => {
   it('drops the inbox notice first, then mails', async () => {
     const out = await deliverOffer({ rootOrgId: 'acct-1', consent: BOTH_ON, facts: FACTS });
-    expect(out).toEqual({ inApp: true, email: 'sent' });
+    expect(out).toEqual({ inApp: true, email: 'sent', inboxMessageId: 'm-1' });
     expect(mockNotify).toHaveBeenCalledTimes(1);
     expect(mockPost).toHaveBeenCalledTimes(1);
   });
@@ -114,7 +116,7 @@ describe('the two surfaces', () => {
     // indistinguishable from an account that heard nothing at all.
     mockPost.mockResolvedValue({ statusCode: 503, body: {} });
     const out = await deliverOffer({ rootOrgId: 'acct-1', consent: BOTH_ON, facts: FACTS });
-    expect(out).toEqual({ inApp: true, email: 'failed' });
+    expect(out).toEqual({ inApp: true, email: 'failed', inboxMessageId: 'm-1' });
   });
 
   it('treats a transport failure (null) as a failed send, not a sent one', async () => {
@@ -141,8 +143,37 @@ describe('the two surfaces', () => {
   });
 
   it('reports a failed inbox notice without losing the mail', async () => {
-    mockNotify.mockResolvedValue(false);
+    mockNotify.mockResolvedValue({ delivered: false, id: null });
     const out = await deliverOffer({ rootOrgId: 'acct-1', consent: BOTH_ON, facts: FACTS });
     expect(out).toEqual({ inApp: false, email: 'sent' });
+  });
+});
+
+describe('a withdrawn or expired offer takes its inbox notice back (BILL-9)', () => {
+  it('recalls the notices per account, skipping rows that never had one', async () => {
+    mockRecall.mockResolvedValue(1);
+    const n = await recallOfferNotices([
+      { orgId: 'acct-1', inboxMessageId: 'm-1' },
+      { orgId: 'acct-2', inboxMessageId: 'm-2' },
+      { orgId: 'acct-1', inboxMessageId: 'm-3' },
+      { orgId: 'acct-3' },
+    ]);
+    expect(mockRecall).toHaveBeenCalledTimes(2);
+    expect(mockRecall).toHaveBeenCalledWith('acct-1', ['m-1', 'm-3'], { serviceName: 'billing' });
+    expect(mockRecall).toHaveBeenCalledWith('acct-2', ['m-2'], { serviceName: 'billing' });
+    expect(n).toBe(2);
+  });
+});
+
+describe('the offer mail carries its one-click unsubscribe (BILL-12)', () => {
+  it('passes the unsubscribe URL to the relay, which sets the RFC 8058 headers', async () => {
+    const url = 'https://pb.example/api/billing/offers/unsubscribe?token=t';
+    await deliverOffer({ rootOrgId: 'acct-1', consent: BOTH_ON, facts: FACTS, unsubscribeUrl: url });
+    expect(mockPost.mock.calls[0]![1]).toMatchObject({ offerNotice: true, unsubscribeUrl: url });
+  });
+
+  it('sends none when the deployment has no public URL', async () => {
+    await deliverOffer({ rootOrgId: 'acct-1', consent: BOTH_ON, facts: FACTS });
+    expect(mockPost.mock.calls[0]![1]).not.toHaveProperty('unsubscribeUrl');
   });
 });

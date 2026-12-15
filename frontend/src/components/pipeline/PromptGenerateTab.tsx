@@ -26,6 +26,9 @@ import { codestarRepoGitUrl, draftSource, type SourcePick } from '@/lib/pipeline
 import type { SourceSummary } from '@/lib/source-options';
 import { SourceConnectionPicker } from '@/components/pipeline/SourceConnectionPicker';
 import { ConnectionArnField } from '@/components/pipeline/editors/ConnectionArnField';
+import { MissingPluginsPanel, PluginStatusPanel } from '@/components/pipeline/AnalysisResultPanel';
+import { useAuthGuard } from '@/hooks/useAuthGuard';
+import { useMissingPluginProposal } from '@/hooks/internal/useMissingPluginProposal';
 
 /**
  * Methods exposed to the parent modal via ref. Intentionally identical to
@@ -80,6 +83,9 @@ const PromptGenerateTab = forwardRef<PromptGenerateTabRef, PromptGenerateTabProp
 
     const ai = useAIProviders(() => api.getAIProviders());
     const { generating, error, preview: previewJson, setError, setPreview: setPreviewJson, incomplete, failed, generate } = useAiStreamGeneration();
+    const { can } = useAuthGuard();
+    // The plugins the draft needs that the org lacks (the stream's missing-plugins event).
+    const plugins = useMissingPluginProposal(setError);
     const generated = useGeneratedDraft(setPreviewJson);
     const {
       generatedProps, setGeneratedProps, stageCount, generatedDescription, generatedKeywords,
@@ -152,11 +158,13 @@ const PromptGenerateTab = forwardRef<PromptGenerateTabRef, PromptGenerateTabProp
       }
 
       generated.reset();
+      plugins.reset();
 
       await generate<GeneratedDraftResult>({
         stream: (signal) => api.streamPipelineFromPrompt(prompt.trim(), ai.selectedProvider, ai.selectedModel, { ...ai.credentials, signal }),
         cancelledRef,
         onPartial: generated.onPartial,
+        onEvent: plugins.onEvent,
         onDone: (data) => {
           generated.accept(data, 'generate');
           draftOutcome.offered('pipeline-generate', data.props, data.draftId);
@@ -171,6 +179,7 @@ const PromptGenerateTab = forwardRef<PromptGenerateTabRef, PromptGenerateTabProp
       await generate<GeneratedDraftResult>({
         stream: (signal) => refineStream(ai, instruction.trim(), current, signal),
         cancelledRef,
+        onEvent: plugins.onEvent,
         onDone: (data) => {
           generated.accept(data, 'refine');
           // The refined draft is a new draft: the one it replaces is reported
@@ -284,7 +293,21 @@ const PromptGenerateTab = forwardRef<PromptGenerateTabRef, PromptGenerateTabProp
           onRefine={(instruction) => { void handleRefine(instruction); }}
           aiBlocked={ai.aiDisabled || !ai.ready || quotaBlocked}
           regenerateHint="or refine your prompt and regenerate."
-        />
+        >
+          {plugins.checkingPlugins && (
+            <p className="text-sm text-info-strong">Checking referenced plugins...</p>
+          )}
+          {plugins.missingPlugins && (
+            <MissingPluginsPanel
+              proposal={plugins.missingPlugins}
+              creating={plugins.creating}
+              disabled={disabled || generating}
+              canCreate={can('plugins:write')}
+              onConfirm={(names) => { void plugins.confirm(names); }}
+            />
+          )}
+          {plugins.pluginStatus && <PluginStatusPanel status={plugins.pluginStatus} />}
+        </GeneratedConfigReview>
         {generatedProps && <AIServedBy servedBy={servedBy} usage={usage} />}
       </div>
     );

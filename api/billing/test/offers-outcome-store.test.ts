@@ -35,6 +35,9 @@ jest.unstable_mockModule('../src/models/offer.js', () => ({
   },
 }));
 
+const mockRecallNotices = jest.fn<AnyFn>(async () => 0);
+jest.unstable_mockModule('../src/helpers/offers-notify.js', () => ({ recallOfferNotices: mockRecallNotices }));
+
 const { attributeConversion, sweepExpiredOffers, measureLift, timeBucket } = await import('../src/helpers/offers-outcome.js');
 
 const NOW = new Date('2026-11-20T12:00:00Z');
@@ -115,6 +118,21 @@ describe('crediting a purchase to an offer', () => {
     expect(mockCounter).not.toHaveBeenCalled();
   });
 
+  it('still records the purchase for the lift (intent-to-treat) when the offer has expired but is not yet swept', async () => {
+    // The holdout arm's same purchase is counted, so dropping it here biased
+    // the offered arm down until the daily sweep ran.
+    const expired = offerDoc({ expiresAt: new Date(NOW.getTime() - DAY), createdAt: new Date(NOW.getTime() - 3 * DAY) });
+    mockFindOne
+      .mockReturnValueOnce({ sort: () => Promise.resolve(expired) })
+      .mockReturnValueOnce({ sort: () => Promise.resolve({ _id: 'offer-1', createdAt: new Date(NOW.getTime() - 3 * DAY) }) });
+    await expect(attributeConversion('acct-1', { kind: 'bundle', sku: 'x' }, NOW)).resolves.toBe(false);
+    expect(mockUpdateOne).toHaveBeenCalledWith(
+      { _id: 'offer-1', conversionMs: { $exists: false } },
+      { $set: { boughtSku: 'x', conversionMs: 3 * DAY } },
+    );
+    expect(mockCounter).not.toHaveBeenCalled();
+  });
+
   it('never throws into the purchase that triggered it', async () => {
     // It runs inside a change the customer has already completed; failing their
     // add-on because a measurement row could not be written is the worst trade.
@@ -178,6 +196,15 @@ describe('the expiry sweep', () => {
   it('stays quiet when there is nothing to close', async () => {
     await sweepExpiredOffers(NOW);
     expect(mockCounter).not.toHaveBeenCalled();
+  });
+
+  it('takes back the inbox notices of the offers it expired (BILL-9)', async () => {
+    const rows = [{ orgId: 'acct-1', inboxMessageId: 'm-1' }];
+    mockFind.mockReturnValue({ select: () => ({ lean: async () => rows }) });
+    mockUpdateMany.mockResolvedValue({ modifiedCount: 1 });
+    await sweepExpiredOffers(NOW);
+    expect(mockFind).toHaveBeenCalledWith({ status: 'sent', expiresAt: { $lt: NOW }, inboxMessageId: { $exists: true } });
+    expect(mockRecallNotices).toHaveBeenCalledWith(rows);
   });
 
   it('never throws — the cycle must still run', async () => {

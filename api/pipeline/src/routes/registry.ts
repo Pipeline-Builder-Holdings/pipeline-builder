@@ -23,6 +23,7 @@ import {
   dynamicAuthz,
   recordAudit,
 } from '@pipeline-builder/api-core';
+import { AWS_REGION_PATTERN, RUNNER_LINK_REFRESHES_PER_MINUTE } from '@pipeline-builder/api-core/pipeline-runners';
 import { withRoute } from '@pipeline-builder/api-server';
 import { Router } from 'express';
 import { z } from 'zod';
@@ -63,7 +64,7 @@ const PipelineRegistrySchema = z.object({
   // The pipeline's row id (a uuid column): anything else would reach the
   // ownership lookup as a Postgres cast error and answer 500, not 400.
   pipelineId: z.string().uuid('pipelineId must be a pipeline UUID'),
-  region: z.string().max(30).optional(),
+  region: z.string().regex(AWS_REGION_PATTERN, 'region must be an AWS region name').optional(),
   // The names the pipeline ACTUALLY deployed as (the CLI's synth). Omitted (the
   // dashboard's Register dialog): the names its record derives. The expected
   // names are always derived server-side (deployedPipelineNames), never typed:
@@ -198,13 +199,21 @@ export function createRegistryRoutes(): Router {
       // registration; the answer's `runnerLink` is `checking` while it runs (the
       // row is marked first, so polling GET …/runner-link reads its outcome),
       // and the outcome is audited.
-      const link = await startLink(runnerDeps(), {
-        pipelineId: v.pipelineId,
-        orgId,
-        requestedBy: SYSTEM_RUNNER_LINK,
-        ...(parentOrgId ? { parentOrgId } : {}),
-        ...(v.runnerId ? { runnerId: v.runnerId.toLowerCase() } : {}),
-      });
+      // The probe is a delivered request to each eligible runner: re-POSTing the
+      // registration (a CLI hook in a retry loop) is held to the manual
+      // refresh's per-org limit, failing closed. Refused, the registration still
+      // lands — only the probe is skipped (`runnerLink: null`).
+      const probeAllowed = await runnerDeps().limiter.hit(`runner-link-probe:${orgId.toLowerCase()}`, RUNNER_LINK_REFRESHES_PER_MINUTE, 60_000, { failClosed: true });
+      if (!probeAllowed) ctx.log('WARN', 'Registration runner-link probe skipped: rate limited', { pipelineId: v.pipelineId });
+      const link = probeAllowed
+        ? await startLink(runnerDeps(), {
+          pipelineId: v.pipelineId,
+          orgId,
+          requestedBy: SYSTEM_RUNNER_LINK,
+          ...(parentOrgId ? { parentOrgId } : {}),
+          ...(v.runnerId ? { runnerId: v.runnerId.toLowerCase() } : {}),
+        })
+        : { status: null, done: Promise.resolve(null), probed: false };
       if (link.probed) {
         void link.done.then(async (status) => {
           const after = await runnerDeps().store.getRegistryLink(v.pipelineId, orgId).catch(() => null);

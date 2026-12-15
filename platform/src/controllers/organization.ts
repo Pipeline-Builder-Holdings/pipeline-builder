@@ -6,6 +6,7 @@ import { audit } from '../helpers/audit.js';
 import {
   canAccessOrg, canManageOrgScope, ensureAuthenticated, forbid, requirePlatformPermission, withController,
 } from '../helpers/controller-helper.js';
+import { publishOrgAIConfigChange } from '../helpers/org-ai-change.js';
 import { expandOrgScope } from '../helpers/org-hierarchy.js';
 import type { PlanTier } from '../models/organization.js';
 import { organizationService, orgHierarchyService, changedAiProviderFields, changedAiProviderRegions } from '../services/index.js';
@@ -16,7 +17,7 @@ import {
   ORG_TEAM_NOT_FOUND, ORG_SEAT_LIMIT, ORG_RESTORE_PARENT_GONE, ORG_RESTORE_PARENT_INELIGIBLE, ORG_RESTORE_PLATFORM_DELETED,
   ORG_MOVE_SYSTEM, ORG_MOVE_DELETED, ORG_MOVE_SELF, ORG_MOVE_CYCLE, ORG_MOVE_HAS_TEAMS, ORG_MOVE_TARGET_NOT_FOUND,
   ORG_MOVE_TARGET_NOT_ROOT, ORG_MOVE_TARGET_TIER, ORG_MOVE_NOOP, ORG_MOVE_BILLED, ORG_MOVE_BILLING_UNVERIFIED,
-  ORG_MOVE_CONFLICT,
+  ORG_MOVE_CONFLICT, ORG_AI_KEY_INVALID, ORG_AI_DISABLED_BY_PARENT,
 } from '../services/org-errors.js';
 import type { OrgIdentity } from '../services/organization-service.js';
 import { validateBody, createOrganizationSchema, updateOrganizationSchema, updateOrgIdentitySchema } from '../utils/validation.js';
@@ -553,13 +554,20 @@ export const getOrgAIConfig = withController('Get AI config', async (req, res) =
   const config = await organizationService.getAIConfig(orgId as string);
   if (!config) return sendError(res, 404, 'Organization not found');
 
-  sendSuccess(res, 200, { providers: config.providers, aiEnabled: config.aiEnabled });
+  sendSuccess(res, 200, { providers: config.providers, aiEnabled: config.aiEnabled, inherited: config.inherited });
 });
+
+/** The top-level fields `PUT /organization/ai-config` takes: a key per BYOK provider, `regions` and `aiEnabled`. */
+const AI_CONFIG_FIELDS: ReadonlySet<string> = new Set([...AI_KEY_PROVIDER_IDS, 'aiEnabled', 'regions']);
 
 /** Why a `PUT /organization/ai-config` body is malformed, or undefined when it is well-formed. */
 function aiConfigBodyProblem(body: unknown): string | undefined {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) return 'Request body must be an object';
   const b = body as Record<string, unknown>;
+  // A misspelt provider (`amazon_bedrock`, `Anthropic`) or a stray `region` would
+  // otherwise be ignored and answered "updated" while changing nothing.
+  const unknown = Object.keys(b).find((k) => !AI_CONFIG_FIELDS.has(k));
+  if (unknown) return `unknown field ${unknown}`;
   const bad = AI_KEY_PROVIDER_IDS.find((p) => b[p] !== undefined && b[p] !== null && typeof b[p] !== 'string');
   if (bad) return `${bad} must be a key string, or null to clear it`;
   if (b.aiEnabled !== undefined && typeof b.aiEnabled !== 'boolean') return 'aiEnabled must be a boolean';
@@ -579,9 +587,12 @@ export const updateOrgAIConfig = withController('Update AI config', async (req, 
   const problem = aiConfigBodyProblem(body);
   if (problem) return sendError(res, 400, problem, ErrorCode.VALIDATION_ERROR);
 
-  const before = typeof (body as { aiEnabled?: unknown }).aiEnabled === 'boolean' ? await organizationService.getAIConfig(orgId as string) : null;
-  const config = await organizationService.updateAIConfig(orgId as string, body);
-  if (!config) return sendError(res, 404, 'Organization not found');
+  const result = await organizationService.updateAIConfig(orgId as string, body, req.user!.sub);
+  if (!result) return sendError(res, 404, 'Organization not found');
+  const { view: config, aiSwitch } = result;
+  // Every AI service caches the switch and keys per org; tell them now rather
+  // than when their TTL runs out (best-effort; never fails the save).
+  await publishOrgAIConfigChange(orgId as string);
 
   logger.info(`Organization ${orgId} AI config updated by ${req.user!.sub}`);
   const regions = changedAiProviderRegions(body);
@@ -599,12 +610,10 @@ export const updateOrgAIConfig = withController('Update AI config', async (req, 
     details: {
       providers: changedAiProviderFields(body),
       ...(Object.keys(regions).length ? { regions } : {}),
-      ...(before && before.aiEnabled !== config.aiEnabled ? { aiEnabled: { before: before.aiEnabled, after: config.aiEnabled } } : {}),
+      ...(aiSwitch.before !== aiSwitch.after ? { aiEnabled: { before: aiSwitch.before, after: aiSwitch.after } } : {}),
     },
   });
-  // Every AI service reads the switch through its own short cache
-  // (ORG_AI_ACCESS_TTL_MS, default 30s), so a change takes effect within that window.
-  sendSuccess(res, 200, { providers: config.providers, aiEnabled: config.aiEnabled }, 'AI provider configuration updated');
+  sendSuccess(res, 200, { providers: config.providers, aiEnabled: config.aiEnabled, inherited: config.inherited }, 'AI provider configuration updated');
 }, {
   [ORG_AI_KEY_TOO_LONG]: { status: 400, message: 'AI provider key exceeds the maximum allowed length' },
   [ORG_AI_BEDROCK_KEY_SHORT_TERM]: {
@@ -617,4 +626,6 @@ export const updateOrgAIConfig = withController('Update AI config', async (req, 
   [ORG_AI_BEDROCK_REGION_WITHOUT_KEY]: { status: 400, message: 'An Amazon Bedrock region can only be set together with, or for, a stored Amazon Bedrock key' },
   [ORG_AI_REGIONS_INVALID]: { status: 400, message: "regions must be an object keyed by provider; only 'amazon-bedrock' takes a region" },
   [ORG_AI_CONFIG_CONFLICT]: { status: 409, message: 'The Amazon Bedrock key or region changed while saving; reload and try again' },
+  [ORG_AI_KEY_INVALID]: { status: 400, message: 'The key contains whitespace or a control character, or is too short — paste the key exactly as the provider issued it', code: ErrorCode.ORG_AI_KEY_INVALID },
+  [ORG_AI_DISABLED_BY_PARENT]: { status: 409, message: 'AI is switched off for a parent organization, so it cannot be turned on for this team', code: ErrorCode.ORG_AI_DISABLED_BY_PARENT },
 });

@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash } from 'crypto';
-import { createLogger, sendError, ErrorCode, createEnvRedisClient, errorMessage, stableStringify } from '@pipeline-builder/api-core';
+import { createLogger, sendError, ErrorCode, createEnvRedisClient, emitCounter, errorMessage, stableStringify } from '@pipeline-builder/api-core';
 import { CoreConstants } from '@pipeline-builder/pipeline-core';
 import type { Request, Response, NextFunction } from 'express';
+import { apiServerConfig } from '../config.js';
 
 const logger = createLogger('idempotency');
 
@@ -18,9 +19,11 @@ function logKey(fullKey: string): string {
 }
 
 /**
- * Short, stable fingerprint of a request body. Folds the payload into the
- * idempotency key so replaying the SAME key with a DIFFERENT body is treated as
- * a distinct operation (fresh execution) rather than replaying the old response.
+ * Short, stable fingerprint of a request body, stored in the {@link CachedEntry}
+ * (NOT part of the store key). A request reusing a key with a DIFFERENT
+ * fingerprint is a client bug and is refused 422 `IDEMPOTENCY_KEY_REUSED`, as
+ * the IETF Idempotency-Key draft prescribes — running it as a fresh operation
+ * would perform a second mutation in exactly the retry case the key exists for.
  * Empty/absent bodies collapse to '-' so body-less mutations stay unaffected.
  */
 function bodyFingerprint(body: unknown): string {
@@ -47,6 +50,16 @@ type CachedBodyKind = 'json' | 'string' | 'buffer' | 'empty';
 
 interface CachedEntry {
   statusCode: number;
+  /** {@link bodyFingerprint} of the request that claimed the key. */
+  fingerprint: string;
+  /**
+   * Set when the response body was larger than `IDEMPOTENCY_MAX_BODY_BYTES` and
+   * was not stored: the replay sends the status (and `Location`) with
+   * `Idempotency-Replayed: body-omitted`.
+   */
+  bodyOmitted?: boolean;
+  /** The original `Location` header, kept for a body-omitted replay. */
+  location?: string;
   body: unknown;
   /** See {@link CachedBodyKind}. */
   bodyKind: CachedBodyKind;
@@ -276,12 +289,12 @@ export function isIdempotentReplay(res: Response): boolean {
  * UNVERIFIED token peek — namespacing a mutation's replay cache on an
  * unverified, caller-influenced org id would be unsafe.
  *
- * Namespace the stored key by (method, route, org, body) so an Idempotency-Key
- * is scoped to ONE specific endpoint+payload. Reusing a single key across two
- * routes (e.g. POST /pipelines then POST /plugins) must not replay the first
- * endpoint's 2xx for the second — the store is a module-level singleton shared
- * by every route. Folding in method + route path + a body fingerprint only makes
- * keys MORE specific, so there is no cross-contamination risk. Also namespace by
+ * Namespace the stored key by (method, route, org) so an Idempotency-Key is
+ * scoped to ONE specific endpoint. Reusing a single key across two routes (e.g.
+ * POST /pipelines then POST /plugins) must not replay the first endpoint's 2xx
+ * for the second — the store is a module-level singleton shared by every route.
+ * The BODY is deliberately not part of the key: its fingerprint is stored in the
+ * entry, and a mismatch is refused 422 (see {@link bodyFingerprint}). Also namespace by
  * the VERIFIED user. `Idempotency-Key` is chosen by the client, so two users in
  * the same org sending the same body with the same key collided: the second
  * user's mutation was SKIPPED and they were served the first user's cached
@@ -298,7 +311,7 @@ function idempotencyStoreKey(req: Request, key: string): string | undefined {
   // running. `baseUrl + path` is also the same full path in every mount
   // context (requireAuth's pre-check runs at a different mount than the route).
   const routePath = (req.baseUrl ?? '') + (req.path ?? '');
-  return `${req.method}:${routePath}:${orgId}:${sub ?? '-'}:${bodyFingerprint(req.body)}:${key}`;
+  return `${req.method}:${routePath}:${orgId}:${sub ?? '-'}:${key}`;
 }
 
 /** The response's Content-Type header, when set (test doubles may lack getHeader). */
@@ -306,6 +319,20 @@ function responseContentType(res: Response): string | undefined {
   const getHeader = (res as { getHeader?: (name: string) => unknown }).getHeader;
   const ct = typeof getHeader === 'function' ? getHeader.call(res, 'Content-Type') : undefined;
   return typeof ct === 'string' && ct ? ct : undefined;
+}
+
+/** The response's Location header, when set (kept for a body-omitted replay). */
+function responseLocation(res: Response): string | undefined {
+  const getHeader = (res as { getHeader?: (name: string) => unknown }).getHeader;
+  const loc = typeof getHeader === 'function' ? getHeader.call(res, 'Location') : undefined;
+  return typeof loc === 'string' && loc ? loc : undefined;
+}
+
+/** Bytes an encoded body takes in the store (what the cap is measured on). */
+function encodedBodyBytes(encoded: Pick<CachedEntry, 'body' | 'bodyKind'>): number {
+  if (encoded.bodyKind === 'empty') return 0;
+  const text = encoded.bodyKind === 'json' ? JSON.stringify(encoded.body) ?? '' : String(encoded.body);
+  return Buffer.byteLength(text, 'utf8');
 }
 
 /** Encode a captured body for storage (JSON-safe for the Redis store). */
@@ -328,6 +355,12 @@ function encodeBody(body: unknown, viaJson: boolean): Pick<CachedEntry, 'body' |
  */
 function replayCached(res: Response, cached: CachedEntry): void {
   res.status(cached.statusCode);
+  if (cached.bodyOmitted) {
+    res.setHeader('Idempotency-Replayed', 'body-omitted');
+    if (cached.location) res.setHeader('Location', cached.location);
+    res.end();
+    return;
+  }
   const kind = cached.bodyKind;
   if (kind === 'json') {
     res.json(cached.body);
@@ -366,7 +399,8 @@ export async function hasCompletedIdempotentResponse(req: Request): Promise<bool
   if (!fullKey) return false;
   try {
     const cached = await defaultStore.get(fullKey);
-    return !!cached && !cached.pending;
+    // Only a replay counts: a different body is refused 422, not replayed.
+    return !!cached && !cached.pending && cached.fingerprint === bodyFingerprint(req.body);
   } catch {
     return false;
   }
@@ -424,6 +458,7 @@ export function idempotencyMiddleware(options: IdempotencyMiddlewareOptions = {}
     const fullKey = idempotencyStoreKey(req, key);
     if (!fullKey) return next(); // skip idempotency for unauthenticated requests
     marked[IDEMPOTENCY_HANDLED] = true;
+    const fingerprint = bodyFingerprint(req.body);
 
     /** Reject a duplicate whose original is still in-flight. */
     const sendInProgress = (): void => {
@@ -431,14 +466,24 @@ export function idempotencyMiddleware(options: IdempotencyMiddlewareOptions = {}
       sendError(res, 409, 'A request with this Idempotency-Key is already being processed', ErrorCode.IDEMPOTENCY_IN_PROGRESS);
     };
 
+    /** Refuse a key reused with a different body: never replayed, never run. */
+    const sendKeyReused = (): void => {
+      sendError(res, 422, 'This Idempotency-Key was already used with a different request body; send a new key for a new request', ErrorCode.IDEMPOTENCY_KEY_REUSED);
+    };
+
     /**
-     * Set once the request is answered (replay / 409) or handed to the chain.
+     * Set once the request is answered (replay / 409 / 422) or handed to the chain.
      * From then on a throw is the downstream's, not the store's: failing open
      * would run the mutation a second time.
      */
     let handedOff = false;
 
     store.get(fullKey).then(async (cached) => {
+      if (cached && cached.fingerprint !== fingerprint) {
+        logger.debug('Idempotent request rejected (key reused with a different body)', { keyHash: logKey(fullKey) });
+        handedOff = true;
+        return sendKeyReused();
+      }
       if (cached && !cached.pending) {
         handedOff = true;
         // Completed response on record → replay it.
@@ -459,13 +504,15 @@ export function idempotencyMiddleware(options: IdempotencyMiddlewareOptions = {}
       // with the same key got there first and is in-flight → 409.
       const won = await store.reserve(
         fullKey,
-        { statusCode: 0, body: null, bodyKind: 'empty', pending: true, expiresAt: Date.now() + pendingTtlMs },
+        { statusCode: 0, fingerprint, body: null, bodyKind: 'empty', pending: true, expiresAt: Date.now() + pendingTtlMs },
         pendingTtlSec,
       );
       if (!won) {
         logger.debug('Idempotent request rejected (lost reserve race)', { keyHash: logKey(fullKey) });
         handedOff = true;
-        return sendInProgress();
+        // The winner may have sent a different body: that is a 422, not a 409.
+        const winner = await store.get(fullKey).catch(() => null);
+        return winner && winner.fingerprint !== fingerprint ? sendKeyReused() : sendInProgress();
       }
 
       // A route that moves its own deadline past the pending TTL keeps the
@@ -475,7 +522,7 @@ export function idempotencyMiddleware(options: IdempotencyMiddlewareOptions = {}
         const extendedMs = Math.max(pendingTtlMs, ms);
         store.set(
           fullKey,
-          { statusCode: 0, body: null, bodyKind: 'empty', pending: true, expiresAt: Date.now() + extendedMs },
+          { statusCode: 0, fingerprint, body: null, bodyKind: 'empty', pending: true, expiresAt: Date.now() + extendedMs },
           Math.ceil(extendedMs / 1000),
         ).catch((err) => {
           logger.warn('Idempotency reservation extension failed', { keyHash: logKey(fullKey), error: errorMessage(err) });
@@ -523,10 +570,23 @@ export function idempotencyMiddleware(options: IdempotencyMiddlewareOptions = {}
           return;
         }
         settled = true;
+        const encoded = encodeBody(bodyCaptured ? capturedBody : undefined, capturedViaJson);
+        // Cap the bytes one entry can take: the Redis store runs on a
+        // noeviction instance shared by leader locks, rate limits and the audit
+        // spool. Over the cap, keep the dedupe (status + Location) without the body.
+        let entryBody: Partial<CachedEntry> = { ...encoded, ...(contentType ? { contentType } : {}) };
+        if (encodedBodyBytes(encoded) > apiServerConfig.idempotency.maxBodyBytes) {
+          const location = responseLocation(res);
+          entryBody = { body: null, bodyKind: 'empty', bodyOmitted: true, ...(location ? { location } : {}) };
+          emitCounter('idempotency_body_omitted_total');
+          logger.debug('Idempotency body omitted from cache (over cap)', { keyHash: logKey(fullKey) });
+        }
         store.set(fullKey, {
           statusCode: res.statusCode,
-          ...encodeBody(bodyCaptured ? capturedBody : undefined, capturedViaJson),
-          ...(contentType ? { contentType } : {}),
+          fingerprint,
+          body: null,
+          bodyKind: 'empty',
+          ...entryBody,
           expiresAt: Date.now() + ttlMs,
         }, ttlSec).catch((err) => {
           logger.warn('Idempotency store.set failed', { keyHash: logKey(fullKey), error: errorMessage(err) });

@@ -170,6 +170,13 @@ export interface AlertDestination {
    * Absent on the cross-tenant and deleted listings.
    */
   delivery?: AlertDestinationDelivery | null;
+  /**
+   * Email only: `verified`, `pending` (confirmation link sent, still valid) or
+   * `expired`; null for other channels. An unconfirmed address receives nothing.
+   */
+  verification?: 'verified' | 'pending' | 'expired' | null;
+  /** Webhook only: deliveries are HMAC-signed. The secret is never read back. */
+  hasSigningSecret?: boolean;
 }
 
 /** Error CLASS of a failed delivery — never the downstream status or host. */
@@ -192,6 +199,10 @@ export interface AlertDestinationsResponse {
 
 export interface AlertDestinationResponse {
   destination: AlertDestination;
+  /** After an email target is set: `sent` (link mailed), `member` (a member's address, confirmed at once) or `failed`. */
+  verificationEmail?: 'sent' | 'member' | 'failed';
+  /** A webhook's signing secret — in the create / rotate response ONLY. */
+  signingSecret?: string;
 }
 
 /** Body for POST/PUT on alert destinations. `target` is the raw secret URL

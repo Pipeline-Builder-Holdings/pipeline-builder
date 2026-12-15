@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
-import { canSeeEcosystemConsole, isSystemOrgActive } from '../src/lib/ecosystem-access';
+import { isSystemOrgActive } from '../src/lib/ecosystem-access';
 import { readSessionAssurance } from '../src/hooks/useSessionAssurance';
 import { SYSTEM_ORG_ID } from '../src/lib/constants';
 
@@ -21,13 +21,6 @@ describe('ecosystem access', () => {
     expect(isSystemOrgActive({ organizationId: SYSTEM_ORG_ID.toUpperCase() })).toBe(true);
     expect(isSystemOrgActive({ organizationId: 'tenant' })).toBe(false);
     expect(isSystemOrgActive(null)).toBe(false);
-  });
-
-  it('needs the system org AND an ecosystem permission', () => {
-    const sys = { organizationId: SYSTEM_ORG_ID };
-    expect(canSeeEcosystemConsole(sys, (p) => p === 'publishers:verify')).toBe(true);
-    expect(canSeeEcosystemConsole(sys, () => false)).toBe(false);
-    expect(canSeeEcosystemConsole({ organizationId: 'tenant' }, () => true)).toBe(false);
   });
 });
 

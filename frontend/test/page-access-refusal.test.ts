@@ -28,11 +28,13 @@ import { declaredPagePaths, resolvePageGate, pageGateRefuses } from '../src/lib/
 function guardWouldRefuse(
   pathname: string,
   v: { isSuperAdmin: boolean; isOrgAdmin: boolean; permissions: string[]; billingEnabled?: boolean; isSystemOrg?: boolean },
-): 'systemAdmin' | 'admin' | 'permission' | null {
+): 'systemAdmin' | 'systemOrg' | 'admin' | 'permission' | 'billingDisabled' | null {
   const gate = resolvePageGate(pathname);
   const isAdmin = v.isSuperAdmin || v.isOrgAdmin;
   // A `managesOrg` page is a super-admin surface while the active org is the system org.
   if ((gate.systemAdminOnly || (gate.managesOrg && v.isSystemOrg)) && !v.isSuperAdmin) return 'systemAdmin';
+  // A system-org-only page refuses every other org, superadmins included.
+  if (gate.systemOrgOnly && !v.isSystemOrg) return 'systemOrg';
   if (gate.adminOnly && !isAdmin) return 'admin';
   // `hasPermission` grants a superadmin everything.
   if (gate.permission && !(v.isSuperAdmin || v.permissions.includes(gate.permission))) return 'permission';
@@ -40,6 +42,8 @@ function guardWouldRefuse(
   // counts only while the billing service is on (undefined counts as on).
   if (gate.anyOf?.length && !gate.anyOf.some((g) => (v.isSuperAdmin || v.permissions.includes(g.permission))
     && (!g.requiresBillingEnabled || v.billingEnabled !== false))) return 'permission';
+  // A page that needs the billing service, once the probe says it is off.
+  if (gate.requiresBillingEnabled && v.billingEnabled === false) return 'billingDisabled';
   return null;
 }
 
@@ -51,6 +55,7 @@ const VIEWERS = [
   // no authority over the system org itself.
   { name: 'system-org admin, not a super admin', isSuperAdmin: false, isOrgAdmin: false, isSystemOrg: true, permissions: ['org_settings:write', 'org_idp:write', 'members:manage', 'roles:manage'] as string[] },
   { name: 'superadmin in the system org', isSuperAdmin: true, isOrgAdmin: false, isSystemOrg: true, permissions: [] as string[] },
+  { name: 'superadmin on a billing-disabled install', isSuperAdmin: true, isOrgAdmin: false, isSystemOrg: true, billingEnabled: false, permissions: [] as string[] },
 ];
 
 describe('pageGateRefuses agrees with useAuthGuard', () => {
@@ -64,6 +69,7 @@ describe('pageGateRefuses agrees with useAuthGuard', () => {
           isOrgAdmin: v.isOrgAdmin,
           hasPermission: (p) => v.isSuperAdmin || v.permissions.includes(p),
           isSystemOrg: 'isSystemOrg' in v ? v.isSystemOrg : false,
+          billingEnabled: 'billingEnabled' in v ? v.billingEnabled : undefined,
         });
         if (expected !== actual) {
           disagreements.push(`${path} / ${v.name}: guard=${expected} helper=${actual}`);
@@ -106,6 +112,30 @@ describe('pageGateRefuses agrees with useAuthGuard', () => {
     expect(pageGateRefuses('/dashboard/usage', {
       isSuperAdmin: false, isOrgAdmin: false, hasPermission: (p) => p === 'quotas:read', billingEnabled: false,
     })).toBeNull();
+  });
+
+  it('a superadmin switching into a tenant org leaves a system-org-only page', () => {
+    // The org switcher asks this after the switch; a superadmin bypasses every
+    // permission, so the system-org rule is the only thing that can refuse.
+    const superadmin = (isSystemOrg: boolean) => ({ isSuperAdmin: true, isOrgAdmin: false, hasPermission: () => true, isSystemOrg });
+    for (const path of ['/dashboard/admin/runners', '/dashboard/admin/runner-signing-keys', '/dashboard/admin/cascade', '/dashboard/toolchain', '/dashboard/admin/ecosystem']) {
+      expect(pageGateRefuses(path, superadmin(false))).toBe('systemOrg');
+      expect(pageGateRefuses(path, superadmin(true))).toBeNull();
+    }
+  });
+
+  it('the Ecosystem console admits either ecosystem permission and nothing else', () => {
+    const holder = (perms: string[]) => ({ isSuperAdmin: false, isOrgAdmin: false, hasPermission: (p: string) => perms.includes(p), isSystemOrg: true });
+    expect(pageGateRefuses('/dashboard/admin/ecosystem', holder(['publishers:verify']))).toBeNull();
+    expect(pageGateRefuses('/dashboard/admin/ecosystem', holder(['plugins:moderate']))).toBeNull();
+    expect(pageGateRefuses('/dashboard/admin/ecosystem', holder(['orgs:read']))).toBe('permission');
+  });
+
+  it('a billing page is refused once billing is known to be off, not while probing', () => {
+    const op = (billingEnabled?: boolean) => ({ isSuperAdmin: true, isOrgAdmin: false, hasPermission: () => true, isSystemOrg: true, billingEnabled });
+    expect(pageGateRefuses('/dashboard/admin/billing', op(false))).toBe('billingDisabled');
+    expect(pageGateRefuses('/dashboard/admin/billing', op(undefined))).toBeNull();
+    expect(pageGateRefuses('/dashboard/campaigns', op(false))).toBe('billingDisabled');
   });
 
   it('returns null for an undeclared pathname rather than blacking it out', () => {

@@ -5,7 +5,7 @@ import { localDayEndIso, localDayStartIso } from '@/lib/local-day';
 import { useMemo, useState, useId } from 'react';
 import { useEventCallback } from '@/hooks/useLatest';
 import { formatError } from '@/lib/constants';
-import { CreditCard, Pencil, RefreshCw, ShieldAlert } from 'lucide-react';
+import { CreditCard, Pencil, RefreshCw } from 'lucide-react';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
 import { AccessDenied } from '@/components/ui/AccessDenied';
 import { useListPage } from '@/hooks/useListPage';
@@ -34,7 +34,7 @@ import { RelativeTime } from '@/components/ui/RelativeTime';
 import { formatCents } from '@/lib/format';
 import api from '@/lib/api';
 import { queries } from '@/lib/api-cache';
-import { ApiError, continueAfterStepUp } from '@/lib/api/errors';
+import { continueAfterStepUp } from '@/lib/api/errors';
 import { SUBSCRIPTION_STATUS_IDS, SUBSCRIPTION_STATUS_META, subscriptionStatusColor, subscriptionStatusLabel } from '@/lib/subscription-status';
 import type { AdminBillingSummary, AdminSubscriptionUpdate } from '@/lib/api/domains/billing';
 import type { Plan, Subscription, SubscriptionStatus, BillingInterval } from '@/types';
@@ -65,9 +65,9 @@ const BY_ORG_COLUMNS: Column<ByOrgRow>[] = [
  * (totals + per-org impact). Every endpoint requires a system-org-only
  * permission — `subscriptions:read` to view, `subscriptions:manage` to change a
  * plan, `billing:operate` for discounts and promotions — so the page works for
- * an **Account Manager** Role and not only for a superadmin. When the billing
- * service is disabled they 404 and we fall back to a "not enabled" empty state
- * rather than an error banner.
+ * an **Account Manager** Role and not only for a superadmin. The page gate
+ * (`requiresBillingEnabled` on its nav entry) refuses it while the billing
+ * service is off, so a failed read here is a real failure.
  */
 export default function BillingAdminPage() {
   const uid = useId();
@@ -82,8 +82,6 @@ export default function BillingAdminPage() {
   const canManageSubscriptions = can('subscriptions:manage');
   const toast = useToast();
 
-  const [notEnabled, setNotEnabled] = useState(false);
-
   // ── Subscriptions list ─────────────────────────────────
   const list = useListPage<Subscription>({
     fields: [
@@ -91,25 +89,16 @@ export default function BillingAdminPage() {
     ],
     fetcher: async (params) => {
       const statusParam = String(params.status || 'all');
-      try {
-        const res = await api.listAdminSubscriptions({
-          ...(statusParam !== 'all' && { status: statusParam }),
-          offset: Number(params.offset || 0),
-          limit: Number(params.limit || 25),
-        });
-        setNotEnabled(false);
-        const data = res.data;
-        return {
-          items: data?.subscriptions || [],
-          pagination: { total: data?.total ?? 0, offset: data?.offset ?? 0, limit: data?.limit ?? 25 },
-        };
-      } catch (err) {
-        if (err instanceof ApiError && err.statusCode === 404) {
-          setNotEnabled(true);
-          return { items: [], pagination: { total: 0, offset: 0 } };
-        }
-        throw err;
-      }
+      const res = await api.listAdminSubscriptions({
+        ...(statusParam !== 'all' && { status: statusParam }),
+        offset: Number(params.offset || 0),
+        limit: Number(params.limit || 25),
+      });
+      const data = res.data;
+      return {
+        items: data?.subscriptions || [],
+        pagination: { total: data?.total ?? 0, offset: data?.offset ?? 0, limit: data?.limit ?? 25 },
+      };
     },
     enabled: isAuthenticated && canReadSubscriptions,
   });
@@ -127,20 +116,12 @@ export default function BillingAdminPage() {
   const [range, setRange] = useState({ from: '', to: '' });
   const summaryQ = useFetch(async (signal): Promise<AdminBillingSummary | null> => {
     if (!isAuthenticated || !canReadSubscriptions) return null;
-    try {
-      const res = await api.getAdminBillingSummary({
-        // Date-input days are the viewer's local days, and "To" is inclusive.
-        ...(range.from && { from: localDayStartIso(range.from) }),
-        ...(range.to && { to: localDayEndIso(range.to) }),
-      }, { signal });
-      return res.data ?? null;
-    } catch (err) {
-      // A 404 means billing isn't enabled — stay soft (the subscriptions table is
-      // the primary surface). Any other error is a real load failure: surface it
-      // as a retryable error rather than a misleading empty state.
-      if (err instanceof ApiError && err.statusCode === 404) return null;
-      throw err;
-    }
+    const res = await api.getAdminBillingSummary({
+      // Date-input days are the viewer's local days, and "To" is inclusive.
+      ...(range.from && { from: localDayStartIso(range.from) }),
+      ...(range.to && { to: localDayEndIso(range.to) }),
+    }, { signal });
+    return res.data ?? null;
   }, [isAuthenticated, canReadSubscriptions, range.from, range.to]);
   const summary = summaryQ.data;
   // byOrg holds a row per (account, currency): an account billed in two currencies is still one account.
@@ -324,116 +305,104 @@ export default function BillingAdminPage() {
       <BillingAdminTabs active="admin" />
       <ErrorAlert message={list.error} onRetry={list.refresh} onDismiss={() => list.setError(null)} />
 
-      {notEnabled ? (
-        <Card className="flex flex-col items-center text-center py-14">
-          <div className="w-16 h-16 rounded-2xl bg-surface-muted/50 flex items-center justify-center">
-            <ShieldAlert className="w-9 h-9 text-fg-subtle" />
-          </div>
-          <h3 className="mt-4 text-base font-semibold text-fg">Billing is not enabled</h3>
-          <p className="mt-1.5 text-sm text-fg-muted max-w-sm">
-            The billing service is disabled in this deployment, so there is nothing to administer here.
-          </p>
-        </Card>
-      ) : (
-        <div className="space-y-8">
-          {/* ── Platform finance summary ──────────────────── */}
-          <Card>
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h3 className="text-base font-semibold text-fg">Platform Finance</h3>
-              <div className="flex flex-wrap items-end gap-2">
-                <div className="space-y-1">
-                  <label className="block text-2xs font-medium text-fg-muted" htmlFor={`${uid}-from`}>From</label>
-                  <Input id={`${uid}-from`} type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="text-sm" />
-                </div>
-                <div className="space-y-1">
-                  <label className="block text-2xs font-medium text-fg-muted" htmlFor={`${uid}-to`}>To</label>
-                  <Input id={`${uid}-to`} type="date" value={to} onChange={(e) => setTo(e.target.value)} className="text-sm" />
-                </div>
-                <Button variant="secondary" onClick={applyRange} loading={summaryLoading}>
-                  <RefreshCw className="w-3.5 h-3.5 mr-1.5" /> Apply
-                </Button>
+      <div className="space-y-8">
+        {/* ── Platform finance summary ──────────────────── */}
+        <Card>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h3 className="text-base font-semibold text-fg">Platform Finance</h3>
+            <div className="flex flex-wrap items-end gap-2">
+              <div className="space-y-1">
+                <label className="block text-2xs font-medium text-fg-muted" htmlFor={`${uid}-from`}>From</label>
+                <Input id={`${uid}-from`} type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="text-sm" />
               </div>
+              <div className="space-y-1">
+                <label className="block text-2xs font-medium text-fg-muted" htmlFor={`${uid}-to`}>To</label>
+                <Input id={`${uid}-to`} type="date" value={to} onChange={(e) => setTo(e.target.value)} className="text-sm" />
+              </div>
+              <Button variant="secondary" onClick={applyRange} loading={summaryLoading}>
+                <RefreshCw className="w-3.5 h-3.5 mr-1.5" /> Apply
+              </Button>
             </div>
+          </div>
 
-            {summary ? (
-              <>
-                {/* One row of totals per currency — never summed across currencies. An
-                    empty window still reads as zero, in the default currency. */}
-                {(summary.totalsByCurrency.length > 0 ? summary.totalsByCurrency : [EMPTY_TOTALS]).map((t) => (
-                  <div key={t.currency} className="mt-4">
-                    {summary.totalsByCurrency.length > 1 && <p className="mb-1 text-xs font-semibold text-fg-muted">{t.currency.toUpperCase()}</p>}
-                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-                      <SummaryStat label="Gross billed" value={formatCents(t.grossBilledCents, t.currency)} />
-                      <SummaryStat label="Discounts" value={`-${formatCents(t.discountsCents, t.currency)}`} />
-                      <SummaryStat label="Credits" value={`-${formatCents(t.creditsCents, t.currency)}`} />
-                      <SummaryStat label="Net billed" value={formatCents(t.netBilledCents, t.currency)} accent />
-                      <SummaryStat label="Amount paid" value={formatCents(t.amountPaidCents, t.currency)} />
-                    </div>
+          {summary ? (
+            <>
+              {/* One row of totals per currency — never summed across currencies. An
+                  empty window still reads as zero, in the default currency. */}
+              {(summary.totalsByCurrency.length > 0 ? summary.totalsByCurrency : [EMPTY_TOTALS]).map((t) => (
+                <div key={t.currency} className="mt-4">
+                  {summary.totalsByCurrency.length > 1 && <p className="mb-1 text-xs font-semibold text-fg-muted">{t.currency.toUpperCase()}</p>}
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+                    <SummaryStat label="Gross billed" value={formatCents(t.grossBilledCents, t.currency)} />
+                    <SummaryStat label="Discounts" value={`-${formatCents(t.discountsCents, t.currency)}`} />
+                    <SummaryStat label="Credits" value={`-${formatCents(t.creditsCents, t.currency)}`} />
+                    <SummaryStat label="Net billed" value={formatCents(t.netBilledCents, t.currency)} accent />
+                    <SummaryStat label="Amount paid" value={formatCents(t.amountPaidCents, t.currency)} />
                   </div>
-                ))}
-                <p className="mt-2 text-xs text-fg-muted">
-                  {summary.invoiceCount} invoice{summary.invoiceCount !== 1 ? 's' : ''} across {accountCount} account{accountCount !== 1 ? 's' : ''}.
-                </p>
-
-                {summary.byOrg.length > 0 && (
-                  <div className="mt-4 overflow-x-auto">
-                    <DataTable
-                      data={summary.byOrg}
-                      columns={BY_ORG_COLUMNS}
-                      isLoading={false}
-                      animated={false}
-                      getRowKey={(o) => `${o.orgId}|${o.currency}`}
-                      emptyState={{ icon: CreditCard, title: 'No accounts', description: 'No billing activity for any account.' }}
-                    />
-                  </div>
-                )}
-              </>
-            ) : summaryError ? (
-              <RetryError className="mt-4" message={summaryError} onRetry={loadSummary} />
-            ) : (
-              <p className="mt-4 text-sm text-fg-muted">
-                {summaryLoading ? 'Loading summary…' : 'No billing ledger data for this window.'}
+                </div>
+              ))}
+              <p className="mt-2 text-xs text-fg-muted">
+                {summary.invoiceCount} invoice{summary.invoiceCount !== 1 ? 's' : ''} across {accountCount} account{accountCount !== 1 ? 's' : ''}.
               </p>
-            )}
-          </Card>
 
-          {/* ── Subscriptions table ───────────────────────── */}
-          <div>
-            <div className="filter-bar flex flex-wrap items-center gap-2">
-              <div className="inline-flex items-center gap-1 flex-wrap" role="group" aria-label="Filter by status">
-                {(['all', ...STATUS_OPTIONS] as const).map((value) => (
-                  <button
-                    key={value}
-                    type="button"
-                    onClick={() => list.updateFilter('status', value)}
-                    aria-pressed={String(list.filters.status) === value}
-                    className={`px-3 py-1.5 rounded-full text-xs font-medium border capitalize transition-colors ${String(list.filters.status) === value
-                      ? 'bg-blue-600 text-white border-blue-600'
-                      : 'bg-surface text-fg-muted border-default hover:bg-surface-muted'}`}
-                  >
-                    {value === 'all' ? 'All' : SUBSCRIPTION_STATUS_META[value].label}
-                  </button>
-                ))}
-              </div>
+              {summary.byOrg.length > 0 && (
+                <div className="mt-4 overflow-x-auto">
+                  <DataTable
+                    data={summary.byOrg}
+                    columns={BY_ORG_COLUMNS}
+                    isLoading={false}
+                    animated={false}
+                    getRowKey={(o) => `${o.orgId}|${o.currency}`}
+                    emptyState={{ icon: CreditCard, title: 'No accounts', description: 'No billing activity for any account.' }}
+                  />
+                </div>
+              )}
+            </>
+          ) : summaryError ? (
+            <RetryError className="mt-4" message={summaryError} onRetry={loadSummary} />
+          ) : (
+            <p className="mt-4 text-sm text-fg-muted">
+              {summaryLoading ? 'Loading summary…' : 'No billing ledger data for this window.'}
+            </p>
+          )}
+        </Card>
+
+        {/* ── Subscriptions table ───────────────────────── */}
+        <div>
+          <div className="filter-bar flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center gap-1 flex-wrap" role="group" aria-label="Filter by status">
+              {(['all', ...STATUS_OPTIONS] as const).map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  onClick={() => list.updateFilter('status', value)}
+                  aria-pressed={String(list.filters.status) === value}
+                  className={`px-3 py-1.5 rounded-full text-xs font-medium border capitalize transition-colors ${String(list.filters.status) === value
+                    ? 'bg-blue-600 text-white border-blue-600'
+                    : 'bg-surface text-fg-muted border-default hover:bg-surface-muted'}`}
+                >
+                  {value === 'all' ? 'All' : SUBSCRIPTION_STATUS_META[value].label}
+                </button>
+              ))}
             </div>
-
-            <DataTable
-              data={list.data}
-              columns={columns}
-              isLoading={list.isLoading}
-              loadFailed={!!list.error}
-              onRetry={list.refresh}
-              emptyState={{ icon: CreditCard, title: 'No subscriptions', description: 'No subscriptions match this filter.' }}
-              getRowKey={(s) => s.id}
-              defaultSortColumn="org"
-            />
-
-            {!list.isLoading && list.pagination.total > 0 && (
-              <Pagination pagination={list.pagination} onPageChange={list.handlePageChange} onPageSizeChange={list.handlePageSizeChange} />
-            )}
           </div>
+
+          <DataTable
+            data={list.data}
+            columns={columns}
+            isLoading={list.isLoading}
+            loadFailed={!!list.error}
+            onRetry={list.refresh}
+            emptyState={{ icon: CreditCard, title: 'No subscriptions', description: 'No subscriptions match this filter.' }}
+            getRowKey={(s) => s.id}
+            defaultSortColumn="org"
+          />
+
+          {!list.isLoading && list.pagination.total > 0 && (
+            <Pagination pagination={list.pagination} onPageChange={list.handlePageChange} onPageSizeChange={list.handlePageSizeChange} />
+          )}
         </div>
-      )}
+      </div>
 
       {/* Edit subscription */}
       {editSub && !pendingEdit && (

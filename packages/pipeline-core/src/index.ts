@@ -116,6 +116,17 @@ export {
   type DeployAttributionReport,
   describeDeployAttribution,
 } from './pipeline/deploy-attribution.js';
+// CDK-free: the operations-metadata check (schedule, topic/events, KMS key,
+// retention, variables) the create/update/validate routes and synth share.
+export {
+  type OperationsMetadataInput,
+  type OperationsMetadataIssue,
+  type OperationsMetadataReport,
+  describeOperationsMetadata,
+  scheduleExpressionProblem,
+  MAX_PIPELINE_VARIABLES,
+  NOTIFICATION_EVENT_NAMES,
+} from './pipeline/operations-metadata.js';
 // CDK-free: the stage/plugin/IAM projection the create + validate responses return
 // so a reviewer approves something concrete rather than raw props JSON.
 export * from './pipeline/structure-preview.js';

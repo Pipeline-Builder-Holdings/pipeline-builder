@@ -11,5 +11,5 @@ const TABS = [
 ] as const;
 
 export function BuildsTabs({ active }: { active: 'queue' | 'failed' }) {
-  return <TabBar items={TABS} activeId={active} />;
+  return <TabBar items={TABS} activeId={active} ariaLabel="Build views" />;
 }

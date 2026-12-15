@@ -407,6 +407,55 @@ describe('quota.decrement', () => {
     mockPost.mockResolvedValue(null);
     await expect(quotaService.decrement('org1', 'pipelines', AUTH)).resolves.toBeUndefined();
   });
+
+  /** Load the client with a counter sink, returning the counters it emitted. */
+  async function withCounters() {
+    const quotaService = await loadQuotaService();
+    const { setCounterEmitter } = await import('../src/utils/metric-emitter.js');
+    const counters: Array<[string, Record<string, string>]> = [];
+    setCounterEmitter((name, labels) => { counters.push([name, labels ?? {}]); });
+    return { quotaService, failures: () => counters.filter(([n]) => n === 'quota_decrement_failures_total').map(([, l]) => l) };
+  }
+
+  it('counts a rollback that never reached the quota service (unreachable)', async () => {
+    const { quotaService, failures } = await withCounters();
+    mockPost.mockResolvedValue(null);
+    await quotaService.decrement('org1', 'pipelines', AUTH);
+    expect(failures()).toEqual([{ reason: 'unreachable', quotaType: 'pipelines' }]);
+  });
+
+  it('counts a rollback the quota service refused (non-ok)', async () => {
+    const { quotaService, failures } = await withCounters();
+    mockPost.mockResolvedValue(httpResponse(500, { success: false }));
+    await quotaService.decrement('org1', 'aiCalls', AUTH);
+    expect(failures()).toEqual([{ reason: 'non-ok', quotaType: 'aiCalls' }]);
+  });
+
+  it('swallows and counts a throw (exception) instead of propagating into the caller\'s finally', async () => {
+    const { quotaService, failures } = await withCounters();
+    mockPost.mockRejectedValue(new Error('boom'));
+    await expect(quotaService.decrement('org1', 'plugins', AUTH)).resolves.toBeUndefined();
+    expect(failures()).toEqual([{ reason: 'exception', quotaType: 'plugins' }]);
+  });
+
+  it('sends a per-call Idempotency-Key, so the HTTP client retries once and the quota service dedupes the retry', async () => {
+    const { quotaService, failures } = await withCounters();
+    mockPost.mockResolvedValue(httpResponse(200, { success: true }));
+    await quotaService.decrement('org1', 'pipelines', AUTH, 1, undefined, { requestId: 'req-9' });
+    await quotaService.decrement('org1', 'pipelines', AUTH, 1, undefined, { requestId: 'req-9' });
+    const keys = mockPost.mock.calls.map((c) => (c[2] as { headers: Record<string, string> }).headers['Idempotency-Key']);
+    expect(keys[0]).toMatch(/^quota-decrement:req-9:/);
+    // Two rollbacks in one request are two refunds, never one deduped one.
+    expect(keys[1]).not.toBe(keys[0]);
+    expect(failures()).toEqual([]);
+  });
+
+  it('treats 409 IDEMPOTENCY_IN_PROGRESS (the original attempt still running) as applied, not failed', async () => {
+    const { quotaService, failures } = await withCounters();
+    mockPost.mockResolvedValue(httpResponse(409, { success: false, code: 'IDEMPOTENCY_IN_PROGRESS' }));
+    await quotaService.decrement('org1', 'pipelines', AUTH);
+    expect(failures()).toEqual([]);
+  });
 });
 
 // ---------------------------------------------------------------------------

@@ -71,7 +71,10 @@ export interface ReportRun {
   version: number;
   status: ReportRunStatus;
   leadNotes: string | null;
+  /** The stored AI draft (a scheduled draft included) — never what recipients read. */
   aiDraft: string | null;
+  /** Why the last AI draft attempt produced none, in words the lead reads; null otherwise. */
+  aiDraftRefusal: { reason: SummaryRefusal; message: string } | null;
   failureReason: string | null;
   publishedAt: string | null;
   publishedBy: string | null;
@@ -121,6 +124,8 @@ export interface ComposedSection {
   previous?: unknown;
   headline?: { label: string; value: number; unit?: string };
   change?: { absolute: number; percent: number | null; direction: TrendDirection };
+  /** Observations behind this period's numbers (runs, executions, deploy attempts), when countable. */
+  sampleSize?: number;
 }
 
 /** A data-quality caveat attached to the whole snapshot. */
@@ -327,6 +332,13 @@ export function stakeholderReportsApi(core: ApiCore) {
       core.request<ApiResponse<{ run: ReportRun }>>(`${BASE}/runs/${encodeURIComponent(id)}/notes`, {
         method: 'PUT',
         body: JSON.stringify({ leadNotes }),
+      }),
+
+    /** Discard the run's stored AI draft (the lead does not want it). */
+    dismissReportAIDraft: async (id: string) =>
+      core.request<ApiResponse<{ run: ReportRun }>>(`${BASE}/runs/${encodeURIComponent(id)}/notes`, {
+        method: 'PUT',
+        body: JSON.stringify({ aiDraft: null }),
       }),
 
     /**

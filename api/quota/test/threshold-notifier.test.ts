@@ -18,6 +18,8 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   emitCounter,
   sendSystemNotification,
   createWebhookChannel: () => ({ channel: 'quota-webhook', deliver }),
+  isEncryptedBlob: (v: any) => v?.alg === 'aes-256-gcm-v1',
+  decryptSecret: async (blob: any) => { if (blob.ciphertext === 'bad') throw new Error('auth tag'); return `plain:${blob.ciphertext}`; },
   createSafeClient: () => ({ post: relayPost }),
   serviceEndpoint: () => ({ host: 'platform', port: 3000 }),
   getServiceAuthHeader: ({ serviceName, orgId }: { serviceName: string; orgId: string }) => `Bearer ${serviceName}@${orgId}`,
@@ -135,6 +137,22 @@ describe('notifyThresholds', () => {
     expect(target.value).toBe('https://hooks.example.com/q');
     expect(msg.payload).toMatchObject({ event: 'quota.threshold', orgId: 'root', quotaType: 'apiCalls', threshold: 80, limit: 100, used: 80, upgradeUrl: '/dashboard/usage?tab=billing' });
     expect(emitCounter).toHaveBeenCalledWith('quota_threshold_webhooks_total', { type: 'apiCalls', outcome: 'delivered' });
+  });
+
+  it('signs the webhook with the account\'s decrypted signing secret', async () => {
+    const blob = JSON.stringify({ alg: 'aes-256-gcm-v1', iv: 'x', ciphertext: 'k1' });
+    settingsFindOne.mockResolvedValue({ orgId: 'root', enabled: true, webhookUrl: 'https://hooks.example.com/q', webhookSecret: blob });
+    await notifyThresholds({ ...base, used: 80, amount: 1 });
+    const [, target] = deliver.mock.calls[0] as [unknown, { value: string; secret?: string }];
+    expect(target.secret).toBe('plain:k1');
+  });
+
+  it('does NOT send unsigned when the stored secret cannot be read', async () => {
+    const blob = JSON.stringify({ alg: 'aes-256-gcm-v1', iv: 'x', ciphertext: 'bad' });
+    settingsFindOne.mockResolvedValue({ orgId: 'root', enabled: true, webhookUrl: 'https://hooks.example.com/q', webhookSecret: blob });
+    await notifyThresholds({ ...base, used: 80, amount: 1 });
+    expect(deliver).not.toHaveBeenCalled();
+    expect(emitCounter).toHaveBeenCalledWith('quota_threshold_webhooks_total', { type: 'apiCalls', outcome: 'failed' });
   });
 
   it('counts a failed webhook delivery', async () => {

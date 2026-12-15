@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
+  VALID_TIERS,
   audited,
   requireAuth,
   requireOrgAdminAssurance,
@@ -44,6 +45,11 @@ import { getPaymentProvider } from '../providers/provider-factory.js';
 import { SubscriptionCreateSchema, SubscriptionUpdateSchema } from '../validation/schemas.js';
 
 const logger = createLogger('billing-subscriptions');
+
+/** A tier's position on the ladder (`VALID_TIERS` is in ladder order); -1 for an unknown one. */
+function tierRank(tier: string): number {
+  return (VALID_TIERS as readonly string[]).indexOf(tier);
+}
 
 /** Attempts (including the first) to persist the provider bind on the reserved row. */
 const BIND_SAVE_ATTEMPTS = 3;
@@ -463,6 +469,8 @@ export function createSubscriptionRoutes(): Router {
     }
 
     const planChanged = Boolean(planId && planId !== subscription.planId);
+    // The plan moved FROM, read for the conversion credit after the save.
+    const priorPlanId = subscription.planId;
     const intervalChanged = Boolean(interval && interval !== subscription.interval);
 
     // Bundles dropped because the destination tier now includes their feature.
@@ -617,8 +625,17 @@ export function createSubscriptionRoutes(): Router {
     // and crediting it would let the feature claim a conversion it never
     // argued for. Best effort — a measurement row must never fail a completed
     // plan change.
+    // Only an UPGRADE (a higher tier on the ladder) is a purchase: a downgrade
+    // answering an upgrade offer would otherwise be recorded as `redeemed` and
+    // inflate the lift.
     if (planChanged && plan) {
-      void attributeConversion(orgId, { kind: 'tier', sku: plan.tier });
+      const newTier = plan.tier;
+      void (async () => {
+        const prior = await Plan.findById(priorPlanId).lean();
+        if (prior && tierRank(newTier) > tierRank(prior.tier)) {
+          await attributeConversion(orgId, { kind: 'tier', sku: newTier });
+        }
+      })().catch((err) => logger.warn('Could not credit a plan change to an offer', { orgId, error: errorMessage(err) }));
     }
 
     // Promotions: auto-grant plan-change-triggered campaigns (e.g. upgrade credit).

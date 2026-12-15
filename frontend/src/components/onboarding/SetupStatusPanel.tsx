@@ -84,7 +84,9 @@ export function SetupStatusPanel({ orgId, user, showEvents }: { orgId: string; u
       : s.state === 'never'
         ? { state: 'missing', detail: 'No events received yet. They start arriving after the first pipeline run.' }
         : s.state === 'dropping'
-          ? { state: 'attention', detail: `The forwarder reports ${s.dropped} dropped events.` }
+          ? { state: 'attention', detail: s.refused > 0 && s.dropped === 0
+            ? `The ingest refused ${s.refused} events (dropped).`
+            : `The forwarder reports ${s.dropped} dropped events${s.refused > 0 ? ` and ${s.refused} refused` : ''}.` }
           : { state: 'attention', detail: null };
   }
 

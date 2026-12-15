@@ -13,7 +13,7 @@
  *  - The Platform model NAMED outside its window → 503 `PLATFORM_MODEL_SCHEDULED_OFF`,
  *    settled with the `scheduled_off` outcome.
  *  - A named provider with an org key works in both states; the request's
- *    `providerRegion` (else the org's saved region) reaches Amazon Bedrock.
+ *    own key's `providerRegion` reaches Amazon Bedrock; an org key stays in its saved region.
  *  - `ai_requests_total` carries `key_source`.
  */
 
@@ -64,9 +64,13 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   recordAudit,
 }));
 const incCounter = jest.fn();
-jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', {
+// The shared run (api-server `AiGenerationRun`) is the REAL one; its metrics go
+// through the service's `incCounter`, observed here.
+jest.unstable_mockModule('@pipeline-builder/api-server', async () => stubModule('@pipeline-builder/api-server', {
   incCounter,
   observe: () => undefined,
+  AiGenerationRun: (await import('@pipeline-builder/api-server/lib/api/ai-generation-run.js')).AiGenerationRun,
+  createAiRequestMetrics: (await import('@pipeline-builder/api-server/lib/api/ai-request-metrics.js')).createAiRequestMetrics,
 }));
 jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@pipeline-builder/pipeline-data', {
   db: {},
@@ -82,9 +86,9 @@ jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@p
 }));
 
 const { readEveryAiCoreSetting } = await import('@pipeline-builder/ai-core');
-const { GenerationRun } = await import('../src/services/ai-generation-run.js');
+const { newGenerationRun } = await import('../src/services/ai-generation-run.js');
 
-const newRun = () => new GenerationRun({ route: 'generate', orgId: 'test-org', userId: 'u-1', promptLength: 16 });
+const newRun = () => newGenerationRun({ route: 'generate', orgId: 'test-org', userId: 'u-1', promptLength: 16 });
 
 // 2026-12-14 is a Monday; New York is on EST (UTC-5).
 const MON_0600_EST = new Date('2026-12-14T11:00:00Z');
@@ -100,7 +104,7 @@ function scheduleWeekdays(): void {
 /** The `ai_requests_total` increments so far. */
 const requestMetrics = () => incCounter.mock.calls.filter(([name]) => name === 'ai_requests_total').map(([, labels]) => labels);
 
-describe('GenerationRun model selection: the Platform model while available, else a named provider and key', () => {
+describe('newGenerationRun model selection: the Platform model while available, else a named provider and key', () => {
   beforeAll(() => { readEveryAiCoreSetting(); });
   beforeEach(() => {
     jest.clearAllMocks();
@@ -151,7 +155,7 @@ describe('GenerationRun model selection: the Platform model while available, els
     let error: unknown;
     await run.run({ provider: 'platform-bedrock' }, jest.fn<AnyFn>()).catch((e: unknown) => { error = e; });
     expect(error).toMatchObject({ statusCode: 503, code: 'PLATFORM_MODEL_SCHEDULED_OFF' });
-    run.fail({ error });
+    await run.fail({ error });
     expect(requestMetrics()).toEqual([expect.objectContaining({ outcome: 'scheduled_off', key_source: 'unresolved' })]);
   });
 
@@ -168,9 +172,9 @@ describe('GenerationRun model selection: the Platform model while available, els
     expect(requestMetrics()).toEqual([expect.objectContaining({ provider: 'anthropic', key_source: 'org' })]);
   });
 
-  it('an org Amazon Bedrock key runs in the request\'s providerRegion, else the org\'s saved region', async () => {
+  it('an org Amazon Bedrock key runs in the org\'s saved region: a request\'s providerRegion never moves it', async () => {
     await newRun().run({ provider: 'amazon-bedrock', providerRegion: 'eu-west-1' }, async (s) => s);
-    expect(createAmazonBedrock).toHaveBeenLastCalledWith(expect.objectContaining({ region: 'eu-west-1' }));
+    expect(createAmazonBedrock).toHaveBeenLastCalledWith(expect.objectContaining({ region: 'us-east-1' }));
     await newRun().run({ provider: 'amazon-bedrock' }, async (s) => s);
     expect(createAmazonBedrock).toHaveBeenLastCalledWith(expect.objectContaining({ region: 'us-east-1' }));
   });
@@ -186,7 +190,7 @@ describe('GenerationRun model selection: the Platform model while available, els
     const run = newRun();
     const error = Object.assign(new Error('Failed after 3 attempts'), { name: 'AI_RetryError', lastError: Object.assign(new Error('rate limited'), { statusCode: 429 }) });
     await run.run({}, async () => { throw error; }).catch(() => undefined);
-    run.fail({ error });
+    await run.fail({ error });
     expect(recordAudit).toHaveBeenCalledWith(expect.objectContaining({
       action: 'pipeline.ai.generate',
       outcome: 'failure',

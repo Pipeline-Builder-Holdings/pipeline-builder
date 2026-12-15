@@ -64,7 +64,8 @@ describe('useAuthGuard() derives each declared page gate', () => {
     }
 
     // Refused for the most specific requirement declared.
-    const expectedKind = gate.systemAdminOnly ? 'systemAdmin' : gate.adminOnly ? 'admin' : 'permission';
+    // MEMBER's active org is not the system org.
+    const expectedKind = gate.systemAdminOnly ? 'systemAdmin' : gate.systemOrgOnly ? 'systemOrg' : gate.adminOnly ? 'admin' : 'permission';
     expect(bare.accessDenied).toEqual(expect.objectContaining({ kind: expectedKind, pathname: route }));
     // A merged page's "any of its tabs" gate names every permission that would admit.
     if (expectedKind === 'permission') expect(bare.accessDenied?.permission).toBe(gate.permission ?? gate.anyOf?.map((g) => g.permission).join(' or '));
@@ -72,7 +73,12 @@ describe('useAuthGuard() derives each declared page gate', () => {
     // …and admitted by a viewer who meets exactly that declaration.
     const qualified: Partial<User> = gate.systemAdminOnly
       ? { id: 'u2', isSuperAdmin: true }
-      : { id: 'u2', role: gate.adminOnly ? 'admin' : 'member', permissions: gate.permission ? [gate.permission] : gate.anyOf ? [at(gate.anyOf, 0).permission] : [] };
+      : {
+        id: 'u2',
+        role: gate.adminOnly ? 'admin' : 'member',
+        permissions: gate.permission ? [gate.permission] : gate.anyOf ? [at(gate.anyOf, 0).permission] : [],
+        ...(gate.systemOrgOnly ? { organizationId: '000000000000000000000001' } : {}),
+      };
     const admitted = guardAt(route, qualified);
     expect(admitted.accessDenied).toBeNull();
     expect(admitted.isReady).toBe(true);
@@ -109,5 +115,41 @@ describe('useAuthGuard() and a page that administers the active org', () => {
   it('admits a super admin in the system org, and the permission holder of a normal org', () => {
     expect(guardAt(SSO, { id: 'u1', organizationId: SYSTEM_ORG, isSuperAdmin: true }).accessDenied).toBeNull();
     expect(guardAt(SSO, { id: 'u1', role: 'admin', organizationId: 'org-1', permissions: ['org_idp:write'] }).accessDenied).toBeNull();
+  });
+});
+
+// A system-org-only page (runner fleet, signing keys, cascade, toolchain,
+// ecosystem): every route behind it refuses outside the system org, superadmins
+// included, so the page refuses once instead of a Retry that can never succeed.
+describe('useAuthGuard() and a system-org-only page', () => {
+  const SYSTEM_ORG = '000000000000000000000001';
+  const PAGES = ['/dashboard/admin/runners', '/dashboard/admin/runner-signing-keys', '/dashboard/admin/cascade', '/dashboard/toolchain', '/dashboard/admin/ecosystem'];
+
+  it.each(PAGES)('%s refuses a superadmin acting in a tenant org, and admits one in the system org', (route) => {
+    expect(guardAt(route, { id: 'u1', organizationId: 'org-1', isSuperAdmin: true }).accessDenied)
+      .toEqual(expect.objectContaining({ kind: 'systemOrg', pathname: route }));
+    expect(guardAt(route, { id: 'u1', organizationId: SYSTEM_ORG, isSuperAdmin: true }).accessDenied).toBeNull();
+  });
+
+  it('the Ecosystem console needs either ecosystem permission, in the system org', () => {
+    const ECO = '/dashboard/admin/ecosystem';
+    expect(guardAt(ECO, { id: 'u1', organizationId: SYSTEM_ORG, permissions: ['publishers:verify'] }).accessDenied).toBeNull();
+    expect(guardAt(ECO, { id: 'u1', organizationId: SYSTEM_ORG, permissions: [] }).accessDenied)
+      .toEqual(expect.objectContaining({ kind: 'permission', permission: 'plugins:moderate or publishers:verify' }));
+  });
+});
+
+describe('useAuthGuard() and a page that needs the billing service', () => {
+  const SYSTEM_ORG = '000000000000000000000001';
+  const OPERATOR: Partial<User> = { id: 'u1', organizationId: SYSTEM_ORG, isSuperAdmin: true };
+
+  it('refuses Billing admin once the probe says billing is off; still probing counts as on', () => {
+    billingEnabled = false;
+    expect(guardAt('/dashboard/admin/billing', OPERATOR).accessDenied)
+      .toEqual(expect.objectContaining({ kind: 'billingDisabled', pathname: '/dashboard/admin/billing' }));
+    billingEnabled = undefined;
+    expect(guardAt('/dashboard/admin/billing', OPERATOR).accessDenied).toBeNull();
+    billingEnabled = true;
+    expect(guardAt('/dashboard/admin/billing', OPERATOR).accessDenied).toBeNull();
   });
 });

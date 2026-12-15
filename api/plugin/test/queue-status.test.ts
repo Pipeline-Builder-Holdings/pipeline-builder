@@ -34,6 +34,8 @@ const mockRequireStepUp = jest.fn((req: any, res: any, next: () => unknown) => {
   return res.status(401).json({ success: false, statusCode: 401, code: 'STEP_UP_REQUIRED' });
 });
 jest.unstable_mockModule('../src/queue/connections.js', () => ({
+  // The cancel flag a running build polls (routes/queue-status.ts → queue/build-cancel.ts).
+  getConnectionForTier: () => ({ set: async () => 'OK', exists: async () => 0 }),
   // EVERY export `slot-manager` reaches for, which these route suites now pull
   // in transitively. A hand-rolled factory replaces the WHOLE namespace, so an
   // omitted export makes the import graph fail to LOAD naming that symbol —

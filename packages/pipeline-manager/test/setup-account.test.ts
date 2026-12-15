@@ -216,6 +216,16 @@ describe('planAccount', () => {
     expect(() => basePlan({ dora: true, reporting: false })).toThrow(/--dora needs reporting/);
   });
 
+  it('--alarm-topic takes an SNS topic ARN, needs reporting, and reaches the stack parameters', async () => {
+    expect(basePlan({}).alarmTopicArn).toBe('');
+    expect(basePlan({ alarmTopic: 'arn:aws:sns:us-east-1:111111111111:pages' }).alarmTopicArn).toBe('arn:aws:sns:us-east-1:111111111111:pages');
+    expect(() => basePlan({ alarmTopic: 'arn:aws:sqs:us-east-1:111111111111:q' })).toThrow(/--alarm-topic/);
+    expect(() => basePlan({ alarmTopic: 'arn:aws:sns:us-east-1:111111111111:pages', reporting: false })).toThrow(/--alarm-topic needs reporting/);
+    const { accountStackParameters } = await import('../src/utils/account-template.js');
+    const params = accountStackParameters({ orgId: 'o', platformBaseUrl: 'https://p', version: '1', regions: ['us-east-1'], prefixes: ['a-'], reporting: true, alarmTopicArn: 'arn:aws:sns:us-east-1:111111111111:pages' } as never);
+    expect(params).toContain('AlarmTopicArn=arn:aws:sns:us-east-1:111111111111:pages');
+  });
+
   it("'*' needs --yes; the boundary must be a policy ARN; deploy options need --deploy", () => {
     expect(() => basePlan({ allowedPrefixes: '*' })).toThrow(/--yes/);
     expect(basePlan({ allowedPrefixes: '*', yes: true }).prefixes).toEqual(['*']);

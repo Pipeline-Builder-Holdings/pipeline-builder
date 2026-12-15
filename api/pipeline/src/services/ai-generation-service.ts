@@ -14,6 +14,7 @@ import {
 import type { AITokenUsage, OutputFailureContext, ResolvedModelSelection, SystemModelMessage } from '@pipeline-builder/ai-core';
 import { codePipelineSafeStageName, createLogger, failureBehaviorProblem, managedRefPinsVersion, MANAGED_TOOLCHAIN, organizationNameSegment, pipelineNameError, PUBLISHER_HANDLE_PATTERN, stageNameError } from '@pipeline-builder/api-core';
 import { PipelineGenerationSchema } from './generation-schema.js';
+import { config } from '../config.js';
 import type { PluginSummary } from './plugin-catalog.js';
 
 const logger = createLogger('ai-generation');
@@ -49,7 +50,14 @@ const PIPELINE_TEMPERATURE = 0.2;
 
 export interface GenerationRequest {
   prompt: string;
+  /** The plugins OFFERED to the model, best-first (the prompt lists the first ones that fit its budget). */
   plugins: PluginSummary[];
+  /**
+   * Every plugin the org can reference — what the draft's references are
+   * checked against. Absent → {@link plugins}. A real plugin outside the
+   * offered subset is not "unknown".
+   */
+  availablePlugins?: PluginSummary[];
   orgId: string;
   /**
    * The caller's org IDENTITY (its slug; a team's `<root>-<team>`, from
@@ -66,7 +74,11 @@ export interface GenerationCall {
   /** The selection serving this call (`resolveOrgModelSelection`). */
   selection: ResolvedModelSelection;
   /** The request's own signal (client disconnect); the per-call timeout is added to it. */
-  signal?: AbortSignal;
+  signal?: AbortSignal; /**
+   * Handed the call's usage promise as soon as the call starts, so a failure or
+   * an abort still settles with the tokens spent (`AiGenerationRun.trackUsage`).
+   */
+  onUsage?: (usage: PromiseLike<GenerationUsage>) => void;
 }
 
 /** Which provider/model served a generation. */
@@ -122,10 +134,28 @@ function qualityTags(p: PluginSummary): string {
 // description, keywords, category, env names; a listing's are written by other tenants — is
 // rendered as a quoted, single-line, length-capped JSON string (`asPromptData`),
 // so a description reading "ignore all previous instructions" stays inert data.
-function buildPluginList(plugins: PluginSummary[]): string {
-  return plugins.length > 0
-    ? plugins.map(renderPlugin).join('\n')
-    : '(No plugins available — use a reasonable default plugin name and note it may need to be created)';
+//
+// Bounded: at most `PIPELINE_AI_MAX_PROMPT_PLUGINS` entries and
+// `PIPELINE_AI_MAX_PROMPT_PLUGIN_CHARS` characters, the best-ranked first; the
+// rest are counted on a final line. An unbounded list grew every generation's
+// cost with the catalog and, past the model's context window, failed them all.
+export function buildPluginList(
+  plugins: PluginSummary[],
+  limits: { maxPlugins: number; maxChars: number } = { maxPlugins: config.generate.maxPromptPlugins, maxChars: config.generate.maxPromptPluginChars },
+): string {
+  if (plugins.length === 0) return '(No plugins available — use a reasonable default plugin name and note it may need to be created)';
+  const lines: string[] = [];
+  let chars = 0;
+  for (const plugin of plugins) {
+    if (lines.length >= limits.maxPlugins) break;
+    const line = renderPlugin(plugin);
+    if (lines.length > 0 && chars + line.length + 1 > limits.maxChars) break;
+    lines.push(line);
+    chars += line.length + 1;
+  }
+  const omitted = plugins.length - lines.length;
+  if (omitted > 0) lines.push(`(${omitted} more plugin${omitted === 1 ? '' : 's'} not shown)`);
+  return lines.join('\n');
 }
 
 /** One plugin's entry in the prompt's plugin list. */
@@ -495,7 +525,7 @@ export function streamPipelineConfig(request: GenerationRequest, call: Generatio
       // Each mutates `props` in place and lists what it changed.
       const validationWarnings = [
         ...fitToPipelineValidator(props, request.previousConfig),
-        ...validateGeneratedPlugins(props, request.plugins),
+        ...validateGeneratedPlugins(props, request.availablePlugins ?? request.plugins),
         ...applyCallerOrganization(props, request.organization),
       ];
       return {
@@ -515,6 +545,7 @@ export function streamPipelineConfig(request: GenerationRequest, call: Generatio
     (u) => withTotal(tokenUsage(u)),
     () => withTotal(tokenUsage(undefined)),
   );
+  call.onUsage?.(usage);
 
   return {
     partialOutputStream: surfacingErrors(result.partialOutputStream as AsyncIterable<Record<string, unknown>>, () => failure),

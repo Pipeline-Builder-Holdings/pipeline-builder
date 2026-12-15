@@ -528,7 +528,7 @@ export class MessageService extends CrudService<Message, MessageFilter, MessageI
     const updated = await withTenantTx(async (tx) => tx
       .update(schema.message)
       .set({
-        hiddenBy: sql`coalesce(${schema.message.hiddenBy}, '{}'::jsonb) || ${JSON.stringify({ [key]: now })}::jsonb`,
+        hiddenBy: sql`${schema.message.hiddenBy} || ${JSON.stringify({ [key]: now })}::jsonb`,
         updatedBy: userId,
         updatedAt: new Date(),
       })
@@ -551,7 +551,7 @@ export class MessageService extends CrudService<Message, MessageFilter, MessageI
     const updated = await withTenantTx(async (tx) => tx
       .update(schema.message)
       .set({
-        hiddenBy: sql`coalesce(${schema.message.hiddenBy}, '{}'::jsonb) - ${participantKey(orgId)}::text`,
+        hiddenBy: sql`${schema.message.hiddenBy} - ${participantKey(orgId)}::text`,
         updatedBy: userId,
         updatedAt: new Date(),
       })
@@ -579,13 +579,13 @@ export class MessageService extends CrudService<Message, MessageFilter, MessageI
   async setReadState(ids: string[], isRead: boolean, orgId: string, userId: string): Promise<number> {
     const now = new Date().toISOString();
     const key = participantKey(orgId);
-    const readKey = sql`coalesce(${schema.message.readBy}, '{}'::jsonb) ? ${key}`;
+    const readKey = sql`${schema.message.readBy} ? ${key}`;
     const updated = await withTenantTx(async (tx) => {
       if (!isRead) {
         return tx
           .update(schema.message)
           .set({
-            readBy: sql`coalesce(${schema.message.readBy}, '{}'::jsonb) - ${key}::text`,
+            readBy: sql`${schema.message.readBy} - ${key}::text`,
             updatedBy: userId,
             updatedAt: new Date(),
           })
@@ -601,7 +601,7 @@ export class MessageService extends CrudService<Message, MessageFilter, MessageI
       return tx
         .update(schema.message)
         .set({
-          readBy: sql`coalesce(${schema.message.readBy}, '{}'::jsonb) || ${JSON.stringify({ [participantKey(orgId)]: now })}::jsonb`,
+          readBy: sql`${schema.message.readBy} || ${JSON.stringify({ [participantKey(orgId)]: now })}::jsonb`,
           updatedBy: userId,
           updatedAt: new Date(),
         })
@@ -631,7 +631,7 @@ export class MessageService extends CrudService<Message, MessageFilter, MessageI
     const [updated] = await withTenantTx(async (tx) => tx
       .update(schema.message)
       .set({
-        readBy: sql`coalesce(${schema.message.readBy}, '{}'::jsonb) || ${JSON.stringify({ [participantKey(orgId)]: now })}::jsonb`,
+        readBy: sql`${schema.message.readBy} || ${JSON.stringify({ [participantKey(orgId)]: now })}::jsonb`,
         updatedBy: userId,
         updatedAt: new Date(),
       })
@@ -647,7 +647,7 @@ export class MessageService extends CrudService<Message, MessageFilter, MessageI
         // The stamped viewer scopes per-user targeted rows to their target — a
         // member can't mark-read a message addressed to a different user.
         ...this.buildConditions({ id, isActive: true } as Partial<MessageFilter>, orgId),
-        sql`not (coalesce(${schema.message.readBy}, '{}'::jsonb) ? ${participantKey(orgId)})`,
+        sql`not (${schema.message.readBy} ? ${participantKey(orgId)})`,
       ))
       .returning());
     // Direct tx bypasses the CrudService onAfter* hooks — invalidate the reader's
@@ -720,7 +720,7 @@ export class MessageService extends CrudService<Message, MessageFilter, MessageI
     const updated = await withTenantTx(async (tx) => tx
       .update(schema.message)
       .set({
-        readBy: sql`coalesce(${schema.message.readBy}, '{}'::jsonb) || ${JSON.stringify({ [participantKey(orgId)]: now })}::jsonb`,
+        readBy: sql`${schema.message.readBy} || ${JSON.stringify({ [participantKey(orgId)]: now })}::jsonb`,
         updatedBy: userId,
         updatedAt: new Date(),
       })
@@ -731,7 +731,7 @@ export class MessageService extends CrudService<Message, MessageFilter, MessageI
         // cross-org thread read rather than silently matching zero rows.
         // The stamped viewer keeps per-user targeted rows scoped to their target.
         ...this.buildConditions({ threadId, isActive: true } as Partial<MessageFilter>, orgId),
-        sql`not (coalesce(${schema.message.readBy}, '{}'::jsonb) ? ${participantKey(orgId)})`,
+        sql`not (${schema.message.readBy} ? ${participantKey(orgId)})`,
       ))
       .returning());
     if (updated.length > 0) await this.invalidateMessageCaches(orgId);
@@ -754,14 +754,13 @@ export class MessageService extends CrudService<Message, MessageFilter, MessageI
       .where(and(
         // Shared participant + isActive predicate (system org "sees all") — same
         // builder the inbox/read paths use, so the unread count can't diverge from
-        // what the org can actually read. coalesce so a NULL readBy (never-read
-        // message) is treated as `{}` and counted as unread — matching
-        // markAsRead/markThreadAsRead. Without it, `NULL ? orgId` → NULL →
-        // `not NULL` → NULL drops genuinely-unread rows. The stamped viewer keeps the
+        // what the org can actually read. `read_by` is NOT NULL DEFAULT '{}', so
+        // `not (read_by ? orgId)` is never NULL and a never-read message counts as
+        // unread — matching markAsRead/markThreadAsRead. The stamped viewer keeps the
         // count consistent with the per-user inbox: a message targeted at another
         // member of the org is neither visible nor counted here.
         ...this.buildConditions({ isActive: true } as Partial<MessageFilter>, orgId),
-        sql`not (coalesce(${schema.message.readBy}, '{}'::jsonb) ? ${participantKey(orgId)})`,
+        sql`not (${schema.message.readBy} ? ${participantKey(orgId)})`,
       )));
     return row?.count ?? 0;
   }

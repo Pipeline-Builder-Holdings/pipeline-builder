@@ -152,6 +152,7 @@ export async function runDeploy(input: RunDeployInput): Promise<void> {
     region,
     output,
     queueOnFailure: true,
+    ...(input.platformBaseUrl ? { platformBaseUrl: input.platformBaseUrl } : {}),
   });
 }
 
@@ -169,6 +170,8 @@ export interface RegisterPipelineInput {
    * with the build and nobody would ever drain it.
    */
   queueOnFailure: boolean;
+  /** The platform a queued intent belongs to; without it a failure is not queued. */
+  platformBaseUrl?: string;
 }
 
 /**
@@ -222,7 +225,7 @@ export async function registerPipeline(input: RegisterPipelineInput): Promise<bo
     if (mismatch) printWarning(mismatch);
     return true;
   } catch (regError) {
-    if (!input.queueOnFailure) {
+    if (!input.queueOnFailure || !input.platformBaseUrl) {
       printWarning('Pipeline registry update FAILED — the platform\'s step manifest (and the deployed-exposure view built on it) is now stale for this pipeline', {
         pipelineId: payload.pipelineId,
         error: errorMessage(regError),
@@ -230,7 +233,7 @@ export async function registerPipeline(input: RegisterPipelineInput): Promise<bo
       return false;
     }
     try {
-      const intentPath = await writePendingIntent(payload);
+      const intentPath = await writePendingIntent(payload, { platformBaseUrl: input.platformBaseUrl, orgId: pipeline.orgId });
       printWarning('Pipeline registry update failed; queued for retry', {
         error: errorMessage(regError),
         retry: 'pipeline-manager pipeline register',

@@ -17,6 +17,7 @@ import api from '@/lib/api';
 import type { VulnRescanOutcome, VulnRescanStatus, VulnRescanTrigger } from '@/lib/api/plugin-vulnerability-types';
 import { formatError } from '@/lib/constants';
 import { EcosystemActionDialog } from './EcosystemActionDialog';
+import { formatDateTime, formatTime } from '@/lib/format';
 
 const TRIGGER_LABELS: Record<VulnRescanTrigger, string> = { schedule: 'Scheduled', catch_up: 'Catch-up', manual: 'Run now' };
 const OUTCOME: Record<VulnRescanOutcome, { label: string; color: 'green' | 'red' | 'yellow' | 'blue' }> = {
@@ -28,7 +29,7 @@ const OUTCOME: Record<VulnRescanOutcome, { label: string; color: 'green' | 'red'
 
 /** An instant in the viewer's own time zone, with its exact value in `dateTime`. */
 function LocalTime({ value, testId }: { value: string; testId?: string }) {
-  return <time dateTime={value} data-testid={testId}>{new Date(value).toLocaleString()}</time>;
+  return <time dateTime={value} data-testid={testId}>{formatDateTime(value)}</time>;
 }
 
 /**
@@ -78,7 +79,7 @@ export function VulnRescanPanel({ can }: { can: (permission: Permission) => bool
   const runDisabledReason = !mayModerate ? 'Requires plugins:moderate'
     : s && !s.enabled ? 'The rescan is switched off (PLUGIN_RESCAN_ENABLED=false)'
       : s?.pending ? 'A Run now is already queued'
-        : throttledUntil ? `The next Run now is allowed at ${new Date(throttledUntil).toLocaleTimeString()}`
+        : throttledUntil ? `The next Run now is allowed at ${formatTime(throttledUntil)}`
           : null;
 
   return (

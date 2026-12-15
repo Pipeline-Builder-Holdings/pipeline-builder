@@ -18,7 +18,7 @@ import { Button } from '@/components/ui/Button';
 import { TabBar } from '@/components/ui/TabBar';
 import { StepUpModal } from '@/components/admin/StepUpModal';
 import { RetryError } from '@/components/ui/RetryError';
-import { LoadingPage } from '@/components/ui/Loading';
+import { InlineLoading, LoadingPage } from '@/components/ui/Loading';
 import { CreditCard } from 'lucide-react';
 import { Badge } from '@/components/ui/Badge';
 import { Callout } from '@/components/ui/Callout';
@@ -68,6 +68,21 @@ const BILLING_TAB_IDS: readonly BillingTab[] = BILLING_TABS.map((t) => t.id);
 /** True only when BOTH plans are ranked and the target ranks below the current.
  *  An unknown plan id (custom/enterprise → rank -1) is never treated as a
  *  downgrade, so the caps/features warning can't fire on a false positive. */
+/**
+ * The annual-billing badge, from the catalog: the largest saving any plan with
+ * a monthly price gives for paying yearly (`1 - annual / (monthly * 12)`,
+ * rounded down), as "Save N%" — "Save up to N%" when the plans differ — or
+ * null when no plan saves at least 1%.
+ */
+export function annualSavingLabel(plans: readonly Plan[]): string | null {
+  const savings = plans
+    .filter((p) => p.prices.monthly > 0)
+    .map((p) => Math.floor((1 - p.prices.annual / (p.prices.monthly * 12)) * 100 + 1e-9));
+  const best = Math.max(0, ...savings);
+  if (best < 1) return null;
+  return new Set(savings).size > 1 ? `Save up to ${best}%` : `Save ${best}%`;
+}
+
 function isPlanDowngrade(fromPlanId: string, toPlanId: string): boolean {
   const from = PLAN_RANK.indexOf(fromPlanId);
   const to = PLAN_RANK.indexOf(toPlanId);
@@ -126,9 +141,11 @@ export default function BillingTab() {
 
   // Add-on catalog: page-local, and re-read after any add-on/plan change (each
   // bundle's `unmetRequirement` depends on what the account holds).
+  // keepPreviousData: a post-purchase reload must not blank the grid.
   const bundlesQ = useFetch(
     async (signal) => (canRead ? (await api.getBundles({ signal })).data ?? null : null),
     [canRead, user?.organizationId],
+    { keepPreviousData: true },
   );
   const bundles: Bundle[] = bundlesQ.data?.bundles ?? [];
   // false for Marketplace-billed accounts: add-ons are managed in AWS, so the
@@ -141,6 +158,7 @@ export default function BillingTab() {
   const usageQ = useFetch(
     async (signal) => (canRead ? (await api.getBillingUsage(usagePeriod, { signal })).data ?? null : null),
     [canRead, user?.organizationId, usagePeriod.periodStart, usagePeriod.periodEnd],
+    { keepPreviousData: true },
   );
   const usage = usageQ.data;
   const handleUsagePeriodChange = (periodStart?: string, periodEnd?: string) => setUsagePeriod({ periodStart, periodEnd });
@@ -243,11 +261,12 @@ export default function BillingTab() {
       {label}
     </button>
   );
+  const annualSaving = annualSavingLabel(plans);
   const intervalToggle = (
     <div className="flex justify-center">
       <Card className="inline-flex items-center p-1" role="group" aria-label="Billing interval">
         {intervalOption('monthly', 'Monthly')}
-        {intervalOption('annual', <>Annual<span className="ml-1 text-xs text-success">Save ~17%</span></>)}
+        {intervalOption('annual', <>Annual{annualSaving && <span className="ml-1 text-xs text-success">{annualSaving}</span>}</>)}
       </Card>
     </div>
   );
@@ -261,6 +280,21 @@ export default function BillingTab() {
           <Callout variant="warning" title="Your plan couldn't be set up — choose a plan">
             The plan picked at signup could not be set up ({activeOrg.billingSetupRefused.reason}), so this organization is on the
             free developer tier. Choose a plan below to subscribe.
+          </Callout>
+        )}
+
+        {/* No subscription (and no refused signup plan, which says so above):
+            the org is on the free tier — say it, and lead to Plans. */}
+        {activeTab === 'overview' && subQ.data && !subscription && !activeOrg?.billingSetupRefused && (
+          <Callout variant="info" title="You're on the free Developer tier">
+            {canChangePlan ? (
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <span>Subscribe to a plan for higher limits and add-ons.</span>
+                <Button size="sm" onClick={() => changeTab('plans')}>Choose a plan</Button>
+              </div>
+            ) : (
+              'Contact an organization admin to choose a plan.'
+            )}
           </Callout>
         )}
 
@@ -344,6 +378,8 @@ export default function BillingTab() {
                 message={`Couldn't load usage for this period: ${formatError(usageQ.error, 'Failed to load usage')}`}
                 onRetry={usageQ.refetch}
               />
+            ) : usageQ.loading && !usage ? (
+              <Card className="p-4"><InlineLoading>Loading usage…</InlineLoading></Card>
             ) : usage && (
               <UsageCard
                 rollup={usage}
@@ -414,6 +450,8 @@ export default function BillingTab() {
                 message={`Couldn't load the add-on catalog: ${formatError(bundlesQ.error, 'Failed to load add-ons')}`}
                 onRetry={bundlesQ.refetch}
               />
+            ) : bundlesQ.loading && !bundlesQ.data ? (
+              <InlineLoading className="justify-center text-sm text-fg-muted">Loading add-ons…</InlineLoading>
             ) : canChangePlan && bundles.length > 0 ? (
               <AddonGrid
                 bundles={bundles}
@@ -462,7 +500,7 @@ export default function BillingTab() {
             <BillingDashboard />
 
             {/* Billing history events (credit applied/consumed/exhausted, discounts,
-                combos), paged on the server. Self-fetching on demand. */}
+                combos), paged on the server. Loads when this tab opens. */}
             <BillingHistory fleetWide={isSystemOrgActive(user) && hasPermission(user, 'subscriptions:read')} />
           </div>
         )}

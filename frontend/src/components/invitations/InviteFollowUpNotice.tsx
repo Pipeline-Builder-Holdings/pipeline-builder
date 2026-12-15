@@ -6,6 +6,7 @@ import { ShieldAlert } from 'lucide-react';
 import { useFetch } from '@/hooks/useFetch';
 import api from '@/lib/api';
 import type { OrgMfaPolicy } from '@/types';
+import { formatDate } from '@/lib/format';
 
 /** What each coarse invitation role actually grants on acceptance. Mirrors
  *  api-core's `ROLE_PERMISSIONS` seed bundles — the built-in Role the new
@@ -105,7 +106,7 @@ export function InviteFollowUpNotice({ orgId, role, hasTeams, rolesChosen, canRe
             This organization requires two-factor authentication
             {mfa.data?.inheritedFromName ? <> (inherited from {mfa.data.inheritedFromName})</> : null}
             , so the invitee must enrol a second factor at first sign-in
-            {mfa.data?.graceUntil ? <> — enrolment is due by {new Date(mfa.data.graceUntil).toLocaleDateString()}</> : null}
+            {mfa.data?.graceUntil ? <> — enrolment is due by {formatDate(mfa.data.graceUntil)}</> : null}
             . Tell them to have an authenticator app or passkey ready, or they&apos;ll be blocked at the door.
           </span>
         </p>

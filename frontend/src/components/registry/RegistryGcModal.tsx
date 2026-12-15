@@ -32,27 +32,34 @@ export function RegistryGcModal({ open, onClose, onRealRunComplete }: RegistryGc
   // Real-run confirmation, shown as an in-app modal.
   const [confirmGc, setConfirmGc] = useState(false);
 
+  type GcResponse = Awaited<ReturnType<typeof api.runRegistryGc>>;
+  /** Report a finished sweep — the direct answer, or the replay after a step-up. */
+  const reportGc = (r: GcResponse['data'], dryRun: boolean) => {
+    if (r) {
+      const repos = `${r.reposScanned} repo${r.reposScanned === 1 ? '' : 's'}`;
+      const companions = r.companionsDeleted > 0 ? ` and ${r.companionsDeleted} signature/attestation companion${r.companionsDeleted === 1 ? '' : 's'}` : '';
+      const summary = dryRun
+        ? `Dry-run: ${r.candidates} candidate${r.candidates === 1 ? '' : 's'}${companions} across ${repos} (nothing deleted)`
+        : `GC: deleted ${r.deleted} of ${r.candidates} candidate${r.candidates === 1 ? '' : 's'}${companions} across ${repos}`;
+      // A repo whose sweep failed still answers 200 — never call that complete.
+      if (r.failedRepos > 0) toast.warning(`${summary}; ${r.failedRepos} repo${r.failedRepos === 1 ? '' : 's'} failed (see the registry logs)`, 12000);
+      else toast.success(summary);
+    }
+    // Close + refresh the repo list only after a real run may have emptied repos.
+    if (!dryRun) {
+      onClose();
+      onRealRunComplete();
+    }
+  };
   // A `useMutation`: its lock is synchronous, so a double click starts ONE
   // sweep (a state flag disables the button only a render later).
   const gc = useMutation({
     fn: async (prefix: string, dryRun: boolean) => {
-      const r = (await api.runRegistryGc({ prefix, dryRun })).data;
-      if (r) {
-        const repos = `${r.reposScanned} repo${r.reposScanned === 1 ? '' : 's'}`;
-        const companions = r.companionsDeleted > 0 ? ` and ${r.companionsDeleted} signature/attestation companion${r.companionsDeleted === 1 ? '' : 's'}` : '';
-        const summary = dryRun
-          ? `Dry-run: ${r.candidates} candidate${r.candidates === 1 ? '' : 's'}${companions} across ${repos} (nothing deleted)`
-          : `GC: deleted ${r.deleted} of ${r.candidates} candidate${r.candidates === 1 ? '' : 's'}${companions} across ${repos}`;
-        // A repo whose sweep failed still answers 200 — never call that complete.
-        if (r.failedRepos > 0) toast.warning(`${summary}; ${r.failedRepos} repo${r.failedRepos === 1 ? '' : 's'} failed (see the registry logs)`, 12000);
-        else toast.success(summary);
-      }
-      // Close + refresh the repo list only after a real run may have emptied repos.
-      if (!dryRun) {
-        onClose();
-        onRealRunComplete();
-      }
+      reportGc((await api.runRegistryGc({ prefix, dryRun })).data, dryRun);
     },
+    // A real run is refused for a step-up and confirmed in the global dialog; the
+    // dialog's replay ran it, so report it the same way.
+    onStepUpResumed: (replay, _prefix, dryRun) => reportGc((replay as GcResponse | undefined)?.data, dryRun),
     errorFallback: 'Registry GC failed',
     toast: { error: true },
   });

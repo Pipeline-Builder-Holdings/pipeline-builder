@@ -11,7 +11,7 @@
  */
 
 import { describe, it, expect, jest } from '@jest/globals';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import type { AnyFn } from './helpers/mock-fn';
 import { AiProviderModelPicker } from '@/components/ui/AiProviderModelPicker';
 import type { UseAIProvidersResult } from '@/hooks/useAIProviders';
@@ -31,7 +31,7 @@ function state(platform: AIProviderInfo | null, over: Partial<UseAIProvidersResu
     currentModels: current?.models ?? [], currentSource: current?.source,
     customApiKey: '', setCustomApiKey: jest.fn<AnyFn>(), showKeyOverride: false, setShowKeyOverride: jest.fn<AnyFn>(),
     providerRegion: '', setProviderRegion: jest.fn<AnyFn>(), regionOptions: [],
-    missing: null, ready: true, credentials: {},
+    missing: null, ready: true, credentials: {}, refetch: jest.fn<AnyFn>(),
     ...over,
   };
 }
@@ -81,5 +81,14 @@ describe('AiProviderModelPicker: BYOK providers', () => {
     expect(screen.getByLabelText('API key for Amazon Bedrock')).toHaveAttribute('placeholder', 'Long-term key (ABSK…)');
     const region = screen.getByLabelText('Region for Amazon Bedrock') as HTMLSelectElement;
     expect(Array.from(region.options).map((o) => o.value)).toEqual(['', 'eu-west-1', 'us-east-1']);
+  });
+});
+
+describe('AiProviderModelPicker: a failed provider read', () => {
+  it('offers Retry, which re-reads the providers', () => {
+    const ai = state(null, { error: 'Failed to load AI providers' });
+    render(<AiProviderModelPicker ai={ai} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(ai.refetch).toHaveBeenCalledTimes(1);
   });
 });

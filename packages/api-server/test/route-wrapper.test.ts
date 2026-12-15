@@ -220,6 +220,21 @@ describe('withRoute', () => {
       expect(leaked).toBe(false);
     });
 
+    it('answers a Postgres 55P03 (lock_timeout hit) as a retryable 503, not a 500', async () => {
+      (getContext as jest.Mock<AnyFn>).mockReturnValue(mockContext('org-1', 'user-1'));
+      const lockErr = Object.assign(new Error('Failed query: select ... for update'), {
+        cause: { code: '55P03', message: 'canceling statement due to lock timeout' },
+      });
+      (extractDbError as jest.Mock<AnyFn>).mockReturnValueOnce({ dbCode: '55P03' });
+      const res = mockRes();
+      res.setHeader = jest.fn<AnyFn>();
+      await withRoute(jest.fn<AnyFn>().mockRejectedValue(lockErr))(mockReq(), res, jest.fn<AnyFn>());
+
+      expect(res.setHeader).toHaveBeenCalledWith('Retry-After', '2');
+      expect(sendError).toHaveBeenCalledWith(res, 503, 'The resource is busy; retry shortly', 'SERVICE_UNAVAILABLE');
+      expect(sendInternalError).not.toHaveBeenCalled();
+    });
+
     it('maps AppError to correct status code', async () => {
       const ctx = mockContext('org-1', 'user-1');
       (getContext as jest.Mock<AnyFn>).mockReturnValue(ctx);

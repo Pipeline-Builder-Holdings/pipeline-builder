@@ -314,9 +314,9 @@ Four channels:
 | Channel | Target | Behaviour |
 |---|---|---|
 | `slack` | Slack incoming-webhook URL | Rendered as a coloured attachment — red critical, yellow warning, plus a ✅ on resolve |
-| `webhook` | any HTTPS endpoint | Receives the Alertmanager payload unchanged |
+| `webhook` | any HTTPS endpoint | Receives the Alertmanager payload unchanged, **signed** (see below) |
 | `in-app` | none | Appends a row to the org's inbox (`/dashboard/inbox?tab=messages`), authored by the system org |
-| `email` | an address | ops-center hands it to platform's relay (the alert-email leg) — **only works when `EMAIL_ENABLED=true`**. A retried webhook does not re-send an identical (alert, recipient) email inside the dedupe window |
+| `email` | an address | ops-center hands it to platform's relay (the alert-email leg) — **only works when `EMAIL_ENABLED=true`**, and only to a **confirmed** address (see below) |
 
 Each destination carries a `minSeverity` and an enabled flag. Targets are
 **masked on read-back** because a webhook URL is itself a credential: a Slack or
@@ -336,7 +336,51 @@ write is audited (`alert.destination.create`, `.update`, `.delete`, `.restore`,
 bounded timeout (`ALERT_DELIVERY_TIMEOUT_MS`, 5 s). This is the only place in the
 product where the platform email switch is visible to an org admin: an `email`
 destination reports the skip reason `email-disabled` rather than claiming
-success.
+success. One test per destination per **60 seconds** (shared by the replicas
+through Redis); a second one inside the minute answers `429`.
+
+**Email addresses are confirmed before they receive anything.** Adding an `email`
+destination, or changing its address, mails ONE confirmation link to the address
+(platform writes the mail; the destination's admin chooses only the address).
+The link opens `/alerts/confirm`, which confirms only when its owner presses the
+button — a mail scanner opening the link confirms nothing — and it works once,
+for 24 hours. Until then the row reads **Pending confirmation** (or
+**Confirmation link expired**), no alert and no test is sent to it (a test answers
+`409`), and **Resend confirmation** mails a fresh link (once a minute). An address
+that belongs to an active member of the org is confirmed at once, with no mail.
+Confirmation is audited `alert.destination.verify`, a resend
+`alert.destination.verify.resend`.
+
+**Webhook deliveries are signed.** A `webhook` destination gets an HMAC signing
+secret when it is created; the dashboard shows it **once**, and **Rotate secret**
+replaces it (shown once again; audited `alert.destination.secret.rotate`). Every
+delivery carries two headers:
+
+- `X-PB-Timestamp`: the send time in unix seconds;
+- `X-PB-Signature`: `sha256=` and the hex HMAC-SHA256, under the secret, of
+  `<X-PB-Timestamp>.<raw request body>`.
+
+To verify, recompute the HMAC over the timestamp, a `.`, and the raw body exactly
+as received, compare it with the header in constant time, and reject a timestamp
+more than five minutes from your clock: the timestamp is inside the HMAC, so a
+replayed delivery cannot be given a fresh one. The same scheme signs the quota
+`quota.threshold` webhook, compliance notification webhooks and plugin security
+notice webhooks.
+
+```js
+const expected = 'sha256=' + crypto.createHmac('sha256', secret)
+  .update(`${req.headers['x-pb-timestamp']}.${rawBody}`).digest('hex');
+const fresh = Math.abs(Date.now() / 1000 - Number(req.headers['x-pb-timestamp'])) <= 300;
+const ok = fresh && crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(req.headers['x-pb-signature']));
+```
+
+**Delivery is at most once per episode, and a failure is retried.** The relay
+delivers up to 8 destinations at a time and claims each (alert fingerprint,
+status, `startsAt`, destination) in Redis before sending, keeping the claim
+only on success. When any delivery fails it answers Alertmanager `503`, so the
+group is retried, and the retry sends only what failed. A resolve followed by a
+re-fire is a new episode (new `startsAt`) and pages again. The window is
+`ALERT_DELIVERY_DEDUPE_TTL_MS` (10 minutes).
 
 ### What actually fires per-org
 
@@ -444,7 +488,7 @@ Settings, stored one row per org in `plugin_security_notification_prefs`
 | Pipeline owners | `notify_pipeline_owners` | `true` | Whether the org's pipeline writers (`pipelines:write`) hear about the versions their pipelines run: the pipeline lines of N31, N32, N33, and the remediation notices N37 (as an affected organization) and N38 |
 | Rescan delivery | `digest_mode` | `immediate` | `immediate`, `daily` or `weekly`. Applies to N31 only |
 | Webhook URL | `webhook_url` | none | **https only**, validated in the browser and again on the server |
-| Webhook signing secret | `webhook_secret` | none | Encrypted under the org's key, never returned — the UI shows only "set" / "not set". Each delivery is signed `X-PB-Signature: sha256=…` |
+| Webhook signing secret | `webhook_secret` | none | Encrypted under the org's key, never returned — the UI shows only "set" / "not set". Each delivery is signed with `X-PB-Timestamp` and `X-PB-Signature: sha256=…` over `timestamp.body` (see [verifying a signed webhook](#organization-alert-destinations)) |
 | External address | `external_email_enc` | none | One address outside the org, encrypted at rest and shown only masked |
 
 **The external address is verify-on-add.** Saving a new address emails a

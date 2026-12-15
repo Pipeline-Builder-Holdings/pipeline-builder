@@ -45,6 +45,8 @@ jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipe
   incCounter: jest.fn<AnyFn>(),
 }));
 
+const { tagRouteGate } = jest.requireActual('@pipeline-builder/api-core') as { tagRouteGate: <T>(gate: T, tag: { kind: 'stepUp' }) => T };
+
 type Res = { status: (n: number) => { json: (b: unknown) => void } };
 const audited = jest.fn<AnyFn>();
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
@@ -52,6 +54,9 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   sendBadRequest: (res: Res, message: string, code?: string) => res.status(400).json({ success: false, message, code }),
   sendError: (res: Res, status: number, message: string, code?: string) => res.status(status).json({ success: false, message, code }),
   getParam: (params: Record<string, string>, key: string) => params[key],
+  // A real sweep takes a step-up (admin-storage-gate.test.ts holds that gate);
+  // passed here, tagged like the real one so `gateWhen` accepts it.
+  requireStepUp: tagRouteGate((_req: unknown, _res: unknown, next: () => void) => next(), { kind: 'stepUp' }),
   audited: (action: string) => {
     audited(action);
     return (_req: unknown, _res: unknown, next: () => void) => next();

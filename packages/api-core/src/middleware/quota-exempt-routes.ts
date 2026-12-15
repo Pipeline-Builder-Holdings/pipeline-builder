@@ -71,6 +71,16 @@ export const QUOTA_EXEMPT_ROUTES: readonly QuotaExemptRoute[] = [
     path: /^\/reports\/execution\/stream\/ticket$/,
     reason: 'SSE ticket mint for the live execution-status channel; re-minted on every reconnect.',
   },
+  {
+    method: 'GET',
+    path: /^\/ask-agent\/providers$/,
+    reason: 'The Ask panel\'s provider picker, read every time the drawer opens; configuration only, no model call.',
+  },
+  {
+    method: 'GET',
+    path: /^\/ask-agent\/availability$/,
+    reason: 'The Ask panel\'s availability probe, read every time the drawer opens; configuration only, no model call (capped per user).',
+  },
 ];
 
 /** Whether `method` + `path` (a request path or a route-table pattern) is quota-exempt. */

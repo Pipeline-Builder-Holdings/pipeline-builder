@@ -85,6 +85,12 @@ const mockAuditRecord = jest.fn<AnyFn>();
 const mockPlanFindOne = jest.fn<(...args: unknown[]) => any>();
 const mockPlanFindById = jest.fn<(...args: unknown[]) => any>();
 
+// The conversion credit: observed, so a DOWNGRADE is shown not to count.
+const mockAttributeConversion = jest.fn<(...args: unknown[]) => Promise<boolean>>().mockResolvedValue(false);
+jest.unstable_mockModule('../src/helpers/offers-outcome.js', () => ({
+  attributeConversion: mockAttributeConversion,
+}));
+
 jest.unstable_mockModule('../src/models/plan.js', () => ({
   SELLABLE_PLAN_FILTER: { isActive: true, tier: { $ne: 'unlimited' } },
   Plan: {
@@ -722,6 +728,28 @@ describe('PUT /subscriptions/:id', () => {
     await handler(req, res);
 
     expect(mockSendError).toHaveBeenCalledWith(res, 404, 'Plan not found', 'NOT_FOUND');
+  });
+
+  it('credits an offer conversion for an UPGRADE (a higher tier)', async () => {
+    const sub = makeSubscription({ planId: 'pro-plan' });
+    mockSubscriptionFindOne.mockResolvedValue(sub);
+    mockPlanFindOne.mockResolvedValue({ _id: 'enterprise', name: 'Enterprise', tier: 'enterprise', isActive: true });
+    mockPlanFindById.mockReturnValue({ lean: jest.fn<AnyFn>().mockResolvedValue({ tier: 'pro' }) });
+    await handler(mockReq({ params: { id: '64b000000000000000000001' } }), mockRes());
+    await new Promise((r) => setImmediate(r));
+    expect(mockPlanFindById).toHaveBeenCalledWith('pro-plan');
+    expect(mockAttributeConversion).toHaveBeenCalledWith('org-1', { kind: 'tier', sku: 'enterprise' });
+  });
+
+  it('does NOT credit a DOWNGRADE as an offer conversion', async () => {
+    const sub = makeSubscription({ planId: 'business-plan' });
+    mockSubscriptionFindOne.mockResolvedValue(sub);
+    mockValidateBody.mockReturnValue({ ok: true, value: { planId: 'pro-plan' } });
+    mockPlanFindOne.mockResolvedValue({ _id: 'pro-plan', name: 'Pro', tier: 'pro', isActive: true });
+    mockPlanFindById.mockReturnValue({ lean: jest.fn<AnyFn>().mockResolvedValue({ tier: 'business' }) });
+    await handler(mockReq({ params: { id: '64b000000000000000000001' } }), mockRes());
+    await new Promise((r) => setImmediate(r));
+    expect(mockAttributeConversion).not.toHaveBeenCalled();
   });
 
   it('captures correct old planId in billing event', async () => {

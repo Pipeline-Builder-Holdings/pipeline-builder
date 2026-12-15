@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { incCounter, observe } from '@pipeline-builder/api-server';
+import { aiRequestCode, incCounter, observe, recordAiRequest, recordAiRequestTokens } from '@pipeline-builder/api-server';
 
 /**
  * Who served a turn, as the metrics label it. `provider`/`model` are the RESOLVED
@@ -19,45 +19,43 @@ export interface AiMetricLabels {
 }
 
 /**
- * How a turn ended. `scheduled_off`: the Platform model is outside its window,
+ * How a turn ended. `ask_disabled`: the deployment turned Ask off
+ * (`ASK_AGENT_ENABLED=false`), refused with 503 `ASK_DISABLED` before anything was
+ * resolved. `scheduled_off`: the Platform model is outside its window,
  * refused with 503 `PLATFORM_MODEL_SCHEDULED_OFF`. `ask_scheduled_off`: Ask is
  * outside its own window (`ASK_AGENT_SCHEDULE_*`), refused with 503
- * `ASK_SCHEDULED_OFF` before anything was resolved. Both are deliberate
+ * `ASK_SCHEDULED_OFF` before anything was resolved. All three are deliberate
  * settings, kept apart from `error` so an error-ratio alert does not page every
  * evening.
  */
-export type AiOutcome = 'success' | 'error' | 'aborted' | 'scheduled_off' | 'ask_scheduled_off';
+export type AiOutcome = 'success' | 'error' | 'aborted' | 'scheduled_off' | 'ask_scheduled_off' | 'ask_disabled';
 
 /**
  * Emit AI request metrics for one turn, so on-call can see provider brownouts and
- * spend. `key_source` lets the operator alerts watch the Platform model only: a
- * tenant's bad key must never page anyone.
+ * spend: api-server's `recordAiRequest`, the shape pipeline and plugin generations
+ * emit too. `key_source` lets the operator alerts watch the Platform model only (a
+ * tenant's bad key must never page anyone); `code` is `none` unless the turn
+ * failed, else the bounded code of `error` (`RATE_LIMIT_EXCEEDED`, `TIMEOUT`,
+ * `AI_OUTPUT_INVALID`, …; `unknown` without one).
  */
-export function recordAi(route: string, served: AiMetricLabels, outcome: AiOutcome, startedAt: number): void {
-  const provider = served.provider ?? 'unresolved';
-  const model = served.model ?? 'unresolved';
-  incCounter('ai_requests_total', { route, provider, model, outcome, key_source: served.keySource ?? 'unresolved' });
-  if (outcome === 'success') {
-    observe('ai_generation_duration_seconds', { route, provider, model }, (Date.now() - startedAt) / 1000);
-  }
+export function recordAi(route: string, served: AiMetricLabels, outcome: AiOutcome, startedAt: number, error?: unknown): void {
+  recordAiRequest(route, served, outcome, startedAt, aiRequestCode(outcome !== 'success' && outcome !== 'aborted', error));
 }
 
 /**
- * Token accounting for one call. Labelled by the org's TIER and whose key paid,
- * not by org id: an org label would be a series per tenant, while tier × key source
- * answers the capacity question ("what is the free tier costing us on platform
- * keys?"). Per-ORG token totals live on the call's audit row instead, where they
- * can be queried per tenant without a Prometheus series each.
+ * Token accounting for one call (api-server `recordAiRequestTokens`). Labelled by
+ * the org's TIER and whose key paid, not by org id: an org label would be a series
+ * per tenant, while tier × key source answers the capacity question ("what is the
+ * free tier costing us on platform keys?"). Per-ORG token totals live on the
+ * call's audit row instead, where they can be queried per tenant without a
+ * Prometheus series each.
  */
 export function recordAiTokens(
   route: string,
   served: AiMetricLabels & { tier?: string },
   tokens: { inputTokens: number; outputTokens: number; cachedInputTokens: number },
 ): void {
-  const base = { route, provider: served.provider ?? 'unresolved', key_source: served.keySource ?? 'unknown', tier: served.tier ?? 'unknown' };
-  incCounter('ai_tokens_total', { ...base, kind: 'input' }, tokens.inputTokens);
-  incCounter('ai_tokens_total', { ...base, kind: 'output' }, tokens.outputTokens);
-  if (tokens.cachedInputTokens > 0) incCounter('ai_tokens_total', { ...base, kind: 'cached_input' }, tokens.cachedInputTokens);
+  recordAiRequestTokens(route, served, tokens);
 }
 
 /** Token counts, as every AI call in this service reports them. */
@@ -88,6 +86,15 @@ export function recordAskFeedback(rating: 'up' | 'down', grounded: boolean): voi
 }
 
 /**
+ * The reason a reader gave after a thumbs-down (`ask_feedback_reason_total`):
+ * one bounded label from the request schema's ASK_FEEDBACK_REASONS allowlist. The docs
+ * involved go to the audit trail, like the vote's.
+ */
+export function recordAskFeedbackReason(reason: 'wrong' | 'outdated' | 'unanswered'): void {
+  incCounter('ask_feedback_reason_total', { reason });
+}
+
+/**
  * A help search that returned nothing.
  *
  * A COUNT only. The query text is what would make this directly actionable, and
@@ -109,6 +116,26 @@ export function recordHelpSearchMiss(): void {
 export function recordRetrieval(route: string, hits: number): void {
   observe('ask_retrieval_hits', { route }, hits);
   if (hits === 0) incCounter('ask_retrieval_empty_total', { route });
+}
+
+/** How one agent tool call ended: a result, a result that declined (`error` set), or a thrown error. */
+export type ToolCallOutcome = 'ok' | 'declined' | 'error';
+
+/**
+ * One agent tool call settled (`ask_tool_calls_total{tool,outcome}`), and how
+ * long it ran (`ask_tool_duration_seconds{tool,outcome}`) when its start was seen.
+ */
+export function recordToolCall(tool: string, outcome: ToolCallOutcome, startedAt?: number): void {
+  incCounter('ask_tool_calls_total', { tool, outcome });
+  if (startedAt !== undefined) observe('ask_tool_duration_seconds', { tool, outcome }, (Date.now() - startedAt) / 1000);
+}
+
+/** Why a turn ended without a whole answer: cut at the output cap, or out of agent steps while still calling tools. */
+export type TurnIncomplete = 'length' | 'step-limit';
+
+/** A turn that ended short (`ask_turn_incomplete_total{route,reason}`). */
+export function recordTurnIncomplete(route: string, reason: TurnIncomplete): void {
+  incCounter('ask_turn_incomplete_total', { route, reason });
 }
 
 /** Seconds from the turn's start to the first answer token (`ai_ttft_seconds`) — what the reader waits on. */

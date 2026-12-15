@@ -127,6 +127,8 @@ export interface AccountPlanInput {
   yes?: boolean;
   /** `--permissions-boundary`: an IAM permissions boundary for EVERY role. */
   permissionsBoundary?: string;
+  /** `--alarm-topic`: the SNS topic the reporting alarms notify. */
+  alarmTopic?: string;
   /** `--bootstrap`: `cdk bootstrap` the home region (the template bucket) and, with --deploy, every allowlisted region that needs it. */
   bootstrap?: boolean;
   /** `--deploy` and its options (each needs it). */
@@ -159,6 +161,8 @@ export interface RunnerDeployPlan {
 
 const QUALIFIER_RE = /^[A-Za-z0-9]{1,10}$/;
 const BOUNDARY_RE = /^arn:[a-z-]+:iam::\d{12}:policy\/.+$/;
+/** An SNS topic ARN, as the account stack's AlarmTopicArn parameter accepts it. */
+const SNS_TOPIC_RE = /^arn:[a-z-]+:sns:[a-z0-9-]+:\d{12}:[A-Za-z0-9_-]{1,256}$/;
 const PULL_HOST_RE = /^[A-Za-z0-9.-]+(:[0-9]{1,5})?$/;
 
 export interface AccountPlan {
@@ -191,6 +195,8 @@ export interface AccountPlan {
   yes: boolean;
   /** '' = none. */
   permissionsBoundaryArn: string;
+  /** The SNS topic the reporting alarms notify; '' = none. */
+  alarmTopicArn: string;
   /** --bootstrap. */
   bootstrap: boolean;
   /** The CDK bootstrap qualifier of the home region's template bucket (and the deploy regions'). */
@@ -267,6 +273,9 @@ export function planAccount(input: AccountPlanInput): AccountPlan {
   const boundary = input.permissionsBoundary ?? '';
   if (boundary && !BOUNDARY_RE.test(boundary)) throw new ValidationError(`--permissions-boundary "${boundary}" is not an IAM policy ARN`, 'permissions-boundary');
   if (input.dora && !reporting) throw new ValidationError('--dora needs reporting (drop --no-reporting)', 'dora');
+  const alarmTopic = (input.alarmTopic ?? '').trim();
+  if (alarmTopic && !reporting) throw new ValidationError('--alarm-topic needs reporting (drop --no-reporting)', 'alarm-topic');
+  if (alarmTopic && !SNS_TOPIC_RE.test(alarmTopic)) throw new ValidationError(`--alarm-topic "${alarmTopic}" is not an SNS topic ARN`, 'alarm-topic');
   const qualifier = input.cdkQualifier ?? DEFAULT_CDK_QUALIFIER;
   if (!QUALIFIER_RE.test(qualifier)) throw new ValidationError(`--cdk-qualifier "${qualifier}" must be 1-10 letters or digits (cdk bootstrap --qualifier)`, 'cdk-qualifier');
   const deploy = planDeploy(input, qualifier);
@@ -297,6 +306,7 @@ export function planAccount(input: AccountPlanInput): AccountPlan {
     makeDefault: !!input.default,
     yes: !!input.yes,
     permissionsBoundaryArn: boundary,
+    alarmTopicArn: alarmTopic,
     bootstrap: !!input.bootstrap,
     qualifier,
     ...(deploy ? { deploy } : {}),
@@ -417,7 +427,7 @@ export function describePlan(plan: AccountPlan, bundleSha256?: string): Record<s
     regions: plan.regions,
     pipelinePrefixes: plan.prefixes ?? '(derived from your org\'s registered pipeline names at setup)',
     runner: plan.runner,
-    reporting: plan.reporting ? { dora: plan.dora, eventPattern: plan.prefixes ? reportingEventPattern(plan.prefixes) : '(filtered to the derived prefixes)', forwarders: forwarderRegions(plan) } : false,
+    reporting: plan.reporting ? { dora: plan.dora, alarmTopic: plan.alarmTopicArn || '(none: the alarms show in the CloudWatch console only)', eventPattern: plan.prefixes ? reportingEventPattern(plan.prefixes) : '(filtered to the derived prefixes)', forwarders: forwarderRegions(plan) } : false,
     permissionsBoundary: plan.permissionsBoundaryArn || '(none)',
     ...(plan.runner ? {
       entryPoint: plan.apiGateway ? 'api-gateway' : 'function-url',
@@ -870,6 +880,7 @@ async function checkAccount(plan: AccountPlan, deps: AccountDeps, account: Accou
 const RESTATED_SETTINGS: ReadonlyArray<readonly [parameter: string, flag: string]> = [
   ['EntryPoint', '--api-gateway'], ['AllowedIps', '--allow-ip'], ['EnableWaf', '--no-waf'], ['WafRateLimit', '--waf-rate-limit'],
   ['EnableReporting', '--no-reporting'], ['DoraEnabled', '--dora'], ['PermissionsBoundaryArn', '--permissions-boundary'],
+  ['AlarmTopicArn', '--alarm-topic'],
   ['EnableDeploy', '--deploy'], ['CdkQualifier', '--cdk-qualifier'], ['DeployTimeoutMinutes', '--deploy-timeout'],
   ['DeployConcurrency', '--deploy-concurrency'], ['RegistryPullHost', '--registry-pull-host'],
   ['EnableSelfUpgrade', '--self-upgrade'], ['SelfUpgradeMinReleaseAgeHours', '--self-upgrade-min-release-age'],
@@ -1089,6 +1100,7 @@ export async function setupAccountFlow(plan: AccountPlan, deps: AccountDeps): Pr
     reporting: plan.reporting,
     reportingSecretName: reportingSecret,
     dora: plan.dora,
+    alarmTopicArn: plan.alarmTopicArn,
     renewSecretNames,
     permissionsBoundaryArn: plan.permissionsBoundaryArn,
     ...(plan.deploy ? {
@@ -1680,6 +1692,7 @@ async function runConnector(kind: keyof typeof READY_COMMANDS, options: Record<s
         generateKey: options.generateKey,
         default: options.default,
         permissionsBoundary: options.permissionsBoundary,
+        alarmTopic: options.alarmTopic,
         bootstrap: options.bootstrap,
         deploy: options.deploy,
         requireBootstrap: options.requireBootstrap,
@@ -1766,6 +1779,7 @@ export function setupAccount(program: Command): void {
     .option('--generate-key', 'If your organization has no connector signing key yet, generate one (step-up) instead of stopping', false)
     .option('--default', 'Make this connector your organization\'s default (step-up): deploys, the Source connection list and repository reads use it when nobody chooses one', false)
     .option('--permissions-boundary <arn>', 'An IAM permissions boundary for EVERY role in the connector\'s stacks')
+    .option('--alarm-topic <arn>', 'Reporting: the SNS topic the events alarms (refused events, Lambda errors, an over-age DLQ) notify. Without it they show in the CloudWatch console only')
     .option('--bootstrap', 'cdk bootstrap (these credentials) the home region when it has no template bucket, and with --deploy each allowlisted region that needs it', false)
     .option('--cdk-qualifier <qualifier>', `The regions' CDK bootstrap qualifier (default ${DEFAULT_CDK_QUALIFIER})`)
     .option('--deploy', 'Let the platform deploy never-deployed pipelines through this connector (a deploy CodeBuild project; needs the registry-push secret). Without it, deploys are off', false)

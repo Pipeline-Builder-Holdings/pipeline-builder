@@ -179,7 +179,7 @@ function OrgDetail({ orgId }: { orgId: string }) {
         <LoadingSpinner />
       ) : (
         <>
-          <TabBar items={[...ORG_TABS]} activeId={activeTab} onSelect={(tabId) => changeTab(tabId as OrgTab)} className="mb-4" />
+          <TabBar ariaLabel="Organization sections" items={[...ORG_TABS]} activeId={activeTab} onSelect={(tabId) => changeTab(tabId as OrgTab)} className="mb-4" />
 
           {activeTab === 'configuration' && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

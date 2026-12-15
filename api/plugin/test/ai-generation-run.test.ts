@@ -13,7 +13,7 @@
  *  - The Platform model NAMED outside its window → 503 `PLATFORM_MODEL_SCHEDULED_OFF`,
  *    settled with the `scheduled_off` outcome.
  *  - A named provider with an org key works in both states; the request's
- *    `providerRegion` (else the org's saved region) reaches Amazon Bedrock.
+ *    own key's `providerRegion` reaches Amazon Bedrock; an org key stays in its saved region.
  *  - `ai_requests_total` carries `key_source`.
  */
 
@@ -57,21 +57,27 @@ const BEDROCK_ORG_KEY = `ABSK${'Q'.repeat(32)}`;
 const fetchOrgAIKey = jest.fn(async (_orgId: string, provider: string) =>
   (provider === 'amazon-bedrock' ? { apiKey: BEDROCK_ORG_KEY, region: 'us-east-1' } : { apiKey: 'k'.repeat(24) }));
 
+const recordAudit = jest.fn();
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
+  recordAudit,
   assertOrgAIEnabled: async () => ({ aiEnabled: true, providers: orgProviders }),
   fetchOrgAIKey,
 }));
 const incCounter = jest.fn();
-jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', {
+// The shared run (api-server `AiGenerationRun`) is the REAL one; its metrics go
+// through the service's `incCounter`, observed here.
+jest.unstable_mockModule('@pipeline-builder/api-server', async () => stubModule('@pipeline-builder/api-server', {
   incCounter,
   observe: () => undefined,
+  AiGenerationRun: (await import('@pipeline-builder/api-server/lib/api/ai-generation-run.js')).AiGenerationRun,
+  createAiRequestMetrics: (await import('@pipeline-builder/api-server/lib/api/ai-request-metrics.js')).createAiRequestMetrics,
 }));
 
 
 const { readEveryAiCoreSetting } = await import('@pipeline-builder/ai-core');
-const { GenerationRun } = await import('../src/services/ai-generation-run.js');
+const { newGenerationRun } = await import('../src/services/ai-generation-run.js');
 
-const newRun = () => new GenerationRun({ route: 'generate', orgId: 'test-org', userId: 'u-1', promptLength: 16 });
+const newRun = () => newGenerationRun({ route: 'generate', orgId: 'test-org', userId: 'u-1', promptLength: 16 });
 
 // 2026-12-14 is a Monday; New York is on EST (UTC-5).
 const MON_0600_EST = new Date('2026-12-14T11:00:00Z');
@@ -87,7 +93,7 @@ function scheduleWeekdays(): void {
 /** The `ai_requests_total` increments so far. */
 const requestMetrics = () => incCounter.mock.calls.filter(([name]) => name === 'ai_requests_total').map(([, labels]) => labels);
 
-describe('GenerationRun model selection: the Platform model while available, else a named provider and key', () => {
+describe('newGenerationRun model selection: the Platform model while available, else a named provider and key', () => {
   beforeAll(() => { readEveryAiCoreSetting(); });
   beforeEach(() => {
     jest.clearAllMocks();
@@ -138,7 +144,7 @@ describe('GenerationRun model selection: the Platform model while available, els
     let error: unknown;
     await run.run({ provider: 'platform-bedrock' }, jest.fn<AnyFn>()).catch((e: unknown) => { error = e; });
     expect(error).toMatchObject({ statusCode: 503, code: 'PLATFORM_MODEL_SCHEDULED_OFF' });
-    run.fail({ error });
+    await run.fail({ error });
     expect(requestMetrics()).toEqual([expect.objectContaining({ outcome: 'scheduled_off', key_source: 'unresolved' })]);
   });
 
@@ -155,9 +161,9 @@ describe('GenerationRun model selection: the Platform model while available, els
     expect(requestMetrics()).toEqual([expect.objectContaining({ provider: 'anthropic', key_source: 'org' })]);
   });
 
-  it('an org Amazon Bedrock key runs in the request\'s providerRegion, else the org\'s saved region', async () => {
+  it('an org Amazon Bedrock key runs in the org\'s saved region: a request\'s providerRegion never moves it', async () => {
     await newRun().run({ provider: 'amazon-bedrock', providerRegion: 'eu-west-1' }, async (s) => s);
-    expect(createAmazonBedrock).toHaveBeenLastCalledWith(expect.objectContaining({ region: 'eu-west-1' }));
+    expect(createAmazonBedrock).toHaveBeenLastCalledWith(expect.objectContaining({ region: 'us-east-1' }));
     await newRun().run({ provider: 'amazon-bedrock' }, async (s) => s);
     expect(createAmazonBedrock).toHaveBeenLastCalledWith(expect.objectContaining({ region: 'us-east-1' }));
   });
@@ -173,5 +179,16 @@ describe('GenerationRun model selection: the Platform model while available, els
     const attempt = jest.fn<AnyFn>().mockRejectedValue(Object.assign(new Error('overloaded'), { statusCode: 529 }));
     await expect(newRun().run({}, attempt)).rejects.toThrow('overloaded');
     expect(attempt).toHaveBeenCalledTimes(1);
+  });
+
+  it('settles as one plugin.ai.generate row with the plugin prompt version', async () => {
+    const run = newRun();
+    await run.run({}, async () => undefined);
+    run.succeed({ inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 });
+    expect(recordAudit).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.ai.generate',
+      targetType: 'plugin',
+      details: expect.objectContaining({ ai: expect.objectContaining({ promptVersion: expect.stringMatching(/^plugin-generate@/) }) }),
+    }));
   });
 });

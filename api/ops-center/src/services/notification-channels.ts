@@ -44,6 +44,7 @@ import { schema, withTenantTx } from '@pipeline-builder/pipeline-data';
 
 import { fetchEmailEnabled, sendAlertEmail } from './platform-client.js';
 import { config } from '../config/index.js';
+import { claimDelivery, releaseDelivery } from '../utils/delivery-claim.js';
 
 export type { ChannelTarget, NotificationPriority };
 
@@ -214,14 +215,18 @@ export function setEmailEnabledForTests(v: boolean | null): void {
 }
 
 /** At-least-once dedupe window for email. Alertmanager retries the webhook, so
- *  an identical (alert, recipient) email inside this window is suppressed. The
- *  send itself goes through platform's email relay (the `alert` leg). */
+ *  an identical (alert episode, recipient) email inside this window is
+ *  suppressed — across replicas, through the Redis claim store (in-process
+ *  without Redis). The send itself goes through platform's email relay (the
+ *  `alert` leg). */
 const emailChannel = createEmailChannel<AlertNotification>({
   enabled: () => {
     refreshEmailEnabled();
     return emailEnabled !== false;
   },
-  dedupeTtlMs: config.observability.alertEmailDedupeTtlMs,
+  dedupeTtlMs: config.observability.alertDeliveryDedupeTtlMs,
+  claim: (key, ttlMs) => claimDelivery(`email:${key}`, ttlMs),
+  release: (key) => releaseDelivery(`email:${key}`),
   send: (req) => sendAlertEmail({ orgId: req.orgId ?? '', to: req.to ?? '', subject: req.subject, text: req.text }),
 });
 

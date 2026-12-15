@@ -22,7 +22,7 @@
  */
 
 /** Max Dockerfile text read (bytes). Larger inputs are truncated, never parsed whole. */
-const MAX_DOCKERFILE_CHARS = 256 * 1024;
+export const MAX_DOCKERFILE_CHARS = 256 * 1024;
 
 interface Stage {
   /** Lowercased `AS` alias, if any. */

@@ -30,7 +30,8 @@ export function AskModelSettings({ ai, repoToken, onRepoTokenChange, busy, defau
       summaryClassName="cursor-pointer list-none w-full flex items-center gap-2 px-3 py-2 text-xs font-medium text-fg-muted hover:text-fg"
       bodyClassName="px-3 pb-3 pt-1 space-y-3 border-t border-default"
     >
-      <AiProviderModelPicker ai={ai} disabled={busy} />
+      {/* The conversation already says why no provider is chosen. */}
+      <AiProviderModelPicker ai={ai} disabled={busy} hideNotice />
       <FormField
         label="Private repository token"
         hint="Sent with this conversation only, so the agent can analyse a private repo you name. It is never shown to the model and is not stored."

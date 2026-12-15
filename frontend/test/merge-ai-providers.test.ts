@@ -112,3 +112,15 @@ describe('pickDefaultProvider', () => {
     expect(pickDefaultProvider(merged, null)).toBeUndefined();
   });
 });
+
+describe('mergeAIProviders inside a team', () => {
+  it('lists a key the team inherits from its parent as an org key, with its region', () => {
+    const team = { success: true, statusCode: 200, data: {
+      providers: {}, aiEnabled: true,
+      inherited: { providers: { openai: { fromOrgId: 'p1' }, 'amazon-bedrock': { fromOrgId: 'p1', region: 'eu-west-1' } } },
+    } } as never;
+    const merged = mergeAIProviders(null, team);
+    expect(merged.find((p) => p.id === 'openai')).toMatchObject({ source: 'org' });
+    expect(merged.find((p) => p.id === 'amazon-bedrock')).toMatchObject({ source: 'org', orgRegion: 'eu-west-1' });
+  });
+});

@@ -99,6 +99,12 @@ const EXCEPTIONS: RouteCoverageException[] = [
   },
   {
     method: 'POST',
+    path: '/billing/offers/unsubscribe',
+    waive: 'all',
+    reason: 'RFC 8058 one-click unsubscribe: the mail client posts it with no session, so no permission can apply. Authorized by a random single-account token stored hashed on the offer row. The consent change is audited where it is made: quota records `quota.notice_settings.update` with `via: email-unsubscribe`.',
+  },
+  {
+    method: 'POST',
     path: '/billing/subscriptions/checkout',
     waive: 'audit',
     reason: 'Mints a provider-hosted Checkout URL; nothing is persisted locally — the subscription (and its billing.subscription.create audit) is written by the customer.subscription.created webhook.',

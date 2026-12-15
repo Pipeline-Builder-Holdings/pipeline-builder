@@ -102,8 +102,20 @@ describe('createWebhookChannel', () => {
     expect(ctl.options?.headers).not.toHaveProperty('X-PB-Signature');
 
     await channel.deliver(MESSAGE, { value: 'https://hooks.example.com/x', secret: 's3cr3t' });
-    const expected = `sha256=${createHmac('sha256', 's3cr3t').update(ctl.body as string).digest('hex')}`;
+    const ts = ctl.options?.headers['X-PB-Timestamp'] as string;
+    expect(ts).toMatch(/^\d{10}$/);
+    const expected = `sha256=${createHmac('sha256', 's3cr3t').update(`${ts}.${ctl.body as string}`).digest('hex')}`;
     expect(ctl.options?.headers['X-PB-Signature']).toBe(expected);
+  });
+
+  it('covers the timestamp with the signature, so a replay under a new timestamp fails to verify', async () => {
+    await channel.deliver(MESSAGE, { value: 'https://hooks.example.com/x', secret: 's3cr3t' });
+    const ts = Number(ctl.options?.headers['X-PB-Timestamp']);
+    expect(Math.abs(ts - Math.floor(Date.now() / 1000))).toBeLessThanOrEqual(5);
+    const bodyOnly = `sha256=${createHmac('sha256', 's3cr3t').update(ctl.body as string).digest('hex')}`;
+    expect(ctl.options?.headers['X-PB-Signature']).not.toBe(bodyOnly);
+    const otherTs = `sha256=${createHmac('sha256', 's3cr3t').update(`${ts + 60}.${ctl.body as string}`).digest('hex')}`;
+    expect(ctl.options?.headers['X-PB-Signature']).not.toBe(otherTs);
   });
 
   it('treats a 3xx as a refused redirect — a failed delivery, never a false green', async () => {
@@ -177,6 +189,44 @@ describe('createEmailChannel', () => {
   it('dedupes a repeat of the same (dedupeKey, target) inside the window', async () => {
     const send = jest.fn<() => Promise<boolean>>(async () => true);
     const channel = createEmailChannel({ send, dedupeTtlMs: 60_000 });
+
+    await expect(channel.deliver(MESSAGE, { value: 'ops@acme.com' })).resolves.toEqual({ ok: true });
+    await expect(channel.deliver(MESSAGE, { value: 'ops@acme.com' })).resolves.toEqual({ ok: true, skipped: true });
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('dedupes through an injected shared claim store (one store across replicas)', async () => {
+    const held = new Set<string>();
+    const claim = jest.fn(async (key: string, _ttl: number) => { if (held.has(key)) return false; held.add(key); return true; });
+    const release = jest.fn(async (key: string) => { held.delete(key); });
+    const send = jest.fn<() => Promise<boolean>>(async () => true);
+    // Two channels stand in for two replicas: each has its own in-process Map.
+    const a = createEmailChannel({ send, dedupeTtlMs: 60_000, claim, release });
+    const b = createEmailChannel({ send, dedupeTtlMs: 60_000, claim, release });
+
+    await expect(a.deliver(MESSAGE, { value: 'ops@acme.com' })).resolves.toEqual({ ok: true });
+    await expect(b.deliver(MESSAGE, { value: 'ops@acme.com' })).resolves.toEqual({ ok: true, skipped: true });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(claim).toHaveBeenCalledWith('fp-1:ops@acme.com', 60_000);
+  });
+
+  it('releases the shared claim when the send fails, so a retry on any replica sends', async () => {
+    const held = new Set<string>();
+    const claim = async (key: string) => { if (held.has(key)) return false; held.add(key); return true; };
+    const release = async (key: string) => { held.delete(key); };
+    const send = jest.fn<() => Promise<boolean>>().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const a = createEmailChannel({ send, dedupeTtlMs: 60_000, claim, release });
+    const b = createEmailChannel({ send, dedupeTtlMs: 60_000, claim, release });
+
+    await expect(a.deliver(MESSAGE, { value: 'ops@acme.com' })).resolves.toEqual({ ok: false, error: 'email-send-failed' });
+    await expect(b.deliver(MESSAGE, { value: 'ops@acme.com' })).resolves.toEqual({ ok: true });
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it('falls back to the in-process window when the claim store throws', async () => {
+    const claim = async () => { throw new Error('redis down'); };
+    const send = jest.fn<() => Promise<boolean>>(async () => true);
+    const channel = createEmailChannel({ send, dedupeTtlMs: 60_000, claim });
 
     await expect(channel.deliver(MESSAGE, { value: 'ops@acme.com' })).resolves.toEqual({ ok: true });
     await expect(channel.deliver(MESSAGE, { value: 'ops@acme.com' })).resolves.toEqual({ ok: true, skipped: true });

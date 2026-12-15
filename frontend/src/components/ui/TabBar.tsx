@@ -29,8 +29,9 @@ interface TabBarProps {
    * pair. Without it the tabs still work; they just can't point at a panel.
    */
   idPrefix?: string;
-  /** Accessible name for the tab list (e.g. "Report sections"). */
-  ariaLabel?: string;
+  /** Accessible name for the tab list (e.g. "Report sections"). Required: an
+   *  unnamed bar is announced as an anonymous "tab list". */
+  ariaLabel: string;
   /**
    * `underline` (default): the page-level tab bar. `pill`: a compact, wrapping
    * row of rounded tabs for a SECOND level under an underline bar (the

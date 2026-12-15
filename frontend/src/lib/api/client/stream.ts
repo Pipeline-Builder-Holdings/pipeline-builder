@@ -1,6 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { config } from '../../config';
 import { ApiError, StepUpRequiredError } from '../errors';
 import { API_URL, isAccessTokenRefusal, isMfaErrorCode, isStepUpErrorCode, parseRetryAfterSeconds } from '../util';
 import { RequestClient, identityChangedError, sameIdentity, stripTags } from './request';
@@ -16,7 +17,9 @@ export interface StreamEvent {
     | 'inspecting'
     // "Ask" agent stream: grounded sources, answer tokens, tool activity, and
     // reviewable drafts (proposals) from the tool-calling agent.
-    | 'sources' | 'token' | 'tool-call' | 'proposal';
+    | 'sources' | 'token' | 'tool-call' | 'proposal'
+    // A tool the agent called THREW (`data.toolName`); the turn goes on.
+    | 'tool-error';
   data?: unknown;
   message?: string;
   /** On an `error` event: the error code (`AI_DISABLED`, `RATE_LIMIT_EXCEEDED`, …). */
@@ -31,6 +34,11 @@ export interface StreamEvent {
   draftId?: string;
 }
 
+/** The code of the error a stream that went quiet ends with (see {@link StreamingClient.streamRequest}). */
+export const STREAM_TIMEOUT_CODE = 'STREAM_TIMEOUT';
+/** The code of the error a stream that ended without its `[DONE]` frame ends with. */
+export const STREAM_TRUNCATED_CODE = 'STREAM_TRUNCATED';
+
 /** The streaming layer of the api client: Server-Sent Events from a POST endpoint. */
 export class StreamingClient extends RequestClient {
   /**
@@ -42,6 +50,17 @@ export class StreamingClient extends RequestClient {
    * `.return()` only at its next event — so a consumer that must stop a stream
    * that may be quiet for a long while (a git clone, a slow provider) passes a
    * signal.
+   *
+   * Two timers bound a stream nobody stopped, so a stall upstream (nginx, the
+   * ask-agent's Bedrock proxy, the provider) cannot leave the UI pending
+   * forever: the wait for the response headers (`apiRequestTimeoutMs`) and each
+   * wait for the next chunk (`streamIdleTimeoutMs`). Either one aborts the
+   * request and throws `ApiError(504, STREAM_TIMEOUT)`.
+   *
+   * A stream that ENDS without its `data: [DONE]` frame (or an `error` event,
+   * which is terminal too) was cut off — a gateway timeout, a pod restart — and
+   * throws `ApiError(502, STREAM_TRUNCATED)` rather than returning as if it had
+   * finished, so a half-written answer is never shown as complete.
    */
   async *streamRequest(
     endpoint: string,
@@ -79,13 +98,33 @@ export class StreamingClient extends RequestClient {
   ): AsyncGenerator<StreamEvent> {
     // The credential this attempt goes out with (see the refresh branch below).
     const sentToken = this.accessToken;
-    const response = await fetch(`${API_URL}${endpoint}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', [CLIENT_TYPE_HEADER]: CLIENT_TYPE, ...this.authHeaders() },
-      body: JSON.stringify(body),
-      credentials: 'same-origin',
-      signal: controller.signal,
-    });
+    // The two stall timers. Each aborts `controller`; `timedOut` tells that
+    // abort apart from the caller's own, which must surface as itself.
+    let timedOut = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const arm = (ms: number) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => { timedOut = true; controller.abort(STREAM_TIMEOUT_CODE); }, ms);
+    };
+    const disarm = () => { clearTimeout(timer); timer = undefined; };
+    const timeoutError = () => new ApiError('The assistant stopped responding', 504, STREAM_TIMEOUT_CODE);
+
+    arm(config.apiRequestTimeoutMs);
+    let response: Response;
+    try {
+      response = await fetch(`${API_URL}${endpoint}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', [CLIENT_TYPE_HEADER]: CLIENT_TYPE, ...this.authHeaders() },
+        body: JSON.stringify(body),
+        credentials: 'same-origin',
+        signal: controller.signal,
+      });
+    } catch (err) {
+      if (timedOut) throw timeoutError();
+      throw err;
+    } finally {
+      disarm();
+    }
 
     if (!response.ok || !response.body) {
       const data = await response.json().catch(() => ({ message: 'Stream failed' }));
@@ -141,10 +180,25 @@ export class StreamingClient extends RequestClient {
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
+    // An `error` event is terminal: the server ends the stream after it without
+    // `[DONE]`, and the consumer handles it — that is not a truncation.
+    let sawTerminal = false;
 
     try {
       while (true) {
-        const { done, value } = await reader.read();
+        // Armed only around the read, so the timer measures the SERVER's
+        // silence, never a consumer that takes its time between events.
+        arm(config.streamIdleTimeoutMs);
+        let chunk: ReadableStreamReadResult<Uint8Array>;
+        try {
+          chunk = await reader.read();
+        } catch (err) {
+          if (timedOut) throw timeoutError();
+          throw err;
+        } finally {
+          disarm();
+        }
+        const { done, value } = chunk;
         if (done) break;
 
         buffer += decoder.decode(value, { stream: true });
@@ -155,13 +209,23 @@ export class StreamingClient extends RequestClient {
           if (line.startsWith('data: ')) {
             const data = line.slice(6).trim();
             if (data === '[DONE]') return;
+            let event: StreamEvent;
             try {
-              yield JSON.parse(data) as StreamEvent;
-            } catch { /* skip malformed SSE data */ }
+              event = JSON.parse(data) as StreamEvent;
+            } catch { continue; /* skip malformed SSE data */ }
+            if (event.type === 'error') sawTerminal = true;
+            yield event;
           }
         }
       }
+      // The body ended without `[DONE]`. Unless the consumer stopped it (an
+      // abort) or the server already ended it with an `error` event, the
+      // connection was cut mid-answer, and what streamed is incomplete.
+      if (!sawTerminal && !controller.signal.aborted) {
+        throw new ApiError('The response was cut off before it finished', 502, STREAM_TRUNCATED_CODE);
+      }
     } finally {
+      disarm();
       // Abort first so an early-exit (break/unmount) actually cancels the
       // request; releasing a lock on an aborted stream can throw, so guard it.
       controller.abort();

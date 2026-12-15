@@ -39,6 +39,22 @@ import type {
  * request), a managed toolchain, or a category edit into or out of security
  * (`category_locked`, 409 PLUGIN_CATEGORY_LOCKED).
  */
+/** A build still queued or running (`GET /plugins/queue/active`). */
+export interface ActiveBuildJob {
+  id: string;
+  tier: string;
+  state: 'waiting' | 'prioritized' | 'delayed' | 'waiting-children' | 'active';
+  orgId?: string | null;
+  pluginName: string | null;
+  version: string | null;
+  requestId: string | null;
+  buildClass: string;
+  buildSize: string;
+  enqueuedAt: string | null;
+  startedAt: string | null;
+  /** A running build whose cancel was asked for and has not landed yet. */
+  cancelRequested: boolean;
+}
 export type BulkUpdateSkipReason = 'frozen' | 'listed' | 'managed_toolchain' | 'category_locked';
 export interface QueuePagination {
   total?: number;
@@ -187,6 +203,24 @@ export function pluginsApi(core: ApiCore) {
     /** One newest-first page of failed jobs from the plugin build queue (limit ≤ 200). */
     getQueueFailed: async (params: { limit: number; offset: number }, opts?: { signal?: AbortSignal }) => {
       return core.request<ApiResponse<{ jobs: { id: string; pluginName?: string; version?: string; error?: string; attemptsMade?: number; maxAttempts?: number; failedAt?: string; tier?: string; contextAvailable?: boolean }[]; pagination: QueuePagination }>>(`/api/plugins/queue/failed${buildQuery(params)}`, { signal: opts?.signal });
+    },
+
+    /** One newest-first page of the org's builds still queued or running (limit ≤ 200). */
+    getQueueActive: async (params: { limit: number; offset: number }, opts?: { signal?: AbortSignal }) => {
+      return core.request<ApiResponse<{ jobs: ActiveBuildJob[]; pagination: QueuePagination }>>(`/api/plugins/queue/active${buildQuery(params)}`, { signal: opts?.signal });
+    },
+
+    /**
+     * Cancel one queued or running build. A queued build is removed now (200,
+     * `removed`); a running one is stopped by its worker within seconds (202,
+     * `cancelling`). A finished build answers 409 PLUGIN_BUILD_NOT_CANCELLABLE.
+     * `tier` (from the row) names the exact queue: job ids repeat across tier queues.
+     */
+    cancelBuild: async (jobId: string, tier?: string) => {
+      return core.request<ApiResponse<{ jobId: string; tier: string; outcome: 'removed' | 'cancelling' }>>(
+        `/api/plugins/queue/${encodeURIComponent(jobId)}/cancel${tier ? `?tier=${encodeURIComponent(tier)}` : ''}`,
+        { method: 'POST' },
+      );
     },
 
     /** One newest-first page of dead-letter-queue jobs (limit ≤ 200). */

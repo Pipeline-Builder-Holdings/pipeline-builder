@@ -13,6 +13,7 @@ import { formatError } from '@/lib/constants';
 import api from '@/lib/api';
 import { OfferBasketModal } from './OfferBasketModal';
 import type { Bundle, BillingInterval } from '@/types';
+import { formatDate } from '@/lib/format';
 
 /**
  * Where an expansion offer APPEARS.
@@ -138,7 +139,7 @@ export function OfferCard({ canRespond, subscriptionId, heldAddons, bundles, int
           </div>
 
           {expires && (
-            <p className="mt-2 text-xs text-fg-subtle">Available until {expires.toLocaleDateString()}.</p>
+            <p className="mt-2 text-xs text-fg-subtle">Available until {formatDate(expires)}.</p>
           )}
         </div>
       </div>

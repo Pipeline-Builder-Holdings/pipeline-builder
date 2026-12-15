@@ -204,19 +204,20 @@ describe('runDeploy', () => {
 
   it('queues a pending intent when the registry POST fails (deploy still succeeds)', async () => {
     const post = jest.fn<(...args: any[]) => Promise<unknown>>().mockRejectedValue(new Error('503'));
-    await expect(runDeploy({ ...BASE, platformClient: { post }, platformPipelineUrl: '/api/pipelines' }))
+    await expect(runDeploy({ ...BASE, platformClient: { post }, platformPipelineUrl: '/api/pipelines', platformBaseUrl: 'https://pb.example.com' }))
       .resolves.toBeUndefined();
-    expect(mockWritePendingIntent).toHaveBeenCalledWith({ pipelineId: 'p-1' });
+    // The intent is scoped to the platform and org it belongs to.
+    expect(mockWritePendingIntent).toHaveBeenCalledWith({ pipelineId: 'p-1' }, { platformBaseUrl: 'https://pb.example.com', orgId: 'org-1' });
   });
 
   it('ships the synth step manifest from --output with the registration (and the pending intent)', async () => {
     const steps = [{ stageName: 'test-wave', actionName: 'jest', pluginId: 'pl-1', pluginName: 'jest', pluginVersion: '1.0.0', imageDigest: null }];
     mockReadStepManifest.mockResolvedValue(steps);
     const post = jest.fn<(...args: any[]) => Promise<unknown>>().mockRejectedValue(new Error('503'));
-    await runDeploy({ ...BASE, platformClient: { post }, platformPipelineUrl: '/api/pipelines' });
+    await runDeploy({ ...BASE, platformClient: { post }, platformPipelineUrl: '/api/pipelines', platformBaseUrl: 'https://pb.example.com' });
     expect(mockReadStepManifest).toHaveBeenCalledWith('cdk.out');
     expect(post).toHaveBeenCalledWith('/api/pipelines/registry', { pipelineId: 'p-1', steps });
-    expect(mockWritePendingIntent).toHaveBeenCalledWith({ pipelineId: 'p-1', steps });
+    expect(mockWritePendingIntent).toHaveBeenCalledWith({ pipelineId: 'p-1', steps }, { platformBaseUrl: 'https://pb.example.com', orgId: 'org-1' });
   });
 
   it('skips registration when the pipeline has no orgId', async () => {

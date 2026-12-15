@@ -142,6 +142,19 @@ describe('Ask drawer — the model is scheduled off', () => {
     expect(screen.getByRole('button', { name: /Use an AI provider/ })).toBeInTheDocument();
   });
 
+  it('own-key-only with an org-saved key: offers THAT key by name, and choosing it opens the question box', async () => {
+    getAskAvailability.mockResolvedValue({
+      success: true,
+      data: { available: false, reason: 'own-key-only', requiresProvider: true, message: 'No model of its own.', orgProviders: ['anthropic'] },
+    });
+    getAskProviders.mockResolvedValue({ success: true, data: { providers: [{ id: 'anthropic', name: 'Anthropic', models: [{ id: 'claude-sonnet-5', name: 'Claude Sonnet 5' }] }] } });
+    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+
+    const button = await screen.findByRole('button', { name: /Use your organization's Anthropic key/ });
+    button.click();
+    expect(await screen.findByLabelText('Ask a question')).toBeInTheDocument();
+  });
+
   it('locks to topics when the org turned AI off, and says so in the header', async () => {
     getAskAvailability.mockResolvedValue({
       success: true,

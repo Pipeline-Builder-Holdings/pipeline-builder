@@ -173,6 +173,8 @@ describe('AskPanel edit proposals', () => {
     const stale = await screen.findByTestId('ask-stale');
     expect(stale).toHaveTextContent(/changed after the draft was reviewed \(pipelineName\)/i);
     expect(stale).toHaveTextContent(/nothing was applied/i);
+    // Announced after Apply, like the error branch.
+    expect(stale).toHaveAttribute('role', 'status');
     // Refused, not clobbered.
     expect(updatePipeline).not.toHaveBeenCalled();
   });

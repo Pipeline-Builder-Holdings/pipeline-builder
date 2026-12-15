@@ -1,6 +1,6 @@
 // GENERATED FROM docs/api-reference.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: e4fa3fd37ba74db1dfcdb9b8994a6494528378fb2da6c4f66720f0cab484ea7b
+// SOURCE-SHA256: 0b27aecaebecbabde553af40a937836e6457b761fb3cb0984e3d493b2e5ca86a
 // SPDX-License-Identifier: Apache-2.0
 import { Code } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -273,7 +273,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/pipelines/validate",
-              "Run every create-time check and write nothing (the CLI's create --dry-run, the console's automatic Check). 200 { valid, problems, warnings, normalized, slot, preview, diff?, deploys, deploysTag?, quota? } (a body that fails the schema or a name check answers just { valid: false, problems, warnings }); each problem/warning has a stage (schema, name, source, template, contract, plugin, compliance, quota). A source that cannot deploy is a source problem (details.code: PIPELINE_SOURCE_INVALID, details.field) reported next to the contract and compliance problems; a token-less github source is a source warning (it reads the deploy account's github-token secret). A taken slot is slot.taken plus a name warning (details.code: PIPELINE_ALREADY_EXISTS, details.pipelineId, details.deleted). Every plugin reference create refuses (not installed, blocked by the consumption policy, an unmet contract, a BuildImage or self-pinned managed step, a warn/ignore failure behavior or a below-floor scan threshold on a security step) is a contract problem with create's per-step reasons (details.steps; details.code is FAILURE_BEHAVIOR_NOT_ALLOWED or SCAN_THRESHOLD_BELOW_FLOOR for the last two); a reference that resolves to nothing at all — which create allows, since a draft may name a plugin it is about to create — is a plugin problem (details.code: PLUGIN_RESOLUTION_FAILED, details.step, details.plugin, details.version), because the deploy would fail on it, so valid is false"
+              "Run every create-time check and write nothing (the CLI's create --dry-run, the console's automatic Check). 200 { valid, problems, warnings, normalized, slot, preview, diff?, deploys, deploysTag?, quota? } (a body that fails the schema or a name check answers just { valid: false, problems, warnings }); each problem/warning has a stage (schema, name, source, operations, template, contract, plugin, compliance, quota). Operations metadata the deploy would fail on (a bad schedule, KMS or SNS ARN, retention or variables) is an operations problem (details.code: PIPELINE_OPERATIONS_INVALID, details.key); an unknown notification event name, or an alarm or event setting with no topic, is an operations warning. A source that cannot deploy is a source problem (details.code: PIPELINE_SOURCE_INVALID, details.field) reported next to the contract and compliance problems; a token-less github source is a source warning (it reads the deploy account's github-token secret). A taken slot is slot.taken plus a name warning (details.code: PIPELINE_ALREADY_EXISTS, details.pipelineId, details.deleted). Every plugin reference create refuses (not installed, blocked by the consumption policy, an unmet contract, a BuildImage or self-pinned managed step, a warn/ignore failure behavior or a below-floor scan threshold on a security step) is a contract problem with create's per-step reasons (details.steps; details.code is FAILURE_BEHAVIOR_NOT_ALLOWED or SCAN_THRESHOLD_BELOW_FLOOR for the last two); a reference that resolves to nothing at all — which create allows, since a draft may name a plugin it is about to create — is a plugin problem (details.code: PLUGIN_RESOLUTION_FAILED, details.step, details.plugin, details.version), because the deploy would fail on it, so valid is false"
             ],
             [
               "POST",
@@ -293,7 +293,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/pipelines/generate/stream",
-              "Stream AI generation as SSE (consumes aiCalls quota)"
+              "Stream AI generation as SSE (consumes aiCalls quota). Every generate route also names the plugins its draft uses that the org does not have: missingPlugins on a JSON answer, a missing-plugins event before [DONE] on a stream. Every AI stream sends a : keepalive comment every SSE_KEEPALIVE_MS"
             ],
             [
               "POST",
@@ -313,7 +313,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/pipelines/generate/missing-plugins",
-              "Create the placeholder plugins the user confirmed from a missing-plugins proposal ({ plugins: string[] }; plugins:write; each name re-checked server-side; no AI call)"
+              "Create the placeholder plugins the user confirmed from a missing-plugins proposal ({ plugins: string[] }; plugins:write; each name re-checked server-side; no AI call; per-org cap PIPELINE_PLACEHOLDER_CONFIRMS_PER_MIN). A placeholder is a lint-clean plugin-base image tagged with the placeholder keyword; a runner deploy of a pipeline using one succeeds with a warnings entry naming it"
             ],
             [
               "GET",
@@ -532,7 +532,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/plugins/deploy-generated",
-              "Build and deploy AI-generated plugin"
+              "Build and deploy AI-generated plugin (plugins:write; per-org burst cap PLUGIN_UPLOAD_RATE_LIMIT_PER_MIN). The Dockerfile and commands are linted first: a broken plugin rule is 422 PLUGIN_LINT_FAILED with details.violations, before anything is reserved"
             ],
             [
               "GET",
@@ -548,6 +548,16 @@ export const apiReferenceTopic: HelpTopic = {
               "GET",
               "/plugins/queue/failed",
               "Failed build jobs (every org's for a system-org plugin_queue:manage holder on an MFA session (aal2); otherwise the caller's own org's, needing plugins:write)"
+            ],
+            [
+              "GET",
+              "/plugins/queue/active",
+              "The builds still queued (waiting, prioritized, delayed) or running, newest first, paged like /failed and scoped like it: { jobs: [{ id, tier, state, pluginName, version, requestId, buildClass, buildSize, enqueuedAt, startedAt, cancelRequested, orgId? }], pagination } (orgId only for a queue operator)"
+            ],
+            [
+              "POST",
+              "/plugins/queue/:jobId/cancel[?tier=]",
+              "Cancel one build (scoped like /failed; another org's job reads as 404; ?tier= and 409 AMBIGUOUS_JOB_ID as for retry). Queued: removed, its plugins slot refunded and staged context deleted — 200 { jobId, tier, outcome: 'removed' }. Running: its worker stops it within seconds and it fails as PLUGIN_BUILD_CANCELLED (slot refunded, never retried) — 202 { outcome: 'cancelling' }. Finished: 409 PLUGIN_BUILD_NOT_CANCELLABLE. Audited plugin.build.cancel"
             ],
             [
               "GET",
@@ -875,7 +885,7 @@ export const apiReferenceTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "The webhook receives { event: 'N30'\\|'N31'\\|'N32'\\|'N33'\\|'N36'\\|'N37'\\|'N38'\\|'N39'\\|'test', type, orgId, plugin, version, subject, text, code?, gated?, failOn?, critical?, high?, findings?, occurredAt, … }, signed X-PB-Signature: sha256=<hmac> when a secret is set. N30 carries gated (the findings at or above the gate's threshold that broke the floor) and failOn (present only when that threshold is high); N31 carries critical / high (its new findings), imageDigest?, affectedPipelines?, kevNew? and suggestedVersion?; N32 carries pipeline, stepKey, severity, warnings, trigger and suggestedVersion?; N33 carries acceptances; the remediation notices N36–N39 carry remediation (ids, versions, stage and counts only)."
+          "content": "The webhook receives { event: 'N30'\\|'N31'\\|'N32'\\|'N33'\\|'N36'\\|'N37'\\|'N38'\\|'N39'\\|'test', type, orgId, plugin, version, subject, text, code?, gated?, failOn?, critical?, high?, findings?, occurredAt, … }, signed X-PB-Timestamp + X-PB-Signature: sha256=<hmac of \"timestamp.body\"> when a secret is set. N30 carries gated (the findings at or above the gate's threshold that broke the floor) and failOn (present only when that threshold is high); N31 carries critical / high (its new findings), imageDigest?, affectedPipelines?, kevNew? and suggestedVersion?; N32 carries pipeline, stepKey, severity, warnings, trigger and suggestedVersion?; N33 carries acceptances; the remediation notices N36–N39 carry remediation (ids, versions, stage and counts only)."
         },
         {
           "type": "text",
@@ -1171,7 +1181,7 @@ export const apiReferenceTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "The docs-grounded assistant (how-to answers) and its agent (read tools plus reviewable drafts). Every route needs one of pipelines:read, plugins:read or templates:read; the answering routes also need the ai_generation feature and AI enabled for the org. Requests are rate limited per org (ASK_RATE_LIMIT_PER_MIN, default 30 a minute) and each costs one apiCalls. Each answer also reserves an aiCalls slot (the model's weight; nothing when the caller's or org's own key pays): kept once the request is sent to the provider (an abort, timeout or provider error afterwards does not refund), refunded only when the call failed before the send."
+          "content": "The docs-grounded assistant (how-to answers) and its agent (read tools plus reviewable drafts). Every route needs one of pipelines:read, plugins:read or templates:read; the answering routes also need the ai_generation feature and AI enabled for the org. Questions (POST /ask-agent, /ask-agent/stream, /ask-agent/agent/stream) are rate limited per org (ASK_RATE_LIMIT_PER_MIN, default 30 a minute); every route costs one apiCalls except GET /ask-agent/providers and GET /ask-agent/availability, which the panel reads on every open and which are free (quota-exempt). Each answer also reserves an aiCalls slot (the model's weight; nothing when the caller's or org's own key pays): kept once the request is sent to the provider (an abort, timeout or provider error afterwards does not refund), refunded only when the call failed before the send."
         },
         {
           "type": "text",
@@ -1196,32 +1206,37 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "GET",
               "/ask-agent/availability",
-              "{ available: true, closesAt? }, or `{ available: false, reason: 'disabled' \\",
+              "{ available: true, closesAt? }, or `{ available: false, reason: 'disabled-by-deployment' \\",
+              "'disabled' \\",
               "'ask-scheduled-off' \\",
               "'own-key-only' \\",
-              "'scheduled-off', message, resumesAt?, requiresProvider? } — asked when the panel opens; reads no key. The reasons, in order of precedence: disabled means the organization switched AI off; ask-scheduled-off means outside Ask's own window (ASK_AGENT_SCHEDULE_*), with resumesAt and requiresProvider: false — no provider or key lets a question through, and only help topics are offered; own-key-only (the Platform model is disabled) and scheduled-off (outside the Platform model's window, with resumesAt) carry requiresProvider: true: a turn must name a provider and key. closesAt is present while Ask's own scheduled window is open: when it closes (the panel re-reads availability then). A configuration-only read: no provider is contacted. Capped per user too (ASK_AVAILABILITY_RATE_LIMIT_PER_MIN`, default 30 a minute)"
+              "'scheduled-off', message, resumesAt?, requiresProvider? } — asked when the panel opens; reads no key. The reasons, in order of precedence: disabled-by-deployment means the deployment turned Ask off (ASK_AGENT_ENABLED=false), with requiresProvider: false; disabled means the organization switched AI off; ask-scheduled-off means outside Ask's own window (ASK_AGENT_SCHEDULE_*), with resumesAt and requiresProvider: false — no provider or key lets a question through, and only help topics are offered; own-key-only (the Platform model is disabled) and scheduled-off (outside the Platform model's window, with resumesAt) carry requiresProvider: true: a turn must name a provider and key. closesAt is present while Ask's own scheduled window is open: when it closes (the panel re-reads availability then). While a provider would help (own-key-only, scheduled-off), orgProviders lists the provider ids the organization has saved a key for, so the panel can offer one by name. aiCallsExhausted: true says the org's aiCalls are spent, so a Platform-model question would be refused (429); it is read from the quota service with the caller's token and omitted when unknown. Otherwise a configuration-only read: no provider is contacted. Capped per user too (ASK_AVAILABILITY_RATE_LIMIT_PER_MIN`, default 30 a minute)"
             ],
             [
               "POST",
               "/ask-agent",
-              "One JSON answer: { text, sources: [{ id, title?, url? }] } (the docs it cited). Outside Ask's own window it is refused with 503 ASK_SCHEDULED_OFF (with details.resumesAt), like the two streaming routes below. Audited ask.query"
+              "One JSON answer: { text, sources: [{ id, title?, url? }], incomplete? } (the docs it cited; incomplete: 'length' when the answer was cut at the output cap). Outside Ask's own window it is refused with 503 ASK_SCHEDULED_OFF (with details.resumesAt), like the two streaming routes below; on a deployment with ASK_AGENT_ENABLED=false all three refuse with 503 ASK_DISABLED, before anything is reserved. Audited ask.query"
             ],
             [
               "POST",
               "/ask-agent/stream",
-              "The same answer as SSE: { type: 'sources' }, then { type: 'token', data } deltas, then { type: 'done', data: { servedBy: { provider, model }, usage } } and [DONE]. A turn naming no provider while the Platform model is unavailable is refused with 409 AI_PROVIDER_REQUIRED; one naming the Platform model outside its window with 503 PLATFORM_MODEL_SCHEDULED_OFF (both with details.resumesAt when scheduled off). A scheduled-off model mid-stream ends with { type: 'error', message }. Outside Ask's own window (ASK_AGENT_SCHEDULE_*) every turn, whatever the provider or key, is refused with 503 ASK_SCHEDULED_OFF and details.resumesAt, before anything is reserved or charged. Audited ask.query"
+              "The same answer as SSE: { type: 'sources' }, then { type: 'token', data } deltas, then { type: 'done', data: { servedBy: { provider, model }, usage, incomplete? } } and [DONE] (incomplete: 'length': cut at the output cap). A turn naming no provider while the Platform model is unavailable is refused with 409 AI_PROVIDER_REQUIRED; one naming the Platform model outside its window with 503 PLATFORM_MODEL_SCHEDULED_OFF (both with details.resumesAt when scheduled off). A scheduled-off model mid-stream ends with { type: 'error', message }. Outside Ask's own window (ASK_AGENT_SCHEDULE_*) every turn, whatever the provider or key, is refused with 503 ASK_SCHEDULED_OFF and details.resumesAt, before anything is reserved or charged. Audited ask.query"
             ],
             [
               "POST",
               "/ask-agent/agent/stream",
-              "One agent turn as SSE: token, tool-call ({ toolName }), sources, proposal (a draft pipeline, plugin or template for the user to review, with its draftId — the agent writes nothing; the client applies a draft through the owning service), then done and [DONE]. Tools run as the caller, with the caller's own token and permissions. Each generating tool reserves its own aiCalls slot on top of the turn's. Outside Ask's own window, refused with 503 ASK_SCHEDULED_OFF (with details.resumesAt) before anything is reserved. Audited ask.agent.turn"
+              "One agent turn as SSE: token, tool-call ({ toolName }), tool-error ({ toolName }: the tool threw; the turn goes on, and the audit row's toolErrors names the tool and a bounded code), sources, proposal (a draft pipeline, plugin or template for the user to review, with its draftId — the agent writes nothing; the client applies a draft through the owning service), then done (with `incomplete: 'length'",
+              "'step-limit' when the answer was cut at the output cap or the turn ran out of steps while still calling tools) and [DONE]. list_pipelines and list_templates take optional name, project (pipelines) and keyword filters (≤ 128 characters), so a named item beyond the first page is found. A generating tool declines, before it claims or charges anything, when the turn has too little time left to finish a draft; a delegated draft's timeout is bounded by what is left of the turn, and a template draft gets the pipeline output cap (AI_MAX_OUTPUT_TOKENS). Tools run as the caller, with the caller's own token and permissions. Each generating tool reserves its own aiCalls slot on top of the turn's. Outside Ask's own window, refused with 503 ASK_SCHEDULED_OFF (with details.resumesAt) before anything is reserved. Audited ask.agent.turn`"
             ],
             [
               "POST",
               "/ask-agent/feedback",
               "`{ kind: 'answer' \\",
+              "'answer-reason' \\",
               "'help-search-miss', rating?: 'up' \\",
-              "'down' (required for an answer), sources?: string[] (doc ids, ≤ 20) } → { recorded: true }. Carries no free text by construction. An answer rating is audited ask.feedback`"
+              "'down' (required for an answer), reason?: 'wrong' \\",
+              "'outdated' \\",
+              "'unanswered' (required for an answer-reason: the optional reason after a thumbs-down, its own record so the vote counts once), sources?: string[] (doc ids, ≤ 20) } → { recorded: true }. Carries no free text by construction. An answer rating and a reason are audited ask.feedback; a reason is counted in ask_feedback_reason_total{reason}`"
             ],
             [
               "POST",
@@ -1374,7 +1389,12 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "PUT",
               "/quotas/:orgId/notice-settings",
-              "{ enabled?, offersEnabled?, webhookUrl?, aiCallsPerMemberPct?, aiTokenBudget? } — opt out of notices / opt out of expansion offers / set the quota.threshold webhook (https://, public address) / set or clear (null) the optional AI controls: per-member share of aiCalls (1–100 %) and per-period platform-key token budget (billing:manage, root org only). See API Quotas → AI calls"
+              "{ enabled?, offersEnabled?, webhookUrl?, aiCallsPerMemberPct?, aiTokenBudget? } — opt out of notices / opt out of expansion offers / set the quota.threshold webhook (https://, public address) / set or clear (null) the optional AI controls: per-member share of aiCalls (1–100 %) and per-period platform-key token budget (billing:manage, root org only). Setting a webhook on an account with no signing secret mints one and returns it ONCE as webhookSigningSecret; clearing the webhook clears it. Every delivery is signed (X-PB-Timestamp, X-PB-Signature; see verifying a signed webhook); settings.webhookSigned says so. See API Quotas → AI calls"
+            ],
+            [
+              "POST",
+              "/quotas/:orgId/notice-webhook-secret",
+              "Rotate the quota.threshold webhook's signing secret → { settings, webhookSigningSecret } (shown once; the old secret stops verifying). 400 when no webhook is set (billing:manage, root org only). Audited quota.notice_settings.update with webhookSecretRotated: true"
             ],
             [
               "GET",
@@ -1405,6 +1425,11 @@ export const apiReferenceTopic: HelpTopic = {
               "POST",
               "/quotas/:orgId/decrement",
               "Internal (service-to-service only, no user token): roll back a reserve"
+            ],
+            [
+              "POST",
+              "/quotas/internal/:orgId/offers-opt-out",
+              "Internal (callers: billing): an offer email's one-click unsubscribe — sets the account root's offersEnabled to false (never on) → { offersEnabled: false }. Audited quota.notice_settings.update with via: 'email-unsubscribe'"
             ],
             [
               "GET",
@@ -1677,7 +1702,13 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "GET",
               "/messages/internal/offers/frustration/:orgId",
-              "Internal (callers: billing): { signal } — whether the org's recent support text reads as frustrated; degrades to no signal, never a failure",
+              "Internal (callers: billing): { signal } — whether the org's recent support text reads as frustrated; read only when the org's AI is on, from cases updated in the window (with their replies), with a low-CSAT or overdue-response rule ahead of the model and a 24-hour cache per evidence; degrades to no signal, never a failure",
+              "service"
+            ],
+            [
+              "POST",
+              "/messages/internal/offers/notices/recall",
+              "Internal (callers: billing): { recipientOrgId, ids: uuid[1..100] } → { recalled } — deletes the named system notification rows of a withdrawn or expired offer (only unanswered ones). Audited message.notify.recalled",
               "service"
             ],
             [
@@ -2013,6 +2044,25 @@ export const apiReferenceTopic: HelpTopic = {
               "/admin/orgs/:orgId/kms-config/test",
               "Dry-run a proposed config (the CMK exists, the platform can decrypt it, the wrapped master is well-formed). Saves nothing",
               "org_kms:write + system admin"
+            ],
+            [
+              "GET",
+              "/organization/ai-config",
+              "The org's AI settings → { providers, aiEnabled, inherited }. providers[p] is the org's OWN key slot: { configured, hint?, region?, readable?, setAt?, setBy?, lastReadAt? } (readable: false = the saved key no longer decrypts, e.g. a revoked per-org KMS key — re-save it; lastReadAt is recorded at most once an hour). aiEnabled is the EFFECTIVE switch: false when the org or any parent org turned AI off. inherited (teams): { aiDisabledBy?, providers: { [p]: { fromOrgId, region? } } } — the parent's switch and the parent keys a team's AI calls use when it holds none of its own",
+              "— (auth)"
+            ],
+            [
+              "PUT",
+              "/organization/ai-config",
+              "Save provider keys (`provider: key \\",
+              "null), regions['amazon-bedrock'], and/or aiEnabled (+ step-up). Unknown fields → 400 VALIDATION_ERROR; a key with whitespace, a control character or under 20 characters → 400 ORG_AI_KEY_INVALID; aiEnabled: true on a team whose parent has AI off → 409 ORG_AI_DISABLED_BY_PARENT. A save reaches every AI service at once (Redis orgai:v:<orgId>; without Redis, within ORG_AI_ACCESS_TTL_MS / ORG_AI_KEY_TTL_MS`)",
+              "org_settings:write"
+            ],
+            [
+              "POST",
+              "/organization/ai-config/test",
+              "Test a key with one minimal provider call (8s bound): { provider, apiKey?, region?, model? } — apiKey omitted tests the key the org would use (its own, else its parent's); model defaults to the provider's first catalog model; region (Amazon Bedrock) to the saved one. → 200 { ok: true, provider, model }; 422 AI_KEY_INVALID (the provider refused the key, or it cannot use the model); 502 AI_PROVIDER_UNAVAILABLE (unreachable, throttling, failing); 404 no saved key; 409 ORG_AI_KEY_UNREADABLE. The Platform model is not testable here. No step-up (nothing is stored); 10 a minute per org; audited ai.key.test",
+              "org_settings:write"
             ],
             [
               "POST",
@@ -2442,7 +2492,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "GET",
               "/api/admin/gc/status",
-              "registry:purge + MFA session (aal2), exactly like POST /api/admin/gc; not audited; Cache-Control: no-store. The GC configuration and its recent runs, manual and scheduled → `{ scheduler: { enabled: boolean, intervalHours: number, maxAgeDays: number }, protectedTags: string[], lastRun: GcRun \\",
+              "registry:purge + MFA session (aal2), like POST /api/admin/gc (which also takes a step-up for a real, non-dry run); not audited; Cache-Control: no-store. The GC configuration and its recent runs, manual and scheduled → `{ scheduler: { enabled: boolean, intervalHours: number, maxAgeDays: number }, protectedTags: string[], lastRun: GcRun \\",
               "null, lastPreview: GcRun \\",
               "null, runs: GcRun[] }. lastRun is the newest real (non-dry) run, lastPreview the newest dry run (its candidates are the images past retention when it ran), runs the newest 20, newest first. GcRun is { id, trigger: 'manual' \\",
               "'scheduled', prefix, dryRun, maxAgeDays, startedAt, finishedAt, by: { id, email? }, reposScanned, candidates, manifestsDeleted, companionsDeleted, bytesFreed: number \\",
@@ -2884,7 +2934,7 @@ export const apiReferenceTopic: HelpTopic = {
               "/pipelines/analyze/from-url",
               "pipelines:write; feature ai_generation",
               "apiCalls",
-              "—"
+              "pipeline.repository.analyze"
             ],
             [
               "POST",
@@ -2940,14 +2990,14 @@ export const apiReferenceTopic: HelpTopic = {
               "/pipelines/generate/from-url",
               "pipelines:write; feature ai_generation",
               "apiCalls",
-              "pipeline.ai.generate"
+              "pipeline.ai.generate, pipeline.repository.analyze"
             ],
             [
               "POST",
               "/pipelines/generate/from-url/stream",
               "pipelines:write; feature ai_generation",
               "apiCalls",
-              "pipeline.ai.generate"
+              "pipeline.ai.generate, pipeline.repository.analyze"
             ],
             [
               "POST",
@@ -3230,7 +3280,7 @@ export const apiReferenceTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "181 routes, from frontend/src/generated/route-table/plugin.json."
+          "content": "183 routes, from frontend/src/generated/route-table/plugin.json."
         },
         {
           "type": "table",
@@ -3985,6 +4035,20 @@ export const apiReferenceTopic: HelpTopic = {
               "publisher.terms.accept"
             ],
             [
+              "POST",
+              "/plugins/queue/:jobId/cancel",
+              "decided per request",
+              "apiCalls",
+              "plugin.build.cancel"
+            ],
+            [
+              "GET",
+              "/plugins/queue/active",
+              "decided per request",
+              "apiCalls",
+              "—"
+            ],
+            [
               "DELETE",
               "/plugins/queue/dlq",
               "system org; plugin_queue:manage; MFA session (aal2); step-up",
@@ -4547,7 +4611,7 @@ export const apiReferenceTopic: HelpTopic = {
               "GET",
               "/ask-agent/availability",
               "pipelines:read or plugins:read or templates:read; feature ai_generation",
-              "apiCalls",
+              "—",
               "—"
             ],
             [
@@ -4568,7 +4632,7 @@ export const apiReferenceTopic: HelpTopic = {
               "GET",
               "/ask-agent/providers",
               "pipelines:read or plugins:read or templates:read; feature ai_generation",
-              "apiCalls",
+              "—",
               "—"
             ],
             [
@@ -4977,7 +5041,7 @@ export const apiReferenceTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "13 routes, from frontend/src/generated/route-table/quota.json."
+          "content": "14 routes, from frontend/src/generated/route-table/quota.json."
         },
         {
           "type": "table",
@@ -5041,6 +5105,13 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "PUT",
               "/quotas/:orgId/notice-settings",
+              "billing:manage",
+              "—",
+              "quota.notice_settings.update"
+            ],
+            [
+              "POST",
+              "/quotas/:orgId/notice-webhook-secret",
               "billing:manage",
               "—",
               "quota.notice_settings.update"
@@ -5430,7 +5501,7 @@ export const apiReferenceTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "223 routes, from frontend/src/generated/route-table/platform.json."
+          "content": "224 routes, from frontend/src/generated/route-table/platform.json."
         },
         {
           "type": "table",
@@ -6152,14 +6223,14 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "DELETE",
               "/organization/:id/domains/:domainId",
-              "org_settings:write",
+              "org_settings:write; step-up",
               "apiCalls",
               "org.domain.delete"
             ],
             [
               "PATCH",
               "/organization/:id/domains/:domainId",
-              "org_settings:write",
+              "org_settings:write; step-up",
               "apiCalls",
               "org.domain.mode"
             ],
@@ -6682,6 +6753,13 @@ export const apiReferenceTopic: HelpTopic = {
               "admin.org.ai-config.update"
             ],
             [
+              "POST",
+              "/organization/ai-config/test",
+              "org_settings:write",
+              "apiCalls",
+              "ai.key.test"
+            ],
+            [
               "GET",
               "/organization/deleted-summary",
               "decided per request",
@@ -7011,7 +7089,7 @@ export const apiReferenceTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "72 routes, from frontend/src/generated/route-table/billing.json."
+          "content": "74 routes, from frontend/src/generated/route-table/billing.json."
         },
         {
           "type": "table",
@@ -7148,6 +7226,13 @@ export const apiReferenceTopic: HelpTopic = {
               "system org; subscriptions:manage; MFA session (aal2)",
               "—",
               "billing.offer.exclusion.set"
+            ],
+            [
+              "GET",
+              "/billing/admin/offers/summary",
+              "system org; subscriptions:read; MFA session (aal2)",
+              "—",
+              "—"
             ],
             [
               "POST",
@@ -7353,6 +7438,13 @@ export const apiReferenceTopic: HelpTopic = {
               "billing.offer.dismissed"
             ],
             [
+              "POST",
+              "/billing/offers/unsubscribe",
+              "no bearer token",
+              "—",
+              "—"
+            ],
+            [
               "GET",
               "/billing/plan-preview",
               "billing:read",
@@ -7550,7 +7642,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/api/admin/gc",
-              "registry:purge; MFA session (aal2)",
+              "registry:purge; MFA session (aal2); step-up when it it runs a real sweep, not a dry run",
               "apiCalls",
               "registry.gc"
             ],
@@ -7578,7 +7670,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "DELETE",
               "/api/images/:name",
-              "registry:purge; MFA session (aal2)",
+              "registry:purge; MFA session (aal2); step-up",
               "apiCalls",
               "registry.image.delete"
             ],
@@ -7632,7 +7724,7 @@ export const apiReferenceTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "47 routes, from frontend/src/generated/route-table/ops-center.json."
+          "content": "50 routes, from frontend/src/generated/route-table/ops-center.json."
         },
         {
           "type": "table",
@@ -7751,10 +7843,24 @@ export const apiReferenceTopic: HelpTopic = {
             ],
             [
               "POST",
+              "/observability/alert-destinations/:id/signing-secret/rotate",
+              "observability:write",
+              "apiCalls",
+              "alert.destination.secret.rotate"
+            ],
+            [
+              "POST",
               "/observability/alert-destinations/:id/test",
               "observability:write",
               "apiCalls",
               "alert.destination.test"
+            ],
+            [
+              "POST",
+              "/observability/alert-destinations/:id/verify/resend",
+              "observability:write",
+              "apiCalls",
+              "alert.destination.verify.resend"
             ],
             [
               "GET",
@@ -7769,6 +7875,13 @@ export const apiReferenceTopic: HelpTopic = {
               "observability:read",
               "apiCalls",
               "—"
+            ],
+            [
+              "POST",
+              "/observability/alert-destinations/verify",
+              "no bearer token",
+              "apiCalls",
+              "alert.destination.verify"
             ],
             [
               "GET",
@@ -8770,7 +8883,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/reports/ingest-health",
-              "The ingestion Lambda's delivery-health heartbeat {forwarded, dropped, lastEventAt}. Machine reporting:ingest scope"
+              "The ingestion Lambda's delivery-health heartbeat {forwarded, refused, dropped, lastEventAt} — refused counts events the ingest refused (400/413/422) and the Lambda dropped, which never reach the DLQ that dropped measures; the Lambda posts it even when every event of a batch was refused. Machine reporting:ingest scope"
             ],
             [
               "GET",

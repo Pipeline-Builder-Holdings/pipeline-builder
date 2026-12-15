@@ -99,8 +99,16 @@ describe('Platform model settings: strict values', () => {
 });
 
 describe('readEveryAiCoreSetting: a service\'s start-up', () => {
-  it('switches the service gating on (the CLI never calls it)', async () => {
+  it('a fresh import is ALREADY service mode: a service that forgets its start-up read still never serves on env keys', async () => {
     const m = await load();
+    expect(m.aiCoreServiceMode()).toBe(true);
+    m.readEveryAiCoreSetting();
+    expect(m.aiCoreServiceMode()).toBe(true);
+  });
+
+  it('only the CLI\'s explicit enableCliEnvKeys() turns it off, and a service start-up turns it back on', async () => {
+    const m = await load();
+    m.enableCliEnvKeys();
     expect(m.aiCoreServiceMode()).toBe(false);
     m.readEveryAiCoreSetting();
     expect(m.aiCoreServiceMode()).toBe(true);
@@ -151,10 +159,10 @@ describe('readEveryAiCoreSetting: a service\'s start-up', () => {
   describe('PLATFORM_MODEL_BEDROCK_PROXY_URL', () => {
     it('accepts an http(s) URL with the Platform model enabled', async () => {
       bedrock();
-      process.env.PLATFORM_MODEL_BEDROCK_PROXY_URL = 'http://ask-agent:3000/internal/platform-model/bedrock';
+      process.env.PLATFORM_MODEL_BEDROCK_PROXY_URL = 'http://ask-agent:3000/internal/bedrock';
       expect((await startupProblems()).size).toBe(0);
       const { aiCoreConfig } = await load();
-      expect(aiCoreConfig.platformModel.bedrockProxyUrl).toBe('http://ask-agent:3000/internal/platform-model/bedrock');
+      expect(aiCoreConfig.platformModel.bedrockProxyUrl).toBe('http://ask-agent:3000/internal/bedrock');
     });
 
     it.each(['not a url', 'ftp://ask-agent/bedrock', 'file:///etc/passwd'])('refuses %j (not an http(s) URL)', async (raw) => {
@@ -163,8 +171,22 @@ describe('readEveryAiCoreSetting: a service\'s start-up', () => {
       expect((await startupProblems()).get('PLATFORM_MODEL_BEDROCK_PROXY_URL')).toMatch(/http\(s\) URL/);
     });
 
+    it.each(['http://ask-agent:3000', 'http://ask-agent:3000/internal/platform-model/bedrock', 'http://ask-agent:3000/internal/bedrock/model'])(
+      'refuses %j: its path must be the proxy\'s mount, /internal/bedrock', async (raw) => {
+        bedrock();
+        process.env.PLATFORM_MODEL_BEDROCK_PROXY_URL = raw;
+        expect((await startupProblems()).get('PLATFORM_MODEL_BEDROCK_PROXY_URL')).toMatch(/\/internal\/bedrock/);
+      },
+    );
+
+    it('accepts a trailing slash on the proxy path', async () => {
+      bedrock();
+      process.env.PLATFORM_MODEL_BEDROCK_PROXY_URL = 'http://ask-agent:3000/internal/bedrock/';
+      expect((await startupProblems()).size).toBe(0);
+    });
+
     it('refuses it with the Platform model disabled', async () => {
-      process.env.PLATFORM_MODEL_BEDROCK_PROXY_URL = 'http://ask-agent:3000/internal/platform-model/bedrock';
+      process.env.PLATFORM_MODEL_BEDROCK_PROXY_URL = 'http://ask-agent:3000/internal/bedrock';
       const problem = (await startupProblems()).get('PLATFORM_MODEL_BEDROCK_PROXY_URL');
       expect(problem).toBe('PLATFORM_MODEL_BEDROCK_PROXY_URL applies only with PLATFORM_MODEL_ENABLED=true');
     });
@@ -205,7 +227,8 @@ describe('CLI (no service start-up)', () => {
   it('records no cross-setting problem: env keys beside an enabled Platform model stay allowed', async () => {
     bedrock();
     process.env.ANTHROPIC_API_KEY = 'x'.repeat(24);
-    const { aiCoreConfig, envProblems, aiCoreServiceMode } = await load();
+    const { aiCoreConfig, envProblems, aiCoreServiceMode, enableCliEnvKeys } = await load();
+    enableCliEnvKeys();
     expect(aiCoreConfig.platformModel.enabled).toBe(true);
     expect(aiCoreServiceMode()).toBe(false);
     expect(envProblems().size).toBe(0);

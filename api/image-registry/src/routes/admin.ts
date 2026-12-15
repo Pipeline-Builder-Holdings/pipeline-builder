@@ -11,6 +11,8 @@ import {
   audited,
   requirePermission,
   requireAssurance,
+  requireStepUp,
+  gateWhen,
   requireSystemOrgPermission,
   createLogger,
   validateBody,
@@ -135,9 +137,21 @@ export function createAdminRoutes(): Router {
     });
   }));
 
+  /** Step-up for a real GC run (recorded on the route table as conditional); a body
+   *  with `dryRun: true` passes straight through. */
+  const stepUpUnlessDryRun = gateWhen(
+    'it runs a real sweep, not a dry run',
+    (req) => (req.body as { dryRun?: unknown } | undefined)?.dryRun !== true,
+    requireStepUp,
+  ) as RequestHandler;
+
   // POST /api/admin/gc — prune old manifests under a repo namespace.
   // Body: { prefix: 'org-acme/', maxAgeDays: 30, dryRun: false }
-  router.post('/gc', requirePermission('registry:purge') as RequestHandler, requireAssurance({ minAssurance: 2 }) as RequestHandler, audited('registry.gc'), withRoute(async ({ req, res, ctx }) => {
+  //
+  // A REAL run deletes manifests with no undo, so it also takes a step-up (the
+  // re-verify compliance's purge demands): an aal2 session of any age is not proof
+  // a person is there now. A dry run changes nothing and stays a single click.
+  router.post('/gc', requirePermission('registry:purge') as RequestHandler, requireAssurance({ minAssurance: 2 }) as RequestHandler, stepUpUnlessDryRun, audited('registry.gc'), withRoute(async ({ req, res, ctx }) => {
     const validation = validateBody(req, GcSchema);
     if (!validation.ok) return sendBadRequest(res, validation.error, ErrorCode.VALIDATION_ERROR);
     const { prefix, maxAgeDays, dryRun } = validation.value;

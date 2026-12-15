@@ -62,6 +62,7 @@ import { expireSubmissions, purgeSubmitterEmails, resendPendingReceivedNotices }
 import { planIncludesVerified } from './verified-eligibility.js';
 import { config } from '../../config.js';
 import { DAY_MS } from '../../helpers/time.js';
+import { pruneDeliveredNotifications } from '../ecosystem-notifications.js';
 
 const logger = createLogger('ecosystem-maintenance');
 
@@ -159,7 +160,7 @@ export async function reconcileListingsLimitNotice(p: Publisher): Promise<'ok' |
   return over ? 'already_over' : 'ok';
 }
 
-/** One maintenance pass over every tenant publisher, then the re-sign queue, the SLA-breach notices, the advisory fan-out retry, submission upkeep, the search-miss sweep and public-image collection. */
+/** One maintenance pass over every tenant publisher, then the re-sign queue, the SLA-breach notices, the advisory fan-out retry, submission upkeep, the search-miss sweep, the delivered-notification prune and public-image collection. */
 export async function runEcosystemMaintenance(now: Date = new Date(), signal?: AbortSignal): Promise<{
   publishers: number;
   failures: number;
@@ -170,6 +171,8 @@ export async function runEcosystemMaintenance(now: Date = new Date(), signal?: A
   submitterEmailsPurged: number;
   /** Search-miss rows pruned past retention or folded into their group. */
   searchMissesPruned: number;
+  /** Delivered notification-queue rows deleted past ECOSYSTEM_NOTIFICATION_RETENTION_DAYS. */
+  notificationsPruned: number;
   /** Long-yanked, unreferenced public images deleted from the registry. */
   publicImagesCollected: number;
   /** Abandoned mid-publish submissions handed back. */
@@ -218,6 +221,7 @@ export async function runEcosystemMaintenance(now: Date = new Date(), signal?: A
     submissionsExpired: 0,
     submitterEmailsPurged: 0,
     searchMissesPruned: 0,
+    notificationsPruned: 0,
     publicImagesCollected: 0,
     stalledSubmissionsRecovered: 0,
     submissionNoticesResent: 0,
@@ -238,6 +242,9 @@ export async function runEcosystemMaintenance(now: Date = new Date(), signal?: A
   await step('search_miss_sweep', 'Search-miss retention sweep failed', async () => {
     const swept = await sweepSearchMisses(now);
     out.searchMissesPruned = swept.pruned + swept.folded;
+  });
+  await step('notification_prune', 'Notification-queue retention prune failed', async () => {
+    out.notificationsPruned = await pruneDeliveredNotifications(now);
   });
   await step('public_image_gc', 'Public image collection failed', async () => { out.publicImagesCollected = await collectYankedPublicImages(now, signal); });
   const result = { publishers: tenants.length, failures, ...out };

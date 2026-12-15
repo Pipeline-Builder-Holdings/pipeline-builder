@@ -14,6 +14,7 @@ import { useUnmountedRef } from '@/hooks/useUnmountedRef';
 import { config } from '@/lib/config';
 import { sameOriginPath } from '@/lib/same-origin';
 import { STORAGE_CLEANUP_HREF } from '@/lib/storage-cleanup';
+import { formatDateTime } from '@/lib/format';
 
 const DISMISS_KEY = 'quotaBannerDismissed';
 
@@ -206,7 +207,7 @@ export function QuotaExceededNotice({ className = '' }: { className?: string } =
       <span className="flex-1">
         {label ? <strong className="font-medium">{label} quota reached. </strong> : null}
         {Number.isFinite(resetMs)
-          ? <>Resets {new Date(resetMs).toLocaleString()}.</>
+          ? <>Resets {formatDateTime(resetMs)}.</>
           : detail.message}
         {typeof detail.used === 'number' && typeof detail.limit === 'number'
           ? <span className="tabular-nums"> ({detail.used.toLocaleString()} / {detail.limit.toLocaleString()})</span>

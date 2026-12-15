@@ -14,6 +14,23 @@ export interface OrgAIConfigUpdate {
   aiEnabled?: boolean;
 }
 
+/** The `POST /organization/ai-config/test` body. */
+export interface OrgAIKeyTest {
+  provider: string;
+  /** Omitted: test the org's saved key for `provider`. */
+  apiKey?: string;
+  /** The Amazon Bedrock region to test the key in. */
+  region?: string;
+  model?: string;
+}
+
+/** A key that worked: the provider and the model the check called. */
+export interface OrgAIKeyTestResult {
+  ok: true;
+  provider: string;
+  model: string;
+}
+
 /**
  * Org settings that are neither identity nor security policy: the AI
  * provider configuration, the setup-guide popup state, and the org's support
@@ -36,6 +53,21 @@ export function organizationSettingsApi(core: ApiCore) {
         method: 'PUT',
         body: JSON.stringify(data),
         headers: core.stepUpHeader(stepUpToken),
+      });
+    },
+
+    /**
+     * POST /organization/ai-config/test — check a key against its provider
+     * with one minimal call (`org_settings:write`, rate-limited per org, no
+     * quota charge). Without `apiKey` the org's SAVED key for `provider` is
+     * tested (with `region`, an Amazon Bedrock region to try it in). Answers
+     * `{ ok, provider, model }`; a rejected key is a 422 `AI_KEY_INVALID`, an
+     * unreachable or throttling provider a 502 `AI_PROVIDER_UNAVAILABLE`.
+     */
+    testOrgAIKey: async (body: OrgAIKeyTest) => {
+      return core.request<ApiResponse<OrgAIKeyTestResult>>('/api/organization/ai-config/test', {
+        method: 'POST',
+        body: JSON.stringify(body),
       });
     },
 

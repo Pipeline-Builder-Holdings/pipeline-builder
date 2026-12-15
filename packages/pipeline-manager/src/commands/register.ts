@@ -12,11 +12,14 @@ import {
   buildRegistryPayload,
   clearPendingIntent,
   identityMismatchWarning,
+  partitionPendingIntents,
   readPendingIntents,
   writePendingIntent,
+  type PendingIntentScope,
   type RegistryPayload,
 } from '../utils/registry.js';
 import { extractSingleResponse, unwrapData } from '../utils/response-utils.js';
+import { resolveOrganizationId } from '../utils/service-account.js';
 
 /**
  * Registers the `register` command with the CLI program.
@@ -33,9 +36,12 @@ import { extractSingleResponse, unwrapData } from '../utils/response-utils.js';
  *
  *   2. Drain pending intents (every invocation) — `deploy` writes a local
  *      file under `~/.pipeline-manager/pending-registrations/` whenever its
- *      registration POST fails. Each `register` invocation tries to drain
- *      every such file. On success the file is deleted; on failure it stays
- *      and surfaces as a warning.
+ *      registration POST fails, recording the platform and org it belongs to.
+ *      Each `register` invocation drains the files for the current platform
+ *      and org. On success the file is deleted; when the platform no longer
+ *      has the pipeline (404) it is deleted with a warning; any other failure
+ *      keeps it. Intents for another platform or org are listed, not sent, and
+ *      intents older than 30 days are skipped with a warning.
  *
  * Flags:
  *   - `--id <pipelineId>` — re-register a specific pipeline by ID
@@ -44,6 +50,8 @@ import { extractSingleResponse, unwrapData } from '../utils/response-utils.js';
  *     `--id`); the platform asks only that runner, which links it once it finds
  *     the pipeline in its AWS account. Without it, every eligible runner is asked.
  *   - `--no-drain` — skip draining pending intents
+ *   - `--list-pending` — list the pending intents on this machine and exit
+ *   - `--discard <pipelineId>` — delete one pending intent and exit
  *
  * Exit codes:
  *   - 0: requested registration succeeded AND no pending intents remain
@@ -67,8 +75,14 @@ export function register(program: Command): void {
     .description('Register a deployed pipeline ARN with the platform (retry path for failed registrations)')
     .option('-i, --id <id>', 'Pipeline ID to register (re-derives ARN from STS)')
     .option('--runner <runner>', 'Account connector (id or name) to link it through; requires --id'))
-    .option('--no-drain', 'Skip draining pending intents from prior failed deploys'))
+    .option('--no-drain', 'Skip draining pending intents from prior failed deploys')
+    .option('--list-pending', 'List the pending intents on this machine (platform, org, age) and exit')
+    .option('--discard <pipelineId>', 'Delete the pending intent for one pipeline and exit'))
     .action(async (options) => {
+      if (options.listPending || options.discard) {
+        await managePendingIntents(options);
+        return;
+      }
       const executionId = printCommandHeader('Register Pipeline');
       printSslWarning(options.verifySsl);
 
@@ -85,26 +99,19 @@ export function register(program: Command): void {
         // the same pipelineId is replaced (not double-applied) by the fresh
         // payload below.
         const drained = new Set<string>();
-        if (options.drain !== false) {
-          const intents = await readPendingIntents();
-          if (intents.length > 0) {
-            printSection('Draining pending intents');
-            printInfo('Found pending registrations from prior failed deploys', {
-              count: String(intents.length),
-            });
-            for (const intent of intents) {
-              // Skip the explicit pipeline — we'll re-build a fresh payload below.
-              if (options.id && intent.pipelineId === options.id) continue;
-              const ok = await postRegistration(client, pipelineUrl, intent, intent.pipelineId);
-              if (ok) {
-                await clearPendingIntent(intent.pipelineId);
-                drained.add(intent.pipelineId);
-                registeredCount++;
-              } else {
-                anyFailed = true;
-              }
-            }
-          }
+        let scope: PendingIntentScope | undefined;
+        if (options.drain !== false && (await readPendingIntents()).length > 0) {
+          scope = { platformBaseUrl: client.getBaseUrl(), orgId: await resolveOrganizationId(client) };
+          printSection('Draining pending intents');
+          const result = await drainPendingIntents({
+            post: (url, body) => client.post(url, body),
+            pipelineUrl,
+            scope,
+            ...(options.id ? { skipPipelineId: options.id as string } : {}),
+          });
+          for (const id of result.drained) drained.add(id);
+          registeredCount += result.drained.length;
+          if (result.failed.length > 0) anyFailed = true;
         }
 
         // ── Explicit registration ──
@@ -142,7 +149,7 @@ export function register(program: Command): void {
           // don't leave a duplicate file behind on success.
           await clearPendingIntent(payload.pipelineId);
 
-          const ok = await postRegistration(client, pipelineUrl, payload, payload.pipelineId);
+          const ok = (await postRegistration(client, pipelineUrl, payload, payload.pipelineId)) === 'ok';
           if (ok) {
             registeredCount++;
             printSuccess('Pipeline registered for event reporting', {
@@ -150,7 +157,7 @@ export function register(program: Command): void {
             });
           } else {
             anyFailed = true;
-            const path = await writePendingIntent(payload);
+            const path = await writePendingIntent(payload, scope ?? { platformBaseUrl: client.getBaseUrl(), orgId: pipeline.orgId });
             printWarning('Registration failed; intent saved for retry', { intent: path });
           }
         }
@@ -179,11 +186,12 @@ export function register(program: Command): void {
  * whether to write/preserve a pending intent — this helper just reports.
  */
 async function postRegistration(
-  client: ReturnType<typeof createAuthenticatedClient>,
+  client: { post: RegistryPost },
   pipelineUrl: string,
   payload: RegistryPayload,
   pipelineId: string,
-): Promise<boolean> {
+  warn: (message: string, data?: unknown) => void = printWarning,
+): Promise<'ok' | 'not-found' | 'failed'> {
   try {
     const res = await client.post(`${pipelineUrl}/registry`, payload);
     const runnerLink = unwrapData<{ runnerLink?: string | null }>(res)?.runnerLink;
@@ -192,13 +200,108 @@ async function postRegistration(
       printInfo('An account connector is looking for it in its AWS account; `pipeline get` or the pipeline page shows whether it was linked');
     }
     const mismatch = identityMismatchWarning(res);
-    if (mismatch) printWarning(mismatch);
-    return true;
+    if (mismatch) warn(mismatch);
+    return 'ok';
   } catch (err) {
-    printWarning('Registration failed', {
+    const status = (err as { response?: { status?: number } } | null)?.response?.status;
+    if (status === 404) return 'not-found';
+    warn('Registration failed', {
       pipelineId,
       error: errorMessage(err),
     });
-    return false;
+    return 'failed';
+  }
+}
+
+/** POST a body to the platform (the authenticated client's `post`). */
+type RegistryPost = (url: string, body: unknown) => Promise<unknown>;
+
+/** What {@link drainPendingIntents} did with each intent, by pipeline id. */
+export interface DrainResult {
+  /** Registered and deleted. */
+  drained: string[];
+  /** Still failing; kept for the next run. */
+  failed: string[];
+  /** The platform no longer has the pipeline (404); deleted with a warning. */
+  dropped: string[];
+  /** Saved for another platform or org; left alone. */
+  elsewhere: string[];
+  /** Older than 30 days; skipped with a warning and kept for `--discard`. */
+  expired: string[];
+}
+
+/**
+ * Drain the pending intents that belong to `scope` (this platform and org).
+ * Only an intent that is still failing for a reason other than a missing
+ * pipeline counts as failed, so an intent for another platform, an expired
+ * one, or one whose pipeline was deleted cannot fail every later run.
+ */
+export async function drainPendingIntents(input: {
+  post: RegistryPost;
+  pipelineUrl: string;
+  scope: PendingIntentScope;
+  /** The pipeline the caller is about to register explicitly. */
+  skipPipelineId?: string;
+  dir?: string;
+  now?: Date;
+  warn?: (message: string, data?: unknown) => void;
+}): Promise<DrainResult> {
+  const warn = input.warn ?? printWarning;
+  const result: DrainResult = { drained: [], failed: [], dropped: [], elsewhere: [], expired: [] };
+  const { drain, elsewhere, expired } = partitionPendingIntents(await readPendingIntents(input.dir), input.scope, input.now);
+  result.elsewhere = elsewhere.map((i) => i.payload.pipelineId);
+  if (elsewhere.length > 0) {
+    printInfo('Pending for another platform or org (left alone; see --list-pending)', {
+      pipelines: elsewhere.map((i) => `${i.payload.pipelineId} (${i.platformBaseUrl}, org ${i.orgId})`).join(', '),
+    });
+  }
+  for (const intent of expired) {
+    result.expired.push(intent.payload.pipelineId);
+    warn(`Pending registration for ${intent.payload.pipelineId} is older than 30 days (saved ${intent.createdAt}) and was skipped; `
+      + `re-register it with --id ${intent.payload.pipelineId}, or remove it with --discard ${intent.payload.pipelineId}`);
+  }
+  for (const intent of drain) {
+    const id = intent.payload.pipelineId;
+    if (input.skipPipelineId === id) continue;
+    const outcome = await postRegistration({ post: input.post }, input.pipelineUrl, intent.payload, id, warn);
+    if (outcome === 'ok') {
+      await clearPendingIntent(id, input.dir);
+      result.drained.push(id);
+    } else if (outcome === 'not-found') {
+      await clearPendingIntent(id, input.dir);
+      result.dropped.push(id);
+      warn(`Pending registration for ${id} was dropped: the platform says that pipeline no longer exists`);
+    } else {
+      result.failed.push(id);
+    }
+  }
+  return result;
+}
+
+/** `--list-pending` and `--discard <pipelineId>`: manage the local intent files. */
+async function managePendingIntents(options: { listPending?: boolean; discard?: string }): Promise<void> {
+  if (options.discard) {
+    const held = (await readPendingIntents()).some((i) => i.payload.pipelineId === options.discard);
+    if (!held) {
+      printWarning('No pending registration for that pipeline on this machine', { pipelineId: options.discard });
+      return;
+    }
+    await clearPendingIntent(options.discard);
+    printSuccess('Pending registration discarded', { pipelineId: options.discard });
+    return;
+  }
+  const intents = await readPendingIntents();
+  if (intents.length === 0) {
+    printInfo('No pending registrations on this machine');
+    return;
+  }
+  printSection('Pending registrations');
+  for (const intent of intents) {
+    printKeyValue({
+      Pipeline: intent.payload.pipelineId,
+      Platform: intent.platformBaseUrl,
+      Org: intent.orgId,
+      Saved: intent.createdAt,
+    });
   }
 }

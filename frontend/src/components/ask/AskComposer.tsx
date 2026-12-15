@@ -105,7 +105,7 @@ export function AskComposer({
         )}
       </div>
       <div className="mt-2 flex items-center justify-between gap-3 text-xs text-fg-muted">
-        <span>Read-only · nothing is changed</span>
+        <span>The assistant only reads and drafts — you apply changes yourself</span>
         <div className="flex items-center gap-3">
           {hasMessages && (
             <button

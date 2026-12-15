@@ -229,24 +229,59 @@ export async function readStepManifest(outputDir: string): Promise<StepManifestE
   }
 }
 
+/** Pending intents older than this are skipped with a warning (and kept for `--discard`). */
+export const PENDING_INTENT_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** The platform and org a pending intent belongs to. */
+export interface PendingIntentScope {
+  platformBaseUrl: string;
+  orgId: string;
+}
+
+/** A registration that failed, saved for `pipeline register` to retry. */
+export interface PendingIntent extends PendingIntentScope {
+  /** ISO time the intent was written. */
+  createdAt: string;
+  /** The body to POST to /api/pipelines/registry. */
+  payload: RegistryPayload;
+}
+
+/** Base URLs compare without case or trailing slashes. */
+function sameBaseUrl(a: string, b: string): boolean {
+  const norm = (u: string): string => u.trim().replace(/\/+$/, '').toLowerCase();
+  return norm(a) === norm(b);
+}
+
 /**
  * Persist a registration intent for later retry.
  *
  * Intent files are keyed by pipelineId so re-running deploy on the same
- * pipeline overwrites rather than accumulates. We deliberately store the
- * payload plain (not the full pipeline doc, not auth) so a stale file is
- * safe to leave around indefinitely.
+ * pipeline overwrites rather than accumulates. The file holds the payload
+ * (not the full pipeline doc, not auth), the platform and org it belongs to,
+ * and when it was written, so `pipeline register` drains it only against that
+ * platform and org, and skips it once it is older than 30 days.
  */
-export async function writePendingIntent(payload: RegistryPayload): Promise<string> {
-  await fs.mkdir(PENDING_INTENTS_DIR, { recursive: true });
-  const path = join(PENDING_INTENTS_DIR, `${payload.pipelineId}.json`);
-  await fs.writeFile(path, JSON.stringify(payload, null, 2), 'utf8');
+export async function writePendingIntent(
+  payload: RegistryPayload,
+  scope: PendingIntentScope,
+  opts: { dir?: string; now?: Date } = {},
+): Promise<string> {
+  const dir = opts.dir ?? PENDING_INTENTS_DIR;
+  await fs.mkdir(dir, { recursive: true });
+  const path = join(dir, `${payload.pipelineId}.json`);
+  const intent: PendingIntent = {
+    platformBaseUrl: scope.platformBaseUrl,
+    orgId: scope.orgId,
+    createdAt: (opts.now ?? new Date()).toISOString(),
+    payload,
+  };
+  await fs.writeFile(path, JSON.stringify(intent, null, 2), 'utf8');
   return path;
 }
 
-/** Remove a pending intent after a successful drain. */
-export async function clearPendingIntent(pipelineId: string): Promise<void> {
-  const path = join(PENDING_INTENTS_DIR, `${pipelineId}.json`);
+/** Remove a pending intent (after a successful drain, or `--discard`). */
+export async function clearPendingIntent(pipelineId: string, dir: string = PENDING_INTENTS_DIR): Promise<void> {
+  const path = join(dir, `${pipelineId}.json`);
   try {
     await fs.unlink(path);
   } catch (err) {
@@ -255,26 +290,58 @@ export async function clearPendingIntent(pipelineId: string): Promise<void> {
   }
 }
 
+function isPendingIntent(value: unknown): value is PendingIntent {
+  const v = value as Partial<PendingIntent> | null;
+  return !!v && typeof v === 'object'
+    && typeof v.platformBaseUrl === 'string' && typeof v.orgId === 'string'
+    && typeof v.createdAt === 'string' && !Number.isNaN(Date.parse(v.createdAt))
+    && !!v.payload && typeof v.payload.pipelineId === 'string';
+}
+
 /** Read all pending intents currently on disk. Empty array if dir doesn't exist. */
-export async function readPendingIntents(): Promise<RegistryPayload[]> {
+export async function readPendingIntents(dir: string = PENDING_INTENTS_DIR): Promise<PendingIntent[]> {
   let entries: string[];
   try {
-    entries = await fs.readdir(PENDING_INTENTS_DIR);
+    entries = await fs.readdir(dir);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
     throw err;
   }
 
-  const intents: RegistryPayload[] = [];
-  for (const file of entries) {
+  const intents: PendingIntent[] = [];
+  for (const file of entries.sort()) {
     if (!file.endsWith('.json')) continue;
     try {
-      const text = await fs.readFile(join(PENDING_INTENTS_DIR, file), 'utf8');
-      intents.push(JSON.parse(text) as RegistryPayload);
+      const parsed: unknown = JSON.parse(await fs.readFile(join(dir, file), 'utf8'));
+      if (isPendingIntent(parsed)) intents.push(parsed);
     } catch {
       // Skip unreadable / malformed files — they'll need manual cleanup but
       // shouldn't block valid intents from draining.
     }
   }
   return intents;
+}
+
+/**
+ * Sort intents into those to drain now (this platform and org, under 30 days
+ * old), those that belong to another platform or org, and expired ones.
+ */
+export function partitionPendingIntents(
+  intents: PendingIntent[],
+  scope: PendingIntentScope,
+  now: Date = new Date(),
+): { drain: PendingIntent[]; elsewhere: PendingIntent[]; expired: PendingIntent[] } {
+  const drain: PendingIntent[] = [];
+  const elsewhere: PendingIntent[] = [];
+  const expired: PendingIntent[] = [];
+  for (const intent of intents) {
+    if (!sameBaseUrl(intent.platformBaseUrl, scope.platformBaseUrl) || intent.orgId.toLowerCase() !== scope.orgId.toLowerCase()) {
+      elsewhere.push(intent);
+    } else if (now.getTime() - Date.parse(intent.createdAt) > PENDING_INTENT_MAX_AGE_MS) {
+      expired.push(intent);
+    } else {
+      drain.push(intent);
+    }
+  }
+  return { drain, elsewhere, expired };
 }

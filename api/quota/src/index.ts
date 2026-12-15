@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { mongoSanitize, createLogger, DEFAULT_TIER, PLAN_TIERS, VALID_TIERS, wireServiceSecurity } from '@pipeline-builder/api-core';
+import { mongoSanitize, createLogger, DEFAULT_TIER, initSecretEncryption, PLAN_TIERS, VALID_TIERS, wireServiceSecurity } from '@pipeline-builder/api-core';
 import { createApp, runServer, attachRequestContext, mongoHealthCheck, connectMongo } from '@pipeline-builder/api-server';
 import mongoose from 'mongoose';
 
@@ -56,7 +56,13 @@ readEveryQuotaSetting();
 runServer(app, {
   name: 'Quota Service',
   port: config.port,
-  onBeforeStart: () => connectMongo(mongoose, config.mongodb.uri),
+  onBeforeStart: async () => {
+    await connectMongo(mongoose, config.mongodb.uri);
+    // The quota.threshold webhook's signing secret is stored encrypted; warm
+    // the provider before serving (a KMS provider refuses to work cold).
+    const { mode } = await initSecretEncryption();
+    logger.info('Secret encryption initialized', { mode });
+  },
   testDatabase: async () => mongoose.connection.readyState === 1,
   closeDatabase: async () => { await mongoose.connection.close(false); },
   onShutdown: async () => { stopStorageNoticeSweep(); },

@@ -8,9 +8,10 @@
  * completed turn.
  */
 
-import { jest, describe, it, expect, beforeEach } from '@jest/globals';
+import { jest, describe, it, expect, beforeEach, afterEach } from '@jest/globals';
 import type { AnyFn } from '@pipeline-builder/api-core/testing';
 import { stubModule } from '@pipeline-builder/api-core/testing';
+import { aiRequestMetricsOver } from './helpers/ai-request-metrics.js';
 import { apiCoreMock } from './helpers/mock-api-core.js';
 
 const SERVICE_TOKEN = 'Bearer service-minted-token';
@@ -101,6 +102,9 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
 let realWithAiCallReservation: (...a: any[]) => unknown;
 let realReserveAiCallSlot: (...a: any[]) => unknown;
 jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', {
+  ...aiRequestMetricsOver({ incCounter: (...a: [string, Record<string, string>, number?]) => mockIncCounter(...a), observe: (...a: [string, Record<string, string>, number]) => mockObserve(...a) }),
+  // The per-org question limit, built when the route is (its behaviour is api-server's suite).
+  rateLimitByOrg: () => (_req: unknown, _res: unknown, next: () => void) => next(),
   withAiCallReservation: (...a: any[]) => realWithAiCallReservation(...a),
   reserveAiCallSlot: (...a: any[]) => realReserveAiCallSlot(...a),
   withRoute: (handler: Function) => async (req: { context: { identity: { orgId?: string; userId?: string } } }, res: unknown) => {
@@ -131,7 +135,15 @@ const quotaClient = jest.fn((..._args: unknown[]) => stubClient());
 // is a plain function here rather than a client factory.
 const readInstanceEmailStatus = jest.fn(async () => 'enabled' as const);
 jest.unstable_mockModule('../src/services/internal-http.js', () => ({
-  pipelineClient, pluginClient, platformClient, opsCenterClient, complianceClient, reportingClient, quotaClient, readInstanceEmailStatus,
+  pipelineClient,
+  pluginClient,
+  platformClient,
+  opsCenterClient,
+  complianceClient,
+  reportingClient,
+  quotaClient,
+  readInstanceEmailStatus,
+  GENERATION_TIMEOUT_MS: 150_000,
 }));
 const auditRecord = jest.fn<AnyFn>();
 
@@ -335,6 +347,35 @@ describe('POST /ask-agent/agent/stream outside Ask\'s own window', () => {
   });
 });
 
+describe('POST /ask-agent/agent/stream — a failed turn says WHY', () => {
+  it('records the bounded error code on ask.agent.turn and on ai_requests_total', async () => {
+    streamParts = turn({ type: 'error', error: Object.assign(new Error('upstream 503 for org-1'), { statusCode: 503 }) });
+    await handler(mockReq({ query: 'do something' }), mockRes());
+    expect(auditRecord).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'ask.agent.turn', outcome: 'failure', details: expect.objectContaining({ errorCode: 'SERVICE_UNAVAILABLE' }) }),
+      'ask-agent',
+    );
+    expect(mockIncCounter).toHaveBeenCalledWith('ai_requests_total', expect.objectContaining({ route: 'agent', outcome: 'error', code: 'SERVICE_UNAVAILABLE' }));
+  });
+});
+
+describe('POST /ask-agent/agent/stream on a deployment with ASK_AGENT_ENABLED=false', () => {
+  afterEach(() => { delete process.env.ASK_AGENT_ENABLED; });
+
+  it('refuses with 503 ASK_DISABLED before resolving a model, reserving or streaming — whatever the key', async () => {
+    process.env.ASK_AGENT_ENABLED = 'false';
+    const aiCore = await import('@pipeline-builder/ai-core') as unknown as { resolveOrgModelSelection: jest.Mock<AnyFn> };
+    const apiCore = await import('@pipeline-builder/api-core') as unknown as { handleAIError: jest.Mock };
+    const res = mockRes();
+    await handler(mockReq({ query: 'help me', provider: 'anthropic', apiKey: 'k'.repeat(24) }), res);
+    expect(aiCore.resolveOrgModelSelection).not.toHaveBeenCalled();
+    expect(mockReserveQuota).not.toHaveBeenCalled();
+    expect(streamText).not.toHaveBeenCalled();
+    expect(apiCore.handleAIError).toHaveBeenCalledWith(res, expect.objectContaining({ statusCode: 503, code: 'ASK_DISABLED' }), expect.any(String), undefined);
+    expect(mockIncCounter).toHaveBeenCalledWith('ai_requests_total', expect.objectContaining({ route: 'agent', outcome: 'ask_disabled' }));
+  });
+});
+
 describe('POST /ask-agent/agent/stream — aiCalls refund boundary', () => {
   /**
    * The platform rule: the slot is consumed when the request is SENT to the
@@ -509,7 +550,7 @@ describe('POST /ask-agent/agent/stream — BYOK and in-process tool usage', () =
     const aiCore = await import('@pipeline-builder/ai-core');
     (aiCore.resolveOrgModelSelection as unknown as jest.Mock<AnyFn>).mockResolvedValueOnce({ model: { id: 'model' }, provider: 'anthropic', modelId: 'claude-sonnet-5-5', keySource: 'request' });
     streamParts = turn(...text('hi'));
-    await handler(mockReq({ query: 'help me', apiKey: 'sk-own' }), mockRes());
+    await handler(mockReq({ query: 'help me', provider: 'anthropic', apiKey: 'sk-own' }), mockRes());
     expect(mockReserveQuota).not.toHaveBeenCalled();
     const deps = (buildAgentTools.mock.calls[0] as unknown as [{ chargeAiCall: (t: string) => Promise<{ settle: (u?: unknown) => void } | null> }])[0];
     const charge = await deps.chargeAiCall('propose_template');
@@ -728,5 +769,80 @@ describe('POST /ask-agent/agent/stream — prompt, caching, metrics, the Platfor
     streamParts = [{ type: 'start' }, { type: 'error', error: Object.assign(new Error('The platform model is off right now'), { code: 'PLATFORM_MODEL_SCHEDULED_OFF' }) }];
     await handler(mockReq({ query: 'help me' }), mockRes());
     expect(mockIncCounter).toHaveBeenCalledWith('ai_requests_total', expect.objectContaining({ route: 'agent', outcome: 'scheduled_off', key_source: 'platform' }));
+  });
+});
+
+const { DownstreamError } = await import('../src/services/downstream-error.js');
+
+describe('POST /ask-agent/agent/stream — tool outcomes and short turns', () => {
+  const frames = (res: any): string[] => res.write.mock.calls.map((c: unknown[]) => String(c[0]));
+  const auditDetails = (): Record<string, unknown> => (auditRecord.mock.calls.at(-1)?.[0] as { details: Record<string, unknown> }).details;
+
+  it('a tool that THROWS is counted, audited by code (never message) and closed on the wire with a tool-error event', async () => {
+    streamParts = turn(
+      { type: 'tool-call', toolCallId: 'c1', toolName: 'inspect_pipeline', input: {} },
+      { type: 'tool-error', toolCallId: 'c1', toolName: 'inspect_pipeline', input: {}, error: new DownstreamError('GET /pipelines/p1 -> 500 secret-ish text', 500, 'INTERNAL_ERROR') },
+      { type: 'tool-call', toolCallId: 'c2', toolName: 'list_pipelines', input: {} },
+      { type: 'tool-error', toolCallId: 'c2', toolName: 'list_pipelines', input: {}, error: new Error('socket hang up') },
+      { type: 'tool-call', toolCallId: 'c3', toolName: 'propose_pipeline', input: {} },
+      { type: 'tool-result', toolCallId: 'c3', toolName: 'propose_pipeline', input: {}, output: { kind: 'pipeline', error: 'quota' } },
+      { type: 'tool-call', toolCallId: 'c4', toolName: 'answer_how_to', input: {} },
+      { type: 'tool-result', toolCallId: 'c4', toolName: 'answer_how_to', input: {}, output: { context: 'x' } },
+      ...text('Sorry.'),
+    );
+    const res = mockRes();
+    await handler(mockReq({ query: 'why' }), res);
+
+    expect(frames(res).some((f) => f.includes('"type":"tool-error"') && f.includes('"toolName":"inspect_pipeline"'))).toBe(true);
+    expect(frames(res).some((f) => f.includes('secret-ish'))).toBe(false);
+    expect(mockIncCounter).toHaveBeenCalledWith('ask_tool_calls_total', { tool: 'inspect_pipeline', outcome: 'error' });
+    expect(mockIncCounter).toHaveBeenCalledWith('ask_tool_calls_total', { tool: 'list_pipelines', outcome: 'error' });
+    expect(mockIncCounter).toHaveBeenCalledWith('ask_tool_calls_total', { tool: 'propose_pipeline', outcome: 'declined' });
+    expect(mockIncCounter).toHaveBeenCalledWith('ask_tool_calls_total', { tool: 'answer_how_to', outcome: 'ok' });
+    expect(mockObserve).toHaveBeenCalledWith('ask_tool_duration_seconds', { tool: 'inspect_pipeline', outcome: 'error' }, expect.any(Number));
+    expect(auditDetails().toolErrors).toEqual([{ tool: 'inspect_pipeline', code: 'INTERNAL_ERROR' }, { tool: 'list_pipelines', code: 'unknown' }]);
+    expect(JSON.stringify(auditDetails())).not.toContain('secret-ish');
+  });
+
+  it('a whole answer carries no `incomplete` and counts nothing', async () => {
+    streamParts = turn(...text('All of it.'));
+    const res = mockRes();
+    await handler(mockReq({ query: 'q' }), res);
+    const done = frames(res).find((f) => f.includes('"type":"done"'))!;
+    expect(done).not.toContain('incomplete');
+    expect(auditDetails()).not.toHaveProperty('incomplete');
+    expect(mockIncCounter).not.toHaveBeenCalledWith('ask_turn_incomplete_total', expect.anything());
+  });
+
+  it('an answer cut at the output cap says so: done data, audit row and ask_turn_incomplete_total', async () => {
+    streamParts = [
+      { type: 'start' },
+      { type: 'start-step', request: {}, warnings: [] },
+      ...text('Half an ans'),
+      { type: 'finish-step', finishReason: 'length', usage: { inputTokens: 1, outputTokens: 2048 } },
+      { type: 'finish', finishReason: 'length', totalUsage: { inputTokens: 1, outputTokens: 2048 } },
+    ];
+    const res = mockRes();
+    await handler(mockReq({ query: 'q' }), res);
+    const done = JSON.parse(frames(res).find((f) => f.includes('"type":"done"'))!.replace(/^data: /, '').trim());
+    expect(done.data.incomplete).toBe('length');
+    expect(auditDetails().incomplete).toBe('length');
+    expect(mockIncCounter).toHaveBeenCalledWith('ask_turn_incomplete_total', { route: 'agent', reason: 'length' });
+  });
+
+  it('a turn that ran out of steps while still calling tools is a step-limit, not a success', async () => {
+    const step = (i: number) => [
+      { type: 'start-step', request: {}, warnings: [] },
+      { type: 'tool-call', toolCallId: `c${i}`, toolName: 'list_pipelines', input: {} },
+      { type: 'tool-result', toolCallId: `c${i}`, toolName: 'list_pipelines', input: {}, output: { pipelines: [] } },
+      { type: 'finish-step', finishReason: 'tool-calls', usage: { inputTokens: 1, outputTokens: 1 } },
+    ];
+    streamParts = [{ type: 'start' }, ...[1, 2, 3, 4, 5, 6].flatMap(step), { type: 'finish', finishReason: 'tool-calls', totalUsage: { inputTokens: 6, outputTokens: 6 } }];
+    const res = mockRes();
+    await handler(mockReq({ query: 'q' }), res);
+    const done = JSON.parse(frames(res).find((f) => f.includes('"type":"done"'))!.replace(/^data: /, '').trim());
+    expect(done.data.incomplete).toBe('step-limit');
+    expect(auditDetails().incomplete).toBe('step-limit');
+    expect(mockIncCounter).toHaveBeenCalledWith('ask_turn_incomplete_total', { route: 'agent', reason: 'step-limit' });
   });
 });

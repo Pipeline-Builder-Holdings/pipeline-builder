@@ -8,6 +8,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { AnyFn } from './helpers/mock-fn';
 import { pageToast } from './helpers/pageMocks';
 import { RegistryGcModal } from '../src/components/registry/RegistryGcModal';
+import { StepUpRequiredError } from '../src/lib/api/errors';
 
 jest.mock('@/components/ui/Toast', () => require('./helpers/pageMocks').toastModule());
 const runRegistryGc = jest.fn<AnyFn>();
@@ -45,6 +46,22 @@ describe('RegistryGcModal', () => {
     fireEvent.click(await screen.findByRole('button', { name: /^Delete$/ }));
     await waitFor(() => expect(onRealRunComplete).toHaveBeenCalledTimes(1));
     expect(runRegistryGc).toHaveBeenCalledWith({ prefix: 'org-acme/', dryRun: false });
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('a real run refused for a step-up reports and refreshes once the dialog\'s replay lands', async () => {
+    const err = new StepUpRequiredError('Confirm it is you', 'STEP_UP_REQUIRED');
+    err.attachResume(Promise.resolve({ success: true, data: { ...RESULT, deleted: 2 } }));
+    runRegistryGc.mockRejectedValue(err);
+    const onClose = jest.fn();
+    const onRealRunComplete = jest.fn();
+    render(<RegistryGcModal open onClose={onClose} onRealRunComplete={onRealRunComplete} />);
+    fireEvent.change(screen.getByLabelText('Namespace prefix'), { target: { value: 'org-acme/' } });
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: 'Run GC' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Delete$/ }));
+    await waitFor(() => expect(onRealRunComplete).toHaveBeenCalledTimes(1));
+    expect(pageToast.success).toHaveBeenCalledWith(expect.stringMatching(/GC: deleted 2 of 2/));
     expect(onClose).toHaveBeenCalled();
   });
 });

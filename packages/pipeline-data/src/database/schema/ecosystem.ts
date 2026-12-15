@@ -698,6 +698,8 @@ export const ecosystemNotificationQueue = pgTable('ecosystem_notification_queue'
   // The dispatcher's scan: undelivered rows that are due.
   dueIdx: index('ecosystem_notification_due_idx').on(table.deliverAfter).where(sql`delivered_at IS NULL`),
   digestIdx: index('ecosystem_notification_digest_idx').on(table.digestKey).where(sql`delivered_at IS NULL`),
+  // The retention prune's scan (plugin maintenance): delivered rows by age.
+  deliveredIdx: index('ecosystem_notification_delivered_idx').on(table.deliveredAt).where(sql`delivered_at IS NOT NULL`),
   eventCheck: check('ecosystem_notification_queue_event_check', sql`${table.event} ~ '^N([1-9][0-9]?)$'`),
 }));
 

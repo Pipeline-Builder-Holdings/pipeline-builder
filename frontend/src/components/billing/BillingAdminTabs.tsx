@@ -24,5 +24,5 @@ const TABS = [
 export type BillingAdminTab = (typeof TABS)[number]['id'];
 
 export function BillingAdminTabs({ active }: { active: BillingAdminTab }) {
-  return <TabBar items={TABS} activeId={active} />;
+  return <TabBar items={TABS} activeId={active} ariaLabel="Billing admin views" />;
 }

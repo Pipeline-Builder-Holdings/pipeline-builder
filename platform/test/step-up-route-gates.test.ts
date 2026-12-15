@@ -39,6 +39,7 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
 }));
 type Conditional = { __mw: string; description: string; when: (req: unknown) => unknown };
 jest.unstable_mockModule('../src/middleware/index.js', () => ({ requireAuth: tagged('requireAuth'), requireSystemAdmin: tagged('requireSystemAdmin') }));
+jest.unstable_mockModule('../src/middleware/export-timeout.js', () => ({ extendExportTimeout: tagged('extendExportTimeout') }));
 // The routers only need referenceable handlers.
 const HANDLERS = [
   'listAllUsers', 'getUserById', 'createUserByAdmin', 'updateUserById', 'deleteUserById', 'bulkDeleteUsers', 'updateUserFeatures',
@@ -67,6 +68,7 @@ const handlers = (names: string[]) => Object.fromEntries(names.map((h) => [h, ta
 jest.unstable_mockModule('../src/controllers/index.js', () => handlers(HANDLERS));
 jest.unstable_mockModule('../src/controllers/org-idp-self.js', () => handlers(['getOwnOrgIdpConfig', 'putOwnOrgIdpConfig', 'patchOwnOrgIdpConfig', 'deleteOwnOrgIdpConfig', 'getOwnOrgIdpSpInfo', 'importOwnOrgIdpMetadata']));
 jest.unstable_mockModule('../src/controllers/deleted-summary.js', () => handlers(['getDeletedSummary']));
+jest.unstable_mockModule('../src/controllers/org-ai-key-test.js', () => handlers(['testOrgAIKey']));
 jest.unstable_mockModule('../src/controllers/sso-test.js', () => handlers(['startSsoTest', 'completeSsoTest']));
 jest.unstable_mockModule('../src/controllers/org-idp-mappings.js', () => handlers([
   'listOrgIdpGroupMappings', 'createOrgIdpGroupMapping', 'updateOrgIdpGroupMapping', 'deleteOrgIdpGroupMapping',
@@ -127,11 +129,13 @@ describe('step-up route gates', () => {
     expect(mw).not.toContain('requireStepUp');
   });
 
-  it('sharing a root domain with teams requires step-up after auth; the discovery-mode PATCH does not', () => {
+  it('sharing a root domain with teams, changing its join mode and deleting it each require step-up after auth', () => {
     const mw = routeChain(organizationRouter, 'patch', '/:id/domains/:domainId/team-sharing');
     expect(mw).toContain('requireStepUp');
     expect(mw.indexOf('requireStepUp')).toBeGreaterThan(mw.indexOf('requireAuth'));
-    expect(routeChain(organizationRouter, 'patch', '/:id/domains/:domainId')).not.toContain('requireStepUp');
+    // Immediate join admits everyone at the domain: the mode change takes a fresh factor too.
+    expect(routeChain(organizationRouter, 'patch', '/:id/domains/:domainId')).toContain('requireStepUp');
+    expect(routeChain(organizationRouter, 'delete', '/:id/domains/:domainId')).toContain('requireStepUp');
   });
 
   it('PUT /organization/:id requires step-up after auth', () => {
@@ -153,7 +157,7 @@ describe('step-up route gates', () => {
     // A bulk read of every row the org owns — a stolen session must not take it
     // without a fresh factor, the same as the caller's own GET /user/export.
     const mw = routeChain(organizationRouter, 'get', '/:id/export');
-    expect(mw).toEqual(['requireAuth', 'requirePermission', 'requireStepUp', 'audited', 'exportOrganization']);
+    expect(mw).toEqual(['requireAuth', 'extendExportTimeout', 'requirePermission', 'requireStepUp', 'audited', 'exportOrganization']);
   });
 
   it('the setup-guide flag is deliberately NOT step-up gated (a UI preference, not a control)', () => {

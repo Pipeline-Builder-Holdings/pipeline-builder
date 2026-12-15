@@ -15,7 +15,7 @@
  * global notice already.
  */
 
-import type { StreamEvent } from '@/lib/api/client/stream';
+import { STREAM_TIMEOUT_CODE, STREAM_TRUNCATED_CODE, type StreamEvent } from '@/lib/api/client/stream';
 import { ApiError, QuotaExceededError } from '@/lib/api/errors';
 import { formatError } from '@/lib/constants';
 
@@ -119,6 +119,10 @@ export function streamEventError(event: StreamEvent, fallback = 'The AI request 
  */
 export function formatAIError(err: unknown, fallback: string): string {
   if (isAIDisabledError(err)) return AI_DISABLED_MESSAGE;
+  // The client gave up on a stream that went quiet, or the connection was cut
+  // before the answer finished: the request itself may well work a second time.
+  if (err instanceof ApiError && err.code === STREAM_TIMEOUT_CODE) return 'The assistant stopped responding. Try again.';
+  if (err instanceof ApiError && err.code === STREAM_TRUNCATED_CODE) return 'The answer was cut off before it finished. Try again.';
   if (isAIMemberShareError(err)) return memberShareMessage(err as ApiError);
   if (err instanceof ApiError && err.code === AI_OUTPUT_INVALID_CODE) return err.message || AI_OUTPUT_INVALID_MESSAGE;
   if (err instanceof ApiError && err.code === AI_PROVIDER_REQUIRED_CODE) {

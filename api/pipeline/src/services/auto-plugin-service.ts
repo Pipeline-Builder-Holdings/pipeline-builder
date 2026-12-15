@@ -1,10 +1,10 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { createLogger, createSafeClient, ErrorCode, errorMessage, onBehalfHeaders, runConcurrent } from '@pipeline-builder/api-core';
+import { createLogger, createSafeClient, ErrorCode, errorMessage, onBehalfHeaders, PLUGIN_BASE_IMAGES, runConcurrent } from '@pipeline-builder/api-core';
 import { Config } from '@pipeline-builder/pipeline-core';
 import { config } from '../config.js';
-import { findExistingPluginNames, findListedNames } from './plugin-lookup-service.js';
+import { findExistingPluginNames, findListedNames, PLACEHOLDER_PLUGIN_KEYWORD } from './plugin-lookup-service.js';
 
 const logger = createLogger('auto-plugin');
 
@@ -87,6 +87,12 @@ export function extractPluginNames(props: Record<string, unknown>): string[] {
   return [...names];
 }
 
+/** The platform's root plugin base image (`PLUGIN_BASE_IMAGES` key `plugin`): small, and what the catalog rules expect. */
+const ROOT_PLUGIN_BASE = PLUGIN_BASE_IMAGES.find((b) => b.key === 'plugin')!.image;
+
+/** The placeholder plugin's version: one placeholder per name. */
+export const PLACEHOLDER_PLUGIN_VERSION = '1.0.0';
+
 /**
  * The deploy-generated body for an auto-created PLACEHOLDER plugin.
  *
@@ -94,19 +100,25 @@ export function extractPluginNames(props: Record<string, unknown>): string[] {
  * exit, message on stderr). A placeholder that echoed and exited 0 turned every
  * pipeline step using it into a false-positive green build.
  *
+ * Its Dockerfile meets the catalog's plugin rules that `deploy-generated`
+ * enforces (the root plugin base, a WORKDIR, a final non-root USER), and its
+ * keywords carry {@link PLACEHOLDER_PLUGIN_KEYWORD}, so a deploy can warn that a
+ * step still uses one.
+ *
  * `name` MUST already satisfy {@link SAFE_PLUGIN_NAME_RE} — it is interpolated
  * into shell / Dockerfile text.
  */
 export function buildPlaceholderPluginRequest(name: string): Record<string, unknown> {
   return {
     name,
-    description: 'Auto-generated plugin for pipeline',
-    version: '1.0.0',
+    description: 'Auto-generated placeholder plugin for a pipeline: implement it before deploying',
+    version: PLACEHOLDER_PLUGIN_VERSION,
     pluginType: 'CodeBuildStep',
     computeType: 'MEDIUM',
+    keywords: [PLACEHOLDER_PLUGIN_KEYWORD],
     installCommands: [],
     commands: [`echo "plugin ${name} is a placeholder — implement it" >&2; exit 1`],
-    dockerfile: `FROM public.ecr.aws/codebuild/amazonlinux-x86_64-standard:6.0\nRUN echo "Plugin ${name}"`,
+    dockerfile: `FROM ${ROOT_PLUGIN_BASE}\nWORKDIR /work\nUSER 1000:1000\n`,
     visibility: 'private',
   };
 }
@@ -159,6 +171,11 @@ export function planMissingPlugins(props: Record<string, unknown>, orgId: string
   return planPlaceholderPlugins(extractPluginNames(props), orgId);
 }
 
+/** The Idempotency-Key one placeholder's deploy is sent with. */
+export function placeholderIdempotencyKey(orgId: string, name: string): string {
+  return `placeholder:${orgId}:${name}:${PLACEHOLDER_PLUGIN_VERSION}`;
+}
+
 /** Outcome of one placeholder creation. */
 export type PlaceholderBuild = { name: string; requestId?: string; error?: string };
 
@@ -188,9 +205,10 @@ export async function createPlaceholderPlugins(
   const pluginClient = getPluginClient();
   const builds = await runConcurrent(plan.proposed, 5, async (name): Promise<PlaceholderBuild> => {
     try {
-      // Idempotency-Key scopes the deploy to (requestId, plugin name) so a
-      // client retrying a failed confirmation doesn't enqueue duplicate plugin
-      // builds. Plugin service treats the same key within a short window as a no-op.
+      // Idempotency-Key is DETERMINISTIC per (org, name, version): a double
+      // click or a client retry of the confirmation — a new request id each time
+      // — queues one build per name, not one per click. The plugin service
+      // treats the same key within its TTL as a no-op.
       const deployResponse = await pluginClient.post<{ data?: { requestId?: string } }>(
         '/plugins/deploy-generated',
         buildPlaceholderPluginRequest(name),
@@ -203,7 +221,7 @@ export async function createPlaceholderPlugins(
             ...onBehalfHeaders(),
             'x-org-id': orgId,
             'x-request-id': context.requestId,
-            'Idempotency-Key': `${context.requestId}:${name}`,
+            'Idempotency-Key': placeholderIdempotencyKey(orgId, name),
           },
         },
       );

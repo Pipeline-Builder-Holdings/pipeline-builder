@@ -356,7 +356,7 @@ describe('runner selection (deploy-targets and POST deploys)', () => {
       // The limiter's own fail-closed flag reaches it.
       const seen: unknown[] = [];
       const deps2 = withRunners(deployable());
-      deps2.limiter = { hit: async (_k, _m, _w, opts) => { seen.push(opts); return true; } };
+      deps2.limiter = { hit: async (_k, _m, _w, opts) => { seen.push(opts); return true; }, refund: async () => undefined };
       await startDeploy(deps2, facts(), {}, 'u');
       expect(seen).toContainEqual({ failClosed: true });
     } finally {
@@ -886,6 +886,33 @@ describe('startDeploy: the source pre-check', () => {
     });
     expect(claimsOf(String(deps.fetchMock.mock.calls[0]![1].body)).sources).not.toHaveProperty('repository');
     expect(deps.store.requests.size).toBe(0);
+  });
+
+  it('a source refusal gives the hourly deploy token back; a busy runner never spends it', async () => {
+    const prev = { ...process.env };
+    try {
+      process.env.DEPLOY_REQUESTS_PER_HOUR = '1';
+      const deps = withRunners(deployable({ capabilities: ['deploy:1'] }));
+      // Refused twice by the source pre-check, then the source is fixed: the one hourly deploy still queues.
+      deps.fetchMock.mockResolvedValueOnce(reply(409, { errorCode: 'SOURCE_CONNECTION_NOT_AVAILABLE' }) as never);
+      expect((await refusal(startDeploy(deps, facts({ source: codestar }), {}, 'user-1'))).code).toBe('SOURCE_CONNECTION_NOT_AVAILABLE');
+      deps.fetchMock.mockResolvedValueOnce(reply(409, { errorCode: 'SOURCE_CONNECTION_NOT_AVAILABLE' }) as never);
+      expect((await refusal(startDeploy(deps, facts({ source: codestar }), {}, 'user-1'))).code).toBe('SOURCE_CONNECTION_NOT_AVAILABLE');
+      await expect(startDeploy(deps, facts(), {}, 'user-1')).resolves.toMatchObject({ reused: false });
+
+      process.env.DEPLOY_REQUESTS_PER_HOUR = '2';
+      process.env.MAX_ACTIVE_DEPLOYS_PER_RUNNER = '1';
+      const busy = withRunners(deployable({ capabilities: ['deploy:1'] }));
+      await startDeploy(busy, facts(), {}, 'user-1');
+      for (let i = 0; i < 3; i++) {
+        expect((await refusal(startDeploy(busy, facts({ pipelineId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc' }), {}, 'user-1'))).code).toBe('TOO_MANY_DEPLOYS');
+      }
+      // Only the queued deploy was counted: one more is still allowed this hour.
+      process.env.MAX_ACTIVE_DEPLOYS_PER_RUNNER = '5';
+      await expect(startDeploy(busy, facts({ pipelineId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' }), {}, 'user-1')).resolves.toMatchObject({ reused: false });
+    } finally {
+      process.env = prev;
+    }
   });
 
   it('a token-less GitHub source: the owner rides along so the runner picks the owner\'s or the org\'s secret', async () => {

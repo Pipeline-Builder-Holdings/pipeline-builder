@@ -23,11 +23,15 @@ jest.mock('@/components/admin/StepUpModal', () => ({
 
 const getOrgAIConfig = jest.fn<AnyFn>();
 const updateOrgAIConfig = jest.fn<AnyFn>();
+// Every save tests the key against its provider first (it works here).
+const testOrgAIKey = jest.fn<AnyFn>();
 jest.mock('@/lib/api', () => ({
   __esModule: true,
   default: {
     getOrgAIConfig: (...a: unknown[]) => getOrgAIConfig(...a),
     updateOrgAIConfig: (...a: unknown[]) => updateOrgAIConfig(...a),
+    testOrgAIKey: (...a: unknown[]) => testOrgAIKey(...a),
+    getAIProviders: async () => ({ data: null }),
   },
   ApiError: class ApiError extends Error { statusCode = 0; },
 }));
@@ -39,6 +43,7 @@ import { AIProviderConfig } from '../src/components/settings/AIProviderConfig';
 beforeEach(() => {
   jest.clearAllMocks();
   getOrgAIConfig.mockResolvedValue({ data: { providers: {} } });
+  testOrgAIKey.mockResolvedValue({ data: { ok: true, provider: 'openai', model: 'm' } });
   updateOrgAIConfig.mockResolvedValue({ data: { providers: { openai: { configured: true, hint: '…abc' } } } });
 });
 
@@ -51,7 +56,7 @@ describe('AIProviderConfig — step-up on secret write', () => {
     fireEvent.change(screen.getByPlaceholderText(/enter api key/i), { target: { value: 'sk-secret' } });
 
     // Clicking Add must NOT write yet — it opens the step-up modal.
-    fireEvent.click(screen.getByRole('button', { name: /^add$/i }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^add$/i })); });
     expect(updateOrgAIConfig).not.toHaveBeenCalled();
     expect(screen.getByTestId('stepup-confirm')).toBeInTheDocument();
 
@@ -66,7 +71,7 @@ describe('AIProviderConfig — step-up on secret write', () => {
     await act(async () => { render(<AIProviderConfig canEdit />); });
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'openai' } });
     fireEvent.change(screen.getByPlaceholderText(/enter api key/i), { target: { value: 'sk-secret' } });
-    fireEvent.click(screen.getByRole('button', { name: /^add$/i }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^add$/i })); });
     // Modal shown, but never confirmed → no write.
     expect(screen.getByTestId('stepup-confirm')).toBeInTheDocument();
     expect(updateOrgAIConfig).not.toHaveBeenCalled();
@@ -123,7 +128,7 @@ describe('AIProviderConfig — Amazon Bedrock BYOK (key + region)', () => {
     fireEvent.change(region, { target: { value: 'eu-west-1' } });
     expect(add).toBeEnabled();
 
-    fireEvent.click(add);
+    await act(async () => { fireEvent.click(add); });
     await act(async () => { fireEvent.click(screen.getByTestId('stepup-confirm')); });
     await waitFor(() => expect(updateOrgAIConfig).toHaveBeenCalledWith(
       { 'amazon-bedrock': BEDROCK_KEY, regions: { 'amazon-bedrock': 'eu-west-1' } }, 'stepup-tok',
@@ -138,7 +143,7 @@ describe('AIProviderConfig — Amazon Bedrock BYOK (key + region)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Update' }));
     expect(screen.getByLabelText('Region for Amazon Bedrock')).toHaveValue('us-east-1');
     fireEvent.change(screen.getByLabelText('New API key for Amazon Bedrock'), { target: { value: BEDROCK_KEY } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })); });
     await act(async () => { fireEvent.click(screen.getByTestId('stepup-confirm')); });
     await waitFor(() => expect(updateOrgAIConfig).toHaveBeenCalledWith(
       { 'amazon-bedrock': BEDROCK_KEY, regions: { 'amazon-bedrock': 'us-east-1' } }, 'stepup-tok',

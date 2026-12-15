@@ -1,6 +1,6 @@
 // GENERATED FROM docs/metadata-keys.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 546e0710ea49e23999518c4e402a990427f35877b1c88027e57e548a791c616d
+// SOURCE-SHA256: c70971544faafc2a9c02945a6aab77143876399cab717235d3cea488ef0f8e18
 // SPDX-License-Identifier: Apache-2.0
 import { KeyRound } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -653,12 +653,12 @@ export const metadataKeysTopic: HelpTopic = {
             [
               "NOTIFICATION_TOPIC_ARN",
               "aws:cdk:notifications:topic:arn",
-              "SNS topic to notify on pipeline events"
+              "SNS topic to notify on pipeline events. Must be an SNS topic ARN"
             ],
             [
               "NOTIFICATION_EVENTS",
               "aws:cdk:notifications:events",
-              "Comma list: FAILED, SUCCEEDED, STARTED, CANCELED, SUPERSEDED"
+              "Comma list: FAILED, SUCCEEDED, STARTED, CANCELED, SUPERSEDED (default FAILED,SUCCEEDED). Any other name is skipped and reported as a warning by create and validate"
             ]
           ]
         }
@@ -684,22 +684,22 @@ export const metadataKeysTopic: HelpTopic = {
             [
               "ENABLE_EXECUTION_EVENTS",
               "aws:cdk:operations:executionevents",
-              "Forwards pipeline execution state changes to the notification SNS topic (EventBridge rule). Requires NOTIFICATION_TOPIC_ARN."
+              "Forwards every pipeline execution state change to the notification SNS topic (EventBridge rule). Requires NOTIFICATION_TOPIC_ARN. When on, it replaces the NOTIFICATION_EVENTS notification rule, which would otherwise send each failed and succeeded execution twice."
             ],
             [
               "ENABLE_METRICS",
               "aws:cdk:operations:metrics",
-              "Creates a CloudWatch alarm on FailedPipelineExecutionCount."
+              "Creates a CloudWatch alarm on FailedPipelineExecutionCount. Its action notifies NOTIFICATION_TOPIC_ARN; without a topic it only changes state in the console, and create, validate and synth warn so."
             ],
             [
               "ARTIFACT_RETENTION_DAYS",
               "aws:cdk:operations:artifactretentiondays",
-              "Adds an S3 lifecycle expiration rule to a custom artifact bucket."
+              "Adds an S3 lifecycle expiration rule to a custom artifact bucket. A whole number of days, at least 1."
             ],
             [
               "PIPELINE_VARIABLES",
               "aws:cdk:operations:variables",
-              "Declares CodePipeline V2 pipeline-level variables. JSON array ([{\"name\":\"ENV\",\"default\":\"prod\",\"description\":\"...\"}]) or compact name=default comma list."
+              "Declares CodePipeline V2 pipeline-level variables. JSON array ([{\"name\":\"ENV\",\"default\":\"prod\",\"description\":\"...\"}]) or compact name=default comma list. At most 50; each name 1-128 of A-Z a-z 0-9 @ - _, no duplicates."
             ],
             [
               "RUNTIME_VULN_CHECK",
@@ -730,9 +730,13 @@ export const metadataKeysTopic: HelpTopic = {
             [
               "KMS_KEY_ARN",
               "aws:cdk:encryption:kmskeyarn",
-              "Attaches a customer-managed KMS key to a custom artifact bucket (BucketEncryption.KMS)."
+              "Attaches a customer-managed KMS key to a custom artifact bucket (BucketEncryption.KMS). A KMS key or alias ARN."
             ]
           ]
+        },
+        {
+          "type": "note",
+          "content": "Checked before deploy: create, update and bulk writes refuse an operations or encryption value the deploy would fail on, and a schedule that is not a valid rate(...) or six-field AWS cron(...), with 400 PIPELINE_OPERATIONS_INVALID (POST /pipelines/validate reports each as an operations problem). A {{ … }} value is checked at synth, after it resolves."
         },
         {
           "type": "note",

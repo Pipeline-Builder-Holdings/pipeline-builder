@@ -3,6 +3,7 @@
 
 import { z } from 'zod';
 import { VisibilitySchema } from './common-schemas.js';
+import { MAX_DOCKERFILE_CHARS } from './dockerfile-static.js';
 import { PLUGIN_NAME_PATTERN, PLUGIN_VERSION_PATTERN } from './plugin-spec-schema.js';
 import { apiCoreConfig } from '../config.js';
 import { AMAZON_BEDROCK_PROVIDER_ID, bedrockKeyProblem, bedrockProfileFor } from '../types/ai-catalog.js';
@@ -52,21 +53,39 @@ export const AIProviderRegionShape = {
 /**
  * The cross-field rules of a model selection's key and region:
  *  - `providerRegion` is required exactly when `provider === 'amazon-bedrock'`
- *    carries an `apiKey` (an org's saved Bedrock key brings its own region);
+ *    carries an `apiKey`, and refused without one (an org's saved Bedrock key
+ *    is always called in its saved region);
  *  - it is refused for any other provider, and must be a region the catalog
  *    offers the model in;
- *  - a Bedrock `apiKey` must be a long-term `ABSK` key (`bedrockKeyProblem`).
+ *  - a Bedrock `apiKey` must be a long-term `ABSK` key (`bedrockKeyProblem`);
+ *  - `model` and `apiKey` are refused without `provider` (ai-core's resolver
+ *    keeps the same check as defense in depth).
  */
 export function refineAIProviderRegion(
   body: { provider?: string; model?: string; apiKey?: string; providerRegion?: string },
   ctx: z.RefinementCtx,
 ): void {
+  // `model` and `apiKey` only with `provider` — the same rule (and messages)
+  // ai-core's resolver enforces, surfaced here so the 400 names the field.
+  if (body.provider === undefined) {
+    if (body.model !== undefined) {
+      ctx.addIssue({ code: 'custom', path: ['model'], message: 'A `model` was supplied without a `provider` — specify both, or neither.' });
+    }
+    if (body.apiKey !== undefined) {
+      ctx.addIssue({ code: 'custom', path: ['apiKey'], message: 'An `apiKey` was supplied without a `provider` — name the provider the key belongs to.' });
+    }
+  }
   const bedrock = body.provider === AMAZON_BEDROCK_PROVIDER_ID;
   if (!bedrock) {
     if (body.providerRegion !== undefined) {
       ctx.addIssue({ code: 'custom', path: ['providerRegion'], message: 'providerRegion applies to an Amazon Bedrock key only.' });
     }
     return;
+  }
+  if (body.apiKey === undefined && body.providerRegion !== undefined) {
+    // The org's saved Bedrock key is called in its saved region (a data-residency
+    // choice of its admins); a request may not move it.
+    ctx.addIssue({ code: 'custom', path: ['providerRegion'], message: 'providerRegion applies to your own key; the organization\'s saved key uses its saved region.' });
   }
   if (body.apiKey !== undefined) {
     const problem = bedrockKeyProblem(body.apiKey);
@@ -82,11 +101,8 @@ export function refineAIProviderRegion(
 
 // AI Generation Request
 
-/**
- * Schema for AI generation request body.
- * Used by both POST /pipelines/generate and POST /plugins/generate.
- */
-export const AIGenerateBodySchema = z.object({
+/** The prompt and model fields every AI generation body carries. */
+const AIGenerateShape = {
   /** Natural language description of what to generate. */
   prompt: z
     .string()
@@ -104,10 +120,18 @@ export const AIGenerateBodySchema = z.object({
   model: z.string().min(1, 'model must not be empty').max(AI_MODEL_MAX).optional(),
 
   /** Optional custom API key to override the server/org key for this request. */
-  apiKey: z.string().min(1).max(AI_API_KEY_MAX).optional(),
+  apiKey: z.string().trim().min(1, 'apiKey must not be blank (omit it to use the organization\'s key)').max(AI_API_KEY_MAX).optional(),
 
   /** The AWS region of a BYOK Amazon Bedrock key (see {@link AIProviderRegionShape}). */
   ...AIProviderRegionShape,
+};
+
+/**
+ * Schema for a pipeline AI generation request body (POST /pipelines/generate
+ * and its stream).
+ */
+export const AIGenerateBodySchema = z.object({
+  ...AIGenerateShape,
 
   /** Previous pipeline config for iterative refinement. */
   previousConfig: z.record(z.string(), z.unknown())
@@ -115,7 +139,28 @@ export const AIGenerateBodySchema = z.object({
     .optional(),
 }).superRefine(refineAIProviderRegion);
 
+/**
+ * Schema for a plugin AI generation request body (POST /plugins/generate and
+ * its stream). Strict: plugin generation has no refinement, so a body carrying
+ * `previousConfig` (or any other field) is a 400 — never a charged fresh draft
+ * that silently ignored it.
+ */
+export const AIGeneratePluginBodySchema = z.strictObject(AIGenerateShape).superRefine(refineAIProviderRegion);
+
 // Plugin Deploy-Generated Request
+
+/** At most this many commands (and install commands) on a generated plugin. */
+const GENERATED_COMMANDS_MAX = 50;
+/** At most this many environment variables on a generated plugin. */
+const GENERATED_ENV_MAX = 50;
+/** Characters in one command or environment variable value. */
+const GENERATED_FIELD_CHARS_MAX = 4096;
+/** Characters in one environment variable name. */
+const GENERATED_ENV_KEY_MAX = 128;
+/** An environment variable name: NAME_IN_CAPS. */
+const GENERATED_ENV_KEY_PATTERN = /^[A-Z_][A-Z0-9_]*$/;
+/** One command of a generated plugin. */
+const GeneratedCommandSchema = z.string().max(GENERATED_FIELD_CHARS_MAX, `A command must be ${GENERATED_FIELD_CHARS_MAX} characters or fewer`);
 
 /**
  * Schema for POST /plugins/deploy-generated request body.
@@ -155,20 +200,27 @@ export const PluginDeployGeneratedSchema = z.object({
   /** Primary output directory path. */
   primaryOutputDirectory: z.string().nullable().optional(),
 
-  /** Commands to install dependencies. */
-  installCommands: z.array(z.string()).optional().default([]),
+  /** Commands to install dependencies — bounded, since they are persisted on the plugin row and replayed into every synth. */
+  installCommands: z.array(GeneratedCommandSchema).max(GENERATED_COMMANDS_MAX, `At most ${GENERATED_COMMANDS_MAX} install commands`).optional().default([]),
 
-  /** Build/execution commands. */
-  commands: z.array(z.string()).min(1, 'At least one build command is required'),
+  /** Build/execution commands (same bounds). */
+  commands: z.array(GeneratedCommandSchema)
+    .min(1, 'At least one build command is required')
+    .max(GENERATED_COMMANDS_MAX, `At most ${GENERATED_COMMANDS_MAX} commands`),
 
-  /** Environment variables. */
-  env: z.record(z.string(), z.string()).optional(),
+  /** Environment variables: at most 50, each NAME_IN_CAPS of at most 128 characters, each value at most 4096. */
+  env: z.record(
+    z.string().max(GENERATED_ENV_KEY_MAX, `An environment variable name must be ${GENERATED_ENV_KEY_MAX} characters or fewer`)
+      .regex(GENERATED_ENV_KEY_PATTERN, 'An environment variable name uses only A-Z, 0-9 and _, and does not start with a digit'),
+    z.string().max(GENERATED_FIELD_CHARS_MAX, `An environment variable value must be ${GENERATED_FIELD_CHARS_MAX} characters or fewer`),
+  ).refine((v) => Object.keys(v).length <= GENERATED_ENV_MAX, `At most ${GENERATED_ENV_MAX} environment variables`).optional(),
 
   /** Docker build arguments passed via --build-arg at image build time. */
   buildArgs: z.record(z.string(), z.string()).optional(),
 
-  /** Complete Dockerfile content for the build environment. */
-  dockerfile: z.string().min(1, 'Dockerfile content is required'),
+  /** Complete Dockerfile content for the build environment — the lint's own size bound. */
+  dockerfile: z.string().min(1, 'Dockerfile content is required')
+    .max(MAX_DOCKERFILE_CHARS, `Dockerfile must be ${MAX_DOCKERFILE_CHARS} characters or fewer`),
 
   /** Access visibility. */
   visibility: VisibilitySchema.default('private'),
@@ -263,7 +315,7 @@ export const AIGenerateFromUrlBodySchema = z.object({
   model: z.string().min(1, 'model must not be empty').max(AI_MODEL_MAX).optional(),
 
   /** Optional custom API key to override the server config. */
-  apiKey: z.string().min(1).max(AI_API_KEY_MAX).optional(),
+  apiKey: z.string().trim().min(1, 'apiKey must not be blank (omit it to use the organization\'s key)').max(AI_API_KEY_MAX).optional(),
 
   /** The AWS region of a BYOK Amazon Bedrock key — NOT `region`, the runner's (see {@link AIProviderRegionShape}). */
   ...AIProviderRegionShape,

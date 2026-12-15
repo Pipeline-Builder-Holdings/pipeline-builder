@@ -139,6 +139,19 @@ describe('Ask feedback', () => {
     });
   });
 
+  it('sends an optional reason after a thumbs-down as its own record, and then settles', async () => {
+    await ask();
+    fireEvent.click(await screen.findByLabelText('This answer was not helpful'));
+    fireEvent.click(await screen.findByRole('button', { name: "Didn't answer" }));
+    await waitFor(() => expect(sendAskFeedback).toHaveBeenCalledTimes(2));
+    expect(at(sendAskFeedback.mock.calls, 1)[0]).toEqual({
+      kind: 'answer-reason',
+      reason: 'unanswered',
+      sources: ['authentication.md', 'plugins/security.md', 'plugins/README.md'],
+    });
+    expect(screen.queryByRole('group', { name: 'What was wrong?' })).not.toBeInTheDocument();
+  });
+
   it('never sends the question', async () => {
     await ask();
     fireEvent.click(await screen.findByLabelText('This answer was helpful'));

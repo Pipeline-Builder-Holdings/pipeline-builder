@@ -1,6 +1,6 @@
 // GENERATED FROM docs/permissions.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 31b678768652849df7c82316af013f57eb7a0a603da9be25eefa0877044ebee9
+// SOURCE-SHA256: 7e0592a3d3f7a5a95140435e822f4b16b4915114c492b8ad126b3d4eb95124bd
 // SPDX-License-Identifier: Apache-2.0
 import { UserCog } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -1009,7 +1009,7 @@ export const permissionsTopic: HelpTopic = {
             ],
             [
               "Service-account create and key issue (service_accounts:manage)",
-              "Members: add, bulk-add, remove, deactivate, activate (members:manage)"
+              "Members: add, bulk-add, remove, deactivate, activate (members:manage); domain join: a join-request decision and a domain's join mode (org_settings:write; the mode change, and deleting a domain, also take a step-up)"
             ],
             [
               "Ownership transfer",
@@ -1105,7 +1105,11 @@ export const permissionsTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Switching organizations does not strand you on a refusal. Permissions are per-org, and the switcher used to re-render the same path under the new org's token — so switching while standing on a gated page turned the page the person was already reading into <AccessDenied>, a refusal produced by their own working click. OrgSwitcher now re-resolves the route against the post-switch identity (pageGateRefuses, the same three requirements in the same order as the guard) and, when it no longer holds, lands on the dashboard with a notice naming the page that did not come along. frontend/test/page-access-refusal.test.ts asserts the helper and the guard agree for every declared page, so the two cannot drift."
+          "content": "The gate also carries the nav item's deployment and org rules. A systemOrgOnly page (runner fleet, runner signing keys, cascade outbox, toolchain, ecosystem) is refused outside the system organization, superadmins included, with \"Only available in the system organization\", because every route behind it refuses there too. A page that needs the billing service is refused once the billing probe reports it off. The Ecosystem console's \"either ecosystem permission\" rule is its page gate as well."
+        },
+        {
+          "type": "text",
+          "content": "Switching organizations does not strand you on a refusal. Permissions are per-org, and the switcher used to re-render the same path under the new org's token — so switching while standing on a gated page turned the page the person was already reading into <AccessDenied>, a refusal produced by their own working click. OrgSwitcher now re-resolves the route against the post-switch identity (pageGateRefuses, the same requirements in the same order as the guard) and, when it no longer holds, lands on the dashboard with a notice naming the page that did not come along. frontend/test/page-access-refusal.test.ts asserts the helper and the guard agree for every declared page, so the two cannot drift."
         },
         {
           "type": "text",

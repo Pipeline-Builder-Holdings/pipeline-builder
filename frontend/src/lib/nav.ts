@@ -86,9 +86,9 @@ export interface NavItem {
    *  chrome plus a 403 per panel. Hiding a link was never a gate. */
   requiredPermission?: Permission;
   /** Show when the viewer holds ANY of these permissions (superadmins bypass).
-   *  Checked in addition to `requiredPermission`. Not derived into a page gate:
-   *  the one page using it (the Ecosystem console) enforces the same rule
-   *  itself, see `src/lib/ecosystem-access.ts`. */
+   *  Checked in addition to `requiredPermission`. Also the page's read gate
+   *  (`page-access.ts` derives it as an `anyOf`), unless the page is a tabbed
+   *  one whose gate comes from its tab table. */
   requiredAnyPermission?: readonly Permission[];
   /**
    * Show when the viewer meets ANY ONE of these whole gates (superadmins bypass
@@ -97,8 +97,8 @@ export interface NavItem {
    * the billing SERVICE, so `billing:read` counts only where billing runs, and
    * a billing-only viewer on a billing-disabled install sees no row that would
    * lead to an empty page. Checked in addition to the other gates. Like
-   * `requiredAnyPermission`, not derived into a page gate here; the page
-   * enforces the same rule from its tab table.
+   * `requiredAnyPermission`, derived into the page gate as an `anyOf`; a tabbed
+   * page's gate comes from its tab table instead.
    */
   requiredAnyOf?: readonly NavGate[];
   /**
@@ -108,6 +108,9 @@ export interface NavItem {
    * access, so there is nothing to discover and a locked row would only
    * advertise an internal surface. It also hides the row from a superadmin who
    * has switched into a tenant org — they are acting as that tenant there.
+   *
+   * Also a page gate: `useAuthGuard` refuses the route outside the system org
+   * (kind `systemOrg`), and the org switcher leaves the page on a switch out.
    */
   systemOrgOnly?: boolean;
   /**
@@ -149,7 +152,8 @@ export interface NavItem {
   /** Hide unless the billing SERVICE is enabled in this deployment
    *  (`BILLING_ENABLED`), so the Billing link doesn't show when it would only
    *  dead-end at a 503. This is deployment config sourced from
-   *  `/api/billing/config`, not a per-user feature flag. */
+   *  `/api/billing/config`, not a per-user feature flag. Also a page gate: a deep
+   *  link is refused (kind `billingDisabled`) once the probe says billing is off. */
   requiresBillingEnabled?: boolean;
   /** Extra path prefixes that should also mark this item active (e.g. a sibling
    *  route folded into the same nav entry, like /triage under "Builds"). */
@@ -382,8 +386,8 @@ export const NAV_SECTIONS: NavSection[] = [
     items: [
       // Members, teams, roles and invitations as tabs. Each TAB keeps its own
       // permission (the palette-only entries below), so the row shows for anyone
-      // holding ANY of them. `requiredAnyPermission` is not derived into a page
-      // gate: the tabbed page enforces "any of these" itself and gates each tab.
+      // holding ANY of them. The page gate comes from the tab table
+      // (`tabbed-pages.ts`), which says the same "any of these" per tab.
       {
         title: 'Members',
         href: '/dashboard/members',

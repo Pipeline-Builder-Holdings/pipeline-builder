@@ -10,7 +10,7 @@ jest.unstable_mockModule('../src/middleware/service-tokens.js', () => ({
   getServiceAuthHeader: (o: { serviceName: string; orgId: string }) => `Bearer ${o.serviceName}:${o.orgId}`,
 }));
 
-const { sendSystemNotification, SYSTEM_NOTIFY_PATH } = await import('../src/services/system-notification.js');
+const { postSystemNotification, recallSystemNotifications, sendSystemNotification, SYSTEM_NOTIFY_PATH } = await import('../src/services/system-notification.js');
 
 const N = { recipientOrgId: 'org-1', subject: 's', content: 'c' };
 
@@ -44,5 +44,40 @@ describe('sendSystemNotification', () => {
     await expect(sendSystemNotification(N)).resolves.toBe(false);
     post.mockRejectedValueOnce(new Error('boom'));
     await expect(sendSystemNotification(N)).resolves.toBe(false);
+  });
+});
+
+describe('postSystemNotification', () => {
+  beforeEach(() => { post.mockReset(); });
+
+  it('answers the new message id, so the notice can be recalled later', async () => {
+    post.mockResolvedValue({ statusCode: 201, body: { success: true, data: { id: 'm-1' } } });
+    await expect(postSystemNotification(N)).resolves.toEqual({ delivered: true, id: 'm-1' });
+  });
+
+  it('answers no id for a refusal', async () => {
+    post.mockResolvedValue({ statusCode: 500, body: {} });
+    await expect(postSystemNotification(N)).resolves.toEqual({ delivered: false, id: null });
+  });
+});
+
+describe('recallSystemNotifications', () => {
+  beforeEach(() => { post.mockReset(); });
+  const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+
+  it('posts the ids in batches of 100, scoped to the recipient org, and sums the answers', async () => {
+    post.mockResolvedValue({ statusCode: 200, body: { success: true, data: { recalled: 3 } } });
+    const ids = Array.from({ length: 150 }, (_, i) => id(i));
+    await expect(recallSystemNotifications('org-1', ids, { serviceName: 'billing' })).resolves.toBe(6);
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(post).toHaveBeenNthCalledWith(1, '/messages/internal/offers/notices/recall',
+      { recipientOrgId: 'org-1', ids: ids.slice(0, 100) }, { headers: { authorization: 'Bearer billing:org-1' } });
+  });
+
+  it('sends nothing for no ids, and never throws', async () => {
+    await expect(recallSystemNotifications('org-1', [])).resolves.toBe(0);
+    post.mockRejectedValue(new Error('down'));
+    await expect(recallSystemNotifications('org-1', [id(1)])).resolves.toBe(0);
+    expect(post).toHaveBeenCalledTimes(1);
   });
 });

@@ -50,6 +50,7 @@ export const FRONTEND_ROUTE_PATTERNS = [
   '/',
   '/404',
   '/_error',
+  '/alerts/confirm',
   '/auth/callback/[provider]',
   '/auth/device',
   '/auth/forgot-password',

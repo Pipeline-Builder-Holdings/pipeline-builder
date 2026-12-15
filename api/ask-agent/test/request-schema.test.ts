@@ -55,6 +55,13 @@ describe('AskFeedbackSchema', () => {
     expect(AskFeedbackSchema.safeParse({ kind: 'help-search-miss' }).success).toBe(true);
   });
 
+  it('takes a thumbs-down reason from an allowlist only', () => {
+    expect(AskFeedbackSchema.safeParse({ kind: 'answer-reason', reason: 'outdated', sources: ['billing.md'] }).success).toBe(true);
+    expect(AskFeedbackSchema.safeParse({ kind: 'answer-reason', reason: 'unanswered' }).success).toBe(true);
+    expect(AskFeedbackSchema.safeParse({ kind: 'answer-reason' }).success).toBe(false);
+    expect(AskFeedbackSchema.safeParse({ kind: 'answer-reason', reason: 'it was rubbish' }).success).toBe(false);
+  });
+
   it('accepts only doc ids as sources — never free text', () => {
     const ok = (sources: string[]) => AskFeedbackSchema.safeParse({ kind: 'answer', rating: 'down', sources }).success;
     // A README keeps its upper-case name: that IS its doc id (plugins/README.md).
@@ -89,6 +96,15 @@ describe('AskBodySchema providerRegion (BYOK Amazon Bedrock)', () => {
     const ok = AskBodySchema.safeParse({ query: 'q', provider: 'amazon-bedrock', apiKey: key, providerRegion: 'eu-west-1' });
     expect(ok.success).toBe(true);
     expect(ok.data?.providerRegion).toBe('eu-west-1');
+  });
+
+  it('refuses providerRegion without an apiKey (the org\'s saved key keeps its saved region)', () => {
+    expect(AskBodySchema.safeParse({ query: 'q', provider: 'amazon-bedrock', providerRegion: 'us-east-1' }).success).toBe(false);
+  });
+
+  it('refuses a blank apiKey rather than silently using the org\'s saved key', () => {
+    expect(AskBodySchema.safeParse({ query: 'q', provider: 'openai', apiKey: '' }).success).toBe(false);
+    expect(AskBodySchema.safeParse({ query: 'q', provider: 'openai', apiKey: '  ' }).success).toBe(false);
   });
 
   it('refuses providerRegion for any other provider, and a short-term Bedrock key', () => {

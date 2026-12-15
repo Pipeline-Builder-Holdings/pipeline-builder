@@ -41,7 +41,7 @@ import { z } from 'zod';
 import { redactTextForModel } from '../secret-redaction.js';
 import type { AgentToolDeps } from '../tool-deps.js';
 import { ResourceId } from '../tool-deps.js';
-import { asArray, asRecord, CATALOG_DESCRIPTION_CHARS, CATALOG_PAGE, listPage, settle, unwrap } from '../tool-helpers.js';
+import { asArray, asRecord, CATALOG_DESCRIPTION_CHARS, CATALOG_PAGE, ListFilter, listPage, listQuery, settle, unwrap } from '../tool-helpers.js';
 
 /** How many rows any one diagnosis returns. A card lists; it does not page. */
 const MAX_ROWS = 20;
@@ -457,11 +457,17 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
     list_pipelines: tool({
       description: "List the current organization's existing pipelines (the first "
         + `${CATALOG_PAGE}: id, name, project, description, active, last update), to reason about what is already there. `
-        + 'Use inspect_pipeline for one pipeline\'s configuration.',
-      inputSchema: z.object({}),
-      execute: async () => {
+        + 'Use inspect_pipeline for one pipeline\'s configuration. When the user names a pipeline, project or topic, '
+        + 'pass name, project or keyword to narrow the list: an org with more than one page would otherwise hide it.',
+      inputSchema: z.object({
+        name: ListFilter.describe('Exact pipeline name to look for'),
+        project: ListFilter.describe('Project identifier to narrow to'),
+        keyword: ListFilter.describe('A word from the pipeline\'s name, description or keywords'),
+      }),
+      execute: async ({ name, project, keyword }) => {
+        const query = listQuery({ pipelineName: name, project, keyword });
         const { rows, hasMore } = listPage(
-          await pipeline.get(`/pipelines?limit=${CATALOG_PAGE}&fields=${PIPELINE_LIST_FIELDS.join(',')}`),
+          await pipeline.get(`/pipelines?limit=${CATALOG_PAGE}&fields=${PIPELINE_LIST_FIELDS.join(',')}${query}`),
           'pipelines',
         );
         const pipelines = rows.map((r) => {

@@ -2,10 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { requireAuth, type QuotaService } from '@pipeline-builder/api-core';
-import { apiCallsQuota, createAuthenticatedWithOrgRoute, rateLimitByOrg, type CreateAppOptions } from '@pipeline-builder/api-server';
+import { apiCallsQuota, createAuthenticatedWithOrgRoute, type CreateAppOptions } from '@pipeline-builder/api-server';
 import type { Express } from 'express';
 
-import { config } from './config.js';
 import { createAgentRoutes } from './routes/agent.js';
 import { createAskRoutes } from './routes/ask.js';
 import { BEDROCK_PROXY_PREFIX, createBedrockProxyRoutes, type BedrockProxyDeps } from './routes/bedrock-proxy.js';
@@ -50,25 +49,21 @@ export function mountRoutes(app: Express, { quotaService, bedrockProxy }: AskRou
 
   // -- /ask-agent routes --------------------------------------------------------
   // Auth + orgId at the mount; each handler adds its own capability gate
-  // (`requireAskAccess`) and `requireFeature('ai_generation')`.
-  // rateLimitByOrg caps LLM spend per tenant (keyed on the verified org, service
-  // principals exempt) and must run after auth. Reuses the existing ai_generation
-  // entitlement.
+  // (`requireAskAccess`) and `requireFeature('ai_generation')`. The per-org Ask
+  // limit, which caps LLM spend per tenant, sits on the three QUESTION routes
+  // only (services/ask-rate-limit.ts): the panel's probes and ratings call no
+  // model and never draw from it.
   //
   // `apiCallsQuota` meters each 2xx and arms an apiCalls check that runs right
   // after requireAuth (docs/quotas.md): an Ask costs ONE apiCall on top of the
   // aiCalls reservation each handler makes for the LLM spend itself. Mounted
-  // ONCE ahead of both routers so no route meters twice.
+  // ONCE ahead of both routers so no route meters twice. `GET /providers` and
+  // `GET /availability` are QUOTA_EXEMPT_ROUTES (api-core): the panel reads them
+  // on every open, so they are neither billed nor refused.
   app.use('/ask-agent', ...apiCallsQuota(quotaService));
   app.use(
     '/ask-agent',
     ...createAuthenticatedWithOrgRoute(),
-    rateLimitByOrg({
-      name: 'ask',
-      max: config.rateLimits.askPerMin,
-      windowMs: 60_000,
-      message: 'Too many Ask requests',
-    }),
     createAskRoutes(quotaService),
     createAgentRoutes(quotaService),
   );

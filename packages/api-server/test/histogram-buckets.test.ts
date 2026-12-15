@@ -90,6 +90,10 @@ describe('the other long-running histograms', () => {
     expect(ceiling(b)).toBeGreaterThanOrEqual(604800);
   });
 
+  it('compliance_scan_duration_seconds reaches the hour a large org\'s scan can take', async () => {
+    expect(ceiling(await bucketsOf('compliance_scan_duration_seconds', { target: 'pipeline', outcome: 'completed' }))).toBeGreaterThanOrEqual(3600);
+  });
+
   it('the build and scan histograms pass five minutes', async () => {
     for (const name of ['plugin_build_duration_seconds', 'plugin_vuln_scan_duration_seconds']) {
       expect(ceiling(await bucketsOf(name, { trigger: 'manual' }))).toBeGreaterThan(300);

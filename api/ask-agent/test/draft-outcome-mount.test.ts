@@ -34,6 +34,9 @@ process.env.QUOTA_SERVICE_HOST = '127.0.0.1';
 process.env.QUOTA_SERVICE_PORT = '1';
 
 jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipeline-builder/ai-core', {
+  AI_ROUTE_TIMEOUT_MS: 135_000,
+  // Where ask-agent mounts the Bedrock proxy (app-routes reads it at mount).
+  BEDROCK_PROXY_PREFIX: '/internal/bedrock',
   // Ask's own window: always on here (its behaviour is ai-core's schedule suite).
   askWindow: jest.fn(() => ({ state: 'always-on', message: null, resumesAt: null, closesAt: null })),
   // GET /providers reports the Platform model default (none here) and its window.
@@ -168,10 +171,14 @@ describe('POST /ask-agent/draft-outcome mount', () => {
   it('uses no Ask rate-limit slot: the org\'s one Ask per minute is still there afterwards', async () => {
     const outcome = await postOutcome({ feature: 'pipeline-generate', outcome: 'discarded', draftId: await issue() });
     expect(outcome.status).toBe(200);
-    const ask = await fetch(`${baseUrl}/ask-agent/providers`, { headers: { authorization: `Bearer ${token()}` } });
-    expect(ask.status).toBe(200);
-    // The limit is live: a second Ask in the window is refused.
-    const again = await fetch(`${baseUrl}/ask-agent/providers`, { headers: { authorization: `Bearer ${token()}` } });
-    expect(again.status).toBe(429);
+    // The limit caps QUESTIONS: an (empty, so invalid) question takes the one slot…
+    const question = () => fetch(`${baseUrl}/ask-agent`, {
+      method: 'POST',
+      headers: { 'authorization': `Bearer ${token()}`, 'content-type': 'application/json' },
+      body: '{}',
+    });
+    expect((await question()).status).toBe(400);
+    // …and the limit is live: a second question in the window is refused.
+    expect((await question()).status).toBe(429);
   });
 });

@@ -3,6 +3,7 @@
   "routes": {
     "/": 216064,
     "/_error": 167936,
+    "/alerts/confirm": 196608,
     "/auth/callback/[provider]": 191488,
     "/auth/device": 192512,
     "/auth/forgot-password": 189440,

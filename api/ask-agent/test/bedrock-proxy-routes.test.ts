@@ -22,6 +22,8 @@ process.env.JWT_SECRET ||= 'bedrock-proxy-test-secret';
 delete process.env.REDIS_URL;
 delete process.env.REDIS_SENTINELS;
 process.env.AWS_REGION = 'us-east-1';
+// The server-wide request deadline, short so a Converse call outliving it is observable.
+process.env.REQUEST_TIMEOUT_MS = '300';
 
 // The REAL signer (loaded before ai-core is stubbed), watched so the route is seen to use it.
 const { platformBedrockSignedFetch: realSignedFetch } = await import('@pipeline-builder/ai-core');
@@ -35,11 +37,19 @@ const signedFetch: typeof realSignedFetch = (...args) => {
 
 const PROFILE = 'us.anthropic.claude-sonnet-5-5';
 const providers = jest.fn<AnyFn>(() => [{ id: 'platform-bedrock', name: 'Platform model (Amazon Bedrock)', models: [{ id: PROFILE, name: 'Sonnet' }] }]);
+/** The Platform model's window as ask-agent reads it (ai-core's suite covers the arithmetic). */
+const scheduledOff = jest.fn<AnyFn>(() => null);
 jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipeline-builder/ai-core', {
+  // Where ask-agent mounts the Bedrock proxy (app-routes reads it at mount).
+  BEDROCK_PROXY_PREFIX: '/internal/bedrock',
   getAvailableProviders: providers,
   platformBedrockProfiles: jest.fn(() => [PROFILE]),
   platformBedrockSignedFetch: signedFetch,
+  platformModelScheduledOff: (...a: unknown[]) => scheduledOff(...a),
+  // The region ai-core resolved (AWS_REGION, else AWS_DEFAULT_REGION).
+  platformBedrockRegion: () => process.env.AWS_REGION ?? '',
   AI_REQUEST_TIMEOUT_MS: 120_000,
+  AI_ROUTE_TIMEOUT_MS: 135_000,
 }));
 
 const jwks = installTestJwks();
@@ -71,6 +81,7 @@ beforeAll(async () => {
 });
 afterAll(async () => { await new Promise((done) => server.close(done)); });
 beforeEach(() => {
+  scheduledOff.mockReturnValue(null);
   upstream.mockReset();
   upstream.mockResolvedValue(new Response('{"output":{}}', { status: 200, headers: { 'content-type': 'application/json', 'x-amzn-requestid': 'r-1' } }));
 });
@@ -232,5 +243,49 @@ describe('what it forwards', () => {
   it('answers 502 when Bedrock cannot be reached', async () => {
     upstream.mockRejectedValueOnce(new Error('ECONNRESET'));
     expect((await call(converse, { auth: as('plugin') })).status).toBe(502);
+  });
+});
+
+describe('long calls and the Platform model\'s window', () => {
+  it('relays a non-streaming converse that outlives the server-wide request deadline (it runs on the AI budget)', async () => {
+    upstream.mockImplementationOnce(() => new Promise<Response>((resolve) => {
+      setTimeout(() => resolve(new Response('{"output":{}}', { status: 200, headers: { 'content-type': 'application/json' } })), 700);
+    }));
+    const res = await call(converse, { auth: as('message') });
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe('{"output":{}}');
+  });
+
+  it('refuses outside the Platform model\'s window with 503 PLATFORM_MODEL_SCHEDULED_OFF, whatever the caller enforced', async () => {
+    scheduledOff.mockReturnValue({ sentence: 'The platform model is off right now', providerRequired: 'x', resumesAt: '2026-12-16T12:45:00.000Z' });
+    const res = await call(converse, { auth: as('plugin') });
+    expect(res.status).toBe(503);
+    const body = await res.json() as { code?: string; details?: { resumesAt?: string } };
+    expect(body.code).toBe('PLATFORM_MODEL_SCHEDULED_OFF');
+    expect(body.details?.resumesAt).toBe('2026-12-16T12:45:00.000Z');
+    expect(upstream).not.toHaveBeenCalled();
+  });
+});
+
+describe('what it reports about its own traffic', () => {
+  const metrics = async () => (await fetch(`${base.replace(/\/internal\/bedrock$/, '')}/metrics`)).text();
+
+  it('counts each relayed call by verified caller, operation and upstream status class, and times it', async () => {
+    upstream.mockResolvedValueOnce(new Response('{}', { status: 403, headers: { 'content-type': 'application/json' } }));
+    await call(converse, { auth: as('message') });
+    const text = await metrics();
+    expect(text).toMatch(/bedrock_proxy_requests_total\{[^}]*caller="message"[^}]*operation="converse"[^}]*status_class="4xx"[^}]*\} 1/);
+    expect(text).toMatch(/bedrock_proxy_duration_seconds_count\{[^}]*caller="message"[^}]*operation="converse"/);
+  });
+
+  it('counts its own refusal of a profile it does not offer (drift between services) as status_class="refused"', async () => {
+    await call(`/model/${encodeURIComponent('us.anthropic.claude-opus-5-5')}/converse`, { auth: as('plugin') });
+    expect(await metrics()).toMatch(/bedrock_proxy_requests_total\{[^}]*caller="plugin"[^}]*status_class="refused"/);
+  });
+
+  it('counts a call Bedrock could not be reached for as status_class="unreachable"', async () => {
+    upstream.mockRejectedValueOnce(new Error('ECONNRESET'));
+    await call(converse, { auth: as('plugin') });
+    expect(await metrics()).toMatch(/bedrock_proxy_requests_total\{[^}]*caller="plugin"[^}]*status_class="unreachable"/);
   });
 });

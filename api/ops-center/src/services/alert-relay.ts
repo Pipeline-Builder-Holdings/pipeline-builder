@@ -5,11 +5,12 @@ import { createLogger, errorMessage } from '@pipeline-builder/api-core';
 import type { AlertRuleSeverity } from '@pipeline-builder/api-core/wire-vocabulary';
 import { schema } from '@pipeline-builder/pipeline-data';
 import { recordDeliveryOutcome } from './alert-delivery-status.js';
-import { alertDestinationService } from './alert-destination-service.js';
+import { alertDestinationService, deliveryTarget } from './alert-destination-service.js';
 import { getNotificationChannel, plainTextBody, severityToPriority, subjectLine, toAlertSeverity, type AlertNotification } from './notification-channels.js';
 import { config } from '../config/index.js';
 import { isPlainObject, stringLabels } from '../helpers/alertmanager-payload.js';
 import { incCounter } from '../observability/metrics.js';
+import { claimDelivery, releaseDelivery } from '../utils/delivery-claim.js';
 
 type OrgAlertDestination = typeof schema.orgAlertDestination.$inferSelect;
 type Alert = AlertmanagerWebhook['alerts'][number];
@@ -41,14 +42,47 @@ export interface AlertmanagerWebhook {
 const DELIVERY_TIMEOUT_MS = config.observability.alertDeliveryTimeoutMs;
 
 /**
+ * Deliveries in flight at once. Sequential delivery made a large group (a
+ * cluster-wide incident across many orgs) take alerts × destinations × timeout,
+ * past Alertmanager's own webhook timeout — which then re-sent the whole group.
+ */
+export const RELAY_CONCURRENCY = 8;
+
+/** Run `fn` over `items`, at most `limit` at a time. */
+async function forEachBounded<T>(items: readonly T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const item = items[next++]!;
+      await fn(item);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+}
+
+/**
+ * The claim key for one delivery: the alert EPISODE (fingerprint + status +
+ * startsAt — Alertmanager keeps the fingerprint across a resolve and re-fire
+ * but gives the new episode a fresh startsAt) on one destination. Null for an
+ * alert with no fingerprint, which is then delivered on every attempt.
+ */
+function episodeKey(alert: Alert): string | null {
+  return alert.fingerprint ? `${alert.fingerprint}:${alert.status}:${alert.startsAt}` : null;
+}
+
+/**
  * Receive an Alertmanager webhook and forward each alert to every matching
- * destination registered for its `org_id` label. One destination per channel
- * is delivered with a bounded timeout; failures are logged but don't abort
- * the rest of the fan-out.
+ * destination registered for its `org_id` label. Deliveries run
+ * {@link RELAY_CONCURRENCY} at a time, each with a bounded timeout; a failure
+ * doesn't abort the rest of the fan-out.
  *
- * Returns counts so the controller can include `{ delivered, skipped, failed }`
- * in its response  useful for the relay-health Prometheus alert (if/when we
- * add one).
+ * Each (alert episode, destination) delivery is CLAIMED first (Redis, shared by
+ * the replicas): kept on success, given back on failure. So when the controller
+ * answers 503 for a partial failure and Alertmanager retries the group, the
+ * retry delivers only what is still missing — on every channel, not just email.
+ *
+ * Returns `{ delivered, skipped, failed }`; `skipped` includes deliveries an
+ * earlier attempt already made.
  */
 export async function relayWebhook(payload: AlertmanagerWebhook): Promise<{
   delivered: number;
@@ -58,6 +92,7 @@ export async function relayWebhook(payload: AlertmanagerWebhook): Promise<{
   let delivered = 0;
   let skipped = 0;
   let failed = 0;
+  const jobs: Array<{ d: OrgAlertDestination; alert: Alert }> = [];
 
   for (const raw of payload.alerts) {
     // The controller checks only that `alerts` is an array. A malformed entry is
@@ -105,23 +140,35 @@ export async function relayWebhook(payload: AlertmanagerWebhook): Promise<{
       continue;
     }
 
-    // Per-destination fan-out. We deliver sequentially rather than in parallel
-    // so a single org with N destinations doesn't burst N requests at once;
-    // the per-destination timeout is the only latency bound.
-    for (const d of destinations) {
-      const outcome = await deliverOne(d, alert).catch((err) => {
-        logger.warn('Destination delivery threw', {
-          destinationId: d.id, channel: d.channel, error: errorMessage(err),
-        });
-        return 'failed' as DeliveryOutcome;
-      });
-      if (outcome === 'delivered') delivered++;
-      else if (outcome === 'skipped') skipped++;
-      else failed++;
-    }
+    for (const d of destinations) jobs.push({ d, alert });
   }
 
+  await forEachBounded(jobs, RELAY_CONCURRENCY, async ({ d, alert }) => {
+    const outcome = await deliverClaimed(d, alert);
+    if (outcome === 'delivered') delivered++;
+    else if (outcome === 'skipped') skipped++;
+    else failed++;
+  });
+
   return { delivered, skipped, failed };
+}
+
+/** Claim, deliver, and keep the claim only when the delivery went out. */
+async function deliverClaimed(d: OrgAlertDestination, alert: Alert): Promise<DeliveryOutcome> {
+  const episode = episodeKey(alert);
+  const claimKey = episode ? `${episode}:${d.id}` : null;
+  if (claimKey && !(await claimDelivery(claimKey, config.observability.alertDeliveryDedupeTtlMs))) {
+    incCounter('alert_notification_delivery', { channel: d.channel, result: 'duplicate' });
+    return 'skipped';
+  }
+  const outcome = await deliverOne(d, alert).catch((err) => {
+    logger.warn('Destination delivery threw', {
+      destinationId: d.id, channel: d.channel, error: errorMessage(err),
+    });
+    return 'failed' as DeliveryOutcome;
+  });
+  if (claimKey && outcome !== 'delivered') await releaseDelivery(claimKey);
+  return outcome;
 }
 
 /** Map an Alertmanager alert + destination onto the transport-agnostic message. */
@@ -146,8 +193,10 @@ function toNotificationMessage(d: OrgAlertDestination, alert: Alert): AlertNotif
     payload: alert, // generic `webhook` channel forwards this unchanged
     // Per status: Alertmanager keeps one fingerprint for an alert's whole life,
     // so keyed on it alone the email dedupe window swallowed the RESOLVED mail
-    // sent soon after the FIRING one. Retries of the same status still dedupe.
-    dedupeKey: alert.fingerprint ? `${alert.fingerprint}:${alert.status}` : undefined,
+    // sent soon after the FIRING one. Retries of the same episode still dedupe.
+    // startsAt too: a resolve then a re-fire keeps the fingerprint but starts a
+    // new episode, which must page again.
+    dedupeKey: episodeKey(alert) ?? undefined,
   };
 }
 
@@ -171,7 +220,7 @@ async function deliverOne(d: OrgAlertDestination, alert: Alert): Promise<Deliver
   try {
     const res = await channel.deliver(
       toNotificationMessage(d, alert),
-      { value: d.target, orgId: d.orgId },
+      await deliveryTarget(d),
       controller.signal,
     );
     const result: DeliveryOutcome = res.skipped ? 'skipped' : res.ok ? 'delivered' : 'failed';

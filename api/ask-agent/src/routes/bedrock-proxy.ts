@@ -32,16 +32,18 @@
 
 import { Readable } from 'node:stream';
 import {
-  getAvailableProviders, platformBedrockProfiles, platformBedrockSignedFetch,
+  AI_ROUTE_TIMEOUT_MS, BEDROCK_PROXY_PREFIX, getAvailableProviders, platformBedrockProfiles, platformBedrockRegion, platformBedrockSignedFetch,
+  platformModelScheduledOff,
   type PlatformBedrockCredential, type PlatformBedrockSignedFetch,
 } from '@pipeline-builder/ai-core';
 import {
-  createLogger, envStr, ErrorCode, errorMessage, PLATFORM_BEDROCK_PROVIDER_ID, requireInternalService, sendError,
+  createLogger, ErrorCode, errorMessage, PLATFORM_BEDROCK_PROVIDER_ID, requireInternalService, sendError, serviceNameOf,
 } from '@pipeline-builder/api-core';
+import { extendRequestTimeout, incCounter, observe } from '@pipeline-builder/api-server';
 import express, { Router, type Request, type Response } from 'express';
 
-/** Where the proxy is mounted; `PLATFORM_MODEL_BEDROCK_PROXY_URL` ends in it. */
-export const BEDROCK_PROXY_PREFIX = '/internal/bedrock';
+/** Where the proxy is mounted; `PLATFORM_MODEL_BEDROCK_PROXY_URL` ends in it (ai-core checks that). */
+export { BEDROCK_PROXY_PREFIX };
 
 /**
  * Largest request body forwarded. A Converse request carries the whole prompt;
@@ -72,42 +74,68 @@ function offered(modelId: string): boolean {
   return platformBedrockProfiles().includes(modelId);
 }
 
+/** `2xx` … `5xx` for an upstream status. */
+function statusClass(status: number): string {
+  return `${Math.floor(status / 100)}xx`;
+}
+
 export function createBedrockProxyRoutes(deps: BedrockProxyDeps = {}): Router {
   const router = Router();
-  // One signer per region, built on first use: the SDK's credential chain caches
-  // and refreshes the credential across calls.
-  const signers = new Map<string, PlatformBedrockSignedFetch>();
-  const signerFor = (region: string): PlatformBedrockSignedFetch => {
-    let signer = signers.get(region);
-    if (!signer) {
-      signer = platformBedrockSignedFetch(region, { credentials: deps.credentials, fetch: deps.fetch });
-      signers.set(region, signer);
-    }
-    return signer;
-  };
+  // ONE signer, built on first use: the Platform model has one region, and the
+  // SDK's credential chain caches and refreshes the credential across calls.
+  let signer: PlatformBedrockSignedFetch | undefined;
+  const sign = (): PlatformBedrockSignedFetch =>
+    (signer ??= platformBedrockSignedFetch(platformBedrockRegion(), { credentials: deps.credentials, fetch: deps.fetch }));
 
   router.post(
     '/model/:modelId/:operation',
     requireInternalService({ callers: ['plugin', 'message'] }),
+    // A non-streaming `converse` sends nothing until the whole completion is
+    // ready: it runs on the caller's AI budget (AI_REQUEST_TIMEOUT_MS), not the
+    // server-wide 25 s, which would answer 503 while Bedrock keeps working (and
+    // the caller's SDK retries it, paying again).
+    extendRequestTimeout(AI_ROUTE_TIMEOUT_MS),
     express.raw({ type: () => true, limit: BEDROCK_PROXY_MAX_BODY_BYTES }),
     async (req: Request, res: Response) => {
       const modelId = String(req.params.modelId);
       const operation = String(req.params.operation);
       if (!OPERATIONS.has(operation)) return sendError(res, 404, 'Not found', ErrorCode.NOT_FOUND);
+      // The VERIFIED caller (requireInternalService admitted only these two), so
+      // the label set is bounded; `operation` is one of OPERATIONS from here on.
+      const caller = serviceNameOf(req.user) ?? 'unknown';
+      const startedAt = Date.now();
+      const requestId = req.get('x-request-id');
+      // `status_class`: the upstream's `2xx`…`5xx`, else what stopped the call
+      // here: `refused` (a profile this deployment does not offer: the caller's
+      // AI_BEDROCK_PROFILES drifted from ask-agent's), `scheduled_off`,
+      // `unreachable` or `aborted` (the caller left).
+      const settle = (cls: string): void => {
+        incCounter('bedrock_proxy_requests_total', { caller, operation, status_class: cls });
+        observe('bedrock_proxy_duration_seconds', { caller, operation }, (Date.now() - startedAt) / 1000);
+      };
       if (!offered(modelId)) {
+        settle('refused');
+        logger.warn('Refused a proxied Bedrock call for a profile this deployment does not offer', { caller, modelId, operation, requestId });
         return sendError(res, 403, `"${modelId}" is not a model this deployment's Platform model offers.`, ErrorCode.INSUFFICIENT_PERMISSIONS);
       }
-      const region = envStr('AWS_REGION', envStr('AWS_DEFAULT_REGION', '')).trim();
-      if (!region) return sendError(res, 503, 'The Bedrock proxy has no AWS region.', ErrorCode.SERVICE_UNAVAILABLE);
+      // Defense in depth: each caller enforces the Platform model's window
+      // itself, but one deployed without PLATFORM_MODEL_SCHEDULE_* must not be
+      // relayed outside it. (`offered` already requires a registered
+      // platform-bedrock, which requires a region.)
+      const off = platformModelScheduledOff();
+      if (off) {
+        settle('scheduled_off');
+        return sendError(res, 503, off.sentence, ErrorCode.PLATFORM_MODEL_SCHEDULED_OFF, { resumesAt: off.resumesAt });
+      }
 
       const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
-      const url = new URL(`https://bedrock-runtime.${region}.amazonaws.com/model/${encodeURIComponent(modelId)}/${operation}`);
+      const url = new URL(`https://bedrock-runtime.${platformBedrockRegion()}.amazonaws.com/model/${encodeURIComponent(modelId)}/${operation}`);
       const accept = req.get('accept');
       const abort = new AbortController();
       res.on('close', () => { if (!res.writableFinished) abort.abort(); });
       let upstream: globalThis.Response;
       try {
-        upstream = await signerFor(region)(url.toString(), {
+        upstream = await sign()(url.toString(), {
           method: 'POST',
           headers: { 'content-type': req.get('content-type') ?? 'application/json', ...(accept ? { accept } : {}) },
           body,
@@ -115,12 +143,26 @@ export function createBedrockProxyRoutes(deps: BedrockProxyDeps = {}): Router {
         });
       } catch (err) {
         // The caller left first: nothing to answer, and nothing went wrong upstream.
-        if (abort.signal.aborted) return;
+        if (abort.signal.aborted) {
+          settle('aborted');
+          return;
+        }
         // No credential loaded, or Bedrock unreachable: either way nothing was relayed.
-        logger.warn('The Bedrock proxy could not reach Amazon Bedrock', { modelId, operation, error: errorMessage(err) });
+        settle('unreachable');
+        logger.warn('The Bedrock proxy could not reach Amazon Bedrock', { caller, modelId, operation, requestId, error: errorMessage(err) });
         return sendError(res, 502, 'The Bedrock proxy could not reach Amazon Bedrock.', ErrorCode.SERVICE_UNAVAILABLE);
       }
 
+      settle(statusClass(upstream.status));
+      // Bedrock's own request id beside the caller's, so a proxied call (and a
+      // refusal, a throttle) joins the turn or draft that caused it.
+      if (upstream.status >= 400) {
+        logger.warn('Amazon Bedrock refused a proxied call', {
+          caller, modelId, operation, status: upstream.status, requestId, amznRequestId: upstream.headers.get('x-amzn-requestid'),
+        });
+      } else {
+        logger.debug('Relayed a Bedrock call', { caller, operation, status: upstream.status, requestId, amznRequestId: upstream.headers.get('x-amzn-requestid') });
+      }
       res.status(upstream.status);
       for (const name of PASSED_HEADERS) {
         const value = upstream.headers.get(name);

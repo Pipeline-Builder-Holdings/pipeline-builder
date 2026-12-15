@@ -340,7 +340,7 @@ export default function PipelinesPage() {
 
         {/* Active / Recently-deleted tabs (restore is write-gated). */}
         {canWrite && (
-          <TabBar
+          <TabBar ariaLabel="Pipeline lists"
             className="mb-4"
             items={[{ id: 'active', label: 'Active' }, { id: 'deleted', label: 'Recently deleted' }]}
             activeId={deletedView}

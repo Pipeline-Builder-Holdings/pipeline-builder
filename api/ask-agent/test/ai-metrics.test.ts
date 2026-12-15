@@ -20,10 +20,12 @@
 
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { stubModule } from '@pipeline-builder/api-core/testing';
+import { aiRequestMetricsOver } from './helpers/ai-request-metrics.js';
 
 const incCounter = jest.fn<(name: string, labels?: Record<string, string>, value?: number) => void>();
 const observe = jest.fn<(name: string, labels: Record<string, string>, value: number) => void>();
 jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', {
+  ...aiRequestMetricsOver({ incCounter: (...a: [string, Record<string, string>, number?]) => incCounter(...a), observe: (...a: [string, Record<string, string>, number]) => observe(...a) }),
   incCounter,
   observe,
   setGauge: jest.fn(),
@@ -133,7 +135,7 @@ describe('recordAi', () => {
     // failures that never got as far as choosing a model.
     recordAi('ask', {}, 'error', Date.now());
     expect(emitted('ai_requests_total')[0]?.[1]).toEqual({
-      route: 'ask', provider: 'unresolved', model: 'unresolved', outcome: 'error', key_source: 'unresolved',
+      route: 'ask', provider: 'unresolved', model: 'unresolved', outcome: 'error', key_source: 'unresolved', code: 'unknown',
     });
   });
 
@@ -144,10 +146,21 @@ describe('recordAi', () => {
   });
 });
 
+describe('the code label', () => {
+  it('is none for a turn that did not fail, else the bounded code of its error (never its message)', () => {
+    recordAi('agent', {}, 'success', Date.now());
+    recordAi('agent', {}, 'aborted', Date.now());
+    recordAi('agent', {}, 'error', Date.now(), Object.assign(new Error('Too many tokens, slow down: org-123'), { statusCode: 429 }));
+    recordAi('agent', {}, 'error', Date.now(), Object.assign(new Error('t'), { name: 'TimeoutError' }));
+    expect(emitted('ai_requests_total').map((c) => c[1]?.code)).toEqual(['none', 'none', 'RATE_LIMIT_EXCEEDED', 'TIMEOUT']);
+    expect(JSON.stringify(emitted('ai_requests_total'))).not.toContain('org-123');
+  });
+});
+
 describe('the Ask reliability metrics', () => {
   it('ai_requests_total carries outcome="scheduled_off" for a scheduled outage (not "error")', () => {
     recordAi('howto', { provider: 'platform-bedrock', model: 'us.anthropic.claude-haiku-4-5' }, 'scheduled_off', Date.now());
-    expect(emitted('ai_requests_total')[0]![1]).toEqual({ route: 'howto', provider: 'platform-bedrock', model: 'us.anthropic.claude-haiku-4-5', outcome: 'scheduled_off', key_source: 'unresolved' });
+    expect(emitted('ai_requests_total')[0]![1]).toEqual({ route: 'howto', provider: 'platform-bedrock', model: 'us.anthropic.claude-haiku-4-5', outcome: 'scheduled_off', key_source: 'unresolved', code: 'unknown' });
     expect(observe).not.toHaveBeenCalled();
   });
 

@@ -6,6 +6,7 @@ import { AlertTriangle, XCircle } from 'lucide-react';
 import { FailedJobsTable } from '@/components/build-queue/FailedJobsTable';
 import { toServerPage } from '@/components/build-queue/server-page';
 import { failedJobKey, type DlqJob, type FailedJob } from '@/components/build-queue/types';
+import { ActiveBuildsSection } from '@/components/plugin/ActiveBuildsSection';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { RetryError } from '@/components/ui/RetryError';
 import { SectionCard } from '@/components/ui/SectionCard';
@@ -104,6 +105,8 @@ export function OrgFailedBuildsPanel({ seesEveryOrg = false }: {
 
   return (
     <div className="space-y-6" data-testid="org-failed-builds">
+      <ActiveBuildsSection seesEveryOrg={seesEveryOrg} />
+
       <SectionCard
         icon={XCircle}
         title="Failed builds"

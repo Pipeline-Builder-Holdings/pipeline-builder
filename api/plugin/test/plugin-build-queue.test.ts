@@ -117,6 +117,8 @@ const mockAssertPostBuildCompliance = jest.fn<(...args: any[]) => any>(async () 
 const mockDiscardPluginImage = jest.fn<(...args: any[]) => any>(async () => ({ deleted: 3 }));
 // Rows the "does a stored version still reference this digest?" check finds.
 let mockInUseRows: unknown[] = [];
+/** The tier Redis `EXISTS`: answers 1 for a build whose org cancelled it. */
+const mockRedisExists = jest.fn<(...args: any[]) => any>().mockResolvedValue(0);
 // Kept setup images (own suite: kept-setup-images.test.ts). The honouring rule
 // mirrors the real one — system org only — so the worker's wiring is what is tested here.
 const SYSTEM_ORG = '000000000000000000000001';
@@ -210,6 +212,7 @@ function registerMocks() {
       hset = jest.fn<(...args: any[]) => any>().mockResolvedValue(1);
       hdel = jest.fn<(...args: any[]) => any>().mockResolvedValue(1);
       hgetall = jest.fn<(...args: any[]) => any>().mockResolvedValue({});
+      exists = mockRedisExists;
     }
     // Source imports the named `{ Redis }`; expose it alongside default.
     return { __esModule: true, default: MockRedis, Redis: MockRedis };
@@ -327,6 +330,7 @@ function registerMocks() {
       hset: jest.fn<(...args: any[]) => any>().mockResolvedValue(1),
       hdel: jest.fn<(...args: any[]) => any>().mockResolvedValue(1),
       hgetall: jest.fn<(...args: any[]) => any>().mockResolvedValue({}),
+      exists: mockRedisExists,
     }),
   }));
 
@@ -972,6 +976,53 @@ describe('plugin-build-queue', () => {
       await getMainProcessor()(makeJob(makeJobData())).catch(() => undefined);
 
       expect(mockStopSlotHeartbeat).toHaveBeenCalled();
+    });
+  });
+
+  describe('worker processor: an org cancel', () => {
+    const DIGEST = `sha256:${'c'.repeat(64)}`;
+    afterEach(() => { mockRedisExists.mockResolvedValue(0); });
+
+    it('a build cancelled before it started fails terminally with PLUGIN_BUILD_CANCELLED and builds nothing', async () => {
+      queueModule.startWorker(makeSseManager(), makeQuotaService());
+      mockRedisExists.mockImplementation(async (key: string) => (key === 'plugin-build-cancel:plugin-build-developer:job-1' ? 1 : 0));
+      const err = await getMainProcessor()(makeJob(makeJobData())).catch((e: unknown) => e);
+      const { UnrecoverableError } = await import('bullmq') as any;
+      expect(err).toBeInstanceOf(UnrecoverableError);
+      expect(err).toMatchObject({ code: 'PLUGIN_BUILD_CANCELLED' });
+      expect(mockBuildAndPush).not.toHaveBeenCalled();
+    });
+
+    it('hands the build process the cancel signal, and a cancel during the push stops it before a version is stored, discarding the image', async () => {
+      queueModule.startWorker(makeSseManager(), makeQuotaService());
+      mockBuildAndPush.mockImplementation(async (_req: unknown, opts: { signal?: AbortSignal }) => {
+        expect(opts.signal).toBeInstanceOf(AbortSignal);
+        mockRedisExists.mockResolvedValue(1);
+        return { fullImage: 'img', digest: DIGEST, imageSource: 'built' };
+      });
+      mockEstablishImageFacts.mockResolvedValueOnce(SCANNED_FACTS);
+      const err = await getMainProcessor()(makeJob(makeJobData())).catch((e: unknown) => e);
+      expect(err).toMatchObject({ code: 'PLUGIN_BUILD_CANCELLED' });
+      expect(mockDeployVersion).not.toHaveBeenCalled();
+      expect(mockDiscardPluginImage).toHaveBeenCalledWith(expect.objectContaining({
+        digest: DIGEST, context: expect.objectContaining({ refusalCode: 'PLUGIN_BUILD_CANCELLED' }),
+      }));
+    });
+
+    it('a build process killed by the cancel is reported as cancelled, not as a build failure', async () => {
+      queueModule.startWorker(makeSseManager(), makeQuotaService());
+      mockBuildAndPush.mockImplementation((_req: unknown, opts: { signal: AbortSignal }) => new Promise((_resolve, reject) => {
+        opts.signal.addEventListener('abort', () => reject(new Error('buildctl cancelled')));
+        mockRedisExists.mockResolvedValue(1);
+      }));
+      jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
+      try {
+        const pending = getMainProcessor()(makeJob(makeJobData())).catch((e: unknown) => e);
+        await jest.advanceTimersByTimeAsync(5_000);
+        expect(await pending).toMatchObject({ code: 'PLUGIN_BUILD_CANCELLED' });
+      } finally {
+        jest.useRealTimers();
+      }
     });
   });
 

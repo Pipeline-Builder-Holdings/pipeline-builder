@@ -978,6 +978,8 @@ const manager = new ManagerProject({
     // `infra redrive-events` calls SQS StartMessageMoveTask (DLQ → main queue) —
     // the manual fallback for the events Lambda's self-healing redrive.
     `@aws-sdk/client-sqs@${awsSdkVersion}`,
+    // `infra redrive-events` reads the DLQ's ApproximateAgeOfOldestMessage.
+    `@aws-sdk/client-cloudwatch@${awsSdkVersion}`,
     // `pipeline run` / `pipeline stop` call CodePipeline with the operator's own
     // credentials, and the cross-account runner Lambda (src/lambda/runner-handler.ts)
     // finds a pipeline by its `pb.pipeline-id` tag through the tagging API.
@@ -1396,6 +1398,20 @@ frontendEslint.addRules({
 // Test files mock with jest.requireActual / require() inside factories, and
 // mount anonymous component factories.
 frontendEslint.addOverride({ files: ['test/**'], rules: { '@typescript-eslint/no-require-imports': 'off', 'react/display-name': 'off' } });
+// Components and pages format dates through src/lib/format.ts (`formatDateTime`,
+// `formatDate`, `formatTime`, …): one format across the dashboard, and "—" for a
+// missing or invalid date where a bare `new Date(x).toLocaleString()` renders
+// "Invalid Date". Only the argument-less call is banned — a call with options
+// (a time zone, hour12) is a deliberate, specific format.
+frontendEslint.addOverride({
+  files: ['src/components/**', 'pages/**'],
+  rules: {
+    'no-restricted-syntax': ['error', ...restrictedModuleMocks, ...restrictedLogFields, {
+      selector: "CallExpression[arguments.length=0][callee.property.name=/^toLocale(Date|Time)?String$/][callee.object.type='NewExpression'][callee.object.callee.name='Date']",
+      message: "Format dates with formatDateTime / formatDate / formatTime from '@/lib/format' (null-safe, one format, '—' for a missing date), not a bare new Date(x).toLocale*String().",
+    }],
+  },
+});
 // The component catalogue is linted with everything else. Its files live in
 // tsconfig.catalog.json, not tsconfig.json (see `catalog:build`), so the
 // type-aware parser is given both projects; `.storybook` is a dot-directory,

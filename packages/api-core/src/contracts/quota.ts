@@ -6,6 +6,8 @@
  *
  *  - usage profile: the POOLED per-dimension usage picture billing's
  *    expansion-offers profile is built from, with both consent switches;
+ *  - offers opt-out: an offer email's one-click unsubscribe, verified by
+ *    billing, switches the account's offers off;
  *  - org purge: platform's cascade outbox drops a deleted org's quota
  *    document (its enforcement record).
  */
@@ -50,6 +52,23 @@ export const QUOTA_INTERNAL = {
         dimensions: z.record(z.string(), ProfileDimension),
       }),
     }),
+  }),
+  /**
+   * Turn expansion offers OFF for an account: the one-click unsubscribe in an
+   * offer email (RFC 8058), verified by billing, lands here. Writes the same
+   * `offersEnabled` the settings card's `PUT /quotas/:orgId/notice-settings`
+   * writes, on the account root, audited `quota.notice_settings.update`.
+   * Idempotent: 200 `{ offersEnabled: false }`.
+   */
+  offersOptOut: defineInternalEndpoint({
+    id: 'quota.offersOptOut',
+    service: 'quota',
+    method: 'POST',
+    path: '/quotas/internal/:orgId/offers-opt-out',
+    callers: ['billing'],
+    auth: 'Service token from billing, scoped to the path org (the account root the offer was sent to).',
+    params: z.object({ orgId: z.string().min(1) }),
+    response: z.object({ offersEnabled: z.literal(false) }),
   }),
   /**
    * Idempotent: 200 `{ orgId, tables }` with per-collection removal counts

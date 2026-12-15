@@ -79,6 +79,7 @@ jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipe
 
 // --- api-core mock: real-enough send helpers + utilities -------------------
 const logAuditEvent = jest.fn<AnyFn>();
+const { tagRouteGate } = jest.requireActual('@pipeline-builder/api-core') as { tagRouteGate: <T>(gate: T, tag: { kind: 'stepUp' }) => T };
 type Res = { status: (n: number) => { json: (b: unknown) => void } };
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   recordAudit: recordAuditMock,
@@ -95,6 +96,9 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
     for (const item of items) await fn(item);
   },
   logAuditEvent,
+  // A repository DELETE takes a step-up (permission-gates.test.ts holds that
+  // gate); passed here so the suite stays on the prune handler.
+  requireStepUp: tagRouteGate((_req: unknown, _res: unknown, next: () => void) => next(), { kind: 'stepUp' }),
 }));
 
 // SUT + express imported AFTER mocks are registered (ESM linking order).
@@ -133,6 +137,8 @@ beforeAll(async () => {
       aal: 2,
       principalType: 'user',
       token_use: 'access',
+      // A sign-in from just now: a tag DELETE wants one from the last 15 minutes.
+      auth_time: Math.floor(Date.now() / 1000),
     };
     next();
   });

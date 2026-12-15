@@ -6,6 +6,7 @@ import { Config } from '@pipeline-builder/pipeline-core';
 import { Registry, collectDefaultMetrics, Counter, Histogram, Gauge } from '@prometheus-io/client';
 import type { Request, Response, NextFunction } from 'express';
 import { apiServerConfig } from '../config.js';
+import { createAiRequestMetrics, type AiRequestMetrics } from './ai-request-metrics.js';
 
 const SERVICE_NAME = (Config.getAny('observability') as { serviceName: string }).serviceName;
 
@@ -250,6 +251,9 @@ const HISTOGRAM_BUCKETS: Readonly<Record<string, readonly number[]>> = {
   registry_storage_snapshot_phase_seconds: [1, 5, 15, 30, 60, 120, 300, 600, 1200, 1800, 3600],
   // A full image scan, which routinely passes five minutes on a large image.
   plugin_vuln_scan_duration_seconds: [1, 5, 15, 30, 60, 120, 300, 600, 1200],
+  // One compliance scan (api/compliance): every entity of an org evaluated, a plugin
+  // resolution per pipeline step. Seconds for a small org; the stale-scan timeout is 2h.
+  compliance_scan_duration_seconds: [1, 5, 15, 30, 60, 120, 300, 600, 1200, 1800, 3600, 7200],
   // Time from an incident being raised to a human acknowledging it. The default
   // buckets end at 300s, and `histogram_quantile` cannot interpolate past the
   // last finite boundary — so with them, any threshold above five minutes could
@@ -285,6 +289,10 @@ const HISTOGRAM_BUCKETS: Readonly<Record<string, readonly number[]>> = {
   // A COUNT of retrieved doc chunks per Ask retrieval, not a duration: 0 is its
   // own boundary (nothing found — the corpus gap), 8 is ASK_TOP_K.
   ask_retrieval_hits: [0, 1, 2, 4, 8, 16],
+  // One Ask agent tool call, from its `tool-call` to its result or error: a
+  // read is sub-second, a delegated generation runs to GENERATION_TIMEOUT_MS
+  // (150s by default).
+  ask_tool_duration_seconds: [0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 180],
 };
 
 /** The lazy business-metric helpers, bound to one registry. */
@@ -463,3 +471,14 @@ function humanizeName(metricName: string): string {
     .replace(/_/g, ' ')
     .replace(/^./, (c) => c.toUpperCase());
 }
+
+// The shared AI request metrics on THIS registry. Kept here, not in
+// ai-request-metrics.ts, so that module stays free of the registry (a service
+// passing its own sink, e.g. AiGenerationRun, never loads it).
+const aiRequestMetrics = createAiRequestMetrics({ incCounter, observe });
+
+/** {@link AiRequestMetrics.recordAiRequest} on api-server's own registry. */
+export const recordAiRequest: AiRequestMetrics['recordAiRequest'] = (...a) => aiRequestMetrics.recordAiRequest(...a);
+
+/** {@link AiRequestMetrics.recordAiRequestTokens} on api-server's own registry. */
+export const recordAiRequestTokens: AiRequestMetrics['recordAiRequestTokens'] = (...a) => aiRequestMetrics.recordAiRequestTokens(...a);

@@ -7,7 +7,7 @@ import { SideDrawer } from '@/components/ui/SideDrawer';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
 import { useAIProviders } from '@/hooks/useAIProviders';
 import api from '@/lib/api';
-import type { AskAvailability, AskSource, AskTurn } from '@/lib/api/domains/ask';
+import type { AskAvailability, AskFeedbackReason, AskSource, AskTurn } from '@/lib/api/domains/ask';
 import { useFeatures } from '@/hooks/useFeatures';
 import { AskHelpTopics } from './AskHelpTopics';
 import { clearTranscript, getTranscriptEpoch, loadTranscript, saveTranscript } from './transcript-store';
@@ -208,8 +208,8 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
           text += String(ev.data ?? '');
           patchLast({ content: text });
         } else if (ev.type === 'done') {
-          const done = (ev.data ?? {}) as { servedBy?: AIServedByInfo; usage?: AIUsageInfo; toolUsage?: AIUsageInfo; slotsCharged?: number };
-          patchLast({ servedBy: done.servedBy, usage: done.usage, toolUsage: done.toolUsage, slotsCharged: done.slotsCharged });
+          const done = (ev.data ?? {}) as { servedBy?: AIServedByInfo; usage?: AIUsageInfo; toolUsage?: AIUsageInfo; slotsCharged?: number; incomplete?: ChatMessage['incomplete'] };
+          patchLast({ servedBy: done.servedBy, usage: done.usage, toolUsage: done.toolUsage, slotsCharged: done.slotsCharged, incomplete: done.incomplete });
         } else if (ev.type === 'error') {
           // Carries the code/status/Retry-After, so it reads like an HTTP failure would.
           throw streamEventError(ev, 'The assistant failed to respond.');
@@ -281,12 +281,25 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
     void api.sendAskFeedback({ kind: 'answer', rating, sources }).catch(() => { /* telemetry only */ });
   }, []);
 
+  // The optional reason after a thumbs-down: its own record (the vote above is
+  // already counted), from an allowlist — never free text.
+  const giveReason = useCallback((index: number, reason: AskFeedbackReason, sources: string[]) => {
+    setMessages((prev) => prev.map((m, i) => (i === index ? { ...m, ratedReason: reason } : m)));
+    void api.sendAskFeedback({ kind: 'answer-reason', reason, sources }).catch(() => { /* telemetry only */ });
+  }, []);
+
   // "Use an AI provider": open the agent with the model settings open and NO
   // provider preselected — the reader chooses one, with its org key or their own.
   const chooseProvider = () => {
     setByoKey(true);
-    if (ai.currentSource === 'platform') ai.setSelectedProvider('');
+    if (orgProvider) ai.setSelectedProvider(orgProvider.id);
+    else if (ai.currentSource === 'platform') ai.setSelectedProvider('');
   };
+  // The first provider the org saved a key for (availability names them while
+  // the Platform model is off): offered by name, preselected in one click.
+  const orgProvider = blocked?.orgProviders
+    ?.map((id) => ai.providers.find((p) => p.id === id))
+    .find((p): p is NonNullable<typeof p> => p !== undefined);
 
   // Help topics replace the agent only when there is nothing to lose: an
   // EMPTY conversation with no turn in flight. The probe can answer after the
@@ -322,6 +335,7 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
             notice={blocked?.message}
             temporary={temporary}
             onUseProvider={providerRescuable && !ai.aiDisabled ? chooseProvider : undefined}
+            orgProviderName={orgProvider?.name}
             onClose={onClose}
           />
         </div>
@@ -339,7 +353,7 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
           Ask
         </span>
       )}
-      subtitle="Grounded in the platform docs · read-only"
+      subtitle="Grounded in the platform docs · the assistant only reads and drafts"
       ariaLabel="Ask the platform assistant"
       onClose={onClose}
     >
@@ -347,15 +361,14 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
         {/* Screen-reader status. The transcript itself is NOT a live region: it
             streams token by token, and announcing every fragment would talk over
             the user continuously. This announces the state changes that matter —
-            when the assistant starts, and the finished answer once it settles. */}
+            when the assistant starts, and the finished answer once it settles.
+            A failure is NOT repeated here: the conversation's alert announces it. */}
         <p className="sr-only" role="status" aria-live="polite">
           {busy
             ? 'Assistant is responding…'
-            : error
-              ? `Assistant failed: ${error}`
-              : lastMessage?.role === 'assistant'
-                ? `Assistant replied: ${lastMessage.content}`
-                : ''}
+            : !error && lastMessage?.role === 'assistant'
+              ? `Assistant replied: ${lastMessage.content}`
+              : ''}
         </p>
 
         <AskConversation
@@ -369,6 +382,7 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
           commitAllowed={commitAllowed}
           onSend={send}
           onRate={rate}
+          onReason={giveReason}
           onCommit={commitProposal}
           onDismiss={dismissProposal}
           onClose={onClose}

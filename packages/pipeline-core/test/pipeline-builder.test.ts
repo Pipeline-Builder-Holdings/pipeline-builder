@@ -540,6 +540,78 @@ describe('PipelineBuilder', () => {
     });
   });
 
+  describe('CodePipeline structural limits', () => {
+    const steps = (n: number) => Array.from({ length: n }, (_, i) => ({ plugin: { name: 'cdk-synth', alias: `s${i}` } }));
+    const pipelineStages = (template: Template) => {
+      const p = Object.values(template.findResources('AWS::CodePipeline::Pipeline'))[0] as any;
+      return p.Properties.Stages as Array<{ Name: string; Actions: unknown[] }>;
+    };
+
+    // CDK Pipelines does not fail an over-wide stage: it quietly splits it into
+    // `<name>.1`, `<name>.2`, … — renaming the stage the deploy attribution
+    // (pb.deploys), step keys and exemptions are keyed by, and spending stages.
+    it('refuses a stage with more actions than CodePipeline allows, naming the stage', () => {
+      expect(() => build(baseProps({ stages: [{ stageName: 'Big', steps: steps(51) }] } as Partial<BuilderProps>)))
+        .toThrow(/PIPELINE_LIMIT_EXCEEDED: stage "Big-alias" has more than 50 actions.*split it into "Big-alias\.1", "Big-alias\.2"/);
+    });
+
+    it('refuses a built pipeline of more than 50 stages', async () => {
+      const { assertPipelineLimits } = await import('../src/pipeline/stage-builder.js');
+      const stages = Array.from({ length: 51 }, (_, i) => ({ stageName: `S${i}`, actions: [1] }));
+      expect(() => assertPipelineLimits({ stages }, [])).toThrow(/PIPELINE_LIMIT_EXCEEDED: the pipeline has 51 stages.*at most 45/);
+      expect(() => assertPipelineLimits({ stages: stages.slice(0, 50) }, [])).not.toThrow();
+    });
+
+    it('builds a pipeline at the props limits with every stage and action count within CodePipeline\'s', async () => {
+      const { PIPELINE_MAX_STAGES, PIPELINE_MAX_STEPS_PER_STAGE } = await import('@pipeline-builder/api-core');
+      const wide = pipelineStages(build(baseProps({ stages: [{ stageName: 'Big', steps: steps(PIPELINE_MAX_STEPS_PER_STAGE) }] } as Partial<BuilderProps>)).template);
+      expect(Math.max(...wide.map((st) => st.Actions.length))).toBeLessThanOrEqual(50);
+      const long = pipelineStages(build(baseProps({
+        stages: Array.from({ length: PIPELINE_MAX_STAGES }, (_, i) => ({ stageName: `S${i}`, steps: steps(1) })),
+      } as Partial<BuilderProps>)).template);
+      expect(long.length).toBeLessThanOrEqual(50);
+    });
+  });
+
+  describe('operations metadata (checked at synth)', () => {
+    const TOPIC = 'arn:aws:sns:us-east-1:123456789012:pipe-topic';
+
+    it('refuses invalid operations metadata before building anything', () => {
+      expect(() => build(baseProps({ global: { [MetadataKeys.ARTIFACT_RETENTION_DAYS]: '0' } })))
+        .toThrow(/PIPELINE_OPERATIONS_INVALID.*artifactretentiondays/);
+      expect(() => build(baseProps({ schedule: 'cron(0 12 * * *)' } as never))).toThrow(/PIPELINE_OPERATIONS_INVALID.*schedule/);
+    });
+
+    it('warns (and still builds) on an unknown notification event name', () => {
+      warnSpy.mockClear();
+      build(baseProps({ global: { [MetadataKeys.NOTIFICATION_TOPIC_ARN]: TOPIC, [MetadataKeys.NOTIFICATION_EVENTS]: 'FAILED,FAILURE' } }));
+      expect(warnSpy.mock.calls.map((c) => String(c[0])).join('\n')).toMatch(/"FAILURE" is not an event name/);
+    });
+
+    it('sends the failure alarm to the notification topic', () => {
+      const { template } = build(baseProps({ global: { [MetadataKeys.ENABLE_METRICS]: 'true', [MetadataKeys.NOTIFICATION_TOPIC_ARN]: TOPIC } }));
+      template.hasResourceProperties('AWS::CloudWatch::Alarm', { AlarmActions: [TOPIC] });
+    });
+
+    it('warns that the failure alarm notifies nobody without a topic', () => {
+      warnSpy.mockClear();
+      const { template } = build(baseProps({ global: { [MetadataKeys.ENABLE_METRICS]: 'true' } }));
+      const alarm = Object.values(template.findResources('AWS::CloudWatch::Alarm'))[0] as any;
+      expect(alarm.Properties.AlarmActions).toBeUndefined();
+      expect(warnSpy.mock.calls.map((c) => String(c[0])).join('\n')).toMatch(/failure alarm has no .* to notify/);
+    });
+
+    it('does not double every notification: execution events replace the notification rule on the same topic', () => {
+      const { template } = build(baseProps({
+        global: {
+          [MetadataKeys.NOTIFICATION_TOPIC_ARN]: TOPIC, [MetadataKeys.ENABLE_EXECUTION_EVENTS]: 'true',
+        },
+      }));
+      template.resourceCountIs('AWS::CodeStarNotifications::NotificationRule', 0);
+      template.hasResourceProperties('AWS::Events::Rule', { EventPattern: Match.objectLike({ source: ['aws.codepipeline'] }) });
+    });
+  });
+
   describe('KMS artifact bucket', () => {
     it('creates a KMS-encrypted artifact bucket when a key ARN is set in metadata', () => {
       const { template } = build(

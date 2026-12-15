@@ -55,7 +55,7 @@ const {
 } = await import('../src/services/internal-http.js');
 const { DownstreamError } = await import('../src/services/downstream-error.js');
 const { AI_REQUEST_TIMEOUT_MS } = await import('@pipeline-builder/ai-core');
-const { destroySharedHttpAgents } = await import('@pipeline-builder/api-core');
+const { destroySharedHttpAgents, resetCircuitBreakers } = await import('@pipeline-builder/api-core');
 
 const reply = (body: unknown, status = 200): Handler => (_req, res) => {
   res.writeHead(status, { 'Content-Type': 'application/json' });
@@ -281,6 +281,22 @@ describe('internal-http — timeouts and the turn\'s abort signal', () => {
   it('refuses a response body over the cap rather than buffering it', async () => {
     handler = reply({ rows: 'x'.repeat(10_000) });
     await expect(quotaClient('Bearer USER').get('/quotas')).rejects.toThrow('GET /quotas -> response too large');
+  });
+});
+
+describe('internal-http — delegated generations trip their own circuit breaker', () => {
+  afterAll(() => resetCircuitBreakers());
+
+  it('a run of failed generations (a model brownout, one tenant\'s bad key) leaves the peer\'s reads flowing', async () => {
+    resetCircuitBreakers();
+    handler = reply({ code: 'PLATFORM_MODEL_SCHEDULED_OFF', message: 'off' }, 503);
+    const client = pipelineClient('Bearer USER');
+    for (let i = 0; i < 5; i++) {
+      await expect(client.post('/pipelines/generate', { prompt: 'x' }, { generation: true })).rejects.toBeInstanceOf(DownstreamError);
+    }
+    handler = ok;
+    // The read tools share the peer: they must not inherit the generation breaker.
+    await expect(client.get('/pipelines?limit=20')).resolves.toEqual({ ok: true });
   });
 });
 

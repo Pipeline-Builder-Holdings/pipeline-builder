@@ -213,7 +213,7 @@ async function renderConsole() {
 
 describe('Toolchain console: access', () => {
   it('declares toolchain:operate as the read gate, on a system-org-only nav entry', () => {
-    expect(resolvePageGate('/dashboard/toolchain')).toEqual({ permission: 'toolchain:operate' });
+    expect(resolvePageGate('/dashboard/toolchain')).toEqual({ permission: 'toolchain:operate', systemOrgOnly: true });
     const item = NAV_SECTIONS.flatMap((s) => s.items).find((i) => i.href === '/dashboard/toolchain');
     expect(item).toMatchObject({ requiredPermission: 'toolchain:operate', systemOrgOnly: true });
   });
@@ -229,9 +229,13 @@ describe('Toolchain console: access', () => {
   });
 
   it('is not available in a tenant org, even to a superadmin (the routes are system-org only)', () => {
-    mockAuthGuard({ isSuperAdmin: true, user: { id: 'sa', organizationId: 'org-1' } });
+    // The guard refuses it (the nav entry's `systemOrgOnly` is the page gate).
+    mockAuthGuard({
+      isSuperAdmin: true, isReady: false, user: { id: 'sa', organizationId: 'org-1' },
+      accessDenied: { kind: 'systemOrg', pathname: '/dashboard/toolchain' },
+    });
     render(<ToolchainConsolePage />);
-    expect(screen.getByText('Not available')).toBeInTheDocument();
+    expect(screen.getByTestId('access-denied')).toHaveTextContent('Only available in the system organization');
     expect(fns.listToolchainReleases).not.toHaveBeenCalled();
   });
 

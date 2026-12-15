@@ -18,6 +18,7 @@ import api from '@/lib/api';
 import { MfaRequiredError } from '@/lib/api/errors';
 import { formatError } from '@/lib/constants';
 import type { MfaResetRequest } from '@/types';
+import { formatDateTime } from '@/lib/format';
 
 const STATUS_COLOR: Record<MfaResetRequest['status'], BadgeColor> = {
   pending: 'yellow',
@@ -190,7 +191,7 @@ export function MfaResetPanel({
                     {r.decidedAt && <RelativeTime value={r.decidedAt} />}
                     {r.result && (
                       <span className="text-xs text-fg-muted">
-                        (enrolment grace until {new Date(r.result.graceUntil).toLocaleString()})
+                        (enrolment grace until {formatDateTime(r.result.graceUntil)})
                       </span>
                     )}
                   </li>

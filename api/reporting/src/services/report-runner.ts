@@ -19,6 +19,7 @@
  */
 
 import { createLogger, emitCounter, errorMessage } from '@pipeline-builder/api-core';
+import { observe } from '@pipeline-builder/api-server';
 import {
   composeSnapshot,
   rejectUnreportablePeriod,
@@ -60,6 +61,8 @@ export interface ComposeRunOptions {
   /** The org id retention is resolved against (the account ROOT for a team). */
   retentionOrgId?: string;
   now?: Date;
+  /** Who asked: a person's generate click, or the scheduler. Labels the compose histogram. */
+  trigger?: 'manual' | 'schedule';
 }
 
 /**
@@ -149,6 +152,8 @@ export async function composeRun(opts: ComposeRunOptions): Promise<RunResult> {
     return { ok: true, run, period, reused: true };
   }
 
+  const composeStarted = Date.now();
+  let composed: RunResult;
   try {
     const snapshot = await composeSnapshot(definition.sections, {
       source: reportDataSource(definition.orgId),
@@ -173,7 +178,7 @@ export async function composeRun(opts: ComposeRunOptions): Promise<RunResult> {
       await stakeholderReportStore.supersedeEarlierVersions(definition.orgId, definition.id, period.start, version, completed.id);
     }
     emitCounter('report_run_composed_total', { cadence: definition.cadence });
-    return { ok: true, run: completed, period, reused: false };
+    composed = { ok: true, run: completed, period, reused: false };
   } catch (err) {
     const message = 'The report could not be computed for this period.';
     await stakeholderReportStore.failRun(definition.orgId, run.id, message);
@@ -185,4 +190,9 @@ export async function composeRun(opts: ComposeRunOptions): Promise<RunResult> {
     });
     return { ok: false, refusal: { kind: 'compose_failed', message } };
   }
+  // Outside the try: a metric is never a reason to mark a composed run failed. The
+  // slowest job in the service — one query per section, twice — so its tail is what an
+  // SLO is written against, and a slow section query shows up here first.
+  observe('report_compose_duration_seconds', { cadence: definition.cadence, trigger: opts.trigger ?? 'manual' }, (Date.now() - composeStarted) / 1000);
+  return composed;
 }

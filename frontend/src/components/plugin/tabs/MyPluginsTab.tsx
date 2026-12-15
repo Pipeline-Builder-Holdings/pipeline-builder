@@ -57,7 +57,7 @@ export function MyPluginsTab({
     <>
       {/* Active / Recently-deleted tabs (restore is write-gated). */}
       {canWrite && (
-        <TabBar
+        <TabBar ariaLabel="Plugin lists"
           className="mb-4"
           items={[{ id: 'active', label: 'Active' }, { id: 'deleted', label: 'Recently deleted' }]}
           activeId={deletedView}

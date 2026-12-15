@@ -9,7 +9,9 @@ import { stubModule, type AnyFn } from '@pipeline-builder/api-core/testing';
 const generateText = jest.fn<AnyFn>();
 const resolveModel = jest.fn<AnyFn>((provider: string, id: string) => ({ provider, id }));
 const getProviderModels = jest.fn<AnyFn>(() => [{ id: 'catalog-first' }]);
+const enableCliEnvKeys = jest.fn<AnyFn>();
 jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipeline-builder/ai-core', {
+  enableCliEnvKeys,
   generateText,
   resolveModel,
   getProviderModels,
@@ -74,6 +76,13 @@ describe('diagnoseFailure', () => {
     expect(prompt).not.toMatch(/123456789012/);
     expect(prompt).not.toContain('abc123');
     expect(prompt).toContain('arn:aws:iam:::role/x');
+  });
+
+  it('opts the CLI out of ai-core\'s service mode (env keys) BEFORE it resolves a model', async () => {
+    enableCliEnvKeys.mockClear();
+    await diagnoseFailure('CREATE_FAILED');
+    expect(enableCliEnvKeys).toHaveBeenCalled();
+    expect(enableCliEnvKeys.mock.invocationCallOrder[0]).toBeLessThan(resolveModel.mock.invocationCallOrder[0]!);
   });
 
   it('defaults Anthropic to the current Sonnet rather than the catalog head', async () => {
@@ -263,5 +272,50 @@ describe('aiProviderProblem', () => {
     const problem = aiProviderProblem({ provider: 'antrhopic' });
     expect(problem).toMatch(/antrhopic/);
     expect(problem).toMatch(/anthropic\|openai\|google\|xai\|bedrock/);
+  });
+});
+
+describe('a stalled provider is bounded', () => {
+  const saved = { ...process.env };
+  beforeEach(() => {
+    generateText.mockReset();
+    resolveModel.mockReset();
+    resolveModel.mockImplementation((provider: string, id: string) => ({ provider, id }));
+    process.env.ANTHROPIC_API_KEY = 'sk-test';
+    delete process.env.AI_PROVIDER;
+    delete process.env.AI_MODEL;
+    process.env.AI_TIMEOUT_MS = '20';
+  });
+  afterAll(() => {
+    process.env = saved;
+  });
+
+  it('diagnoseFailure gives up after AI_TIMEOUT_MS, with one retry and an output cap', async () => {
+    // A provider that never answers and ignores the abort signal.
+    generateText.mockImplementation(() => new Promise(() => undefined));
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    const err = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      await expect(diagnoseFailure('CREATE_FAILED stalled')).resolves.toBeNull();
+      const args = generateText.mock.calls[0]?.[0] as { maxRetries?: number; maxOutputTokens?: number; abortSignal?: AbortSignal };
+      expect(args.maxRetries).toBe(1);
+      expect(args.maxOutputTokens).toBe(600);
+      expect(args.abortSignal).toBeInstanceOf(AbortSignal);
+      const printed = [...warn.mock.calls, ...log.mock.calls, ...err.mock.calls].flat().join(' ');
+      expect(printed).toMatch(/did not answer within 20 ms/);
+    } finally {
+      warn.mockRestore();
+      log.mockRestore();
+      err.mockRestore();
+    }
+  });
+
+  it('parseGoal gives up too, with a smaller output cap', async () => {
+    generateText.mockImplementation(() => new Promise(() => undefined));
+    await expect(parseGoal('docker on my laptop')).resolves.toBeNull();
+    const args = generateText.mock.calls[0]?.[0] as { maxRetries?: number; maxOutputTokens?: number };
+    expect(args.maxRetries).toBe(1);
+    expect(args.maxOutputTokens).toBe(300);
   });
 });

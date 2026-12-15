@@ -113,6 +113,9 @@ const INTERNAL_ROUTES: InternalRouteDeclaration[] = [
   // ONE caller, and it must stay one: the route exists so support-case TEXT does
   // not travel, and a second consumer would be a second reason to widen it.
   { method: 'GET', path: '/messages/internal/offers/frustration/:orgId', callers: ['billing'] },
+  // Recall an offer's unread inbox notice when the offer is withdrawn or expires.
+  // Billing only: it deletes only system-authored notices it names by id.
+  { method: 'POST', path: '/messages/internal/offers/notices/recall', callers: ['billing'] },
 ];
 
 /**

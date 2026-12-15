@@ -117,7 +117,10 @@ const mockExtendRequestTimeout = (ms: number) => {
   deadlineLayers.push({ ms, handle });
   return handle;
 };
-jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', {
+// The shared settle (api-server `AiGenerationRun`) is the REAL one; its metrics go through the stubbed incCounter/observe.
+jest.unstable_mockModule('@pipeline-builder/api-server', async () => stubModule('@pipeline-builder/api-server', {
+  AiGenerationRun: (await import('@pipeline-builder/api-server/lib/api/ai-generation-run.js')).AiGenerationRun,
+  createAiRequestMetrics: (await import('@pipeline-builder/api-server/lib/api/ai-request-metrics.js')).createAiRequestMetrics,
   extendRequestTimeout: mockExtendRequestTimeout,
   withAiCallReservation: (...a: any[]) => realWithAiCallReservation(...a),
   incCounter: () => undefined,
@@ -135,6 +138,8 @@ jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipe
 
 jest.unstable_mockModule('@pipeline-builder/pipeline-core', () => stubModule('@pipeline-builder/pipeline-core', {
   CoreConstants: { SSE_STREAM_TIMEOUT_MS: 300000 },
+  // api-server's metrics module (loaded by the REAL AiGenerationRun) reads its service name.
+  Config: { getAny: () => ({ serviceName: 'plugin' }) },
 }));
 
 ({ withAiCallReservation: realWithAiCallReservation } = await import('@pipeline-builder/api-server/lib/api/ai-call-reservation.js'));
@@ -517,5 +522,60 @@ describe('AI route deadline', () => {
     expect(deadlineLayers.find((d) => generate.includes(d.handle))?.ms).toBe(135_000);
     const stream = layerFor('/generate/stream').route.stack.map((l: any) => l.handle);
     expect(deadlineLayers.some((d) => stream.includes(d.handle))).toBe(false);
+  });
+});
+
+describe('PIPE-4/13/18: body schema, the violation count on the stream row, usage on a failed settle', () => {
+  const flush = () => new Promise((r) => setImmediate(r));
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockGetServiceAuthHeader.mockReturnValue(SERVICE_TOKEN);
+    mockReserveQuota.mockResolvedValue({ exceeded: false, quota: { type: 'aiCalls', limit: 100, used: 1, remaining: 99, resetAt: '2026-08-01T00:00:00Z' } });
+    mockFindSimilarPlugins.mockResolvedValue(SIMILAR);
+    (initSSEStream as jest.Mock<AnyFn>).mockImplementation(sseFor(false) as AnyFn);
+  });
+
+  it('both routes validate with the plugin body schema, which refuses a pipeline-only previousConfig', async () => {
+    const { AIGeneratePluginBodySchema } = await import('@pipeline-builder/api-core');
+    mockGeneratePluginConfig.mockResolvedValue(generated());
+    mockStreamPluginConfig.mockImplementation(streamed({ dockerfile: 'FROM node\nUSER 1000:1000', name: 'x' }));
+    await getHandler('post', '/generate')(mockReq(), mockRes());
+    await getHandler('post', '/generate/stream')(mockReq(), mockRes());
+    expect((validateBody as jest.Mock<AnyFn>).mock.calls.map((c) => c[1])).toEqual([AIGeneratePluginBodySchema, AIGeneratePluginBodySchema]);
+    expect(AIGeneratePluginBodySchema.safeParse({ prompt: 'make a linter', previousConfig: { stages: [] } }).success).toBe(false);
+  });
+
+  it('a completed stream records how many Dockerfile rules its answer broke, as the JSON route does', async () => {
+    mockStreamPluginConfig.mockImplementation(streamed({ dockerfile: 'FROM node', name: 'x' }));
+    await getHandler('post', '/generate/stream')(mockReq(), mockRes());
+    expect(auditRows().at(-1)).toEqual(expect.objectContaining({ outcome: 'success', details: expect.objectContaining({ dockerfileViolations: 1 }) }));
+  });
+
+  it('an answer the provider produced but that failed parsing still reports the tokens it spent', async () => {
+    const invalid = Object.assign(new Error('cut off at the output cap'), { code: 'AI_OUTPUT_INVALID' });
+    mockGeneratePluginConfig.mockImplementation(async (_req: unknown, call: { onUsage?: (u: Promise<unknown>) => void }) => {
+      call.onUsage?.(Promise.resolve(USAGE));
+      throw invalid;
+    });
+    await getHandler('post', '/generate')(mockReq(), mockRes());
+    await flush();
+    const row = auditRows().at(-1);
+    expect(row.outcome).toBe('failure');
+    expect(row.details.ai.tokens).toEqual(USAGE);
+  });
+
+  it('a stream the client abandoned after the send reports the tokens the provider counted', async () => {
+    (initSSEStream as jest.Mock<AnyFn>).mockImplementation(sseFor(true) as AnyFn);
+    mockStreamPluginConfig.mockImplementation((_req: unknown, call: { onUsage?: (u: Promise<unknown>) => void }) => {
+      const s = streamed({ dockerfile: 'FROM node', name: 'x' })();
+      call.onUsage?.(s.usage);
+      return s;
+    });
+    await getHandler('post', '/generate/stream')(mockReq(), mockRes());
+    await flush();
+    const row = auditRows().at(-1);
+    expect(row.details.aborted).toBe(true);
+    expect(row.details.ai.tokens).toEqual(USAGE);
   });
 });

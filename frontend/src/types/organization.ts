@@ -280,6 +280,8 @@ export interface QuotaNoticeSettings {
    */
   offersEnabled?: boolean;
   webhookUrl: string | null;
+  /** Deliveries are HMAC-signed (`X-PB-Timestamp` + `X-PB-Signature`). The secret is shown once, never read back. */
+  webhookSigned?: boolean;
   thresholds: number[];
   /** False when the deployment has switched notices off for everyone. */
   noticesEnabledOnInstance?: boolean;
@@ -326,14 +328,33 @@ export interface AIProviderStatus {
   hint?: string;
   /** Amazon Bedrock only: the AWS region saved with the organization's key. */
   region?: string;
+  /** False when the saved key no longer decrypts (e.g. a revoked KMS key): re-save it. */
+  readable?: boolean;
+  /** When the key was saved (ISO), and the user id that saved it. */
+  setAt?: string;
+  setBy?: string;
+  /** When an AI feature last used the key (ISO; recorded at most once an hour). */
+  lastReadAt?: string;
+}
+
+/** What a team receives from its parent organization. */
+export interface OrgAIInherited {
+  /** The ancestor that switched AI off, when one did (`aiEnabled` is then false). */
+  aiDisabledBy?: string;
+  /** Providers this org holds no key for but an ancestor does: used for its AI calls. */
+  providers: Record<string, { fromOrgId: string; region?: string }>;
 }
 
 export interface OrgAIConfig {
+  /** The organization's OWN saved keys. */
   providers: Record<string, AIProviderStatus>;
+  /** Keys and the AI switch inherited from a parent organization (teams). */
+  inherited?: OrgAIInherited;
   /**
    * The organization's AI switch. When an administrator turns it off every AI
    * entry point (Ask, pipeline/plugin generation, report summaries) refuses with
-   * `AI_DISABLED` before any quota is reserved or provider contacted.
+   * `AI_DISABLED` before any quota is reserved or provider contacted. The
+   * EFFECTIVE switch: false too when a parent organization turned AI off.
    */
   aiEnabled: boolean;
 }

@@ -78,7 +78,9 @@ export async function resolveOrgModelSelection(
     const modelId = model ?? AI_PROVIDER_CATALOG[provider]!.models[0]!.id;
     // Throws (no platform fallback) when the key cannot be loaded.
     const key = await (deps.fetchKey ?? fetchOrgAIKey)(orgId, provider);
-    return { model: createModelWithKey(provider, modelId, key.apiKey, region ?? key.region), provider, modelId, keySource: 'org' };
+    // An org key is called in the region its admins saved with it (data
+    // residency): a request's region never moves it.
+    return { model: createModelWithKey(provider, modelId, key.apiKey, key.region), provider, modelId, keySource: 'org' };
   }
   return resolveModelSelection({ provider, model, region }, now);
 }

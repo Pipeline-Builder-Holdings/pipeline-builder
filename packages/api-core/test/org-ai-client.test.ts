@@ -22,6 +22,7 @@ jest.unstable_mockModule('../src/middleware/service-tokens.js', () => ({
 
 const {
   fetchOrgAIAccess, fetchOrgAIKey, assertOrgAIEnabled, requireOrgAIEnabled, resetOrgAICache, _orgAICacheSizesForTests,
+  _setOrgAIVersionRedisForTests, orgAIVersionKey, publishOrgAIChange,
 } = await import('../src/services/org-ai-client.js');
 
 const ok = (data: unknown) => ({ statusCode: 200, body: { success: true, data } });
@@ -144,5 +145,69 @@ describe('cache expiry', () => {
     } finally {
       Date.now = realNow;
     }
+  });
+});
+
+describe('cross-replica invalidation (orgai:v:<orgId>)', () => {
+  /** A Redis fake: GET/SET plus the INCR+EXPIRE script the publisher runs. */
+  function fakeRedis() {
+    const store = new Map<string, string>();
+    return {
+      store,
+      get: jest.fn(async (k: string) => store.get(k) ?? null),
+      set: jest.fn(async (k: string, v: string) => { store.set(k, v); return 'OK'; }),
+      del: jest.fn(async () => 0),
+      eval: jest.fn(async (_script: string, _n: number, key: string | number) => {
+        const next = Number(store.get(String(key)) ?? 0) + 1;
+        store.set(String(key), String(next));
+        return next;
+      }),
+    };
+  }
+
+  it('drops a cached key and switch as soon as platform publishes a newer version', async () => {
+    const redis = fakeRedis();
+    _setOrgAIVersionRedisForTests(redis);
+    try {
+      mockGet.mockResolvedValue(ok({ provider: 'anthropic', apiKey: 'sk-old' }));
+      expect(await fetchOrgAIKey('org1', 'anthropic')).toEqual({ apiKey: 'sk-old' });
+      mockGet.mockResolvedValue(ok({ aiEnabled: true, providers: ['anthropic'] }));
+      await fetchOrgAIAccess('org1');
+      // Unchanged version: both still served from memory.
+      await fetchOrgAIKey('org1', 'anthropic');
+      await fetchOrgAIAccess('org1');
+      expect(mockGet).toHaveBeenCalledTimes(2);
+
+      // An admin clears the key / turns AI off: platform bumps the version.
+      expect(await publishOrgAIChange(redis, ['org1'], 3600)).toBe(true);
+      expect(redis.store.get(orgAIVersionKey('org1'))).toBe('1');
+
+      mockGet.mockResolvedValue(ok({ aiEnabled: false, providers: [] }));
+      expect(await fetchOrgAIAccess('org1')).toEqual({ aiEnabled: false, providers: [] });
+      mockGet.mockResolvedValue({ statusCode: 404, body: {} });
+      await expect(fetchOrgAIKey('org1', 'anthropic')).rejects.toMatchObject({ name: 'AIConfigurationError' });
+    } finally {
+      _setOrgAIVersionRedisForTests(undefined);
+    }
+  });
+
+  it('keeps the TTL behaviour when the version read fails', async () => {
+    const redis = fakeRedis();
+    redis.get.mockRejectedValue(new Error('down'));
+    _setOrgAIVersionRedisForTests(redis);
+    try {
+      mockGet.mockResolvedValue(ok({ aiEnabled: true, providers: [] }));
+      await fetchOrgAIAccess('org1');
+      await fetchOrgAIAccess('org1');
+      expect(mockGet).toHaveBeenCalledTimes(1);
+    } finally {
+      _setOrgAIVersionRedisForTests(undefined);
+    }
+  });
+
+  it('publishes nothing, and says so, when the client cannot run scripts', async () => {
+    const redis = fakeRedis();
+    const noEval = { get: redis.get, set: redis.set, del: redis.del };
+    expect(await publishOrgAIChange(noEval, ['org1'], 60)).toBe(false);
   });
 });

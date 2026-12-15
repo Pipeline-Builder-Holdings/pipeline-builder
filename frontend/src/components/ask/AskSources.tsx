@@ -18,7 +18,7 @@ function anchorOf(url: string): string {
  * `<path>.html`, and a folder README at the folder itself (`docs/plugins/`),
  * which the server's url marks with a trailing `/` and must not get `.html`.
  */
-function docsSiteHref(url: string): string {
+export function docsSiteHref(url: string): string {
   const i = url.indexOf('#');
   const path = i < 0 ? url : url.slice(0, i);
   const anchor = i < 0 ? '' : url.slice(i);

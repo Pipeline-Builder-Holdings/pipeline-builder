@@ -31,6 +31,8 @@ The operator switches the Platform model on or off (`PLATFORM_MODEL_ENABLED`; se
 
 The other providers are **bring your own key (BYOK)**. A key comes from one of two places: an administrator saves one per provider under **Settings → AI providers** (an Amazon Bedrock key is saved with its region), or a user types one into the dialog for a single request. A service never reads a cloud provider key from its environment.
 
+On **Settings → Organization → AI providers**, **Test key** checks a saved key with one small call to its provider, and a new key is tested the same way before it is saved: a key the provider rejects is not saved, while a provider that cannot be reached does not block the save. The page also says whether the Platform model is the members' default right now, and why not when it is not. To move an Amazon Bedrock key to another region, choose **Update**, leave the key empty and pick the new region.
+
 ## Which model answers
 
 The rule is the same in every picker (From prompt, Git URL, the plugin AI Builder, Ask) and on the server.
@@ -52,7 +54,9 @@ Your organization's saved keys are never picked for you, and a failed call is ne
 
 **When the window changes while a dialog is open**, the picker follows it. At the close, a dialog on the Platform model clears its selection, shows why, and asks you to pick. A request already in flight finishes. At the opening, a dialog where you never picked a provider switches to the Platform model; a provider you picked yourself is never replaced.
 
-**Ask** runs on the Platform model while it is available. While it is not, the panel opens on the help topics with the reason and a **Use an AI provider** button, which opens the model settings with no provider selected; you can send once a provider and key (and region) are set.
+**Ask** runs on the Platform model while it is available. While it is not, the panel opens on the help topics with the reason and a **Use an AI provider** button, which opens the model settings with no provider selected; you can send once a provider and key (and region) are set. When your organization has saved a key, the button names it instead (**Use your organization's Anthropic key**) and selects that provider. An answer cut at the output cap, or an agent turn that ran out of steps, ends with "Answer cut short. Ask a narrower question".
+
+**Ask switched off by the deployment.** With `ASK_AGENT_ENABLED=false` the panel offers help topics only, every question route answers `503 ASK_DISABLED` before anything is reserved, and availability answers `reason: 'disabled-by-deployment'`. The ask-agent service still runs: it serves the Platform model's Bedrock proxy to pipeline, plugin and message.
 
 **Ask's own schedule.** An operator can also give Ask a weekly window of its own (`ASK_AGENT_SCHEDULE_*`; see [Environment variables](environment-variables.md#asks-schedule-window-every-target)), independent of the Platform model's, each with its own time zone. For example, the Platform model can run Monday to Friday while Ask runs only on Wednesday and Friday. It is off by default, so Ask is available 24/7.
 
@@ -62,7 +66,7 @@ Your organization's saved keys are never picked for you, and a failed call is ne
 - **At the window's edges** the open panel re-reads its availability. When Ask closes during a session, Send is blocked and the notice shown; an answer already streaming finishes.
 - **Pipeline and plugin create dialogs and the offers sentiment read are not affected by Ask's schedule.** They follow only the Platform model's.
 
-**Background features** have no picker. Stakeholder-report AI summaries are drafted only on a key your organization saved, for the provider the report names (chosen when drafting by hand, or set as the report's `aiProvider` for scheduled runs), with that provider's catalog default model. They never use the Platform model and never switch to another provider. With no provider set, or its key removed, the lead is asked to write the summary. The offers sentiment read is the platform's own: it sends masked support-ticket text to the Platform model (inside the platform's AWS account or cluster), charges no customer, and only ever holds an offer back. An operator turns it off with `OFFERS_SENTIMENT_ENABLED=false`.
+**Background features** have no picker. Stakeholder-report AI summaries are drafted only on a key your organization saved, for the provider the report names (chosen when drafting by hand, or set as the report's `aiProvider` for scheduled runs), with that provider's catalog default model. They never use the Platform model and never switch to another provider. With no provider set, or its key removed, the lead is asked to write the summary. The offers sentiment read is the platform's own: it sends masked support-ticket text to the Platform model (inside the platform's AWS account or cluster), charges no customer, and only ever holds an offer back. It reads nothing for an organization that switched AI off. It reads cases updated in the window, any status, with their replies; a case scored 1–2 for satisfaction, or one still waiting past its first-response deadline, holds the offer back without asking the model. A model answer is cached for 24 hours per organization and evidence, so an unchanged set of cases is not read twice. An operator turns it off with `OFFERS_SENTIMENT_ENABLED=false`.
 
 ## Use your own Amazon Bedrock API key
 

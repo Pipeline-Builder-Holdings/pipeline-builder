@@ -145,8 +145,11 @@ jest.unstable_mockModule('../src/queue/vuln-rescan.js', () => ({ createVulnResca
 jest.unstable_mockModule('../src/services/ecosystem-notifications.js', () => ({
   createEcosystemNotificationScheduler: () => ({ start: () => undefined, stop: () => undefined }),
   enqueueEcosystemNotification: async () => 'sent',
+  pruneDeliveredNotifications: async () => 0,
 }));
 jest.unstable_mockModule('../src/queue/connections.js', () => ({
+  // The cancel flag a running build polls (routes/queue-status.ts → queue/build-cancel.ts).
+  getConnectionForTier: () => ({ set: async () => 'OK', exists: async () => 0 }),
   // EVERY export `slot-manager` reaches for, which these route suites now pull
   // in transitively. A hand-rolled factory replaces the WHOLE namespace, so an
   // omitted export makes the import graph fail to LOAD naming that symbol —
@@ -423,7 +426,7 @@ describe('each request passes the idempotency middleware exactly once', () => {
     name: 'gen-plugin',
     version: '1.0.0',
     commands: ['echo hi'],
-    dockerfile: 'FROM alpine:3.20',
+    dockerfile: 'FROM alpine:3.20\nWORKDIR /work\nUSER 1000:1000\n',
   };
 
   it('POST /plugins/deploy-generated with an Idempotency-Key is accepted (202), not 409', async () => {

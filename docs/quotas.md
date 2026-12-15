@@ -59,6 +59,7 @@ Both halves skip the same requests (api-core `callQuotaExemption`), so the gate 
 - **Check cache.** Each pod reuses a check reading per (org, quota type): an *allowed* reading for `QUOTA_CHECK_CACHE_TTL_MS` (5 s), and only while the pod has passed fewer requests on it than the reading had headroom for; a *denied* reading until the period resets, capped at `QUOTA_CHECK_DENIED_CACHE_MS` (60 s) so an upgrade, a bundle or an operator reset is honoured within a minute. The trade is bounded staleness: a few requests per pod per TTL may pass after the counter fills. They are served, recorded as **overshoot**, and never counted past the cap.
 - **Fast timeout.** A check read gets `QUOTA_CHECK_TIMEOUT_MS` (300 ms) and no retry, then fails open (counted on `quota_fail_open_total`, which alerts). `storageBytes` keeps the longer budget — it is a measured read behind the registry's fail-closed push gate.
 - **Batched increments.** The meter does not call the quota service per request. Each pod sums units per (org, quota type, principal, key, route, pipeline) and every `QUOTA_INCREMENT_FLUSH_MS` (1 s) sends **one** metered increment per (org, quota type). The quota service applies it atomically against the (pooled) cap with **partial admission**: the counter moves by as much as fits and never past the cap; the remainder is recorded as `overshoot`. The counter can lag real usage by up to one flush interval. The buffer is bounded (`QUOTA_INCREMENT_BUFFER_MAX` groups — reaching it flushes early; only while a flush is in flight is a new group dropped, counted on `quota_increment_dropped_total`). A failed flush is counted on `quota_increment_failures_total` and not retried (it may have landed). Graceful shutdown flushes after the HTTP server drains. Reservations (`aiCalls`, `pipelines`, `plugins`, …) stay synchronous — they need the answer before the work runs.
+- **Refunds are retried once and never silent.** When the work a reservation gated fails, the slot is given back with `POST /quotas/:orgId/decrement`. Each refund carries its own `Idempotency-Key`, so the client retries it once on no answer or a 5xx and the quota service replays the first answer to a retry whose original landed (one refund, never two). A refund that still fails is counted on `quota_decrement_failures_total{reason,quotaType}` (alert `QuotaDecrementFailures`); the slot then stays charged until the period resets.
 
 ### Automation calls
 
@@ -105,6 +106,8 @@ The console makes these calls on every page load or on a timer. Metering them wo
 | `GET /messages/unread/count` | Sidebar badge, polled every 30s when the live channel is down |
 | `POST /messages/notifications/ticket` | SSE ticket, re-minted on every reconnect |
 | `POST /reports/execution/stream/ticket` | SSE ticket, re-minted on every reconnect |
+| `GET /ask-agent/providers` | The Ask panel's provider picker, read every time the drawer opens; no model call |
+| `GET /ask-agent/availability` | The Ask panel's availability probe, every drawer open; no model call (capped per user) |
 
 The quota banner's own poll (`GET /quotas`, every 60s) needs no entry: the quota service meters nothing.
 

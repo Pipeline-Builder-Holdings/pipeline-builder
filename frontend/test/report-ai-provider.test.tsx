@@ -23,6 +23,7 @@ jest.mock('@/hooks/useAuthGuard', () => require('./helpers/pageMocks').authGuard
 
 const getOrgAIConfig = jest.fn<AnyFn>();
 const draftReportSummary = jest.fn<AnyFn>();
+const dismissReportAIDraft = jest.fn<AnyFn>();
 const createReportDefinition = jest.fn<AnyFn>();
 const updateReportDefinition = jest.fn<AnyFn>();
 jest.mock('@/lib/api', () => ({
@@ -31,6 +32,7 @@ jest.mock('@/lib/api', () => ({
     getOwnQuotas: async () => ({ success: true, data: null }),
     getOrgAIConfig: (...a: unknown[]) => getOrgAIConfig(...a),
     draftReportSummary: (...a: unknown[]) => draftReportSummary(...a),
+    dismissReportAIDraft: (...a: unknown[]) => dismissReportAIDraft(...a),
     createReportDefinition: (...a: unknown[]) => createReportDefinition(...a),
     updateReportDefinition: (...a: unknown[]) => updateReportDefinition(...a),
   },
@@ -185,5 +187,47 @@ describe('ReportDefinitionForm: AI provider for scheduled drafts', () => {
     expect(screen.queryByText(/no longer has an organization key/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(updateReportDefinition).toHaveBeenCalledWith('def-1', expect.objectContaining({ aiProvider: 'anthropic' })));
+  });
+});
+
+describe('ReportReview: the stored AI draft and the reason for a missing one', () => {
+  const withRun = (over: Record<string, unknown>) => {
+    const onChanged = jest.fn<AnyFn>();
+    render(<ReportReview run={{ ...(run as object), ...over } as never} canAuthor canShare={false} externalSharing={false} onChanged={onChanged} />);
+    return onChanged;
+  };
+
+  it('offers a stored (scheduled) draft as its own block, and "Use AI draft" copies it into the notes', async () => {
+    getOrgAIConfig.mockResolvedValue(orgConfig(ONE_KEY));
+    withRun({ aiDraft: 'Success held at 91%.', aiDraftRefusal: null });
+    const block = await screen.findByTestId('stored-ai-draft');
+    expect(within(block).getByText('Success held at 91%.')).toBeInTheDocument();
+    // Never pasted unasked: the notes box still holds the lead's own (empty) words.
+    expect(screen.getByRole('textbox')).toHaveValue('');
+    fireEvent.click(screen.getByTestId('use-ai-draft'));
+    expect(screen.getByRole('textbox')).toHaveValue('Success held at 91%.');
+    expect(screen.queryByTestId('stored-ai-draft')).toBeNull();
+  });
+
+  it('hides the block when the notes already say the same thing', async () => {
+    getOrgAIConfig.mockResolvedValue(orgConfig(ONE_KEY));
+    withRun({ aiDraft: 'Same words.', leadNotes: 'Same words.', aiDraftRefusal: null });
+    await screen.findByLabelText('AI provider for this draft');
+    expect(screen.queryByTestId('stored-ai-draft')).toBeNull();
+  });
+
+  it('"Dismiss" discards the stored draft on the server', async () => {
+    getOrgAIConfig.mockResolvedValue(orgConfig(ONE_KEY));
+    dismissReportAIDraft.mockResolvedValue({ success: true, data: { run: {} } });
+    const onChanged = withRun({ aiDraft: 'Model text.', aiDraftRefusal: null });
+    fireEvent.click(await screen.findByTestId('dismiss-ai-draft'));
+    await waitFor(() => expect(dismissReportAIDraft).toHaveBeenCalledWith('run-1'));
+    await waitFor(() => expect(onChanged).toHaveBeenCalled());
+  });
+
+  it('says why there is no draft when the last attempt was refused', async () => {
+    getOrgAIConfig.mockResolvedValue(orgConfig(ONE_KEY));
+    withRun({ aiDraft: null, aiDraftRefusal: { reason: 'over_quota', message: 'Over the AI-call quota.' } });
+    expect(await screen.findByText('No AI draft: Over the AI-call quota.')).toBeInTheDocument();
   });
 });

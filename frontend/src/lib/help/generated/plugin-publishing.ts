@@ -1,6 +1,6 @@
 // GENERATED FROM docs/plugin-publishing.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: d1cb0bd2285d936fd8fd8a81cfe47a64d9616d0d501d7989747ebe85fdd084e7
+// SOURCE-SHA256: e527229d1646c732becb126b62cd8e4f378930c72a2ce606952b76f3e0d52715
 // SPDX-License-Identifier: Apache-2.0
 import { Store } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -1222,6 +1222,10 @@ export const pluginPublishingTopic: HelpTopic = {
         {
           "type": "text",
           "content": "publisher, lift a suspension. Staff at least two people — each of those decisions needs two different verifiers."
+        },
+        {
+          "type": "text",
+          "content": "When the owning org is deleted. Purging an org suspends its publisher (suspend_reason: owner_org_deleted) instead of leaving listings nobody can patch: they leave the directory and installs, and their images are re-signed at the lowest trust. A Publisher Verifier can hand the publisher to a new owner through the claim / transfer flow. Notifications queued for the purged org are deleted."
         },
         {
           "type": "text",

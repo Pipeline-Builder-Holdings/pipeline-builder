@@ -1,6 +1,6 @@
 // GENERATED FROM docs/notifications.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 4b9dbbeca96b27141b253a3a93dd5c6d7555907f0f0d2c9b410f4361c0ef7764
+// SOURCE-SHA256: 26438259f7519a5f3b643b604c8bbc167df234ff95b93b13c9f6a61618661fcc
 // SPDX-License-Identifier: Apache-2.0
 import { Bell } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -573,7 +573,7 @@ export const notificationsTopic: HelpTopic = {
             [
               "webhook",
               "any HTTPS endpoint",
-              "Receives the Alertmanager payload unchanged"
+              "Receives the Alertmanager payload unchanged, signed (see below)"
             ],
             [
               "in-app",
@@ -583,7 +583,7 @@ export const notificationsTopic: HelpTopic = {
             [
               "email",
               "an address",
-              "ops-center hands it to platform's relay (the alert-email leg) — only works when EMAIL_ENABLED=true. A retried webhook does not re-send an identical (alert, recipient) email inside the dedupe window"
+              "ops-center hands it to platform's relay (the alert-email leg) — only works when EMAIL_ENABLED=true, and only to a confirmed address (see below)"
             ]
           ]
         },
@@ -597,7 +597,39 @@ export const notificationsTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Send test delivers a real info-severity test alert to one destination with a bounded timeout (ALERT_DELIVERY_TIMEOUT_MS, 5 s). This is the only place in the product where the platform email switch is visible to an org admin: an email destination reports the skip reason email-disabled rather than claiming success."
+          "content": "Send test delivers a real info-severity test alert to one destination with a bounded timeout (ALERT_DELIVERY_TIMEOUT_MS, 5 s). This is the only place in the product where the platform email switch is visible to an org admin: an email destination reports the skip reason email-disabled rather than claiming success. One test per destination per 60 seconds (shared by the replicas through Redis); a second one inside the minute answers 429."
+        },
+        {
+          "type": "text",
+          "content": "Email addresses are confirmed before they receive anything. Adding an email destination, or changing its address, mails ONE confirmation link to the address (platform writes the mail; the destination's admin chooses only the address). The link opens /alerts/confirm, which confirms only when its owner presses the button — a mail scanner opening the link confirms nothing — and it works once, for 24 hours. Until then the row reads Pending confirmation (or Confirmation link expired), no alert and no test is sent to it (a test answers 409), and Resend confirmation mails a fresh link (once a minute). An address that belongs to an active member of the org is confirmed at once, with no mail. Confirmation is audited alert.destination.verify, a resend alert.destination.verify.resend."
+        },
+        {
+          "type": "text",
+          "content": "Webhook deliveries are signed. A webhook destination gets an HMAC signing secret when it is created; the dashboard shows it once, and Rotate secret replaces it (shown once again; audited alert.destination.secret.rotate). Every delivery carries two headers:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "X-PB-Timestamp: the send time in unix seconds;",
+            "X-PB-Signature: sha256= and the hex HMAC-SHA256, under the secret, of"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "<X-PB-Timestamp>.<raw request body>."
+        },
+        {
+          "type": "text",
+          "content": "To verify, recompute the HMAC over the timestamp, a ., and the raw body exactly as received, compare it with the header in constant time, and reject a timestamp more than five minutes from your clock: the timestamp is inside the HMAC, so a replayed delivery cannot be given a fresh one. The same scheme signs the quota quota.threshold webhook, compliance notification webhooks and plugin security notice webhooks."
+        },
+        {
+          "type": "code",
+          "content": "const expected = 'sha256=' + crypto.createHmac('sha256', secret)\n  .update(`${req.headers['x-pb-timestamp']}.${rawBody}`).digest('hex');\nconst fresh = Math.abs(Date.now() / 1000 - Number(req.headers['x-pb-timestamp'])) <= 300;\nconst ok = fresh && crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(req.headers['x-pb-signature']));",
+          "language": "js"
+        },
+        {
+          "type": "text",
+          "content": "Delivery is at most once per episode, and a failure is retried. The relay delivers up to 8 destinations at a time and claims each (alert fingerprint, status, startsAt, destination) in Redis before sending, keeping the claim only on success. When any delivery fails it answers Alertmanager 503, so the group is retried, and the retry sends only what failed. A resolve followed by a re-fire is a new episode (new startsAt) and pages again. The window is ALERT_DELIVERY_DEDUPE_TTL_MS (10 minutes)."
         },
         {
           "type": "text",
@@ -780,7 +812,7 @@ export const notificationsTopic: HelpTopic = {
               "Webhook signing secret",
               "webhook_secret",
               "none",
-              "Encrypted under the org's key, never returned — the UI shows only \"set\" / \"not set\". Each delivery is signed X-PB-Signature: sha256=…"
+              "Encrypted under the org's key, never returned — the UI shows only \"set\" / \"not set\". Each delivery is signed with X-PB-Timestamp and X-PB-Signature: sha256=… over timestamp.body (see verifying a signed webhook)"
             ],
             [
               "External address",

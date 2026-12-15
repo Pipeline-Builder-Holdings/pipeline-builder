@@ -43,7 +43,18 @@ export interface PageGate {
    *  on, so a billing-only viewer is refused on an install without billing
    *  instead of landing on an empty page. */
   anyOf?: readonly { permission: Permission; requiresBillingEnabled?: boolean }[];
+  /** Only while the ACTIVE org is the system org (`NavItem.systemOrgOnly`).
+   *  Superadmins included: one who switched into a tenant org is acting as that
+   *  tenant, and every route behind such a page (`requireSystemOrgPermission`)
+   *  refuses there. */
+  systemOrgOnly?: boolean;
+  /** Only while the billing SERVICE runs (`NavItem.requiresBillingEnabled`).
+   *  Refused when the probe says it is off; still probing counts as on. */
+  requiresBillingEnabled?: boolean;
 }
+
+/** Which requirement a route refuses on, strongest first (see {@link pageGateRefuses}). */
+export type PageRefusal = 'systemAdmin' | 'systemOrg' | 'admin' | 'permission' | 'billingDisabled';
 
 /** Shared frozen "any authenticated user" gate, so callers can compare by shape. */
 const OPEN: PageGate = Object.freeze({});
@@ -58,6 +69,16 @@ function gateOf(item: NavItem): PageGate {
   if (item.adminOnly) gate.adminOnly = true;
   if (item.systemAdminOnly) gate.systemAdminOnly = true;
   if (item.managesOrg) gate.managesOrg = true;
+  if (item.systemOrgOnly) gate.systemOrgOnly = true;
+  if (item.requiresBillingEnabled) gate.requiresBillingEnabled = true;
+  // "Any of these" (the Ecosystem console's two Roles, Usage's whole gates) is
+  // the same rule the sidebar hides the row by, so it is the page's gate too.
+  // A tabbed page's gate comes from its tab table instead (TABBED_PAGE_GATES).
+  const anyOf = [
+    ...(item.requiredAnyPermission ?? []).map((permission) => ({ permission })),
+    ...(item.requiredAnyOf ?? []),
+  ];
+  if (anyOf.length) gate.anyOf = anyOf;
   return gate;
 }
 
@@ -175,7 +196,8 @@ export function resolveViewGate(href: string): PageGate {
 
 /** True when a gate asks for nothing beyond authentication. */
 export function isOpenGate(gate: PageGate): boolean {
-  return !gate.permission && !gate.adminOnly && !gate.systemAdminOnly && !gate.anyOf?.length;
+  return !gate.permission && !gate.adminOnly && !gate.systemAdminOnly && !gate.anyOf?.length
+    && !gate.systemOrgOnly && !gate.requiresBillingEnabled;
 }
 
 /**
@@ -190,7 +212,7 @@ export function isOpenGate(gate: PageGate): boolean {
  *
  * The viewer is passed as three predicates rather than a user object so this
  * module stays free of the auth hooks (`page-access` is imported BY the guard).
- * `useAuthGuard` evaluates the same three requirements in the same order;
+ * `useAuthGuard` evaluates the same requirements in the same order;
  * `frontend/test/page-access-refusal.test.ts` asserts the two agree for every
  * declared page, so they cannot drift.
  */
@@ -205,13 +227,15 @@ export function pageGateRefuses(
     /** The ACTIVE org is the system org (`isSystemOrgActive`). */
     isSystemOrg?: boolean;
   },
-): 'systemAdmin' | 'admin' | 'permission' | null {
+): PageRefusal | null {
   const gate = resolvePageGate(pathname);
   if ((gate.systemAdminOnly || (gate.managesOrg && viewer.isSystemOrg)) && !viewer.isSuperAdmin) return 'systemAdmin';
+  if (gate.systemOrgOnly && !viewer.isSystemOrg) return 'systemOrg';
   if (gate.adminOnly && !(viewer.isOrgAdmin || viewer.isSuperAdmin)) return 'admin';
   if (gate.permission && !viewer.hasPermission(gate.permission)) return 'permission';
   if (gate.anyOf?.length && !gate.anyOf.some((g) => viewer.hasPermission(g.permission)
     && (!g.requiresBillingEnabled || viewer.billingEnabled !== false))) return 'permission';
+  if (gate.requiresBillingEnabled && viewer.billingEnabled === false) return 'billingDisabled';
   return null;
 }
 

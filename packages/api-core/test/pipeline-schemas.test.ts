@@ -3,6 +3,7 @@
 
 import { describe, it, expect } from '@jest/globals';
 
+import { PIPELINE_MAX_STAGES, PIPELINE_MAX_STEPS_PER_STAGE } from '../src/types/pipeline-naming.js';
 import { PipelineCreateSchema, PipelineUpdateSchema } from '../src/validation/pipeline-schemas.js';
 
 const basePipeline = (step: Record<string, unknown>) => ({
@@ -416,5 +417,31 @@ describe('StageSchema: each step label unique within its stage', () => {
       { plugin: { name: 'npm-audit', alias: 'npm-audit-prod' } },
       { plugin: { name: 'npm-audit', publisher: 'acme' } },
     ])).success).toBe(true);
+  });
+});
+
+describe('CodePipeline structural limits (stages per pipeline, steps per stage)', () => {
+  const steps = (n: number) => Array.from({ length: n }, (_, i) => ({ plugin: { name: 'npm-audit', alias: `s${i}` } }));
+  const withStages = (stages: unknown[]) => ({ ...basePipeline({ plugin: { name: 'x' } }), props: { ...basePipeline({ plugin: { name: 'x' } }).props, stages } });
+  const issueAt = (body: unknown, path: string) => {
+    const r = PipelineCreateSchema.safeParse(body);
+    return r.success ? undefined : r.error.issues.find((i) => i.path.join('.') === path);
+  };
+
+  it(`accepts ${PIPELINE_MAX_STAGES} stages and ${PIPELINE_MAX_STEPS_PER_STAGE} steps in a stage`, () => {
+    expect(PIPELINE_MAX_STAGES).toBe(45);
+    expect(PIPELINE_MAX_STEPS_PER_STAGE).toBe(49);
+    const stages = Array.from({ length: PIPELINE_MAX_STAGES }, (_, i) => ({ stageName: `S${i}`, steps: steps(1) }));
+    expect(PipelineCreateSchema.safeParse(withStages(stages)).success).toBe(true);
+    expect(PipelineCreateSchema.safeParse(withStages([{ stageName: 'Big', steps: steps(PIPELINE_MAX_STEPS_PER_STAGE) }])).success).toBe(true);
+  });
+
+  it('refuses one stage too many, naming the limit', () => {
+    const stages = Array.from({ length: PIPELINE_MAX_STAGES + 1 }, (_, i) => ({ stageName: `S${i}`, steps: steps(1) }));
+    expect(issueAt(withStages(stages), 'props.stages')?.message).toMatch(/at most 45 stages.*CodePipeline allows 50/);
+  });
+
+  it('refuses 51 steps in one stage, naming the limit', () => {
+    expect(issueAt(withStages([{ stageName: 'Big', steps: steps(51) }]), 'props.stages.0.steps')?.message).toMatch(/at most 49 steps.*50 actions/);
   });
 });

@@ -12,6 +12,7 @@ import type { AnyFn } from './helpers/mock-fn';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { mockAuthGuard } from './helpers/pageMocks';
 import InboxPage from '../src/components/inbox/NotificationsTab';
+import { __resetUnreadCountStoreForTests, setUnreadCount } from '../src/lib/unread-count-store';
 
 jest.mock('@/hooks/useAuthGuard', () => require('./helpers/pageMocks').authGuardModule());
 jest.mock('@/components/ui/DashboardLayout', () => require('./helpers/pageMocks').dashboardLayoutModule());
@@ -41,6 +42,7 @@ function deferred<T>() {
 
 describe('InboxPage', () => {
   beforeEach(() => {
+    __resetUnreadCountStoreForTests();
     mockAuthGuard({ user: { id: 'me', organizationId: 'org-1' }, can: () => true });
     listPluginRemediations.mockReset().mockResolvedValue({ success: true, data: { remediations: [] } });
   });
@@ -186,5 +188,25 @@ describe('InboxPage — plugin security fixes', () => {
     render(<InboxPage />);
     await screen.findByText('Inbox zero');
     expect(listPluginRemediations).not.toHaveBeenCalled();
+  });
+});
+
+describe('InboxPage — the unread item', () => {
+  beforeEach(() => {
+    __resetUnreadCountStoreForTests();
+    mockAuthGuard({ user: { id: 'me', organizationId: 'org-1' }, can: () => true });
+    listPluginRemediations.mockReset().mockResolvedValue({ success: true, data: { remediations: [] } });
+  });
+
+  it('the unread item follows the shared count the sidebar badge shows', async () => {
+    listAllPipelines.mockResolvedValue([]);
+    getExecutionCount.mockResolvedValue({ success: true, data: { pipelines: [] } });
+    getExemptions.mockResolvedValue({ success: true, data: { exemptions: [], total: 0 } });
+    getUnreadCount.mockResolvedValue({ success: true, data: { count: 2 } });
+    render(<InboxPage />);
+    expect(await screen.findByText('2 unread messages')).toBeInTheDocument();
+    // A mark-read elsewhere publishes to the store: the item follows it.
+    act(() => setUnreadCount(1));
+    expect(await screen.findByText('1 unread message')).toBeInTheDocument();
   });
 });

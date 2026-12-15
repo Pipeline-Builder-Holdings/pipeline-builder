@@ -27,17 +27,20 @@ const readContexts: boolean[] = [];
 const elevations: unknown[] = [];
 
 jest.unstable_mockModule('../src/database/postgres-connection.js', () => ({ db: {} }));
+const runWithTenantContext = async <T>(ctx: { isSuperAdmin?: boolean }, fn: () => Promise<T>) => {
+  elevations.push(ctx);
+  const was = elevated;
+  elevated = ctx.isSuperAdmin === true;
+  try { return await fn(); } finally { elevated = was; }
+};
 jest.unstable_mockModule('../src/database/tenancy.js', () => ({
   withTenantTx: (fn: (t: unknown) => unknown) => fn(tx.tx),
   withTenantTxRead: (fn: (t: unknown) => unknown) => { readContexts.push(elevated); return fn(tx.tx); },
-  runWithTenantContext: async <T>(ctx: { isSuperAdmin?: boolean }, fn: () => Promise<T>) => {
-    elevations.push(ctx);
-    const was = elevated;
-    elevated = ctx.isSuperAdmin === true;
-    try { return await fn(); } finally { elevated = was; }
-  },
+  runWithTenantContext,
   getTenantContext: () => undefined,
   tenantContext: { run: <T>(_ctx: unknown, fn: () => T) => fn(), getStore: () => undefined },
+  // The real helper is runWithTenantContext({ isSuperAdmin: true }) plus the write flag.
+  runAsSysadminRead: <T>(fn: () => Promise<T>) => runWithTenantContext({ isSuperAdmin: true }, fn),
 }));
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock());
 

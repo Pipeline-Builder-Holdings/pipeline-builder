@@ -22,6 +22,7 @@ import { useAiStreamGeneration } from '@/hooks/useAiStreamGeneration';
 import { useBuildStatus } from '@/hooks/useBuildStatus';
 import { BuildFailureMessage } from './BuildFailureMessage';
 import api from '@/lib/api';
+import { ApiError } from '@/lib/api/errors';
 import { AI_MAX_PROMPT_LENGTH, formatError, formatJSON } from '@/lib/constants';
 import type { PluginGenerationDone, SimilarPlugin, Visibility } from '@/types';
 import { useAutoCloseTimer } from '@/hooks/useAutoCloseTimer';
@@ -117,6 +118,8 @@ export default function AIPluginBuilderTab({ canPublish, disabled, onCreated, on
   const [generatedDockerfile, setGeneratedDockerfile] = useState<string | null>(null);
   const [similarPlugins, setSimilarPlugins] = useState<SimilarPlugin[]>([]);
   const [dockerfileViolations, setDockerfileViolations] = useState<string[]>([]);
+  /** The Dockerfile was edited since generation: its rules are checked again on deploy. */
+  const [dockerfileEdited, setDockerfileEdited] = useState(false);
   const [served, setServed] = useState<Pick<PluginGenerationDone<GeneratedConfig>, 'servedBy' | 'usage'> | null>(null);
 
   // Visibility — `org` is the backend's create default for plugins; `private` is opt-in.
@@ -171,6 +174,7 @@ export default function AIPluginBuilderTab({ canPublish, disabled, onCreated, on
     setGeneratedDockerfile(null);
     setSimilarPlugins([]);
     setDockerfileViolations([]);
+    setDockerfileEdited(false);
     setServed(null);
 
     await generate<PluginGenerationDone<GeneratedConfig>>({
@@ -219,8 +223,15 @@ export default function AIPluginBuilderTab({ canPublish, disabled, onCreated, on
         autoClose.schedule(onClose, 2000);
       }
     } catch (err: unknown) {
-      const message = formatError(err, 'Deployment failed');
-      setError(message);
+      // The server lints the Dockerfile and commands again before it reserves
+      // anything: a 422 names each broken rule, shown where the generator's were.
+      const violations = err instanceof ApiError && err.code === 'PLUGIN_LINT_FAILED' ? err.details?.violations : undefined;
+      if (Array.isArray(violations)) {
+        setDockerfileViolations(violations.map(String));
+        setError('The Dockerfile or commands break the plugin rules listed above. Edit the Dockerfile and deploy again.');
+      } else {
+        setError(formatError(err, 'Deployment failed'));
+      }
     } finally {
       setDeploying(false);
     }
@@ -362,12 +373,23 @@ export default function AIPluginBuilderTab({ canPublish, disabled, onCreated, on
             </pre>
           </div>
 
-          {/* Dockerfile Preview */}
+          {/* Dockerfile: editable, so a broken rule can be fixed without regenerating */}
           <div>
-            <span className="label" id={`${uid}-generated-dockerfile`}>Generated Dockerfile</span>
-            <pre aria-labelledby={`${uid}-generated-dockerfile`} className="input font-mono text-xs overflow-x-auto max-h-60 overflow-y-auto whitespace-pre">
-              {generatedDockerfile}
-            </pre>
+            <label className="label" htmlFor={`${uid}-generated-dockerfile`}>Generated Dockerfile</label>
+            <Textarea
+              id={`${uid}-generated-dockerfile`}
+              className="font-mono text-xs"
+              rows={Math.min(16, Math.max(6, generatedDockerfile.split('\n').length + 1))}
+              spellCheck={false}
+              value={generatedDockerfile}
+              disabled={disabled || isWorking}
+              onChange={(e) => { setGeneratedDockerfile(e.target.value); setDockerfileEdited(true); }}
+            />
+            {dockerfileEdited && (
+              <p className="mt-1 text-xs text-fg-muted" data-testid="dockerfile-edited">
+                Edited — the plugin rules are checked again when you deploy.
+              </p>
+            )}
           </div>
 
           {/* Access Level + Deploy */}

@@ -5,6 +5,7 @@ import type { Request, Response } from 'express';
 import { AppError } from '../errors/app-errors.js';
 import { ErrorCode } from '../types/error-codes.js';
 import type { AiKeySource } from '../types/wire-vocabulary.js';
+import { envInt } from '../utils/env.js';
 import { createLogger } from '../utils/logger.js';
 import { errorMessage, sendError } from '../utils/response.js';
 
@@ -69,14 +70,36 @@ export interface SseStream {
 }
 
 /**
- * Set SSE response headers, flush, and return the stream's writer plus its
- * client-disconnect signal (see {@link clientAbortSignal}).
+ * How often an idle stream writes an SSE comment (`: keepalive`), so neither the
+ * server's idle socket timeout nor an intermediary's idle limit cuts a stream
+ * that is only waiting (a runner's clone, a slow model's first token). The same
+ * `SSE_KEEPALIVE_MS` setting the build-log SSE manager reads.
  */
-export function initSSEStream(_req: Request, res: Response, timeoutMs: number): SseStream {
+export function sseKeepaliveMs(): number {
+  return envInt('SSE_KEEPALIVE_MS', 25_000, { min: 1_000, max: 55_000 });
+}
+
+/**
+ * Set SSE response headers, flush, and return the stream's writer plus its
+ * client-disconnect signal (see {@link clientAbortSignal}). Until the stream
+ * ends, an `: keepalive` comment is written every `keepaliveMs` (default
+ * {@link sseKeepaliveMs}), which also resets the `timeoutMs` idle timeout.
+ */
+export function initSSEStream(_req: Request, res: Response, timeoutMs: number, options: { keepaliveMs?: number } = {}): SseStream {
   writeSseHeaders(res);
   res.setTimeout(timeoutMs);
   res.flushHeaders();
   const signal = clientAbortSignal(res);
+  const keepalive = setInterval(() => {
+    if (signal.aborted || res.writableEnded) {
+      clearInterval(keepalive);
+      return;
+    }
+    res.write(': keepalive\n\n');
+  }, options.keepaliveMs ?? sseKeepaliveMs());
+  keepalive.unref?.();
+  // Ends with the stream: done(), or the first tick after a disconnect or an end.
+  const stop = (): void => clearInterval(keepalive);
   const send = (event: unknown): void => {
     if (signal.aborted) return;
     res.write(`data: ${JSON.stringify(event)}\n\n`);
@@ -86,6 +109,7 @@ export function initSSEStream(_req: Request, res: Response, timeoutMs: number): 
     aborted: () => signal.aborted,
     send,
     done: (event?: unknown): void => {
+      stop();
       if (signal.aborted) return;
       if (event !== undefined) send(event);
       res.write('data: [DONE]\n\n');
@@ -215,6 +239,22 @@ function classifyAIError(error: unknown, fallbackMessage: string, keySource: AiK
     return { status: 400, code: ErrorCode.VALIDATION_ERROR, message: AI_MODEL_UNAVAILABLE_MESSAGE };
   }
   return { status: 500, code: ErrorCode.INTERNAL_ERROR, message: fallbackMessage };
+}
+
+/** {@link aiErrorCode}'s answer: an `ErrorCode`, or `TIMEOUT` for a call that ran out of time. */
+export type AiErrorCodeLabel = ErrorCode | 'TIMEOUT';
+
+/**
+ * The bounded code a failed AI call is metered (`ai_requests_total{code}`) and
+ * audited (`errorCode`) under: the `code` {@link handleAIError} answers with
+ * (a RetryError unwrapped to its last attempt), except a timeout, which is
+ * `TIMEOUT` — on the wire it shares `SERVICE_UNAVAILABLE` with a provider 5xx,
+ * and telling the two apart is the point of the label. Never a message.
+ */
+export function aiErrorCode(error: unknown): AiErrorCodeLabel {
+  const cause = isSdkRetryError(error) ? error.lastError : error;
+  const answer = classifyAIError(cause, '', undefined);
+  return answer.status === 504 ? 'TIMEOUT' : answer.code;
 }
 
 /**

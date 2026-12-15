@@ -100,6 +100,7 @@ jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipe
   // The limiter is a pass-through here; its configuration is asserted separately
   // by reading the mounted chain.
   rateLimitByOrg: (opts: any) => Object.assign((_req: any, _res: any, next: any) => next(), { limiterOpts: opts }),
+  observe: () => undefined,
 }));
 
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
@@ -219,6 +220,7 @@ const run = (over: Record<string, unknown> = {}) => ({
   status: 'ready_for_review',
   snapshot: { sections: [] },
   aiDraft: null,
+  aiDraftRefusal: null,
   leadNotes: null,
   failureReason: null,
   publishedBy: null,
@@ -875,6 +877,21 @@ describe('stakeholder report routes', () => {
       expect(store.setRunNotes).toHaveBeenCalledWith('acme', 'run-1', { leadNotes: 'We paused deploys Tuesday.' });
     });
 
+    it('lets the lead DISMISS the stored AI draft (null only — a draft is never written here)', async () => {
+      store.setRunNotes.mockResolvedValue(run());
+      await call('/runs/:id/notes', 'put', { params: { id: 'run-1' }, body: { aiDraft: null } });
+      expect(store.setRunNotes).toHaveBeenCalledWith('acme', 'run-1', { aiDraft: null });
+      store.setRunNotes.mockClear();
+      await call('/runs/:id/notes', 'put', { params: { id: 'run-1' }, body: { aiDraft: 'model text' } });
+      expect(store.setRunNotes).not.toHaveBeenCalled();
+    });
+
+    it('returns the stored AI draft and the reason for a missing one', async () => {
+      store.requireRun.mockResolvedValue(run({ aiDraft: null, aiDraftRefusal: { reason: 'over_quota', message: 'Over quota.' } }));
+      await call('/runs/:id', 'get', { params: { id: 'run-1' } });
+      expect(payload().run).toMatchObject({ aiDraft: null, aiDraftRefusal: { reason: 'over_quota', message: 'Over quota.' } });
+    });
+
     it('rejects a notes body with anything else in it', async () => {
       await call('/runs/:id/notes', 'put', { params: { id: 'run-1' }, body: { leadNotes: 'x', status: 'published' } });
       expect(mockSendBadRequest).toHaveBeenCalled();
@@ -1078,6 +1095,25 @@ describe('stakeholder report routes', () => {
   describe('summary', () => {
     const draft = (body: Record<string, unknown>) =>
       call('/runs/:id/summary', 'post', { params: { id: 'run-1' }, body, user: { permissions: [], features: ['ai_generation'] } });
+
+    beforeEach(() => {
+      store.requireDefinition.mockResolvedValue(definition());
+    });
+
+    it('409s on a SUPERSEDED run without drafting: it can never be published', async () => {
+      store.requireRun.mockResolvedValue(run({ supersededBy: 'run-2' }));
+      await draft({ provider: 'openai' });
+      expect(lastRes.status).toHaveBeenCalledWith(409);
+      expect(mockAttachSummary).not.toHaveBeenCalled();
+    });
+
+    it('403s a rollup run for a caller whose reports:rollup was withdrawn, without drafting', async () => {
+      store.requireRun.mockResolvedValue(run());
+      store.requireDefinition.mockResolvedValue(definition({ scope: { kind: 'rollup' } }));
+      await draft({ provider: 'openai' });
+      expect(lastRes.status).toHaveBeenCalledWith(403);
+      expect(mockAttachSummary).not.toHaveBeenCalled();
+    });
 
     it('drafts on the provider the body names', async () => {
       store.requireRun.mockResolvedValue(run());
@@ -1575,14 +1611,16 @@ describe('stakeholder report routes', () => {
       expect((disposition.match(/"/g) ?? [])).toHaveLength(2);
     });
 
-    it('INCLUDES the executive summary — a member already sees it on the review page', async () => {
+    it('NEVER prints the unreviewed AI draft — the lead\'s saved notes are the approved narrative', async () => {
       store.requireRun.mockResolvedValue(run({
         aiDraft: 'Success rate held at 91% across the period.',
+        leadNotes: 'We paused deploys for the migration.',
         snapshot: { sections: [], notes: [], methodology: 'm', generatedAt: NOW.toISOString() },
       }));
       await pdf();
-      expect(renderedWith[0]?.executiveSummary).toBe('Success rate held at 91% across the period.');
-      expect(mockRenderPdf.mock.calls[0]?.[0] as string).toContain('Success rate held at 91%');
+      expect(renderedWith[0]?.executiveSummary).toBeUndefined();
+      expect(mockRenderPdf.mock.calls[0]?.[0] as string).not.toContain('Success rate held at 91%');
+      expect(mockRenderPdf.mock.calls[0]?.[0] as string).toContain('We paused deploys for the migration.');
     });
 
     it('does not mark an internal copy as redacted, because nothing was', async () => {

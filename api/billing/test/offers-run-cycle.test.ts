@@ -50,11 +50,13 @@ const mockCreate = jest.fn<AnyFn>(async () => {
 });
 const mockOfferFindOne = jest.fn<AnyFn>();
 const mockUpdateMany = jest.fn<AnyFn>(async () => ({ modifiedCount: 0 }));
+const mockOfferUpdateOne = jest.fn<AnyFn>(async () => ({ modifiedCount: 1 }));
 jest.unstable_mockModule('../src/models/offer.js', () => ({
   Offer: {
     create: mockCreate,
     findOne: mockOfferFindOne,
     updateMany: mockUpdateMany,
+    updateOne: mockOfferUpdateOne,
     aggregate: jest.fn<AnyFn>(async () => []),
     find: jest.fn<AnyFn>(() => ({ select: () => ({ lean: async () => [] }) })),
   },
@@ -84,16 +86,35 @@ jest.unstable_mockModule('../src/models/usage-profile.js', () => ({
   },
 }));
 
-let subscriptions: unknown[] = [];
+let subscriptions: Array<{ orgId: string; _id?: string }> = [];
 const mockSubFind = jest.fn<AnyFn>();
+const mockSubSort = jest.fn<AnyFn>();
+/** The rows `find(filter)` selects, honouring the `_id` range the rotation adds (ids = orgIds here). */
+function subRows(filter: { _id?: { $gte?: string; $lt?: string } }) {
+  return subscriptions
+    .map((s) => ({ ...s, _id: s._id ?? s.orgId }))
+    .sort((a, b) => (a._id < b._id ? -1 : a._id > b._id ? 1 : 0))
+    .filter((s) => (filter._id?.$gte === undefined || s._id >= filter._id.$gte) && (filter._id?.$lt === undefined || s._id < filter._id.$lt));
+}
 jest.unstable_mockModule('../src/models/subscription.js', () => ({
   Subscription: {
-    find: (filter: unknown) => ({
-      _filter: mockSubFind(filter),
-      cursor: () => ({
-        async *[Symbol.asyncIterator]() { for (const s of subscriptions) yield s; },
-      }),
-    }),
+    countDocuments: async (filter: never) => subRows(filter).length,
+    find: (filter: never) => {
+      mockSubFind(filter);
+      let skip = 0;
+      let limit = Infinity;
+      const q = {
+        sort: (o: unknown) => { mockSubSort(o); return q; },
+        skip: (n: number) => { skip = n; return q; },
+        limit: (n: number) => { limit = n; return q; },
+        select: () => q,
+        lean: async () => subRows(filter).slice(skip, skip + limit),
+        cursor: () => ({
+          async *[Symbol.asyncIterator]() { for (const s of subRows(filter).slice(skip, skip + limit)) yield s; },
+        }),
+      };
+      return q;
+    },
   },
 }));
 
@@ -110,6 +131,7 @@ const mockDeliver = jest.fn<AnyFn>(async () => {
 });
 jest.unstable_mockModule('../src/helpers/offers-notify.js', () => ({
   deliverOffer: mockDeliver,
+  recallOfferNotices: jest.fn<AnyFn>(async () => 0),
   offerEmailText: (f: { pack?: { priceCents: number } | null }) =>
     (f.pack && f.pack.priceCents > 0 ? { subject: 's', text: 'b' } : null),
 }));
@@ -147,7 +169,13 @@ jest.unstable_mockModule('../src/helpers/crossover.js', () => ({
   evaluateCrossover: () => ({ crossover: false, candidateTier: null, savingCents: 0, savingRequiresDrops: false }),
 }));
 
-const { runForAccount, runOfferCycle, loadProfiles } = await import('../src/helpers/offers-run.js');
+let unsubscribeBase: string | null = null;
+jest.unstable_mockModule('../src/helpers/offers-unsubscribe.js', () => ({
+  mintUnsubscribeToken: () => ({ token: 'tok', hash: 'h-tok', expiresAt: new Date('2027-03-01T00:00:00Z') }),
+  offerUnsubscribeUrl: (t: string) => (unsubscribeBase ? `${unsubscribeBase}?token=${t}` : null),
+}));
+
+const { runForAccount, runOfferCycle, loadProfiles, rotationOffset } = await import('../src/helpers/offers-run.js');
 
 const SUB = { orgId: 'acct-1', planId: 'pro', interval: 'monthly' as const, addons: [] };
 
@@ -229,6 +257,34 @@ describe('record before deliver', () => {
       status: 'suppressed',
       suppressedReason: 'offers_disabled_account',
     });
+  });
+});
+
+describe('the inbox notice can be taken back later (BILL-9)', () => {
+  it('stores the notice id on the offer row it announced', async () => {
+    mockDeliver.mockResolvedValue({ inApp: true, email: 'sent', inboxMessageId: 'm-9' });
+    await runForAccount(SUB);
+    expect(mockOfferUpdateOne).toHaveBeenCalledWith(
+      { orgId: 'acct-1', cycleKey: 'period:2026-11-01' },
+      { $set: { inboxMessageId: 'm-9' } },
+    );
+  });
+
+  it('mints a one-click unsubscribe token, stores its HASH before mailing, and hands the URL to delivery (BILL-12)', async () => {
+    unsubscribeBase = 'https://pb.example/api/billing/offers/unsubscribe';
+    await runForAccount(SUB);
+    expect(mockOfferUpdateOne).toHaveBeenCalledWith(
+      { orgId: 'acct-1', cycleKey: 'period:2026-11-01' },
+      { $set: { unsubscribeTokenHash: 'h-tok', unsubscribeExpiresAt: new Date('2027-03-01T00:00:00Z') } },
+    );
+    expect(mockOfferUpdateOne.mock.invocationCallOrder[0]).toBeLessThan(mockDeliver.mock.invocationCallOrder[0]!);
+    expect(mockDeliver.mock.calls[0]![0]).toMatchObject({ unsubscribeUrl: 'https://pb.example/api/billing/offers/unsubscribe?token=tok' });
+    unsubscribeBase = null;
+  });
+
+  it('writes nothing when no notice landed', async () => {
+    await runForAccount(SUB);
+    expect(mockOfferUpdateOne).not.toHaveBeenCalled();
   });
 });
 
@@ -348,6 +404,32 @@ describe('the operator veto and the model signal', () => {
     expect(mockFetchFrustration).not.toHaveBeenCalled();
   });
 
+  it('does not ask the model when no rule matched: only a decision about to be SENT can change', async () => {
+    // No pressure on any dimension: the rules propose nothing.
+    profileRows = history().map((r) => ({ ...r, dimensions: { pipelines: { ratio: 0.1, crossed: null, used: 1, limit: 20 } } }));
+    const out = await runForAccount(SUB);
+    expect(out?.decision.reason).toBe('no_rule_matched');
+    expect(mockFetchFrustration).not.toHaveBeenCalled();
+    expect(mockCreate.mock.calls[0]![0]).toMatchObject({ signal: { consulted: false } });
+  });
+
+  it('records the signal it consulted on the decision row (BILL-8)', async () => {
+    mockFetchFrustration.mockResolvedValue({ frustrated: false, confidence: 0.3, degraded: true, promptVersion: 'offers-sentiment@2' });
+    await runForAccount(SUB);
+    expect(mockCreate.mock.calls[0]![0]).toMatchObject({
+      status: 'sent',
+      signal: { consulted: true, degraded: true, frustrated: false, confidence: 0.3, promptVersion: 'offers-sentiment@2' },
+    });
+  });
+
+  it('records an unreachable read as a consulted, degraded signal', async () => {
+    mockFetchFrustration.mockRejectedValue(new Error('down'));
+    await runForAccount(SUB);
+    expect(mockCreate.mock.calls[0]![0]).toMatchObject({
+      signal: { consulted: true, degraded: true, frustrated: false, confidence: 0, promptVersion: null },
+    });
+  });
+
   it('is unaffected when the signal is unreachable', async () => {
     mockFetchFrustration.mockRejectedValue(new Error('down'));
     const out = await runForAccount(SUB);
@@ -395,9 +477,16 @@ describe('the whole cycle', () => {
     expect(mockUpdateMany).toHaveBeenCalled();
   });
 
-  it('counts a send per type and a suppression per reason', async () => {
+  it('counts a send per type and a suppression per reason, labelled by the signal it went out on', async () => {
     await runOfferCycle();
-    expect(mockCounter).toHaveBeenCalledWith('billing_offers_total', { outcome: 'sent', type: 'pack' });
+    // The mocked read is unreachable: a send on a degraded signal is labelled so.
+    expect(mockCounter).toHaveBeenCalledWith('billing_offers_total', { outcome: 'sent', type: 'pack', signal: 'degraded' });
+  });
+
+  it('labels a send on a real reading signal="ok"', async () => {
+    mockFetchFrustration.mockResolvedValue({ frustrated: false, confidence: 0.9, degraded: false, promptVersion: 'p' });
+    await runOfferCycle();
+    expect(mockCounter).toHaveBeenCalledWith('billing_offers_total', { outcome: 'sent', type: 'pack', signal: 'ok' });
   });
 
   it('counts a suppression under its own reason', async () => {
@@ -447,6 +536,32 @@ describe('the whole cycle', () => {
     profileRows = [];
     const result = await runOfferCycle();
     expect(result).toMatchObject({ considered: 0, sent: 0 });
+  });
+
+  it('walks the accounts in _id order from a pivot that rotates by day, then wraps', async () => {
+    // Cap exhaustion must not always fall on the same accounts: the start moves
+    // every day, so a different tail runs out of model reads each cycle.
+    subscriptions = [{ ...SUB, orgId: 'a' }, { ...SUB, orgId: 'b' }, { ...SUB, orgId: 'c' }];
+    mockFetchProfile.mockImplementation(async (orgId: string) => (
+      { orgId, tier: 'pro', rootOrgId: orgId, noticesEnabled: true, offersEnabled: true, dimensions: {} }));
+    const seen: string[][] = [];
+    for (const day of ['2026-11-20', '2026-11-21', '2026-11-22', '2026-11-23', '2026-11-24', '2026-11-25']) {
+      mockCreate.mockClear();
+      await runOfferCycle(new Date(`${day}T00:00:00Z`));
+      seen.push(mockCreate.mock.calls.map((c) => (c[0] as { orgId: string }).orgId));
+    }
+    for (const order of seen) expect([...order].sort()).toEqual(['a', 'b', 'c']);
+    expect(new Set(seen.map((o) => o[0])).size).toBeGreaterThan(1);
+    expect(mockSubSort).toHaveBeenCalledWith({ _id: 1 });
+  });
+
+  it('rotationOffset is stable for a day and inside the population', () => {
+    expect(rotationOffset(new Date('2026-11-20T01:00:00Z'), 7)).toBe(rotationOffset(new Date('2026-11-20T23:00:00Z'), 7));
+    for (let n = 1; n < 20; n += 1) {
+      const o = rotationOffset(new Date('2026-11-20T00:00:00Z'), n);
+      expect(o).toBeGreaterThanOrEqual(0);
+      expect(o).toBeLessThan(n);
+    }
   });
 
   it('walks only accounts in GOOD STANDING — never one in dunning or already cancelling', async () => {

@@ -781,6 +781,8 @@ export interface IngestHealthStatus {
   forwarded: number | null;
   /** Cumulative events DROPPED (non-zero ⇒ data loss upstream of the reports). */
   dropped: number | null;
+  /** Events the ingest REFUSED (400/413/422) and the forwarder dropped since its previous heartbeat; null when not reported. */
+  refused: number | null;
 }
 
 

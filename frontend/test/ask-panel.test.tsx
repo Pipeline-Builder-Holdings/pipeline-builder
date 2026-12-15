@@ -13,7 +13,7 @@ import type { AnyFn } from './helpers/mock-fn';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { mockAuthGuard } from './helpers/pageMocks';
 import { AskPanel } from '../src/components/ask/AskPanel';
-import { platformAvailable } from './helpers/aiProviderFixtures';
+import { platformAvailable, platformDisabled } from './helpers/aiProviderFixtures';
 
 // The panel gates each proposal's Create on the permission its create route
 // wants (`plugins:write` for POST /plugins/deploy-generated, `pipelines:write`
@@ -137,6 +137,29 @@ describe('AskPanel', () => {
     expect(footer.textContent).toContain('2 AI calls');
   });
 
+  it('says when an answer was cut short (incomplete on the done event), and not otherwise', async () => {
+    askAgentStream.mockReturnValue(gen([
+      { type: 'token', data: 'Half an ans' },
+      { type: 'done', data: { incomplete: 'length' } },
+    ]));
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    fireEvent.change(screen.getByPlaceholderText(/Ask a question/i), { target: { value: 'explain everything' } });
+    fireEvent.click(screen.getByLabelText('Send'));
+    expect(await screen.findByText(/Answer cut short\. Ask a narrower question/i)).toBeInTheDocument();
+  });
+
+  it('says a step-limited turn was cut short too', async () => {
+    askAgentStream.mockReturnValue(gen([
+      { type: 'tool-call', data: { toolName: 'list_pipelines' } },
+      { type: 'tool-error', data: { toolName: 'list_pipelines' } },
+      { type: 'done', data: { incomplete: 'step-limit' } },
+    ]));
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    fireEvent.change(screen.getByPlaceholderText(/Ask a question/i), { target: { value: 'audit every pipeline' } });
+    fireEvent.click(screen.getByLabelText('Send'));
+    expect(await screen.findByText(/Answer cut short\. Ask a narrower question/i)).toBeInTheDocument();
+  });
+
   it('announces the finished answer to screen readers', async () => {
     // The transcript itself is not a live region — announcing every streamed
     // token would talk over the user — so a status line carries the outcome.
@@ -159,8 +182,16 @@ describe('AskPanel', () => {
     fireEvent.change(screen.getByPlaceholderText(/Ask a question/i), { target: { value: 'anything at all' } });
     fireEvent.click(screen.getByLabelText('Send'));
 
-    // The alert, not the screen-reader status line (which repeats it as "Assistant failed: …").
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/model unavailable/i));
+    // Announced once, by the alert: the screen-reader status line does not repeat it.
+    expect(screen.getAllByRole('status').map((s) => s.textContent).join(' ')).not.toMatch(/model unavailable/i);
+  });
+
+  it('says the assistant only reads and drafts, not that nothing is changed', async () => {
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    expect(screen.queryByText(/nothing is changed/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/docs · read-only/i)).not.toBeInTheDocument();
+    expect(screen.getAllByText(/The assistant only reads and drafts — you apply changes yourself/).length).toBeGreaterThan(0);
   });
 
   it('renders a pipeline proposal and commits it as a proper create envelope on confirm', async () => {
@@ -360,6 +391,23 @@ describe('AskPanel model + repository controls', () => {
     ask('hello');
     await waitFor(() => expect(askAgentStream).toHaveBeenCalledWith('hello', expect.objectContaining({ provider: 'anthropic', apiKey: 'sk-mine' })));
     expect(screen.queryByText(/sk-mine/)).not.toBeInTheDocument();
+  });
+
+  it('opens "Model and repository access" when providers arrive after mount with no default', async () => {
+    let resolveProviders: (v: unknown) => void = () => {};
+    getAskProviders.mockReturnValue(new Promise((r) => { resolveProviders = r; }));
+    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    const details = screen.getByText('Model and repository access').closest('details') as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+    resolveProviders(platformDisabled());
+    await waitFor(() => expect(details.open).toBe(true));
+  });
+
+  it('says why there is no provider once, in the conversation, not again in the picker', async () => {
+    getAskProviders.mockResolvedValue(platformDisabled());
+    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await screen.findByText(/Choose an AI provider under/);
+    expect(screen.getAllByText(/This platform has no model of its own/)).toHaveLength(1);
   });
 
   describe('draft outcomes (the AI usage report\'s acceptance rate)', () => {

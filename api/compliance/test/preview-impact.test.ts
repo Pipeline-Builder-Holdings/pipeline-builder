@@ -59,8 +59,21 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   isServicePrincipal: () => true,
 }));
 
+/**
+ * A per-org counting limiter with the real one's contract (429 past `max` in the
+ * window, per verified org), so the route's WIRING is what is under test here — the
+ * library itself is tested in api-server.
+ */
+const limiterHits = new Map<string, number>();
 jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', {
   incCounter: () => undefined,
+  rateLimitByOrg: (opts: { name: string; max: number }) => Object.assign((req: any, res: any, next: any) => {
+    const key = `${opts.name}:${req.__orgId}`;
+    const n = (limiterHits.get(key) ?? 0) + 1;
+    limiterHits.set(key, n);
+    if (n > opts.max) return res.status(429).json({ code: 'RATE_LIMIT_EXCEEDED' });
+    return next();
+  }, { limiterOpts: opts }),
   withRoute: (h: Function) => async (req: any, res: any) => {
     await h({ req, res, ctx: { log: jest.fn<AnyFn>() }, orgId: req.__orgId, userId: 'u-1' });
   },
@@ -140,12 +153,33 @@ function getHandler(path: string, method: 'get' | 'post' = 'post') {
 function makeRes() {
   const json = jest.fn<AnyFn>();
   const status = jest.fn<AnyFn>().mockReturnValue({ json });
-  return { res: { status, json } as any, json };
+  const closeListeners: Array<() => void> = [];
+  const res = {
+    status,
+    json,
+    writableFinished: false,
+    on: (event: string, fn: () => void) => { if (event === 'close') closeListeners.push(fn); },
+  } as any;
+  /** The client goes away before the response finished. */
+  const disconnect = () => closeListeners.forEach((fn) => fn());
+  return { res, json, status, disconnect };
+}
+
+/** Run a route's WHOLE chain (gates, limiter, handler) as Express would. */
+async function runChain(path: string, req: any, res: any) {
+  const router = createSubscriptionRoutes();
+  const layer = (router.stack as any[]).find((l) => l.route?.path === path && l.route?.methods?.post);
+  for (const { handle } of layer.route.stack) {
+    let advanced = false;
+    await handle(req, res, () => { advanced = true; });
+    if (!advanced) return;
+  }
 }
 
 describe('POST /preview/impact', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    limiterHits.clear();
     dbSelectCallNumber = 0;
     nextRuleResult = [];
     nextEntityResult = [];
@@ -175,6 +209,55 @@ describe('POST /preview/impact', () => {
     await getHandler('/preview/impact')({ __orgId: 'org-a', body: { ruleId: '11111111-1111-4111-8111-111111111111' } } as any, res);
 
     expect(json.mock.calls[0][0].data).toMatchObject({ total: 1000, truncated: false });
+  });
+
+  it('429s an org past 10 impact previews a minute, before any entity is loaded', async () => {
+    nextRuleResult = [{ id: 'r1', name: 'rule', target: 'plugin' }];
+    nextEntityResult = [{ id: 'p1', name: 'a' }];
+    evaluateRulesMock.mockReturnValue({ blocked: false, violations: [], warnings: [], rulesSkipped: 0 });
+    const body = { ruleId: '11111111-1111-4111-8111-111111111111' };
+    for (let i = 0; i < 10; i++) {
+      dbSelectCallNumber = 0;
+      await runChain('/preview/impact', { __orgId: 'org-a', body, user: {} }, makeRes().res);
+    }
+    entityFetchLimits.length = 0;
+    const { res, status } = makeRes();
+    await runChain('/preview/impact', { __orgId: 'org-a', body, user: {} }, res);
+    expect(status).toHaveBeenCalledWith(429);
+    expect(entityFetchLimits).toEqual([]);
+    // Per org: another tenant is unaffected.
+    const other = makeRes();
+    await runChain('/preview/impact', { __orgId: 'org-b', body, user: {} }, other.res);
+    expect(other.status).toHaveBeenCalledWith(200);
+  });
+
+  it('stops evaluating when the client disconnects, and answers nothing', async () => {
+    nextRuleResult = [{ id: 'r1', name: 'rule', target: 'plugin' }];
+    nextEntityResult = Array.from({ length: 50 }, (_, i) => ({ id: `p${i}`, name: `plugin-${i}` }));
+    const { res, json, disconnect } = makeRes();
+    // The client goes away while the first batch is being evaluated.
+    evaluateRulesMock.mockImplementation(() => { disconnect(); return { blocked: false, violations: [], warnings: [], rulesSkipped: 0 }; });
+    await getHandler('/preview/impact')({ __orgId: 'org-a', body: { ruleId: '11111111-1111-4111-8111-111111111111' } } as any, res);
+    expect(evaluateRulesMock.mock.calls.length).toBeLessThan(50);
+    expect(json).not.toHaveBeenCalled();
+  });
+
+  it('rate-limits the /preview dry run (sampleAttributes) per org, but not a plain rule read', async () => {
+    nextRuleResult = [{ id: 'r1', name: 'rule', target: 'plugin' }];
+    const router = createSubscriptionRoutes();
+    const layer = (router.stack as any[]).find((l) => l.route?.path === '/preview' && l.route?.methods?.post);
+    expect(layer).toBeDefined();
+    for (let i = 0; i < 70; i++) {
+      await runChain('/preview', { __orgId: 'org-a', body: { ruleId: '11111111-1111-4111-8111-111111111111' }, user: {} }, makeRes().res);
+    }
+    expect(limiterHits.get('compliance-preview-dry-run:org-a')).toBeUndefined();
+    evaluateRulesMock.mockReturnValue({ blocked: false, violations: [], warnings: [], rulesSkipped: 0 });
+    let last = makeRes();
+    for (let i = 0; i < 61; i++) {
+      last = makeRes();
+      await runChain('/preview', { __orgId: 'org-a', body: { ruleId: '11111111-1111-4111-8111-111111111111', sampleAttributes: { name: 'x' } }, user: {} }, last.res);
+    }
+    expect(last.status).toHaveBeenCalledWith(429);
   });
 
   it('returns 400 when rule does not exist', async () => {

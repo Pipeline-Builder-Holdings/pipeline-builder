@@ -9,6 +9,7 @@ import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import { useFormState } from '@/hooks/useFormState';
 import api from '@/lib/api';
 import type { DeliveryOutcome, ReportRun } from '@/lib/api/domains/stakeholder-reports';
+import { formatDateTime } from '@/lib/format';
 
 /**
  * How long a `delivering` record is trusted before the attempt is presumed dead.
@@ -94,7 +95,7 @@ export function DeliveryStatus({ run, canShare, readOnly = false, onChanged }: {
               <span className="text-fg-muted" data-testid="delivery-line">
                 {deliverySummary(d)}
                 {d.attempts > 1 && ` · attempt ${d.attempts}`}
-                {' · '}{new Date(d.attemptedAt).toLocaleString()}
+                {' · '}{formatDateTime(d.attemptedAt)}
               </span>
             </>
           )}

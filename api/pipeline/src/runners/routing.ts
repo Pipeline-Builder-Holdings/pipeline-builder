@@ -423,6 +423,13 @@ export async function probeRunnerLink(deps: RunnerDeps, input: LinkProbeInput, b
   }
 }
 
+/**
+ * How long a `checking` link counts as a probe still in flight: a probe asks
+ * each eligible runner once (each delivery bounded by DELIVERY_TIMEOUT_MS), so
+ * one older than this died with its process and may be started again.
+ */
+export const LINK_PROBE_IN_FLIGHT_MS = 60_000;
+
 /** {@link startLink}'s answer: the status to report now, and the probe's outcome when it settles. */
 export interface StartedLink {
   /** `checking` (a probe is running), `linked` (already linked), or null (nothing to probe: runners unavailable, no row). */
@@ -446,6 +453,9 @@ export async function startLink(deps: RunnerDeps, input: LinkProbeInput): Promis
     if (!link) return none(null);
     // Already linked — to the picked runner, when one was picked.
     if (link.runnerId && link.linkStatus === 'linked' && (!input.runnerId || link.runnerId === input.runnerId)) return none('linked');
+    // A probe is already running (marked `checking` moments ago): answer with it
+    // instead of fanning out another round of runner requests.
+    if (link.linkStatus === 'checking' && link.linkCheckedAt && deps.now() - new Date(link.linkCheckedAt).getTime() < LINK_PROBE_IN_FLIGHT_MS) return none('checking');
     await writeLink(deps, input, 'checking', link.linkDetail ?? null);
     const done = probeRunnerLink(deps, input, link).catch((err: unknown) => {
       logger.warn('Background runner linking failed', { pipelineId: input.pipelineId, error: errorMessage(err) });

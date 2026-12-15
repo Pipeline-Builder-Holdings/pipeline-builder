@@ -269,7 +269,7 @@ export default function SettingsPage() {
   return (
     <DashboardLayout title="Settings" subtitle="Account preferences and defaults">
       <div className="space-y-6">
-        <TabBar items={[...SETTINGS_TABS]} activeId={activeTab} onSelect={(id) => changeTab(id as SettingsTab)} />
+        <TabBar ariaLabel="Settings sections" items={[...SETTINGS_TABS]} activeId={activeTab} onSelect={(id) => changeTab(id as SettingsTab)} />
         {/* Profile writes are the viewer's OWN account, which isn't
             capability-gated (so `can()` doesn't catch them) — gate on `isReadOnly`. */}
         <ReadOnlyNotice show={isReadOnly && activeTab === 'profile'} />

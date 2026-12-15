@@ -9,6 +9,7 @@ import { LoadingPage } from '@/components/ui/Loading';
 import { DashboardLayout } from '@/components/ui/DashboardLayout';
 import { Card } from '@/components/ui/Card';
 import { Skeleton } from '@/components/ui/Skeleton';
+import { RetryError } from '@/components/ui/RetryError';
 import { HelpSearchResultCard } from '@/components/help/HelpSearchResult';
 import { HelpSearchBox } from '@/components/help/HelpSearchBox';
 import { HelpTopicGroup } from '@/components/help/HelpTopicGroup';
@@ -146,7 +147,7 @@ export default function HelpPage() {
   // view — which needs the identical five things and had its own copy of all of
   // them. The corpus stays a dynamic import inside the hook, so the page shell
   // still paints from the route chunk.
-  const { groups, topics, results, searching } = useHelpSearch(query);
+  const { groups, topics, results, searching, error: corpusError, retry: retryCorpus } = useHelpSearch(query);
 
   // The browser cannot honour the fragment itself: the anchor does not exist
   // until the corpus chunk has arrived and rendered, which is long after the
@@ -227,7 +228,16 @@ export default function HelpPage() {
         </aside>
 
         <div className="min-w-0 lg:col-start-1 lg:row-start-2">
-          {searching ? (
+          {corpusError ? (
+            /* The corpus chunk failed to load. Without this the browse view
+               would sit on skeletons forever and a search would claim nothing
+               matches — neither true, neither recoverable. */
+            <RetryError
+              title="Couldn't load help topics"
+              message="Check your connection and try again."
+              onRetry={retryCorpus}
+            />
+          ) : searching ? (
             /* RESULTS view — replaces the category browse entirely while searching. */
             <div className="space-y-3">
               {results.length === 0 ? (

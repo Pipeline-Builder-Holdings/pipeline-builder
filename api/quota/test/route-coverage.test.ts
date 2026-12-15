@@ -77,6 +77,9 @@ const INTERNAL_ROUTES: InternalRouteDeclaration[] = (() => {
     // from. Billing only: the offers
     // scheduler runs there until Phase 5 extracts it.
     { method: 'GET', path: '/quotas/internal/:orgId/profile', callers: ['billing'] },
+    // An offer email's one-click unsubscribe: switches the account's offers off.
+    // Billing only, and it can only turn offers OFF.
+    { method: 'POST', path: '/quotas/internal/:orgId/offers-opt-out', callers: ['billing'] },
     // platform's durable cascade outbox: drop a purged org's quota document (idempotent).
     { method: 'POST', path: '/quotas/internal/orgs/:orgId/purge', callers: ['platform'] },
   ];
@@ -98,6 +101,12 @@ const QUOTA_EXCEPTIONS: QuotaCoverageException[] = [
     path: '/quotas/:orgId/notice-settings',
     waive: 'all',
     reason: 'The root\'s opt-out for the 80%/100% threshold notices — it must stay reachable when the budget is spent (that is exactly when the notices fire), and the quota service meters nothing (see the GET entry).',
+  },
+  {
+    method: 'POST',
+    path: '/quotas/:orgId/notice-webhook-secret',
+    waive: 'all',
+    reason: 'Rotates the threshold webhook\'s signing secret, a settings write like the PUT above: it must stay reachable when the budget is spent, and the quota service meters nothing.',
   },
 ];
 

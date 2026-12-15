@@ -353,7 +353,7 @@ describe('accountStackParameters', () => {
     })).toEqual([
       'RunnerId=r-1', 'PlatformBaseUrl=https://p.example', 'EntryPoint=api-gateway', 'AllowedRegions=us-east-1,eu-west-2',
       'AllowedPipelinePrefixes=acme-', 'PipelinePrefix=acme-', 'NameSuffix=-r-1', 'PipelineManagerVersion=1.2.3',
-      'EnableRunner=true', 'EnableReporting=false', 'OrgId=org-1', 'ReportingSecretName=', 'DoraEnabled=false', 'RenewSecretNames=', 'PermissionsBoundaryArn=',
+      'EnableRunner=true', 'EnableReporting=false', 'OrgId=org-1', 'ReportingSecretName=', 'DoraEnabled=false', 'AlarmTopicArn=', 'RenewSecretNames=', 'PermissionsBoundaryArn=',
       'AllowedIps=203.0.113.0/24,198.51.100.7/32', 'EnableWaf=true', 'WafRateLimit=1000', 'EnableDeploy=false',
       'EnableSelfUpgrade=false', 'TemplateBucket=', 'UpgradeJobKey=', 'UpgradeJobSha256=', 'SelfUpgradeMinReleaseAgeHours=24',
     ]);

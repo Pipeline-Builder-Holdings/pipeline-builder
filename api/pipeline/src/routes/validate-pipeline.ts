@@ -17,7 +17,7 @@ import {
 } from '@pipeline-builder/api-core';
 import type { PipelineCheckFinding, QuotaService } from '@pipeline-builder/api-core';
 import { createAuthenticatedWithOrgRoute, withRoute } from '@pipeline-builder/api-server';
-import { CoreConstants, describeDeployAttribution, diffStructure, previewStructure } from '@pipeline-builder/pipeline-core';
+import { CoreConstants, describeDeployAttribution, describeOperationsMetadata, diffStructure, previewStructure } from '@pipeline-builder/pipeline-core';
 import { Router } from 'express';
 import { pipelineSourceRefusal, preparePipelineCreate, validatePipelineWrite } from '../helpers/pipeline-write.js';
 import { pipelineService } from '../services/pipeline-service.js';
@@ -114,7 +114,14 @@ export function createValidatePipelineRoutes(quotaService: QuotaService): Router
       }
 
       // Templates + plugin contracts — the same helper the create path runs.
-      const check = await validatePipelineWrite(body, orgId, req.user?.parentOrganizationId, undefined, undefined, { checkSource: false });
+      // Operations metadata: every error and warning, reported next to the rest.
+      const operations = describeOperationsMetadata(body.props as Parameters<typeof describeOperationsMetadata>[0]);
+      for (const e of operations.errors) {
+        problems.push({ stage: 'operations', message: e.message, details: { code: ErrorCode.PIPELINE_OPERATIONS_INVALID, key: e.key } });
+      }
+      for (const w of operations.warnings) warnings.push({ stage: 'operations', message: w.message, details: { key: w.key } });
+
+      const check = await validatePipelineWrite(body, orgId, req.user?.parentOrganizationId, undefined, undefined, { checkSource: false, checkOperations: false });
       const { rejection } = check;
       if (rejection) {
         problems.push({

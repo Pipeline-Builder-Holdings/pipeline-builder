@@ -136,7 +136,6 @@ export const message = pgTable('messages', {
   messageTypeIdx: index('message_message_type_idx').on(table.messageType),
   channelIdx: index('message_channel_idx').on(table.channel),
   createdAtIdx: index('message_created_at_idx').on(table.createdAt),
-  activeIdx: index('message_active_idx').on(table.isActive),
 
   // Composite index for inbox queries (recipient + active + created)
   recipientActiveCreatedIdx: index('message_recipient_active_created_idx')
@@ -148,9 +147,11 @@ export const message = pgTable('messages', {
 
   // Composite index for org inbox (orgId + active)
   orgActiveIdx: index('message_org_active_idx').on(table.orgId, table.isActive),
-  // GIN over the per-participant read receipts (`read_by ? <orgId>` unread counts).
-  readByIdx: index('message_read_by_idx').using('gin', table.readBy),
-  hiddenByIdx: index('message_hidden_by_idx').using('gin', table.hiddenBy),
+  // Deliberately NO index on `is_active` alone (the composites above lead with
+  // the org / recipient) and none on `read_by` / `hidden_by`: every read-state
+  // predicate is a NEGATED key test ("unread", "not hidden") that no index
+  // serves, so a GIN index there would only add write cost to every mark-read
+  // and hide.
 }));
 
 /**

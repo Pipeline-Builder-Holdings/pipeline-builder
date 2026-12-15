@@ -1,6 +1,6 @@
 // GENERATED FROM docs/dora-metrics.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 1b42386e2fcb6552b68a2390cf7a96e861e72fa6e4058d67635b6a0ad2293c3f
+// SOURCE-SHA256: d11250869f4cfcf4232a5ea2c76fdaefb9103eaacd7d5211afab8ac8a2f7d8ad
 // SPDX-License-Identifier: Apache-2.0
 import { Gauge } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -670,7 +670,7 @@ export const doraMetricsTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Body: { \"forwarded\": <int>, \"dropped\": <int>, \"lastEventAt\": \"<iso>\" }. Posted by the AWS events Lambda, using a reporting:ingest-scoped service-account key it exchanges per batch, with the org taken from the token identity, so the Reports UI can show flowing / stale / dropping. One row per org."
+          "content": "Body: { \"forwarded\": <int>, \"refused\": <int>, \"dropped\": <int>, \"lastEventAt\": \"<iso>\" }. Posted by the AWS events Lambda, using a reporting:ingest-scoped service-account key it exchanges per batch, with the org taken from the token identity, so the Reports UI can show flowing / stale / dropping. One row per org. dropped is the connector's DLQ depth; refused counts the events the ingest refused (400/413/422) since the previous accepted heartbeat, which the Lambda drops without queueing them. The Lambda posts health even when the ingest refused every event of a batch, so a connector whose events are all refused shows as dropping (\"N events refused (dropped)\"), not as stale."
         },
         {
           "type": "text",

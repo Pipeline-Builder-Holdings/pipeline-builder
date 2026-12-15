@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AI_PROVIDER_CATALOG, BEDROCK_BYOK_REGIONS, bedrockKeyProblem, bedrockModelRegions, isPlatformProviderId,
 } from '@pipeline-builder/api-core/ai-catalog';
@@ -79,6 +79,8 @@ export interface UseAIProvidersResult {
    * a button that can only fail.
    */
   aiDisabled: boolean;
+  /** Re-read the providers (the picker's Retry after a failed or partial read). */
+  refetch: () => void;
 }
 
 type ProvidersResponse = { data?: Partial<AIProvidersResponseData> | null };
@@ -121,8 +123,10 @@ export function mergeAIProviders(
   org: OrgAIConfigResponse | null,
 ): AIProviderInfo[] {
   const statuses = org?.data?.providers ?? {};
+  // A team also calls on the keys it inherits from its parent organization.
+  const inherited = org?.data?.inherited?.providers ?? {};
   const byok: AIProviderInfo[] = Object.values(AI_PROVIDER_CATALOG).map(({ id, name, models }) => {
-    const status = statuses[id];
+    const status = statuses[id]?.configured ? statuses[id] : inherited[id] ? { configured: true, region: inherited[id].region } : undefined;
     if (!status?.configured) return { id, name, source: 'none' as const, models };
     return { id, name, source: 'org' as const, models, ...(status.region ? { orgRegion: status.region } : {}) };
   });
@@ -305,6 +309,9 @@ export function useAIProviders(
     return () => globalThis.removeEventListener('focus', onFocus);
   }, [scheduled, refetch]);
 
+  // Stable, and never returns the read's promise to an onClick.
+  const retry = useCallback(() => { void refetch(); }, [refetch]);
+
   const providers = data?.providers ?? NO_PROVIDERS;
   const error = loadError
     ? 'Failed to load AI providers'
@@ -366,5 +373,6 @@ export function useAIProviders(
     missing,
     ready: missing === null,
     credentials,
+    refetch: retry,
   };
 }

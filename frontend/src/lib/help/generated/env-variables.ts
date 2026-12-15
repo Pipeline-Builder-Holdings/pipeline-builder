@@ -1,6 +1,6 @@
 // GENERATED FROM docs/environment-variables.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 58f148011aed97f84cb6d0dcb1570590f65ae9dc2911e44354e18c59ef43d024
+// SOURCE-SHA256: beda3c261e293aad0d896b346b21d6cf7a068078d3bcd4895e9b0e76fc3540a4
 // SPDX-License-Identifier: Apache-2.0
 import { FileCode } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -1451,6 +1451,16 @@ export const envVariablesTopic: HelpTopic = {
               "DB_STATEMENT_TIMEOUT_MS",
               "30000",
               "Per-transaction statement_timeout set with the RLS context; a runaway query is cancelled instead of pinning a pooled connection. 0 disables it; a negative or non-integer value refuses startup. At most 2147483647; a larger value refuses startup."
+            ],
+            [
+              "DB_IDLE_IN_TX_TIMEOUT_MS",
+              "60000",
+              "Per-transaction idle_in_transaction_session_timeout set with the RLS context: a tenant transaction left open while its handler awaits something that is not SQL is ended instead of holding a pooled connection and its locks. 0 disables it; a negative or non-integer value refuses startup. At most 2147483647. The application role also carries a 120s baseline from postgres-init.sql for sessions outside a tenant transaction."
+            ],
+            [
+              "DB_LOCK_TIMEOUT_MS",
+              "10000",
+              "Per-transaction lock_timeout set with the RLS context: a lock wait (FOR UPDATE, advisory locks) gives up after this long and the request is answered 503 SERVICE_UNAVAILABLE with Retry-After: 2. 0 disables it; a negative or non-integer value refuses startup. At most 2147483647."
             ],
             [
               "DB_SSL",
@@ -3007,7 +3017,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "ASK_RATE_LIMIT_PER_MIN",
               "30",
-              "Per-org ceiling on the Ask agent's routes. These run an LLM per request, so the cap is about model spend and latency, not abuse. Minimum 1."
+              "Per-org ceiling on Ask questions (POST /ask-agent, /ask-agent/stream, /ask-agent/agent/stream, one shared bucket). These run an LLM per request, so the cap is about model spend and latency, not abuse. The panel's probes (GET /ask-agent/providers, /availability) and POST /ask-agent/feedback call no model and never draw from it. Minimum 1."
             ],
             [
               "ASK_DRAFT_OUTCOME_RATE_LIMIT_PER_MIN",
@@ -3037,7 +3047,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "PLUGIN_UPLOAD_RATE_LIMIT_PER_MIN",
               "30",
-              "Per-org ceiling on plugin ZIP uploads (POST /plugins); each accepted upload starts a build. Minimum 1."
+              "Per-org ceiling on plugin ZIP uploads (POST /plugins); each accepted upload starts a build. The same figure caps AI-generated plugin deploys (POST /plugins/deploy-generated, its own bucket). Minimum 1."
+            ],
+            [
+              "PIPELINE_PLACEHOLDER_CONFIRMS_PER_MIN",
+              "5",
+              "Per-org ceiling on confirming placeholder plugins for a generated pipeline (POST /pipelines/generate/missing-plugins). Each confirm can create up to 25 placeholder plugins, and each one starts a build. At least 1, at most 100; a value outside that refuses startup."
             ],
             [
               "PLUGIN_INSPECT_RATE_LIMIT_PER_MIN",
@@ -3389,6 +3404,11 @@ export const envVariablesTopic: HelpTopic = {
               "ECOSYSTEM_NOTIFY_MAX_ATTEMPTS",
               "8",
               "Send attempts (1–50) before a queued notice is dropped"
+            ],
+            [
+              "ECOSYSTEM_NOTIFICATION_RETENTION_DAYS",
+              "30",
+              "Days a DELIVERED ecosystem notification row (its payload names the recipients) is kept before the plugin maintenance pass deletes it, in batches. Undelivered rows are never pruned. At least 1; a smaller value refuses startup"
             ],
             [
               "PLUGIN_SUBMISSIONS_PER_DAY",
@@ -4765,6 +4785,11 @@ export const envVariablesTopic: HelpTopic = {
               "Max keys in the per-process (no-Redis) idempotency store. At least 1; a smaller value refuses startup."
             ],
             [
+              "IDEMPOTENCY_MAX_BODY_BYTES",
+              "262144",
+              "Largest response body (bytes, as stored) the Idempotency-Key replay cache keeps. A larger one is stored as status and Location only; a retry gets that status with Idempotency-Replayed: body-omitted and no body, and the mutation still does not run twice. Counted on idempotency_body_omitted_total. At least 1; a smaller value refuses startup."
+            ],
+            [
               "IDEMPOTENCY_CLEANUP_INTERVAL_MS",
               "60000",
               "Sweep interval for expired keys in the per-process idempotency store. At least 1, at most 2147483647; a value outside that refuses startup."
@@ -4879,7 +4904,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "REQUEST_TIMEOUT_MS",
               "25000",
-              "Request deadline (ms) every api service applies before answering 503. Keep it below the gateway's proxy read timeout; individual routes (plugin upload) override it. Minimum 1, maximum 2147483647."
+              "Request deadline (ms) every api service, platform included, applies before answering 503 (platform also sets Node's server.requestTimeout from it; its two data exports run up to 120s). Keep it below the gateway's proxy read timeout; individual routes (plugin upload) override it. Minimum 1, maximum 2147483647."
             ],
             [
               "REDIS_REQUEST_READY_TIMEOUT_MS",
@@ -5073,7 +5098,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "SSE_KEEPALIVE_MS",
               "25000",
-              "How often every open SSE stream gets a : keepalive comment. Keep it under the gateway read timeout (nginx 60 s) and any load balancer idle timeout, or idle streams are cut mid-response (browsers report ERR_HTTP2_PROTOCOL_ERROR). At least 1000, at most 55000; a value outside that refuses startup."
+              "How often every open SSE stream gets a : keepalive comment. Keep it under the gateway read timeout (nginx 60 s) and any load balancer idle timeout, or idle streams are cut mid-response (browsers report ERR_HTTP2_PROTOCOL_ERROR). Applies to the build-log streams and to the AI generation streams (pipeline and plugin …/stream routes), which can sit silent while a repository is inspected or the model thinks. At least 1000, at most 55000; a value outside that refuses startup."
             ],
             [
               "SSE_STREAM_TIMEOUT_MS",
@@ -5570,6 +5595,11 @@ export const envVariablesTopic: HelpTopic = {
               "AI_MODEL",
               "claude-sonnet-5-5 for anthropic, us.anthropic.claude-sonnet-5-5 for bedrock (else the first granted profile); otherwise the provider's first model",
               "(CLI) Model id override."
+            ],
+            [
+              "AI_TIMEOUT_MS",
+              "60000",
+              "(CLI) Limit on one infra provision advisor AI call (goal parsing or failure diagnosis), in ms. Each call also allows at most one SDK retry and a capped answer length. When the limit passes, the advisor warns and carries on without AI help. A value that is not a positive whole number uses the default."
             ]
           ]
         },
@@ -5611,18 +5641,28 @@ export const envVariablesTopic: HelpTopic = {
             [
               "ORG_AI_ACCESS_TTL_MS",
               "30000",
-              "How long a service reuses an org's AI switch and configured-provider list, as read from platform. Minimum 0, maximum 300000 (an admin switching AI off takes effect within 5 minutes, like a cleared key)."
+              "How long a service reuses an org's AI switch and configured-provider list, as read from platform. Minimum 0, maximum 300000. With Redis, a save on platform bumps orgai:v:<orgId> (for the org and each of its teams) and every service drops its cached switch and keys on the next request; the TTL is then only the fallback when Redis is absent or unreadable."
+            ],
+            [
+              "PIPELINE_AI_MAX_PROMPT_PLUGINS",
+              "80",
+              "Most catalog plugins listed in an AI pipeline-generation prompt (one per name, the org's default or newest version). The rest are counted in a \"(N more plugins not shown)\" line. At least 1, at most 1000; a value outside that refuses startup."
+            ],
+            [
+              "PIPELINE_AI_MAX_PROMPT_PLUGIN_CHARS",
+              "24000",
+              "Character budget for that plugin list in the prompt; the list stops at whichever of the two limits is hit first. At least 2000, at most 200000; a value outside that refuses startup."
             ],
             [
               "ORG_AI_KEY_TTL_MS",
               "60000",
-              "How long a decrypted organization provider key is held in process memory (max 300000; 0 disables). It is never cached anywhere else and never logged."
+              "How long a decrypted organization provider key is held in process memory (max 300000; 0 disables). It is never cached anywhere else and never logged. A cleared or replaced key is dropped at once through the same orgai:v:<orgId> version as ORG_AI_ACCESS_TTL_MS."
             ]
           ]
         },
         {
           "type": "text",
-          "content": "Key choice per request: the caller's bring-your-own key, or else the organization's saved key, for the provider the request names. A request that names no provider gets the Platform model (above), never an org key. When the org configured a key that cannot be loaded, the request fails; it never falls back. An organization's Amazon Bedrock key is a long-term Bedrock API key (ABSK…), used in the region saved beside it, or in the request's providerRegion. An org whose administrators set aiEnabled: false is refused (403 AI_DISABLED) by every AI entry point."
+          "content": "Key choice per request: the caller's bring-your-own key, or else the organization's saved key, for the provider the request names. A request that names no provider gets the Platform model (above), never an org key. When the org configured a key that cannot be loaded, the request fails; it never falls back. An organization's Amazon Bedrock key is a long-term Bedrock API key (ABSK…), used in the region saved beside it, or in the request's providerRegion. An org whose administrators set aiEnabled: false is refused (403 AI_DISABLED) by every AI entry point, and so is every team under it: the switch is strictest-wins down the org tree, and a team cannot turn it back on (409 ORG_AI_DISABLED_BY_PARENT). A team without its own key for a provider uses its parent's. A saved key that no longer decrypts (a revoked per-org KMS key) answers 409 ORG_AI_KEY_UNREADABLE on platform's internal read, so the AI service reports it rather than a bare 500."
         },
         {
           "type": "text",
@@ -5760,7 +5800,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "ASK_AGENT_ENABLED",
               "true",
-              "true offers the Ask agent, with help topics one click away. It is on by default and follows the Platform model's availability, which is 24/7 by default. false offers the help topics only: no question box and no model calls. Must be exactly true or false, parsed like PLATFORM_MODEL_ENABLED; any other value refuses the platform's startup. false only hides the question box: the ask-agent service still runs, because it also hosts the Bedrock proxy that message and plugin use."
+              "true offers the Ask agent, with help topics one click away. It is on by default and follows the Platform model's availability, which is 24/7 by default. false offers the help topics only: no question box and no model calls. Must be exactly true or false, parsed like PLATFORM_MODEL_ENABLED; any other value refuses the startup of platform and ask-agent, which both read it. With false, platform hides the question box and ask-agent refuses every question (POST /ask-agent, /ask-agent/stream, /ask-agent/agent/stream) with 503 ASK_DISABLED before anything is reserved, whatever the provider or key; GET /ask-agent/availability answers { available: false, reason: 'disabled-by-deployment', requiresProvider: false }. Help topics and POST /ask-agent/feedback stay. The ask-agent service still runs, because it also hosts the Bedrock proxy that message and plugin use, which false does not touch. Docker passes it to both services; the Kubernetes targets carry it in app-env, which both read."
             ]
           ]
         },
@@ -5828,7 +5868,7 @@ export const envVariablesTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "The AI routes emit ai_requests_total{route,provider,model,outcome,key_source}. outcome is success, error, aborted, scheduled_off (the Platform model named outside its window) or ask_scheduled_off (an Ask request outside Ask's own window); neither of the last two is counted as an error. key_source is platform, org, request or unresolved, so a tenant's own key failing never pages. The Ask routes (agent, howto, howto-stream) also emit:"
+          "content": "The AI routes emit ai_requests_total{route,provider,model,outcome,key_source,code}. outcome is success, error, aborted, scheduled_off (the Platform model named outside its window), ask_scheduled_off (an Ask request outside Ask's own window) or ask_disabled (ASK_AGENT_ENABLED=false); none of the last three is counted as an error. key_source is platform, org, request or unresolved, so a tenant's own key failing never pages. code is none on success, else the failure's bounded error code (RATE_LIMIT_EXCEEDED, TIMEOUT, …) or unknown; ask-agent, pipeline and plugin generation share one emitter (api-server ai-request-metrics). The Ask routes (agent, howto, howto-stream) also emit:"
         },
         {
           "type": "list",
@@ -5836,12 +5876,18 @@ export const envVariablesTopic: HelpTopic = {
             "ai_generation_duration_seconds{route,provider,model};",
             "ai_ttft_seconds (time to the first streamed token);",
             "ask_retrieval_hits / ask_retrieval_empty_total (docs chunks retrieved per question, and questions that retrieved none);",
+            "ask_tool_calls_total{tool,outcome} (ok, declined or error: the tool threw) and ask_tool_duration_seconds{tool,outcome} (agent turns);",
+            "ask_turn_incomplete_total{route,reason}: an answer cut at the output cap (length) or an agent turn that ran out of steps while still calling tools (step-limit);",
             "the ask_docs_index_chunks gauge."
           ]
         },
         {
           "type": "text",
-          "content": "Quota refusals count on quota_denied_total{type=\"aiCalls\"}. Every target's alert-rules.yml alerts on Platform-model traffic (key_source=\"platform\"): AskErrorRatioHigh, AskLatencyHigh and AiCallsQuotaDenialsHigh. The Product health dashboard's \"Ask health\" row graphs the same series."
+          "content": "The Bedrock proxy (/internal/bedrock) emits bedrock_proxy_requests_total{caller,operation,status_class} (status_class is 2xx-style, refused, scheduled_off, unreachable or aborted) and bedrock_proxy_duration_seconds."
+        },
+        {
+          "type": "text",
+          "content": "Quota refusals count on quota_denied_total{type=\"aiCalls\"}. Every target's alert-rules.yml alerts on Platform-model traffic (key_source=\"platform\"): AskErrorRatioHigh, AskLatencyHigh, AiCallsQuotaDenialsHigh and PlatformModelThrottled (provider 429s, code=\"RATE_LIMIT_EXCEEDED\"), plus BedrockProxyCallsRefused (proxy calls answered 4xx or refused). The Product health dashboard's \"Ask health\" row graphs the same series."
         }
       ],
       "anchor": "ai-providers-optional",
@@ -5887,6 +5933,11 @@ export const envVariablesTopic: HelpTopic = {
               "NEXT_PUBLIC_API_REQUEST_TIMEOUT_MS",
               "30000",
               "Build-time. Abort (ms) for an ordinary API request. Positive integer"
+            ],
+            [
+              "NEXT_PUBLIC_STREAM_IDLE_TIMEOUT_MS",
+              "120000",
+              "Build-time. How long (ms) a streamed AI response (Ask, pipeline and plugin generation) may send nothing before the browser gives up with \"The assistant stopped responding\". The wait for the response to start is bounded by NEXT_PUBLIC_API_REQUEST_TIMEOUT_MS. Positive integer"
             ],
             [
               "NEXT_PUBLIC_QUERY_CACHE_STALE_MS",
@@ -6219,9 +6270,9 @@ export const envVariablesTopic: HelpTopic = {
               "Bounded timeout for one alert-destination delivery (and for a manual test send). Minimum 1, maximum 2147483647."
             ],
             [
-              "ALERT_EMAIL_DEDUPE_TTL_MS",
+              "ALERT_DELIVERY_DEDUPE_TTL_MS",
               "600000",
-              "At-least-once dedupe window for alert email. Alertmanager retries its webhook, so an identical (alert, recipient) inside this window is suppressed. Minimum 0, maximum 2147483647."
+              "Dedupe window for alert deliveries, shared across replicas through Redis (an in-process window without it). Each (alert fingerprint, status, startsAt, destination) is delivered once inside it, so an Alertmanager retry sends only what failed, and a re-fire after a resolve (a new startsAt) is a new delivery. Minimum 0, maximum 2147483647."
             ],
             [
               "ALERT_DESTINATION_MAX_LABEL",
@@ -7016,7 +7067,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "ASK_AVAILABILITY_RATE_LIMIT_PER_MIN",
               "30",
-              "Per-user cap (min 1) on GET /ask-agent/availability, applied on top of the per-org ASK_RATE_LIMIT_PER_MIN."
+              "Per-user cap (min 1) on GET /ask-agent/availability. The probe draws neither from the per-org ASK_RATE_LIMIT_PER_MIN (questions only) nor from apiCalls (it is a quota-exempt route)."
             ],
             [
               "ASK_DRAFT_OUTCOME_TIMEOUT_MS",

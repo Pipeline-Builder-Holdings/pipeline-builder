@@ -65,3 +65,22 @@ describe('readEveryAskAgentSetting', () => {
     resetEnvProblems();
   });
 });
+
+describe('ASK_AGENT_ENABLED', () => {
+  afterEach(() => { delete process.env.ASK_AGENT_ENABLED; });
+
+  it('defaults to true, reads exactly true|false, and a bad value refuses the boot', async () => {
+    jest.resetModules();
+    const { readEveryAskAgentSetting } = await import('../src/read-every-setting.js');
+    const { config } = await import('../src/config.js');
+    const { envProblems, resetEnvProblems } = await import('@pipeline-builder/api-core');
+    expect(config.enabled).toBe(true);
+    process.env.ASK_AGENT_ENABLED = 'false';
+    expect(config.enabled).toBe(false);
+    resetEnvProblems();
+    process.env.ASK_AGENT_ENABLED = 'off';
+    readEveryAskAgentSetting();
+    expect([...envProblems().keys()]).toContain('ASK_AGENT_ENABLED');
+    resetEnvProblems();
+  });
+});

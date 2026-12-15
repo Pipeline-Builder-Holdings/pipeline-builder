@@ -108,9 +108,9 @@ export function useBillingActions({
     finishAddonIntent();
   });
 
-  // A proposed plan switch, held while the user confirms. Unlike add-ons there's
-  // no proration-preview endpoint, so this is a plain confirm (with a downgrade
-  // warning). A brand-new subscription skips the modal — nothing to change yet.
+  // A proposed plan switch, held while the user confirms in PlanChangeModal,
+  // which prices it via `GET /billing/plan-preview` (with a downgrade warning).
+  // A brand-new subscription skips the modal — nothing to change yet.
   const [pendingPlan, setPendingPlan] = useState<Plan | null>(null);
 
   const subscribe = useMutation({

@@ -123,4 +123,16 @@ describe('<AccessDenied> says what is missing', () => {
     expect(screen.getByText(/system administrator access/i)).toBeInTheDocument();
     expect(screen.queryByText(/ask an owner or admin/i)).not.toBeInTheDocument();
   });
+
+  it('a system-org-only page says it is only available in the system organization', () => {
+    render(<AccessDenied denial={{ kind: 'systemOrg', pathname: '/dashboard/admin/runners' }} />);
+    expect(screen.getByText(/Only available in the system organization/)).toBeInTheDocument();
+    expect(screen.queryByText(/ask an owner or admin/i)).not.toBeInTheDocument();
+  });
+
+  it('a billing page on a billing-disabled install says billing is off, not that a role is missing', () => {
+    render(<AccessDenied denial={{ kind: 'billingDisabled', pathname: '/dashboard/admin/billing' }} />);
+    expect(screen.getByText(/the billing service, which is not enabled in this deployment/)).toBeInTheDocument();
+    expect(screen.queryByText(/ask an owner or admin/i)).not.toBeInTheDocument();
+  });
 });

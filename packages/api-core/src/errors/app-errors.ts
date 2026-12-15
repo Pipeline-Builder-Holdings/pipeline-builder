@@ -129,6 +129,18 @@ export class AskScheduledOffError extends AppError {
   }
 }
 
+/**
+ * 503 `ASK_DISABLED` — this deployment turned Ask off (`ASK_AGENT_ENABLED=false`
+ * on ask-agent): no question is taken, whatever the provider or key, and nothing
+ * comes back by itself. Thrown before any quota is reserved.
+ */
+export class AskDisabledError extends AppError {
+  constructor(message = 'The assistant is turned off on this deployment. The help topics cover the same material.') {
+    super(getStatusForErrorCode(ErrorCode.ASK_DISABLED), ErrorCode.ASK_DISABLED, message);
+    this.name = 'AskDisabledError';
+  }
+}
+
 /** Why an AI model's answer could not be used as a structured result. */
 export type AIOutputFailureReason = 'truncated' | 'invalid-json' | 'schema-mismatch' | 'no-output';
 

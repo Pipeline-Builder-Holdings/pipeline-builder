@@ -380,6 +380,43 @@ export enum ErrorCode {
    *  help topics stay available meanwhile. */
   ASK_SCHEDULED_OFF = 'ASK_SCHEDULED_OFF',
   COMPLIANCE_SERVICE_UNAVAILABLE = 'COMPLIANCE_SERVICE_UNAVAILABLE',
+  /** This deployment turned Ask off (`ASK_AGENT_ENABLED=false` on ask-agent): no
+   *  question is taken, whatever the provider or key. Help topics stay. */
+  ASK_DISABLED = 'ASK_DISABLED',
+  /** An AI-generated plugin deploy (`POST /plugins/deploy-generated`) whose
+   *  Dockerfile or commands break the catalog's plugin rules (422).
+   *  `details.violations` lists them. Nothing is reserved or built. */
+  PLUGIN_LINT_FAILED = 'PLUGIN_LINT_FAILED',
+  /** A runner deploy of a pipeline whose steps reference plugins that don't
+   *  resolve for the org, or that the org may not use (409). `details.unresolved`
+   *  and `details.refusals` name the steps. Nothing is queued. */
+  PIPELINE_PLUGINS_UNRESOLVED = 'PIPELINE_PLUGINS_UNRESOLVED',
+  /** A plugin build cancel for a job that already finished, failed or was
+   *  cancelled (409). `details.state` is the job's state. */
+  PLUGIN_BUILD_NOT_CANCELLABLE = 'PLUGIN_BUILD_NOT_CANCELLABLE',
+  /** A plugin build stopped because its org cancelled it (`POST /plugins/queue/:jobId/cancel`
+   *  on a running build). Terminal: the slot is refunded and the build is not retried. */
+  PLUGIN_BUILD_CANCELLED = 'PLUGIN_BUILD_CANCELLED',
+  /** An org AI key test (`POST /organization/ai-config/test`): the provider refused
+   *  the key, or the key cannot use the requested model (422). */
+  AI_KEY_INVALID = 'AI_KEY_INVALID',
+  /** An org AI key test could not reach the provider, or it throttled / failed (502). */
+  AI_PROVIDER_UNAVAILABLE = 'AI_PROVIDER_UNAVAILABLE',
+  /** A team tried to turn AI on while an ancestor org has it off (409). */
+  ORG_AI_DISABLED_BY_PARENT = 'ORG_AI_DISABLED_BY_PARENT',
+  /** An org's saved AI provider key could not be decrypted (a revoked or disabled
+   *  per-org KMS key, a corrupt blob); re-save it (409). */
+  ORG_AI_KEY_UNREADABLE = 'ORG_AI_KEY_UNREADABLE',
+  /** An AI provider key with whitespace or control characters, or too short (400). */
+  ORG_AI_KEY_INVALID = 'ORG_AI_KEY_INVALID',
+  /** An Idempotency-Key was reused with a DIFFERENT request body on the same
+   *  endpoint (422). The original's answer is not replayed and the mutation is
+   *  not run again: send a new key for a new request. */
+  IDEMPOTENCY_KEY_REUSED = 'IDEMPOTENCY_KEY_REUSED',
+  /** A pipeline's operations metadata (schedule, notification topic, KMS key, retention, variables) would fail its deploy. */
+  PIPELINE_OPERATIONS_INVALID = 'PIPELINE_OPERATIONS_INVALID',
+  /** A pipeline has more stages, or a stage more steps, than CodePipeline allows. */
+  PIPELINE_LIMIT_EXCEEDED = 'PIPELINE_LIMIT_EXCEEDED',
 }
 
 /**
@@ -523,6 +560,19 @@ export const ErrorCodeStatus: Record<ErrorCode, number> = {
   [ErrorCode.PLATFORM_MODEL_SCHEDULED_OFF]: 503,
   [ErrorCode.ASK_SCHEDULED_OFF]: 503,
   [ErrorCode.COMPLIANCE_SERVICE_UNAVAILABLE]: 503,
+  [ErrorCode.ASK_DISABLED]: 503,
+  [ErrorCode.PLUGIN_LINT_FAILED]: 422,
+  [ErrorCode.PIPELINE_PLUGINS_UNRESOLVED]: 409,
+  [ErrorCode.PLUGIN_BUILD_NOT_CANCELLABLE]: 409,
+  [ErrorCode.PLUGIN_BUILD_CANCELLED]: 409,
+  [ErrorCode.AI_KEY_INVALID]: 422,
+  [ErrorCode.AI_PROVIDER_UNAVAILABLE]: 502,
+  [ErrorCode.ORG_AI_DISABLED_BY_PARENT]: 409,
+  [ErrorCode.ORG_AI_KEY_UNREADABLE]: 409,
+  [ErrorCode.ORG_AI_KEY_INVALID]: 400,
+  [ErrorCode.IDEMPOTENCY_KEY_REUSED]: 422,
+  [ErrorCode.PIPELINE_OPERATIONS_INVALID]: 400,
+  [ErrorCode.PIPELINE_LIMIT_EXCEEDED]: 400,
 };
 
 /**

@@ -590,8 +590,13 @@ export function createAddonRoutes(): Router {
     // Credit an open offer, if this purchase plausibly answers one.
     // The purchase routes are the ONLY place a conversion is observable — an
     // offer records what we said, not what they then did — and it is best
-    // effort: a measurement row must never fail a completed purchase.
-    void attributeConversion(orgId, { kind: 'bundle', sku: bundleId });
+    // effort: a measurement row must never fail a completed purchase. Only a
+    // PAID INCREASE is a purchase: a decrease (this route sets the resulting
+    // quantity, so "reduce a pack" lands here too) or a free bundle is not a
+    // conversion, and crediting it would inflate the lift.
+    if (qty > currentQty && unitPrice > 0) {
+      void attributeConversion(orgId, { kind: 'bundle', sku: bundleId });
+    }
 
     // A combo can end even on an ADD when the new packing drops a lower-value combo
     // that shared a member. Record combo_expired for any combo the change lost.
@@ -686,11 +691,11 @@ export function createAddonRoutes(): Router {
       if (!b) return 0;
       return subscription.interval === 'annual' ? b.prices.annual : b.prices.monthly;
     };
-    const increases = items.some((i) => {
+    const paidIncreases = items.filter((i) => {
       const held = current.find((a) => a.bundleId === i.bundleId)?.quantity ?? 0;
       return (appliedQty.get(i.bundleId) ?? 0) > held && priceOf(i.bundleId) > 0;
     });
-    if (increases) {
+    if (paidIncreases.length > 0) {
       const provider = getPaymentProvider();
       const chargeable = provider.hasPaymentMethod
         ? await provider.hasPaymentMethod(subscription.externalCustomerId ?? '').catch(() => false)
@@ -723,7 +728,10 @@ export function createAddonRoutes(): Router {
     }
 
     logger.info('Add-on basket applied', { orgId, items: items.length });
-    void attributeConversion(orgId, { kind: 'bundle', sku: items.map((i) => i.bundleId).join(',') });
+    // Only the items the basket INCREASED at a price are a purchase; a basket
+    // that only lowers quantities (or adds free bundles) converts nothing.
+    const bought = paidIncreases.map((i) => i.bundleId);
+    if (bought.length > 0) void attributeConversion(orgId, { kind: 'bundle', sku: bought.join(',') });
 
     const delta = comboDelta(current, next, bundles, committed.interval);
     await recordLostCombos(orgId, delta.lostCombos, committed._id.toString(), req.user?.sub);

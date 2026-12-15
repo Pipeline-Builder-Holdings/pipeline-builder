@@ -27,6 +27,8 @@ export {
   type LeaderLockAbortReason,
 } from './leader-lock.js';
 export {
+  postSystemNotification,
+  recallSystemNotifications,
   sendSystemNotification,
   SYSTEM_NOTIFY_PATH,
   type SystemNotification,
@@ -226,6 +228,7 @@ export {
   createWebhookChannel,
   createEmailChannel,
   createChannelRegistry,
+  signWebhookBody,
   type NotificationPriority,
   type NotificationMessage,
   type ChannelTarget,
@@ -278,6 +281,9 @@ export {
   assertOrgAIEnabled,
   requireOrgAIEnabled,
   resetOrgAICache,
+  publishOrgAIChange,
+  orgAIVersionKey,
+  ORG_AI_VERSION_KEY_PREFIX,
   type OrgAIAccess,
   type OrgAIKey,
 } from './org-ai-client.js';

@@ -671,6 +671,11 @@ describe('plugin ecosystem operations', () => {
         'ai_requests_total', 'quota_denied_total{type="aiCalls"}',
         'ai_ttft_seconds_bucket', 'ask_retrieval_empty_total', 'ask_docs_index_chunks',
         'billing_invoice_ingested_total',
+        // Report AI summaries by outcome (the series behind
+        // ReportSummaryUngroundedHigh) and the two slow paths a report or a
+        // compliance scan can wedge on.
+        'report_summary_total', 'report_compose_duration_seconds_bucket',
+        'report_pdf_render_duration_seconds_bucket', 'compliance_scan_duration_seconds_bucket',
         'mongo_index_unknown', 'platform_cascade_dead_total',
         // Alert delivery. `alert_delivery_enabled` is the one panel that answers
         // "would anyone hear this?" — and `oncall_pages_total` separates an
@@ -960,7 +965,9 @@ describe('ConfigMaps survive the 256 KB annotation cap', () => {
  */
 describe('Ask alerts read series the services actually emit', () => {
   const ASK = ['AskErrorRatioHigh', 'AskLatencyHigh', 'AiCallsQuotaDenialsHigh'];
-  const METRICS_SRC = read('api/ask-agent/src/services/ai-metrics.ts');
+  // ask-agent's recordAi delegates to api-server's shared AI request metrics
+  // (also used by pipeline/plugin AiGenerationRun), which owns the label set.
+  const METRICS_SRC = read('packages/api-server/src/api/ai-request-metrics.ts');
   const ruleOf = (text: string, alert: string) => {
     const block = text.split(/\n(?= {6}- alert: )/).find((b) => b.startsWith(`      - alert: ${alert}\n`));
     return block ?? '';
@@ -972,13 +979,16 @@ describe('Ask alerts read series the services actually emit', () => {
   });
 
   it('uses the route and outcome values recordAi emits', () => {
-    for (const route of ['agent', 'howto', 'howto-stream']) {
-      expect([route, read('api/ask-agent/src/routes/agent.ts') + read('api/ask-agent/src/routes/ask.ts')])
-        .toEqual([route, expect.stringContaining(`recordAi('${route}'`)]);
-    }
+    expect(read('api/ask-agent/src/routes/agent.ts')).toContain("recordAi('agent'");
+    // The two how-to routes share one handler; its route label is one of exactly these.
+    const ask = read('api/ask-agent/src/routes/ask.ts');
+    expect(ask).toContain("const route = streamed ? 'howto-stream' : 'howto';");
+    expect(ask).toContain('recordAi(route,');
+    expect(read('api/ask-agent/src/services/ai-metrics.ts')).toContain('recordAiRequest(');
     // key_source: AIProviderErrorBurst and AskErrorRatioHigh page on
-    // key_source="platform" only, so a missing label silences both.
-    expect(METRICS_SRC).toMatch(/incCounter\('ai_requests_total', \{ route, provider, model, outcome, key_source: /);
+    // key_source="platform" only, so a missing label silences both; `code`
+    // (none | unknown | the bounded aiErrorCode) feeds PlatformModelThrottled.
+    expect(METRICS_SRC).toMatch(/incCounter\('ai_requests_total', \{ route, provider, model, outcome, key_source: [^}]*, code \}/);
     expect(METRICS_SRC).toContain("observe('ai_generation_duration_seconds', { route, provider, model }");
   });
 

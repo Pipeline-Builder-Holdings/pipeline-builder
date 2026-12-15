@@ -85,6 +85,23 @@ export interface AgentToolDeps {
   generations: TurnGenerations;
   /** Output-token cap for in-process generations. */
   maxOutputTokens: number;
+  /**
+   * Output-token cap for an in-process TEMPLATE draft (ai-core
+   * `AI_MAX_OUTPUT_TOKENS`, what pipeline generation gets): a template carries a
+   * whole pipeline `props` document, so the per-answer cap would cut it off. It
+   * pays its own slot, so the cost bound per slot is pipeline's. Defaults to
+   * {@link maxOutputTokens}.
+   */
+  templateMaxOutputTokens?: number;
+  /**
+   * When the turn's own deadline falls (epoch ms). A generating tool with less
+   * time left than {@link generationTimeoutMs} declines BEFORE it claims or
+   * charges anything: a generation the turn would abort mid-flight is one the
+   * user pays for and never sees. Unset: no deadline check.
+   */
+  turnDeadline?: number;
+  /** How long one generation may take (internal-http `GENERATION_TIMEOUT_MS`). */
+  generationTimeoutMs?: number;
   /** A retrieval happened (`answer_how_to`): how many chunks it returned, for `ask_retrieval_hits`. */
   onRetrieval?: (hits: number) => void;
   /**

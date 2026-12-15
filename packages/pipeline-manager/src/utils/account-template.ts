@@ -412,6 +412,8 @@ export interface AccountStackParamsInput extends AccountTemplateOptions {
   reportingSecretName?: string;
   /** Reporting: DORA lead time in-account (advanced_reporting). */
   dora?: boolean;
+  /** Reporting: the SNS topic the reporting alarms notify ('' / omitted = none; the alarms still show in the console). */
+  alarmTopicArn?: string;
   /** The credential secrets the key renewal rotates ([] = none). */
   renewSecretNames?: string[];
   /** An IAM permissions boundary for EVERY role ('' / omitted = none). */
@@ -684,6 +686,7 @@ export function accountStackParameters(p: AccountStackParamsInput): string[] {
     OrgId: p.orgId,
     ReportingSecretName: p.reporting ? (p.reportingSecretName ?? '') : '',
     DoraEnabled: p.dora ? 'true' : 'false',
+    AlarmTopicArn: p.reporting ? (p.alarmTopicArn ?? '') : '',
     RenewSecretNames: (p.renewSecretNames ?? []).join(','),
     PermissionsBoundaryArn: p.permissionsBoundaryArn ?? '',
   };

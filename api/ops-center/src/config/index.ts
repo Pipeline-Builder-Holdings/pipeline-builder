@@ -215,9 +215,9 @@ export const config = {
     /** Per-destination delivery timeout for the alert relay and test sends — a
      *  slow Slack tenant shouldn't hold up the relay (Alertmanager retries). */
     alertDeliveryTimeoutMs: envInt('ALERT_DELIVERY_TIMEOUT_MS', 5000, { min: 1, max: MAX_TIMER_MS }),
-    /** At-least-once dedupe window for alert email: an identical (alert,
-     *  recipient) email inside it is suppressed. */
-    alertEmailDedupeTtlMs: envInt('ALERT_EMAIL_DEDUPE_TTL_MS', 10 * 60 * 1000, { min: 0, max: MAX_TIMER_MS }),
+    /** Dedupe window for alert deliveries: each (fingerprint, status, startsAt,
+     *  destination) is delivered once inside it, across replicas via Redis. */
+    alertDeliveryDedupeTtlMs: envInt('ALERT_DELIVERY_DEDUPE_TTL_MS', 10 * 60 * 1000, { min: 0, max: MAX_TIMER_MS }),
     /** How long (ms) platform's answer to "can this deployment send email" is cached. */
     alertEmailStatusTtlMs: envInt('ALERT_EMAIL_STATUS_TTL_MS', 5 * 60 * 1000, { min: 1000, max: MAX_TIMER_MS }),
     /** Per-destination delivery health (`alert_destination_status`). */

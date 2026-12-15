@@ -26,7 +26,7 @@ import {
   PLUGIN_INTERNAL, recordAudit, sendError, sendSuccess, serviceEndpoint, serviceIdentity, SYSTEM_ACTOR_ID, SYSTEM_ORG_ID,
 } from '@pipeline-builder/api-core';
 import {
-  DEPLOY_JOB_RESULT_CODES, DEPLOY_STAGES,
+  AWS_REGION_PATTERN, DEPLOY_JOB_RESULT_CODES, DEPLOY_STAGES,
 } from '@pipeline-builder/api-core/pipeline-runners';
 import { runWithTenantContext } from '@pipeline-builder/pipeline-data';
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
@@ -50,7 +50,7 @@ const ResultBody = z.object({ code: z.enum(DEPLOY_JOB_RESULT_CODES), stage: z.en
 const RegistryBody = z.object({
   pipelineName: z.string().min(1).max(255),
   stackName: z.string().min(1).max(255),
-  region: z.string().min(1).max(30),
+  region: z.string().regex(AWS_REGION_PATTERN, 'region must be an AWS region name'),
   steps: z.array(StepManifestEntrySchema).max(MAX_MANIFEST_STEPS).optional(),
 }).strict();
 const LookupBody = z.object({ filter: z.record(z.string(), z.unknown()), context: z.unknown().optional(), releasePin: z.unknown().optional() }).strict();

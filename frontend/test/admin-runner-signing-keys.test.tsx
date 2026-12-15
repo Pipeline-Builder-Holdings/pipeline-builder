@@ -61,7 +61,7 @@ beforeEach(() => {
 
 describe('Runner signing keys (operators)', () => {
   it('is gated on orgs:read in the nav', () => {
-    expect(resolvePageGate('/dashboard/admin/runner-signing-keys')).toEqual({ permission: 'orgs:read' });
+    expect(resolvePageGate('/dashboard/admin/runner-signing-keys')).toEqual({ permission: 'orgs:read', systemOrgOnly: true });
   });
 
   it('lists each org: mode, inherited-from, active kid, age with an over-age badge, readability, runners, linking to the org', async () => {

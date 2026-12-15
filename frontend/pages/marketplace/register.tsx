@@ -1,5 +1,4 @@
 import { useState, useEffect, useCallback } from 'react';
-import Head from 'next/head';
 import { LinkButton } from '@/components/ui/LinkButton';
 import { useRouter } from 'next/router';
 import type { GetServerSideProps } from 'next';
@@ -7,7 +6,7 @@ import type { IncomingMessage } from 'http';
 import { ShoppingBag } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { useToast } from '@/components/ui/Toast';
-import { Card } from '@/components/ui/Card';
+import { AuthPageShell } from '@/components/auth/AuthPageShell';
 import { Button } from '@/components/ui/Button';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import { InlineLoading, LoadingPage, LoadingSpinner } from '@/components/ui/Loading';
@@ -215,17 +214,12 @@ export default function MarketplaceRegisterPage({ outcome }: Props) {
   if (!isInitialized && phase === 'resolving') return <LoadingPage />;
 
   return (
-    <>
-      <Head><title>AWS Marketplace — Finish setup</title></Head>
-      <div className="min-h-screen flex items-center justify-center px-4 py-10 bg-canvas">
-        <Card className="w-full max-w-md p-6">
-          <div className="flex items-center gap-2 mb-1">
-            <ShoppingBag className="w-5 h-5 text-brand" />
-            <h1 className="text-xl font-bold">Finish your AWS Marketplace setup</h1>
-          </div>
-          <div className="mt-4">{body()}</div>
-        </Card>
+    <AuthPageShell title="AWS Marketplace — Finish setup" width="md" cardClassName="p-6" centered>
+      <div className="flex items-center gap-2 mb-1">
+        <ShoppingBag className="w-5 h-5 text-brand" aria-hidden="true" />
+        <AuthPageShell.Heading className="text-xl">Finish your AWS Marketplace setup</AuthPageShell.Heading>
       </div>
-    </>
+      <div className="mt-4">{body()}</div>
+    </AuthPageShell>
   );
 }

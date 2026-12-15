@@ -1284,3 +1284,89 @@ tests:
       - eval_time: 65m
         alertname: AiCallsQuotaDenialsHigh
         exp_alerts: []
+
+  # PlatformModelThrottled: provider 429s on the Platform model fire; a tenant's
+  # own throttled key never does.
+  - interval: 1m
+    input_series:
+      - series: 'ai_requests_total{route="agent",provider="platform-bedrock",model="m",key_source="platform",outcome="error",code="RATE_LIMIT_EXCEEDED"}'
+        values: '0+1x40'
+      - series: 'ai_requests_total{route="agent",provider="anthropic",model="m",key_source="org",outcome="error",code="RATE_LIMIT_EXCEEDED"}'
+        values: '0+5x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: PlatformModelThrottled
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: ai
+              tenancy: platform
+              provider: platform-bedrock
+            exp_annotations:
+              summary: "The Platform model (platform-bedrock) is being throttled"
+              description: "15 Platform-model AI calls were refused with a provider 429 in the last 15m, sustained for 10m. On Amazon Bedrock that is this deployment's own quota for the model: request a service-quota increase for the inference profile, or move AI_BEDROCK_PROFILES to a lighter model. Tenants' own keys are not counted."
+
+  # BedrockProxyCallsRefused: a caller whose profile ask-agent does not offer.
+  - interval: 1m
+    input_series:
+      - series: 'bedrock_proxy_requests_total{caller="message",operation="converse",status_class="refused"}'
+        values: '0+1x40'
+      - series: 'bedrock_proxy_requests_total{caller="plugin",operation="converse",status_class="2xx"}'
+        values: '0+10x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: BedrockProxyCallsRefused
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: ai
+              tenancy: platform
+              caller: message
+              status_class: refused
+            exp_annotations:
+              summary: "Bedrock proxy calls from message are refused (refused)"
+              description: "15 Platform-model calls from message through ask-agent's Bedrock proxy were refused (refused) in the last 15m. `refused`: the caller asks for a profile ask-agent does not offer, so make AI_BEDROCK_PROFILES (and AWS_REGION) the same on both. `4xx`: Bedrock refused the relayed call; the ask-agent log line carries Bedrock's x-amzn-requestid beside the caller's x-request-id."
+
+  # ReportSummaryUngroundedHigh: half the answered report drafts discarded as
+  # ungrounded over an hour fires.
+  - interval: 1m
+    input_series:
+      - series: 'report_summary_total{outcome="ungrounded",trigger="schedule",provider="openai",prompt_version="report-summary@3"}'
+        values: '0+1x90'
+      - series: 'report_summary_total{outcome="ok",trigger="schedule",provider="openai",prompt_version="report-summary@3"}'
+        values: '0+1x90'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: ReportSummaryUngroundedHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: ai
+              tenancy: platform
+            exp_annotations:
+              summary: "50% of report AI summaries were discarded as ungrounded"
+              description: "Over 30% of the stakeholder-report executive summaries the model answered in the last hour contained a number the report does not hold and were discarded after the paid call. Break it down with sum by (prompt_version, provider, trigger) (increase(report_summary_total{outcome=\"ungrounded\"}[1h])); a jump right after a prompt_version change points at the prompt, otherwise at the facts the snapshot hands the model (api/reporting report-ai-summary.ts)."
+
+  # Negative controls: refusals that never reached the model (over_quota,
+  # no_ai_provider) are not in the share; and a quiet hour below the 5-draft
+  # floor stays silent even at 100% ungrounded.
+  - interval: 1m
+    input_series:
+      - series: 'report_summary_total{outcome="ok",trigger="manual",provider="openai",prompt_version="report-summary@3"}'
+        values: '0+1x90'
+      - series: 'report_summary_total{outcome="over_quota",trigger="schedule",provider="openai",prompt_version="report-summary@3"}'
+        values: '0+5x90'
+      - series: 'report_summary_total{outcome="no_ai_provider",trigger="schedule",provider="none",prompt_version="report-summary@3"}'
+        values: '0+5x90'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: ReportSummaryUngroundedHigh
+        exp_alerts: []
+  - interval: 10m
+    input_series:
+      - series: 'report_summary_total{outcome="ungrounded",trigger="manual",provider="openai",prompt_version="report-summary@3"}'
+        values: '0 0 1 1 2 2 3 3 3 3 3 3'
+    alert_rule_test:
+      - eval_time: 100m
+        alertname: ReportSummaryUngroundedHigh
+        exp_alerts: []

@@ -141,6 +141,12 @@
       ],
       "Description": "EnableReporting: resolve commit timestamps in-account for DORA lead time (advanced_reporting add-on)."
     },
+    "AlarmTopicArn": {
+      "Type": "String",
+      "Default": "",
+      "AllowedPattern": "^(arn:[a-z-]+:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256})?$",
+      "Description": "EnableReporting: the SNS topic the reporting alarms notify (setup-account --alarm-topic). Empty: the alarms still change state in the CloudWatch console, notifying nobody."
+    },
     "RenewSecretNames": {
       "Type": "String",
       "Default": "",
@@ -343,6 +349,25 @@
               "Fn::Equals": [
                 {
                   "Ref": "TemplateBucket"
+                },
+                ""
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "ReportingAlarmTopic": {
+      "Fn::And": [
+        {
+          "Condition": "ReportingOn"
+        },
+        {
+          "Fn::Not": [
+            {
+              "Fn::Equals": [
+                {
+                  "Ref": "AlarmTopicArn"
                 },
                 ""
               ]
@@ -2220,6 +2245,160 @@
         ]
       }
     },
+    "RefusedEventsMetricFilter": {
+      "Type": "AWS::Logs::MetricFilter",
+      "Condition": "ReportingOn",
+      "Properties": {
+        "LogGroupName": {
+          "Ref": "EventsLogGroup"
+        },
+        "FilterPattern": "\"Reporting ingest refused an event\"",
+        "MetricTransformations": [
+          {
+            "MetricNamespace": "PipelineBuilder/Events",
+            "MetricName": {
+              "Fn::Sub": "RefusedEvents${NameSuffix}"
+            },
+            "MetricValue": "1",
+            "DefaultValue": 0,
+            "Unit": "Count"
+          }
+        ]
+      }
+    },
+    "RefusedEventsAlarm": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Condition": "ReportingOn",
+      "Properties": {
+        "AlarmName": {
+          "Fn::Sub": "pipeline-builder-events${NameSuffix}-refused"
+        },
+        "AlarmDescription": "The reporting ingest refused events this connector forwarded; the events Lambda dropped them (they never reach the DLQ). Its log names each one.",
+        "Namespace": "PipelineBuilder/Events",
+        "MetricName": {
+          "Fn::Sub": "RefusedEvents${NameSuffix}"
+        },
+        "Statistic": "Sum",
+        "Period": 300,
+        "EvaluationPeriods": 1,
+        "Threshold": 1,
+        "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+        "TreatMissingData": "notBreaching",
+        "AlarmActions": {
+          "Fn::If": [
+            "ReportingAlarmTopic",
+            [
+              {
+                "Ref": "AlarmTopicArn"
+              }
+            ],
+            {
+              "Ref": "AWS::NoValue"
+            }
+          ]
+        },
+        "Tags": [
+          {
+            "Key": "pipeline-builder:component",
+            "Value": "account-connector"
+          }
+        ]
+      }
+    },
+    "EventsErrorsAlarm": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Condition": "ReportingOn",
+      "Properties": {
+        "AlarmName": {
+          "Fn::Sub": "pipeline-builder-events${NameSuffix}-errors"
+        },
+        "AlarmDescription": "The events Lambda has failed for 15 minutes (a revoked key, an unreachable platform): events pile up in the queue, then the DLQ.",
+        "Namespace": "AWS/Lambda",
+        "MetricName": "Errors",
+        "Dimensions": [
+          {
+            "Name": "FunctionName",
+            "Value": {
+              "Ref": "EventsFunction"
+            }
+          }
+        ],
+        "Statistic": "Sum",
+        "Period": 300,
+        "EvaluationPeriods": 3,
+        "DatapointsToAlarm": 3,
+        "Threshold": 1,
+        "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+        "TreatMissingData": "notBreaching",
+        "AlarmActions": {
+          "Fn::If": [
+            "ReportingAlarmTopic",
+            [
+              {
+                "Ref": "AlarmTopicArn"
+              }
+            ],
+            {
+              "Ref": "AWS::NoValue"
+            }
+          ]
+        },
+        "Tags": [
+          {
+            "Key": "pipeline-builder:component",
+            "Value": "account-connector"
+          }
+        ]
+      }
+    },
+    "EventDlqAgeAlarm": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Condition": "ReportingOn",
+      "Properties": {
+        "AlarmName": {
+          "Fn::Sub": "pipeline-builder-events${NameSuffix}-dlq-age"
+        },
+        "AlarmDescription": "The events DLQ holds a message older than the events Lambda's redrive ceiling (EVENT_DLQ_REDRIVE_MAX_AGE_SEC, 6 h): the Lambda no longer redrives it. Inspect it with `pipeline-manager infra redrive-events --peek`; the DLQ keeps messages 14 days.",
+        "Namespace": "AWS/SQS",
+        "MetricName": "ApproximateAgeOfOldestMessage",
+        "Dimensions": [
+          {
+            "Name": "QueueName",
+            "Value": {
+              "Fn::GetAtt": [
+                "EventDeadLetterQueue",
+                "QueueName"
+              ]
+            }
+          }
+        ],
+        "Statistic": "Maximum",
+        "Period": 300,
+        "EvaluationPeriods": 1,
+        "Threshold": 21600,
+        "ComparisonOperator": "GreaterThanThreshold",
+        "TreatMissingData": "notBreaching",
+        "AlarmActions": {
+          "Fn::If": [
+            "ReportingAlarmTopic",
+            [
+              {
+                "Ref": "AlarmTopicArn"
+              }
+            ],
+            {
+              "Ref": "AWS::NoValue"
+            }
+          ]
+        },
+        "Tags": [
+          {
+            "Key": "pipeline-builder:component",
+            "Value": "account-connector"
+          }
+        ]
+      }
+    },
     "RenewRole": {
       "Type": "AWS::IAM::Role",
       "Properties": {
@@ -3027,7 +3206,10 @@
                     "logs:DeleteRetentionPolicy",
                     "logs:TagResource",
                     "logs:UntagResource",
-                    "logs:ListTagsForResource"
+                    "logs:ListTagsForResource",
+                    "logs:PutMetricFilter",
+                    "logs:DeleteMetricFilter",
+                    "logs:DescribeMetricFilters"
                   ],
                   "Resource": [
                     {
@@ -3074,6 +3256,20 @@
                   ],
                   "Resource": {
                     "Fn::Sub": "arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:pipeline-builder-events${NameSuffix}*"
+                  }
+                },
+                {
+                  "Sid": "ConnectorAlarms",
+                  "Effect": "Allow",
+                  "Action": [
+                    "cloudwatch:PutMetricAlarm",
+                    "cloudwatch:DeleteAlarms",
+                    "cloudwatch:DescribeAlarms",
+                    "cloudwatch:TagResource",
+                    "cloudwatch:ListTagsForResource"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:pipeline-builder-events${NameSuffix}-*"
                   }
                 },
                 {

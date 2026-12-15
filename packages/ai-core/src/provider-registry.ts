@@ -33,6 +33,7 @@ import {
   bedrockKeyProblem,
   bedrockModelRegions,
   bedrockProfileFor,
+  currentAuditContext,
   envStr,
   getAIProviderModels,
   getServiceAuthHeader,
@@ -105,6 +106,10 @@ function proxiedBedrock(region: string, proxyUrl: string): (modelId: string) => 
         if (k.toLowerCase() !== 'authorization') headers[k] = v;
       }
       headers.Authorization = getServiceAuthHeader({ serviceName: serviceIdentity(), role: 'member' });
+      // The calling request's id, so the proxy logs this call (and Bedrock's own
+      // request id) against the turn or draft that caused it.
+      const requestId = currentAuditContext()?.requestId;
+      if (requestId) headers['x-request-id'] = requestId;
       return globalThis.fetch(input, { ...init, headers });
     },
   });

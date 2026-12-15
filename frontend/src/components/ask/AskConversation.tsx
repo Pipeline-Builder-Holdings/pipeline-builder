@@ -2,9 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { memo, type Ref } from 'react';
-import { AlertTriangle, Check, Clock, Sparkles, ThumbsUp, ThumbsDown } from 'lucide-react';
+import { AlertTriangle, Check, Clock, Copy, Sparkles, ThumbsUp, ThumbsDown, X } from 'lucide-react';
+import { useCopyToClipboard } from '@/hooks/useCopyToClipboard';
+import { COPY_FEEDBACK_RESET_MS } from '@/lib/constants';
+import type { AskFeedbackReason } from '@/lib/api/domains/ask';
 import { AIServedBy } from '@/components/ui/AIServedBy';
 import { READ_ONLY_REASON } from '@/components/ui/ReadOnlyNotice';
+import { AskAnswer } from './AskAnswer';
 import { AskSources, sourcesByDoc } from './AskSources';
 import { EXAMPLES, type ChatMessage } from './ask-chat';
 import type { Proposal } from './proposal';
@@ -34,9 +38,35 @@ interface AskConversationProps {
   commitAllowed: (p: Proposal) => boolean;
   onSend: (question: string) => void;
   onRate: (index: number, rating: 'up' | 'down', sources: string[]) => void;
+  /** The optional reason chosen after a thumbs-down. */
+  onReason: (index: number, reason: AskFeedbackReason, sources: string[]) => void;
   onCommit: (index: number) => void;
   onDismiss: (index: number) => void;
   onClose: () => void;
+}
+
+/** The optional reasons offered after a thumbs-down, in display order. */
+const REASONS: ReadonlyArray<{ value: AskFeedbackReason; label: string }> = [
+  { value: 'wrong', label: 'Wrong' },
+  { value: 'outdated', label: 'Outdated' },
+  { value: 'unanswered', label: "Didn't answer" },
+];
+
+/** Copies a settled answer's text; says Copied / Failed briefly. */
+function CopyAnswerButton({ text }: { text: string }) {
+  const { state, copy } = useCopyToClipboard(COPY_FEEDBACK_RESET_MS);
+  const Icon = state === 'copied' ? Check : state === 'failed' ? X : Copy;
+  return (
+    <button
+      type="button"
+      onClick={() => { void copy(text); }}
+      aria-label="Copy answer"
+      title={state === 'copied' ? 'Copied' : state === 'failed' ? 'Copy failed' : 'Copy answer'}
+      className="p-1 rounded text-fg-muted hover:text-fg transition-colors"
+    >
+      <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+    </button>
+  );
 }
 
 interface AskMessageProps {
@@ -45,6 +75,7 @@ interface AskMessageProps {
   isReadOnly: boolean;
   commitAllowed: (p: Proposal) => boolean;
   onRate: (index: number, rating: 'up' | 'down', sources: string[]) => void;
+  onReason: (index: number, reason: AskFeedbackReason, sources: string[]) => void;
   onCommit: (index: number) => void;
   onDismiss: (index: number) => void;
   onClose: () => void;
@@ -55,7 +86,7 @@ interface AskMessageProps {
  * LAST message only, and the panel's callbacks are stable, so a settled bubble
  * — with its sources, footer and proposal diff — is not re-rendered per token.
  */
-const AskMessage = memo(function AskMessageBubble({ message: m, index: i, isReadOnly, commitAllowed, onRate, onCommit, onDismiss, onClose }: AskMessageProps) {
+const AskMessage = memo(function AskMessageBubble({ message: m, index: i, isReadOnly, commitAllowed, onRate, onReason, onCommit, onDismiss, onClose }: AskMessageProps) {
   // Feedback names the cited DOCS, one per doc — the doc is what gets fixed.
   const ratedDocs = () => sourcesByDoc(m.sources ?? []).map((s) => s.doc);
   return (
@@ -68,10 +99,26 @@ const AskMessage = memo(function AskMessageBubble({ message: m, index: i, isRead
         }
         style={m.role === 'user' ? { background: 'var(--pb-brand-solid)' } : undefined}
       >
-        <div className="whitespace-pre-wrap break-words">
-          {m.content}
-          {m.pending && <span className="inline-block w-2 h-4 ml-0.5 align-text-bottom animate-pulse bg-current opacity-60" />}
-        </div>
+        {/* A settled answer renders its Markdown; a streaming one stays plain
+            text until it settles, so a half-open code fence does not flicker. */}
+        {m.role === 'assistant' && !m.pending && m.content ? (
+          <AskAnswer content={m.content} />
+        ) : (
+          <div className="whitespace-pre-wrap break-words">
+            {m.content}
+            {m.pending && <span className="inline-block w-2 h-4 ml-0.5 align-text-bottom animate-pulse bg-current opacity-60" />}
+          </div>
+        )}
+        {m.role === 'assistant' && m.hadProposal && !m.proposal && (
+          <p className="mt-1 text-2xs text-fg-subtle">
+            The draft from this answer isn&apos;t kept after closing Ask — ask again to re-draft it.
+          </p>
+        )}
+        {m.role === 'assistant' && !m.pending && m.incomplete && (
+          <p className="mt-1 text-2xs text-fg-subtle">
+            Answer cut short. Ask a narrower question, or ask for the rest in a new message.
+          </p>
+        )}
         {m.sources && m.sources.length > 0 && (
           <AskSources sources={m.sources} onNavigate={onClose} />
         )}
@@ -80,7 +127,8 @@ const AskMessage = memo(function AskMessageBubble({ message: m, index: i, isRead
             tell us about itself. Shown once the answer has settled, so it never
             appears beside a half-streamed sentence. */}
         {m.role === 'assistant' && !m.pending && m.content && (
-          <div className="mt-2 flex items-center gap-2">
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <CopyAnswerButton text={m.content} />
             {m.rated ? (
               <span className="text-2xs text-fg-muted inline-flex items-center gap-1">
                 <Check className="w-3 h-3" aria-hidden="true" />
@@ -107,6 +155,20 @@ const AskMessage = memo(function AskMessageBubble({ message: m, index: i, isRead
                 </button>
               </>
             )}
+            {m.rated === 'down' && !m.ratedReason && (
+              <div role="group" aria-label="What was wrong?" className="flex flex-wrap items-center gap-1">
+                {REASONS.map((r) => (
+                  <button
+                    key={r.value}
+                    type="button"
+                    onClick={() => onReason(i, r.value, ratedDocs())}
+                    className="px-2 py-0.5 rounded-full border border-default text-2xs text-fg-muted hover:border-brand hover:text-brand transition-colors"
+                  >
+                    {r.label}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         )}
         {m.proposal && (
@@ -128,7 +190,7 @@ const AskMessage = memo(function AskMessageBubble({ message: m, index: i, isRead
 
 /** The Ask transcript: the availability notice, example prompts, the bubbles, and the turn's error. */
 export function AskConversation({
-  scrollRef, messages, error, notice, sendBlocked, isReadOnly, noProviderHint, commitAllowed, onSend, onRate, onCommit, onDismiss, onClose,
+  scrollRef, messages, error, notice, sendBlocked, isReadOnly, noProviderHint, commitAllowed, onSend, onRate, onReason, onCommit, onDismiss, onClose,
 }: AskConversationProps) {
   return (
     <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto space-y-4 pr-1">
@@ -171,6 +233,7 @@ export function AskConversation({
           isReadOnly={isReadOnly}
           commitAllowed={commitAllowed}
           onRate={onRate}
+          onReason={onReason}
           onCommit={onCommit}
           onDismiss={onDismiss}
           onClose={onClose}

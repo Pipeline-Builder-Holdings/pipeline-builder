@@ -28,11 +28,13 @@
  * path and the audit row.
  */
 
-import { PLATFORM_INTERNAL, contractErrorMessage, isServicePrincipal, parseContractParams, sendError, sendSuccess } from '@pipeline-builder/api-core';
-import type { Request, Response } from 'express';
+import { ErrorCode, PLATFORM_INTERNAL, contractErrorMessage, parseContractParams, sendError, sendSuccess } from '@pipeline-builder/api-core';
 import { audit } from '../helpers/audit.js';
 import { withController } from '../helpers/controller-helper.js';
+import { scopedOrg } from '../helpers/internal-scope.js';
+import { incCounter } from '../observability/metrics.js';
 import { organizationService } from '../services/index.js';
+import { OrgAIKeyUnreadableError } from '../services/org-errors.js';
 
 /**
  * Params are validated by the endpoints' contracts (api-core `PLATFORM_INTERNAL`):
@@ -40,51 +42,81 @@ import { organizationService } from '../services/index.js';
  * one of the catalog's BYOK providers — the same list the write side stores
  * (services/organization-ai-secrets.ts). The Platform model's provider
  * (`platform-bedrock`) is not in it: it never takes an org key.
+ *
+ * HIERARCHY. Both reads are lineage-aware (services/organization-ai-config.ts): a
+ * team is off when an ancestor turned AI off, and uses the nearest ancestor's key
+ * when it holds none of its own. A key read's audit row is filed against the HOLDER
+ * (`affectedOrgId`, `details.sourceOrgId`), whose key it is.
+ *
+ * METRICS. `platform_org_ai_access_reads_total{result}` and
+ * `platform_org_ai_key_reads_total{provider,result}`, result `ok | not_found |
+ * forbidden` (+ `unreadable` for a key that does not decrypt).
  */
 const { orgAIAccess: ACCESS, orgAIKey: KEY } = PLATFORM_INTERNAL;
 
-/** The path org, normalized, when the caller's token is scoped to it; else answers and returns undefined. */
-function scopedOrg(req: Request, res: Response): string | undefined {
-  // The ACCESS params are the org alone, so a key read's provider is not judged
-  // here: an unscoped token must meet the 403 before a provider 400.
-  const params = parseContractParams(ACCESS, req);
-  if (!params.ok) {
-    sendError(res, 400, contractErrorMessage(params));
-    return undefined;
-  }
-  const { orgId } = params.value;
-  if (!isServicePrincipal(req) || String(req.user?.organizationId ?? '').toLowerCase() !== orgId) {
-    sendError(res, 403, 'The service token must be scoped to the organization it asks about');
-    return undefined;
-  }
-  return orgId;
-}
+const ACCESS_METRIC = 'platform_org_ai_access_reads_total';
+const KEY_METRIC = 'platform_org_ai_key_reads_total';
 
 /** GET /internal/ai/access/:orgId → `{ aiEnabled, providers }`. */
 export const getOrgAIAccess = withController('Org AI access', async (req, res) => {
-  const orgId = scopedOrg(req, res);
+  // The ACCESS params are the org alone, so a key read's provider is not judged
+  // in the scope check: an unscoped token meets the 403 before a provider 400.
+  const orgId = scopedOrg(ACCESS, req, res, () => incCounter(ACCESS_METRIC, { result: 'forbidden' }));
   if (!orgId) return;
   const access = await organizationService.getAIAccess(orgId);
-  if (!access) return sendError(res, 404, 'Organization not found');
+  if (!access) {
+    incCounter(ACCESS_METRIC, { result: 'not_found' });
+    return sendError(res, 404, 'Organization not found');
+  }
+  incCounter(ACCESS_METRIC, { result: 'ok' });
   sendSuccess(res, 200, access);
 });
 
 /** GET /internal/ai/keys/:orgId/:provider → `{ provider, apiKey, region? }` (audited, never logged). */
 export const getOrgAIKey = withController('Org AI key', async (req, res) => {
-  const orgId = scopedOrg(req, res);
+  // The provider label is the raw path value only once the contract accepted it.
+  const rawProvider = typeof req.params?.provider === 'string' ? req.params.provider : 'unknown';
+  const orgId = scopedOrg(ACCESS, req, res, () => incCounter(KEY_METRIC, { provider: providerLabel(rawProvider), result: 'forbidden' }));
   if (!orgId) return;
   const params = parseContractParams(KEY, req);
   if (!params.ok) return sendError(res, 400, contractErrorMessage(params));
   const { provider } = params.value;
 
-  const stored = await organizationService.readAIProviderKey(orgId, provider);
-  if (!stored) return sendError(res, 404, 'The organization has no key for this provider');
+  let stored: Awaited<ReturnType<typeof organizationService.readAIProviderKey>>;
+  try {
+    stored = await organizationService.readAIProviderKey(orgId, provider);
+  } catch (err) {
+    if (!(err instanceof OrgAIKeyUnreadableError)) throw err;
+    incCounter(KEY_METRIC, { provider, result: 'unreadable' });
+    audit(req, 'org.ai-key.read', {
+      targetType: 'organization',
+      targetId: orgId,
+      affectedOrgId: err.sourceOrgId,
+      outcome: 'failure',
+      details: { provider, outcome: 'unreadable', sourceOrgId: err.sourceOrgId },
+    });
+    return sendError(
+      res, 409,
+      'The organization\'s saved key for this provider could not be decrypted; an administrator must re-save it in Settings',
+      ErrorCode.ORG_AI_KEY_UNREADABLE,
+    );
+  }
+  if (!stored) {
+    incCounter(KEY_METRIC, { provider, result: 'not_found' });
+    return sendError(res, 404, 'The organization has no key for this provider');
+  }
 
+  incCounter(KEY_METRIC, { provider, result: 'ok' });
   audit(req, 'org.ai-key.read', {
     targetType: 'organization',
     targetId: orgId,
-    affectedOrgId: orgId,
-    details: { provider, ...(stored.region ? { region: stored.region } : {}) },
+    affectedOrgId: stored.sourceOrgId,
+    details: { provider, ...(stored.region ? { region: stored.region } : {}), sourceOrgId: stored.sourceOrgId },
   });
   sendSuccess(res, 200, { provider, apiKey: stored.apiKey, ...(stored.region ? { region: stored.region } : {}) });
 });
+
+/** A bounded metric label for a provider path value the contract has not judged yet. */
+function providerLabel(raw: string): string {
+  return KEY.params!.safeParse({ orgId: '0'.repeat(24), provider: raw }).success ? raw : 'invalid';
+}

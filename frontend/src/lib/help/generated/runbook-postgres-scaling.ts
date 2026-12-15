@@ -1,6 +1,6 @@
 // GENERATED FROM docs/runbooks/postgres-scaling.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 93de13c60739c5e3dc6a9920a2a23b061bcf80d1eb4bb3578d48c0876439870a
+// SOURCE-SHA256: 928483df10c01358ee3857f2887f675f4c796a0e392916d756704b474fc105a2
 // SPDX-License-Identifier: Apache-2.0
 import { Gauge } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -603,6 +603,10 @@ export const runbookPostgresScalingTopic: HelpTopic = {
               "Correct behaviour. If it dominates, DB_READ_WRITE_PIN_TTL_SECONDS is too long for the traffic"
             ]
           ]
+        },
+        {
+          "type": "text",
+          "content": "What is routed. Every CrudService list read (find, findFirst, findPaginated, count, findDeleted) and every report read (the shared report() helper, DORA, flaky stages, last deploy, plugin runtime, analytics, delivery, security) goes through the read path and never marks the request as having written, so a plain GET does not set the org's write pin. findById stays on the primary on purpose: it is the read half of update / delete."
         },
         {
           "type": "text",

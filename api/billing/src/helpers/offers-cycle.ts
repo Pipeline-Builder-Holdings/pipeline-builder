@@ -30,7 +30,7 @@ import {
   type OfferCandidate,
 } from './offers-gates.js';
 import { evaluateUsage, isDisengaging, type ProfileLike } from './offers-rules.js';
-import { Offer, type OfferStatus, type SuppressionReason } from '../models/offer.js';
+import { Offer, type OfferSignal, type OfferStatus, type SuppressionReason } from '../models/offer.js';
 
 const logger = createLogger('offers-cycle');
 
@@ -67,6 +67,8 @@ export interface CycleDecision {
   holdUntil?: Date;
   holdout: boolean;
   expiresAt?: Date;
+  /** The frustration signal as this decision saw it, recorded on the row. */
+  signal?: OfferSignal;
 }
 
 /**
@@ -188,19 +190,6 @@ export function decideForAccount(facts: AccountFacts, opts?: {
 export const FRUSTRATION_CONFIDENCE_FLOOR = 0.6;
 
 /**
- * The refusals {@link decideForAccount} reaches BEFORE its model gate (steps
- * 1–5): final whatever the frustration signal says, so the signal need not be
- * read for them. Kept beside the gate order it mirrors.
- */
-export const REFUSED_BEFORE_THE_MODEL: ReadonlySet<SuppressionReason> = new Set<SuppressionReason>([
-  'offers_disabled_instance',
-  'offers_disabled_account',
-  'holdout',
-  'quiet_period',
-  'incomplete_profile',
-]);
-
-/**
  * Persist one decision, idempotently.
  *
  * The unique `(orgId, cycleKey)` index is the per-cycle idempotency key: a
@@ -244,6 +233,7 @@ export async function recordDecision(
       ...(decision.reason ? { suppressedReason: decision.reason } : {}),
       ...(decision.holdUntil ? { holdUntil: decision.holdUntil } : {}),
       holdout: decision.holdout,
+      ...(decision.signal ? { signal: decision.signal } : {}),
       source,
       actorId: decidedBy,
       cycleKey,

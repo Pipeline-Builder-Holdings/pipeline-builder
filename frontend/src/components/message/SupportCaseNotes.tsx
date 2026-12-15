@@ -9,6 +9,7 @@ import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import api from '@/lib/api';
 import { useMutation } from '@/hooks/useMutation';
 import type { SupportCaseNote } from '@/types';
+import { formatDateTime } from '@/lib/format';
 
 /** Matches the server's bound; a working note, not a field. */
 const NOTE_MAX = 5000;
@@ -123,7 +124,7 @@ export function SupportCaseNotes({ threadId, caseNumber }: SupportCaseNotesProps
               <div className="flex-1 min-w-0">
                 <p className="whitespace-pre-wrap break-words">{n.content}</p>
                 <p className="text-fg-muted">
-                  {n.createdBy} · {new Date(n.createdAt).toLocaleString()}
+                  {n.createdBy} · {formatDateTime(n.createdAt)}
                 </p>
               </div>
               <Button

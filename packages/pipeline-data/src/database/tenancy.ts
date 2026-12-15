@@ -106,6 +106,24 @@ export function runWithTenantContext<T>(ctx: TenantContext, fn: () => T): T {
   return tenantContext.run(ctx, fn);
 }
 
+/**
+ * Run `fn` under a SYSADMIN scope for a widened READ (a parent-org list, a
+ * multi-org report rollup), carrying the surrounding request's
+ * `mayHaveWritten` flag into the new scope.
+ *
+ * A bare `runWithTenantContext({ isSuperAdmin: true }, fn)` starts a FRESH
+ * context whose flag is unset, so a widened read issued after the request has
+ * written would be routed to a replica that may not have replayed that write —
+ * the read-your-writes bug {@link chooseReadTarget} exists to prevent.
+ */
+export function runAsSysadminRead<T>(fn: () => T): T {
+  const outer = tenantContext.getStore();
+  return tenantContext.run(
+    { isSuperAdmin: true, ...(outer?.mayHaveWritten ? { mayHaveWritten: true } : {}) },
+    fn,
+  );
+}
+
 /** Read the current tenant context. Returns undefined outside an
  *  `runWithTenantContext` scope (e.g. background workers, migrations). */
 export function getTenantContext(): TenantContext | undefined {
@@ -197,26 +215,36 @@ export async function withTenantTx<T>(
  * COMMIT/ROLLBACK). The driver binds the values as parameters, so a hostile
  * org_id can't break out of the GUC syntax.
  *
- * The statement_timeout GUC bounds a runaway query so it can't hold a pooled
- * connection open indefinitely (`SET LOCAL statement_timeout = $1` is rejected
- * by Postgres, hence set_config with a bound ms value). Included in the same
- * statement when enabled (>0), dropped entirely when disabled (0).
+ * The timeout GUCs keep one request from holding a pooled connection (and its
+ * locks) open indefinitely. Each is included when enabled (>0) and dropped
+ * entirely when disabled (0); `SET LOCAL x = $1` is rejected by Postgres, hence
+ * set_config with a bound ms value.
+ *  - statement_timeout bounds a single runaway statement;
+ *  - idle_in_transaction_session_timeout bounds the gaps BETWEEN statements: a
+ *    handler that awaits another service (or a slow hook loop) inside the
+ *    transaction would otherwise keep the connection idle-in-transaction, and
+ *    its row/advisory locks held, with no limit;
+ *  - lock_timeout bounds a lock wait (`FOR UPDATE`, `pg_advisory_xact_lock`), so
+ *    one stuck holder cannot turn every waiter into a 30s statement timeout.
+ *    A wait that hits it raises SQLSTATE 55P03, which api-server's error
+ *    handler answers 503 with Retry-After.
  */
 async function setTransactionGucs(
   tx: { execute: (query: ReturnType<typeof sql>) => Promise<unknown> },
   orgId: string,
   isSuperAdmin: 'true' | 'false',
 ): Promise<void> {
-  const statementTimeoutMs = pipelineDataConfig.database.statementTimeoutMs;
-  if (statementTimeoutMs > 0) {
-    await tx.execute(
-      sql`SELECT set_config('app.org_id', ${orgId}, true), set_config('app.is_sysadmin', ${isSuperAdmin}, true), set_config('statement_timeout', ${String(statementTimeoutMs)}, true)`,
-    );
-  } else {
-    await tx.execute(
-      sql`SELECT set_config('app.org_id', ${orgId}, true), set_config('app.is_sysadmin', ${isSuperAdmin}, true)`,
-    );
+  const { statementTimeoutMs, idleInTransactionTimeoutMs, lockTimeoutMs } = pipelineDataConfig.database;
+  const settings = [
+    sql`set_config('app.org_id', ${orgId}, true)`,
+    sql`set_config('app.is_sysadmin', ${isSuperAdmin}, true)`,
+  ];
+  if (statementTimeoutMs > 0) settings.push(sql`set_config('statement_timeout', ${String(statementTimeoutMs)}, true)`);
+  if (idleInTransactionTimeoutMs > 0) {
+    settings.push(sql`set_config('idle_in_transaction_session_timeout', ${String(idleInTransactionTimeoutMs)}, true)`);
   }
+  if (lockTimeoutMs > 0) settings.push(sql`set_config('lock_timeout', ${String(lockTimeoutMs)}, true)`);
+  await tx.execute(sql`SELECT ${sql.join(settings, sql`, `)}`);
 }
 
 /**

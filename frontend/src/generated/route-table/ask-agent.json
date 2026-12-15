@@ -106,12 +106,9 @@
     "scopes": [],
     "audit": [],
     "quota": {
-      "metered": [
-        "apiCalls"
-      ],
-      "checked": [
-        "apiCalls"
-      ]
+      "metered": [],
+      "checked": [],
+      "exempt": true
     }
   },
   {
@@ -209,12 +206,9 @@
     "scopes": [],
     "audit": [],
     "quota": {
-      "metered": [
-        "apiCalls"
-      ],
-      "checked": [
-        "apiCalls"
-      ]
+      "metered": [],
+      "checked": [],
+      "exempt": true
     }
   },
   {

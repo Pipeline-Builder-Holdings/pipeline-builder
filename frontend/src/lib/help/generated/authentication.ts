@@ -1,6 +1,6 @@
 // GENERATED FROM docs/authentication.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 254b15e7f24b28185deeba30feb48e2f34842da38756956dc492af8059ad4831
+// SOURCE-SHA256: 797c1a5befdae3e392eacf1f85b784f674443a3a7f43d4a85ba4bb1e456834d2
 // SPDX-License-Identifier: Apache-2.0
 import { Lock } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -2983,6 +2983,12 @@ export const authenticationTopic: HelpTopic = {
             [
               "Members: add, bulk-add, remove, deactivate, activate",
               "/organization/:id/members…",
+              "By policy",
+              "allowed"
+            ],
+            [
+              "Domain join: approve or deny a join request; change a domain's join mode (+ step-up)",
+              "POST /organization/:id/join-requests/:reqId/:decision, PATCH /organization/:id/domains/:domainId",
               "By policy",
               "allowed"
             ],

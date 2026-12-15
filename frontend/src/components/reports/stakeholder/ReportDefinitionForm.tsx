@@ -3,6 +3,7 @@
 
 import type { WeekStart } from '@pipeline-builder/api-core';
 import { useState } from 'react';
+import Link from 'next/link';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Checkbox } from '@/components/ui/Checkbox';
@@ -13,6 +14,7 @@ import { Select } from '@/components/ui/Select';
 import { useFormState } from '@/hooks/useFormState';
 import { useOrgKeyProviders } from '@/hooks/useOrgKeyProviders';
 import { AI_PROVIDER_NAMES } from '@/lib/ai-constants';
+import { orgSettingsHref } from '@/lib/org-settings-sections';
 import api from '@/lib/api';
 import type {
   ReportCadence,
@@ -294,6 +296,13 @@ export function ReportDefinitionForm({
             )}
           </Select>
         </FormField>
+        {/* Only "None" is offered: say why, and where a key is added. */}
+        {orgKeys.data?.loaded && savedKeys.length === 0 && (
+          <p className="text-xs text-fg-muted" data-testid="ai-provider-none-saved">
+            No organization AI key is saved, so scheduled drafts are off. An organization administrator can add one
+            in <Link href={orgSettingsHref('ai')} className="text-link">AI providers settings</Link>.
+          </p>
+        )}
         {staleProvider && (
           <p className="text-xs text-warning-strong" role="alert" data-testid="ai-provider-stale">
             {AI_PROVIDER_NAMES[staleProvider] ?? staleProvider} no longer has an organization key, so scheduled drafts are

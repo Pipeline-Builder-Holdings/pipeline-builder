@@ -400,7 +400,7 @@ export default function CreatePipelineModal({
 
   const tabs = (
     <div className="px-6">
-      <TabBar
+      <TabBar ariaLabel="Ways to create a pipeline"
         items={tabItems}
         activeId={activeTab}
         onSelect={(id) => setActiveTab(id as CreatePipelineTab)}

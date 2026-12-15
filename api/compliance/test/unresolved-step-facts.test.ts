@@ -50,7 +50,7 @@ function chain(terminal: () => Promise<unknown[]>): Record<string, unknown> {
 }
 
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({ recordAudit: jest.fn() }));
-jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', { incCounter: () => undefined }));
+jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', { incCounter: () => undefined, observe: () => undefined }));
 jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@pipeline-builder/pipeline-data', {
   schema: {
     complianceScan: { id: 'c_id', status: 'c_status' },
@@ -107,7 +107,7 @@ describe('unresolved step facts never read as a pass', () => {
       [{ id: 'scan-1' }], // progress
       [{ id: 'scan-1' }], // completed
     ];
-    selectResults = [[{ id: 'pl-1', pipelineName: 'web', props: {} }]];
+    selectResults = [[{ n: 1 }], [{ id: 'pl-1', pipelineName: 'web', props: {} }]];
 
     await executeScan('scan-1');
 

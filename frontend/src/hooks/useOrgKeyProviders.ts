@@ -41,11 +41,13 @@ export function useOrgKeyProviders() {
     try {
       const cfg = (await api.getOrgAIConfig({ signal })).data;
       const statuses = cfg?.providers ?? {};
+      // A team also runs on the keys it inherits from its parent organization.
+      const inherited = cfg?.inherited?.providers ?? {};
       // The BYOK ids only: the Platform model is never an org key.
       const providers = AI_KEY_PROVIDER_IDS
-        .filter((id) => statuses[id]?.configured)
+        .filter((id) => statuses[id]?.configured || inherited[id])
         .map((id) => {
-          const region = statuses[id]?.region;
+          const region = statuses[id]?.configured ? statuses[id]?.region : inherited[id]?.region;
           return { id, name: AI_PROVIDER_NAMES[id] ?? id, ...(region ? { region } : {}), label: orgKeyProviderLabel(id, region) };
         });
       return { enabled: cfg?.aiEnabled !== false, loaded: true, providers };

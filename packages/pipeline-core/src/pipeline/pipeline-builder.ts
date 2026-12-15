@@ -5,6 +5,7 @@ import { createLogger, type ActiveStepExemption } from '@pipeline-builder/api-co
 import { PIPELINE_ID_TAG } from '@pipeline-builder/api-core/pipeline-runners';
 import { Duration, RemovalPolicy, Stack, Tags } from 'aws-cdk-lib';
 import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
+import * as cwActions from 'aws-cdk-lib/aws-cloudwatch-actions';
 import { BuildSpec, type IBuildImage } from 'aws-cdk-lib/aws-codebuild';
 import { PipelineNotificationEvents, PipelineType, Variable } from 'aws-cdk-lib/aws-codepipeline';
 import * as events from 'aws-cdk-lib/aws-events';
@@ -15,11 +16,12 @@ import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as sns from 'aws-cdk-lib/aws-sns';
 import { CodePipeline, type CodeBuildOptions } from 'aws-cdk-lib/pipelines';
 import { Construct } from 'constructs';
-import { describeDeployAttribution } from './deploy-attribution.js';
+import { codePipelineStageName, describeDeployAttribution } from './deploy-attribution.js';
+import { describeOperationsMetadata } from './operations-metadata.js';
 import { PipelineConfiguration } from './pipeline-configuration.js';
 import { PluginLookup } from './plugin-lookup.js';
 import { SourceBuilder } from './source-builder.js';
-import { StageBuilder } from './stage-builder.js';
+import { assertPipelineLimits, StageBuilder } from './stage-builder.js';
 import { StepManifestRecorder } from './step-manifest-recorder.js';
 import type { StageOptions, SynthOptions } from './step-types.js';
 import { Config, CoreConstants, isReservedTagKey } from '../config/app-config.js';
@@ -53,7 +55,7 @@ import { selfMutationPartialBuildSpec } from '../core/self-mutation.js';
 import type { StepManifestEntry } from '../core/step-manifest.js';
 import { resolvePipelineProps } from '../template/pipeline-props.js';
 
-/** `operations.notificationevents` names (case-insensitive) → the CodePipeline notification event. */
+/** `aws:cdk:notifications:events` names (case-insensitive) → the CodePipeline notification event. */
 const PIPELINE_EVENTS = {
   FAILED: PipelineNotificationEvents.PIPELINE_EXECUTION_FAILED,
   SUCCEEDED: PipelineNotificationEvents.PIPELINE_EXECUTION_SUCCEEDED,
@@ -299,6 +301,16 @@ export class PipelineBuilder extends Construct {
     // same implementation the API's `?resolve=true` and `--show-resolved` use.
     props = resolvePipelineProps(props);
 
+    // The operations metadata (schedule, notification topic/events, KMS key,
+    // retention, variables), checked on the RESOLVED props — the API checks it
+    // at save too, but skips a `{{ … }}` value it cannot resolve. A bad value
+    // fails here, not mid-way through a CloudFormation update.
+    const operations = describeOperationsMetadata(props);
+    if (operations.errors.length > 0) {
+      throw new Error(`PIPELINE_OPERATIONS_INVALID: ${operations.errors.map((e) => e.message).join('; ')}`);
+    }
+    for (const w of operations.warnings) createLogger('pipeline-builder').warn(w.message);
+
     // Apply platform-sourced registry overrides BEFORE any Config.get('registry')
     // (plugin/default build-image resolution below) so the synth uses the pull
     // host the platform deploys against, not the in-cluster env default. The CLI
@@ -532,6 +544,8 @@ export class PipelineBuilder extends Construct {
 
       // Build the internal pipeline before accessing its properties
       this.pipeline.buildPipeline();
+      // CodePipeline's structural limits, on what was really built (asset fan-out included).
+      assertPipelineLimits(this.pipeline.pipeline, (props.stages ?? []).map((st) => codePipelineStageName(st)));
 
       // PLATFORM_SECRET_NAME is injected into the CodeBuild environment above,
       // but the synth process reads that secret itself with the AWS SDK
@@ -582,8 +596,14 @@ export class PipelineBuilder extends Construct {
 
       // ── SNS Notifications ──
       const notificationTopicArn = meta[MetadataKeys.NOTIFICATION_TOPIC_ARN];
-      if (typeof notificationTopicArn === 'string') {
-        const topic = sns.Topic.fromTopicArn(this, 'NotificationTopic', notificationTopicArn);
+      const executionEvents = isTrue(meta[MetadataKeys.ENABLE_EXECUTION_EVENTS]);
+      const topic = typeof notificationTopicArn === 'string'
+        ? sns.Topic.fromTopicArn(this, 'NotificationTopic', notificationTopicArn)
+        : undefined;
+      // With execution events on, the ExecutionEventRule below forwards every
+      // state change (failed and succeeded included) to the same topic, so the
+      // notification rule would only send each of those twice.
+      if (topic && !executionEvents) {
         const notificationEvents = parseNotificationEvents(meta[MetadataKeys.NOTIFICATION_EVENTS])
           .map(pipelineEvent)
           .filter((e): e is PipelineNotificationEvents => e !== undefined);
@@ -604,7 +624,7 @@ export class PipelineBuilder extends Construct {
       // ── Execution Event Tracking (forward pipeline state changes to SNS) ──
       // `isTrue`, not truthiness: `"false"` is a truthy string, so the metadata
       // `"aws:cdk:operations:executionevents": "false"` used to CREATE the rule.
-      if (isTrue(meta[MetadataKeys.ENABLE_EXECUTION_EVENTS]) && typeof notificationTopicArn === 'string') {
+      if (executionEvents && typeof notificationTopicArn === 'string') {
         new events.Rule(this, 'ExecutionEventRule', {
           eventPattern: {
             source: ['aws.codepipeline'],
@@ -621,7 +641,7 @@ export class PipelineBuilder extends Construct {
       // Same trap: `"aws:cdk:operations:metrics": "false"` created the alarm.
       const enableMetrics = isTrue(this.config.metadata.merged[MetadataKeys.ENABLE_METRICS]);
       if (enableMetrics) {
-        new cloudwatch.Alarm(this, 'PipelineFailureAlarm', {
+        const alarm = new cloudwatch.Alarm(this, 'PipelineFailureAlarm', {
           metric: new cloudwatch.Metric({
             namespace: 'AWS/CodePipeline',
             metricName: 'FailedPipelineExecutionCount',
@@ -635,6 +655,9 @@ export class PipelineBuilder extends Construct {
           comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
           treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
         });
+        // The alarm pages through the notification topic when there is one;
+        // without it, describeOperationsMetadata already warned it notifies nobody.
+        if (topic) alarm.addAlarmAction(new cwActions.SnsAction(topic));
       }
     } finally {
       // Revert the per-builder registry override so it never leaks into the

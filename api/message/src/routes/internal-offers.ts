@@ -4,7 +4,14 @@
 import {
   ErrorCode,
   MESSAGE_INTERNAL,
+  SYSTEM_ACTOR_ID,
+  SYSTEM_ORG_ID,
+  audited,
+  contractErrorMessage,
   contractRoute,
+  parseContractBody,
+  recordAudit,
+  serviceNameOf,
   createLogger,
   errorMessage,
   getParam,
@@ -14,14 +21,18 @@ import {
   sendError,
   sendSuccess,
 } from '@pipeline-builder/api-core';
+import { runWithTenantContext } from '@pipeline-builder/pipeline-data';
 import { Router } from 'express';
 import type { Request, Response } from 'express';
 import { frustrationSignalFor } from '../helpers/offers-sentiment.js';
+import { recallNotifications } from '../services/notification-retention.js';
 
 const logger = createLogger('internal-offers');
 
 /** The route and its one caller (billing — expansion offers are billing's), defined once in api-core. */
 const FRUSTRATION = MESSAGE_INTERNAL.offersFrustration;
+/** Billing taking back a withdrawn or expired offer's inbox notice. */
+const RECALL = MESSAGE_INTERNAL.recallNotifications;
 
 /**
  * The FRUSTRATION signal for one org.
@@ -72,6 +83,47 @@ export function createInternalOffersRoutes(): Router {
         // as NO SIGNAL (`fetchFrustrationSignal` → null), the same as degraded.
         logger.warn('Frustration signal failed structurally', { orgId, error: errorMessage(err) });
         sendError(res, 500, 'Could not derive a signal', ErrorCode.INTERNAL_ERROR);
+      }
+    },
+  );
+
+  /**
+   * `POST /messages/internal/offers/notices/recall` → `{ recalled }`.
+   *
+   * A withdrawn or expired offer must not leave its price quoted in the
+   * inbox. Removes only system notifications addressed to `recipientOrgId`
+   * (see `recallNotifications`), so a wrong id costs nothing. Audited as
+   * `message.notify.recalled`, counts only.
+   */
+  router.post(
+    contractRoute(RECALL, '/messages'),
+    requireAuth,
+    requireInternalService({ callers: RECALL.callers }),
+    audited('message.notify.recalled'),
+    async (req: Request, res: Response) => {
+      const parsed = parseContractBody(RECALL, req);
+      if (!parsed.ok) {
+        sendBadRequest(res, contractErrorMessage(parsed), ErrorCode.VALIDATION_ERROR);
+        return;
+      }
+      const { recipientOrgId, ids } = parsed.value;
+      try {
+        const recalled = await runWithTenantContext(
+          { orgId: SYSTEM_ORG_ID, isSuperAdmin: true },
+          () => recallNotifications(recipientOrgId, ids),
+        );
+        recordAudit({
+          action: 'message.notify.recalled',
+          actorId: SYSTEM_ACTOR_ID,
+          orgId: SYSTEM_ORG_ID,
+          affectedOrgId: recipientOrgId,
+          targetType: 'message',
+          details: { caller: serviceNameOf(req.user) ?? 'unknown', requested: ids.length, recalled },
+        });
+        sendSuccess(res, 200, { recalled });
+      } catch (err) {
+        logger.warn('Notification recall failed', { recipientOrgId, error: errorMessage(err) });
+        sendError(res, 500, 'Could not recall the notifications', ErrorCode.INTERNAL_ERROR);
       }
     },
   );

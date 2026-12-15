@@ -13,7 +13,7 @@
  * preload (see Dockerfile / start script), not here.
  */
 
-import { createLogger, reportAlertDeliveryPosture, startDeadmanHeartbeat, stopDeadmanHeartbeat, wireServiceSecurity, type Scheduler } from '@pipeline-builder/api-core';
+import { createLogger, initSecretEncryption, reportAlertDeliveryPosture, startDeadmanHeartbeat, stopDeadmanHeartbeat, wireServiceSecurity, type Scheduler } from '@pipeline-builder/api-core';
 import { attachRequestContext, createApp, postgresHealthCheck, runServer } from '@pipeline-builder/api-server';
 
 import { mountRoutes, ONCALL_ACK_PATH } from './app-routes.js';
@@ -63,6 +63,13 @@ const sweeps: Scheduler[] = [];
 void runServer(app, {
   name: 'Ops Controller',
   sseManager,
+  onBeforeStart: async () => {
+    // Webhook alert destinations carry an HMAC signing secret encrypted under
+    // the org's key; warm the provider before serving (a KMS provider refuses
+    // to work cold), exactly as plugin does for its own webhook secrets.
+    const { mode } = await initSecretEncryption();
+    logger.info('Secret encryption initialized', { mode });
+  },
   onStart: () => {
     refreshEmailEnabled();
     // Seed default dashboards into Postgres (idempotent, fire-and-forget).

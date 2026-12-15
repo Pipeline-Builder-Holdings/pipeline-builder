@@ -30,6 +30,7 @@ import { pipelineSaveToasts } from '@/lib/pipeline-security';
 import { revealStyle } from '@/components/ui/RevealOnView';
 import { usableRunnerCount } from '@/lib/pipeline-runners';
 import { gitUrlInputProblem, normalizeGitUrlInput } from '@/lib/git-url-input';
+import { refreshUnreadCount, useUnreadCount } from '@/lib/unread-count-store';
 
 import type { CreatePipelineTab } from '@/components/pipeline/CreatePipelineModal';
 
@@ -114,10 +115,10 @@ export default function DashboardPage() {
     if (!isAuthenticated) return null;
     return (await api.getPluginSummary({ signal })).data?.summary ?? null;
   }, [isAuthenticated, orgId]);
-  const unreadQ = useFetch(async () => {
-    if (!isAuthenticated) return 0;
-    return (await api.getUnreadCount()).data?.count ?? 0;
-  }, [isAuthenticated, orgId]);
+  // The unread count is the shared store the layout polls and SSE / mark-read
+  // update — never a private copy, which was a second identical request on
+  // every load and froze at its first value while the sidebar badge moved on.
+  const { unreadCount: unreadMessageCount } = useUnreadCount();
   // Execution Trend timeline — keyed on the 7/30/90 window, so switching it
   // re-hits only the success-rate report. A failure leaves the previous
   // timeline in place (best-effort panel).
@@ -140,7 +141,6 @@ export default function DashboardPage() {
   const executions: ExecutionCountRow[] = useMemo(() => execQ.data?.data?.pipelines ?? [], [execQ.data]);
   const timeline = useMemo(() => timelineQ.data ?? [], [timelineQ.data]);
   const pluginSummary = pluginSummaryQ.data;
-  const unreadMessageCount = unreadQ.data ?? 0;
   const pipelineCount = pipelinesQ.data ? (pipelinesQ.data.data?.pagination?.total ?? 0) : null;
   const memberCount = memberQ.data?.success && memberQ.data.data
     ? (memberQ.data.data.pagination?.total ?? memberQ.data.data.members.length)
@@ -161,14 +161,13 @@ export default function DashboardPage() {
   const { refetch: refetchPipelines } = pipelinesQ;
   const { refetch: refetchMembers } = memberQ;
   const { refetch: refetchPluginSummary } = pluginSummaryQ;
-  const { refetch: refetchUnread } = unreadQ;
   const fetchData = useCallback(() => {
     refetchExec();
     refetchPipelines();
     refetchMembers();
     void refetchPluginSummary();
-    void refetchUnread();
-  }, [refetchExec, refetchPipelines, refetchMembers, refetchPluginSummary, refetchUnread]);
+    void refreshUnreadCount();
+  }, [refetchExec, refetchPipelines, refetchMembers, refetchPluginSummary]);
 
   // Read onboarding flags from localStorage once the user/org is known.
   const orgIdForOnboarding = user?.organizationId ?? '';

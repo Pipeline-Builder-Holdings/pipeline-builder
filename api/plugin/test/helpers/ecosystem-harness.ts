@@ -63,7 +63,10 @@ export function setupEcosystemHarness(): Harness {
   const audit = bindTestAuditService('plugin');
 
   const notify = jest.fn(async () => 'sent');
-  jest.unstable_mockModule('../../src/services/ecosystem-notifications.js', () => ({ enqueueEcosystemNotification: notify }));
+  jest.unstable_mockModule('../../src/services/ecosystem-notifications.js', () => ({
+    enqueueEcosystemNotification: notify,
+    pruneDeliveredNotifications: async () => 0,
+  }));
 
   // freezeVersion against the fake table: pins the digest like the real one.
   jest.unstable_mockModule('../../src/services/plugin-service.js', () => ({

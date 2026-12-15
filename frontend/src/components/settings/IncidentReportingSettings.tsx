@@ -327,7 +327,7 @@ export function IncidentReportingSettings({ readOnly }: { readOnly: boolean }) {
   return (
     <div className="space-y-6">
       <ReadOnlyNotice show={readOnly} />
-      <TabBar items={[...INCIDENT_TABS]} activeId={activeTab} onSelect={(id) => changeTab(id as IncidentTab)} />
+      <TabBar items={[...INCIDENT_TABS]} activeId={activeTab} onSelect={(id) => changeTab(id as IncidentTab)} ariaLabel="Incident reporting sections" />
 
       {activeTab === 'overview' && (
       /* Overview */

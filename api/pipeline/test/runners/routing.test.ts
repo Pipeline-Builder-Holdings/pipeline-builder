@@ -437,6 +437,18 @@ describe('background linking at registration', () => {
     expect(deps.store.registry.get(PIPE)).toMatchObject({ runnerId: r.id, linkStatus: 'linked' });
   });
 
+  it('startLink does not start a second probe while one is in flight; a stale checking row is probed again', async () => {
+    const deps = testDeps();
+    addRunner(deps);
+    deps.store.registry.set(PIPE, { orgId: ORG, pipelineName: 'p', region: null, runnerId: null, linkStatus: 'checking', linkCheckedAt: new Date(deps.now() - 5_000) });
+    expect(await startLink(deps, { pipelineId: PIPE, orgId: ORG, requestedBy: 'u' })).toMatchObject({ status: 'checking', probed: false });
+    expect(deps.fetchMock).not.toHaveBeenCalled();
+    deps.store.registry.set(PIPE, { orgId: ORG, pipelineName: 'p', region: null, runnerId: null, linkStatus: 'checking', linkCheckedAt: new Date(deps.now() - 120_000) });
+    const started = await startLink(deps, { pipelineId: PIPE, orgId: ORG, requestedBy: 'u' });
+    expect(started).toMatchObject({ status: 'checking', probed: true });
+    await started.done;
+  });
+
   it('startLink probes nothing when runners are unavailable or the pipeline is already linked to the picked runner', async () => {
     const deps = testDeps();
     const r = addRunner(deps);

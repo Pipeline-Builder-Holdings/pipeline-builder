@@ -4,7 +4,7 @@
 import {
   isoOrNull,
   ErrorCode, audited, getParam, isSystemAdmin, isSystemOrgRequest, parsePage, parseQueryInt, refuseWeakSession, requireStepUp, requireSystemOrgPermission, sendError, sendPaginatedNested, sendSuccess, actorId, tagRouteGate, userHasPermission,
-  recordAudit, recordAuthzDenial, SYSTEM_ORG_ID, VALID_TIERS,
+  recordAudit, recordAuthzDenial, PLUGIN_REMEDIATION_JOB_NAME, SYSTEM_ORG_ID, VALID_TIERS,
 } from '@pipeline-builder/api-core';
 import type { BuildTriageCategory, PlanTier, QuotaService } from '@pipeline-builder/api-core';
 import { withRoute } from '@pipeline-builder/api-server';
@@ -13,7 +13,11 @@ import { Router, type NextFunction, type Request, type RequestHandler, type Resp
 
 import { config } from '../config.js';
 import type { PluginBuildJobData } from '../helpers/plugin-helpers.js';
-import { findFailedJobs, getAllTierQueues, getDeadLetterQueue } from '../queue/connections.js';
+import { buildCancelRequested, requestBuildCancel } from '../queue/build-cancel.js';
+import { releasePluginQuota } from '../queue/build-quota.js';
+import { cleanupBuildArtifacts } from '../queue/build-workspace.js';
+import { findFailedJobs, getAllTierQueues, getConnectionForTier, getDeadLetterQueue } from '../queue/connections.js';
+import { LIVE_JOB_STATES, QUEUED_JOB_STATES, RUNNING_JOB_STATES } from '../queue/job-states.js';
 import { purgeDlq } from '../queue/plugin-build-dlq.js';
 import { dismissFailedJob, replayDlqJob, retryFailedJob, type Retrier } from '../queue/requeue.js';
 import { maxBuildsPerOrg, orgSlotSnapshot } from '../queue/slot-manager.js';
@@ -352,6 +356,55 @@ async function resolveFailedJob(
   return { jobId, job: matches[0]!.job, tier: matches[0]!.tier };
 }
 
+/** A build job (not a remediation, which owns no slot and is not the org's to cancel). */
+const isBuildJob = (job: Job<PluginBuildJobData>): boolean =>
+  job.name !== PLUGIN_REMEDIATION_JOB_NAME && Boolean(job.data?.pluginRecord);
+
+const isQueuedState = (state: string): boolean => (QUEUED_JOB_STATES as readonly string[]).includes(state);
+const isRunningState = (state: string): boolean => (RUNNING_JOB_STATES as readonly string[]).includes(state);
+
+/**
+ * The ONE live-or-finished build `POST /:jobId/cancel` acts on, or null once
+ * the refusal has been sent. Same `?tier=` qualifier, tenant scoping (another
+ * org's job answers 404 like a missing one) and `AMBIGUOUS_JOB_ID` rule as
+ * {@link resolveFailedJob}.
+ */
+async function resolveBuildJob(
+  req: Request,
+  res: Response,
+  orgId: string,
+): Promise<{ jobId: string; job: Job<PluginBuildJobData>; tier: PlanTier } | null> {
+  const jobId = getParam(req.params, 'jobId');
+  if (!jobId) {
+    sendError(res, 400, 'Job ID is required', ErrorCode.MISSING_REQUIRED_FIELD);
+    return null;
+  }
+  const rawTier = (req.query as Record<string, unknown> | undefined)?.tier;
+  if (rawTier !== undefined && (typeof rawTier !== 'string' || !(VALID_TIERS as readonly string[]).includes(rawTier))) {
+    sendError(res, 400, `Invalid tier: expected one of ${VALID_TIERS.join(', ')}`, ErrorCode.VALIDATION_ERROR);
+    return null;
+  }
+  const tiers = getAllTierQueues().filter(({ tier }) => rawTier === undefined || tier === rawTier);
+  const found = (await Promise.all(tiers.map(async ({ tier, queue }) => {
+    const job = await queue.getJob(jobId);
+    return job && isBuildJob(job) ? { tier, job } : null;
+  }))).filter((m): m is { tier: PlanTier; job: Job<PluginBuildJobData> } => m !== null);
+  const visible = seesEveryOrg(req) ? found : found.filter(({ job }) => jobBelongsToOrg(job.data, orgId));
+  if (visible.length === 0) {
+    if (found.length > 0) recordAuthzDenial(req, 'job-owned-by-caller-org');
+    sendError(res, 404, `Build job ${jobId} not found`, ErrorCode.NOT_FOUND);
+    return null;
+  }
+  if (visible.length > 1) {
+    const ambiguous = visible.map((m) => m.tier);
+    sendError(res, 409,
+      `Job id ${jobId} matches builds in several tier queues (${ambiguous.join(', ')}); cancel with a tier-qualified id (?tier=<tier>)`,
+      'AMBIGUOUS_JOB_ID', { tiers: ambiguous });
+    return null;
+  }
+  return { jobId, job: visible[0]!.job, tier: visible[0]!.tier };
+}
+
 /**
  * Register queue status routes.
  *
@@ -577,6 +630,112 @@ export function createQueueStatusRoutes(quotaService: QuotaService): Router {
     });
     triageCache.clear();
     return sendSuccess(res, 200, { dismissed: true, failedJobId: jobId, ...result });
+  }));
+
+  // -- Live builds ----------------------------------------------------------
+
+  /**
+   * GET /active — the builds still queued (waiting, prioritized, delayed) or
+   * running in the tier queues: the caller's own org's, or every org's for a
+   * system-org queue operator. Newest first, paged like /failed.
+   * `cancelRequested` marks a running build whose cancel is on its way.
+   */
+  router.get('/active', requireQueueAccess, withRoute(async ({ req, res, orgId }) => {
+    const paging = parseQueuePage(req.query as Record<string, unknown>);
+    const everyOrg = seesEveryOrg(req);
+    const want = paging.offset + paging.limit + 1;
+    const keep = (job: Job<PluginBuildJobData>): boolean => isBuildJob(job) && (everyOrg || jobBelongsToOrg(job.data, orgId));
+    // One source per (tier, state): BullMQ applies a range to EACH state set,
+    // so each set contributes its own newest `want` builds of the caller's org.
+    const sources = getAllTierQueues().flatMap(({ tier, queue }) => LIVE_JOB_STATES.map((state) => ({ tier, state, queue })));
+    const lists = await Promise.all(sources.map(async ({ tier, state, queue }) => {
+      const jobs = await scanSource((start, end) => queue.getJobs([state], start, end), want, keep);
+      return jobs.map((job) => ({ job, tier, state }));
+    }));
+    const window = lists.flat().sort((a, b) => newestFirst(a.job, b.job));
+    const page = window.slice(paging.offset, paging.offset + paging.limit);
+    const jobs = await Promise.all(page.map(async ({ job, tier, state }) => ({
+      id: job.id,
+      tier,
+      state,
+      ...(everyOrg ? { orgId: jobOrgId(job.data) ?? null } : {}),
+      pluginName: job.data?.pluginRecord?.name ?? null,
+      version: job.data?.pluginRecord?.version ?? null,
+      requestId: job.data?.requestId ?? null,
+      buildClass: job.data?.buildClass ?? 'standard',
+      buildSize: job.data?.buildSize ?? '1x',
+      enqueuedAt: isoOrNull(job.timestamp),
+      startedAt: isoOrNull(job.processedOn),
+      cancelRequested: isRunningState(state)
+        ? await buildCancelRequested(getConnectionForTier(tier), job.queueName, String(job.id)).catch(() => false)
+        : false,
+    })));
+    return sendPaginatedNested(res, 'jobs', jobs, {
+      limit: paging.limit, offset: paging.offset, hasMore: window.length > paging.offset + paging.limit,
+    });
+  }));
+
+  /**
+   * POST /:jobId/cancel — stop one of the org's builds (`plugins:write`; a
+   * system-org queue operator may cancel any org's).
+   *
+   * - Queued: removed now. Its reserved `plugins` slot is refunded and its
+   *   staged build context deleted — what the permanent-failure path releases.
+   *   Answers 200 `{ outcome: 'removed' }`.
+   * - Running: a cancel flag is set; the worker running it kills the build
+   *   process within a few seconds and fails the job terminally
+   *   (`PLUGIN_BUILD_CANCELLED`, slot refunded, never retried). Answers 202
+   *   `{ outcome: 'cancelling' }`.
+   * - Finished, failed or already gone: 409 `PLUGIN_BUILD_NOT_CANCELLABLE`.
+   *
+   * Same `?tier=` qualifier and tenant scoping as the failed-job routes.
+   */
+  router.post('/:jobId/cancel', requireQueueAccess, audited('plugin.build.cancel'), withRoute(async ({ req, res, ctx, orgId, userId }) => {
+    const found = await resolveBuildJob(req, res, orgId);
+    if (!found) return;
+    const { jobId, job, tier } = found;
+
+    let state: string = await job.getState();
+    let outcome: 'removed' | 'cancelling' | null = null;
+    if (isQueuedState(state)) {
+      try {
+        await job.remove();
+        releasePluginQuota(job, quotaService);
+        if (job.data?.buildRequest) cleanupBuildArtifacts(job.data.buildRequest);
+        outcome = 'removed';
+      } catch (err) {
+        // It started (its lock is held) between the read and the remove.
+        ctx.log('INFO', 'Queued build could not be removed; it may have started', { jobId, error: (err as Error).message });
+        state = await job.getState();
+      }
+    }
+    if (!outcome && isRunningState(state)) {
+      await requestBuildCancel(getConnectionForTier(tier), job.queueName, jobId, userId);
+      outcome = 'cancelling';
+    }
+    if (!outcome) {
+      return sendError(res, 409, `Build ${jobId} is ${state} and can no longer be cancelled`, ErrorCode.PLUGIN_BUILD_NOT_CANCELLABLE, { state });
+    }
+
+    ctx.log('COMPLETED', 'Cancelled build', { jobId, tier, state, outcome });
+    recordAudit({
+      action: 'plugin.build.cancel',
+      actorId: actorId({ userId }),
+      orgId,
+      ...(jobOrgId(job.data) ? { affectedOrgId: jobOrgId(job.data) } : {}),
+      targetType: 'plugin',
+      targetId: job.data?.pluginRecord?.name,
+      details: {
+        jobId,
+        tier,
+        state,
+        outcome,
+        pluginName: job.data?.pluginRecord?.name ?? null,
+        version: job.data?.pluginRecord?.version ?? null,
+        requestId: job.data?.requestId ?? null,
+      },
+    });
+    return sendSuccess(res, outcome === 'removed' ? 200 : 202, { jobId, tier, outcome });
   }));
 
   // -- DLQ endpoints --------------------------------------------------------

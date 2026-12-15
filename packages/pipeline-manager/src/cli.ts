@@ -225,7 +225,7 @@ Command groups:
   org       Organization data operations (export)
   security-report  Upload SARIF / trivy / grype reports produced inside a pipeline (upload)
   exemption Scan-step exemptions for a failing security step (list, request, revoke; approve in the dashboard)
-  report    Stakeholder reports (list, create, run, publish, link, pdf, transfer)
+  report    Stakeholder reports (list, create, update, delete, runs, run, publish, redeliver, link, links, link-revoke, recipients, pdf, transfer)
   toolchain The pipeline toolchain release (export)
   status / version / completions
 

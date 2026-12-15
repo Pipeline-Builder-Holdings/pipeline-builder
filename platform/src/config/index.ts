@@ -200,7 +200,9 @@ export const config = {
   //
   // `false` is for a deployment that does not want to run the assistant at all:
   // no Bedrock access, no provider key, or a policy against sending questions
-  // to a model. It is NOT a schedule switch: Ask's own window is
+  // to a model. ask-agent reads the same setting and refuses every question
+  // with 503 ASK_DISABLED, so hiding the box is not the only gate. It is NOT a
+  // schedule switch: Ask's own window is
   // ASK_AGENT_SCHEDULE_* on ask-agent, the Platform model's is
   // PLATFORM_MODEL_SCHEDULE_* on the services that use it, and the panel falls
   // back to help topics on its own via GET /ask-agent/availability. The

@@ -15,8 +15,10 @@
  *
  * Self-guarded per route (mounted with the runner routes, before the read
  * router's `/:id`). The deploy re-runs the pipeline's compliance check (fail
- * closed) and resolves its managed toolchain release (the cdk-synth image the
- * runner's job runs, pinned by digest). No pipelines quota is spent: the
+ * closed), re-resolves its plugin steps (a step that no longer resolves or may
+ * not be used refuses the deploy before a runner job is spent), and resolves
+ * its managed toolchain release (the cdk-synth image the runner's job runs,
+ * pinned by digest). No pipelines quota is spent: the
  * pipeline already exists. Never an AWS account id, a grant or a URL in any
  * answer, log line or audit entry — except the source options, whose
  * connections are chosen BY their ARN in that account (runners/source-options.ts).
@@ -34,13 +36,16 @@ import { z } from 'zod';
 import { requireRunnersAvailable, sendRunnerError } from './runner-routes.js';
 import { pipelineOrganizationOf } from '../helpers/pipeline-organization.js';
 import { checkPipelineUpdateCompliance } from '../helpers/pipeline-update-compliance.js';
+import { checkPipelinePlugins } from '../helpers/plugin-save-check.js';
 import { startDeploy, deployTargets, newPipelineDeployTargets, type DeployPipelineFacts } from '../runners/deploy-routing.js';
 import { cancelDeploy, deployDto, readDeploy } from '../runners/deploys.js';
 import { runnerDeps } from '../runners/deps.js';
 import { RunnerRouteError } from '../runners/routing.js';
 import { listSourceOptions } from '../runners/source-options.js';
+import { extractPluginNames } from '../services/auto-plugin-service.js';
 import { pipelineRegistryService } from '../services/pipeline-registry-service.js';
 import { pipelineService } from '../services/pipeline-service.js';
+import { findPlaceholderPluginNames } from '../services/plugin-lookup-service.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -87,6 +92,16 @@ function namesOf(row: PipelineRow): { pipelineName: string; stackName: string } 
   } catch {
     return null;
   }
+}
+
+/**
+ * The 202's warnings: each step that runs an auto-created PLACEHOLDER plugin,
+ * which fails its step by design until the plugin is implemented. Never refuses.
+ */
+async function placeholderWarnings(props: unknown, orgId: string): Promise<string[]> {
+  const names = extractPluginNames((props ?? {}) as Record<string, unknown>);
+  const placeholders = [...await findPlaceholderPluginNames(names, orgId)].sort();
+  return placeholders.map((name) => `Plugin "${name}" is an auto-created placeholder: its steps fail until you implement it (deploy a real version of "${name}").`);
 }
 
 export function createDeployRoutes(): Router {
@@ -180,8 +195,23 @@ export function createDeployRoutes(): Router {
       }
       if (verdict.status === 'unavailable') {
         ctx.log('ERROR', 'Compliance service unavailable — deploy rejected', { error: verdict.error });
+        audit('failure', { reason: ErrorCode.COMPLIANCE_SERVICE_UNAVAILABLE });
         return sendError(res, 503, 'Compliance service unavailable — deploy rejected', ErrorCode.COMPLIANCE_SERVICE_UNAVAILABLE);
       }
+
+      // The plugins as they resolve NOW: a save allows an unresolved reference
+      // (a draft), and a version may have been withdrawn since. Refused here, a
+      // deploy never spends an hourly deploy slot and a runner job to fail at synth.
+      const plugins = await checkPipelinePlugins(row.props, orgId, parentOf(req).parentOrgId, row.id);
+      if (plugins.refusals.length > 0 || plugins.unresolved.length > 0) {
+        audit('failure', { reason: ErrorCode.PIPELINE_PLUGINS_UNRESOLVED, unresolved: plugins.unresolved.length, refused: plugins.refusals.length });
+        return sendError(res, 409, 'The pipeline uses plugins that don\'t resolve for your organization, or that it may not use — fix those steps, then deploy again.',
+          ErrorCode.PIPELINE_PLUGINS_UNRESOLVED, {
+            unresolved: plugins.unresolved.map((u) => ({ step: u.step, plugin: u.plugin, version: u.version })),
+            refusals: plugins.refusals.map((r) => ({ step: r.step, plugin: r.plugin, version: r.version, missing: r.missing })),
+          });
+      }
+      const warnings = await placeholderWarnings(row.props, orgId);
 
       let toolchain: DeployPipelineFacts['toolchain'];
       try {
@@ -206,7 +236,7 @@ export function createDeployRoutes(): Router {
         const { runnerId, ...dto } = queued;
         ctx.log('COMPLETED', 'Deploy queued', { pipelineId: row.id, requestId: dto.requestId, reused: dto.reused });
         if (!dto.reused) audit('success', { requestId: dto.requestId, runnerId, region: dto.region, toolchainRelease: toolchain.releaseVersion });
-        return sendSuccess(res, 202, dto);
+        return sendSuccess(res, 202, { ...dto, ...(warnings.length > 0 ? { warnings } : {}) });
       } catch (err) {
         if (err instanceof RunnerRouteError) audit('failure', { reason: err.code, ...(err.details?.reason ? { detail: err.details.reason } : {}) });
         if (sendRunnerError(res, err)) return;

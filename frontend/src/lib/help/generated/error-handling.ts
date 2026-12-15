@@ -1,6 +1,6 @@
 // GENERATED FROM docs/error-handling.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 691204d361efb699e23c84cf4b3fbfbe2b3b5591d641fed121db7687c8e0eaaf
+// SOURCE-SHA256: 65bf679335a0d027f6af797fd299549ec35feddf7a6fffceb9b06d85c8d4f660
 // SPDX-License-Identifier: Apache-2.0
 import { TriangleAlert } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -143,6 +143,11 @@ export const errorHandlingTopic: HelpTopic = {
               "PLATFORM_MODEL_SCHEDULED_OFF — the request named the Platform model outside its window (details.resumesAt)"
             ],
             [
+              "AskDisabledError",
+              "503",
+              "ASK_DISABLED — the deployment turned Ask off (ASK_AGENT_ENABLED=false on ask-agent), whatever the provider or key"
+            ],
+            [
               "AskScheduledOffError",
               "503",
               "ASK_SCHEDULED_OFF — a question reached Ask outside its own schedule window (details.resumesAt), whatever the provider or key"
@@ -265,6 +270,16 @@ export const errorHandlingTopic: HelpTopic = {
               "A create, update or bulk write whose props.synth.source cannot deploy: missing, an unknown type, missing the option its type needs (repo, bucketName, repositoryName), an unknown trigger, or a codestar source without a valid AWS CodeConnections connectionArn (arn:aws:codeconnections:<region>:<account>:connection/<id>, or the legacy codestar-connections form). details.field names the path. POST /pipelines/validate reports it as a source-stage problem next to the other problems"
             ],
             [
+              "PIPELINE_OPERATIONS_INVALID",
+              "400",
+              "A create, update or bulk write whose operations metadata would fail the deploy or be silently ignored: an invalid schedule (rate(...), or a six-field AWS cron(...) with ? in day-of-month or day-of-week), a malformed aws:cdk:encryption:kmskeyarn or aws:cdk:notifications:topic:arn, an aws:cdk:operations:artifactretentiondays that is not a whole number of at least 1, or aws:cdk:operations:variables that is malformed JSON, has an invalid or duplicate name, or declares more than 50 variables. details.errors lists each one (key, message). A {{ … }} value is checked at synth instead, which fails with the same code. POST /pipelines/validate reports it as an operations-stage problem; an unknown notification event name is an operations warning"
+            ],
+            [
+              "PIPELINE_LIMIT_EXCEEDED",
+              "400",
+              "A pipeline has more than 45 stages, or a stage more than 50 steps (CodePipeline allows 50 of each, and the builder adds its own Source, Build, UpdatePipeline and Assets stages). Synth checks the built pipeline too, asset actions included, and fails with the same code naming the stage"
+            ],
+            [
               "REPOSITORY_NOT_ACCESSIBLE",
               "400",
               "A from-URL generation or analysis (/pipelines/generate/from-url[/stream], /pipelines/analyze/from-url) where the Git provider answered 401, 403 or 404 for the repository (a used-up request limit — 429, or GitHub's 403 with x-ratelimit-remaining: 0 — is REPOSITORY_RATE_LIMITED instead): it is private (no token, or a token that cannot read it) or does not exist. On the stream it is the error event's code. On github.com, read without repoRead, details.storedToken says whether the org's stored GitHub token could read it through an account connector ({ available: true }, or { available: false, reason })"
@@ -321,6 +336,36 @@ export const errorHandlingTopic: HelpTopic = {
               "The request named the Platform model outside its schedule window (\"The platform model runs 07:45-17:00 EST, Monday to Friday, and is off right now; back at 07:45\"), with details.resumesAt. Nothing is reserved. A BYOK provider is never affected"
             ],
             [
+              "AI_KEY_INVALID",
+              "422",
+              "POST /organization/ai-config/test: the provider refused the key, or the key cannot use the requested model"
+            ],
+            [
+              "AI_PROVIDER_UNAVAILABLE",
+              "502",
+              "POST /organization/ai-config/test: the provider could not be reached in 8s, throttled the key (429) or failed (5xx)"
+            ],
+            [
+              "ORG_AI_KEY_INVALID",
+              "400",
+              "PUT /organization/ai-config: a key with whitespace or a control character, or under 20 characters (Amazon Bedrock keys have their own ABSK… rule)"
+            ],
+            [
+              "ORG_AI_DISABLED_BY_PARENT",
+              "409",
+              "PUT /organization/ai-config { aiEnabled: true } on a team whose parent organization has AI off"
+            ],
+            [
+              "ORG_AI_KEY_UNREADABLE",
+              "409",
+              "The organization's saved key no longer decrypts (a revoked or disabled per-org KMS key, a corrupt value): an admin must re-save it. Answered by platform's internal key read and the key test"
+            ],
+            [
+              "ASK_DISABLED",
+              "503",
+              "Ask only (POST /ask-agent, /ask-agent/stream, /ask-agent/agent/stream): the deployment turned Ask off (ASK_AGENT_ENABLED=false). Refused whatever the provider or key, before anything is reserved or charged; nothing brings it back but the operator. Help topics stay available, and the Bedrock proxy is unaffected"
+            ],
+            [
               "ASK_SCHEDULED_OFF",
               "503",
               "Ask only (POST /ask-agent, /ask-agent/stream, /ask-agent/agent/stream): the question arrived outside Ask's own schedule window (ASK_AGENT_SCHEDULE_*), for example \"Ask runs 08:00-17:00 EST on Wednesday and Friday, and is off right now; back Wednesday at 08:00\", with details.resumesAt. Refused whatever the provider or key, before anything is reserved or charged. Help topics stay available. Independent of the Platform model's window; pipeline and plugin generation are never affected"
@@ -334,6 +379,11 @@ export const errorHandlingTopic: HelpTopic = {
               "AI_OUTPUT_INVALID",
               "502",
               "The model answered, but not with a usable pipeline or plugin. details.reason says why, and the message says what to do: truncated (the answer was cut off at the output limit), invalid-json (it was not valid JSON), schema-mismatch (it did not match the pipeline or plugin format), no-output (the model returned nothing). The invalid-json and schema-mismatch messages name the model and suggest a larger or more capable one. The service log line carries the request id, provider, model, finish reason, output length, token counts and, for a schema mismatch, the failing paths and issue codes; it never carries the model's text, the prompt or any value. An Ask draft that a generator refused this way is declined with the same advice"
+            ],
+            [
+              "PLUGIN_LINT_FAILED",
+              "422",
+              "POST /plugins/deploy-generated: the (possibly edited) Dockerfile or the commands break the catalog's plugin rules — a final stage running as root, a download piped into a shell, a tool downloaded at run time. details.violations lists each one. Checked before the idempotency key, the quota and the build, so nothing is reserved or built; fix the Dockerfile and deploy again"
             ]
           ]
         }
@@ -953,6 +1003,11 @@ export const errorHandlingTopic: HelpTopic = {
               "A request with the same Idempotency-Key is still running. Retry shortly: once it finishes, a retry gets its answer"
             ],
             [
+              "IDEMPOTENCY_KEY_REUSED",
+              "422",
+              "The Idempotency-Key was already used on this endpoint with a different request body. Nothing runs and nothing is replayed: send a new key for a new request"
+            ],
+            [
               "RATE_LIMIT_EXCEEDED",
               "429",
               "A platform rate limiter (the per-IP limiter, or a per-org / per-user limiter such as Ask's) refused the request, or an AI provider is rate limiting. Unlike QUOTA_EXCEEDED, waiting a moment helps"
@@ -966,6 +1021,21 @@ export const errorHandlingTopic: HelpTopic = {
               "COMPLIANCE_VIOLATION",
               "403",
               "A pipeline or plugin write broke one of your organization's blocking compliance rules. See Compliance"
+            ],
+            [
+              "PIPELINE_PLUGINS_UNRESOLVED",
+              "409",
+              "A runner deploy (POST /pipelines/:id/deploys) of a pipeline whose steps name plugins that no longer resolve for the org (details.unresolved: step, plugin, version) or that the org may not use (details.refusals, with what is missing). Nothing is queued and no runner job is spent. Fix the steps, or upload the plugins, and deploy again"
+            ],
+            [
+              "PLUGIN_BUILD_NOT_CANCELLABLE",
+              "409",
+              "POST /plugins/queue/:jobId/cancel on a build that already finished, failed or was removed. details.state is the job's state"
+            ],
+            [
+              "PLUGIN_BUILD_CANCELLED",
+              "409",
+              "The failure code of a running build its org cancelled: it ends on the build stream and in plugin.build.failed (details.errorCode). Terminal — its plugin slot is returned and it is never retried; a pushed image is removed again"
             ],
             [
               "COMPLIANCE_SERVICE_UNAVAILABLE",

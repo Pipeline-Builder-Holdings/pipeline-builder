@@ -11,7 +11,9 @@
  *  - org data purge: the platform cascade outbox tears a deleted org's
  *    messages, support cases and attachment metadata out of message's tables;
  *  - offers frustration: billing's expansion-offers scheduler asks whether an
- *    account is currently unhappy (a boolean, never the support text).
+ *    account is currently unhappy (a boolean, never the support text);
+ *  - offers notice recall: billing takes back the inbox notice of an offer it
+ *    withdrew or expired.
  */
 
 import { z } from 'zod';
@@ -30,6 +32,9 @@ export const NOTIFY_CONTENT_MAX = 10000;
 
 /** `recipient_org_id` / `recipient_user_id` are VARCHAR(255). */
 const NOTIFY_RECIPIENT_ID_MAX = 255;
+
+/** Most notification ids one recall call may name; billing batches above this. */
+export const RECALL_MAX_IDS = 100;
 
 /**
  * The error code a notify-body issue maps to — carried on the zod issue's
@@ -153,6 +158,27 @@ export const MESSAGE_INTERNAL = {
     auth: CASCADE_LEG_AUTH,
     params: CascadeOrgParams,
     response: OrgPurgeResponse,
+  }),
+  /**
+   * Recall SYSTEM notifications from one org's inbox: billing withdrawing or
+   * expiring an offer takes back the notice that quoted its price. Only
+   * notifications (system-authored, `notifications` channel, unreplied) to
+   * `recipientOrgId` are removed; any other id is ignored. 200 `{ recalled }`.
+   */
+  recallNotifications: defineInternalEndpoint({
+    id: 'message.recallNotifications',
+    service: 'message',
+    method: 'POST',
+    path: '/messages/internal/offers/notices/recall',
+    callers: ['billing'],
+    auth: 'Service token from billing, scoped to the RECIPIENT org (role member). '
+      + 'Removes only system notifications addressed to that org.',
+    params: z.object({}),
+    body: z.object({
+      recipientOrgId: z.string().trim().toLowerCase().min(1).max(NOTIFY_RECIPIENT_ID_MAX),
+      ids: z.array(z.string().uuid()).min(1).max(RECALL_MAX_IDS),
+    }).strict(),
+    response: z.object({ recalled: z.number() }),
   }),
   /**
    * The frustration signal for one org. Never fails for a reachable org: an AI

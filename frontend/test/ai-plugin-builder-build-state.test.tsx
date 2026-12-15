@@ -52,6 +52,7 @@ jest.mock('@/hooks/useBuildStatus', () => ({
 }));
 
 import AIPluginBuilderTab from '../src/components/plugin/AIPluginBuilderTab';
+import { ApiError } from '../src/lib/api/errors';
 
 async function generateAndDeploy() {
   fireEvent.change(screen.getByLabelText('Describe your plugin'), { target: { value: 'a lint plugin' } });
@@ -83,5 +84,27 @@ describe('AIPluginBuilderTab — build state', () => {
     await generateAndDeploy();
     await screen.findByText(/deployed successfully/);
     expect(screen.getByRole('button', { name: /Deploy Plugin/ })).toBeDisabled();
+  });
+});
+
+describe('AIPluginBuilderTab — editing the Dockerfile', () => {
+  it('deploys the EDITED Dockerfile, and says the rules are checked again', async () => {
+    render(<AIPluginBuilderTab canPublish={false} onCreated={jest.fn<AnyFn>()} onClose={jest.fn<AnyFn>()} />);
+    fireEvent.change(screen.getByLabelText('Describe your plugin'), { target: { value: 'a lint plugin' } });
+    fireEvent.click(screen.getByRole('button', { name: /Generate Plugin/ }));
+    const editor = await screen.findByLabelText('Generated Dockerfile');
+    const fixed = 'FROM alpine:3.20\nUSER 1000:1000\n';
+    fireEvent.change(editor, { target: { value: fixed } });
+    expect(screen.getByTestId('dockerfile-edited')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Deploy Plugin/ }));
+    await waitFor(() => expect(deployGeneratedPlugin).toHaveBeenCalledWith(expect.objectContaining({ dockerfile: fixed })));
+  });
+
+  it('a 422 PLUGIN_LINT_FAILED lists each broken rule and keeps the draft editable', async () => {
+    deployGeneratedPlugin.mockRejectedValue(new ApiError('lint', 422, 'PLUGIN_LINT_FAILED', { violations: ['Dockerfile: the final stage sets no USER'] }));
+    render(<AIPluginBuilderTab canPublish={false} onCreated={jest.fn<AnyFn>()} onClose={jest.fn<AnyFn>()} />);
+    await generateAndDeploy();
+    expect(await screen.findByText('Dockerfile: the final stage sets no USER')).toBeInTheDocument();
+    expect(screen.getByLabelText('Generated Dockerfile')).toBeEnabled();
   });
 });

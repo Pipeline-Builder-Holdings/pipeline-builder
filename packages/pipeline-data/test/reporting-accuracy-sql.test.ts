@@ -34,6 +34,7 @@ jest.unstable_mockModule('../src/database/tenancy.js', () => ({
   runWithTenantContext: <T>(_ctx: unknown, fn: () => T) => fn(),
   getTenantContext: () => undefined,
   tenantContext: { run: <T>(_ctx: unknown, fn: () => T) => fn(), getStore: () => undefined },
+  runAsSysadminRead: <T>(fn: () => T) => fn(),
 }));
 const passThrough = { getOrSet: <T>(_k: string, fn: () => Promise<T>) => fn(), invalidatePattern: async () => undefined };
 jest.unstable_mockModule('../src/api/reporting/caches.js', () => ({

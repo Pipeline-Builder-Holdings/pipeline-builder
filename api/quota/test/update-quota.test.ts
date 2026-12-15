@@ -92,9 +92,12 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
 }));
 
 const mockIncCounter = jest.fn<AnyFn>();
+/** Marks the idempotency middleware in a route's stack (its behaviour is api-server's). */
+const mockIdempotency = Object.assign((_req: any, _res: any, next: any) => next(), { isIdempotency: true });
 
 jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', {
   incCounter: (...a: unknown[]) => mockIncCounter(...a),
+  idempotencyMiddleware: () => mockIdempotency,
   withRoute: (handler: any, opts?: any) => async (req: any, res: any) => {
     const orgId = req.user?.organizationId || '';
     const requireOrgId = opts?.requireOrgId !== false;
@@ -875,6 +878,15 @@ describe('POST /quotas/:orgId/decrement (reserve rollback)', () => {
   const handler = getHandler('post', '/:orgId/decrement');
 
   beforeEach(() => { jest.clearAllMocks(); });
+
+  it('dedupes a retried rollback through the Idempotency-Key middleware (one refund, never two)', () => {
+    const layer = (updateQuotaRouter as any).stack.find((l: any) => l.route?.path === '/:orgId/decrement' && l.route?.methods.post);
+    const handles = layer.route.stack.map((l: any) => l.handle);
+    const at = handles.findIndex((h: any) => h?.isIdempotency === true);
+    // Present, and before the handler (so a replay never reaches it).
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect(at).toBeLessThan(handles.length - 1);
+  });
 
   it('decrements quota usage successfully', async () => {
     const org = makeSaveableOrg({

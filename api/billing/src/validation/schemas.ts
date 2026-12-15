@@ -3,6 +3,7 @@
 
 import { BILLING_INTERVALS, SUBSCRIPTION_STATUSES, validate } from '@pipeline-builder/api-core';
 import { z } from 'zod';
+import { OFFER_STATUSES, SUPPRESSION_REASONS } from '../models/offer-vocabulary.js';
 import { PROMOTION_EVENTS, PROMOTION_KINDS, PROMOTION_UNITS } from '../models/promotion-vocabulary.js';
 
 const BillingIntervalSchema = z.enum(BILLING_INTERVALS);
@@ -241,6 +242,25 @@ export const OfferWithdrawSchema = z.object({
     .transform((v) => Number(v))
     .refine((m) => Number.isFinite(m) && m > 0 && m <= MAX_WITHDRAW_WINDOW_MINUTES, withdrawWindowMessage),
   actor: z.string().transform((a) => a.trim()).optional(),
+}).strict();
+
+/** An ISO date-time query bound. */
+const isoDate = z.string().refine((v) => !Number.isNaN(Date.parse(v)), 'must be an ISO date').transform((v) => new Date(v));
+
+/**
+ * `GET /billing/admin/offers` filters. Strict: an unknown filter is refused
+ * rather than silently ignored (an ignored typo answers "everything").
+ * `limit`/`offset` are read by `parsePage` and admitted here.
+ */
+export const AdminOfferFilterSchema = z.object({
+  orgId: z.string().transform((v) => v.trim().toLowerCase()).refine((v) => v.length > 0 && v.length <= 255, 'orgId must be 1-255 characters').optional(),
+  status: z.enum(OFFER_STATUSES).optional(),
+  reason: z.enum(SUPPRESSION_REASONS).optional(),
+  source: z.enum(['agent', 'manual']).optional(),
+  from: isoDate.optional(),
+  to: isoDate.optional(),
+  limit: z.unknown().optional(),
+  offset: z.unknown().optional(),
 }).strict();
 
 /**

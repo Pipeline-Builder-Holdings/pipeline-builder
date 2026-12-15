@@ -71,6 +71,23 @@ export const ORG_AI_REGIONS_INVALID = 'ORG_AI_REGIONS_INVALID';
 /** The stored Bedrock key or region an update relied on changed under it. → 409 */
 export const ORG_AI_CONFIG_CONFLICT = 'ORG_AI_CONFIG_CONFLICT';
 
+/** A non-Bedrock AI provider key with whitespace or a control character, or shorter than 20 characters. → 400 */
+export const ORG_AI_KEY_INVALID = 'ORG_AI_KEY_INVALID';
+
+/** A team tried to turn AI on while an ancestor org has it switched off. → 409 */
+export const ORG_AI_DISABLED_BY_PARENT = 'ORG_AI_DISABLED_BY_PARENT';
+
+/** The saved AI provider key does not decrypt (revoked per-org KMS key, corrupt blob). → 409 */
+export const ORG_AI_KEY_UNREADABLE = 'ORG_AI_KEY_UNREADABLE';
+
+/** Thrown by the org AI key read when the holder's stored key does not decrypt; names the holder. */
+export class OrgAIKeyUnreadableError extends Error {
+  constructor(readonly sourceOrgId: string) {
+    super(ORG_AI_KEY_UNREADABLE);
+    this.name = 'OrgAIKeyUnreadableError';
+  }
+}
+
 /** A team id that is not a (direct) team of the org named in the route. → 404 */
 export const ORG_TEAM_NOT_FOUND = 'ORG_TEAM_NOT_FOUND';
 

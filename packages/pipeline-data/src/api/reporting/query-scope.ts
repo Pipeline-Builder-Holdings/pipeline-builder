@@ -13,7 +13,7 @@ import { createLogger } from '@pipeline-builder/api-core';
 import { sql, type SQL } from 'drizzle-orm';
 import { timeseriesCache } from './caches.js';
 import { resultRows } from '../../database/pg-result.js';
-import { runWithTenantContext, withTenantTx } from '../../database/tenancy.js';
+import { runAsSysadminRead, withTenantTxRead } from '../../database/tenancy.js';
 
 const logger = createLogger('reporting-service');
 
@@ -61,7 +61,7 @@ export function orgScope(orgId: string, orgIds?: string[]) {
  * anchor-validated, server-resolved subtree — is then the tenancy gate.
  */
 export function elevateRollup<T>(multi: boolean, exec: () => Promise<T>): Promise<T> {
-  return multi ? runWithTenantContext({ isSuperAdmin: true }, exec) : exec();
+  return multi ? runAsSysadminRead(exec) : exec();
 }
 
 /**
@@ -82,6 +82,6 @@ export function runReport<T>(cacheKey: string, multi: boolean, exec: () => Promi
  */
 export function report<T>(key: string, orgId: string, orgIds: string[] | undefined, query: (pred: SQL) => SQL): Promise<T[]> {
   const { pred, multi } = orgScope(orgId, orgIds);
-  const exec = () => withTenantTx((tx) => tx.execute(query(pred))).then((r) => resultRows<T>(r));
+  const exec = () => withTenantTxRead((tx) => tx.execute(query(pred))).then((r) => resultRows<T>(r));
   return runReport(`${orgId}:${key}`, multi, exec);
 }

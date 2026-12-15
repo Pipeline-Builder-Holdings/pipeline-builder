@@ -195,8 +195,11 @@ export type AskStreamEvent =
   | { type: 'provider-responded' }
   /** A chunk of answer text. */
   | { type: 'text'; text: string }
-  /** The call finished: its total token usage, for accounting and the audit row. */
-  | { type: 'usage'; usage: LanguageModelUsage };
+  /**
+   * The call finished: its total token usage, for accounting and the audit row,
+   * and WHY it finished (`'length'` = cut at the output cap: not a whole answer).
+   */
+  | { type: 'usage'; usage?: LanguageModelUsage; finishReason?: string };
 
 /**
  * Stream a grounded answer. The retrieved `sources` come back immediately (so the
@@ -221,7 +224,7 @@ export function streamHowTo(opts: HowToOptions): { sources: AskSource[]; events:
  * ends the stream — nobody is left to answer.
  */
 async function* toAskEvents(
-  parts: AsyncIterable<{ type: string; delta?: string; error?: unknown; totalUsage?: LanguageModelUsage }>,
+  parts: AsyncIterable<{ type: string; delta?: string; error?: unknown; totalUsage?: LanguageModelUsage; finishReason?: string }>,
   abortSignal?: AbortSignal,
 ): AsyncIterable<AskStreamEvent> {
   for await (const part of parts) {
@@ -233,7 +236,13 @@ async function* toAskEvents(
         if (part.delta) yield { type: 'text', text: part.delta };
         break;
       case 'finish':
-        if (part.totalUsage) yield { type: 'usage', usage: part.totalUsage };
+        if (part.totalUsage || part.finishReason) {
+          yield {
+            type: 'usage',
+            ...(part.totalUsage ? { usage: part.totalUsage } : {}),
+            ...(part.finishReason ? { finishReason: part.finishReason } : {}),
+          };
+        }
         break;
       case 'error':
         throw part.error instanceof Error ? part.error : new Error(String(part.error));

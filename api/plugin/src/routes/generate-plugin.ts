@@ -16,7 +16,7 @@ import {
   sendBadRequest,
   sendSuccess,
   validateBody,
-  AIGenerateBodySchema,
+  AIGeneratePluginBodySchema,
   AIOutputInvalidError,
 } from '@pipeline-builder/api-core';
 import type { QuotaService } from '@pipeline-builder/api-core';
@@ -26,7 +26,7 @@ import { Router, type Request } from 'express';
 
 import { config } from '../config.js';
 import { parentOrgIdOf } from '../helpers/plugin-helpers.js';
-import { GenerationRun, type GenerationModelRequest } from '../services/ai-generation-run.js';
+import { newGenerationRun, type GenerationModelRequest, type GenerationRun } from '../services/ai-generation-run.js';
 import { AIEmptyOutputError, getAvailableProviders, generatePluginConfig, streamPluginConfig } from '../services/ai-plugin-generation-service.js';
 import { findSimilarPlugins } from '../services/similar-plugin-lookup.js';
 
@@ -123,12 +123,12 @@ export function createGeneratePluginRoutes(quotaService: QuotaService): Router {
   // The JSON route answers once the whole model call is done, so it gets the AI
   // route deadline instead of the server's 25s default (see AI_ROUTE_TIMEOUT_MS).
   router.post('/generate', requireFeature('ai_generation'), requirePermission('plugins:write'), requireOrgAIEnabled, generateRateLimit, extendRequestTimeout(AI_ROUTE_TIMEOUT_MS), audited('plugin.ai.generate'), withRoute(async ({ req, res, ctx, orgId, userId }) => {
-    const validation = validateBody(req, AIGenerateBodySchema);
+    const validation = validateBody(req, AIGeneratePluginBodySchema);
     if (!validation.ok) {
       return sendBadRequest(res, validation.error);
     }
     const { prompt, provider, model, apiKey, providerRegion } = validation.value;
-    const run = new GenerationRun({ route: 'generate', orgId, userId, tier: tierOf(req), promptLength: prompt.length });
+    const run = newGenerationRun({ route: 'generate', orgId, userId, tier: tierOf(req), promptLength: prompt.length });
     const signal = clientAbortSignal(res);
 
     const modelRequest: GenerationModelRequest = { provider, model, apiKey, providerRegion };
@@ -138,7 +138,7 @@ export function createGeneratePluginRoutes(quotaService: QuotaService): Router {
 
       const similarPlugins = await findSimilarPlugins(prompt, orgId, parentOrgIdOf(req));
       const result = await run.run(modelRequest, (selection) =>
-        generatePluginConfig({ prompt: prompt.trim(), orgId, similarPlugins }, { selection, signal }));
+        generatePluginConfig({ prompt: prompt.trim(), orgId, similarPlugins }, { selection, signal, onUsage: run.trackUsage }));
 
       run.succeed(result.usage, { dockerfileViolations: result.dockerfileViolations.length });
       ctx.log('COMPLETED', 'AI plugin generation completed', { servedBy: result.servedBy, tokens: result.usage.totalTokens });
@@ -160,7 +160,7 @@ export function createGeneratePluginRoutes(quotaService: QuotaService): Router {
         ...(draftId ? { draftId } : {}),
       });
     }, (error) => {
-      run.fail({ error });
+      void run.fail({ error });
       logger.error('AI plugin generation failed', { requestId: ctx.requestId, error: errorMessage(error), ...outputDiagnostics(error) });
       handleAIError(res, error, 'Failed to generate plugin configuration', run.served?.keySource);
     });
@@ -168,12 +168,12 @@ export function createGeneratePluginRoutes(quotaService: QuotaService): Router {
 
   // -- POST /generate/stream stream plugin config as SSE events -------------
   router.post('/generate/stream', requireFeature('ai_generation'), requirePermission('plugins:write'), requireOrgAIEnabled, generateRateLimit, audited('plugin.ai.generate'), withRoute(async ({ req, res, ctx, orgId, userId }) => {
-    const validation = validateBody(req, AIGenerateBodySchema);
+    const validation = validateBody(req, AIGeneratePluginBodySchema);
     if (!validation.ok) {
       return sendBadRequest(res, validation.error);
     }
     const { prompt, provider, model, apiKey, providerRegion } = validation.value;
-    const run = new GenerationRun({ route: 'generate-stream', orgId, userId, tier: tierOf(req), promptLength: prompt.length });
+    const run = newGenerationRun({ route: 'generate-stream', orgId, userId, tier: tierOf(req), promptLength: prompt.length });
 
     const modelRequest: GenerationModelRequest = { provider, model, apiKey, providerRegion };
     await withAiCallReservation(reservation(req, orgId, res, ctx.log.bind(null, 'WARN'), run, modelRequest), async (slot) => {
@@ -184,7 +184,7 @@ export function createGeneratePluginRoutes(quotaService: QuotaService): Router {
       const similarPlugins = await findSimilarPlugins(prompt, orgId, parentOrgIdOf(req));
 
       const outcome = await run.run(modelRequest, async (selection) => {
-        const result = streamPluginConfig({ prompt: prompt.trim(), orgId, similarPlugins }, { selection, signal: sse.signal });
+        const result = streamPluginConfig({ prompt: prompt.trim(), orgId, similarPlugins }, { selection, signal: sse.signal, onUsage: run.trackUsage });
         for await (const partialObject of result.partialOutputStream) {
           if (sse.aborted()) break;
           try {
@@ -205,23 +205,24 @@ export function createGeneratePluginRoutes(quotaService: QuotaService): Router {
           type: 'done',
           data: { ...final, similarPlugins, usage, servedBy: result.servedBy, promptVersion: result.promptVersion, ...(draftId ? { draftId } : {}) },
         });
-        return { completed: true as const, usage };
+        return { completed: true as const, usage, dockerfileViolations: final.dockerfileViolations.length };
       });
 
       // The slot needs no handling here: it was marked consumed when the request
       // was sent, so a completed stream keeps it, and so does an abort after the send.
       if (outcome.completed) {
-        run.succeed(outcome.usage);
+        // The same audit field the JSON route records.
+        run.succeed(outcome.usage, { dockerfileViolations: outcome.dockerfileViolations });
         sse.done();
       } else {
         // The client left before the final output: refund — a no-op once the
         // request was sent (GenerationRun marked the slot consumed).
         slot.refund();
-        run.fail({ aborted: true });
+        void run.fail({ aborted: true });
       }
       res.end();
     }, (error) => {
-      run.fail({ error });
+      void run.fail({ error });
       logger.error('AI plugin streaming generation failed', { requestId: ctx.requestId, error: errorMessage(error), ...outputDiagnostics(error) });
       handleAIError(res, error, 'Failed to stream plugin configuration', run.served?.keySource);
     });

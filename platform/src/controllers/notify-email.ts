@@ -12,7 +12,7 @@
  *
  * Auth: service-token only (rejects user JWTs), same gate as /audit/events.
  *
- * Six request shapes, told apart by the body:
+ * Seven request shapes, told apart by the body:
  *  - **tenant email** (`compliance`, `reporting`, `ops-center`): `{ orgId,
  *    targetUsers, subject, text }`, tenant-bound to the caller's org (ops-center
  *    sends it without `targetUsers`: its failing-destination notice to the admins).
@@ -21,12 +21,16 @@
  *  - **quota notice** (`quota`): `{ quotaNotice: true, orgId, subject, text }` —
  *    a threshold notice to the org's admins/owners and billing contacts, resolved
  *    here, tenant-bound (see `notifyQuota`).
- *  - **offer notice** (`billing`): `{ offerNotice: true, orgId, subject, text }` —
- *    an EXPANSION OFFER to those same people, on its own leg so a warning and a
- *    solicitation are never the same event (see `notifyOffer`).
+ *  - **offer notice** (`billing`): `{ offerNotice: true, orgId, subject, text,
+ *    unsubscribeUrl? }` — an EXPANSION OFFER to those same people, on its own leg
+ *    so a warning and a solicitation are never the same event, with RFC 8058
+ *    one-click unsubscribe headers when billing supplies the URL (see `notifyOffer`).
  *  - **alert email** (`ops-center`): `{ alertEmail: true, orgId, to, subject,
  *    text }` — ONE configured address of an org's `email` alert destination
- *    (see `notifyAlert`), tenant-bound.
+ *    (see `notifyAlert`), tenant-bound. ops-center sends it only to a VERIFIED address.
+ *  - **alert verification** (`ops-center`): `{ alertVerify: true, orgId, to,
+ *    verifyUrl }` — the one confirmation an unverified alert address may receive,
+ *    worded by platform (see `notifyAlertVerify`), tenant-bound.
  *  - **ecosystem notice** (`plugin`): an
  *    api-core `EcosystemNotifyRequest` — recipient RULES resolved here at send
  *    time, per-user `ecosystem.*` email preferences, in-app copy + individual
@@ -46,7 +50,7 @@ import { resolveServiceTenant } from '../helpers/service-tenant.js';
 import { User, UserOrganization } from '../models/index.js';
 import { deliverEcosystemNotification, holdersOfPermission } from '../services/ecosystem-notifications.js';
 import { emailService } from '../utils/email.js';
-import { notifyAlertEmailSchema, notifyEmailSchema, notifyOfferEmailSchema, notifyQuotaEmailSchema, notifyReportEmailSchema, validateBody } from '../utils/validation.js';
+import { notifyAlertEmailSchema, notifyAlertVerifyEmailSchema, notifyEmailSchema, notifyOfferEmailSchema, notifyQuotaEmailSchema, notifyReportEmailSchema, validateBody } from '../utils/validation.js';
 
 const logger = createLogger('notify-email-controller');
 
@@ -161,7 +165,24 @@ async function notifyOffer(req: Request, res: Response): Promise<void> {
     // zero-recipient offer rather than retrying one nobody can receive.
     if (emails.length === 0) return sendSuccess(res, 200, { ok: true, recipientCount: 0 });
 
-    const ok = await emailService.send({ to: emails, subject: body.subject, text: body.text });
+    const ok = await emailService.send({
+      to: emails,
+      subject: body.subject,
+      text: body.text,
+      ...(body.unsubscribeUrl
+        // RFC 8058 one-click unsubscribe: bulk-sender rules (Gmail, Yahoo)
+        // require it on promotional mail, and an offer IS promotional. Without
+        // it the offer is junked, which also hurts every transactional mail
+        // from the same sender. The `-Post` header makes the client POST, so a
+        // link-prefetching scanner cannot unsubscribe anyone.
+        ? {
+          headers: {
+            'List-Unsubscribe': `<${body.unsubscribeUrl}>`,
+            'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+          },
+        }
+        : {}),
+    });
     return sendSuccess(res, 200, { ok, recipientCount: emails.length });
   } catch (err) {
     logger.warn('Offer notice send failed', { orgId: body.orgId, error: errorMessage(err) });
@@ -266,6 +287,58 @@ async function notifyAlert(req: Request, res: Response): Promise<void> {
   }
 }
 
+/**
+ * The alert-destination VERIFICATION leg: one confirmation mail to an address
+ * an org admin just configured as an `email` alert destination, before any
+ * alert is sent to it. Platform writes every word; the caller supplies only
+ * the address and the link. So an unverified address can receive nothing but
+ * "confirm this", never alert content or text the caller chose — which is what
+ * stops the alert leg being a relay to arbitrary third parties.
+ *
+ * An address that belongs to an ACTIVE member of the org needs no confirmation:
+ * the platform already verified it at sign-up. That answers `{ ok, member: true }`
+ * and sends nothing, and ops-center marks the destination verified at once.
+ */
+async function notifyAlertVerify(req: Request, res: Response): Promise<void> {
+  if (serviceNameOf(req.user) !== ALERT_EMAIL_CALLER) {
+    recordAuthzDenial(req, `internal-service (${ALERT_EMAIL_CALLER})`);
+    return sendError(res, 403, 'Only the ops-center service may send alert verification email');
+  }
+  const body = validateBody(notifyAlertVerifyEmailSchema, req.body, res);
+  if (!body) return;
+  if (resolveServiceTenant(req, res, body.orgId) === null) return;
+  try {
+    const memberships = (await UserOrganization.find({ organizationId: toOrgId(body.orgId), isActive: true }).lean()) ?? [];
+    const memberEmails = await emailsOf(memberships.map((m) => String(m.userId)));
+    const wanted = body.to.toLowerCase();
+    if (memberEmails.some((e) => e.toLowerCase() === wanted)) {
+      return sendSuccess(res, 200, { ok: true, member: true });
+    }
+  } catch (err) {
+    // A failed lookup only means no shortcut: the confirmation mail still goes.
+    logger.warn('Alert verification membership lookup failed', { orgId: body.orgId, error: errorMessage(err) });
+  }
+  if (config.email.enabled !== true) return sendSuccess(res, 200, { ok: false, suppressed: 1 });
+  try {
+    const ok = await emailService.send({
+      to: body.to,
+      subject: 'Confirm this address for Pipeline Builder alerts',
+      text: [
+        'An administrator of a Pipeline Builder organization asked to send its monitoring alerts to this address.',
+        '',
+        `To start receiving them, confirm here: ${body.verifyUrl}`,
+        '',
+        'If you did not expect this, ignore it: nothing is sent to this address until it is confirmed.',
+      ].join('\n'),
+    });
+    return sendSuccess(res, 200, { ok, recipientCount: 1 });
+  } catch (err) {
+    // The address never reaches the log.
+    logger.warn('Alert verification email send failed', { orgId: body.orgId, error: errorMessage(err) });
+    return sendError(res, 500, 'Failed to send email');
+  }
+}
+
 async function notifyEcosystem(req: Request, res: Response): Promise<void> {
   if (serviceNameOf(req.user) !== ECOSYSTEM_NOTICE_CALLER) {
     recordAuthzDenial(req, `internal-service (${ECOSYSTEM_NOTICE_CALLER})`);
@@ -295,6 +368,7 @@ export async function notifyEmail(req: Request, res: Response): Promise<void> {
     case 'quota': return notifyQuota(req, res);
     case 'offer': return notifyOffer(req, res);
     case 'alert': return notifyAlert(req, res);
+    case 'alertVerify': return notifyAlertVerify(req, res);
     case 'ecosystem': return notifyEcosystem(req, res);
     case 'tenant': break;
   }

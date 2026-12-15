@@ -331,7 +331,7 @@ export default function OrganizationsPage() {
     >
       <ErrorAlert message={list.error} onRetry={list.refresh} onDismiss={() => list.setError(null)} />
 
-      <TabBar items={PAGE_TABS} activeId={tab} onSelect={(id) => setTab(id as PageTab)} />
+      <TabBar ariaLabel="Organization admin views" items={PAGE_TABS} activeId={tab} onSelect={(id) => setTab(id as PageTab)} />
 
       {tab === 'sso' ? (
         // The fleet SSO roster reads `GET /admin/org-idp`, which is

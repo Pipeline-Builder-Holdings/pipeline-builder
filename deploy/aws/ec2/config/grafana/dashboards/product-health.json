@@ -2078,6 +2078,160 @@
    }
   },
   "description": "Seconds until the first streamed token (p50/p90), what a reader waits before anything appears; questions whose docs retrieval returned no chunk (the answer is ungrounded); and the size of the docs index (0 means it is empty and every answer is ungrounded)."
+ },
+ {
+  "id": 901,
+  "type": "row",
+  "title": "Stakeholder reports and compliance scans — the slow jobs, and what AI drafting produced",
+  "gridPos": {
+   "x": 0,
+   "y": 173,
+   "w": 24,
+   "h": 1
+  },
+  "collapsed": false,
+  "panels": []
+ },
+ {
+  "id": 902,
+  "type": "timeseries",
+  "title": "Report AI summaries by outcome",
+  "datasource": {
+   "type": "prometheus",
+   "uid": "${datasource}"
+  },
+  "gridPos": {
+   "x": 0,
+   "y": 174,
+   "w": 12,
+   "h": 8
+  },
+  "targets": [
+   {
+    "refId": "A",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "${datasource}"
+    },
+    "expr": "sum by (outcome, trigger) (increase(report_summary_total[1h]))",
+    "legendFormat": "{{outcome}} {{trigger}}"
+   }
+  ],
+  "fieldConfig": {
+   "defaults": {
+    "unit": "short"
+   },
+   "overrides": []
+  },
+  "options": {
+   "legend": {
+    "displayMode": "list",
+    "placement": "bottom",
+    "showLegend": true
+   },
+   "tooltip": {
+    "mode": "multi",
+    "sort": "desc"
+   }
+  },
+  "description": "One count per AI executive-summary attempt (report_summary_total), by outcome — ok, or the refusal reason — and trigger (manual or schedule). A rising `ungrounded` share means the model is restating numbers the grounding check cannot account for: a paid call with nothing to show. Alerted as ReportSummaryUngroundedHigh; prompt_version on the series says which prompt produced it."
+ },
+ {
+  "id": 903,
+  "type": "timeseries",
+  "title": "Report compose and PDF render p95",
+  "datasource": {
+   "type": "prometheus",
+   "uid": "${datasource}"
+  },
+  "gridPos": {
+   "x": 12,
+   "y": 174,
+   "w": 12,
+   "h": 8
+  },
+  "targets": [
+   {
+    "refId": "A",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "${datasource}"
+    },
+    "expr": "histogram_quantile(0.95, sum by (le, trigger) (rate(report_compose_duration_seconds_bucket[1h])))",
+    "legendFormat": "compose {{trigger}}"
+   },
+   {
+    "refId": "B",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "${datasource}"
+    },
+    "expr": "histogram_quantile(0.95, sum by (le, source) (rate(report_pdf_render_duration_seconds_bucket[1h])))",
+    "legendFormat": "pdf {{source}}"
+   }
+  ],
+  "fieldConfig": {
+   "defaults": {
+    "unit": "s"
+   },
+   "overrides": []
+  },
+  "options": {
+   "legend": {
+    "displayMode": "list",
+    "placement": "bottom",
+    "showLegend": true
+   },
+   "tooltip": {
+    "mode": "multi",
+    "sort": "desc"
+   }
+  },
+  "description": "Seconds at the 95th percentile to compose a stakeholder report (one query per section, twice) and to render one as a PDF (a Chromium pool shared by member downloads and share-link viewers). A slow section query shows up in the first; a starved pool in the second."
+ },
+ {
+  "id": 904,
+  "type": "timeseries",
+  "title": "Compliance scan duration p95",
+  "datasource": {
+   "type": "prometheus",
+   "uid": "${datasource}"
+  },
+  "gridPos": {
+   "x": 0,
+   "y": 182,
+   "w": 12,
+   "h": 8
+  },
+  "targets": [
+   {
+    "refId": "A",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "${datasource}"
+    },
+    "expr": "histogram_quantile(0.95, sum by (le, target) (rate(compliance_scan_duration_seconds_bucket[6h])))",
+    "legendFormat": "{{target}}"
+   }
+  ],
+  "fieldConfig": {
+   "defaults": {
+    "unit": "s"
+   },
+   "overrides": []
+  },
+  "options": {
+   "legend": {
+    "displayMode": "list",
+    "placement": "bottom",
+    "showLegend": true
+   },
+   "tooltip": {
+    "mode": "multi",
+    "sort": "desc"
+   }
+  },
+  "description": "Seconds at the 95th percentile for one compliance scan, by target, over completed, cancelled and failed scans alike. A tail approaching the stale-scan timeout (2h) means large orgs are about to have their scans failed as orphaned."
  }
  ]
 }

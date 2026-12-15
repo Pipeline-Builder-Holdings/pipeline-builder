@@ -20,7 +20,7 @@ import { Pagination } from '@/components/ui/Pagination';
 import { RelativeTime } from '@/components/ui/RelativeTime';
 import { ApiError } from '@/lib/api/errors';
 import { formatError } from '@/lib/constants';
-import { formatCents } from '@/lib/format';
+import { formatCents, formatDate } from '@/lib/format';
 import api from '@/lib/api';
 import type { Campaign } from '@/types';
 
@@ -143,8 +143,8 @@ export default function CampaignsPage() {
       render: (c) => (
         <div className="flex flex-wrap gap-1">
           {c.exclusive && <Badge color="blue">One per account</Badge>}
-          {c.startsAt && <Badge color="gray">From {new Date(c.startsAt).toLocaleDateString()}</Badge>}
-          {c.endsAt && <Badge color="gray">Until {new Date(c.endsAt).toLocaleDateString()}</Badge>}
+          {c.startsAt && <Badge color="gray">From {formatDate(c.startsAt)}</Badge>}
+          {c.endsAt && <Badge color="gray">Until {formatDate(c.endsAt)}</Badge>}
           {!c.exclusive && !c.startsAt && !c.endsAt && <span className="text-fg-subtle">—</span>}
         </div>
       ),

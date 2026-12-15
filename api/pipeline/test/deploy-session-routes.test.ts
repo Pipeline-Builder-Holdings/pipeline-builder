@@ -162,6 +162,21 @@ describe('POST /deploys/:requestId/registry', () => {
   });
 });
 
+describe('POST /deploys/:requestId/registry: the region is an AWS region name', () => {
+  it('refuses free text such as "prod" with a 400 and registers nothing', async () => {
+    const { requestId, sessionToken } = await liveSession();
+    const calls = (deps.registry as unknown as { calls: unknown[] }).calls;
+    const before = calls.length;
+    const r = await call('post', '/deploys/:requestId/registry', {
+      params: { requestId },
+      headers: { authorization: `Bearer ${sessionToken}` },
+      body: { pipelineName: 'acme-shop-pipeline', stackName: 'shop-acme', region: 'prod' },
+    });
+    expect(r.statusCode).toBe(400);
+    expect(calls.length).toBe(before);
+  });
+});
+
 describe('POST /deploys/:requestId/plugin-lookup', () => {
   it("looks up as the session's org; a failed call answers 502 without the platform's internal address", async () => {
     const { requestId, sessionToken } = await liveSession();

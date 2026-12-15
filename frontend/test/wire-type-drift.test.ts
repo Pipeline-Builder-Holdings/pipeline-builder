@@ -98,6 +98,8 @@ const REGISTERED: ReadonlyArray<readonly [string, string, string]> = [
   ['IncidentListItem', 'frontend/src/lib/api/domains/reporting.ts', 'packages/pipeline-data/src/api/reporting/types.ts'],
   ['IncidentTestResult', 'frontend/src/lib/api/domains/reporting.ts', 'packages/pipeline-data/src/api/reporting/types.ts'],
   ['InvitationDelivery', 'frontend/src/types/organization.ts', 'platform/src/services/invitation-service.ts'],
+  // Keys and the AI switch an org inherits from its ancestors (platform, not importable).
+  ['OrgAIInherited', 'frontend/src/types/organization.ts', 'platform/src/services/organization-ai-config.ts'],
   // A gate-refused setup image kept for promotion (api/plugin, not importable).
   ['KeptSetupImageView', 'frontend/src/lib/api/pipeline-security-types.ts', 'api/plugin/src/services/kept-setup-images.ts'],
   ['OrgIdpConfigDto', 'frontend/src/types/sso.ts', 'platform/src/services/org-idp-service.ts'],

@@ -224,6 +224,8 @@ x-postgres-env: &postgres-env
   DB_SSL_REJECT_UNAUTHORIZED: ${DB_SSL_REJECT_UNAUTHORIZED:-}
   PGSSLMODE: ${PGSSLMODE:-}
   DB_STATEMENT_TIMEOUT_MS: ${DB_STATEMENT_TIMEOUT_MS:-}
+  DB_IDLE_IN_TX_TIMEOUT_MS: ${DB_IDLE_IN_TX_TIMEOUT_MS:-}
+  DB_LOCK_TIMEOUT_MS: ${DB_LOCK_TIMEOUT_MS:-}
   DB_CLOSE_TIMEOUT_MS: ${DB_CLOSE_TIMEOUT_MS:-}
   DB_READ_LAG_SAMPLE_TIMEOUT_MS: ${DB_READ_LAG_SAMPLE_TIMEOUT_MS:-}
   PUBLIC_DIRECTORY_POOL_SIZE: ${PUBLIC_DIRECTORY_POOL_SIZE:-}
@@ -414,6 +416,11 @@ services:
       # was ended; without it impersonation tokens are rejected.
       <<: [*common-env, *server-env, *redis-env, *ai-env, *platform-model-env, *bedrock-credentials-env, *tunables-env]
       SERVICE_NAME: ask-agent
+      # The same switch platform serves the dashboard: false makes ask-agent
+      # refuse every question (503 ASK_DISABLED), so hiding the box is not the
+      # only thing standing between a member and a model call. The Bedrock
+      # proxy is unaffected. (The Kubernetes targets get it through app-env.)
+      ASK_AGENT_ENABLED: ${ASK_AGENT_ENABLED:-true}
       # Ask's own schedule, ask-agent ONLY and independent of the Platform
       # model's (setup.sh resolves and exports it: pb_platform_model_env).
       ASK_AGENT_SCHEDULE_ENABLED: ${ASK_AGENT_SCHEDULE_ENABLED:-false}
@@ -1754,7 +1761,7 @@ services:
       ALERT_DELIVERY_TIMEOUT_MS: ${ALERT_DELIVERY_TIMEOUT_MS:-}
       ALERT_DESTINATION_MAX_LABEL: ${ALERT_DESTINATION_MAX_LABEL:-}
       ALERT_DESTINATION_MAX_TARGET: ${ALERT_DESTINATION_MAX_TARGET:-}
-      ALERT_EMAIL_DEDUPE_TTL_MS: ${ALERT_EMAIL_DEDUPE_TTL_MS:-}
+      ALERT_DELIVERY_DEDUPE_TTL_MS: ${ALERT_DELIVERY_DEDUPE_TTL_MS:-}
       ALERT_WEBHOOK_LIMITER_MAX: ${ALERT_WEBHOOK_LIMITER_MAX:-}
       ALERT_WEBHOOK_LIMITER_WINDOW_MS: ${ALERT_WEBHOOK_LIMITER_WINDOW_MS:-}
       OBSERVABILITY_LIMITER_MAX: ${OBSERVABILITY_LIMITER_MAX:-}

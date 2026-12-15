@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronUp } from 'lucide-react';
-import { ErrorAlert } from '@/components/ui/ErrorAlert';
+import { RetryError } from '@/components/ui/RetryError';
 import { InfoAlert } from '@/components/ui/InfoAlert';
 import { FormField } from '@/components/ui/FormField';
 import { Input } from '@/components/ui/Input';
@@ -14,6 +14,11 @@ interface AiProviderModelPickerProps {
   ai: UseAIProvidersResult;
   /** Whether the picker inputs should be disabled. */
   disabled?: boolean;
+  /**
+   * Leave out the "no Platform model default" notice — for a consumer that
+   * already says it (Ask's conversation hint), so it is not shown twice.
+   */
+  hideNotice?: boolean;
 }
 
 /** The placeholder while nothing is chosen (no Platform model default). */
@@ -39,7 +44,7 @@ const CHOOSE_PROVIDER_LABEL = 'Choose an AI provider';
  * of the picker — every consumer then also disables its generate button on
  * `ai.aiDisabled`, so there is no control left that can only fail.
  */
-export function AiProviderModelPicker({ ai, disabled }: AiProviderModelPickerProps) {
+export function AiProviderModelPicker({ ai, disabled, hideNotice }: AiProviderModelPickerProps) {
   if (ai.aiDisabled) return <AIDisabledNotice />;
   const current = ai.providers.find((p) => p.id === ai.selectedProvider);
   const providerName = current?.name;
@@ -50,10 +55,12 @@ export function AiProviderModelPicker({ ai, disabled }: AiProviderModelPickerPro
     <>
       {/* A provider-fetch failure must not read as the plausible-looking "no
           providers configured" empty state. Shown here (not in each of the
-          tabs) so every consumer of the hook reports it identically. */}
-      {ai.error && <ErrorAlert message={ai.error} className="mb-4" />}
+          tabs) so every consumer of the hook reports it identically. Retry
+          for a failed AND a partial read: a transient 502 on /providers lands
+          as the partial case, and is otherwise stuck until a reload. */}
+      {ai.error && <RetryError message={ai.error} onRetry={ai.refetch} className="mb-4" />}
       {/* No Platform model default: why, and that a provider must be chosen. */}
-      {ai.platformNotice && !ai.selectedProvider && <InfoAlert message={ai.platformNotice} className="mb-4" />}
+      {!hideNotice && ai.platformNotice && !ai.selectedProvider && <InfoAlert message={ai.platformNotice} className="mb-4" />}
       {/* One column on a phone: two selects of long provider/model names
           side by side at 390px truncate both. */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

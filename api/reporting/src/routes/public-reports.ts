@@ -408,7 +408,7 @@ export function createPublicReportRoutes(): Router {
       renderedAt: new Date().toISOString(),
     });
 
-    const result = await renderPdf(html);
+    const result = await renderPdf(html, { source: 'share_link' });
     if (!result.ok) return sendPdfRefusal(res, result);
     ctx.log('COMPLETED', 'Served shared report PDF', { runId: run.id, ms: result.ms, bytes: result.pdf.length });
     sendPdf(res, result.pdf, reportFileName('delivery-report', run.periodLabel, run.version));

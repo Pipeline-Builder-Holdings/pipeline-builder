@@ -34,6 +34,12 @@ export interface PipelineServiceConfig {
   generate: {
     /** Per-org AI generation / repository analysis requests per minute. */
     readonly rateLimitPerMin: number;
+    /** Most plugins the AI generation prompt lists (the best-ranked; the rest are counted, not shown). */
+    readonly maxPromptPlugins: number;
+    /** Most characters the prompt's plugin list may take. */
+    readonly maxPromptPluginChars: number;
+    /** Per-org placeholder-plugin confirmations (`POST /generate/missing-plugins`) per minute. */
+    readonly placeholderConfirmsPerMin: number;
   };
   pluginService: {
     /** Timeout (ms) for this service's calls into the plugin service. */
@@ -83,6 +89,9 @@ export const config: PipelineServiceConfig = {
   },
   generate: {
     get rateLimitPerMin() { return envInt('PIPELINE_GENERATE_RATE_LIMIT_PER_MIN', 20, { min: 1 }); },
+    get maxPromptPlugins() { return envInt('PIPELINE_AI_MAX_PROMPT_PLUGINS', 80, { min: 1, max: 1000 }); },
+    get maxPromptPluginChars() { return envInt('PIPELINE_AI_MAX_PROMPT_PLUGIN_CHARS', 24_000, { min: 2_000, max: 200_000 }); },
+    get placeholderConfirmsPerMin() { return envInt('PIPELINE_PLACEHOLDER_CONFIRMS_PER_MIN', 5, { min: 1, max: 100 }); },
   },
   pluginService: {
     // 30s: these calls are sometimes slow because plugin upload responses

@@ -14,7 +14,8 @@ import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import type { AnyFn } from './helpers/mock-fn';
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { mockAuthGuard, pageToast } from './helpers/pageMocks';
-import BillingPage from '../src/components/billing/BillingTab';
+import BillingPage, { annualSavingLabel } from '../src/components/billing/BillingTab';
+import type { Plan } from '../src/types';
 
 jest.mock('@/hooks/useAuthGuard', () => require('./helpers/pageMocks').authGuardModule());
 jest.mock('@/components/ui/DashboardLayout', () => require('./helpers/pageMocks').dashboardLayoutModule());
@@ -236,6 +237,52 @@ describe('BillingPage', () => {
     expect(await screen.findByText(/couldn't load the add-on catalog/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText(/Add-on grid/)).toBeInTheDocument();
+  });
+
+  it('shows a loading state, not "No add-ons", while the add-on catalog loads', async () => {
+    mockRouter.query = { tab: 'billing', section: 'addons' };
+    getBundles.mockReturnValue(new Promise(() => {}));
+    render(<BillingPage />);
+    expect(await screen.findByText(/Loading add-ons/)).toBeInTheDocument();
+    expect(screen.queryByText(/No add-ons are available/)).not.toBeInTheDocument();
+  });
+
+  it('holds the usage card\'s place while usage loads', async () => {
+    getBillingUsage.mockReturnValue(new Promise(() => {}));
+    render(<BillingPage />);
+    expect(await screen.findByText(/Loading usage/)).toBeInTheDocument();
+  });
+
+  it('with no subscription, says the org is on the free tier and leads to Plans', async () => {
+    getSubscription.mockResolvedValue({ success: true, data: { subscription: null } });
+    render(<BillingPage />);
+    expect(await screen.findByText(/You're on the free Developer tier/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Choose a plan' }));
+    expect(await screen.findByRole('button', { name: 'Choose Pro' })).toBeInTheDocument();
+  });
+
+  it('with no subscription and no billing:manage, points at an admin instead', async () => {
+    mockAuthGuard({ isAdmin: false, user: { id: 'u1', organizationId: 'org-1' }, can: () => false });
+    getSubscription.mockResolvedValue({ success: true, data: { subscription: null } });
+    render(<BillingPage />);
+    expect(await screen.findByText(/You're on the free Developer tier/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Choose a plan' })).not.toBeInTheDocument();
+    expect(screen.getByText(/Contact an organization admin to choose a plan/)).toBeInTheDocument();
+  });
+
+  it('computes the annual saving from the plan catalog', async () => {
+    mockRouter.query = { tab: 'billing', section: 'plans' };
+    render(<BillingPage />);
+    // Pro: 10/month or 100/year → 1 - 100/120 = 16.7%, rounded down.
+    expect(await screen.findByRole('button', { name: /^Annual/ })).toHaveTextContent('Save 16%');
+  });
+
+  it('says "up to" when plans save different amounts annually, and no badge when none saves', () => {
+    const plan = (monthly: number, annual: number) => ({ id: `p${monthly}-${annual}`, name: 'P', description: '', tier: 'pro', prices: { monthly, annual }, currency: 'usd', features: [], isDefault: false, sortOrder: 0 }) as Plan;
+    expect(annualSavingLabel([plan(10, 100), plan(10, 90)])).toBe('Save up to 25%');
+    expect(annualSavingLabel([plan(10, 100), plan(0, 0)])).toBe('Save 16%');
+    expect(annualSavingLabel([plan(10, 120)])).toBeNull();
+    expect(annualSavingLabel([])).toBeNull();
   });
 
   it('exposes which billing interval is selected to assistive tech', async () => {

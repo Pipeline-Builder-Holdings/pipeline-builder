@@ -64,6 +64,7 @@ describe('AUTH_RATE_LIMITS', () => {
       devicePollIp: { windowMs: MINUTE, max: 300 },
       deviceApproval: { windowMs: MINUTE, max: 15 },
       domainVerify: { windowMs: MINUTE, max: 10 },
+      aiKeyTest: { windowMs: MINUTE, max: 10 },
     });
   });
 

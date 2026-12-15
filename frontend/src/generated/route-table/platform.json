@@ -1877,6 +1877,7 @@
     "dynamicAuthz": [],
     "internalCallers": [
       "ask-agent",
+      "message",
       "pipeline",
       "plugin",
       "reporting"
@@ -2784,7 +2785,7 @@
     "servicePrincipal": false,
     "dynamicAuthz": [],
     "internalCallers": [],
-    "stepUp": false,
+    "stepUp": true,
     "stepUpMethods": [],
     "minAssurance": 0,
     "conditionalGates": [],
@@ -2819,7 +2820,7 @@
     "servicePrincipal": false,
     "dynamicAuthz": [],
     "internalCallers": [],
-    "stepUp": false,
+    "stepUp": true,
     "stepUpMethods": [],
     "minAssurance": 0,
     "conditionalGates": [],
@@ -2835,6 +2836,9 @@
       "checked": [
         "apiCalls"
       ]
+    },
+    "orgAdminAssurance": {
+      "machines": "allow"
     }
   },
   {
@@ -3601,6 +3605,9 @@
       "checked": [
         "apiCalls"
       ]
+    },
+    "orgAdminAssurance": {
+      "machines": "allow"
     }
   },
   {
@@ -5331,6 +5338,41 @@
     "scopes": [],
     "audit": [
       "admin.org.ai-config.update"
+    ],
+    "quota": {
+      "metered": [
+        "apiCalls"
+      ],
+      "checked": [
+        "apiCalls"
+      ]
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/organization/ai-config/test",
+    "auth": true,
+    "permissions": [
+      {
+        "mode": "any",
+        "permissions": [
+          "org_settings:write"
+        ],
+        "allowService": false
+      }
+    ],
+    "systemAdmin": false,
+    "servicePrincipal": false,
+    "dynamicAuthz": [],
+    "internalCallers": [],
+    "stepUp": false,
+    "stepUpMethods": [],
+    "minAssurance": 0,
+    "conditionalGates": [],
+    "features": [],
+    "scopes": [],
+    "audit": [
+      "ai.key.test"
     ],
     "quota": {
       "metered": [

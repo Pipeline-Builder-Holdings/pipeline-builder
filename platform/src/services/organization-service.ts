@@ -1,13 +1,21 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { AMAZON_BEDROCK_PROVIDER_ID, isSystemOrgId, DEFAULT_TIER, MAX_ORG_DEPTH, normalizeOrgId, PLAN_TIERS, SYSTEM_ORG_SLUG, pipelineOrganizationIdentity, tierAllowsTeams } from '@pipeline-builder/api-core';
+import { isSystemOrgId, DEFAULT_TIER, MAX_ORG_DEPTH, normalizeOrgId, PLAN_TIERS, SYSTEM_ORG_SLUG, pipelineOrganizationIdentity, tierAllowsTeams } from '@pipeline-builder/api-core';
 import type { ClientSession, Types } from 'mongoose';
 import { RESERVED_ORG_NAME } from './auth-errors.js';
 import { discardDeletedOrgSnapshotsForOrg } from './deleted-org-snapshot-store.js';
-import { ORG_AI_CONFIG_CONFLICT, ORG_NOT_FOUND, ORG_RESTORE_PLATFORM_DELETED, SYSTEM_ORG_DELETE_FORBIDDEN, ORG_SLUG_IMMUTABLE } from './org-errors.js';
+import { ORG_NOT_FOUND, ORG_RESTORE_PLATFORM_DELETED, SYSTEM_ORG_DELETE_FORBIDDEN, ORG_SLUG_IMMUTABLE } from './org-errors.js';
 import { orgHierarchyService } from './org-hierarchy-service.js';
-import { applyAIProviderKeyUpdates, buildProvidersMap, planAIRegionUpdate, type OrgAIProviderView } from './organization-ai-secrets.js';
+import {
+  getOrgAIAccess,
+  getOrgAIConfig,
+  readOrgAIProviderKey,
+  updateOrgAIConfig,
+  type OrgAIConfigUpdateResult,
+  type OrgAIConfigView,
+  type OrgAIProviderKeyRead,
+} from './organization-ai-config.js';
 import {
   checkTierOvercap,
   setSeatLimit,
@@ -26,7 +34,6 @@ import { Role, RoleAssignment, Organization, OrgIdpConfig, User, UserOrganizatio
 import type { PlanTier } from '../models/organization.js';
 import { withMongoTransaction } from '../utils/mongo-tx.js';
 import { escapeRegex } from '../utils/regex.js';
-import { unwrapEncrypted } from '../utils/secret-blob.js';
 
 /** Default / hard cap on the member roster returned by {@link OrganizationService.getById}
  *  so a large org doesn't return its full membership on this hot read. */
@@ -629,122 +636,27 @@ class OrganizationService {
     return result;
   }
 
-  /** The org's AI configuration: provider keys as a configured/hint(/region) map, plus the AI switch. Null if the org is not found. */
-  async getAIConfig(orgId: string): Promise<OrgAIConfigView | null> {
-    const org = await Organization.findById(toOrgId(orgId)).select('aiProviderKeys aiProviderRegions aiEnabled').lean();
-    if (!org) return null;
-
-    return aiConfigView(org);
+  /** The org's AI configuration, lineage-aware (services/organization-ai-config.ts). Null if the org is not found. */
+  getAIConfig(orgId: string): Promise<OrgAIConfigView | null> {
+    return getOrgAIConfig(orgId);
   }
 
-  /**
-   * Update an org's AI configuration. Provider keys: `null`/`''` clears a key; an
-   * unset field is left untouched. `regions` (`{ 'amazon-bedrock': region | null }`)
-   * sets the region a Bedrock key is used in — a Bedrock key is stored only with a
-   * valid region, and clearing it clears the region (`planAIRegionUpdate`).
-   * `aiEnabled` (boolean) sets the org's AI switch; any other type is ignored.
-   * Returns the new view, or null if the org doesn't exist.
-   *
-   * Values are always encrypted at write time and stored as the JSON-
-   * stringified `EncryptedBlob`. `SECRET_ENCRYPTION_KEY` is a hard
-   * requirement at platform boot (config/index.ts), so this path is
-   * encrypted-only — there is no clear-text fallback. The region is plaintext.
-   */
-  async updateAIConfig(orgId: string, body: unknown): Promise<OrgAIConfigView | null> {
-    const id = toOrgId(orgId);
-    // Refuse writes against a soft-deleted org (treat as not-found) — here and,
-    // atomically, in the write's own filter.
-    const live = { _id: id, deletedAt: null };
-    const current = await Organization.findOne(live).select('aiProviderKeys aiProviderRegions aiEnabled').lean();
-    if (!current) return null;
-
-    // Validate BEFORE encrypting anything: the region rules read what is stored.
-    const storedKeys = (current.aiProviderKeys ?? {}) as Record<string, string | undefined>;
-    const storedRegions = (current.aiProviderRegions ?? {}) as Record<string, string | undefined>;
-    const regionPlan = planAIRegionUpdate(body, {
-      [AMAZON_BEDROCK_PROVIDER_ID]: { hasKey: !!storedKeys[AMAZON_BEDROCK_PROVIDER_ID], region: storedRegions[AMAZON_BEDROCK_PROVIDER_ID] },
-    });
-
-    // Only the provider slots this body names, each written as its OWN path: a
-    // whole-object save let two admins saving different providers at once drop
-    // one another's key.
-    const changed: Record<string, string | undefined> = {};
-    await applyAIProviderKeyUpdates(changed, body, String(id));
-    const $set: Record<string, unknown> = { ...regionPlan.$set };
-    const $unset: Record<string, ''> = { ...regionPlan.$unset };
-    for (const [provider, blob] of Object.entries(changed)) {
-      if (blob === undefined) $unset[`aiProviderKeys.${provider}`] = '';
-      else $set[`aiProviderKeys.${provider}`] = blob;
-    }
-    const aiEnabled = (body as { aiEnabled?: unknown } | null | undefined)?.aiEnabled;
-    if (typeof aiEnabled === 'boolean') $set.aiEnabled = aiEnabled;
-
-    const projection = { aiProviderKeys: 1, aiProviderRegions: 1, aiEnabled: 1 };
-    // The region decision relied on the stored key/region; the guard re-checks
-    // them in the write's filter, so a concurrent change cannot leave a Bedrock
-    // key without its region.
-    const filter = { ...live, ...regionPlan.guard };
-    // Nothing to write: the document read above is the answer.
-    if (Object.keys($set).length + Object.keys($unset).length === 0) return aiConfigView(current);
-    const org = await Organization.findOneAndUpdate(
-      filter,
-      { ...(Object.keys($set).length ? { $set } : {}), ...(Object.keys($unset).length ? { $unset } : {}) },
-      { returnDocument: 'after', projection },
-    ).lean();
-    if (!org) {
-      if (Object.keys(regionPlan.guard).length && await Organization.exists(live)) throw new Error(ORG_AI_CONFIG_CONFLICT);
-      return null;
-    }
-
-    return aiConfigView(org);
+  /** Update the org's OWN AI configuration (services/organization-ai-config.ts). */
+  updateAIConfig(orgId: string, body: unknown, actorId?: string): Promise<OrgAIConfigUpdateResult | null> {
+    return updateOrgAIConfig(orgId, body, actorId);
   }
 
-  /**
-   * What an AI-calling service needs to know about an org (`GET /internal/ai/access`):
-   * the AI switch and WHICH providers it holds its own key for — names only, never
-   * a key. Null for an unknown or soft-deleted org.
-   */
-  async getAIAccess(orgId: string): Promise<{ aiEnabled: boolean; providers: string[] } | null> {
-    const org = await Organization.findById(toOrgId(orgId)).select('aiProviderKeys aiEnabled deletedAt').lean();
-    if (!org || org.deletedAt) return null;
-    const keys = (org.aiProviderKeys ?? {}) as Record<string, string | undefined>;
-    return { aiEnabled: org.aiEnabled !== false, providers: Object.keys(keys).filter((p) => !!keys[p]) };
+  /** `GET /internal/ai/access`: the effective switch and usable provider names (services/organization-ai-config.ts). */
+  getAIAccess(orgId: string): Promise<{ aiEnabled: boolean; providers: string[] } | null> {
+    return getOrgAIAccess(orgId);
   }
 
-  /**
-   * DECRYPT one org provider key for an internal AI caller (`GET /internal/ai/keys`),
-   * with the region a region-scoped key (Amazon Bedrock) is used in. Null when the
-   * org is unknown/soft-deleted or holds no key for the provider. The plaintext is
-   * returned to the controller only — never logged here.
-   */
-  async readAIProviderKey(orgId: string, provider: string): Promise<{ apiKey: string; region?: string } | null> {
-    const org = await Organization.findById(toOrgId(orgId)).select('aiProviderKeys aiProviderRegions deletedAt').lean();
-    if (!org || org.deletedAt) return null;
-    const raw = ((org.aiProviderKeys ?? {}) as Record<string, string | undefined>)[provider];
-    if (!raw) return null;
-    const apiKey = await unwrapEncrypted(raw, orgId, `aiProviderKeys.${provider}`);
-    const region = ((org.aiProviderRegions ?? {}) as Record<string, string | undefined>)[provider];
-    return region ? { apiKey, region } : { apiKey };
+  /** `GET /internal/ai/keys`: the nearest decrypted key in the org's lineage (services/organization-ai-config.ts). */
+  readAIProviderKey(orgId: string, provider: string): Promise<OrgAIProviderKeyRead | null> {
+    return readOrgAIProviderKey(orgId, provider);
   }
 }
 
-/** The view of a lean org document holding the AI fields. */
-function aiConfigView(org: { aiProviderKeys?: object; aiProviderRegions?: object; aiEnabled?: boolean }): OrgAIConfigView {
-  return {
-    providers: buildProvidersMap(
-      (org.aiProviderKeys ?? {}) as Record<string, string | undefined>,
-      (org.aiProviderRegions ?? {}) as Record<string, string | undefined>,
-    ),
-    aiEnabled: org.aiEnabled !== false,
-  };
-}
-
-/** The org AI configuration as `GET/PUT /organization/ai-config` return it. */
-export interface OrgAIConfigView {
-  /** Per BYOK provider: `{ configured, hint?, region? }` (`region`: Amazon Bedrock, when configured). */
-  providers: Record<string, OrgAIProviderView>;
-  /** The org's AI switch (absent on the document = enabled). */
-  aiEnabled: boolean;
-}
+export type { OrgAIConfigView } from './organization-ai-config.js';
 
 export const organizationService = new OrganizationService();

@@ -45,12 +45,21 @@ jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipe
   incCounter: jest.fn<AnyFn>(),
 }));
 
+const { tagRouteGate } = jest.requireActual('@pipeline-builder/api-core') as { tagRouteGate: <T>(gate: T, tag: { kind: 'stepUp' }) => T };
+
 // --- api-core mock: send helpers + capability-aware gates --------------------
 type Res = { status: (n: number) => { json: (b: unknown) => void } };
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   sendSuccess: (res: Res, status: number, data: unknown) => res.status(status).json({ success: true, data }),
   sendBadRequest: (res: Res, message: string, code?: string) => res.status(400).json({ success: false, message, code }),
   getParam: (params: Record<string, string>, key: string) => params[key],
+  // The step-up gate, as its contract: 401 STEP_UP_REQUIRED unless the request
+  // carries a (here: fake) verified `X-Step-Up-Token`.
+  // Tagged like the real one, so `gateWhen` (real) accepts it.
+  requireStepUp: tagRouteGate((req: { headers: Record<string, unknown> }, res: Res, next: () => void) => (
+    req.headers['x-step-up-token'] === 'ok'
+      ? next()
+      : res.status(401).json({ success: false, message: 'Re-verify to continue', code: 'STEP_UP_REQUIRED' })), { kind: 'stepUp' }),
 }));
 
 const express = (await import('express')).default;
@@ -98,15 +107,17 @@ afterAll(async () => {
 });
 
 beforeEach(() => {
+  runRegistryGc.mockClear();
   computeStorageUsage.mockResolvedValue({ bytes: 123 });
   runRegistryGc.mockResolvedValue({ reposScanned: 0, candidates: 0, deleted: 0 });
 });
 
-const req = async (method: string, path: string, who: string | undefined, body?: unknown) => {
+const req = async (method: string, path: string, who: string | undefined, body?: unknown, stepUp = false) => {
   const res = await fetch(`${baseUrl}${path}`, {
     method,
     headers: {
       ...(who ? { 'x-test-user': who } : {}),
+      ...(stepUp ? { 'x-step-up-token': 'ok' } : {}),
       ...(body ? { 'content-type': 'application/json' } : {}),
     },
     ...(body ? { body: JSON.stringify(body) } : {}),
@@ -151,7 +162,20 @@ describe('registry:purge gate — POST /api/admin/gc (the prune has no undo)', (
   const gcBody = { prefix: 'org-acme/' };
 
   it('allows a superadmin', async () => {
-    const { status } = await req('POST', '/api/admin/gc', 'super', gcBody);
+    const { status } = await req('POST', '/api/admin/gc', 'super', gcBody, true);
+    expect(status).toBe(200);
+    expect(runRegistryGc).toHaveBeenCalled();
+  });
+
+  it('refuses a REAL run without a step-up (401), even for a superadmin on an aal2 session', async () => {
+    const { status, body } = await req('POST', '/api/admin/gc', 'super', gcBody);
+    expect(status).toBe(401);
+    expect(body.code).toBe('STEP_UP_REQUIRED');
+    expect(runRegistryGc).not.toHaveBeenCalled();
+  });
+
+  it('lets a DRY run through without a step-up — it deletes nothing', async () => {
+    const { status } = await req('POST', '/api/admin/gc', 'super', { ...gcBody, dryRun: true });
     expect(status).toBe(200);
     expect(runRegistryGc).toHaveBeenCalled();
   });
@@ -174,7 +198,7 @@ describe('registry:purge gate — POST /api/admin/gc (the prune has no undo)', (
   // holder still passes, which is what keeps the gate honest rather than
   // accidentally flag-only.
   it('allows a non-superadmin holding registry:purge', async () => {
-    const { status } = await req('POST', '/api/admin/gc', 'purger', gcBody);
+    const { status } = await req('POST', '/api/admin/gc', 'purger', gcBody, true);
     expect(status).toBe(200);
     expect(runRegistryGc).toHaveBeenCalled();
   });

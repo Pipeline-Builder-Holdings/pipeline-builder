@@ -56,11 +56,20 @@ export interface AskStreamOptions {
  * `available: true` means "no reason to think it is off" — a turn can still
  * fail, and that failure carries its own explanation.
  */
+/**
+ * Why a reader marked an answer "not helpful" — an allowlist (the server's
+ * `AskFeedbackSchema` takes these values only), so no free text is sent.
+ * `unanswered` = "Didn't answer".
+ */
+export type AskFeedbackReason = 'wrong' | 'outdated' | 'unanswered';
+
 export type AskAvailability =
   | {
     readonly available: true;
     /** When Ask's own window closes (ISO). Present only while a scheduled window is open. */
     readonly closesAt?: string;
+    /** The org's `aiCalls` are spent: a Platform-model question would be refused (429). */
+    readonly aiCallsExhausted?: boolean;
   }
   | {
     readonly available: false;
@@ -69,8 +78,12 @@ export type AskAvailability =
     readonly message: string;
     /** When the window that closed reopens (ISO): Ask's for `ask-scheduled-off`, the Platform model's for `scheduled-off`. */
     readonly resumesAt?: string;
-    /** True for `own-key-only` / `scheduled-off` (a turn must name a provider and key); false for `ask-scheduled-off`. */
+    /** True for `own-key-only` / `scheduled-off` (a turn must name a provider and key); false for `ask-scheduled-off` and `disabled-by-deployment`. */
     readonly requiresProvider?: boolean;
+    /** Provider ids the organization has saved a key for, present only while a provider would help. */
+    readonly orgProviders?: readonly string[];
+    /** The org's `aiCalls` are spent: a Platform-model question would be refused (429). */
+    readonly aiCallsExhausted?: boolean;
   };
 
 /**
@@ -84,8 +97,12 @@ export type AskAvailability =
  * - `ask-scheduled-off` — Ask itself is outside its own window
  *   (`ASK_AGENT_SCHEDULE_*`); no provider or key opens it, and it returns by itself
  *   (`resumesAt`). Help topics stay available.
+ * - `disabled-by-deployment` — the deployment turned Ask off
+ *   (`ASK_AGENT_ENABLED=false` on ask-agent); outranks every other reason, and no
+ *   provider or key opens it. Help topics stay available.
  */
 type AskUnavailableReason =
+  | 'disabled-by-deployment'
   | 'ask-scheduled-off'
   | 'own-key-only'
   | 'scheduled-off'
@@ -106,8 +123,9 @@ export function askApi(core: ApiCore) {
       core.request<ApiResponse<AskAvailability>>('/api/ask-agent/availability'),
 
     /**
-     * Record a reader's verdict on an answer, or a help search that found
-     * nothing. Fire-and-forget: the caller must not block or surface a failure,
+     * Record a reader's verdict on an answer, the optional reason given after
+     * a thumbs-down (`answer-reason`, a separate record so the vote is counted
+     * once), or a help search that found nothing. Fire-and-forget: the caller must not block or surface a failure,
      * because telemetry failing is not the reader's problem.
      *
      * Carries no free text — the server has nowhere to put a question or a
@@ -115,6 +133,7 @@ export function askApi(core: ApiCore) {
      */
     sendAskFeedback: async (body:
       | { kind: 'answer'; rating: 'up' | 'down'; sources?: string[] }
+      | { kind: 'answer-reason'; reason: AskFeedbackReason; sources?: string[] }
       | { kind: 'help-search-miss' }) => {
       return core.request<ApiResponse<{ recorded: boolean }>>('/api/ask-agent/feedback', { method: 'POST', body: JSON.stringify(body) });
     },

@@ -50,7 +50,7 @@ export function PipelinesTab({ filters, onStatus }: PipelinesTabProps) {
 
   return (
     <>
-      <TabBar items={PIPELINE_TABS} activeId={subTab} onSelect={(id) => setSubTab(id as PipelineSubTab)} />
+      <TabBar items={PIPELINE_TABS} activeId={subTab} onSelect={(id) => setSubTab(id as PipelineSubTab)} ariaLabel="Pipeline report views" />
 
       {subTab === 'overview' && advancedReporting && <SuccessRateComparison filters={filters} />}
       {subTab === 'overview' && (

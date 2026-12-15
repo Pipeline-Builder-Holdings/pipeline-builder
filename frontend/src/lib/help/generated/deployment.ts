@@ -1,6 +1,6 @@
 // GENERATED FROM docs/aws-deployment.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: dcc34778e704217173eea20979e900b7090c5f9e6f0e157f46976b7e1c7e0b8f
+// SOURCE-SHA256: a995fc2ad37b208a201587dc4ba99f955639009e4f4564283e25644495ecd75e
 // SPDX-License-Identifier: Apache-2.0
 import { Server } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -261,7 +261,7 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Post-install steps. After deploy + health, infra provision registers the admin (non-interactive with --admin-email/--admin-password, which set PLATFORM_IDENTIFIER/PLATFORM_PASSWORD) and runs opt-in loads — each also pulls its folder into the sparse clone: --with-plugins (build + load plugins; adds deploy/plugins), --with-compliance (deploy/compliance), --with-samples (deploy/samples), or --with-all. Also --build-bootstrap (build-plugin-images.sh --only pipeline-bootstrap), --with-smoke-test (read-only API check), --with-events (EC2/EKS event ingestion — a five-step bundle: four infra store-token runs writing the platform, registry:push, pipeline_registry:write and reporting:ingest service-account keys to Secrets Manager at the pipeline-builder/{orgId}/… pattern, then infra setup-account --no-runner deploying the account connector's reporting part — the EventBridge → SQS → Lambda that reads the ingest key, plus the daily renewal of the stored keys; all pull AWS creds from the standard env / ~/.aws chain, and need PLATFORM_PASSWORD for the step-up each key write requires), and repeatable --post-step \"<cmd>\". The default is register-only (minimal clone); the loads are deterministic + idempotent, so re-running with more options just layers them on. On the AWS targets these loads run deploy-side by default (so infra provision doesn't prompt for them locally) — EC2 on first boot, EKS in setup.sh's final phase over a kubectl port-forward. Pass --init manual to drive them yourself."
+          "content": "Post-install steps. After deploy + health, infra provision registers the admin (non-interactive with --admin-email, which sets PLATFORM_IDENTIFIER, and a password from the PLATFORM_PASSWORD env var, --admin-password-stdin or --admin-password; the last warns, as it lands in shell history and ps) and runs opt-in loads — each also pulls its folder into the sparse clone: --with-plugins (build + load plugins; adds deploy/plugins), --with-compliance (deploy/compliance), --with-samples (deploy/samples), or --with-all. Also --build-bootstrap (build-plugin-images.sh --only pipeline-bootstrap), --with-smoke-test (read-only API check), --with-events (EC2/EKS event ingestion — a five-step bundle: four infra store-token runs writing the platform, registry:push, pipeline_registry:write and reporting:ingest service-account keys to Secrets Manager at the pipeline-builder/{orgId}/… pattern, then infra setup-account --no-runner deploying the account connector's reporting part — the EventBridge → SQS → Lambda that reads the ingest key, plus the daily renewal of the stored keys; all pull AWS creds from the standard env / ~/.aws chain, and need PLATFORM_PASSWORD for the step-up each key write requires), and repeatable --post-step \"<cmd>\". The default is register-only (minimal clone); the loads are deterministic + idempotent, so re-running with more options just layers them on. On the AWS targets these loads run deploy-side by default (so infra provision doesn't prompt for them locally) — EC2 on first boot, EKS in setup.sh's final phase over a kubectl port-forward. Pass --init manual to drive them yourself."
         },
         {
           "type": "code",
@@ -2292,6 +2292,16 @@ export const deploymentTopic: HelpTopic = {
         {
           "type": "text",
           "content": "(pipeline-builder-forwarder<suffix>) sending that region's events to the home region's bus."
+        },
+        {
+          "type": "list",
+          "items": [
+            "three CloudWatch alarms on the reporting path: RefusedEvents (a metric filter on the"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "events Lambda's log counts \"Reporting ingest refused an event\"; any refusal in 5 minutes alarms), the events Lambda's Errors (3 of 3 five-minute periods) and the dead-letter queue's oldest message passing the Lambda's 6-hour redrive ceiling (the Lambda stops redriving it; inspect with pipeline-manager infra redrive-events --peek <n>). Missing data counts as healthy. --alarm-topic <sns-arn> sends them to an SNS topic you own (it needs reporting); without it they only show in the CloudWatch console. The credentials that run setup-account also need cloudwatch:PutMetricAlarm / DeleteAlarms and logs:PutMetricFilter / DeleteMetricFilter, and a connector with --self-upgrade has them on its upgrade role."
         },
         {
           "type": "text",

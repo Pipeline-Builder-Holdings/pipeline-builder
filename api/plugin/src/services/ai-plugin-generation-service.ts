@@ -62,7 +62,11 @@ export interface PluginGenerationCall {
   /** The selection serving this call (`resolveOrgModelSelection`). */
   selection: ResolvedModelSelection;
   /** The request's own signal (client disconnect); the per-call timeout is added to it. */
-  signal?: AbortSignal;
+  signal?: AbortSignal; /**
+   * Handed the call's usage promise as soon as the call starts, so a failure or
+   * an abort still settles with the tokens spent (`AiGenerationRun.trackUsage`).
+   */
+  onUsage?: (usage: PromiseLike<GenerationUsage>) => void;
 }
 
 /** Which provider/model served a generation. */
@@ -358,10 +362,13 @@ export function streamPluginConfig(request: PluginGenerationRequest, call: Plugi
   // surfacing as an unhandled one (the route's own await still sees it).
   final.catch(() => undefined);
 
+  const usage = Promise.resolve(result.totalUsage).then((u) => withTotal(tokenUsage(u)), () => withTotal(tokenUsage(undefined)));
+  call.onUsage?.(usage);
+
   return {
     partialOutputStream: surfacingErrors(result.partialOutputStream as AsyncIterable<Record<string, unknown>>, () => failure),
     final,
-    usage: Promise.resolve(result.totalUsage).then((u) => withTotal(tokenUsage(u)), () => withTotal(tokenUsage(undefined))),
+    usage,
     servedBy,
     promptVersion: PLUGIN_PROMPT_VERSION,
   };

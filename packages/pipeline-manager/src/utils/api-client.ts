@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describeQuotaExceeded } from '@pipeline-builder/pipeline-core';
-import axios, { type AxiosInstance, AxiosError } from 'axios';
+import axios, { type AxiosInstance, type AxiosRequestConfig, AxiosError } from 'axios';
 import FormData from 'form-data';
 import { decodeTokenPayload } from './auth-guard.js';
 import { type Config } from './config-loader.js';
@@ -19,6 +19,48 @@ import { ApiError } from '../types/index.js';
  * (utils/deploy-session-client.ts).
  */
 export type PlatformReadClient = Pick<ApiClient, 'get' | 'post' | 'getConfig'>;
+
+/** Per-request options. `idempotent` opts a POST that is really a read (a lookup) into retries. */
+export interface RequestOptions {
+  idempotent?: boolean;
+}
+
+/** Transport failures worth a second try: the platform restarted, a proxy reloaded, a keep-alive dropped. */
+const RETRYABLE_CODES = new Set(['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'ECONNABORTED', 'EAI_AGAIN']);
+/** Gateway answers that mean "not right now". Never a 4xx — a 429 QUOTA_EXCEEDED does not clear by retrying. */
+const RETRYABLE_STATUSES = new Set([502, 503, 504]);
+/** Attempts in all, the first included. */
+export const API_MAX_ATTEMPTS = 3;
+const RETRY_BASE_MS = 500;
+/** The largest binary download `getBinary` accepts unless the caller names another bound. */
+export const DEFAULT_BINARY_MAX_BYTES = 50 * 1024 * 1024;
+const RETRY_CAP_MS = 5_000;
+
+type RetryableConfig = AxiosRequestConfig & { pbIdempotent?: boolean; pbAttempt?: number };
+
+/**
+ * The wait before retry number `retry` (1-based): exponential backoff with full
+ * jitter, base 500 ms and capped at 5 s. A 503's `Retry-After` (seconds or an
+ * HTTP date) wins when given, within the same cap.
+ */
+export function retryDelayMs(retry: number, retryAfter?: unknown, random: () => number = Math.random): number {
+  if (retryAfter !== undefined && retryAfter !== null && String(retryAfter).trim() !== '') {
+    const raw = String(retryAfter).trim();
+    const seconds = /^\d+$/.test(raw) ? Number(raw) * 1000 : Date.parse(raw) - Date.now();
+    if (Number.isFinite(seconds)) return Math.min(RETRY_CAP_MS, Math.max(0, seconds));
+  }
+  return Math.floor(random() * Math.min(RETRY_CAP_MS, RETRY_BASE_MS * 2 ** (retry - 1)));
+}
+
+/** Whether a failed request may be sent again: idempotent (GET/HEAD or opted in) and a transient failure. */
+function isRetryable(error: AxiosError): boolean {
+  const cfg = error.config as RetryableConfig | undefined;
+  if (!cfg) return false;
+  const method = (cfg.method ?? 'get').toLowerCase();
+  if (!(method === 'get' || method === 'head' || cfg.pbIdempotent === true)) return false;
+  if (error.response) return RETRYABLE_STATUSES.has(error.response.status);
+  return RETRYABLE_CODES.has(error.code ?? '');
+}
 
 /**
  * API Client for making HTTP requests to the platform API
@@ -84,8 +126,33 @@ export class ApiClient {
         });
         return response;
       },
-      (error: AxiosError) => this.handleError(error),
+      (error: AxiosError) => this.retryOrFail(error),
     );
+  }
+
+  /**
+   * Send a transient failure again (up to {@link API_MAX_ATTEMPTS} attempts), or
+   * hand it to {@link handleError}. A synth makes 1 + N platform calls; without
+   * this one dropped connection during a platform restart failed the pipeline.
+   */
+  private async retryOrFail(error: AxiosError): Promise<unknown> {
+    const cfg = error.config as RetryableConfig | undefined;
+    if (cfg && isRetryable(error)) {
+      const attempt = (cfg.pbAttempt ?? 1);
+      const what = error.response ? `HTTP ${error.response.status}` : (error.code ?? 'network error');
+      if (attempt < API_MAX_ATTEMPTS) {
+        const retryAfter = error.response?.status === 503 ? error.response.headers?.['retry-after'] : undefined;
+        const delay = retryDelayMs(attempt, retryAfter);
+        printDebug('API request failed transiently; retrying', {
+          method: cfg.method?.toUpperCase(), url: cfg.url, reason: what, attempt: attempt + 1, of: API_MAX_ATTEMPTS, delayMs: delay,
+        });
+        await new Promise((r) => setTimeout(r, delay));
+        cfg.pbAttempt = attempt + 1;
+        return this.client.request(cfg);
+      }
+      printWarning(`${cfg.method?.toUpperCase() ?? 'GET'} ${cfg.url} still failing after ${API_MAX_ATTEMPTS} attempts (${what})`);
+    }
+    return this.handleError(error);
   }
 
   private handleError(error: AxiosError): Promise<never> {
@@ -166,8 +233,11 @@ export class ApiClient {
    * segment is kept: the name is built from data other people can edit, and a
    * `../../.bashrc` would otherwise be written outside the working directory.
    */
-  async getBinary(url: string, headers?: Record<string, string>): Promise<{ data: Buffer; filename?: string }> {
-    const response = await this.client.get<ArrayBuffer>(url, { headers, responseType: 'arraybuffer' });
+  async getBinary(url: string, headers?: Record<string, string>, options?: { maxBytes?: number }): Promise<{ data: Buffer; filename?: string }> {
+    // Bounded: axios leaves an arraybuffer download unbounded by default, and the
+    // body is held in memory whole.
+    const maxContentLength = options?.maxBytes ?? DEFAULT_BINARY_MAX_BYTES;
+    const response = await this.client.get<ArrayBuffer>(url, { headers, responseType: 'arraybuffer', maxContentLength });
     const disposition = String(response.headers['content-disposition'] ?? '');
     const match = /filename="([^"]+)"/.exec(disposition);
     const filename = match?.[1]?.split(/[/\\]/).pop()?.trim();
@@ -177,8 +247,13 @@ export class ApiClient {
     };
   }
 
-  async post<T = unknown>(url: string, data?: unknown, headers?: Record<string, string>): Promise<T> {
-    const response = await this.client.post<T>(url, data, { headers });
+  /**
+   * POST. Not retried unless `options.idempotent` says the call is a read
+   * (the plugin / toolchain lookups), since a replayed write could apply twice.
+   */
+  async post<T = unknown>(url: string, data?: unknown, headers?: Record<string, string>, options?: RequestOptions): Promise<T> {
+    const config: RetryableConfig = { headers, ...(options?.idempotent ? { pbIdempotent: true } : {}) };
+    const response = await this.client.post<T>(url, data, config);
     return response.data;
   }
 

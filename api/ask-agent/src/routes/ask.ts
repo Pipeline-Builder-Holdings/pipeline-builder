@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
+  AI_ROUTE_TIMEOUT_MS,
   ASK_HOWTO_PROMPT_VERSION,
   aiCallSettings,
   aiUsageAuditDetails,
@@ -10,8 +11,9 @@ import {
   streamHowTo,
   tokenUsage,
 } from '@pipeline-builder/ai-core';
-import type { AIUsageAuditDetails, LanguageModelUsage, ResolvedModelSelection } from '@pipeline-builder/ai-core';
+import type { AIUsageAuditDetails, AskSource, LanguageModelUsage, ResolvedModelSelection } from '@pipeline-builder/ai-core';
 import {
+  aiErrorCode,
   audited,
   clientAbortSignal,
   createLogger,
@@ -29,14 +31,15 @@ import {
   type AiQuotaSettlement,
   type QuotaService,
 } from '@pipeline-builder/api-core';
-import { rateLimitByOrg, withAiCallReservation, withRoute, type AiCallReservationOptions, type AiCallSlot, type AiSlotWaiver } from '@pipeline-builder/api-server';
+import { extendRequestTimeout, rateLimitByOrg, withAiCallReservation, withRoute, type AiCallReservationOptions, type AiCallSlot, type AiSlotWaiver } from '@pipeline-builder/api-server';
 import { CoreConstants } from '@pipeline-builder/pipeline-core';
-import { Router } from 'express';
+import { Router, type Request, type Response } from 'express';
 
 import { requireAskAccess } from '../authz.js';
 import { config } from '../config.js';
 import { AskBodySchema, AskFeedbackSchema } from '../request-schema.js';
-import { recordAi, recordAiTokens, recordAskFeedback, recordHelpSearchMiss, recordRetrieval, recordTtft, type AiMetricLabels, type AiOutcome } from '../services/ai-metrics.js';
+import { recordAi, recordAiTokens, recordAskFeedback, recordAskFeedbackReason, recordHelpSearchMiss, recordRetrieval, recordTtft, recordTurnIncomplete, type AiMetricLabels, type AiOutcome } from '../services/ai-metrics.js';
+import { askQuestionRateLimit } from '../services/ask-rate-limit.js';
 import { getDocsIndex } from '../services/docs-index.js';
 import { askModelAvailability, assertAskOpen, failureKind } from '../services/model-window.js';
 import { ASK_MAX_OUTPUT_TOKENS, ASK_TEMPERATURE } from '../services/model.js';
@@ -60,6 +63,10 @@ function auditAskQuery(
     quota: AskQuotaDetail;
     /** Absent when the turn failed before a provider was chosen. */
     ai?: AIUsageAuditDetails;
+    /** A failed turn's bounded code (api-core `aiErrorCode`): why, never the provider's text. */
+    errorCode?: string;
+    /** The answer ended short: cut at the output cap. */
+    incomplete?: HowToIncomplete;
   },
 ): void {
   recordAudit({
@@ -118,11 +125,209 @@ export function askQuotaDetail(slot: DetailSlot | undefined, kept: boolean): Ask
   };
 }
 
-/** `ask_scheduled_off` / `scheduled_off` when one of the two windows explains the failure, else `error`. */
+/** `ask_disabled` / `ask_scheduled_off` / `scheduled_off` when the switch or one of the two windows explains the failure, else `error`. */
 export function failureOutcome(error: unknown): AiOutcome {
   return failureKind(error) ?? 'error';
 }
 
+
+/**
+ * Whether the org's `aiCalls` for the period are spent, read with the caller's
+ * own token. A PREDICTION only: anything but a confirmed, capped, exhausted
+ * reading (unlimited, the quota service unreachable, a fail-open sentinel, an
+ * error) is `false`, and the turn's own reservation still decides.
+ */
+async function aiCallsExhausted(quotaService: QuotaService, orgId: string, authHeader: string | undefined): Promise<boolean> {
+  if (!authHeader) return false;
+  try {
+    const status = await quotaService.check(orgId, 'aiCalls', authHeader);
+    return !status.failOpen && !status.unlimited && !status.allowed;
+  } catch {
+    return false;
+  }
+}
+
+/** A how-to answer that ended short: cut at the output cap. */
+type HowToIncomplete = 'length';
+
+/** What a finished how-to answer carries to its sink. */
+interface HowToAnswer {
+  text: string;
+  sources: AskSource[];
+  selection: ResolvedModelSelection;
+  usage?: LanguageModelUsage;
+  incomplete?: HowToIncomplete;
+}
+
+/**
+ * Where a how-to turn's answer goes: collected into one JSON body, or streamed
+ * as SSE. The turn itself ({@link answerHowTo}) is the same either way.
+ */
+interface HowToSink {
+  /** Open the answer (the SSE stream) and return the signal that cancels the model call. */
+  open(): AbortSignal;
+  /** The grounded sources, before the first token. */
+  sources(sources: AskSource[]): void;
+  /** One chunk of answer text. */
+  token(text: string): void;
+  /** Whether the reader has gone (nothing more is sent). */
+  aborted(): boolean;
+  /** The whole answer (never called once the reader has gone). */
+  done(answer: HowToAnswer): void;
+  /** After settlement: end the response. */
+  close(): void;
+}
+
+/** The JSON sink: the text is collected and answered once. */
+function jsonSink(res: Response): HowToSink {
+  // Taken up front so a client that leaves while the model is resolved is seen.
+  const clientGone = clientAbortSignal(res);
+  return {
+    open: () => clientGone,
+    sources: () => {},
+    token: () => {},
+    aborted: () => clientGone.aborted,
+    done: ({ text, sources, incomplete }) => { sendSuccess(res, 200, { text, sources, ...(incomplete ? { incomplete } : {}) }); },
+    close: () => {},
+  };
+}
+
+/** The SSE sink: sources up front, then tokens, then `done` with who answered and what it cost. */
+function sseSink(req: Request, res: Response): HowToSink {
+  let sse: ReturnType<typeof initSSEStream> | undefined;
+  return {
+    open: () => (sse = initSSEStream(req, res, CoreConstants.SSE_STREAM_TIMEOUT_MS)).signal,
+    sources: (sources) => sse?.send({ type: 'sources', data: sources }),
+    token: (text) => sse?.send({ type: 'token', data: text }),
+    aborted: () => sse?.aborted() ?? false,
+    // Who answered and what it cost — shown under the answer, never key material.
+    done: ({ selection, usage, incomplete }) => sse?.done({
+      type: 'done',
+      data: { servedBy: servedByOf(selection), usage: tokenUsage(usage), ...(incomplete ? { incomplete } : {}) },
+    }),
+    close: () => { res.end(); },
+  };
+}
+
+/**
+ * One grounded how-to turn, answered to a JSON or an SSE {@link HowToSink}.
+ *
+ * The model is resolved BEFORE the reservation: it decides the charge (a BYOK
+ * key reserves nothing, a weighted model reserves its weight), and a turn naming
+ * no provider while the Platform model is unavailable is a 409 that reserves
+ * nothing. Resolution also comes before the SSE stream opens, so every refusal
+ * (an AI-off org, an unloadable org key, a missing provider, a closed window) is
+ * an ordinary HTTP error rather than an SSE frame.
+ */
+function answerHowTo(quotaService: QuotaService, streamed: boolean) {
+  const route = streamed ? 'howto-stream' : 'howto';
+  return withRoute(async ({ req, res, ctx, orgId, userId }) => {
+    const parsed = validateBody(req, AskBodySchema);
+    if (!parsed.ok) return sendBadRequest(res, parsed.error);
+    const { query, provider, model, apiKey, providerRegion, history } = parsed.value;
+    const startedAt = Date.now();
+    // The selection that served the turn — what the metrics, the audit row and
+    // the failure explanation use.
+    let served: ResolvedModelSelection | undefined;
+    let usage: LanguageModelUsage | undefined;
+    let aiSlot: AiCallSlot | undefined;
+    const sink = streamed ? sseSink(req, res) : jsonSink(res);
+    const reservation: AiCallReservationOptions = { quotaService, orgId, serviceName: 'ask-agent', res, logWarn: ctx.log.bind(null, 'WARN'), req, feature: 'ask' };
+    await withAiCallReservation({
+      ...reservation,
+      resolve: async () => {
+        // Outside Ask's own window (or with Ask switched off) no question is
+        // taken: 503, nothing reserved.
+        assertAskOpen();
+        return (served = await resolveOrgModelSelection({ orgId, provider, model, apiKey, region: providerRegion }));
+      },
+    }, async (slot, selection) => {
+      aiSlot = slot;
+      ctx.log('INFO', 'Ask how-to requested', { streamed, queryLength: query.length, provider, model, waived: slot.waived });
+      const index = await getDocsIndex();
+      const plan = planHowTo({ query, index, history });
+      recordRetrieval(route, plan.sources.length);
+      const signal = sink.open();
+      // The request is sent below: the slot is spent from here on.
+      slot.markConsumed();
+      const { sources, events } = streamHowTo({
+        model: selection.model,
+        query,
+        index,
+        plan,
+        ...aiCallSettings({ selection, signal, maxOutputTokens: ASK_MAX_OUTPUT_TOKENS, temperature: ASK_TEMPERATURE }),
+      });
+      // Up front, so the UI can show them while tokens arrive.
+      sink.sources(sources);
+      let text = '';
+      let finishReason: string | undefined;
+      // A provider error throws out of `events` into the error handler below.
+      for await (const event of events) {
+        if (event.type === 'provider-responded') continue;
+        if (event.type === 'usage') { usage = event.usage; finishReason = event.finishReason; continue; }
+        if (sink.aborted()) break;
+        if (!text) recordTtft(route, { provider: selection.provider, model: selection.modelId }, startedAt);
+        text += event.text;
+        sink.token(event.text);
+      }
+
+      const labels = metricLabelsOf(selection);
+      if (!sink.aborted()) {
+        // Cut at ASK_MAX_OUTPUT_TOKENS: answered, but not a whole answer — said
+        // on the wire, on the audit row and in ask_turn_incomplete_total.
+        const incomplete: HowToIncomplete | undefined = finishReason === 'length' ? 'length' : undefined;
+        if (incomplete) recordTurnIncomplete(route, incomplete);
+        ctx.log('COMPLETED', 'Ask how-to answered', { streamed, sources: sources.length, ...(incomplete ? { incomplete } : {}) });
+        // A completed answer keeps the reserved slot (provider round-trip incurred).
+        recordAi(route, labels, 'success', startedAt);
+        auditAskQuery(userId, orgId, {
+          queryLength: query.length,
+          sources: sources.length,
+          streamed,
+          outcome: 'success',
+          quota: askQuotaDetail(slot, true),
+          ai: usageBlock(selection, usage, true),
+          ...(incomplete ? { incomplete } : {}),
+        });
+        sink.done({ text, sources, selection, usage, incomplete });
+      } else {
+        // Nobody is left to answer. A no-op once the request was sent: the
+        // slot stays spent (the provider billed what it processed).
+        slot.refund();
+        recordAi(route, labels, 'aborted', startedAt);
+        auditAskQuery(userId, orgId, {
+          queryLength: query.length,
+          streamed,
+          outcome: 'failure',
+          quota: askQuotaDetail(slot, slot.isConsumed()),
+          ai: usageBlock(selection, usage, slot.isConsumed()),
+        });
+      }
+      recordAiTokens(route, { ...labels, tier: req.user?.tier }, tokenUsage(usage));
+      slot.reportUsage(tokenUsage(usage));
+      sink.close();
+    }, (error) => {
+      logger.error('Ask how-to failed', { streamed, requestId: ctx.requestId, error: errorMessage(error) });
+      aiSlot?.refund();
+      const kept = aiSlot?.isConsumed() ?? false;
+      recordAi(route, metricLabelsOf(served), failureOutcome(error), startedAt, error);
+      // Whatever the provider reported before failing (a how-to answer is ONE
+      // step, so there is no per-step usage to sum — a call cut off mid-stream
+      // reports none, and nothing is invented in its place).
+      recordAiTokens(route, { ...metricLabelsOf(served), tier: req.user?.tier }, tokenUsage(usage));
+      aiSlot?.reportUsage(tokenUsage(usage));
+      auditAskQuery(userId, orgId, {
+        queryLength: query.length,
+        streamed,
+        outcome: 'failure',
+        quota: askQuotaDetail(aiSlot, kept),
+        ai: usageBlock(served, usage, kept),
+        errorCode: aiErrorCode(error),
+      });
+      handleAIError(res, error, 'Failed to answer the question', served?.keySource);
+    });
+  });
+}
 
 /**
  * Read-only "Ask" agent routes: grounded how-to answers over the docs corpus.
@@ -156,7 +361,9 @@ export function createAskRoutes(quotaService: QuotaService): Router {
   // Asked by the panel BEFORE the user types, so it can open straight into help
   // topics rather than inviting a question that is going to fail.
   //
-  // In precedence order: the org switched AI off → `disabled`; Ask outside its
+  // In precedence order: the deployment turned Ask off (ASK_AGENT_ENABLED=false)
+  // → `disabled-by-deployment` (`requiresProvider: false`); the org switched AI
+  // off → `disabled`; Ask outside its
   // own window → `ask-scheduled-off` (with `resumesAt`, `requiresProvider:
   // false`: the panel shows help topics and offers no provider). Then, since a
   // turn naming NO provider runs on the Platform model, its window
@@ -169,9 +376,9 @@ export function createAskRoutes(quotaService: QuotaService): Router {
   // CONFIGURATION ONLY: a cheap, side-effect free read that never calls a model
   // and reserves no quota.
   //
-  // Capped per USER (`ASK_AVAILABILITY_RATE_LIMIT_PER_MIN`, default 30) on top
-  // of the per-org Ask limit at the mount, because the panel asks it on every
-  // open.
+  // Capped per USER (`ASK_AVAILABILITY_RATE_LIMIT_PER_MIN`, default 30),
+  // because the panel asks it on every open. It draws neither from the per-org
+  // Ask limit (questions only) nor from apiCalls (a QUOTA_EXEMPT_ROUTE).
   const availabilityPerUser = rateLimitByOrg({
     name: 'ask-availability',
     keyBy: 'user',
@@ -179,10 +386,14 @@ export function createAskRoutes(quotaService: QuotaService): Router {
     windowMs: 60_000,
     message: 'Too many Ask availability checks',
   });
-  router.get('/availability', requireAskAccess, requireFeature('ai_generation'), availabilityPerUser, withRoute(async ({ res, orgId }) => {
+  router.get('/availability', requireAskAccess, requireFeature('ai_generation'), availabilityPerUser, withRoute(async ({ req, res, orgId }) => {
+    // The deployment's own switch outranks everything, the org's included: with
+    // ASK_AGENT_ENABLED=false no question is taken here at all.
+    if (!config.enabled) return sendSuccess(res, 200, askModelAvailability());
     let aiEnabled = true;
+    let orgProviders: string[] = [];
     try {
-      aiEnabled = (await fetchOrgAIAccess(orgId)).aiEnabled;
+      ({ aiEnabled, providers: orgProviders } = await fetchOrgAIAccess(orgId));
     } catch {
       // Platform could not confirm the org's AI settings. This route only
       // PREDICTS: a turn that is then refused explains itself.
@@ -194,7 +405,18 @@ export function createAskRoutes(quotaService: QuotaService): Router {
         message: 'AI features are turned off for this organization. The help topics below cover the same material.',
       });
     }
-    return sendSuccess(res, 200, askModelAvailability());
+    const answer = askModelAvailability();
+    // Nothing a provider or quota could change while Ask's own window is closed.
+    if (!answer.available && !answer.requiresProvider) return sendSuccess(res, 200, answer);
+    const exhausted = await aiCallsExhausted(quotaService, orgId, req.headers.authorization);
+    return sendSuccess(res, 200, {
+      ...answer,
+      // What WOULD work while the Platform model is off: the org's saved-key
+      // providers (ids only), so the panel can offer one in a click.
+      ...(!answer.available && orgProviders.length ? { orgProviders } : {}),
+      // A Platform-model question would 429: said up front instead of after it is asked.
+      ...(exhausted ? { aiCallsExhausted: true } : {}),
+    });
   }));
 
   // -- POST /ask-agent/feedback  was that answer any good? -------------------------
@@ -225,17 +447,30 @@ export function createAskRoutes(quotaService: QuotaService): Router {
   // No aiCalls reservation: nothing is generated and no provider is contacted.
   // It is still metered like every route under the `/ask-agent` mount
   // (app-routes): `apiCallsQuota` counts each 2xx as ONE apiCall and refuses it
-  // once the org's apiCalls are spent, and the per-org Ask rate limit applies.
+  // once the org's apiCalls are spent. The per-org Ask limit does not apply: it
+  // caps questions, and a rating is not one.
   // Answers with the ordinary success envelope rather than a bare 204 — the
   // browser client parses every 2xx as the envelope and treats an empty body as
   // a malformed response, so a 204 would make every rating throw in the caller.
   router.post('/feedback', requireAskAccess, audited('ask.feedback'), withRoute(async ({ req, res, orgId, userId }) => {
     const parsed = validateBody(req, AskFeedbackSchema);
     if (!parsed.ok) return sendBadRequest(res, parsed.error);
-    const { kind, rating, sources } = parsed.value;
+    const { kind, rating, reason, sources } = parsed.value;
 
     if (kind === 'help-search-miss') {
       recordHelpSearchMiss();
+    } else if (kind === 'answer-reason') {
+      // The reason after a thumbs-down: the vote was already counted, so this
+      // records the reason alone (an allowlisted value, never free text).
+      recordAskFeedbackReason(reason!);
+      recordAudit({
+        action: 'ask.feedback',
+        actorId: actorId({ userId }),
+        orgId,
+        targetType: 'ask',
+        outcome: 'success',
+        details: { reason: reason!, sources: sources ?? [] },
+      });
     } else {
       recordAskFeedback(rating!, (sources?.length ?? 0) > 0);
       recordAudit({
@@ -251,200 +486,15 @@ export function createAskRoutes(quotaService: QuotaService): Router {
     return sendSuccess(res, 200, { recorded: true });
   }));
 
-  // -- POST /ask-agent  grounded how-to answer (non-streaming) ---------------------
-  router.post('/', requireAskAccess, requireFeature('ai_generation'), requireOrgAIEnabled, audited('ask.query'), withRoute(async ({ req, res, ctx, orgId, userId }) => {
-    const parsed = validateBody(req, AskBodySchema);
-    if (!parsed.ok) return sendBadRequest(res, parsed.error);
-    const { query, provider, model, apiKey, providerRegion, history } = parsed.value;
-    const startedAt = Date.now();
-    // The selection that served the turn — what the metrics, the audit row and
-    // the failure explanation use.
-    let served: ResolvedModelSelection | undefined;
-    let usage: LanguageModelUsage | undefined;
-    let aiSlot: AiCallSlot | undefined;
-    const clientGone = clientAbortSignal(res);
-    const reservation: AiCallReservationOptions = { quotaService, orgId, serviceName: 'ask-agent', res, logWarn: ctx.log.bind(null, 'WARN'), req, feature: 'ask' };
-    // The model is resolved BEFORE the reservation: it decides the charge (a
-    // BYOK key reserves nothing, a weighted model reserves its weight), and a
-    // turn naming no provider while the Platform model is unavailable is a 409
-    // that reserves nothing.
-    await withAiCallReservation({
-      ...reservation,
-      resolve: async () => {
-        // Outside Ask's own window no question is taken: 503, nothing reserved.
-        assertAskOpen();
-        return (served = await resolveOrgModelSelection({ orgId, provider, model, apiKey, region: providerRegion }));
-      },
-    }, async (slot, selection) => {
-      aiSlot = slot;
-      ctx.log('INFO', 'Ask how-to requested', { queryLength: query.length, provider, model, waived: slot.waived });
-      const index = await getDocsIndex();
-      const plan = planHowTo({ query, index, history });
-      recordRetrieval('howto', plan.sources.length);
-      // The request is sent below: the slot is spent from here on.
-      slot.markConsumed();
-      const { sources, events } = streamHowTo({
-        model: selection.model,
-        query,
-        index,
-        plan,
-        ...aiCallSettings({ selection, signal: clientGone, maxOutputTokens: ASK_MAX_OUTPUT_TOKENS, temperature: ASK_TEMPERATURE }),
-      });
-      let text = '';
-      for await (const event of events) {
-        if (event.type === 'provider-responded') continue;
-        if (event.type === 'usage') {
-          usage = event.usage;
-        } else {
-          if (!text) recordTtft('howto', { provider: selection.provider, model: selection.modelId }, startedAt);
-          text += event.text;
-        }
-      }
-      const labels = metricLabelsOf(selection);
-      recordAiTokens('howto', { ...labels, tier: req.user?.tier }, tokenUsage(usage));
-      slot.reportUsage(tokenUsage(usage));
-      if (clientGone.aborted) {
-        // Nobody is left to answer: no response, and the slot stays spent (the
-        // request was sent — the provider billed what it processed).
-        recordAi('howto', labels, 'aborted', startedAt);
-        auditAskQuery(userId, orgId, {
-          queryLength: query.length,
-          streamed: false,
-          outcome: 'failure',
-          quota: askQuotaDetail(slot, slot.isConsumed()),
-          ai: usageBlock(selection, usage, slot.isConsumed()),
-        });
-        return;
-      }
-      ctx.log('COMPLETED', 'Ask how-to answered', { sources: sources.length });
-      recordAi('howto', labels, 'success', startedAt);
-      auditAskQuery(userId, orgId, {
-        queryLength: query.length,
-        sources: sources.length,
-        streamed: false,
-        outcome: 'success',
-        quota: askQuotaDetail(slot, true),
-        ai: usageBlock(selection, usage, true),
-      });
-      sendSuccess(res, 200, { text, sources });
-    }, (error) => {
-      logger.error('Ask how-to failed', { requestId: ctx.requestId, error: errorMessage(error) });
-      aiSlot?.refund();
-      const kept = aiSlot?.isConsumed() ?? false;
-      recordAi('howto', metricLabelsOf(served), failureOutcome(error), startedAt);
-      // A failed turn still paid for whatever the provider reported before it
-      // failed — counted exactly as the stream route counts it.
-      recordAiTokens('howto', { ...metricLabelsOf(served), tier: req.user?.tier }, tokenUsage(usage));
-      aiSlot?.reportUsage(tokenUsage(usage));
-      auditAskQuery(userId, orgId, {
-        queryLength: query.length,
-        streamed: false,
-        outcome: 'failure',
-        quota: askQuotaDetail(aiSlot, kept),
-        ai: usageBlock(served, usage, kept),
-      });
-      handleAIError(res, error, 'Failed to answer the question', served?.keySource);
-    });
-  }));
-
-  // -- POST /ask-agent/stream  grounded how-to answer as SSE -----------------------
-  router.post('/stream', requireAskAccess, requireFeature('ai_generation'), requireOrgAIEnabled, audited('ask.query'), withRoute(async ({ req, res, ctx, orgId, userId }) => {
-    const parsed = validateBody(req, AskBodySchema);
-    if (!parsed.ok) return sendBadRequest(res, parsed.error);
-    const { query, provider, model, apiKey, providerRegion, history } = parsed.value;
-    const startedAt = Date.now();
-    let served: ResolvedModelSelection | undefined;
-    let usage: LanguageModelUsage | undefined;
-    let aiSlot: AiCallSlot | undefined;
-    const reservation: AiCallReservationOptions = { quotaService, orgId, serviceName: 'ask-agent', res, logWarn: ctx.log.bind(null, 'WARN'), req, feature: 'ask' };
-    // Resolved BEFORE the reservation (it decides the charge) and before the
-    // stream opens, so an AI-off org, an unloadable org key, a missing provider
-    // (409) or the Platform model outside its window (503) is an ordinary HTTP
-    // error rather than an SSE frame.
-    await withAiCallReservation({
-      ...reservation,
-      resolve: async () => {
-        // Outside Ask's own window no question is taken: 503, nothing reserved.
-        assertAskOpen();
-        return (served = await resolveOrgModelSelection({ orgId, provider, model, apiKey, region: providerRegion }));
-      },
-    }, async (slot, selection) => {
-      aiSlot = slot;
-      ctx.log('INFO', 'Ask how-to stream requested', { queryLength: query.length, provider, model, waived: slot.waived });
-      const index = await getDocsIndex();
-      const plan = planHowTo({ query, index, history });
-      recordRetrieval('howto-stream', plan.sources.length);
-
-      const sse = initSSEStream(req, res, CoreConstants.SSE_STREAM_TIMEOUT_MS);
-      let firstToken = true;
-      // The request is sent below: the slot is spent from here on.
-      slot.markConsumed();
-      const { sources, events } = streamHowTo({
-        model: selection.model,
-        query,
-        index,
-        plan,
-        ...aiCallSettings({ selection, signal: sse.signal, maxOutputTokens: ASK_MAX_OUTPUT_TOKENS, temperature: ASK_TEMPERATURE }),
-      });
-      // Emit the grounded sources up-front so the UI can show them while tokens arrive.
-      sse.send({ type: 'sources', data: sources });
-      // A provider error throws out of `events` into the error handler below.
-      for await (const event of events) {
-        if (event.type === 'provider-responded') continue;
-        if (event.type === 'usage') { usage = event.usage; continue; }
-        if (sse.aborted()) break;
-        if (firstToken) { recordTtft('howto-stream', { provider: selection.provider, model: selection.modelId }, startedAt); firstToken = false; }
-        sse.send({ type: 'token', data: event.text });
-      }
-
-      const labels = metricLabelsOf(selection);
-      if (!sse.aborted()) {
-        // Who answered and what it cost — shown under the answer, never key material.
-        sse.done({ type: 'done', data: { servedBy: servedByOf(selection), usage: tokenUsage(usage) } });
-        // Completed stream keeps the reserved slot (provider round-trip incurred).
-        recordAi('howto-stream', labels, 'success', startedAt);
-        auditAskQuery(userId, orgId, {
-          queryLength: query.length,
-          streamed: true,
-          outcome: 'success',
-          quota: askQuotaDetail(slot, true),
-          ai: usageBlock(selection, usage, true),
-        });
-      } else {
-        // A no-op once the request was sent: a sent call is never refunded.
-        slot.refund();
-        recordAi('howto-stream', labels, 'aborted', startedAt);
-        auditAskQuery(userId, orgId, {
-          queryLength: query.length,
-          streamed: true,
-          outcome: 'failure',
-          quota: askQuotaDetail(slot, slot.isConsumed()),
-          ai: usageBlock(selection, usage, slot.isConsumed()),
-        });
-      }
-      recordAiTokens('howto-stream', { ...labels, tier: req.user?.tier }, tokenUsage(usage));
-      slot.reportUsage(tokenUsage(usage));
-      res.end();
-    }, (error) => {
-      logger.error('Ask how-to stream failed', { requestId: ctx.requestId, error: errorMessage(error) });
-      aiSlot?.refund();
-      const kept = aiSlot?.isConsumed() ?? false;
-      recordAi('howto-stream', metricLabelsOf(served), failureOutcome(error), startedAt);
-      // Whatever the provider reported before failing (a how-to answer is ONE
-      // step, so there is no per-step usage to sum — a call cut off mid-stream
-      // reports none, and nothing is invented in its place).
-      recordAiTokens('howto-stream', { ...metricLabelsOf(served), tier: req.user?.tier }, tokenUsage(usage));
-      aiSlot?.reportUsage(tokenUsage(usage));
-      auditAskQuery(userId, orgId, {
-        queryLength: query.length,
-        streamed: true,
-        outcome: 'failure',
-        quota: askQuotaDetail(aiSlot, kept),
-        ai: usageBlock(served, usage, kept),
-      });
-      handleAIError(res, error, 'Failed to answer the question', served?.keySource);
-    });
-  }));
+  // -- POST /ask-agent         grounded how-to answer (JSON) --------------------
+  // -- POST /ask-agent/stream  the same answer as SSE ------------------------------
+  // One turn path, two sinks: resolution, the slot, metrics, the audit row and
+  // the failure answer are written once (a label change cannot drift between them).
+  // The JSON answer sends nothing until the whole completion is ready: it runs
+  // on the AI route deadline, not the server's 25s idle timeout (the stream
+  // writes as it goes and keeps its own SSE deadline).
+  router.post('/', requireAskAccess, askQuestionRateLimit(), requireFeature('ai_generation'), requireOrgAIEnabled, extendRequestTimeout(AI_ROUTE_TIMEOUT_MS), audited('ask.query'), answerHowTo(quotaService, false));
+  router.post('/stream', requireAskAccess, askQuestionRateLimit(), requireFeature('ai_generation'), requireOrgAIEnabled, audited('ask.query'), answerHowTo(quotaService, true));
 
   return router;
 }
