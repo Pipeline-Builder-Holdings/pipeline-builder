@@ -1,20 +1,22 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Amazon Bedrock for AI drafts (opt-in) — setup.sh phase 5
+# The Platform model on Amazon Bedrock — setup.sh phase 5
 # =============================================================================
 # SOURCED, not run: setup.sh phase 5 sources this and calls pb_bedrock_phase5.
 # It defines functions only, so test/deploy-contracts can source it and drive
 # every path with a stub `aws` on PATH (no real AWS calls).
 #
-# The services that make AI calls through a Bedrock route (pipeline: Generate;
-# plugin: AI plugin drafts; ask-agent: Ask) reach Bedrock on their OWN role,
-# never an API key. Opt in by listing inference profiles in AI_BEDROCK_PROFILES
-# in .env (e.g. us.anthropic.claude-haiku-5-5). The same .env value reaches every
-# pod through app-env (phase 4), where it is the services' opt-in AND their model
-# list (ai-core offers exactly these profiles): change it with phases 4-5
-# together (--from-phase 4 --to-phase 5), then restart pipeline, plugin and
-# ask-agent. message and reporting run ai-core too, but get no role, so they
-# never register Bedrock.
+# The services that use the Platform model (pipeline: Generate; plugin: AI
+# plugin drafts; ask-agent: Ask) reach Bedrock on their OWN role, never an API
+# key. The grant exists exactly while PLATFORM_MODEL_ENABLED=true and
+# PLATFORM_MODEL_BACKEND=bedrock; otherwise an earlier grant is detached and
+# deleted. The profiles are AI_BEDROCK_PROFILES, or (empty) Haiku 5.5 and
+# Sonnet 5.5 in AWS_REGION's geography, resolved by pb_platform_model_env
+# (deploy/bin/platform-model.sh), the same resolver that builds the services'
+# platform-model-env ConfigMap in phase 4, so the grant and the services'
+# model list cannot disagree. Change them with phases 4-5 together
+# (--from-phase 4 --to-phase 5), then restart pipeline, plugin and ask-agent.
+# message and reporting get no role and no platform settings.
 #
 # The policy is built from AWS's own description of each profile
 # (`get-inference-profile`), not from a hand-kept region list: a cross-region
@@ -33,83 +35,17 @@
 # Bedrock in — not setup's --region: a profile ARN is regional, so a grant built
 # in another region would not match a single call.
 #
-# The three manifests pin AI_DEFAULT_PROVIDER / AI_FAILOVER_PROVIDERS /
-# AI_DEFAULT_MODEL (checked by pb_bedrock_check_pins): the default pin is what
-# the dashboard's pickers follow and what makes the failover chain explicit — an
-# empty AI_FAILOVER_PROVIDERS next to a pinned default means NO failover, and the
-# failover pin names exactly where a request refused by a scaled-down
-# self-hosted model may be re-run. An entry left out entirely would let a .env
-# value (app-env) decide instead. Switch the default to Bedrock by changing
-# them in the manifests, after a quality check — never in .env (phase 4 refuses
-# that: container env beats app-env, and .env reaches message/reporting, which
-# have no Bedrock route).
+# PLATFORM_MODEL_MONTHLY_BUDGET_USD creates (or updates) an AWS Budget on
+# Bedrock spend, alerting ALERT_EMAIL; unset, a leftover budget is removed.
+# shutdown.sh removes it with the cluster.
 #
-# Globals read: ENV_FILE, K8S_DIR, CLUSTER_NAME, ACCOUNT_ID, AWS_PARTITION.
-# Needs: aws, jq, pb_env_value (deploy/bin/common.sh), associate_pod_identity
-# (setup.sh).
+# Globals read: ENV_FILE, CLUSTER_NAME, ACCOUNT_ID, AWS_PARTITION, ALERT_EMAIL.
+# Needs: aws, jq, pb_platform_model_env (deploy/bin/platform-model.sh),
+# associate_pod_identity (setup.sh).
 # =============================================================================
 
-# The service accounts the Bedrock grant goes to. Each must pin the defaults.
+# The service accounts the Bedrock grant goes to.
 PB_BEDROCK_SAS="pipeline plugin ask-agent"
-
-# pb_manifest_env_value <manifest> <KEY> — the value of the first `- name: KEY`
-# env entry (one layer of quotes stripped). Returns 1 when the entry is absent.
-pb_manifest_env_value() {
-  awk -v k="$2" '
-    found {
-      if (match($0, /^[[:space:]]*value:[[:space:]]*/)) {
-        v = substr($0, RLENGTH + 1); sub(/[[:space:]]+$/, "", v)
-        if (v ~ /^".*"$/ || v ~ /^'"'"'.*'"'"'$/) v = substr(v, 2, length(v) - 2)
-        print v; ok = 1
-      }
-      exit
-    }
-    $0 ~ ("^[[:space:]]+- name: " k "$") { found = 1 }
-    END { exit ok ? 0 : 1 }' "$1"
-}
-
-# pb_bedrock_check_pins <k8s_dir> — refuse (return 1) unless every Bedrock SA's
-# manifest carries all three entries and pins AI_DEFAULT_PROVIDER to a NON-EMPTY
-# value. An empty AI_DEFAULT_PROVIDER means "the first configured provider" and,
-# with no default, an empty AI_FAILOVER_PROVIDERS means the IMPLICIT chain (every
-# configured key-based / self-hosted provider) — the choices the pins exist to
-# make explicit. With the default pinned, an empty AI_FAILOVER_PROVIDERS is NO
-# failover (ai-core platformFailoverChain), which is accepted. AI_DEFAULT_MODEL
-# may be "" (the provider's first model). Every entry must be present so a .env
-# value cannot reach these services.
-pb_bedrock_check_pins() {
-  local _dir="$1" _sa _key _v _default _bad=0
-  for _sa in $PB_BEDROCK_SAS; do
-    _default=""
-    for _key in AI_DEFAULT_PROVIDER AI_FAILOVER_PROVIDERS AI_DEFAULT_MODEL; do
-      if ! _v=$(pb_manifest_env_value "$_dir/${_sa}.yaml" "$_key"); then
-        echo "ERROR: AI_BEDROCK_PROFILES is set but k8s/${_sa}.yaml does not set ${_key}." >&2
-        _bad=1
-        continue
-      fi
-      case "$_key" in
-        AI_DEFAULT_PROVIDER)
-          _default="$_v"
-          if [ -z "$_v" ]; then
-            echo "ERROR: AI_BEDROCK_PROFILES is set but k8s/${_sa}.yaml pins AI_DEFAULT_PROVIDER to an EMPTY value (= the first configured provider)." >&2
-            _bad=1
-          fi ;;
-        AI_FAILOVER_PROVIDERS)
-          # Empty WITH a default pinned = no failover: accepted. Empty with no
-          # default = the implicit chain; the default's own error covers it, and
-          # this one names the second half.
-          if [ -z "$_v" ] && [ -z "$_default" ]; then
-            echo "ERROR: AI_BEDROCK_PROFILES is set but k8s/${_sa}.yaml leaves AI_FAILOVER_PROVIDERS EMPTY with no default pinned (= the implicit chain over every configured key-based / self-hosted provider)." >&2
-            _bad=1
-          fi ;;
-      esac
-    done
-  done
-  if [ "$_bad" = 1 ]; then
-    echo "       The Bedrock role would silently make Bedrock the default and the failover target." >&2
-    return 1
-  fi
-}
 
 # pb_bedrock_policy_doc <profile_arns_json> <model_arns_json> — the policy.
 pb_bedrock_policy_doc() {
@@ -129,7 +65,6 @@ pb_bedrock_policy_doc() {
 pb_bedrock_grant() {
   local _profiles="$1" _region="$2" _profile _desc _profile_arns='[]' _model_arns='[]' _cli_err _doc
   local _sa _name _arn _current _live _old _oldest
-  pb_bedrock_check_pins "$K8S_DIR" || return 1
   _cli_err=$(mktemp)
   for _profile in $(printf '%s' "$_profiles" | tr ',' ' '); do
     case "$_profile" in
@@ -196,11 +131,11 @@ pb_bedrock_grant() {
   done
 }
 
-# pb_bedrock_revoke — opting OUT: detach and delete every Bedrock policy an
-# earlier run created (`<cluster>-eks-bedrock-*`, a name only this script uses).
-# Harmless for routing to leave — without AI_BEDROCK_PROFILES (or BEDROCK_ENABLED)
-# in app-env no service offers Bedrock — but a permission nobody needs is removed,
-# not reported. The attachments are LISTED, not assumed. Non-fatal: a failure is
+# pb_bedrock_revoke — the Platform model is not Bedrock: detach and delete every
+# Bedrock policy an earlier run created (`<cluster>-eks-bedrock-*`, a name only
+# this script uses). Harmless for routing to leave — the services only call
+# Bedrock for PLATFORM_MODEL_BACKEND=bedrock — but a permission nobody needs is
+# removed, not reported. The attachments are LISTED, not assumed. Non-fatal: a failure is
 # reported with the command to finish by hand, and the deploy goes on.
 pb_bedrock_revoke() {
   local _prefix="${CLUSTER_NAME}-eks-bedrock-" _leftover _arn _roles _role _v _ok
@@ -217,7 +152,7 @@ pb_bedrock_revoke() {
     for _role in $_roles; do
       [ "$_role" = None ] && continue
       if aws iam detach-role-policy --role-name "$_role" --policy-arn "$_arn" 2>/dev/null; then
-        echo "  detached ${_arn##*/} from role $_role (Bedrock opted out)"
+        echo "  detached ${_arn##*/} from role $_role (the Platform model is not Bedrock)"
       else
         echo "  WARNING: could not detach ${_arn##*/} from role $_role — detach it by hand" >&2
         _ok=0
@@ -230,29 +165,66 @@ pb_bedrock_revoke() {
       aws iam delete-policy-version --policy-arn "$_arn" --version-id "$_v" 2>/dev/null || true
     done
     if aws iam delete-policy --policy-arn "$_arn" 2>/dev/null; then
-      echo "  deleted IAM policy ${_arn##*/} (Bedrock opted out)"
+      echo "  deleted IAM policy ${_arn##*/} (the Platform model is not Bedrock)"
     else
       echo "  WARNING: could not delete $_arn — delete it by hand: aws iam delete-policy --policy-arn $_arn" >&2
     fi
   done
 }
 
-# pb_bedrock_phase5 — the phase 5 entry point. Reads the opt-in from .env ITSELF
-# (pb_env_value), never from the shell: a stale exported AI_BEDROCK_PROFILES must
-# not grant what .env does not ask for.
-pb_bedrock_phase5() {
-  local _profiles _region
-  _profiles=$(pb_env_value AI_BEDROCK_PROFILES "$ENV_FILE")
-  if [ -z "$_profiles" ]; then
-    echo "  AI_BEDROCK_PROFILES unset — no Bedrock grant (AI drafts use the self-hosted model or an org's own key)"
-    pb_bedrock_revoke
+# pb_platform_model_budget — the monthly AWS Budget on Bedrock spend. Created
+# or updated while PLATFORM_MODEL_MONTHLY_BUDGET_USD is set (pb_platform_model_env
+# accepts it only for backend=bedrock); removed otherwise. Anthropic models on
+# Bedrock may bill under their own Marketplace service names as well as
+# "Amazon Bedrock" — extend PB_BEDROCK_BUDGET_SERVICES if your bill shows them.
+PB_BEDROCK_BUDGET_SERVICES='["Amazon Bedrock"]'
+pb_platform_model_budget() {
+  local _name="${CLUSTER_NAME}-platform-model-bedrock" _budget _notes _exists=0
+  if aws budgets describe-budget --account-id "$ACCOUNT_ID" --budget-name "$_name" >/dev/null 2>&1; then _exists=1; fi
+  if [ -z "${PB_PLATFORM_MODEL_MONTHLY_BUDGET_USD:-}" ]; then
+    if [ "$_exists" = 1 ]; then
+      if aws budgets delete-budget --account-id "$ACCOUNT_ID" --budget-name "$_name" >/dev/null; then
+        echo "  removed AWS Budget $_name (PLATFORM_MODEL_MONTHLY_BUDGET_USD unset)"
+      else
+        echo "  WARNING: could not remove AWS Budget $_name — remove it by hand" >&2
+      fi
+    fi
     return 0
   fi
-  _region=$(pb_env_value AWS_REGION "$ENV_FILE")
-  [ -n "$_region" ] || _region=$(pb_env_value AWS_DEFAULT_REGION "$ENV_FILE")
-  if [ -z "$_region" ]; then
-    echo "ERROR: AI_BEDROCK_PROFILES is set but .env has no AWS_REGION — the services would not register Bedrock." >&2
-    return 1
+  _budget=$(jq -nc --arg n "$_name" --arg a "$PB_PLATFORM_MODEL_MONTHLY_BUDGET_USD" --argjson s "$PB_BEDROCK_BUDGET_SERVICES" \
+    '{BudgetName: $n, BudgetType: "COST", TimeUnit: "MONTHLY", BudgetLimit: {Amount: $a, Unit: "USD"}, CostFilters: {Service: $s}}')
+  if [ "$_exists" = 1 ]; then
+    aws budgets update-budget --account-id "$ACCOUNT_ID" --new-budget "$_budget" >/dev/null || return 1
+    echo "  updated AWS Budget $_name to USD ${PB_PLATFORM_MODEL_MONTHLY_BUDGET_USD}/month"
+    return 0
   fi
-  pb_bedrock_grant "$_profiles" "$_region"
+  if [ -n "${ALERT_EMAIL:-}" ]; then
+    _notes=$(jq -nc --arg e "$ALERT_EMAIL" '[
+      {Notification: {NotificationType: "ACTUAL", ComparisonOperator: "GREATER_THAN", Threshold: 80, ThresholdType: "PERCENTAGE"},
+       Subscribers: [{SubscriptionType: "EMAIL", Address: $e}]},
+      {Notification: {NotificationType: "FORECASTED", ComparisonOperator: "GREATER_THAN", Threshold: 100, ThresholdType: "PERCENTAGE"},
+       Subscribers: [{SubscriptionType: "EMAIL", Address: $e}]}]')
+    aws budgets create-budget --account-id "$ACCOUNT_ID" --budget "$_budget" --notifications-with-subscribers "$_notes" >/dev/null || return 1
+  else
+    echo "  WARNING: no --alert-email — the AWS Budget $_name is created without a notification" >&2
+    aws budgets create-budget --account-id "$ACCOUNT_ID" --budget "$_budget" >/dev/null || return 1
+  fi
+  echo "  created AWS Budget $_name (USD ${PB_PLATFORM_MODEL_MONTHLY_BUDGET_USD}/month on Bedrock)"
+}
+
+# pb_bedrock_phase5 — the phase 5 entry point. Reads the settings from .env
+# ITSELF (pb_platform_model_env), never from the shell: a stale exported value
+# must not grant what .env does not ask for.
+pb_bedrock_phase5() {
+  local _region
+  pb_platform_model_env "$ENV_FILE" eks >/dev/null || return 1
+  if [ "$PB_PLATFORM_MODEL_ENABLED" = true ] && [ "$PB_PLATFORM_MODEL_BACKEND" = bedrock ]; then
+    _region=$(_pb_pm_value "$ENV_FILE" AWS_REGION)
+    [ -n "$_region" ] || _region=$(_pb_pm_value "$ENV_FILE" AWS_DEFAULT_REGION)
+    pb_bedrock_grant "$PB_AI_BEDROCK_PROFILES" "$_region" || return 1
+  else
+    echo "  the Platform model is not Bedrock — no Bedrock grant"
+    pb_bedrock_revoke
+  fi
+  pb_platform_model_budget
 }

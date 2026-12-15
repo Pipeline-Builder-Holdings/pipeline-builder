@@ -22,62 +22,47 @@ Day-to-day `docker compose` commands are fine once it has run once.
 
 ## AI Providers
 
-To use AI-powered generation, set API keys in `.env`:
+Out of the box this target has no model of its own (`PLATFORM_MODEL_ENABLED=false`
+in `.env.example`): each organization uses its own key, saved under Settings > AI
+Providers or typed in the dialog (Anthropic, OpenAI, Google, xAI, Amazon Bedrock).
+
+### The Platform model
+
+The deployment's own model, for Generate (pipeline), AI plugin drafts (plugin) and
+Ask (ask-agent) — ONE backend. Set it in `.env` and re-run `bin/setup.sh`, which
+validates and resolves the settings (`deploy/bin/platform-model.sh`) and hands the
+result to those three services only (the `x-platform-model-env` anchor):
 
 ```bash
-ANTHROPIC_API_KEY=your-key
-OPENAI_API_KEY=your-key
-GOOGLE_GENERATIVE_AI_API_KEY=your-key
-XAI_API_KEY=your-key
+PLATFORM_MODEL_ENABLED=true
+PLATFORM_MODEL_BACKEND=self-hosted   # or bedrock
 ```
 
-### Self-hosted model (no cloud key)
+- **bedrock** signs with `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` (and
+  `AWS_SESSION_TOKEN`) in `AWS_REGION`; that identity must allow
+  `bedrock:InvokeModel*` on the profiles. `AI_BEDROCK_PROFILES` empty = Haiku 5.5
+  and Sonnet 5.5 in the region's geography.
+- **self-hosted** runs Ollama: `setup.sh` starts the `platform-model` compose
+  profile itself and points the services at `http://platform-model:11434/v1`. It
+  refuses a `COMPOSE_PROFILES=platform-model` while the backend is not
+  self-hosted, and on a switch away removes the container and its model cache.
+  There are no deploy-level provider keys: `setup.sh` refuses
+  `ANTHROPIC_API_KEY` and the like in `.env`.
 
-The Ask assistant needs *some* provider — with no key above and no base URL, every
-turn fails with *"AI is not configured"*. An opt-in Ollama container can be that
-provider:
-
-```bash
-docker compose --profile ask-model up -d
-```
-
-Then uncomment both lines in `.env` and restart `ask-agent` so it picks them up:
-
-```bash
-OPENAI_COMPATIBLE_BASE_URL=http://ask-model:11434/v1
-OPENAI_COMPATIBLE_MODELS=qwen2.5:1.5b-instruct-ctx16k|Qwen 2.5 1.5B Instruct
-
-docker compose up -d ask-agent
-```
-
-The default model is the 1.5B Instruct model (`qwen2.5:1.5b-instruct`, the same one the
-minikube and ec2 targets run, and the Instruct family eks runs at 32B): the first start downloads ~1GB, it needs ~1.5-2GiB of RAM
-with its 16k context window, and it runs on any machine that runs this stack. The
-container stays **unhealthy** until the model is actually present — that is
-deliberate, so `ask-agent` is never pointed at a server whose catalogue is still
-empty.
+The self-hosted default is the 1.5B Instruct model (`qwen2.5:1.5b-instruct`, the same
+one the minikube and ec2 targets run, and the Instruct family eks runs at 32B): the
+first start downloads ~1GB, it needs ~1.5-2GiB of RAM with its 16k context window,
+and it runs on any machine that runs this stack. The container stays **unhealthy**
+until the model is actually present, so no service is pointed at a server whose
+catalogue is still empty.
 
 The container serves the model under a derived name, `<OLLAMA_MODEL>-ctx16k`, which
 pins a 16k context window (ollama's default window is smaller than the Ask prompt, and
-an overflowing prompt silently loses its system prompt). `OPENAI_COMPATIBLE_MODELS`
-must name that served id. For a larger model on a bigger machine, set both — e.g.
-`OLLAMA_MODEL=qwen2.5:7b-instruct` with
-`OPENAI_COMPATIBLE_MODELS=qwen2.5:7b-instruct-ctx16k|Qwen 2.5 7B Instruct` (~6-8Gi of
-RAM, a ~4.7GB pull) — and raise the `ask-model` memory limit in `docker-compose.yml`.
-
-Watch the pull with `docker compose logs -f ask-model`.
-
-If you drive the stack through `bin/setup.sh`, enable the profile with the
-environment variable instead — `--profile` is a top-level flag and `setup.sh`
-appends its arguments after `up`, so it cannot be passed through:
-
-```bash
-COMPOSE_PROFILES=ask-model ./bin/setup.sh
-```
-
-Set it on **every** subsequent run: `setup.sh` calls `up -d --remove-orphans`, and
-without the profile active `ask-model` counts as an orphan and is removed. (The
-`ask-model-models` volume survives, so re-enabling it does not re-download.)
+an overflowing prompt silently loses its system prompt). For a larger model on a
+bigger machine set `OLLAMA_MODEL=qwen2.5:7b-instruct` with
+`OPENAI_COMPATIBLE_MODELS="qwen2.5:7b-instruct-ctx16k|Qwen 2.5 7B Instruct"` (~6-8Gi
+of RAM, a ~4.7GB pull) and raise the `platform-model` memory limit in
+`docker-compose.yml`. Watch the pull with `docker compose logs -f platform-model`.
 
 ## RustFS console (object store)
 

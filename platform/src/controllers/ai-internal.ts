@@ -10,8 +10,9 @@
  *    its own key for. Names only; read on every AI request (cached briefly by the caller).
  *
  *  - `GET /internal/ai/keys/:orgId/:provider` — the DECRYPTED key, so the call can be
- *    billed to the org's own provider account instead of the platform's. The org BYOK
- *    keys were write-only until this route: encrypted on save, read by nothing.
+ *    billed to the org's own provider account instead of the platform's, plus the
+ *    region a region-scoped key (Amazon Bedrock) is used in. The org BYOK keys were
+ *    write-only until this route: encrypted on save, read by nothing.
  *
  * KEY HANDLING. The plaintext exists only in this response body: never logged (the
  * controller logs nothing about the value), never in an error, never cached here. Each
@@ -36,9 +37,9 @@ import { organizationService } from '../services/index.js';
 /**
  * Params are validated by the endpoints' contracts (api-core `PLATFORM_INTERNAL`):
  * org ids are ObjectIds plus the system org's well-known id, and a key read names
- * one of the catalog's KEY-BASED providers — the same list the write side stores
- * (services/organization-ai-secrets.ts). A keyless provider has no org key by
- * construction, so it is simply absent.
+ * one of the catalog's BYOK providers — the same list the write side stores
+ * (services/organization-ai-secrets.ts). The Platform model's providers
+ * (`platform-bedrock`, `openai-compatible`) are not in it: they never take an org key.
  */
 const { orgAIAccess: ACCESS, orgAIKey: KEY } = PLATFORM_INTERNAL;
 
@@ -68,7 +69,7 @@ export const getOrgAIAccess = withController('Org AI access', async (req, res) =
   sendSuccess(res, 200, access);
 });
 
-/** GET /internal/ai/keys/:orgId/:provider → `{ provider, apiKey }` (audited, never logged). */
+/** GET /internal/ai/keys/:orgId/:provider → `{ provider, apiKey, region? }` (audited, never logged). */
 export const getOrgAIKey = withController('Org AI key', async (req, res) => {
   const orgId = scopedOrg(req, res);
   if (!orgId) return;
@@ -76,14 +77,14 @@ export const getOrgAIKey = withController('Org AI key', async (req, res) => {
   if (!params.ok) return sendError(res, 400, contractErrorMessage(params));
   const { provider } = params.value;
 
-  const apiKey = await organizationService.readAIProviderKey(orgId, provider);
-  if (!apiKey) return sendError(res, 404, 'The organization has no key for this provider');
+  const stored = await organizationService.readAIProviderKey(orgId, provider);
+  if (!stored) return sendError(res, 404, 'The organization has no key for this provider');
 
   audit(req, 'org.ai-key.read', {
     targetType: 'organization',
     targetId: orgId,
     affectedOrgId: orgId,
-    details: { provider },
+    details: { provider, ...(stored.region ? { region: stored.region } : {}) },
   });
-  sendSuccess(res, 200, { provider, apiKey });
+  sendSuccess(res, 200, { provider, apiKey: stored.apiKey, ...(stored.region ? { region: stored.region } : {}) });
 });

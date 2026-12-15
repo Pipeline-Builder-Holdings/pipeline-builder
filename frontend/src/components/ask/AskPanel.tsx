@@ -16,7 +16,6 @@ import type { AIServedByInfo, AIUsageInfo } from '@/components/ui/AIServedBy';
 import { useAIQuota } from '@/hooks/useAIQuota';
 import { useAiDraftOutcome } from '@/hooks/useAiDraftOutcome';
 import { aiKeySource, aiQuotaBlocked } from '@/lib/ai-quota';
-import { acceptsApiKey } from '@/lib/ai-constants';
 import { useUnmountedRef } from '../../hooks/useUnmountedRef';
 import type { Proposal } from './proposal';
 import { persistable, settleStopped, type ChatMessage } from './ask-chat';
@@ -35,11 +34,11 @@ import { useProposalActions } from './useProposalActions';
  * through the same write routes (and permissions) as the dashboard.
  */
 /**
- * Why-unavailable reasons the reader's OWN key gets around: only the platform's
- * model is missing. Not `disabled` (the org turned AI off — the server refuses
- * every key) and not `misconfigured` (an operator must fix the default).
+ * Why-unavailable reasons an AI provider of the reader's choosing gets around
+ * (the organization's saved key or their own): only the Platform model is
+ * missing. Not `disabled` — the org turned AI off, and the server refuses every key.
  */
-const KEY_RESCUABLE: ReadonlySet<string> = new Set<Extract<AskAvailability, { available: false }>['reason']>(['scheduled-off', 'not-configured', 'unreachable']);
+const PROVIDER_RESCUABLE: ReadonlySet<string> = new Set<Extract<AskAvailability, { available: false }>['reason']>(['own-key-only', 'scheduled-off', 'unreachable']);
 
 export function AskPanel({ onClose }: { onClose: () => void }) {
   // Committing a proposal calls the SAME create route the dashboard's own button
@@ -50,11 +49,9 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
   // Which assistant surface this DEPLOYMENT offers (ASK_UI_MODE via /config).
   // Runtime, because one prebuilt frontend image serves every deploy target.
   const { askUiMode } = useFeatures();
-  // The stream has always accepted `provider` / `model` / `apiKey`; only the
-  // pipeline and plugin AI tabs offered the choice. Same hook, same picker, so
-  // the three surfaces stay identical — here the "server" providers are the ask-agent
-  // service's own (`GET /ask-agent/providers`), merged with the org's saved keys and
-  // the rest of the catalog (selectable with a key of your own).
+  // Same hook, same picker as the pipeline and plugin AI tabs: the Platform model
+  // is the ask-agent service's own (`GET /ask-agent/providers`) and the default
+  // while it is available; the BYOK providers follow, with the org's saved keys.
   const ai = useAIProviders(api.getAskProviders);
   // Forwarded to the agent's repo-analysis tool, never shown to the model, and
   // held only for this panel's lifetime — it is what lets "draft me a pipeline
@@ -72,8 +69,8 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // The reader chose "Use your own API key" from the unavailable notice: show
-  // the agent (with model settings open) even though the platform model is off.
+  // The reader chose "Use an AI provider" from the unavailable notice: show the
+  // agent (with model settings open) even though the Platform model is off.
   const [byoKey, setByoKey] = useState(false);
   // The turn in flight: aborted by Stop and by closing the panel, so a quiet
   // stream (a slow provider, a git clone) stops at once rather than at its next event.
@@ -127,12 +124,13 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
   // unavailable and replace the assistant with a help page — failing CLOSED,
   // which is the opposite of what the probe promises everywhere else.
   const blocked = availability?.available === false ? availability : null;
-  const keyRescuable = blocked !== null && KEY_RESCUABLE.has(blocked.reason);
-  // A key the reader typed against a provider that takes one — the only thing
-  // that gets a turn past an unavailable platform model.
-  const ownKeyInUse = !!ai.customApiKey && acceptsApiKey(ai.selectedProvider);
-  const unavailable = blocked !== null && !(keyRescuable && ownKeyInUse);
-  const sendBlocked = quotaBlocked || unavailable;
+  const providerRescuable = blocked !== null && PROVIDER_RESCUABLE.has(blocked.reason);
+  // A complete BYOK choice (an org-saved key, or one the reader typed — plus a
+  // region for Amazon Bedrock) is what gets a turn past an unavailable Platform model.
+  const ownProviderReady = ai.ready && ai.currentSource !== 'platform';
+  const unavailable = blocked !== null && !(providerRescuable && ownProviderReady);
+  // Nothing is sent until provider, model and key are complete (plan v4 §4b).
+  const sendBlocked = quotaBlocked || unavailable || !ai.ready;
 
   useEffect(() => {
     // Optional-chain the method: jsdom (and some older browsers) don't implement
@@ -175,33 +173,16 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
         return next;
       });
 
-    // A provider the user (or the deployment) actually stands behind, as
-    // opposed to whichever catalog entry happened to sort first.
-    const keyInUse = !!ai.customApiKey && acceptsApiKey(ai.selectedProvider);
-    const providerChosen = !!ai.selectedProvider
-      && (ai.currentSource !== 'none' || keyInUse);
-
     try {
       let text = '';
       for await (const ev of api.askAgentStream(query, {
         history,
-        // Omitted unless the picker resolved a REAL choice, so the service
-        // falls back to the platform default (self-hosted or Bedrock), which
-        // needs no key from the reader.
-        //
-        // `source: 'none'` is a catalog placeholder, not a selection: the list
-        // is padded with every known provider so a user with their own key can
-        // pick one. Sending one of those is how a deployment with nothing
-        // configured ended up asking for Amazon Bedrock and getting
-        // `AI provider "amazon-bedrock" is not configured` — the client naming a
-        // vendor the user never chose, instead of letting the service answer
-        // with its default. A placeholder IS a real choice once a key is typed
-        // against it; that is the whole point of bringing your own vendor.
-        ...(providerChosen ? { provider: ai.selectedProvider } : {}),
-        ...(providerChosen && ai.selectedModel ? { model: ai.selectedModel } : {}),
-        // Only to a provider that takes a key: never to Bedrock (the platform's
-        // AWS role) or the self-hosted model, whatever was typed earlier.
-        ...(keyInUse ? { apiKey: ai.customApiKey } : {}),
+        // The choice is complete (`sendBlocked` covers `!ai.ready`): the Platform
+        // model, or a BYOK provider with its org-saved key or the reader's own
+        // (plus its region for Amazon Bedrock). Never a provider nobody picked.
+        provider: ai.selectedProvider,
+        model: ai.selectedModel,
+        ...ai.credentials,
         ...(repoToken.trim() ? { repoToken: repoToken.trim() } : {}),
         signal: controller.signal,
       })) {
@@ -262,7 +243,7 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
         return last?.pending ? [...prev.slice(0, -1), settleStopped(last)] : prev;
       });
     }
-  }, [busy, sendBlocked, isReadOnly, messages, ai.selectedProvider, ai.currentSource, ai.selectedModel, ai.customApiKey, repoToken, cancelledRef, draftOutcome]);
+  }, [busy, sendBlocked, isReadOnly, messages, ai.selectedProvider, ai.selectedModel, ai.credentials, repoToken, cancelledRef, draftOutcome]);
 
   /** Stop the turn in flight, keeping what has streamed so far. */
   const stop = useCallback(() => {
@@ -285,6 +266,13 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
     setMessages((prev) => prev.map((m, i) => (i === index ? { ...m, rated: rating } : m)));
     void api.sendAskFeedback({ kind: 'answer', rating, sources }).catch(() => { /* telemetry only */ });
   }, []);
+
+  // "Use an AI provider": open the agent with the model settings open and NO
+  // provider preselected — the reader chooses one, with its org key or their own.
+  const chooseProvider = () => {
+    setByoKey(true);
+    if (ai.currentSource === 'platform') ai.setSelectedProvider('');
+  };
 
   // Help topics replace the agent only when there is nothing to lose: an
   // EMPTY conversation with no turn in flight. The probe can answer after the
@@ -310,9 +298,7 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
             Ask
           </span>
         )}
-        subtitle={disabledByOrg
-          ? 'AI is turned off for this organization · help topics'
-          : blocked?.reason === 'misconfigured' ? 'AI needs an operator\'s attention · help topics' : 'Help topics · read-only'}
+        subtitle={disabledByOrg ? 'AI is turned off for this organization · help topics' : 'Help topics · read-only'}
         ariaLabel="Ask the platform assistant"
         onClose={onClose}
       >
@@ -320,7 +306,7 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
           <AskHelpTopics
             notice={blocked?.message}
             temporary={blocked?.reason === 'scheduled-off'}
-            onUseOwnKey={keyRescuable && !ai.aiDisabled ? () => { setByoKey(true); ai.setShowKeyOverride(true); } : undefined}
+            onUseProvider={providerRescuable && !ai.aiDisabled ? chooseProvider : undefined}
             onClose={onClose}
           />
         </div>
@@ -364,7 +350,7 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
           notice={blocked ? { message: blocked.message, temporary: blocked.reason === 'scheduled-off' } : null}
           sendBlocked={sendBlocked}
           isReadOnly={isReadOnly}
-          noProviderHint={!ai.loading && !ai.error && !ai.hasConfiguredProvider && !ai.customApiKey}
+          noProviderHint={!ai.loading && !ai.selectedProvider ? (ai.platformNotice ?? '') : null}
           commitAllowed={commitAllowed}
           onSend={send}
           onRate={rate}
@@ -373,7 +359,7 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
           onClose={onClose}
         />
 
-        <AskModelSettings ai={ai} repoToken={repoToken} onRepoTokenChange={setRepoToken} busy={busy} defaultOpen={byoKey} />
+        <AskModelSettings ai={ai} repoToken={repoToken} onRepoTokenChange={setRepoToken} busy={busy} defaultOpen={byoKey || (!ai.loading && !ai.selectedProvider)} />
 
         <AskComposer
           input={input}

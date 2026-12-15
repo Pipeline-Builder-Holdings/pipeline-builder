@@ -55,6 +55,7 @@ jest.mock('next/dynamic', () => {
 
 import DashboardPage from '../pages/dashboard/index';
 import { at } from './helpers/at';
+import { platformAvailable } from './helpers/aiProviderFixtures';
 
 const today = new Date().toISOString().slice(0, 10);
 const EXEC = [
@@ -117,7 +118,7 @@ describe('dashboard home — member', () => {
   });
 
   it('the hero URL opens the create modal on that URL', async () => {
-    apiFn('getAIProviders').mockResolvedValue({ success: true, data: { providers: [{ id: 'anthropic', name: 'A', models: [{ id: 'm', name: 'M' }] }], default: { provider: 'anthropic', model: 'm', available: true, configured: false } } });
+    apiFn('getAIProviders').mockResolvedValue(platformAvailable('bedrock', [{ id: 'm', name: 'M' }]));
     render(<DashboardPage />);
     const hero = await screen.findByPlaceholderText('https://github.com/owner/repo');
     expect(screen.getByRole('button', { name: /^Generate/ })).toBeDisabled();

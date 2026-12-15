@@ -1,26 +1,42 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { QuotaService } from '@pipeline-builder/api-core';
-import { apiCallsQuota, createAuthenticatedWithOrgRoute, rateLimitByOrg } from '@pipeline-builder/api-server';
+import { requireAuth, type QuotaService } from '@pipeline-builder/api-core';
+import { apiCallsQuota, createAuthenticatedWithOrgRoute, rateLimitByOrg, type CreateAppOptions } from '@pipeline-builder/api-server';
 import type { Express } from 'express';
 
 import { config } from './config.js';
 import { createAgentRoutes } from './routes/agent.js';
 import { createAskRoutes } from './routes/ask.js';
+import { BEDROCK_PROXY_PREFIX, createBedrockProxyRoutes, type BedrockProxyDeps } from './routes/bedrock-proxy.js';
 import { createDraftOutcomeRoutes } from './routes/draft-outcome.js';
 
 /** Dependencies the route factories need. */
 export interface AskRouteDeps {
   quotaService: QuotaService;
+  /** The Bedrock proxy's credential and HTTP client (defaults: the real ones). */
+  bedrockProxy?: BedrockProxyDeps;
 }
+
+/**
+ * The app options `index.ts` (and every test of the real mount) builds with: the
+ * global JSON parser skips the Bedrock proxy, which forwards the exact bytes.
+ */
+export const askAgentAppOptions: CreateAppOptions = { jsonBodyExclude: [BEDROCK_PROXY_PREFIX] };
 
 /**
  * Mount every ask-agent route on `app`. Shared by `index.ts` (the running
  * service) and the route-coverage test, so the route table the test checks is
  * the one production serves.
  */
-export function mountRoutes(app: Express, { quotaService }: AskRouteDeps): void {
+export function mountRoutes(app: Express, { quotaService, bedrockProxy }: AskRouteDeps): void {
+  // -- POST /internal/bedrock/model/:modelId/converse[-stream] -----------------------
+  // The Platform model on Amazon Bedrock for plugin on aws/ec2, which has no AWS
+  // credentials of its own. Service-to-service only: the gateway routes only
+  // /ask-agent here, `requireAuth` verifies the token and the route admits
+  // plugin alone (see routes/bedrock-proxy.ts).
+  app.use(BEDROCK_PROXY_PREFIX, requireAuth, createBedrockProxyRoutes(bedrockProxy));
+
   // -- POST /ask-agent/draft-outcome ---------------------------------------------
   // Mounted FIRST, outside the `apiCallsQuota` meter/check and the per-org Ask
   // rate limit below: reporting what became of a draft is not an Ask, so it must

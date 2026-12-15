@@ -1,17 +1,18 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { createLogger, DEFAULT_TIER, ErrorCode, getParam, isBillingEnabled, isSystemAdmin, paginationMeta, sendError, sendSuccess, SYSTEM_ORG_ID, userHasPermission, VALID_TIERS, listPage } from '@pipeline-builder/api-core';
+import { BEDROCK_BYOK_REGIONS, createLogger, DEFAULT_TIER, ErrorCode, getParam, isBillingEnabled, isSystemAdmin, paginationMeta, sendError, sendSuccess, SYSTEM_ORG_ID, userHasPermission, VALID_TIERS, listPage } from '@pipeline-builder/api-core';
 import { audit } from '../helpers/audit.js';
 import {
   canAccessOrg, canManageOrgScope, ensureAuthenticated, forbid, requirePlatformPermission, withController,
 } from '../helpers/controller-helper.js';
 import { expandOrgScope } from '../helpers/org-hierarchy.js';
 import type { PlanTier } from '../models/organization.js';
-import { organizationService, orgHierarchyService, changedAiProviderFields } from '../services/index.js';
+import { organizationService, orgHierarchyService, changedAiProviderFields, changedAiProviderRegions } from '../services/index.js';
 import { exportOrg, softDeleteOrg } from '../services/org-cascade-service.js';
 import {
-  ORG_NOT_FOUND, SYSTEM_ORG_DELETE_FORBIDDEN, SYSTEM_ORG_LIMIT_FORBIDDEN, ORG_SLUG_IMMUTABLE, ORG_AI_KEY_TOO_LONG, ORG_ALREADY_DELETED, ORG_SNAPSHOT_FAILED,
+  ORG_NOT_FOUND, SYSTEM_ORG_DELETE_FORBIDDEN, SYSTEM_ORG_LIMIT_FORBIDDEN, ORG_SLUG_IMMUTABLE, ORG_AI_KEY_TOO_LONG, ORG_AI_BEDROCK_KEY_INVALID, ORG_AI_BEDROCK_KEY_SHORT_TERM, ORG_AI_BEDROCK_REGION_INVALID,
+  ORG_AI_BEDROCK_REGION_REQUIRED, ORG_AI_BEDROCK_REGION_WITHOUT_KEY, ORG_AI_REGIONS_INVALID, ORG_AI_CONFIG_CONFLICT, ORG_ALREADY_DELETED, ORG_SNAPSHOT_FAILED,
   ORG_TEAM_NOT_FOUND, ORG_SEAT_LIMIT, ORG_RESTORE_PARENT_GONE, ORG_RESTORE_PARENT_INELIGIBLE, ORG_RESTORE_PLATFORM_DELETED,
   ORG_MOVE_SYSTEM, ORG_MOVE_DELETED, ORG_MOVE_SELF, ORG_MOVE_CYCLE, ORG_MOVE_HAS_TEAMS, ORG_MOVE_TARGET_NOT_FOUND,
   ORG_MOVE_TARGET_NOT_ROOT, ORG_MOVE_TARGET_TIER, ORG_MOVE_NOOP, ORG_MOVE_BILLED, ORG_MOVE_BILLING_UNVERIFIED,
@@ -566,8 +567,10 @@ export const updateOrgAIConfig = withController('Update AI config', async (req, 
   if (!config) return sendError(res, 404, 'Organization not found');
 
   logger.info(`Organization ${orgId} AI config updated by ${req.user!.sub}`);
+  const regions = changedAiProviderRegions(req.body as Record<string, unknown>);
   // Audit AFTER the write succeeds. AI-provider keys are secrets, so `details`
   // records only WHICH provider slots changed (field names), never a key value.
+  // A Bedrock region is not a secret: a set or cleared region is recorded as-is.
   // A change to the org's AI switch is recorded with its before/after — turning AI
   // off (or back on) for a whole org is exactly what a reviewer looks for.
   // `affectedOrgId` is the actor's own org (defaults there anyway) — passed
@@ -578,6 +581,7 @@ export const updateOrgAIConfig = withController('Update AI config', async (req, 
     affectedOrgId: orgId as string,
     details: {
       providers: changedAiProviderFields(req.body as Record<string, unknown>),
+      ...(Object.keys(regions).length ? { regions } : {}),
       ...(before && before.aiEnabled !== config.aiEnabled ? { aiEnabled: { before: before.aiEnabled, after: config.aiEnabled } } : {}),
     },
   });
@@ -586,4 +590,14 @@ export const updateOrgAIConfig = withController('Update AI config', async (req, 
   sendSuccess(res, 200, { providers: config.providers, aiEnabled: config.aiEnabled }, 'AI provider configuration updated');
 }, {
   [ORG_AI_KEY_TOO_LONG]: { status: 400, message: 'AI provider key exceeds the maximum allowed length' },
+  [ORG_AI_BEDROCK_KEY_SHORT_TERM]: {
+    status: 400,
+    message: 'Short-term Amazon Bedrock API keys (bedrock-api-key-…) expire within hours and are not accepted; create a long-term Bedrock API key (it starts with ABSK)',
+  },
+  [ORG_AI_BEDROCK_KEY_INVALID]: { status: 400, message: 'An Amazon Bedrock key must be a long-term Bedrock API key (it starts with ABSK)' },
+  [ORG_AI_BEDROCK_REGION_REQUIRED]: { status: 400, message: `An Amazon Bedrock key needs a region: one of ${BEDROCK_BYOK_REGIONS.join(', ')}` },
+  [ORG_AI_BEDROCK_REGION_INVALID]: { status: 400, message: `Amazon Bedrock region must be one of ${BEDROCK_BYOK_REGIONS.join(', ')}` },
+  [ORG_AI_BEDROCK_REGION_WITHOUT_KEY]: { status: 400, message: 'An Amazon Bedrock region can only be set together with, or for, a stored Amazon Bedrock key' },
+  [ORG_AI_REGIONS_INVALID]: { status: 400, message: "regions must be an object keyed by provider; only 'amazon-bedrock' takes a region" },
+  [ORG_AI_CONFIG_CONFLICT]: { status: 409, message: 'The Amazon Bedrock key or region changed while saving; reload and try again' },
 });

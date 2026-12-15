@@ -1,6 +1,6 @@
 // GENERATED FROM docs/error-handling.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: d8af78c09228e2e5278179ebdc4ce2beb9d973af67fa60a1b826526ec137cafb
+// SOURCE-SHA256: 036e5f981f0412fc09501e6f1b8fe7bcc783429691d86126373f5c3c91484dd5
 // SPDX-License-Identifier: Apache-2.0
 import { TriangleAlert } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -130,7 +130,17 @@ export const errorHandlingTopic: HelpTopic = {
             [
               "AIConfigurationError",
               "503 (default)",
-              "SERVICE_UNAVAILABLE (default) — an AI request can't be served as asked (the org's own provider key won't load, nothing is configured); thrown instead of falling back to the platform key"
+              "SERVICE_UNAVAILABLE (default) — an AI request can't be served as asked (the org's own provider key won't load, nothing is configured); it never falls back to another key or provider"
+            ],
+            [
+              "AIProviderRequiredError",
+              "409",
+              "AI_PROVIDER_REQUIRED — the request named no provider while the Platform model is disabled or outside its window (details.resumesAt when scheduled off)"
+            ],
+            [
+              "PlatformModelScheduledOffError",
+              "503",
+              "PLATFORM_MODEL_SCHEDULED_OFF — the request named the Platform model outside its window (details.resumesAt)"
             ],
             [
               "AppError (base)",
@@ -295,6 +305,21 @@ export const errorHandlingTopic: HelpTopic = {
             "When"
           ],
           "rows": [
+            [
+              "AI_PROVIDER_REQUIRED",
+              "409",
+              "The request named no provider while the Platform model is unavailable: disabled (\"This platform has no model of its own — choose an AI provider and key.\") or outside its schedule window (\"The platform model is off right now (back at 07:45 EST) — choose an AI provider and key.\", with details.resumesAt). Nothing is reserved. Name a provider; its key is your organization's saved one or the apiKey you send. An organization's saved key is never picked implicitly"
+            ],
+            [
+              "PLATFORM_MODEL_SCHEDULED_OFF",
+              "503",
+              "The request named the Platform model outside its schedule window (\"The platform model runs 07:45-17:00 EST, Monday to Friday, and is off right now; back at 07:45\"), with details.resumesAt. Nothing is reserved. A BYOK provider is never affected"
+            ],
+            [
+              "INTERNAL_ERROR (provider 401/403)",
+              "502",
+              "The provider refused the credential. On your own or your organization's key: \"The AI provider rejected the API key used for this request. Check the key in Settings, or the one you supplied.\" On the Platform model: \"The platform model's access is not configured; an operator must check its Bedrock grant.\" — an operator problem, not yours"
+            ],
             [
               "AI_OUTPUT_INVALID",
               "502",

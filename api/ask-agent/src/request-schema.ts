@@ -1,7 +1,9 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { AI_DRAFT_FEATURES, AI_DRAFT_ID_PATTERN, AI_DRAFT_OUTCOMES, oneReadMode, RepositoryReadShape } from '@pipeline-builder/api-core';
+import {
+  AI_DRAFT_FEATURES, AI_DRAFT_ID_PATTERN, AI_DRAFT_OUTCOMES, AIProviderRegionShape, oneReadMode, refineAIProviderRegion, RepositoryReadShape,
+} from '@pipeline-builder/api-core';
 import { z } from 'zod';
 
 /**
@@ -28,6 +30,12 @@ export const AskBodySchema = z.object({
   model: z.string().max(256).optional(),
   apiKey: z.string().max(1000).optional(),
   /**
+   * The AWS region of a BYOK Amazon Bedrock key — required exactly when
+   * `provider === 'amazon-bedrock'` carries an `apiKey` (the generators' own rule,
+   * `refineAIProviderRegion`). Forwarded to the delegated generators with the key.
+   */
+  ...AIProviderRegionShape,
+  /**
    * Private-repo access token for `propose_pipeline_from_repo`. Handed to that
    * tool out-of-band (like provider/model) — it is never placed in the model's
    * context, so the model can neither see nor echo it.
@@ -49,7 +57,10 @@ export const AskBodySchema = z.object({
     .max(20)
     .refine((h) => h.reduce((n, m) => n + m.content.length, 0) <= MAX_HISTORY_CHARS, `history may total at most ${MAX_HISTORY_CHARS} characters`)
     .optional(),
-}).superRefine(oneReadMode);
+}).superRefine((body, ctx) => {
+  oneReadMode(body, ctx);
+  refineAIProviderRegion(body, ctx);
+});
 
 /**
  * A cited doc id: a path under `docs/` ending `.md`, optionally with a section

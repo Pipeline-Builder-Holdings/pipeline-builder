@@ -63,6 +63,17 @@ function recordProblem(name: string, message: string): void {
 }
 
 /**
+ * Record a problem no single reader can see — a combination of settings that
+ * cannot run together (a platform cloud key beside the Platform model, a schedule
+ * on a disabled model). Same contract as a reader's own record: the first message
+ * per name wins, and {@link assertEnvValid} refuses the boot with it. Never put a
+ * secret VALUE in `message`; name the variable.
+ */
+export function recordEnvProblem(name: string, message: string): void {
+  recordProblem(name, message);
+}
+
+/**
  * Throw one error listing every environment variable a reader could not honour
  * (malformed, out of range, not one of the allowed values). Call it at start-up
  * AFTER the service's config modules are loaded and BEFORE listening.

@@ -74,7 +74,6 @@ jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipelin
   resolveModelSelection: jest.fn(() => ({ model: { id: 'model' }, provider: 'anthropic', modelId: 'claude-sonnet-5-5', keySource: 'platform' })),
   // Per-call helpers, reduced to pass-throughs (their behaviour is ai-core's suite).
   aiCallSettings: (o: { signal?: AbortSignal; maxOutputTokens?: number }) => ({ abortSignal: o.signal, maxOutputTokens: o.maxOutputTokens, maxRetries: 2 }),
-  runWithFailover: async (sel: unknown, attempt: (s: unknown) => Promise<unknown>) => ({ value: await attempt(sel), selection: sel, failedOver: [] }),
   aiUsageAuditDetails: (sel: { provider: string; modelId: string; keySource: string }, extra: { quotaSlot?: string; promptVersion?: string }) => ({ provider: sel.provider, model: sel.modelId, keySource: sel.keySource, quotaSlot: extra.quotaSlot, promptVersion: extra.promptVersion }),
   tokenUsage: () => ({ inputTokens: 0, outputTokens: 0, cachedInputTokens: 0 }),
   cachedSystemPrompt: (prompt: string) => ({ role: 'system', content: prompt }),
@@ -122,7 +121,6 @@ jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipe
   rateLimitByOrg: () => (_req: unknown, _res: unknown, next: () => void) => next(),
   withAiCallReservation: (...a: any[]) => realWithAiCallReservation(...a),
   reserveAiCallSlot: (...a: any[]) => realReserveAiCallSlot(...a),
-  reserveFailoverAiCallSlot: jest.fn(),
   withRoute: (handler: Function) => async (req: any, res: any) => {
     await handler({ req, res, ctx: req.context, orgId: 'org-1', userId: 'u1' });
     req.context.done();

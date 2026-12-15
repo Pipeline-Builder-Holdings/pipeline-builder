@@ -12,7 +12,8 @@
  * reporting) and by the mesh on the Istio targets:
  *
  *  - `GET /internal/ai/access/:orgId`         → `{ aiEnabled, providers: string[] }`
- *  - `GET /internal/ai/keys/:orgId/:provider` → `{ provider, apiKey }` (audited on platform)
+ *  - `GET /internal/ai/keys/:orgId/:provider` → `{ provider, apiKey, region? }` (audited on platform;
+ *    `region` is the org's saved Amazon Bedrock region)
  *
  * KEY MATERIAL HANDLING. A key fetched here is held in process memory for at most
  * {@link ORG_AI_KEY_TTL_MS} (so a rotated or cleared key stops being used within
@@ -54,10 +55,17 @@ export interface OrgAIAccess {
   providers: string[];
 }
 
+/** An org's saved key for one provider, with the region an Amazon Bedrock key is called in. */
+export interface OrgAIKey {
+  apiKey: string;
+  /** Amazon Bedrock only: the org's saved region (`aiProviderRegions['amazon-bedrock']`). */
+  region?: string;
+}
+
 interface Cached<T> { value: T; expiresAt: number }
 
 const accessCache = new Map<string, Cached<OrgAIAccess>>();
-const keyCache = new Map<string, Cached<string>>();
+const keyCache = new Map<string, Cached<OrgAIKey>>();
 
 /** The live entry for `key`; an expired one is deleted, never just skipped. */
 function cacheGet<T>(cache: Map<string, Cached<T>>, key: string): T | undefined {
@@ -113,11 +121,11 @@ export async function fetchOrgAIAccess(orgId: string): Promise<OrgAIAccess> {
 }
 
 /**
- * The org's decrypted key for `provider`. Call ONLY after {@link fetchOrgAIAccess}
+ * The org's decrypted key for `provider` (and, for Amazon Bedrock, its saved region). Call ONLY after {@link fetchOrgAIAccess}
  * listed the provider. Throws {@link AIConfigurationError} when the key cannot be
  * loaded — the caller must then fail the request, never fall back to the platform key.
  */
-export async function fetchOrgAIKey(orgId: string, provider: string): Promise<string> {
+export async function fetchOrgAIKey(orgId: string, provider: string): Promise<OrgAIKey> {
   const cacheKey = `${orgId}\u0000${provider}`;
   const hit = cacheGet(keyCache, cacheKey);
   if (hit !== undefined) return hit;
@@ -131,8 +139,9 @@ export async function fetchOrgAIKey(orgId: string, provider: string): Promise<st
       + 'It was NOT retried on the platform\'s key — re-save the key in Settings, or try again shortly.',
     );
   }
-  cacheSet(keyCache, cacheKey, apiKey, ORG_AI_KEY_TTL_MS);
-  return apiKey;
+  const value: OrgAIKey = result.ok && result.data.region ? { apiKey, region: result.data.region } : { apiKey };
+  cacheSet(keyCache, cacheKey, value, ORG_AI_KEY_TTL_MS);
+  return value;
 }
 
 /** Throw {@link AIDisabledError} (403 `AI_DISABLED`) when the org switched AI off. */

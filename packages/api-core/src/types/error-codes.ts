@@ -206,6 +206,11 @@ export enum ErrorCode {
   /** A request with the same Idempotency-Key is still being processed. Retry
    *  shortly: the original's answer is then replayed. Never a business conflict. */
   IDEMPOTENCY_IN_PROGRESS = 'IDEMPOTENCY_IN_PROGRESS',
+  /** An AI request named no provider while the Platform model is unavailable
+   *  (disabled, or outside its schedule window): there is no default, and an org's
+   *  saved keys are never picked implicitly. Choose a provider (and key). When the
+   *  model is merely scheduled off, `details.resumesAt` is when it is back (ISO). */
+  AI_PROVIDER_REQUIRED = 'AI_PROVIDER_REQUIRED',
   /** A plugin image's cosign signature (or its signed SBOM attestation) did
    *  not verify against the platform's plugin-signing key — the registry
    *  content no longer matches what the platform built and signed. */
@@ -367,6 +372,9 @@ export enum ErrorCode {
 
   // Service unavailable (503)
   SERVICE_UNAVAILABLE = 'SERVICE_UNAVAILABLE',
+  /** A request named the Platform model outside its schedule window. Comes back by
+   *  itself at `details.resumesAt` (ISO); a BYOK provider still works meanwhile. */
+  PLATFORM_MODEL_SCHEDULED_OFF = 'PLATFORM_MODEL_SCHEDULED_OFF',
   COMPLIANCE_SERVICE_UNAVAILABLE = 'COMPLIANCE_SERVICE_UNAVAILABLE',
 }
 
@@ -434,6 +442,7 @@ export const ErrorCodeStatus: Record<ErrorCode, number> = {
   [ErrorCode.STEP_EXEMPTION_HUMAN_REQUIRED]: 403,
   [ErrorCode.STEP_EXEMPTION_STALE]: 409,
   [ErrorCode.TOOLCHAIN_NO_DEFAULT]: 409,
+  [ErrorCode.AI_PROVIDER_REQUIRED]: 409,
   [ErrorCode.TOOLCHAIN_DEFAULT_REQUIRED]: 409,
   [ErrorCode.TOOLCHAIN_DEFAULT_NOT_DEPRECATABLE]: 409,
   [ErrorCode.TOOLCHAIN_DEFAULT_CHANGED]: 409,
@@ -507,6 +516,7 @@ export const ErrorCodeStatus: Record<ErrorCode, number> = {
   [ErrorCode.NOT_IMPLEMENTED]: 501,
   [ErrorCode.AI_OUTPUT_INVALID]: 502,
   [ErrorCode.SERVICE_UNAVAILABLE]: 503,
+  [ErrorCode.PLATFORM_MODEL_SCHEDULED_OFF]: 503,
   [ErrorCode.COMPLIANCE_SERVICE_UNAVAILABLE]: 503,
 };
 

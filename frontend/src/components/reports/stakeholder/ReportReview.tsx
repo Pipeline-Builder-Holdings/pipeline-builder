@@ -3,7 +3,6 @@
 
 import { useEffect, useState } from 'react';
 import { AlertTriangle, ArrowDown, ArrowRight, ArrowUp, Download, Link2, Lock, Sparkles, Trash2 } from 'lucide-react';
-import { isKeylessProviderId } from '@pipeline-builder/api-core/ai-catalog';
 import { AIDisabledNotice } from '@/components/ui/AIServedBy';
 import { AIQuotaHint } from '@/components/ui/AIQuotaHint';
 import { Badge } from '@/components/ui/Badge';
@@ -16,14 +15,15 @@ import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import { FormField } from '@/components/ui/FormField';
 import { InfoAlert } from '@/components/ui/InfoAlert';
 import { Input } from '@/components/ui/Input';
+import { Select } from '@/components/ui/Select';
 import { useAIQuota } from '@/hooks/useAIQuota';
 import { useFetch } from '@/hooks/useFetch';
+import { useOrgKeyProviders } from '@/hooks/useOrgKeyProviders';
 import { useFormState } from '@/hooks/useFormState';
 import api from '@/lib/api';
 import { formatAIError } from '@/lib/ai-errors';
 import { ApiError } from '@/lib/api/errors';
 import { formatError } from '@/lib/constants';
-import { aiQuotaBlocked, type AIKeySource } from '@/lib/ai-quota';
 import { triggerBlobDownload } from '@/lib/download';
 import { DeliveryStatus } from './DeliveryStatus';
 import type {
@@ -280,6 +280,18 @@ interface ReportReviewProps {
   onChanged: () => void;
 }
 
+/** Why there is no "Draft with AI": summaries are drafted only on the organization's own saved key. */
+export const REPORT_NO_ORG_KEY_MESSAGE =
+  'AI drafting uses your organization\'s own AI provider key, and none is saved. An organization administrator can add a provider key in Settings → Organization → AI providers. Until then, write the summary yourself.';
+
+/** The `no_ai_provider` refusal: a scheduled draft whose report names no provider. */
+export const REPORT_NO_AI_PROVIDER_MESSAGE =
+  'This report has no AI provider set. Choose one of your organization\'s saved keys in the report\'s settings.';
+
+/** The org's AI config could not be read, so there is no saved key to name. */
+const REPORT_AI_CONFIG_UNREADABLE =
+  'Your organization\'s AI providers could not be read, so AI drafting is unavailable right now. Reload to try again, or write the summary yourself.';
+
 /**
  * The review screen: the numbers beside the editable summary.
  *
@@ -302,45 +314,42 @@ export function ReportReview({ run, canAuthor, canShare, externalSharing, readOn
   const [draftNotice, setDraftNotice] = useState<string | null>(null);
   const published = run.status === 'published';
 
-  // The org's AI switch, read up front so a disabled org sees a locked state in
-  // place of a "Draft with AI" button that can only be refused. An unreadable
-  // config leaves the button on offer — the server refuses (and says why) anyway.
+  // The org's AI switch and saved keys, read up front so a disabled org sees a
+  // locked state in place of a "Draft with AI" button that can only be refused.
   //
-  // The same read says whose key drafts the summary: the route names no
-  // provider, so ai-core uses the org's first saved key when there is one (a
-  // keyless provider such as Bedrock has no org key, so it does not count) —
-  // and a call on the org's key does not spend AI calls.
-  const aiConfig = useFetch(async (signal) => {
-    try {
-      const cfg = (await api.getOrgAIConfig({ signal })).data;
-      // A keyless provider's slot is never served on an org key (api-core's
-      // catalog records which), so it does not count as "the org has its own key".
-      const orgKey = Object.entries(cfg?.providers ?? {}).some(([id, st]) => st.configured && !isKeylessProviderId(id));
-      return { enabled: cfg?.aiEnabled !== false, orgKey };
-    } catch {
-      return { enabled: true, orgKey: false };
-    }
-  }, []);
+  // Report summaries run only on ONE of the organization's saved keys, named in
+  // the request (any BYOK provider, Amazon Bedrock included) — never the Platform
+  // model — so they never spend AI calls. One saved key is preselected; with
+  // several the lead chooses; with none there is nothing to draft with.
+  const orgKeys = useOrgKeyProviders();
+  const savedKeys = orgKeys.data?.providers ?? [];
+  const [chosenProvider, setChosenProvider] = useState<string | null>(null);
+  const draftProvider = chosenProvider ?? (savedKeys.length === 1 ? savedKeys[0]!.id : '');
   const [aiRefusedDisabled, setAiRefusedDisabled] = useState(false);
-  const aiDisabled = aiConfig.data?.enabled === false || aiRefusedDisabled;
-  const keySource: AIKeySource = aiConfig.data?.orgKey ? 'org' : 'platform';
-  // Read on open and after each draft — "N AI calls left" before the click.
+  const [refusedNoOrgKey, setRefusedNoOrgKey] = useState(false);
+  const aiDisabled = orgKeys.data?.enabled === false || aiRefusedDisabled;
+  const configUnreadable = orgKeys.data?.loaded === false;
+  // Known up front (a readable config with no saved key) or said by the server's
+  // `no_org_key` refusal: either way the button could only be refused.
+  const noOrgKey = refusedNoOrgKey || (!!orgKeys.data?.loaded && savedKeys.length === 0);
+  const canDraftWithAI = !!orgKeys.data?.loaded && !noOrgKey && !aiDisabled;
+  // Read on open and after each draft — the hint says the org key is not counted.
   const { quota } = useAIQuota(drafting);
-  const quotaBlocked = aiQuotaBlocked(quota?.summary, keySource);
 
   /** Ask the AI for a first version of the summary — it fills the box; the lead still edits and saves. */
   const draftWithAI = async () => {
     setDraftNotice(null);
     setDrafting(true);
     try {
-      const res = await api.draftReportSummary(run.id);
+      const res = await api.draftReportSummary(run.id, draftProvider);
       const data = res.data;
       if (data?.drafted) {
         setNotes(data.aiDraft);
         setDraftNotice('Drafted by AI — review it against the numbers, edit, then save.');
       } else if (data) {
         if (data.reason === 'ai_disabled') setAiRefusedDisabled(true);
-        setDraftNotice(data.message);
+        if (data.reason === 'no_org_key') setRefusedNoOrgKey(true);
+        else setDraftNotice(data.reason === 'no_ai_provider' ? REPORT_NO_AI_PROVIDER_MESSAGE : data.message);
       }
     } catch (err) {
       if (err instanceof ApiError && err.statusCode === 409) {
@@ -483,10 +492,22 @@ export function ReportReview({ run, canAuthor, canShare, externalSharing, readOn
         {notice && <InfoAlert message={notice} className="mt-2" />}
         {draftNotice && !aiDisabled && <InfoAlert message={draftNotice} className="mt-2" />}
         {!published && canAuthor && snapshot && aiDisabled && <AIDisabledNotice className="mt-2" />}
-        {!published && canAuthor && snapshot && !aiDisabled && <AIQuotaHint quota={quota} keySource={keySource} className="mt-2" />}
+        {!published && canAuthor && snapshot && !aiDisabled && noOrgKey && <InfoAlert message={REPORT_NO_ORG_KEY_MESSAGE} className="mt-2" />}
+        {!published && canAuthor && snapshot && !aiDisabled && configUnreadable && <InfoAlert message={REPORT_AI_CONFIG_UNREADABLE} className="mt-2" />}
+        {!published && canAuthor && snapshot && canDraftWithAI && (
+          <>
+            <AIQuotaHint quota={quota} keySource="org" className="mt-2" />
+            <FormField label="AI provider for this draft" className="mt-2 max-w-sm">
+              <Select value={draftProvider} onChange={(e) => setChosenProvider(e.target.value)} disabled={drafting}>
+                {!draftProvider && <option value="" disabled>Choose a saved key</option>}
+                {savedKeys.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+              </Select>
+            </FormField>
+          </>
+        )}
         <div className="mt-3 flex flex-wrap gap-2">
-          {!published && canAuthor && snapshot && !aiDisabled && (
-            <Button size="sm" variant="secondary" onClick={draftWithAI} loading={drafting} disabled={quotaBlocked} readOnly={readOnly} data-testid="draft-summary-ai">
+          {!published && canAuthor && snapshot && canDraftWithAI && (
+            <Button size="sm" variant="secondary" onClick={draftWithAI} loading={drafting} disabled={!draftProvider} readOnly={readOnly} data-testid="draft-summary-ai">
               <Sparkles className="mr-1.5 h-4 w-4" aria-hidden="true" />
               Draft with AI
             </Button>

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ApiCore } from '../core';
+import type { AIProvidersResponseData } from '@/lib/ai-constants';
 import type { ApiResponse } from '@/types';
 import type { AiDraftFeature, AiDraftOutcome } from '@pipeline-builder/api-core/ai-catalog';
 import { boundAskHistory } from '@/lib/ask-history';
@@ -34,6 +35,8 @@ export interface AskStreamOptions {
   provider?: string;
   model?: string;
   apiKey?: string;
+  /** The AWS region of a BYOK Amazon Bedrock `apiKey` (required with one; never otherwise). */
+  providerRegion?: string;
   history?: AskTurn[];
   /** Private-repo token for the agent's repo-analysis tool (never shown to the model). */
   repoToken?: string;
@@ -55,35 +58,43 @@ export interface AskStreamOptions {
  * Whether the assistant can answer right now, from `GET /ask-agent/availability`.
  *
  * The panel asks BEFORE offering the question box, so a deployment whose
- * platform default (self-hosted or Bedrock) cannot serve opens straight into
- * help topics instead of inviting a question that will fail — for example a
- * self-hosted model scaled to zero by its business-hours schedule.
+ * Platform model cannot serve opens straight into help topics instead of
+ * inviting a question that will fail.
  *
- * The server PREDICTS this from the configured schedule rather than probing the
- * model, so `available: true` means "no reason to think it is off" — a turn can
- * still fail, and that failure carries its own explanation.
+ * The server PREDICTS this from configuration (the Platform model's switch and
+ * schedule window) rather than probing the model, so `available: true` means
+ * "no reason to think it is off" — a turn can still fail, and that failure
+ * carries its own explanation.
  */
 export type AskAvailability =
-  | { available: true }
+  | { readonly available: true }
   | {
-    available: false;
-    /**
-     * `scheduled-off` (self-hosted only) returns by itself; `not-configured` does not; `misconfigured`
-     * means the operator's default (`AI_DEFAULT_PROVIDER` / `AI_DEFAULT_MODEL`)
-     * cannot serve — it returns once an operator corrects the setting the message
-     * names; `disabled` means the organization's administrators turned AI off
-     * (`AI_DISABLED`) — it returns only when one turns it back on in Settings;
-     * `unreachable` (self-hosted only) comes only from a live probe
-     * (`probe: true`) that found the self-hosted model not answering.
-     */
-    reason: 'scheduled-off' | 'not-configured' | 'misconfigured' | 'disabled' | 'unreachable';
-    /** A ready sentence for the user, with times already stated in the schedule's timezone (ASK_SCHEDULE_TIMEZONE). */
-    message: string;
-    /** When it returns, e.g. `07:45 EST`. */
-    resumesAt?: string;
-    /** The configured window, e.g. `07:45-17:00 EST, Monday to Friday`. */
-    window?: string;
+    readonly available: false;
+    readonly reason: AskUnavailableReason;
+    /** A ready sentence for the user, with times already stated in the schedule's timezone. */
+    readonly message: string;
+    /** When the Platform model's window reopens (ISO time). Present for `scheduled-off` only. */
+    readonly resumesAt?: string;
+    /** Set (to `true`) for `own-key-only` / `scheduled-off`: a turn must name a provider and key. */
+    readonly requiresProvider?: true;
   };
+
+/**
+ * Why the assistant cannot answer:
+ * - `own-key-only`  — the platform has no model of its own (disabled): a
+ *   provider must be chosen, with the organization's or the user's own key;
+ * - `scheduled-off` — the Platform model is outside its window and returns by
+ *   itself (`resumesAt`); a provider can be chosen meanwhile;
+ * - `disabled`      — the organization's administrators turned AI off
+ *   (`AI_DISABLED`); it returns only when one turns it back on in Settings;
+ * - `unreachable`   — comes only from a live probe (`probe: true`) that found
+ *   the self-hosted Platform model not answering.
+ */
+type AskUnavailableReason =
+  | 'own-key-only'
+  | 'scheduled-off'
+  | 'disabled'
+  | 'unreachable';
 
 /**
  * "Ask" agent client — read-only, grounded how-to over the platform docs. Talks to
@@ -92,15 +103,13 @@ export type AskAvailability =
 export function askApi(core: ApiCore) {
   return {
     /**
-     * Whether the assistant can answer right now on the platform default
-     * (self-hosted or Bedrock). Cheap and side-effect free: the server resolves
-     * provider CONFIGURATION only and never opens a socket to the model, so this
-     * neither wakes nor probes it.
+     * Whether the assistant can answer right now on the Platform model. Cheap and
+     * side-effect free: the server reads CONFIGURATION only (switch and window)
+     * and never opens a socket to the model, so this neither wakes nor probes it.
      *
      * `probe: true` additionally has the server make one short live request to
-     * the self-hosted model (cached server-side for a few seconds) — the probe,
-     * like the schedule, applies only to a self-hosted default; `provider` asks
-     * about that provider instead of the predicted default.
+     * the self-hosted Platform model (cached server-side for a few seconds);
+     * `provider` asks about that provider instead of the predicted default.
      */
     getAskAvailability: async (opts: { probe?: boolean; provider?: string } = {}) => {
       const params = new URLSearchParams();
@@ -137,7 +146,7 @@ export function askApi(core: ApiCore) {
 
     /** List the AI providers (and their models) configured on the ask-agent service. */
     getAskProviders: async () => {
-      return core.request<ApiResponse<{ providers: Array<{ id: string; name: string; models: Array<{ id: string; name: string }> }> }>>('/api/ask-agent/providers');
+      return core.request<ApiResponse<AIProvidersResponseData>>('/api/ask-agent/providers');
     },
 
     /**
@@ -152,6 +161,7 @@ export function askApi(core: ApiCore) {
         ...(opts.provider ? { provider: opts.provider } : {}),
         ...(opts.model ? { model: opts.model } : {}),
         ...(opts.apiKey ? { apiKey: opts.apiKey } : {}),
+        ...(opts.providerRegion ? { providerRegion: opts.providerRegion } : {}),
         ...(opts.history ? { history: boundAskHistory(opts.history) } : {}),
         ...(opts.repoToken ? { repoToken: opts.repoToken } : {}),
         ...(opts.repoRead ? { repoRead: opts.repoRead } : {}),

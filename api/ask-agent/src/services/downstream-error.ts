@@ -20,6 +20,8 @@ export interface DownstreamErrorDetails {
   storedToken?: { available: boolean; reason?: string };
   reason?: string;
   resetAt?: string;
+  /** When the Platform model's window reopens (a 503 `PLATFORM_MODEL_SCHEDULED_OFF`), ISO. */
+  resumesAt?: string;
 }
 
 export class DownstreamError extends Error {

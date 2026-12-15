@@ -39,6 +39,12 @@ const EXCEPTIONS: RouteCoverageException[] = [
     waive: 'audit',
     reason: 'An AI-draft outcome counter (accepted / edited / discarded) for the AI usage report. It must never be attributable to a person, and every audit row carries its actor — so it is counted per org and feature in the quota service\'s draft-outcome buckets instead. It changes no tenant state.',
   },
+  {
+    method: 'POST',
+    path: '/internal/bedrock/model/:modelId/:operation',
+    waive: 'audit',
+    reason: 'The Bedrock proxy relays one Platform model call for plugin (aws/ec2) or message (offers sentiment), its only callers. It changes no state; what it serves is accounted where it runs — plugin\'s GenerationRun audits its generation — and every call is counted on the caller\'s ai_requests_total.',
+  },
 ];
 
 /**

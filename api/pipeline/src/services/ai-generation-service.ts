@@ -72,24 +72,16 @@ export interface GenerationRequest {
 
 /** HOW one generation call runs: on which resolved model, under which signal. */
 export interface GenerationCall {
-  /** The selection serving this attempt (`resolveOrgModelSelection`, or a failover's). */
+  /** The selection serving this call (`resolveOrgModelSelection`). */
   selection: ResolvedModelSelection;
   /** The request's own signal (client disconnect); the per-call timeout is added to it. */
   signal?: AbortSignal;
-  /**
-   * Called once, on the provider's FIRST response chunk. Gates platform failover
-   * only (an attempt that already streamed output is never re-run elsewhere); the
-   * `aiCalls` slot was already consumed when the request was sent.
-   */
-  onProviderResponse?: () => void;
 }
 
-/** Which provider/model actually served a generation (after org-key selection and any failover). */
+/** Which provider/model served a generation. */
 export interface ServedBy {
   provider: string;
   model: string;
-  /** Set when a platform failover answered: the provider originally resolved. */
-  fallbackFrom?: string;
 }
 
 /** Token usage of one generation, as returned to the client. */
@@ -538,11 +530,7 @@ async function* surfacingErrors<T>(stream: AsyncIterable<T>, failure: () => unkn
  */
 export function streamPipelineConfig(request: GenerationRequest, call: GenerationCall): StreamingGenerationResult {
   const { selection } = call;
-  const servedBy: ServedBy = {
-    provider: selection.provider,
-    model: selection.modelId,
-    ...(selection.fallbackFrom ? { fallbackFrom: selection.fallbackFrom } : {}),
-  };
+  const servedBy: ServedBy = { provider: selection.provider, model: selection.modelId };
 
   const failureContext: OutputFailureContext = {
     provider: selection.provider,
@@ -557,7 +545,6 @@ export function streamPipelineConfig(request: GenerationRequest, call: Generatio
     provider: servedBy.provider,
     model: servedBy.model,
     keySource: selection.keySource,
-    ...(servedBy.fallbackFrom ? { fallbackFrom: servedBy.fallbackFrom } : {}),
     promptLength: fitted.prompt.length,
     pluginCount: fitted.plugins.length,
     ...(failureContext.contextWindow ? { contextWindow: failureContext.contextWindow } : {}),
@@ -566,18 +553,12 @@ export function streamPipelineConfig(request: GenerationRequest, call: Generatio
   });
 
   let failure: unknown;
-  let responded = false;
   const result = streamText({
     model: selection.model,
     system: buildSystemMessages(fitted.plugins, request.previousConfig),
     prompt: fitted.prompt,
     output: Output.object({ schema: PipelineGenerationSchema }),
     ...aiCallSettings({ selection, signal: call.signal, temperature: PIPELINE_TEMPERATURE }),
-    onChunk: () => {
-      if (responded) return;
-      responded = true;
-      call.onProviderResponse?.();
-    },
     // An answer that is not a usable pipeline (cut off, not JSON, wrong shape,
     // nothing) becomes an AIOutputInvalidError the user can act on.
     onError: ({ error }) => { failure = outputFailure(error, failureContext) ?? error; },
@@ -632,15 +613,14 @@ function withTotal(usage: AITokenUsage): GenerationUsage {
 /**
  * Generate a pipeline config in one response (the JSON routes). Built on the
  * stream rather than a one-shot `generateText`, so the JSON and SSE routes share
- * the same post-generation guarantees and the same first-response signal that
- * gates failover.
+ * the same post-generation guarantees.
  *
  * @throws AIEmptyOutputError when the provider responded but produced no config
  */
 export async function generatePipelineConfig(request: GenerationRequest, call: GenerationCall): Promise<GenerationResult> {
   const stream = streamPipelineConfig(request, call);
   for await (const _partial of stream.partialOutputStream) {
-    // Drained only for the first-response signal and error surfacing.
+    // Drained only for error surfacing; the final output is read below.
   }
   const final = await stream.final;
   if (!final) {

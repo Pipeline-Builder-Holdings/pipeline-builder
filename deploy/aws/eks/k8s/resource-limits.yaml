@@ -36,14 +36,14 @@ spec:
       # emits `pods "..." is forbidden: maximum memory usage per Container is X,
       # but limit is Y` and the Deployment sits at 0/1 with no pod to inspect.
       #
-      # ask-model (the Ollama 32B, limits cpu 4 / memory 10Gi) is that largest
+      # platform-model (the Ollama 32B, limits cpu 4 / memory 10Gi) is that largest
       # container, so both values are literals sized to it — a smaller cap
-      # silently forbids every ask-model pod.
+      # silently forbids every platform-model pod.
       #
       # The memory value therefore does not track BUILDKIT_MEMORY_LIMIT: keep
       # that <= 10Gi (it is the buildkitd sidecar's cgroup limit; default 6144Mi)
       # or the plugin pod hits this same cap. The Pod-level max below must stay
-      # >= these, since ask-model is a single-container pod.
+      # >= these, since platform-model is a single-container pod.
       max:
         cpu: "4"
         memory: 10Gi

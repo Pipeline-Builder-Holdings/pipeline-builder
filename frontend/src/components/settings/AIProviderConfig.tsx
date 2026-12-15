@@ -15,8 +15,8 @@ import { SuccessAlert } from '@/components/ui/SuccessAlert';
 import { StepUpModal } from '@/components/admin/StepUpModal';
 import { ToggleRow } from '@/components/ui/SettingRow';
 import { type AIProviderStatus } from '@/types';
-import { AI_KEY_PROVIDER_IDS } from '@pipeline-builder/api-core/ai-catalog';
-import { AI_PROVIDER_NAMES } from '@/lib/ai-constants';
+import { AI_KEY_PROVIDER_IDS, BEDROCK_BYOK_REGIONS, bedrockKeyProblem } from '@pipeline-builder/api-core/ai-catalog';
+import { AI_PROVIDER_NAMES, isBedrockByok } from '@/lib/ai-constants';
 import api, { ApiError } from '@/lib/api';
 import { formatError } from '@/lib/constants';
 
@@ -24,6 +24,32 @@ interface AIProviderConfigProps {
   /** Whether the current user can edit org AI config (`org_settings:write` capability).
    *  Gates the add/update/remove affordances; everyone else sees read-only. */
   canEdit: boolean;
+}
+
+/**
+ * Why a key (plus region) cannot be saved for `provider`, or null. Only Amazon
+ * Bedrock is checked here: a long-term key (`ABSK…`, api-core `bedrockKeyProblem`)
+ * and a region are required; the server checks every key again.
+ */
+function keyProblem(provider: string, key: string, region: string): string | null {
+  if (!isBedrockByok(provider) || !key.trim()) return null;
+  return bedrockKeyProblem(key.trim()) ?? (region ? null : 'Choose the AWS region your Amazon Bedrock key is used in.');
+}
+
+/** The PUT body that saves `key` for `provider` (with its region, for Amazon Bedrock). */
+function keyWrite(provider: string, key: string, region: string) {
+  return isBedrockByok(provider) ? { [provider]: key, regions: { 'amazon-bedrock': region } } : { [provider]: key };
+}
+
+/** The Region select of an Amazon Bedrock key. */
+function BedrockRegionSelect({ id, value, onChange, disabled, label }: { id?: string; value: string; onChange: (r: string) => void; disabled?: boolean; label?: string }) {
+  // `id` arrives from an enclosing FormField, which labels the control by it.
+  return (
+    <Select id={id} value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled} aria-label={label}>
+      <option value="" disabled>Choose a region</option>
+      {BEDROCK_BYOK_REGIONS.map((r) => <option key={r} value={r}>{r}</option>)}
+    </Select>
+  );
 }
 
 /**
@@ -44,11 +70,13 @@ export function AIProviderConfig({ canEdit }: AIProviderConfigProps) {
   // Add form state
   const [selectedProvider, setSelectedProvider] = useState('');
   const [newApiKey, setNewApiKey] = useState('');
+  const [newRegion, setNewRegion] = useState('');
   const [addLoading, setAddLoading] = useState(false);
 
   // Inline edit state
   const [editingProvider, setEditingProvider] = useState<string | null>(null);
   const [editApiKey, setEditApiKey] = useState('');
+  const [editRegion, setEditRegion] = useState('');
 
   // Writing a provider secret is step-up-gated server-side. Hold the intended op
   // until the user re-confirms their password in StepUpModal; the fresh token is
@@ -71,8 +99,10 @@ export function AIProviderConfig({ canEdit }: AIProviderConfigProps) {
     setError(null);
     setSelectedProvider('');
     setNewApiKey('');
+    setNewRegion('');
     setEditingProvider(null);
     setEditApiKey('');
+    setEditRegion('');
     setPendingOp(null);
   }
 
@@ -97,25 +127,25 @@ export function AIProviderConfig({ canEdit }: AIProviderConfigProps) {
     .filter(([, s]) => s.configured)
     .map(([id]) => id);
 
-  // Key-based providers only: a keyless one (Amazon Bedrock runs on the
-  // deployment's IAM role) has no key to bring, and the backend refuses to
-  // store or serve one — offering the slot asked an admin to clear a step-up
-  // and paste a key that no AI call would ever use.
+  // Every BYOK provider, Amazon Bedrock included (a long-term key plus a
+  // region). The Platform model is the deployment's own and takes no key.
   const availableProviders = Object.entries(AI_PROVIDER_NAMES)
     .filter(([id]) => AI_KEY_PROVIDER_IDS.includes(id) && !configuredIds.includes(id));
 
   const displayName = (id: string) => AI_PROVIDER_NAMES[id] || id;
+  const addProblem = keyProblem(selectedProvider, newApiKey, newRegion);
+  const editProblem = editingProvider ? keyProblem(editingProvider, editApiKey, editRegion) : null;
 
   // ── request* : validate, then hand off to the step-up modal ──
   const requestAdd = () => {
-    if (!selectedProvider || !newApiKey.trim()) return;
+    if (!selectedProvider || !newApiKey.trim() || addProblem) return;
     setError(null);
     setSuccess(null);
     setPendingOp({ type: 'add' });
   };
 
   const requestUpdate = (id: string) => {
-    if (!editApiKey.trim()) return;
+    if (!editApiKey.trim() || editProblem) return;
     setError(null);
     setSuccess(null);
     setPendingOp({ type: 'update', id });
@@ -156,11 +186,12 @@ export function AIProviderConfig({ canEdit }: AIProviderConfigProps) {
     if (!selectedProvider || !key) return;
     setAddLoading(true);
     try {
-      const response = await api.updateOrgAIConfig({ [selectedProvider]: key }, stepUpToken);
+      const response = await api.updateOrgAIConfig(keyWrite(selectedProvider, key, newRegion), stepUpToken);
       if (response.data?.providers) setProviders(response.data.providers);
       setSuccess(`${displayName(selectedProvider)} added`);
       setSelectedProvider('');
       setNewApiKey('');
+      setNewRegion('');
     } catch (err) {
       setError(formatError(err, 'Failed to add provider'));
     } finally {
@@ -173,11 +204,12 @@ export function AIProviderConfig({ canEdit }: AIProviderConfigProps) {
     if (!key) return;
     setLoading(prev => ({ ...prev, [id]: true }));
     try {
-      const response = await api.updateOrgAIConfig({ [id]: key }, stepUpToken);
+      const response = await api.updateOrgAIConfig(keyWrite(id, key, editRegion), stepUpToken);
       if (response.data?.providers) setProviders(response.data.providers);
       setSuccess(`${displayName(id)} API key updated`);
       setEditingProvider(null);
       setEditApiKey('');
+      setEditRegion('');
     } catch (err) {
       setError(formatError(err, 'Failed to update API key'));
     } finally {
@@ -261,6 +293,11 @@ export function AIProviderConfig({ canEdit }: AIProviderConfigProps) {
                         Key: {status.hint}
                       </span>
                     )}
+                    {status?.region && (
+                      <span className="text-xs text-fg-muted">
+                        Region: {status.region}
+                      </span>
+                    )}
                   </div>
                   {canEdit && isEditing ? (
                     <div className="flex items-center gap-2">
@@ -269,20 +306,23 @@ export function AIProviderConfig({ canEdit }: AIProviderConfigProps) {
                         autoComplete="off"
                         value={editApiKey}
                         onChange={(e) => setEditApiKey(e.target.value)}
-                        placeholder="Enter new API key"
+                        placeholder={isBedrockByok(id) ? 'New long-term key (ABSK…)' : 'Enter new API key'}
                         aria-label={`New API key for ${displayName(id)}`}
                         className="text-sm flex-1"
                         disabled={isItemLoading}
                       />
+                      {isBedrockByok(id) && (
+                        <BedrockRegionSelect value={editRegion} onChange={setEditRegion} disabled={isItemLoading} label={`Region for ${displayName(id)}`} />
+                      )}
                       <Button
                         onClick={() => requestUpdate(id)}
-                        disabled={isItemLoading || !editApiKey.trim()}
+                        disabled={isItemLoading || !editApiKey.trim() || !!editProblem}
                       >
                         {isItemLoading ? <LoadingSpinner size="sm" /> : 'Save'}
                       </Button>
                       <Button
                         variant="secondary"
-                        onClick={() => { setEditingProvider(null); setEditApiKey(''); }}
+                        onClick={() => { setEditingProvider(null); setEditApiKey(''); setEditRegion(''); }}
                         disabled={isItemLoading}
                       >
                         Cancel
@@ -292,7 +332,7 @@ export function AIProviderConfig({ canEdit }: AIProviderConfigProps) {
                     <div className="flex items-center gap-2">
                       <Button
                         variant="secondary"
-                        onClick={() => { setEditingProvider(id); setEditApiKey(''); }}
+                        onClick={() => { setEditingProvider(id); setEditApiKey(''); setEditRegion(status?.region ?? ''); }}
                       >
                         Update
                       </Button>
@@ -309,6 +349,7 @@ export function AIProviderConfig({ canEdit }: AIProviderConfigProps) {
                       Key ending in {status?.hint}
                     </p>
                   )}
+                  {canEdit && isEditing && editProblem && <p className="text-xs text-danger mt-1" role="alert">{editProblem}</p>}
                 </div>
               </div>
             );
@@ -329,7 +370,7 @@ export function AIProviderConfig({ canEdit }: AIProviderConfigProps) {
               <FormField label="Provider">
                 <Select
                   value={selectedProvider}
-                  onChange={(e) => setSelectedProvider(e.target.value)}
+                  onChange={(e) => { setSelectedProvider(e.target.value); setNewRegion(''); }}
                   disabled={addLoading}
                 >
                   <option value="">Select provider...</option>
@@ -346,18 +387,26 @@ export function AIProviderConfig({ canEdit }: AIProviderConfigProps) {
                   autoComplete="off"
                   value={newApiKey}
                   onChange={(e) => setNewApiKey(e.target.value)}
-                  placeholder="Enter API key"
+                  placeholder={isBedrockByok(selectedProvider) ? 'Long-term key (ABSK…)' : 'Enter API key'}
                   disabled={addLoading || !selectedProvider}
                 />
               </FormField>
             </div>
+            {isBedrockByok(selectedProvider) && (
+              <div className="flex-shrink-0">
+                <FormField label="Region">
+                  <BedrockRegionSelect value={newRegion} onChange={setNewRegion} disabled={addLoading} />
+                </FormField>
+              </div>
+            )}
             <Button
               onClick={requestAdd}
-              disabled={addLoading || !selectedProvider || !newApiKey.trim()}
+              disabled={addLoading || !selectedProvider || !newApiKey.trim() || !!addProblem}
             >
               {addLoading ? <LoadingSpinner size="sm" /> : 'Add'}
             </Button>
           </div>
+          {addProblem && <p className="text-xs text-danger mt-2" role="alert">{addProblem}</p>}
         </div>
       )}
 

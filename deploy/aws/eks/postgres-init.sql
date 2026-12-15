@@ -2093,6 +2093,8 @@ CREATE TABLE IF NOT EXISTS report_definitions (
     scope JSONB NOT NULL,
     recipients JSONB NOT NULL DEFAULT '[]',
     auto_send BOOLEAN NOT NULL DEFAULT false,
+    -- The saved org-key provider a scheduled run's AI draft uses; NULL = no draft.
+    ai_provider TEXT NULL,
     is_active BOOLEAN NOT NULL DEFAULT true,
     paused_reason VARCHAR(30),
     next_run_at TIMESTAMPTZ,

@@ -5,8 +5,8 @@
  * The Ask panel's reliability and accessibility behaviour:
  *
  *  - a late "unavailable" never hides a conversation already on screen (F1);
- *  - the dead ends (scheduled off, not configured, unreachable) offer the
- *    reader's own key, and an org with AI off is help-only (F7);
+ *  - the dead ends (own-key-only, scheduled off, unreachable) offer "Use an AI
+ *    provider" with nothing preselected, and an org with AI off is help-only (F7);
  *  - the composer stays focusable while a turn streams, ignores an IME's
  *    Enter, and failures are announced (F6);
  *  - a turn can be stopped, a close mid-turn keeps the transcript, and a failed
@@ -20,6 +20,7 @@ import type { AnyFn } from './helpers/mock-fn';
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { BookOpen } from 'lucide-react';
 import { mockAuthGuard } from './helpers/pageMocks';
+import { platformAvailable, platformDisabled, platformScheduledOff } from './helpers/aiProviderFixtures';
 
 jest.mock('@/hooks/useAuthGuard', () => require('./helpers/pageMocks').authGuardModule());
 jest.mock('@/hooks/useFeatures', () => ({
@@ -74,8 +75,12 @@ const SCHEDULED_OFF = {
   },
 };
 
-const ANTHROPIC = { id: 'anthropic', name: 'Anthropic', models: [{ id: 'claude-x', name: 'Claude X' }] };
-const BEDROCK = { id: 'amazon-bedrock', name: 'Amazon Bedrock', models: [{ id: 'us.anthropic.claude-haiku-5-5', name: 'Claude Haiku 5.5' }] };
+/** Render the panel and wait for its AI choice to settle: Send stays disabled until it does (plan v4 §4b). */
+async function renderReady(ui: Parameters<typeof render>[0]) {
+  const view = render(ui);
+  await waitFor(() => expect(screen.getByLabelText('Provider')).not.toHaveValue(''));
+  return view;
+}
 
 async function* gen(events: Array<{ type: string; data?: unknown; message?: string }>) {
   for (const e of events) yield e;
@@ -105,7 +110,7 @@ beforeEach(() => {
   proposalDiffCalls.n = 0;
   mockAuthGuard({ can: () => true });
   getAskAvailability.mockResolvedValue({ success: true, data: { available: true } });
-  getAskProviders.mockResolvedValue({ success: true, data: { providers: [ANTHROPIC], default: { provider: 'anthropic', model: 'claude-x', available: true } } });
+  getAskProviders.mockResolvedValue(platformAvailable());
   getOrgAIConfig.mockResolvedValue({ success: true, data: { providers: {} } });
   askAgentStream.mockImplementation(() => gen([{ type: 'token', data: 'ok' }, { type: 'done' }]));
 });
@@ -135,7 +140,7 @@ describe('F1 — a late "unavailable" keeps the conversation', () => {
     getAskAvailability.mockReturnValue(new Promise((r) => { resolve = r; }));
     // A turn is under way when the probe answers.
     askAgentStream.mockImplementation(hangingStream('partial'));
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     type('first question');
     fireEvent.click(screen.getByLabelText('Send'));
     await screen.findByText('partial');
@@ -146,30 +151,35 @@ describe('F1 — a late "unavailable" keeps the conversation', () => {
   });
 });
 
-describe('F7 — dead ends offer the reader\'s own key', () => {
-  it('scheduled off: "Use your own API key" opens the agent with model settings open, and sending needs a key', async () => {
+describe('F7 — dead ends offer "Use an AI provider"', () => {
+  it('scheduled off: "Use an AI provider" opens the agent with settings open and nothing preselected; sending needs a provider and key', async () => {
     getAskAvailability.mockResolvedValue(SCHEDULED_OFF);
+    getAskProviders.mockResolvedValue(platformScheduledOff());
     render(<AskPanel onClose={jest.fn<AnyFn>()} />);
-    fireEvent.click(await screen.findByRole('button', { name: /use your own api key/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /use an ai provider/i }));
 
-    // Agent view, with the provider picker already visible (settings expanded).
-    expect(await screen.findByLabelText('Provider')).toBeVisible();
+    // Agent view, with the provider picker already visible (settings expanded) and empty.
+    const provider = await screen.findByLabelText('Provider');
+    expect(provider).toBeVisible();
+    expect(provider).toHaveValue('');
     expect(screen.getByText(/switched off right now/)).toBeInTheDocument();
     type('hello');
     expect(screen.getByLabelText('Send')).toBeDisabled();
 
+    fireEvent.change(provider, { target: { value: 'anthropic' } });
+    expect(screen.getByLabelText('Send')).toBeDisabled();
     fireEvent.change(await screen.findByLabelText(/API key for Anthropic/), { target: { value: 'k'.repeat(24) } });
     expect(screen.getByLabelText('Send')).toBeEnabled();
     fireEvent.click(screen.getByLabelText('Send'));
     await waitFor(() => expect(askAgentStream).toHaveBeenCalledWith('hello', expect.objectContaining({ apiKey: 'k'.repeat(24), provider: 'anthropic' })));
   });
 
-  it('offers the button for not-configured and unreachable, never for disabled or misconfigured', async () => {
-    for (const [reason, offered] of [['not-configured', true], ['unreachable', true], ['disabled', false], ['misconfigured', false]] as const) {
+  it('offers the button for own-key-only, scheduled-off and unreachable, never for disabled', async () => {
+    for (const [reason, offered] of [['own-key-only', true], ['scheduled-off', true], ['unreachable', true], ['disabled', false]] as const) {
       getAskAvailability.mockResolvedValue({ success: true, data: { available: false, reason, message: `Reason ${reason}.` } });
       const { unmount } = render(<AskPanel onClose={jest.fn<AnyFn>()} />);
       await screen.findByText(`Reason ${reason}.`);
-      expect(!!screen.queryByRole('button', { name: /use your own api key/i })).toBe(offered);
+      expect(!!screen.queryByRole('button', { name: /use an ai provider/i })).toBe(offered);
       unmount();
     }
   });
@@ -181,35 +191,42 @@ describe('F7 — dead ends offer the reader\'s own key', () => {
     expect(screen.queryByLabelText('Ask a question')).not.toBeInTheDocument();
   });
 
-  it('does not show the no-provider hint over a provider-fetch error', async () => {
+  it('a provider-fetch error says so, preselects nothing and blocks sending', async () => {
     getAskProviders.mockRejectedValue(new Error('502'));
     render(<AskPanel onClose={jest.fn<AnyFn>()} />);
-    await screen.findByText(/Could not load configured AI providers/);
-    expect(screen.queryByText(/No AI provider is listed/)).not.toBeInTheDocument();
+    await screen.findByText(/Could not load the platform model/);
+    expect(screen.getByLabelText('Provider')).toHaveValue('');
+    type('hello');
+    expect(screen.getByLabelText('Send')).toBeDisabled();
+  });
+
+  it('no Platform model: the hint says to choose a provider, and why', async () => {
+    getAskProviders.mockResolvedValue(platformDisabled());
+    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    expect(await screen.findByText(/Choose an AI provider under/)).toHaveTextContent(/no model of its own/);
   });
 });
 
-describe('F2 — a provider that takes no key', () => {
+describe('F2 — the Platform model takes no key', () => {
   it('never forwards a key typed for another provider', async () => {
-    getAskProviders.mockResolvedValue({ success: true, data: { providers: [ANTHROPIC, BEDROCK], default: { provider: 'anthropic', model: 'claude-x', available: true } } });
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
-    fireEvent.click(await screen.findByRole('button', { name: /custom API key/i }));
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'anthropic' } });
     fireEvent.change(screen.getByLabelText(/API key for Anthropic/), { target: { value: 'k'.repeat(24) } });
-    fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'amazon-bedrock' } });
-    expect(screen.getByText(/Uses the platform's AWS role — no key/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'platform-bedrock' } });
+    expect(screen.getByText(/Runs on this platform's own model .* — no key needed/)).toBeInTheDocument();
     expect(screen.queryByLabelText(/API key for/)).not.toBeInTheDocument();
     type('hi');
     fireEvent.click(screen.getByLabelText('Send'));
     await waitFor(() => expect(askAgentStream).toHaveBeenCalled());
     expect(askAgentStream.mock.calls[0]![1]).not.toHaveProperty('apiKey');
-    expect(askAgentStream.mock.calls[0]![1]).toMatchObject({ provider: 'amazon-bedrock' });
+    expect(askAgentStream.mock.calls[0]![1]).toMatchObject({ provider: 'platform-bedrock' });
   });
 });
 
 describe('F6 — accessibility', () => {
   it('keeps the composer focusable while busy: readOnly + aria-disabled, not disabled', async () => {
     askAgentStream.mockImplementation(hangingStream('partial'));
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     composer().focus();
     type('a question');
     fireEvent.keyDown(composer(), { key: 'Enter' });
@@ -221,7 +238,7 @@ describe('F6 — accessibility', () => {
   });
 
   it('ignores Enter while an IME is composing', async () => {
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     type('にほんご');
     fireEvent.keyDown(composer(), { key: 'Enter', isComposing: true });
     fireEvent.keyDown(composer(), { key: 'Enter', keyCode: 229 });
@@ -230,7 +247,7 @@ describe('F6 — accessibility', () => {
 
   it('announces a failure and marks the error as an alert', async () => {
     askAgentStream.mockImplementation(() => gen([{ type: 'error', message: 'model unavailable' }]));
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     type('anything');
     fireEvent.click(screen.getByLabelText('Send'));
     expect(await screen.findByRole('alert')).toHaveTextContent(/model unavailable/);
@@ -241,7 +258,7 @@ describe('F6 — accessibility', () => {
 describe('F8 — stop and close', () => {
   it('Stop ends the turn and keeps the partial answer, marked stopped', async () => {
     askAgentStream.mockImplementation(hangingStream('Half an answer'));
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     type('a long question');
     fireEvent.click(screen.getByLabelText('Send'));
     await screen.findByText(/Half an answer/);
@@ -257,7 +274,7 @@ describe('F8 — stop and close', () => {
 
   it('closing mid-turn saves the conversation so far', async () => {
     askAgentStream.mockImplementation(hangingStream('Partial text'));
-    const { unmount } = render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    const { unmount } = await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     type('question before close');
     fireEvent.click(screen.getByLabelText('Send'));
     await screen.findByText(/Partial text/);
@@ -268,7 +285,7 @@ describe('F8 — stop and close', () => {
 
   it('puts a failed question back in the box', async () => {
     askAgentStream.mockImplementation(() => gen([{ type: 'error', message: 'boom' }]));
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     type('retry me');
     fireEvent.click(screen.getByLabelText('Send'));
     await screen.findByRole('alert');
@@ -285,7 +302,7 @@ describe('F9 — relocated secrets', () => {
       } },
       { type: 'done' },
     ]));
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     type('rename it');
     fireEvent.click(screen.getByLabelText('Send'));
     const warning = await screen.findByTestId('ask-relocated-secrets');
@@ -299,7 +316,7 @@ describe('F11 — streaming does not re-render settled bubbles', () => {
       { type: 'proposal', data: { kind: 'pipeline-edit', id: 'p1', current: { pipelineName: 'a' }, proposed: { pipelineName: 'b' }, changedFields: ['pipelineName'] } },
       { type: 'done' },
     ]));
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     type('rename it');
     fireEvent.click(screen.getByLabelText('Send'));
     await screen.findByText('Proposed pipeline change');

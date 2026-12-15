@@ -149,7 +149,7 @@ describe('what\'s new links', () => {
     const anchors = new Set(releaseNotesTopic.sections.map((s) => s.anchor));
     for (const e of WHATS_NEW) {
       const m = /^\/dashboard\/help#topic-release-notes\/(.+)$/.exec(e.href ?? '');
-      expect([e.title, m !== null && anchors.has(m[1])]).toEqual([e.title, true]);
+      expect([e.title, m !== null && anchors.has(m[1] ?? '')]).toEqual([e.title, true]);
     }
   });
 });

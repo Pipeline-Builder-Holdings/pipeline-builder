@@ -28,6 +28,7 @@ jest.mock('@/hooks/useSessionAssurance', () => ({ __esModule: true, useSessionAs
 jest.mock('@/components/pipeline/DeployPipelinePanel', () => ({ __esModule: true, DeployPipelinePanel: () => null }));
 
 import CreatePipelineModal from '@/components/pipeline/CreatePipelineModal';
+import { platformAvailable, platformDisabled } from './helpers/aiProviderFixtures';
 
 const ACCOUNT = '123456789012';
 const ARN = `arn:aws:codeconnections:us-east-1:${ACCOUNT}:connection/0a1b2c3d-aaaa-bbbb-cccc-111122223333`;
@@ -57,8 +58,8 @@ beforeEach(() => {
   resetApiMock();
   clearQueryCache();
   mockAuthGuard({ can: () => true });
-  apiFn('getAIProviders').mockResolvedValue({ success: true, data: { providers: [{ id: 'anthropic', name: 'Anthropic', models: [{ id: 'm1', name: 'M1' }] }], default: { provider: 'anthropic', model: 'm1', available: true, configured: false } } });
-  apiFn('getAskProviders').mockResolvedValue({ success: true, data: { providers: [] } });
+  apiFn('getAIProviders').mockResolvedValue(platformAvailable('bedrock', [{ id: 'm1', name: 'M1' }]));
+  apiFn('getAskProviders').mockResolvedValue(platformDisabled());
   apiFn('getOrgAIConfig').mockResolvedValue({ success: true, data: { providers: {}, aiEnabled: true } });
   apiFn('getPipelineIdentity').mockResolvedValue({ success: true, data: { organization: 'acme' } });
   apiFn('validatePipeline').mockResolvedValue({ success: true, data: VALID });

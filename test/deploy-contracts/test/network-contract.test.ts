@@ -260,16 +260,19 @@ describe.each(K8S_TARGETS)('network contract — %s', (target) => {
     // resize document) as the INSTANCE role, so it needs IMDS; nowhere else
     // does it hold an AWS grant.
     const opsGranted = target.endsWith('ec2');
-    // On EKS, plugin and ask-agent hold the opt-in Bedrock grant (bedrock-grant.sh,
-    // PB_BEDROCK_SAS): without the agent every Bedrock call times out fetching
-    // credentials. aws/ec2 has NO Bedrock path (bootstrap / startup refuse the
-    // opt-in; the instance role carries no bedrock:*), and minikube authenticates
-    // Bedrock with .env access keys, so neither needs a credential endpoint.
-    const bedrockGranted = target.endsWith('eks');
+    // The Platform model on Bedrock. On EKS plugin and ask-agent hold the Pod
+    // Identity grant (bedrock-grant.sh, PB_BEDROCK_SAS). On ec2 the INSTANCE role
+    // carries it (template.yaml InstanceRoleBedrockPolicy), so ask-agent gets
+    // IMDS — and plugin NEVER does: it shares a network namespace with buildkitd
+    // running tenant `RUN` steps, so its Platform-model drafts go through
+    // ask-agent there. minikube authenticates Bedrock with .env access keys, so
+    // it opens no credential endpoint.
+    const pluginGranted = target.endsWith('eks');
+    const askGranted = target.endsWith('eks') || target.endsWith('ec2');
     const granted = ['platform', 'pipeline', ...(billingGranted ? ['billing'] : []), ...(opsGranted ? ['ops-center'] : []),
-      ...(bedrockGranted ? ['plugin', 'ask-agent'] : [])];
+      ...(pluginGranted ? ['plugin'] : []), ...(askGranted ? ['ask-agent'] : [])];
     const denied = ['plugin-quarantine-builder', 'compliance', 'alertmanager', ...(billingGranted ? [] : ['billing']), ...(opsGranted ? [] : ['ops-center']),
-      ...(bedrockGranted ? [] : ['plugin', 'ask-agent'])];
+      ...(pluginGranted ? [] : ['plugin']), ...(askGranted ? [] : ['ask-agent'])];
     for (const app of granted) expect([app, reaches(app)]).toEqual([app, true]);
     for (const app of denied) expect([app, reaches(app)]).toEqual([app, false]);
   });
@@ -506,7 +509,7 @@ describe('network contract — eks backup + NetworkPolicy enforcement', () => {
     // so that adding a pool has to come past this test: a `for` over an empty
     // or shortened list passes quietly.
     const pools = parseAllDocuments(read('deploy/aws/eks/cluster/nodepool.yaml')).map((d) => d.toJSON()).filter((d: Doc) => d?.kind === 'NodePool');
-    expect(pools.map((p: Doc) => p.metadata.name).sort()).toEqual(['ask-model-gpu', 'pipeline-builder', 'plugin-quarantine']);
+    expect(pools.map((p: Doc) => p.metadata.name).sort()).toEqual(['pipeline-builder', 'platform-model-gpu', 'plugin-quarantine']);
     for (const p of pools) expect(p.spec.template.spec.nodeClassRef.name).toBe(nc.metadata.name);
   });
 

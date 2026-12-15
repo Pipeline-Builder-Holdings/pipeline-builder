@@ -36,8 +36,9 @@ process.env.QUOTA_INCREMENT_FLUSH_MS = '0';
 // The handler's only dependency: a spy proves whether the route was reached.
 const mockGetAvailableProviders = jest.fn<AnyFn>(() => [{ id: 'anthropic', name: 'Anthropic', models: [] }]);
 jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipeline-builder/ai-core', {
-  // GET /providers reports the operator's default (AI_DEFAULT_PROVIDER); none here.
+  // GET /providers reports the Platform model default (none here) and its window.
   platformDefault: jest.fn(() => null),
+  platformModelWindow: jest.fn(() => ({ state: 'disabled', message: 'm', resumesAt: null, closesAt: null })),
   getAvailableProviders: mockGetAvailableProviders,
   // Read at load by internal-http (the delegated-generation timeout).
   AI_REQUEST_TIMEOUT_MS: 120_000,

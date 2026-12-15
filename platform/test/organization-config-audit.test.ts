@@ -43,8 +43,11 @@ jest.unstable_mockModule('../src/services/index.js', () => ({
     update: (...a: unknown[]) => mockUpdateOrg(...a),
   },
   orgHierarchyService: {},
-  changedAiProviderFields: (body: Record<string, unknown>) => Object.keys(body ?? {}),
+  changedAiProviderFields: (body: Record<string, unknown>) => Object.keys(body ?? {}).filter((k) => k !== 'regions'),
+  // The REAL region helper: what reaches the audit row is exactly what it returns.
+  changedAiProviderRegions: (body: Record<string, unknown>) => realChangedRegions(body),
 }));
+let realChangedRegions: (body: Record<string, unknown>) => Record<string, string | null> = () => ({});
 
 jest.unstable_mockModule('../src/services/org-cascade-service.js', () => ({
   softDeleteOrg: jest.fn(),
@@ -60,6 +63,7 @@ jest.unstable_mockModule('../src/utils/validation.js', () => ({
 
 const { updateOrganization, updateOrgAIConfig } = await import('../src/controllers/organization.js');
 const { ORG_SLUG_IMMUTABLE } = await import('../src/services/org-errors.js');
+({ changedAiProviderRegions: realChangedRegions } = await import('../src/services/organization-ai-secrets.js'));
 
 function mockRes() {
   const res: any = {};
@@ -94,6 +98,51 @@ describe('updateOrgAIConfig audit — admin.org.ai-config.update', () => {
     // The secret key values must never reach the audit trail.
     expect(JSON.stringify(call[2].details)).not.toContain('SUPER-SECRET');
     expect(JSON.stringify(call[2].details)).not.toContain('sk-ant-SECRET');
+  });
+
+  it('records an Amazon Bedrock key save with its region and never the key', async () => {
+    const bedrockKey = 'ABSK' + 'Qm'.repeat(30);
+    mockUpdateAIConfig.mockResolvedValue({ providers: {}, aiEnabled: true });
+    const req: any = {
+      user: { sub: 'admin-1', organizationId: 'org-acme' },
+      body: { 'amazon-bedrock': bedrockKey, 'regions': { 'amazon-bedrock': 'eu-west-1' } },
+    };
+    await (updateOrgAIConfig as any)(req, mockRes());
+    const call = mockAudit.mock.calls.find((c) => c[1] === 'admin.org.ai-config.update')!;
+    expect((call[2] as { details: unknown }).details).toEqual({
+      providers: ['amazon-bedrock'],
+      regions: { 'amazon-bedrock': 'eu-west-1' },
+    });
+    expect(JSON.stringify(call[2])).not.toContain(bedrockKey);
+  });
+
+  it('records the cleared region when the Bedrock key is cleared', async () => {
+    mockUpdateAIConfig.mockResolvedValue({ providers: {}, aiEnabled: true });
+    const req: any = { user: { sub: 'admin-1', organizationId: 'org-acme' }, body: { 'amazon-bedrock': null } };
+    await (updateOrgAIConfig as any)(req, mockRes());
+    const call = mockAudit.mock.calls.find((c) => c[1] === 'admin.org.ai-config.update')!;
+    expect((call[2] as { details: unknown }).details).toEqual({ providers: ['amazon-bedrock'], regions: { 'amazon-bedrock': null } });
+  });
+
+  it('answers a short-term Bedrock key, a missing region and a stale region with explicit errors, unaudited', async () => {
+    const errs = await import('../src/services/org-errors.js');
+    const cases: Array<[string, number, RegExp]> = [
+      [errs.ORG_AI_BEDROCK_KEY_SHORT_TERM, 400, /Short-term Amazon Bedrock API keys.*long-term.*ABSK/],
+      [errs.ORG_AI_BEDROCK_KEY_INVALID, 400, /long-term Bedrock API key/],
+      [errs.ORG_AI_BEDROCK_REGION_REQUIRED, 400, /needs a region: one of .*eu-west-1/],
+      [errs.ORG_AI_BEDROCK_REGION_INVALID, 400, /region must be one of/],
+      [errs.ORG_AI_BEDROCK_REGION_WITHOUT_KEY, 400, /stored Amazon Bedrock key/],
+      [errs.ORG_AI_REGIONS_INVALID, 400, /only 'amazon-bedrock' takes a region/],
+      [errs.ORG_AI_CONFIG_CONFLICT, 409, /reload and try again/],
+    ];
+    for (const [code, status, message] of cases) {
+      mockUpdateAIConfig.mockRejectedValueOnce(new Error(code));
+      const res = mockRes();
+      await (updateOrgAIConfig as any)({ user: { sub: 'admin-1', organizationId: 'org-acme' }, body: { 'amazon-bedrock': 'x' } }, res);
+      expect(res.status).toHaveBeenCalledWith(status);
+      expect(res.json.mock.calls[0][0].message).toMatch(message);
+    }
+    expect(mockAudit).not.toHaveBeenCalled();
   });
 
   it('records the org AI switch with its before/after when it changes', async () => {

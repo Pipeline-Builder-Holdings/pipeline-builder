@@ -30,6 +30,7 @@ jest.mock('@/hooks/useFeatureGate', () => ({
 }));
 
 import CreatePipelineModal from '@/components/pipeline/CreatePipelineModal';
+import { platformAvailable, platformDisabled } from './helpers/aiProviderFixtures';
 
 const GENERATED = {
   project: 'web', organization: 'acme',
@@ -81,8 +82,8 @@ beforeEach(() => {
   resetApiMock();
   clearQueryCache();
   mockAuthGuard({ can: () => true });
-  apiFn('getAIProviders').mockResolvedValue({ success: true, data: { providers: [{ id: 'anthropic', name: 'Anthropic', models: [{ id: 'm1', name: 'M1' }] }], default: { provider: 'anthropic', model: 'm1', available: true, configured: false } } });
-  apiFn('getAskProviders').mockResolvedValue({ success: true, data: { providers: [] } });
+  apiFn('getAIProviders').mockResolvedValue(platformAvailable('bedrock', [{ id: 'm1', name: 'M1' }]));
+  apiFn('getAskProviders').mockResolvedValue(platformDisabled());
   apiFn('getOrgAIConfig').mockResolvedValue({ success: true, data: { providers: {}, aiEnabled: true } });
   apiFn('getPipelineIdentity').mockResolvedValue({ success: true, data: { organization: 'acme' } });
 });

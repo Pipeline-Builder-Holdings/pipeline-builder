@@ -181,6 +181,36 @@ loki.process "pipeline" {
     expression = "\\b(xox[abprs]-[A-Za-z0-9-]{10,})\\b"
     replace    = "[REDACTED]"
   }
+  // bedrock_long_term_key
+  stage.replace {
+    expression = "\\b(ABSK[A-Za-z0-9+/]{20,}={0,2})"
+    replace    = "[REDACTED]"
+  }
+  // bedrock_short_term_key
+  stage.replace {
+    expression = "\\b(bedrock-api-key-[A-Za-z0-9+/=_-]{20,})"
+    replace    = "[REDACTED]"
+  }
+  // anthropic_key
+  stage.replace {
+    expression = "\\b(sk-ant-[A-Za-z0-9_-]{20,})"
+    replace    = "[REDACTED]"
+  }
+  // openai_key
+  stage.replace {
+    expression = "\\b(sk-[A-Za-z0-9_-]{20,})"
+    replace    = "[REDACTED]"
+  }
+  // xai_key
+  stage.replace {
+    expression = "\\b(xai-[A-Za-z0-9]{20,})"
+    replace    = "[REDACTED]"
+  }
+  // google_api_key
+  stage.replace {
+    expression = "\\b(AIza[0-9A-Za-z_-]{35})"
+    replace    = "[REDACTED]"
+  }
   // url_credentials
   stage.replace {
     expression = "[a-zA-Z][a-zA-Z0-9+.-]*://([^:@/\\s]+:[^@/\\s]+)@"

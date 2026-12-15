@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * services/model-probe.ts — the live "is ask-model answering?" check behind
+ * services/model-probe.ts — the live "is platform-model answering?" check behind
  * `GET /ask-agent/availability?probe=true`.
  *
  * Pins: reachable only when the server answers AND serves an advertised model;
@@ -23,7 +23,7 @@ const served = (...ids: string[]) => ({ ok: true, json: async () => ({ data: ids
 
 beforeEach(() => {
   resetModelProbeCache();
-  process.env.OPENAI_COMPATIBLE_BASE_URL = 'http://ask-model:11434/v1/';
+  process.env.OPENAI_COMPATIBLE_BASE_URL = 'http://platform-model:11434/v1/';
   process.env.OPENAI_COMPATIBLE_MODELS = 'qwen2.5:7b-instruct-ctx8k|Qwen 2.5 7B Instruct';
   delete process.env.OPENAI_COMPATIBLE_API_KEY;
 });
@@ -36,7 +36,7 @@ describe('probeSelfHostedModel', () => {
   it('is reachable when the server lists an advertised model', async () => {
     const fetchImpl = jest.fn(async (_url: string, _init?: RequestInit) => served('llama3', 'qwen2.5:7b-instruct-ctx8k'));
     expect(await probeSelfHostedModel(fetchImpl as unknown as typeof fetch)).toEqual({ reachable: true });
-    expect(fetchImpl).toHaveBeenCalledWith('http://ask-model:11434/v1/models', expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    expect(fetchImpl).toHaveBeenCalledWith('http://platform-model:11434/v1/models', expect.objectContaining({ signal: expect.any(AbortSignal) }));
   });
 
   it('is unreachable when the server answers but has not pulled the advertised model', async () => {

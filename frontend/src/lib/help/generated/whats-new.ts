@@ -1,6 +1,6 @@
 // GENERATED FROM docs/release-notes.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 3428f619cde812f014f409251a6d976b721da10125a5e0cd995fc60bb3cc30ff
+// SOURCE-SHA256: ed0940e0ee3dbad62125ee1db6a35244833a59a6143f9202199c620d840f089d
 // SPDX-License-Identifier: Apache-2.0
 
 /** One "What's new" item: a dated release-notes entry. */
@@ -18,6 +18,13 @@ export const WHATS_NEW: ReadonlyArray<WhatsNewEntry> = [
   {
     "when": "December 2026",
     "date": "2026-12",
+    "title": "One Platform model, and your own key for every provider",
+    "href": "/dashboard/help#topic-release-notes/december-2026-one-platform-model-and-your-own-key-for-every-provider",
+    "hint": "Every AI feature now runs on one of two things: the deployment's own Platform model, or a key your organization brings."
+  },
+  {
+    "when": "December 2026",
+    "date": "2026-12",
     "title": "A more reliable Ask assistant and help search",
     "href": "/dashboard/help#topic-release-notes/december-2026-a-more-reliable-ask-assistant-and-help-search",
     "hint": "Ask could report a timed-out answer as a success, kept using a provider that had already failed, and cited a document once per matching section."
@@ -26,7 +33,7 @@ export const WHATS_NEW: ReadonlyArray<WhatsNewEntry> = [
     "when": "December 2026",
     "date": "2026-12",
     "title": "A security step always stops the pipeline",
-    "href": "/dashboard/help#topic-release-notes/what-changed-1",
+    "href": "/dashboard/help#topic-release-notes/what-changed-2",
     "hint": "A security plugin's step always fails the pipeline when its scan fails, and the platform now says so instead of overriding quietly."
   },
   {
@@ -42,12 +49,5 @@ export const WHATS_NEW: ReadonlyArray<WhatsNewEntry> = [
     "title": "Create and deploy from the dashboard",
     "href": "/dashboard/help#topic-release-notes/december-2026-create-and-deploy-from-the-dashboard",
     "hint": "Generating a pipeline used to end at a saved config: you then created an AWS CodeConnections connection, pasted its ARN, and deployed with the CLI."
-  },
-  {
-    "when": "November 2026",
-    "date": "2026-11",
-    "title": "Automatic plugin version tidying",
-    "href": "/dashboard/help#topic-release-notes/november-2026-automatic-plugin-version-tidying",
-    "hint": "Unused plugin versions used to stay forever, costing storage and cluttering the version list."
   }
 ];

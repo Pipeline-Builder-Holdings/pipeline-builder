@@ -11,6 +11,7 @@ import type {
 import type { PipelineRemediationElection } from '@pipeline-builder/api-core/plugin-scan';
 import type { SourceOptionsDto } from '@pipeline-builder/api-core/pipeline-source';
 import type { ApiCore } from '../core';
+import type { AIProvidersResponseData } from '@/lib/ai-constants';
 import type { PipelineCheckBody, PipelineValidationReport } from '@/types/pipeline-validation';
 import type { PipelineRemediationUpgrades, PipelineRemediationUpgradeView } from '@/types/plugin-remediation';
 import type {
@@ -39,6 +40,8 @@ function scorecardHistoryParams(query: ScorecardHistoryQuery): URLSearchParams {
 /** What a from-URL generation reads and sets beyond the URL (see `/pipelines/generate/from-url/stream`). */
 interface FromUrlStreamOptions {
   apiKey?: string;
+  /** The AWS region of a BYOK Amazon Bedrock `apiKey` (required with one; never otherwise). */
+  providerRegion?: string;
   repoToken?: string;
   /** The branch to read and track (absent: the URL's, else the default branch). */
   branch?: string;
@@ -977,7 +980,7 @@ export function pipelinesApi(core: ApiCore) {
     },
 
     getAIProviders: async () => {
-      return core.request<ApiResponse<{ providers: Array<{ id: string; name: string; models: Array<{ id: string; name: string }> }> }>>('/api/pipelines/providers');
+      return core.request<ApiResponse<AIProvidersResponseData>>('/api/pipelines/providers');
     },
 
     /**
@@ -987,10 +990,11 @@ export function pipelinesApi(core: ApiCore) {
      * lacks, PROPOSED — the stream creates nothing; see {@link createMissingPlugins}.
      */
     streamPipelineFromUrl: async function*(gitUrl: string, provider: string, model: string, opts: FromUrlStreamOptions = {}) {
-      const { apiKey, repoToken, branch, subdirectory, runOnPush, connectionArn, repoRead, runnerId, region, signal } = opts;
+      const { apiKey, providerRegion, repoToken, branch, subdirectory, runOnPush, connectionArn, repoRead, runnerId, region, signal } = opts;
       yield* core.streamRequest('/api/pipelines/generate/from-url/stream', {
         gitUrl, provider, model,
         ...(apiKey ? { apiKey } : {}),
+        ...(providerRegion ? { providerRegion } : {}),
         ...(repoToken ? { repoToken } : {}),
         // The branch / directory the analysis reads (absent: the URL's, else the default branch / root).
         ...(branch ? { branch } : {}),
@@ -1022,10 +1026,12 @@ export function pipelinesApi(core: ApiCore) {
      * Yields partial → done events (no repo-analysis / auto-plugin phases —
      * those are exclusive to the from-URL flow).
      */
-    streamPipelineFromPrompt: async function*(prompt: string, provider: string, model: string, opts: { apiKey?: string; previousConfig?: BuilderProps; signal?: AbortSignal } = {}) {
+    streamPipelineFromPrompt: async function*(prompt: string, provider: string, model: string, opts: { apiKey?: string; providerRegion?: string; previousConfig?: BuilderProps; signal?: AbortSignal } = {}) {
       yield* core.streamRequest('/api/pipelines/generate/stream', {
         prompt, provider, model,
         ...(opts.apiKey ? { apiKey: opts.apiKey } : {}),
+        // The BYOK Amazon Bedrock key's region (`providerRegion`, not the runner's `region`).
+        ...(opts.providerRegion ? { providerRegion: opts.providerRegion } : {}),
         // A refinement: the model modifies this config rather than starting over.
         ...(opts.previousConfig ? { previousConfig: opts.previousConfig } : {}),
       }, { signal: opts.signal });

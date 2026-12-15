@@ -31,18 +31,35 @@
  * failure answers `degraded: true` with `frustrated: false`, which the rules
  * read as "no signal" rather than as "not frustrated".
  *
- * **It spends the PLATFORM key, never the account's.** Deliberate: this is OUR
- * sales process, so metering an account's own `aiCalls` quota — or billing its
- * own provider key — to decide whether to sell to it would charge the customer
- * for being marketed at. `resolveModelSelection` with no provider resolves the
- * platform key only.
+ * **It never bills the account or its key.** This is OUR sales process, so
+ * metering an account's own `aiCalls` quota, or calling on its own provider key,
+ * to decide whether to sell to it would charge the customer for being marketed
+ * at. So it runs on the **Platform model** only — `resolveModelSelection({})`,
+ * naming no org and no key — which is the platform's own infrastructure: an
+ * internal read on it charges no customer. No `aiCalls` slot is reserved; each
+ * call is counted as internal usage on `ai_requests_total{route="offers-sentiment",
+ * key_source="platform"}`, with no customer attribution. While the Platform model
+ * is disabled or outside its window (409 `AI_PROVIDER_REQUIRED` / 503), or the
+ * call fails, the signal degrades. Anything but a Platform model selection is
+ * refused before a call.
+ *
+ * **The text stays in the platform's own estate.** On Bedrock the call goes
+ * through ask-agent's proxy to the platform's AWS account; self-hosted, to the
+ * model in its own cluster. Identifiers are masked before the call
+ * (`redactForPrompt`) and the excerpts are capped, so the model sees tone, not
+ * a record. `OFFERS_SENTIMENT_ENABLED=false` turns the read off entirely (no
+ * text is read), and `OFFERS_SENTIMENT_MAX_PER_HOUR` caps the calls
+ * (`offers-sentiment-cap.ts`).
  */
 
 import { Output, aiCallSettings, generateText, resolveModelSelection } from '@pipeline-builder/ai-core';
 import { createLogger, emitCounter, errorMessage, LIVE_SUPPORT_CASE_STATUSES } from '@pipeline-builder/api-core';
+import { incCounter } from '@pipeline-builder/api-server';
 import { runWithTenantContext, schema, withTenantTxRead } from '@pipeline-builder/pipeline-data';
 import { and, desc, eq, gte, inArray, isNull } from 'drizzle-orm';
 import { z } from 'zod';
+import { sentimentRateCap, type SentimentRateCap } from './offers-sentiment-cap.js';
+import { config } from '../config.js';
 
 const logger = createLogger('offers-sentiment');
 
@@ -129,10 +146,15 @@ function noSignal(orgId: string, sampled: number, degraded: boolean): Frustratio
  * is a sales cycle: an AI outage must cost us a suppression signal, not an
  * account's turn.
  */
-export async function frustrationSignalFor(rawOrgId: string): Promise<FrustrationSignal> {
+export async function frustrationSignalFor(rawOrgId: string, deps: { cap?: SentimentRateCap } = {}): Promise<FrustrationSignal> {
   // Org ids are stored lower-cased; a mixed-case path param must read the same
   // org rather than finding no cases and answering "content".
   const orgId = rawOrgId.toLowerCase();
+  // Switched off: no support text is read at all.
+  if (!config.offersSentiment.enabled) {
+    emitCounter('offers_sentiment_total', { outcome: 'disabled' });
+    return noSignal(orgId, 0, true);
+  }
   let excerpts: string[] = [];
   try {
     excerpts = await recentCaseExcerpts(orgId);
@@ -149,15 +171,46 @@ export async function frustrationSignalFor(rawOrgId: string): Promise<Frustratio
     return noSignal(orgId, 0, false);
   }
 
+  // The fleet-wide hourly cap on Platform model calls.
+  if (!(await (deps.cap ?? sentimentRateCap()).take())) {
+    emitCounter('offers_sentiment_total', { outcome: 'rate_capped' });
+    return noSignal(orgId, excerpts.length, true);
+  }
+
+  // The Platform model, named by nobody: no org, no key, no customer quota.
+  let selection: ReturnType<typeof resolveModelSelection>;
   try {
-    const selection = resolveModelSelection({});
-    const result = await generateText({
-      model: selection.model,
-      ...aiCallSettings({ selection, temperature: 0 }),
-      system: SENTIMENT_SYSTEM_PROMPT,
-      prompt: excerpts.map((e, i) => `Message ${i + 1}: ${e}`).join('\n'),
-      output: Output.object({ schema: SentimentSchema }),
-    });
+    selection = resolveModelSelection({});
+  } catch (err) {
+    // Disabled, outside its window (409 AI_PROVIDER_REQUIRED) or scheduled off (503).
+    logger.info('Frustration signal skipped: the Platform model is not available', { error: errorMessage(err) });
+    emitCounter('offers_sentiment_total', { outcome: 'platform_unavailable' });
+    return noSignal(orgId, excerpts.length, true);
+  }
+  if (selection.keySource !== 'platform') {
+    emitCounter('offers_sentiment_total', { outcome: 'no_model' });
+    return noSignal(orgId, excerpts.length, true);
+  }
+  // Internal usage of the platform's own model: no customer on the labels.
+  const meter = (outcome: 'success' | 'error'): void => {
+    incCounter('ai_requests_total', { route: 'offers-sentiment', provider: selection.provider, model: selection.modelId, outcome, key_source: 'platform' });
+  };
+
+  try {
+    let result: Awaited<ReturnType<typeof generateText>>;
+    try {
+      result = await generateText({
+        model: selection.model,
+        ...aiCallSettings({ selection, temperature: 0 }),
+        system: SENTIMENT_SYSTEM_PROMPT,
+        prompt: excerpts.map((e, i) => `Message ${i + 1}: ${e}`).join('\n'),
+        output: Output.object({ schema: SentimentSchema }),
+      });
+    } catch (err) {
+      meter('error');
+      throw err;
+    }
+    meter('success');
     // Re-validated rather than trusted: a structured-output model can still
     // answer out of range, and a confidence of 7 would sail through any
     // threshold the rules put on it.

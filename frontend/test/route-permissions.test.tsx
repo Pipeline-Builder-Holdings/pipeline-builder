@@ -51,6 +51,7 @@ import { resolveViewGate } from '../src/lib/page-access';
 import { FEATURE_GATES } from '../src/lib/feature-gates';
 import { ALL_FEATURE_FLAGS, type FeatureFlag } from '../src/lib/feature-flags';
 import { at } from './helpers/at';
+import { platformAvailable } from './helpers/aiProviderFixtures';
 
 // ── The page shell every dashboard page needs ──────────────────────────────
 // Deliberately uniform, so a control's row supplies only the API payloads and
@@ -357,6 +358,11 @@ const SSO_CONFIG = {
   allowedEmailDomains: [], issuer: 'https://idp.test', clientId: 'cid',
 };
 const API_DEFAULTS: Record<string, unknown> = {
+  // The Platform model, available: THE default in every AI picker (plan v4 §4b),
+  // so the Ask panel and the AI tabs can send without a pick.
+  getAskProviders: platformAvailable().data,
+  getAIProviders: platformAvailable().data,
+  getPluginAIProviders: platformAvailable().data,
   listPipelines: { pipelines: [], pagination: EMPTY_PAGE },
   listAllPipelines: { pipelines: [], pagination: EMPTY_PAGE },
   listPlugins: { plugins: [], pagination: EMPTY_PAGE },
@@ -3485,6 +3491,7 @@ const ROUTE_DISPOSITIONS: Record<string, Disposition> = {
   'quota POST /quotas/internal/orgs/:orgId/purge': { category: 'machine-only', why: 'Internal route (callers: platform): the cascade outbox\'s org-purge leg (drops the org\'s quota document); no user token is admitted, and no person should drop a live org\'s enforcement record.' },
   'billing POST /billing/internal/orgs/:orgId/purge': { category: 'machine-only', why: 'Internal route (callers: platform): the cascade outbox\'s org-purge leg (provider-cancels, then drops, the org\'s subscriptions + billing events); no user token is admitted. The admin page\'s "Purge" is the separate `DELETE /billing/subscriptions/by-org/:orgId`.' },
   'ops-center POST /ops/internal/orgs/:orgId/purge': { category: 'machine-only', why: 'Internal route (callers: platform): the cascade outbox\'s org-purge leg (dashboards, alert rules/destinations); no user token is admitted, and nginx does not proxy /ops at all.' },
+  'ask-agent POST /internal/bedrock/model/:modelId/:operation': { category: 'machine-only', why: 'Internal route (callers: plugin): the Platform model on Amazon Bedrock for plugin on aws/ec2, which has no AWS credentials of its own — only converse / converse-stream for a profile ask-agent\'s own Platform model offers, SigV4-signed with ask-agent\'s credentials; no user token is admitted.' },
   'platform POST /internal/ops/audit-activity': { category: 'machine-only', why: 'Internal route (callers: ops-center): a READ on POST — one audit-trail aggregation for an Audit Activity panel, scoped to the identity ops-center verified; no user token is admitted.' },
   ...group('platform', [
     'POST /audit/events',

@@ -52,14 +52,17 @@ describe('AIGenerateBodySchema', () => {
     expect(result.success).toBe(false);
   });
 
-  it('bounds provider, model, apiKey and fallbackProviders (each reaches provider resolution or an outbound header)', () => {
+  it('bounds provider, model and apiKey (each reaches provider resolution or an outbound header)', () => {
     const ok = (extra: Record<string, unknown>) => AIGenerateBodySchema.safeParse({ ...validBody, ...extra }).success;
-    expect(ok({ provider: 'p'.repeat(64), model: 'm'.repeat(256), apiKey: 'x'.repeat(1000), fallbackProviders: Array(10).fill('p'.repeat(64)) })).toBe(true);
+    expect(ok({ provider: 'p'.repeat(64), model: 'm'.repeat(256), apiKey: 'x'.repeat(1000) })).toBe(true);
     expect(ok({ provider: 'p'.repeat(65) })).toBe(false);
     expect(ok({ model: 'm'.repeat(257) })).toBe(false);
     expect(ok({ apiKey: 'x'.repeat(1001) })).toBe(false);
-    expect(ok({ fallbackProviders: Array(11).fill('openai') })).toBe(false);
-    expect(ok({ fallbackProviders: ['p'.repeat(65)] })).toBe(false);
+  });
+
+  it('has no failover list any more: a single Platform model has nothing to fail over to', () => {
+    const parsed = AIGenerateBodySchema.parse({ ...validBody, fallbackProviders: ['openai'] });
+    expect(parsed).not.toHaveProperty('fallbackProviders');
   });
 
   it('applies the same provider/model/apiKey bounds to the from-URL body', () => {
@@ -253,5 +256,45 @@ describe('repoRead: connection', () => {
     const { ErrorCode, ErrorCodeStatus } = await import('../src/types/error-codes.js');
     expect(ErrorCode.REPOSITORY_CONNECTION_READ_FAILED).toBe('REPOSITORY_CONNECTION_READ_FAILED');
     expect(ErrorCodeStatus[ErrorCode.REPOSITORY_CONNECTION_READ_FAILED]).toBe(409);
+  });
+});
+
+/**
+ * BYOK Amazon Bedrock: a long-term key plus the region it is called in. The region
+ * is `providerRegion` (the from-URL body's `region` is the RUNNER's region for a
+ * repository read, a different thing).
+ */
+describe.each([
+  ['AIGenerateBodySchema', AIGenerateBodySchema, { prompt: 'Build a pipeline' }],
+  ['AIGenerateFromUrlBodySchema', AIGenerateFromUrlBodySchema, { gitUrl: 'https://github.com/acme/app' }],
+] as const)('%s: providerRegion for a Bedrock key', (_name, schema, base) => {
+  const key = `ABSK${'QmVk'.repeat(20)}`;
+  const bedrock = { ...base, provider: 'amazon-bedrock', model: 'anthropic.claude-haiku-5-5' };
+  const issues = (body: Record<string, unknown>): string[] => {
+    const r = (schema as typeof AIGenerateBodySchema).safeParse(body);
+    return r.success ? [] : r.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`);
+  };
+
+  it('accepts a Bedrock key with a catalog region', () => {
+    expect(issues({ ...bedrock, apiKey: key, providerRegion: 'eu-west-1' })).toEqual([]);
+  });
+
+  it('requires providerRegion exactly when provider=amazon-bedrock carries an apiKey', () => {
+    expect(issues({ ...bedrock, apiKey: key }).join()).toMatch(/providerRegion/);
+    // An org key: the region comes from the org's settings, not the body.
+    expect(issues({ ...bedrock })).toEqual([]);
+  });
+
+  it('refuses a region the catalog does not offer for that model', () => {
+    expect(issues({ ...bedrock, apiKey: key, providerRegion: 'mars-north-1' }).join()).toMatch(/providerRegion/);
+  });
+
+  it('refuses providerRegion for any other provider', () => {
+    expect(issues({ ...base, provider: 'anthropic', model: 'claude-sonnet-5-5', providerRegion: 'us-east-1' }).join()).toMatch(/providerRegion/);
+  });
+
+  it('refuses a short-term or blank Bedrock key before it reaches a model factory', () => {
+    expect(issues({ ...bedrock, apiKey: `bedrock-api-key-${'QmVk'.repeat(20)}`, providerRegion: 'us-east-1' }).join()).toMatch(/short-term/i);
+    expect(issues({ ...bedrock, apiKey: '   ', providerRegion: 'us-east-1' }).join()).toMatch(/apiKey/);
   });
 });

@@ -5,30 +5,37 @@ import { incCounter, observe } from '@pipeline-builder/api-server';
 
 /**
  * Who served a turn, as the metrics label it. `provider`/`model` are the RESOLVED
- * ones (after org-key selection and any failover) — never the request's
- * `undefined`/'default', which hid which provider was actually browning out. Both
- * are bounded by the catalog (plus the deployment's own OpenAI-compatible list), so
- * the cardinality is the catalog's size. `'unresolved'` marks a turn that failed
- * before any provider was chosen (AI off, nothing configured).
+ * ones — never the request's `undefined`/'default', which hid which provider was
+ * actually browning out. Both are bounded by the catalog (plus the deployment's
+ * Platform model), so the cardinality is the catalog's size. `'unresolved'` marks
+ * a turn that failed before any provider was chosen (AI off, no provider named
+ * while the Platform model is unavailable).
  */
 export interface AiMetricLabels {
   provider?: string;
   model?: string;
+  /** Whose key served it (`platform` | `org` | `request`) — the `key_source` label. */
+  keySource?: string;
 }
 
 /**
- * How a turn ended. `scheduled_off`: the self-hosted model was unreachable and
- * `askModelScheduleNotice` explained it (its business-hours window, or switched
- * off) — a deliberate setting, kept apart from `error` so an error-ratio alert
- * does not page every evening.
+ * How a turn ended. `scheduled_off`: the Platform model is outside its window —
+ * refused with 503 `PLATFORM_MODEL_SCHEDULED_OFF`, or a self-hosted model that
+ * did not answer for a reason `platformModelScheduleNotice` explains — a
+ * deliberate setting, kept apart from `error` so an error-ratio alert does not
+ * page every evening.
  */
 export type AiOutcome = 'success' | 'error' | 'aborted' | 'scheduled_off';
 
-/** Emit AI request metrics for one turn, so on-call can see provider brownouts and spend. */
+/**
+ * Emit AI request metrics for one turn, so on-call can see provider brownouts and
+ * spend. `key_source` lets the operator alerts watch the Platform model only: a
+ * tenant's bad key must never page anyone.
+ */
 export function recordAi(route: string, served: AiMetricLabels, outcome: AiOutcome, startedAt: number): void {
   const provider = served.provider ?? 'unresolved';
   const model = served.model ?? 'unresolved';
-  incCounter('ai_requests_total', { route, provider, model, outcome });
+  incCounter('ai_requests_total', { route, provider, model, outcome, key_source: served.keySource ?? 'unresolved' });
   if (outcome === 'success') {
     observe('ai_generation_duration_seconds', { route, provider, model }, (Date.now() - startedAt) / 1000);
   }
@@ -43,7 +50,7 @@ export function recordAi(route: string, served: AiMetricLabels, outcome: AiOutco
  */
 export function recordAiTokens(
   route: string,
-  served: AiMetricLabels & { keySource?: string; tier?: string },
+  served: AiMetricLabels & { tier?: string },
   tokens: { inputTokens: number; outputTokens: number; cachedInputTokens: number },
 ): void {
   const base = { route, provider: served.provider ?? 'unresolved', key_source: served.keySource ?? 'unknown', tier: served.tier ?? 'unknown' };
@@ -90,14 +97,6 @@ export function recordAskFeedback(rating: 'up' | 'down', grounded: boolean): voi
  */
 export function recordHelpSearchMiss(): void {
   incCounter('help_search_miss_total', {});
-}
-
-/**
- * A platform failover: `from` failed retryably before responding and `to` was
- * tried next. Provider ids only (bounded by the catalog).
- */
-export function recordFailover(route: string, from: string, to: string): void {
-  incCounter('ai_failover_total', { route, from, to });
 }
 
 /**

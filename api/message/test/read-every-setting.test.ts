@@ -13,7 +13,7 @@ import { afterEach, describe, expect, it, jest } from '@jest/globals';
 const BAD: Array<[string, string]> = [
   ['MESSAGE_ATTACHMENT_PENDING_TTL_HOURS', 'a day'], // own getter, read per sweep
   ['SOFT_DELETE_PURGE_INTERVAL_HOURS', '0'], // pipeline-data, read when the purge scheduler is built
-  ['BEDROCK_ENABLED', 'perhaps'], // ai-core, read per provider-registry build
+  ['PLATFORM_MODEL_ENABLED', 'perhaps'], // ai-core
   ['S3_FORCE_PATH_STYLE', 'sometimes'], // read when the S3 client is first built
 ];
 

@@ -45,6 +45,12 @@ export interface ReportDefinition {
   /** Recipient ids, not raw addresses. */
   recipients: string[];
   autoSend: boolean;
+  /**
+   * The org-key provider its SCHEDULED runs draft the executive summary with, or
+   * null for no AI draft. A provider whose org key was removed since is kept
+   * here, and those drafts are refused (`no_org_key`) until it is changed.
+   */
+  aiProvider: string | null;
   isActive: boolean;
   pausedReason: ReportPauseReason | null;
   ownerId: string;
@@ -197,7 +203,23 @@ export interface ReportDefinitionInput {
   weekStart?: WeekStart;
   recipients?: string[];
   autoSend?: boolean;
+  /** The org-key provider for scheduled drafts; null for none. */
+  aiProvider?: string | null;
 }
+
+/** Why there is no draft. Each one is shown to the lead as-is. */
+export type SummaryRefusal =
+  | 'no_feature'
+  | 'ai_disabled'
+  | 'over_quota'
+  | 'quota_unavailable'
+  | 'no_facts'
+  | 'ungrounded'
+  | 'unavailable'
+  /** The org saved no AI provider key, or none for the provider named. */
+  | 'no_org_key'
+  /** No provider was named: the report's definition has none set. */
+  | 'no_ai_provider';
 
 const BASE = '/api/reports/stakeholder';
 /**
@@ -313,11 +335,12 @@ export function stakeholderReportsApi(core: ApiCore) {
      * cited a number not in the report — and the lead writes it themselves.
      * An already-published run is a 409 CONFLICT, refused before any AI call.
      */
-    draftReportSummary: async (id: string) =>
+    /** Draft the run's executive summary on the org's saved key for `provider`. */
+    draftReportSummary: async (id: string, provider: string) =>
       core.request<ApiResponse<
         | { drafted: true; aiDraft: string }
-        | { drafted: false; reason: string; message: string }
-      >>(`${BASE}/runs/${encodeURIComponent(id)}/summary`, { method: 'POST' }),
+        | { drafted: false; reason: SummaryRefusal; message: string }
+      >>(`${BASE}/runs/${encodeURIComponent(id)}/summary`, { method: 'POST', body: JSON.stringify({ provider }) }),
 
     publishReportRun: async (id: string) =>
       core.request<ApiResponse<{

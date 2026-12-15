@@ -1,20 +1,21 @@
 ---
 # =============================================================================
-# Ask model — the self-hosted, OpenAI-compatible model (Ollama) that backs the
-# Ask assistant on this target.
+# Platform model, self-hosted — the OpenAI-compatible model (Ollama) that is
+# the deployment's Platform model when PLATFORM_MODEL_BACKEND=self-hosted.
 #
-# APPLIED BY DEFAULT here (listed in kustomization.yaml), and the `ask-agent`
-# Deployment points at it via OPENAI_COMPATIBLE_BASE_URL / _MODELS. The two go
-# together: with no cloud provider key configured, removing either leaves the
-# ask-agent service with NO provider and every turn fails with "AI is not configured".
-#
-# (The minikube target keeps its own copy opt-in and runs a 1.5B model — even
-# a 6Gi request will not schedule beside the rest of a laptop-sized cluster.)
+# Listed in kustomization.yaml, and applied ONLY for backend=self-hosted: every
+# document here is labelled `app.kubernetes.io/component: platform-model`, which
+# pb_platform_model_filter drops for Bedrock (the default) or a disabled
+# Platform model, and pb_platform_model_prune deletes after a switch away — the
+# model volume included (pb-model-ebs reclaims with Delete: the weights can be
+# pulled again). pipeline, plugin, ask-agent and message reach it through
+# OPENAI_COMPATIBLE_* in the platform-model-env ConfigMap
+# (deploy/bin/platform-model.sh).
 #
 # Model: Qwen 2.5 32B Instruct (`qwen2.5:32b-instruct`, Q4_K_M, a ~20GB
 # download), served with a 16k context window. THIS FILE IS THE REFERENCE for
 # the 32B setup — it needs ONE GPU WITH >=24GB (A10G / L4); see the sizing
-# under OLLAMA_NUM_CTX below and the `ask-model-gpu` pool in
+# under OLLAMA_NUM_CTX below and the `platform-model-gpu` pool in
 # cluster/nodepool.yaml, which only admits such cards. The ec2 and local targets
 # run the same Qwen 2.5 Instruct family at 1.5B (`qwen2.5:1.5b-instruct`) on
 # the CPU.
@@ -33,21 +34,24 @@
 # AI_REQUEST_TIMEOUT_MS / SSE_STREAM_TIMEOUT_MS on ask-agent, pipeline and
 # plugin are raised to match (see ask-agent.yaml).
 # Self-contained: bundles its ServiceAccount + istio authz + NetworkPolicy so
-# `kubectl apply -f ask-model.yaml` brings everything ask-agent needs to reach it.
+# `kubectl apply -f platform-model.yaml` brings everything ask-agent needs to reach it.
 # =============================================================================
 apiVersion: v1
 kind: ServiceAccount
-metadata: { name: ask-model, namespace: pipeline-builder, labels: { app.kubernetes.io/part-of: pipeline-builder } }
+metadata: { name: platform-model, namespace: pipeline-builder, labels: { app.kubernetes.io/component: platform-model, app.kubernetes.io/part-of: pipeline-builder } }
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: ask-model-models
+  name: platform-model-models
   labels:
-    app: ask-model
+    app.kubernetes.io/component: platform-model
+    app: platform-model
 spec:
   accessModes: ["ReadWriteOnce"]
-  storageClassName: pb-ebs
+  # pb-model-ebs (storageclasses.yaml): reclaimPolicy Delete, so a switch
+  # away from self-hosted does not leave a 50Gi volume behind.
+  storageClassName: pb-model-ebs
   resources:
     requests:
       # 50Gi: the 32B blobs are ~20GB; the rest is headroom for one model
@@ -58,9 +62,10 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: ask-model
+  name: platform-model
   labels:
-    app: ask-model
+    app.kubernetes.io/component: platform-model
+    app: platform-model
 spec:
   type: ClusterIP
   ports:
@@ -69,17 +74,17 @@ spec:
       protocol: TCP
       name: http
   selector:
-    app: ask-model
+    app: platform-model
 ---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: ask-model
+  name: platform-model
   labels:
-    app: ask-model
-    app.kubernetes.io/component: model
+    app: platform-model
+    app.kubernetes.io/component: platform-model
 spec:
-  # NO `replicas` FIELD, DELIBERATELY. ask-model-schedule.yaml's CronJobs own
+  # NO `replicas` FIELD, DELIBERATELY. platform-model-schedule.yaml's CronJobs own
   # this count: they scale the Deployment to 1 at the start of the business-hours
   # window and to 0 at the end. A pinned `replicas: 1` fought them — every
   # `kubectl apply` of this tree (setup.sh, startup.sh, any manifest change) reset
@@ -89,35 +94,35 @@ spec:
   # leaves the live value untouched on every apply after that.
   #
   # Consequence worth knowing: with the schedule disabled or removed, a
-  # scaled-to-0 ask-model STAYS at 0 through re-applies. Scale it by hand
-  # (`kubectl -n pipeline-builder scale deploy/ask-model --replicas=1`).
+  # scaled-to-0 platform-model STAYS at 0 through re-applies. Scale it by hand
+  # (`kubectl -n pipeline-builder scale deploy/platform-model --replicas=1`).
   # Single writer on an RWO volume — recreate (don't run two pods on one PVC).
   strategy:
     type: Recreate
   selector:
     matchLabels:
-      app: ask-model
+      app: platform-model
   template:
     metadata:
       labels:
-        app: ask-model
-        app.kubernetes.io/component: model
+        app: platform-model
+        app.kubernetes.io/component: platform-model
         version: "0.40.6"
         track: stable
     spec:
-      serviceAccountName: ask-model
+      serviceAccountName: platform-model
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: false   # ollama writes model blobs under /root/.ollama
         fsGroup: 0
-      # Pin to the accelerated pool (cluster/nodepool.yaml `ask-model-gpu`).
+      # Pin to the accelerated pool (cluster/nodepool.yaml `platform-model-gpu`).
       #
       # nodeSelector AND toleration, both required and for opposite reasons:
       # the taint keeps everything ELSE off a node that costs ~$1/hr, and the
       # selector keeps THIS pod from quietly landing back on a general CPU node
       # — where it still works, at 3 tokens/s, with nothing to show that it
       # regressed. Pending is the better failure: it is visible.
-      # Pinned to the accelerated pool (cluster/nodepool.yaml `ask-model-gpu`).
+      # Pinned to the accelerated pool (cluster/nodepool.yaml `platform-model-gpu`).
       # Requires the account's "Running On-Demand G and VT instances" quota
       # (service-quotas ec2 / L-DB2E81BA) to be non-zero — it was 0 until
       # raised to 8 vCPU, and with 0 every launch dies `VcpuLimitExceeded` and
@@ -129,13 +134,13 @@ spec:
       # pod from landing back on a CPU node and silently returning to 3
       # tokens/s. Pending is the better failure — it is visible.
       #
-      # EBS cannot cross an AZ: an already-bound `ask-model-models` PV holds
+      # EBS cannot cross an AZ: an already-bound `platform-model-models` PV holds
       # the zone of whatever node first used it, so if the GPU node lands
       # elsewhere this pod waits on a volume-node-affinity conflict. Delete the
       # PVC once and it rebinds beside the GPU node (the model is re-pulled;
-      # `pb-ebs` is Retain, so release the orphaned volume too).
+      # `pb-model-ebs` deletes the old volume).
       nodeSelector:
-        pipeline-builder/pool: ask-model-gpu
+        pipeline-builder/pool: platform-model-gpu
       tolerations:
         - key: pipeline-builder/accelerator
           operator: Equal
@@ -174,7 +179,7 @@ spec:
             # definitions. A too-small window fails SILENTLY that way, never with
             # an error. The OpenAI-compatible endpoint takes no per-request
             # num_ctx, so the window is baked into a derived model: `ollama
-            # create` FROM a local model reuses its weight blobs (instant, no
+            # create` FROM the pulled model reuses its weight blobs (instant, no
             # extra disk). 0.40.6 also has OLLAMA_CONTEXT_LENGTH, but left unset
             # it picks a window from VRAM (32k on a 24GB card, which does NOT
             # fit beside 32B weights); the derived model pins it explicitly and
@@ -332,22 +337,25 @@ spec:
       volumes:
         - name: models
           persistentVolumeClaim:
-            claimName: ask-model-models
+            claimName: platform-model-models
 ---
-# ask-agent / pipeline / plugin -> ask-model (OpenAI-compatible inference).
+# ask-agent / pipeline / plugin -> platform-model (OpenAI-compatible inference).
 # Additive istio authz. pipeline and plugin are here because Ask's drafting
 # tools (propose_pipeline*, propose_plugin*) delegate the generation to them
 # (/pipelines/generate*, /plugins/generate) — without them every Ask draft
-# fails with `AI provider "openai-compatible" is not configured`.
+# fails with `AI provider "openai-compatible" is not configured`. message is
+# here for offers sentiment, which runs on the Platform model.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata:
-  name: ask-model-allow
+  name: platform-model-allow
+  labels:
+    app.kubernetes.io/component: platform-model
   namespace: pipeline-builder
 spec:
   selector:
     matchLabels:
-      app: ask-model
+      app: platform-model
   action: ALLOW
   rules:
     - from:
@@ -356,6 +364,7 @@ spec:
               - cluster.local/ns/pipeline-builder/sa/ask-agent
               - cluster.local/ns/pipeline-builder/sa/pipeline
               - cluster.local/ns/pipeline-builder/sa/plugin
+              - cluster.local/ns/pipeline-builder/sa/message
       to:
         - operation:
             ports: ["11434"]
@@ -363,16 +372,18 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: allow-ask-model-from-ask-agent
+  name: allow-platform-model-from-ask-agent
+  labels:
+    app.kubernetes.io/component: platform-model
 spec:
   podSelector:
     matchLabels:
-      app: ask-model
+      app: platform-model
   policyTypes:
     - Ingress
   ingress:
     # ask-agent, plus pipeline and plugin for Ask's delegated draft generation
-    # (see ask-model-allow above).
+    # (see platform-model-allow above).
     - from:
         - podSelector:
             matchLabels:
@@ -383,10 +394,13 @@ spec:
         - podSelector:
             matchLabels:
               app: plugin
+        - podSelector:
+            matchLabels:
+              app: message
       ports:
         - port: 11434
 ---
-# ask-model -> the model registry (registry.ollama.ai).
+# platform-model -> the model registry (registry.ollama.ai).
 #
 # REQUIRED, not optional. `allow-dns-egress` and `allow-internal-egress` in
 # networkpolicy.yaml both use an EMPTY podSelector, so every pod in this
@@ -413,11 +427,13 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: allow-ask-model-external-egress
+  name: allow-platform-model-external-egress
+  labels:
+    app.kubernetes.io/component: platform-model
 spec:
   podSelector:
     matchLabels:
-      app: ask-model
+      app: platform-model
   policyTypes:
     - Egress
   egress:

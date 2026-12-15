@@ -100,3 +100,48 @@ describe('AIProviderConfig — the org AI switch', () => {
     expect(toggle).toBeDisabled();
   });
 });
+
+describe('AIProviderConfig — Amazon Bedrock BYOK (key + region)', () => {
+  /** A long-term Bedrock key, built (never a literal secret). */
+  const BEDROCK_KEY = `ABSK${'Q'.repeat(28)}`;
+
+  it('adds a Bedrock key only with a long-term key AND a region, and saves both', async () => {
+    updateOrgAIConfig.mockResolvedValue({ data: { providers: { 'amazon-bedrock': { configured: true, hint: '…QQQ', region: 'eu-west-1' } } } });
+    await act(async () => { render(<AIProviderConfig canEdit />); });
+    fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'amazon-bedrock' } });
+    const add = screen.getByRole('button', { name: /^add$/i });
+
+    // A short-term key is refused before any step-up, saying why.
+    fireEvent.change(screen.getByPlaceholderText(/ABSK/), { target: { value: `bedrock-api-key-${'z'.repeat(24)}` } });
+    expect(screen.getByText(/Short-term Amazon Bedrock API keys/)).toBeInTheDocument();
+    expect(add).toBeDisabled();
+
+    fireEvent.change(screen.getByPlaceholderText(/ABSK/), { target: { value: BEDROCK_KEY } });
+    expect(add).toBeDisabled(); // no region yet
+    const region = screen.getByLabelText('Region');
+    expect(Array.from((region as HTMLSelectElement).options).map((o) => o.value)).toContain('eu-west-1');
+    fireEvent.change(region, { target: { value: 'eu-west-1' } });
+    expect(add).toBeEnabled();
+
+    fireEvent.click(add);
+    await act(async () => { fireEvent.click(screen.getByTestId('stepup-confirm')); });
+    await waitFor(() => expect(updateOrgAIConfig).toHaveBeenCalledWith(
+      { 'amazon-bedrock': BEDROCK_KEY, regions: { 'amazon-bedrock': 'eu-west-1' } }, 'stepup-tok',
+    ));
+    expect(await screen.findByText(/Region: eu-west-1/)).toBeInTheDocument();
+  });
+
+  it('updating a saved Bedrock key keeps its region preselected and sends it', async () => {
+    getOrgAIConfig.mockResolvedValue({ data: { providers: { 'amazon-bedrock': { configured: true, hint: '…QQQ', region: 'us-east-1' } } } });
+    await act(async () => { render(<AIProviderConfig canEdit />); });
+    expect(screen.getByText(/Region: us-east-1/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    expect(screen.getByLabelText('Region for Amazon Bedrock')).toHaveValue('us-east-1');
+    fireEvent.change(screen.getByLabelText('New API key for Amazon Bedrock'), { target: { value: BEDROCK_KEY } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await act(async () => { fireEvent.click(screen.getByTestId('stepup-confirm')); });
+    await waitFor(() => expect(updateOrgAIConfig).toHaveBeenCalledWith(
+      { 'amazon-bedrock': BEDROCK_KEY, regions: { 'amazon-bedrock': 'us-east-1' } }, 'stepup-tok',
+    ));
+  });
+});

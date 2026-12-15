@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { join } from 'node:path';
-import { envBool, envInt, MAX_TIMER_MS, envStr } from '@pipeline-builder/api-core';
+import { envInt, MAX_TIMER_MS, envStr } from '@pipeline-builder/api-core';
 
 /**
  * The Ask service's env-tunable settings, in one place.
@@ -10,9 +10,9 @@ import { envBool, envInt, MAX_TIMER_MS, envStr } from '@pipeline-builder/api-cor
  * Every value is read through api-core's `envInt` / `envStr` / `envBool` so the docs-drift
  * guard (`packages/api-core/test/env-documented.test.ts`) sees it. Plain values
  * resolve once at import time. The members declared as getters re-read the
- * environment on every access, deliberately: the schedule window and the
- * self-hosted model address are read per call (and their tests change them
- * between cases).
+ * environment on every access, deliberately: the self-hosted Platform model's
+ * address is read per call (and its tests change it between cases). The Platform
+ * model's schedule is ai-core's (`PLATFORM_MODEL_SCHEDULE_*`).
  */
 interface AppConfig {
   rateLimits: {
@@ -40,7 +40,7 @@ interface AppConfig {
     maxAgentSteps: number;
   };
   modelProbe: {
-    /** Upper bound (ms) on one live probe of the self-hosted model. */
+    /** Upper bound (ms) on one live probe of the self-hosted Platform model. */
     timeoutMs: number;
     /** How long (ms) one probe answer is reused. */
     cacheMs: number;
@@ -51,17 +51,6 @@ interface AppConfig {
   };
   /** Directory the how-to grounding corpus is loaded from. */
   docsDir: string;
-  /** The self-hosted model's scale schedule. Every member is read per call. */
-  schedule: {
-    /** `ASK_SCHEDULE_ENABLED` (any boolean spelling; an unrecognised value is reported and reads false). */
-    readonly enabled: boolean;
-    /** Scale-up cron ('' when unset). */
-    readonly up: string;
-    /** Scale-down cron ('' when unset). */
-    readonly down: string;
-    /** IANA zone the crons are read in; must match the CronJobs' `spec.timeZone`. */
-    readonly timeZone: string;
-  };
 }
 
 export const config: AppConfig = {
@@ -81,8 +70,8 @@ export const config: AppConfig = {
     maxAgentSteps: envInt('ASK_AGENT_MAX_STEPS', 6, { min: 1, max: 20 }),
   },
   modelProbe: {
-    timeoutMs: envInt('ASK_MODEL_PROBE_TIMEOUT_MS', 2500, { min: 200, max: MAX_TIMER_MS }),
-    cacheMs: envInt('ASK_MODEL_PROBE_CACHE_MS', 15_000, { min: 0, max: MAX_TIMER_MS }),
+    timeoutMs: envInt('PLATFORM_MODEL_PROBE_TIMEOUT_MS', 2500, { min: 200, max: MAX_TIMER_MS }),
+    cacheMs: envInt('PLATFORM_MODEL_PROBE_CACHE_MS', 15_000, { min: 0, max: MAX_TIMER_MS }),
     get baseUrl() {
       return envStr('OPENAI_COMPATIBLE_BASE_URL', '');
     },
@@ -91,18 +80,4 @@ export const config: AppConfig = {
     },
   },
   docsDir: envStr('ASK_DOCS_DIR', join(process.cwd(), 'docs')),
-  schedule: {
-    get enabled() {
-      return envBool('ASK_SCHEDULE_ENABLED', false);
-    },
-    get up() {
-      return envStr('ASK_SCHEDULE_UP', '');
-    },
-    get down() {
-      return envStr('ASK_SCHEDULE_DOWN', '');
-    },
-    get timeZone() {
-      return envStr('ASK_SCHEDULE_TIMEZONE', 'America/New_York');
-    },
-  },
 };

@@ -350,10 +350,6 @@ done
 # it, because this script is `set -e`. startup.sh keeps its own call for the
 # standalone path; running it twice is free.
 pb_check_alert_delivery "$DEPLOY_DIR/.env" "$DEPLOY_DIR/config/alertmanager/alertmanager.yml" || exit 1
-# AI provider pre-flight, same reasoning: a pure .env check. AI_DEFAULT_PROVIDER /
-# AI_DEFAULT_MODEL belong in k8s/{pipeline,plugin,ask-agent}.yaml, and this target
-# has NO Bedrock grant, so BEDROCK_ENABLED / AI_BEDROCK_PROFILES are refused.
-pb_check_ai_env "$DEPLOY_DIR/.env" ec2 || exit 1
 
 # Deploy mode + VPC identity (exported by template.yaml UserData). In PRIVATE mode the
 # pipeline service builds VPC-attached CodeBuild projects from PIPELINE_VPC_ID/SUBNET_IDS,
@@ -383,6 +379,29 @@ sed -i "s|^EMAIL_FROM_NAME=.*|EMAIL_FROM_NAME=${EMAIL_FROM_NAME}|" .env
 # the role and break sending.
 sed -i "s|^SES_ACCESS_KEY_ID=.*|SES_ACCESS_KEY_ID=|" .env
 sed -i "s|^SES_SECRET_ACCESS_KEY=.*|SES_SECRET_ACCESS_KEY=|" .env
+
+# The Platform model, PERSISTED from the stack (like LEAN below): the instance
+# role's Bedrock grant is the stack's (template.yaml PlatformModelBackend /
+# BedrockProfiles), so .env must say the same, and every later startup.sh —
+# the boot-recovery unit included — reads it from here. `disabled` is
+# PLATFORM_MODEL_ENABLED=false. A `global.` profile is refused below
+# (pb_check_ai_env) as well as by the stack parameter's pattern.
+case "${PLATFORM_MODEL_BACKEND:-bedrock}" in
+  disabled)
+    _pb_set_env_value "$DEPLOY_DIR/.env" PLATFORM_MODEL_ENABLED false ;;
+  bedrock|self-hosted)
+    _pb_set_env_value "$DEPLOY_DIR/.env" PLATFORM_MODEL_ENABLED true
+    _pb_set_env_value "$DEPLOY_DIR/.env" PLATFORM_MODEL_BACKEND "${PLATFORM_MODEL_BACKEND:-bedrock}" ;;
+  *) echo "ERROR: PLATFORM_MODEL_BACKEND='${PLATFORM_MODEL_BACKEND}' from the stack is not bedrock, self-hosted or disabled" >&2; exit 1 ;;
+esac
+if [ "${PLATFORM_MODEL_BACKEND:-bedrock}" = bedrock ]; then
+  _pb_set_env_value "$DEPLOY_DIR/.env" AI_BEDROCK_PROFILES "${AI_BEDROCK_PROFILES:-}"
+else
+  _pb_set_env_value "$DEPLOY_DIR/.env" AI_BEDROCK_PROFILES ""
+fi
+# Platform model pre-flight: a pure .env check (pb_platform_model_env,
+# validate-only), run here for the same reason as the alert check above.
+pb_check_ai_env "$DEPLOY_DIR/.env" ec2 || exit 1
 
 echo "  .env generated with auto-generated secrets"
 echo "  Domain: ${DOMAIN}"
@@ -434,9 +453,8 @@ export LEAN
 # CloudFormation UserData and lives nowhere else, so without this ANY later
 # startup.sh — the boot-recovery unit from Phase 12, or an operator re-running it
 # by hand — would default LEAN=0 and re-apply the FULL manifest set onto a box
-# sized for lean. That is not a cosmetic difference: `ask-model` alone is ~52% of
-# the LEAN memory footprint (see the note at startup.sh's manifest step), so a
-# t3.xlarge would be pushed into OOM. Writing it here makes the shape of the
+# sized for lean. That is not a cosmetic difference: a t3.xlarge would be
+# pushed into OOM (and startup.sh refuses LEAN with the self-hosted model). Writing it here makes the shape of the
 # deployment a property of the instance rather than of one shell's environment.
 _lean_norm=0
 case "${LEAN:-0}" in 1|true|TRUE|True|yes|y) _lean_norm=1 ;; esac

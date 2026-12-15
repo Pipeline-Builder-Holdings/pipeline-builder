@@ -2,16 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The single "Local model" option in the three AI create surfaces (Git URL,
- * From prompt, plugin builder). It stands for the self-hosted model and is the
- * default; the separate "Ask agent" and "Local model (OpenAI-compatible)"
- * entries are gone. Per surface:
- *  - the Ask agent answering its availability check → the draft goes through
- *    the agent (`askAgentStream`, doc-grounded);
- *  - the agent not answering but the local provider configured → the draft
- *    goes straight to the local provider, with no warning;
- *  - neither → the option is unavailable, a warning says so, and the default
- *    moves to the next configured provider.
+ * The single "Platform model" option in the three AI create surfaces (Git URL,
+ * From prompt, plugin builder). It stands for the deployment's own model and is
+ * the default while available (plan v4 §4b). Per surface:
+ *  - the Ask agent serving the same Platform model and answering its
+ *    availability check → the draft goes through the agent (`askAgentStream`,
+ *    doc-grounded);
+ *  - the agent not answering → the draft goes straight to the service's
+ *    Platform model, with no warning;
+ *  - outside its window → the option is listed but disabled with the window's
+ *    message, and NOTHING is preselected (no fall-through to another provider).
  */
 
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
@@ -20,6 +20,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import type { AnyFn } from './helpers/mock-fn';
 import { mockAuthGuard } from './helpers/pageMocks';
 import { apiFn, resetApiMock } from './helpers/apiMock';
+import { CLOSED_MESSAGE, platformAvailable, platformScheduledOff } from './helpers/aiProviderFixtures';
 
 jest.mock('@/lib/api', () => require('./helpers/apiMock').apiMockModule());
 jest.mock('@/hooks/useAuthGuard', () => require('./helpers/pageMocks').authGuardModule());
@@ -32,8 +33,6 @@ import CreatePipelineModal from '@/components/pipeline/CreatePipelineModal';
 import PromptGenerateTab from '@/components/pipeline/PromptGenerateTab';
 import AIPluginBuilderTab from '@/components/plugin/AIPluginBuilderTab';
 
-const LOCAL = { id: 'openai-compatible', name: 'Local model (OpenAI-compatible)', models: [{ id: 'qwen', name: 'Qwen 2.5 7B Instruct' }] };
-const ANTHROPIC = { id: 'anthropic', name: 'Anthropic', models: [{ id: 'm1', name: 'M1' }] };
 
 const NOT_ANSWERING = { success: true, data: { available: false, reason: 'unreachable', message: 'The Ask assistant\'s self-hosted model is not responding.' } };
 
@@ -91,45 +90,45 @@ beforeEach(() => {
   resetApiMock();
   mockAuthGuard({ can: () => true });
   apiFn('getOrgAIConfig').mockResolvedValue({ success: true, data: { providers: {}, aiEnabled: true } });
-  apiFn('getAskProviders').mockResolvedValue({ success: true, data: { providers: [LOCAL] } });
+  apiFn('getAskProviders').mockResolvedValue(platformAvailable('self-hosted'));
   apiFn('askAgentStream').mockImplementation(() => (async function* none() { /* no events */ })());
 });
 
-describe.each(SURFACES)('$name: the single "Local model" option', (s) => {
+describe.each(SURFACES)('$name: the single "Platform model" option', (s) => {
   beforeEach(() => {
-    apiFn(s.serverProviders).mockResolvedValue({ success: true, data: { providers: [LOCAL, ANTHROPIC], default: { provider: 'openai-compatible', model: 'qwen', available: true, configured: false } } });
+    apiFn(s.serverProviders).mockResolvedValue(platformAvailable('self-hosted'));
   });
 
   it('is the first option and the default; no separate Ask agent / OpenAI-compatible entries', async () => {
     apiFn('getAskAvailability').mockResolvedValue({ success: true, data: { available: true } });
     s.mount();
-    const option = await screen.findByRole('option', { name: 'Local model — default' });
+    const option = await screen.findByRole('option', { name: 'Platform model — default' });
     const select = screen.getByLabelText('Provider') as HTMLSelectElement;
     await waitFor(() => expect(select.value).toBe((option as HTMLOptionElement).value));
     expect(select.options[0]).toBe(option);
     const providerOptions = within(select);
     expect(providerOptions.queryByRole('option', { name: /^Ask agent/ })).not.toBeInTheDocument();
     expect(providerOptions.queryByRole('option', { name: /OpenAI-compatible/ })).not.toBeInTheDocument();
-    expect(providerOptions.getAllByRole('option', { name: /^Local model/ })).toHaveLength(1);
-    // The model list is the self-hosted one, without a redundant provider suffix.
+    expect(providerOptions.getAllByRole('option', { name: /^Platform model/ })).toHaveLength(1);
+    // The model list is the Platform model's, without a redundant provider suffix.
     expect(screen.getByRole('option', { name: 'Qwen 2.5 7B Instruct' })).toBeInTheDocument();
   });
 
   it('routes through the Ask agent when it answers', async () => {
     apiFn('getAskAvailability').mockResolvedValue({ success: true, data: { available: true } });
     s.mount();
-    await screen.findByRole('option', { name: 'Local model — default' });
-    expect(screen.getByText(/self-hosted model/)).toBeInTheDocument();
+    await screen.findByRole('option', { name: 'Platform model — default' });
+    expect(screen.getByText(/Runs on this platform's own model \(self-hosted · Qwen 2\.5 7B Instruct\)/)).toBeInTheDocument();
     await s.generate();
     await waitFor(() => expect(apiFn('askAgentStream')).toHaveBeenCalledTimes(1));
     expect(at(apiFn('askAgentStream').mock.calls, 0)[1]).toMatchObject({ provider: 'openai-compatible', model: 'qwen' });
     expect(apiFn(s.directStream)).not.toHaveBeenCalled();
   });
 
-  it('goes straight to the local provider, with no warning, when the agent is not answering', async () => {
+  it('goes straight to the service\'s Platform model, with no warning, when the agent is not answering', async () => {
     apiFn('getAskAvailability').mockResolvedValue(NOT_ANSWERING);
     s.mount();
-    const option = await screen.findByRole('option', { name: 'Local model — default' });
+    const option = await screen.findByRole('option', { name: 'Platform model — default' });
     await waitFor(() => expect(screen.getByLabelText('Provider')).toHaveValue((option as HTMLOptionElement).value));
     expect(screen.queryByText(/not responding/)).not.toBeInTheDocument();
     await s.generate();
@@ -138,12 +137,13 @@ describe.each(SURFACES)('$name: the single "Local model" option', (s) => {
     expect(apiFn('askAgentStream')).not.toHaveBeenCalled();
   });
 
-  it('is unavailable, with a warning, and the default moves on when neither path can serve', async () => {
-    apiFn(s.serverProviders).mockResolvedValue({ success: true, data: { providers: [ANTHROPIC], default: { provider: 'anthropic', model: 'm1', available: true, configured: false } } });
+  it('outside its window: listed but disabled with the window\'s message, and nothing preselected', async () => {
+    apiFn(s.serverProviders).mockResolvedValue(platformScheduledOff('self-hosted'));
     apiFn('getAskAvailability').mockResolvedValue(NOT_ANSWERING);
     s.mount();
-    await waitFor(() => expect(screen.getByLabelText('Provider')).toHaveValue('anthropic'));
-    expect(screen.getByRole('option', { name: /^Local model/ })).toBeDisabled();
-    expect(screen.getByText(/not responding\. Another provider was selected instead\./)).toBeInTheDocument();
+    const option = await screen.findByRole('option', { name: 'Platform model — unavailable' });
+    expect(option).toBeDisabled();
+    expect(screen.getByLabelText('Provider')).toHaveValue('');
+    expect(screen.getByText(CLOSED_MESSAGE)).toBeInTheDocument();
   });
 });

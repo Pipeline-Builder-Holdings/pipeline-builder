@@ -2,14 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The ask-model business-hours schedule: two CronJobs that scale the
- * self-hosted model to 1 at the start of the window and to 0 at the end.
+ * The self-hosted Platform model's schedule: two CronJobs that scale it to 1
+ * thirty minutes BEFORE the window (PLATFORM_MODEL_SCHEDULE_UP) opens and to 0
+ * fifteen minutes AFTER it (PLATFORM_MODEL_SCHEDULE_DOWN) closes. The window
+ * itself is resolved once by pb_platform_model_env (deploy/bin/platform-model.sh)
+ * and enforced by the services; platform-model-contract covers the resolver.
  *
- * On eks this is the largest single lever on the bill — ask-model owns a
+ * On eks this is the largest single lever on the bill — platform-model owns a
  * dedicated GPU node (~$587/month of g6.xlarge at 24/7), and scaling the Deployment
  * to 0 is what lets Karpenter take the node away. On ec2 it frees RAM on the
- * shared instance and saves nothing, which is why the two trees default the
- * knob differently.
+ * shared instance and saves nothing.
  *
  * Everything asserted here fails SILENTLY and EXPENSIVELY, which is the whole
  * reason it is a test:
@@ -19,19 +21,19 @@
  *     cleanly, and holds a GPU node overnight while making Ask unusable all
  *     day. Nothing else in the stack would notice.
  *   - AN INVERTED WINDOW (down before up). Same outcome, no error anywhere.
- *   - A PINNED `replicas` ON ask-model. With one, every apply of the tree
+ *   - A PINNED `replicas` ON platform-model. With one, every apply of the tree
  *     resets the count to 1 — so a deploy at 02:00 UTC brings the GPU node up
  *     and holds it until the next down-job. The schedule looks installed and
  *     silently does not hold.
- *   - A RENAMED SCALER. ec2's LEAN mode drops ask-model by passing the name
- *     `ask-model` to pb_lean_filter, which SUFFIX-matches (`^(names)(-.*)?$`).
- *     A CronJob called `model-scaler-up` escapes that and fires daily in a
- *     cluster that deliberately has no ask-model to scale.
+ *   - AN UNLABELLED SCALER. Off self-hosted, pb_platform_model_filter drops
+ *     every doc labelled app.kubernetes.io/component=platform-model and
+ *     pb_platform_model_prune deletes them by that label. A CronJob without it
+ *     escapes both and fires daily in a cluster with no platform-model to scale.
  *   - A MISSING SED TOKEN. The schedule is configured from .env, and `schedule`
  *     is a CronJob SPEC field, so it cannot come from a ConfigMap — it is
  *     substituted at apply time. A manifest token with no matching substitution
  *     in the apply script reaches the API server as the literal string
- *     `${ASK_SCHEDULE_UP}` and the apply fails; the reverse (a substitution for
+ *     `${PLATFORM_MODEL_SCALE_UP}` and the apply fails; the reverse (a substitution for
  *     a token nothing uses) is dead configuration an operator will still tune.
  *   - DRIFT between the two standalone copies, which is the standing hazard of
  *     this repo's no-shared-base rule.
@@ -44,12 +46,13 @@ type Doc = Record<string, any>;
 
 /** The two targets that ship the schedule, with the script that applies it. */
 const TARGETS = [
-  { target: 'deploy/aws/eks', applyScript: 'deploy/aws/eks/bin/setup.sh', envDefault: 'true' },
-  { target: 'deploy/aws/ec2', applyScript: 'deploy/aws/ec2/bin/startup.sh', envDefault: 'true' },
+  { target: 'deploy/aws/eks', applyScript: 'deploy/aws/eks/bin/setup.sh' },
+  { target: 'deploy/aws/ec2', applyScript: 'deploy/aws/ec2/bin/startup.sh' },
 ] as const;
 
-const SCHEDULE_FILE = 'k8s/ask-model-schedule.yaml';
-const TOKENS = ['ASK_SCHEDULE_UP', 'ASK_SCHEDULE_DOWN', 'ASK_SCHEDULE_SUSPEND', 'ASK_SCHEDULE_TIMEZONE'] as const;
+const SCHEDULE_FILE = 'k8s/platform-model-schedule.yaml';
+const TOKENS = ['PLATFORM_MODEL_SCALE_UP', 'PLATFORM_MODEL_SCALE_DOWN', 'PLATFORM_MODEL_SCHEDULE_SUSPEND', 'PLATFORM_MODEL_SCHEDULE_TIMEZONE'] as const;
+const LABEL = 'app.kubernetes.io/component';
 
 const docsOf = (target: string) => yamlDocs<Doc>(`${target}/${SCHEDULE_FILE}`);
 const cronOf = (docs: Doc[], name: string) => docs.find((d) => d.kind === 'CronJob' && d.metadata.name === name)!;
@@ -79,69 +82,71 @@ function envValue(env: string, k: string): string | undefined {
   return v !== undefined && /^(["']).*\1$/.test(v) ? v.slice(1, -1) : v;
 }
 
-describe.each(TARGETS)('$target — ask-model schedule', ({ target, applyScript, envDefault }) => {
+describe.each(TARGETS)('$target — platform-model schedule', ({ target, applyScript }) => {
   const docs = docsOf(target);
 
   it('ships all five documents (guards a vacuous pass)', () => {
     expect(docs.map((d) => `${d.kind}/${d.metadata.name}`).sort()).toEqual([
-      'CronJob/ask-model-down',
-      'CronJob/ask-model-up',
-      'Role/ask-model-scaler',
-      'RoleBinding/ask-model-scaler',
-      'ServiceAccount/ask-model-scaler',
+      'CronJob/platform-model-down',
+      'CronJob/platform-model-up',
+      'Role/platform-model-scaler',
+      'RoleBinding/platform-model-scaler',
+      'ServiceAccount/platform-model-scaler',
     ]);
   });
 
   it('is applied by the target (listed in the kustomization)', () => {
     // A manifest that is not in `resources:` is a file nobody renders.
-    expect(read(`${target}/k8s/kustomization.yaml`)).toContain('ask-model-schedule.yaml');
+    expect(read(`${target}/k8s/kustomization.yaml`)).toContain('platform-model-schedule.yaml');
   });
 
   it('scales UP to exactly 1 and DOWN to exactly 0, not the reverse', () => {
     // The failure this exists for: swapping them is invisible and holds a GPU
     // node overnight while leaving Ask unusable in working hours.
-    expect(replicaArg(cronOf(docs, 'ask-model-up'))).toBe(1);
-    expect(replicaArg(cronOf(docs, 'ask-model-down'))).toBe(0);
+    expect(replicaArg(cronOf(docs, 'platform-model-up'))).toBe(1);
+    expect(replicaArg(cronOf(docs, 'platform-model-down'))).toBe(0);
   });
 
-  it('targets the ask-model Deployment by name from both jobs', () => {
-    for (const name of ['ask-model-up', 'ask-model-down']) {
+  it('targets the platform-model Deployment by name from both jobs', () => {
+    for (const name of ['platform-model-up', 'platform-model-down']) {
       const args = scaleArgs(cronOf(docs, name));
-      expect(args).toContain('deployment/ask-model');
+      expect(args).toContain('deployment/platform-model');
       expect(args).toContain('pipeline-builder');
     }
   });
 
-  it('takes its window from .env, with no hardcoded cron left behind', () => {
-    const up = cronOf(docs, 'ask-model-up');
-    const down = cronOf(docs, 'ask-model-down');
-    expect(up.spec.schedule).toBe('${ASK_SCHEDULE_UP}');
-    expect(down.spec.schedule).toBe('${ASK_SCHEDULE_DOWN}');
-    // `suspend` carries the operator's on/off switch, inverted by
-    // pb_ask_schedule_env — sed cannot negate, so the polarity flip has to
+  it('takes its times from the resolved window, with no hardcoded cron left behind', () => {
+    const up = cronOf(docs, 'platform-model-up');
+    const down = cronOf(docs, 'platform-model-down');
+    // The SCALE times, not the window: pb_platform_model_env shifts the window
+    // -30/+15 minutes, which sed cannot do.
+    expect(up.spec.schedule).toBe('${PLATFORM_MODEL_SCALE_UP}');
+    expect(down.spec.schedule).toBe('${PLATFORM_MODEL_SCALE_DOWN}');
+    // `suspend` carries the resolved on/off switch, inverted by
+    // pb_platform_model_env — sed cannot negate, so the polarity flip has to
     // happen in the shell and this token must not be hand-written as a literal.
-    expect(up.spec.suspend).toBe('${ASK_SCHEDULE_SUSPEND}');
-    expect(down.spec.suspend).toBe('${ASK_SCHEDULE_SUSPEND}');
+    expect(up.spec.suspend).toBe('${PLATFORM_MODEL_SCHEDULE_SUSPEND}');
+    expect(down.spec.suspend).toBe('${PLATFORM_MODEL_SCHEDULE_SUSPEND}');
     // `spec.timeZone` is what makes a BUSINESS-HOURS window hold across
     // daylight saving. Without it the expressions are read as UTC, so an
     // 08:00-17:00 Eastern day is an hour late for the eight months the US is
-    // on EDT — and `api/ask-agent`'s own notice would name a window the cluster is
-    // not keeping, because it reads the same variable.
-    expect(up.spec.timeZone).toBe('${ASK_SCHEDULE_TIMEZONE}');
-    expect(down.spec.timeZone).toBe('${ASK_SCHEDULE_TIMEZONE}');
+    // on EDT — and the services' window would differ from the cluster's,
+    // because they read the same variable.
+    expect(up.spec.timeZone).toBe('${PLATFORM_MODEL_SCHEDULE_TIMEZONE}');
+    expect(down.spec.timeZone).toBe('${PLATFORM_MODEL_SCHEDULE_TIMEZONE}');
   });
 
   it('has every one of its tokens substituted by the apply script', () => {
     const script = read(applyScript);
     for (const token of TOKENS) {
-      // Unsubstituted, the literal `${ASK_SCHEDULE_UP}` reaches the API server
+      // Unsubstituted, the literal `${PLATFORM_MODEL_SCALE_UP}` reaches the API server
       // and the apply of the whole stream fails.
       expect([token, script.includes(`{${token}}|`)]).toEqual([token, true]);
     }
     // And the resolver runs BEFORE the apply, so a bad value fails the deploy
     // rather than being rejected as one doc partway through it.
-    expect(script).toContain('pb_ask_schedule_env');
-    expect(script.indexOf('pb_ask_schedule_env')).toBeLessThan(script.indexOf('pb_apply_manifests "$K8S_DIR"'));
+    expect(script).toMatch(/pb_platform_model_env "\$ENV_FILE" (eks|ec2) >\/dev\/null \|\| exit 1/);
+    expect(script.search(/pb_platform_model_env "\$ENV_FILE" (eks|ec2) >/)).toBeLessThan(script.indexOf('pb_apply_manifests "$K8S_DIR"'));
   });
 
   it('keeps the scaler RBAC least-privilege: one Deployment, by name', () => {
@@ -152,7 +157,7 @@ describe.each(TARGETS)('$target — ask-model schedule', ({ target, applyScript,
     expect(role.rules).toHaveLength(1);
     const [rule] = role.rules;
     expect(rule.apiGroups).toEqual(['apps']);
-    expect(rule.resourceNames).toEqual(['ask-model']);
+    expect(rule.resourceNames).toEqual(['platform-model']);
     expect([...rule.resources].sort()).toEqual(['deployments', 'deployments/scale']);
     // No `delete`, and nothing creating pods of its own choosing.
     expect([...rule.verbs].sort()).toEqual(['get', 'patch', 'update']);
@@ -163,19 +168,20 @@ describe.each(TARGETS)('$target — ask-model schedule', ({ target, applyScript,
     const sa = docs.find((d) => d.kind === 'ServiceAccount')!;
     expect(rb.roleRef.name).toBe(docs.find((d) => d.kind === 'Role')!.metadata.name);
     expect(rb.subjects).toEqual([{ kind: 'ServiceAccount', name: sa.metadata.name, namespace: 'pipeline-builder' }]);
-    for (const name of ['ask-model-up', 'ask-model-down']) {
+    for (const name of ['platform-model-up', 'platform-model-down']) {
       expect(cronOf(docs, name).spec.jobTemplate.spec.template.spec.serviceAccountName).toBe(sa.metadata.name);
     }
   });
 
-  it('names every document `ask-model…`, so ec2 LEAN drops them with ask-model', () => {
-    // pb_lean_filter matches `^(names)(-.*)?$` against the doc name, so the
-    // extra name `ask-model` only reaches these while they keep that prefix.
-    for (const d of docs) expect([d.metadata.name, /^ask-model(-.*)?$/.test(d.metadata.name)]).toEqual([d.metadata.name, true]);
+  it('names and LABELS every document platform-model, so a switch away filters and prunes them', () => {
+    for (const d of docs) {
+      expect([d.metadata.name, /^platform-model(-.*)?$/.test(d.metadata.name)]).toEqual([d.metadata.name, true]);
+      expect([d.metadata.name, d.metadata.labels?.[LABEL]]).toEqual([d.metadata.name, 'platform-model']);
+    }
   });
 
   it('runs the scalers unprivileged and read-only', () => {
-    for (const name of ['ask-model-up', 'ask-model-down']) {
+    for (const name of ['platform-model-up', 'platform-model-down']) {
       const pod = cronOf(docs, name).spec.jobTemplate.spec.template.spec;
       expect(pod.securityContext.runAsNonRoot).toBe(true);
       expect(pod.restartPolicy).toBe('Never');
@@ -188,50 +194,47 @@ describe.each(TARGETS)('$target — ask-model schedule', ({ target, applyScript,
     }
   });
 
-  it('leaves ask-model with NO pinned `replicas`, or the schedule does not hold', () => {
-    const dep = yamlDocs<Doc>(`${target}/k8s/ask-model.yaml`).find((d) => d.kind === 'Deployment' && d.metadata.name === 'ask-model')!;
+  it('leaves platform-model with NO pinned `replicas`, or the schedule does not hold', () => {
+    const dep = yamlDocs<Doc>(`${target}/k8s/platform-model.yaml`).find((d) => d.kind === 'Deployment' && d.metadata.name === 'platform-model')!;
     expect(dep).toBeDefined();
     // With `replicas` pinned, every apply of this tree resets the count and a
     // deploy inside the off-window silently brings the model back up.
     expect(dep.spec.replicas).toBeUndefined();
   });
 
-  it('declares the four knobs in .env.example, with a valid default window', () => {
+  it('declares the window in .env.example: backend default, quoted crons, an IANA zone', () => {
     const env = read(`${target}/.env.example`);
     const value = (k: string) => envValue(env, k);
-    // Uncommented, so an operator sees the live window without reading a manifest.
-    expect(value('ASK_SCHEDULE_ENABLED')).toBe(envDefault);
-    for (const k of ['ASK_SCHEDULE_UP', 'ASK_SCHEDULE_DOWN']) {
+    // Uncommented and EMPTY: the backend's default (off for bedrock, on for
+    // self-hosted), resolved by pb_platform_model_env.
+    expect(rawEnv(env, 'PLATFORM_MODEL_SCHEDULE_ENABLED')).toBe('');
+    for (const k of ['PLATFORM_MODEL_SCHEDULE_UP', 'PLATFORM_MODEL_SCHEDULE_DOWN']) {
       const v = value(k);
       expect([k, v]).not.toEqual([k, undefined]);
-      // Five fields, or the API server rejects it mid-apply.
-      expect([k, v!.trim().split(/\s+/)]).toEqual([k, expect.arrayContaining([expect.any(String)])]);
-      expect([k, v!.trim().split(/\s+/).length]).toEqual([k, 5]);
+      // `M H * * <days>`: the only shape the services can enforce.
+      expect([k, v]).toEqual([k, expect.stringMatching(/^\d{1,2} \d{1,2} \* \* \S+$/)]);
       // QUOTED. setup.sh `source`s the .env, and an unquoted `45 7 * * 1-5`
       // is an env-prefixed COMMAND: bash runs `7` and the provision dies with
       // ".env: line 962: 7: command not found".
       expect([k, rawEnv(env, k)]).toEqual([k, expect.stringMatching(/^(["']).*\1$/)]);
     }
-    // An IANA zone, never an abbreviation: "EST" is a fixed -05:00 offset, so a
-    // window written with it is an hour wrong for most of the year — and the
-    // API server rejects abbreviations anyway, mid-apply.
-    const tz = value('ASK_SCHEDULE_TIMEZONE');
-    expect(['ASK_SCHEDULE_TIMEZONE', tz]).not.toEqual(['ASK_SCHEDULE_TIMEZONE', undefined]);
+    // An IANA zone, never an abbreviation: "EST" is a fixed -05:00 offset.
+    const tz = value('PLATFORM_MODEL_SCHEDULE_TIMEZONE');
+    expect(['PLATFORM_MODEL_SCHEDULE_TIMEZONE', tz]).not.toEqual(['PLATFORM_MODEL_SCHEDULE_TIMEZONE', undefined]);
     expect(tz === 'UTC' || /^[A-Za-z_]+\/[A-Za-z_+-]/.test(tz!)).toBe(true);
   });
 
-  it('opens the window before it closes', () => {
+  it('opens the window before it closes, inside the scaling margins', () => {
     const env = read(`${target}/.env.example`);
-    const up = minuteOfDay(envValue(env, 'ASK_SCHEDULE_UP')!);
-    const down = minuteOfDay(envValue(env, 'ASK_SCHEDULE_DOWN')!);
-    // Only meaningful for plain numeric minute/hour fields; a range or step
-    // expression is the operator's business.
-    if (up === null || down === null) return;
+    const up = minuteOfDay(envValue(env, 'PLATFORM_MODEL_SCHEDULE_UP')!)!;
+    const down = minuteOfDay(envValue(env, 'PLATFORM_MODEL_SCHEDULE_DOWN')!)!;
     expect(up).toBeLessThan(down);
+    expect(up).toBeGreaterThanOrEqual(30);
+    expect(down).toBeLessThanOrEqual(23 * 60 + 44);
   });
 });
 
-describe('ask-model schedule — the two standalone copies do not drift', () => {
+describe('platform-model schedule — the two standalone copies do not drift', () => {
   it('renders byte-identical DOCUMENTS in eks and ec2 (headers may differ)', () => {
     // The trees are deliberately standalone (no shared kustomize base), so a
     // drift test is the only thing keeping the specs in step. The prose headers
@@ -240,21 +243,16 @@ describe('ask-model schedule — the two standalone copies do not drift', () => 
     expect(ec2).toEqual(eks);
   });
 
-  it('is dropped whole by LEAN, CronJobs included', () => {
-    // The bug this caught: pb_lean_filter's kind list had no CronJob, so ec2's
-    // `LEAN=1 … ask-model` dropped the Deployment and the ServiceAccount but
-    // KEPT both CronJobs — firing daily against a ServiceAccount that no
-    // longer existed, to scale a Deployment that was never applied.
-    const filter = read('deploy/bin/k8s-resources.sh');
-    const kinds = filter.match(/kd ~ \/\^\(([^)]*)\)\$\//)![1].split('|');
-    expect(kinds).toContain('CronJob');
-    expect(kinds).toContain('ServiceAccount');
-    expect(kinds).toContain('Role');
+  it('is deleted whole on a switch away, CronJobs and RBAC included', () => {
+    // The bug this kind of list once had: a kind missing from the delete leaves
+    // CronJobs firing daily against a ServiceAccount that no longer exists.
+    const prune = read('deploy/bin/k8s-resources.sh').match(/delete (\S+) -n "\$PB_NAMESPACE" -l app\.kubernetes\.io\/component=platform-model/)![1].split(',');
+    for (const k of ['cronjob', 'sa', 'role', 'rolebinding']) expect(prune).toContain(k);
   });
 });
 
-describe('ask-model schedule — the scaler can reach the API server', () => {
-  // The bug this caught (2026-11-23): the scaler pods (`app: ask-model-scaler`)
+describe('platform-model schedule — the scaler can reach the API server', () => {
+  // The bug this caught (2026-11-23): the scaler pods (`app: platform-model-scaler`)
   // were in no kube-API egress policy, so `kubectl scale` timed out on the TLS
   // handshake to 10.100.0.1:443 and the GPU was never scaled down. On eks the
   // generated allow-kube-api-endpoints (setup.sh) is needed as well: the
@@ -266,7 +264,7 @@ describe('ask-model schedule — the scaler can reach the API server', () => {
   };
 
   it.each(TARGETS.map((t) => t.target))('%s allow-kube-api-egress selects the scaler pods', (target) => {
-    const label = cronOf(docsOf(target), 'ask-model-down').spec.jobTemplate.spec.template.metadata.labels.app;
+    const label = cronOf(docsOf(target), 'platform-model-down').spec.jobTemplate.spec.template.metadata.labels.app;
     expect(apiEgressApps(target)).toContain(label);
   });
 
@@ -279,18 +277,17 @@ describe('ask-model schedule — the scaler can reach the API server', () => {
 });
 
 /**
- * The window is READ IN ASK_SCHEDULE_TIMEZONE (spec.timeZone, default
+ * The window is READ IN PLATFORM_MODEL_SCHEDULE_TIMEZONE (spec.timeZone, default
  * America/New_York), so prose that still calls it "07:45-17:00 UTC" tells an
  * operator the GPU comes up five hours earlier than it does — and the older
  * "CronJob carries no timezone" note tells them to convert a time that is
- * already local. The docs also state the ENABLED default, which the two
- * .env.example files set.
+ * already local.
  */
-describe('ask-model schedule — the prose matches the timezone-aware window', () => {
+describe('platform-model schedule — the prose matches the timezone-aware window', () => {
   const PROSE = [
     'deploy/bin/k8s-resources.sh',
     'deploy/aws/eks/.env.example', 'deploy/aws/ec2/.env.example',
-    'deploy/aws/eks/k8s/ask-model-schedule.yaml', 'deploy/aws/ec2/k8s/ask-model-schedule.yaml',
+    'deploy/aws/eks/k8s/platform-model-schedule.yaml', 'deploy/aws/ec2/k8s/platform-model-schedule.yaml',
     'deploy/aws/eks/k8s/kustomization.yaml', 'deploy/aws/eks/cluster/nodepool.yaml',
     'docs/environment-variables.md', 'docs/aws-deployment.md',
   ];
@@ -300,14 +297,8 @@ describe('ask-model schedule — the prose matches the timezone-aware window', (
     expect(text.match(/\d\d:\d\d-\d\d:\d\d UTC|CronJob carries no timezone/g)).toBeNull();
   });
 
-  it('docs/environment-variables.md states the ASK_SCHEDULE_ENABLED default both .env.example files ship', () => {
-    expect(TARGETS.every((t) => t.envDefault === 'true')).toBe(true);
-    const row = read('docs/environment-variables.md').split('\n').find((l) => l.startsWith('| `ASK_SCHEDULE_ENABLED` |'))!;
-    expect(row).toContain('Defaults to `true` on both AWS targets');
-  });
-
   it('no longer claims a failed scale-up goes unalerted (kube-state-metrics runs on both AWS targets)', () => {
-    for (const file of ['docs/environment-variables.md', 'deploy/aws/eks/k8s/ask-model-schedule.yaml', 'deploy/aws/ec2/k8s/ask-model-schedule.yaml']) {
+    for (const file of ['docs/environment-variables.md', 'deploy/aws/eks/k8s/platform-model-schedule.yaml', 'deploy/aws/ec2/k8s/platform-model-schedule.yaml']) {
       expect([file, /no kube-state-metrics|neither tree runs kube-state-metrics/.test(read(file))]).toEqual([file, false]);
     }
   });

@@ -15,7 +15,7 @@
  *    a degraded answer must read as "no signal", never as "they are fine".
  */
 
-import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { describe, it, expect, jest, beforeEach, afterEach } from '@jest/globals';
 import { stubModule } from '@pipeline-builder/api-core/testing';
 import { LIVE_SUPPORT_CASE_STATUSES } from '@pipeline-builder/api-core/wire-vocabulary';
 import type { SQL } from 'drizzle-orm';
@@ -70,13 +70,26 @@ function chain(): unknown {
  * feature — "the signal is broken" against "this account is happy".
  */
 const emitCounter = jest.fn<(name: string, labels?: Record<string, string>, value?: number) => void>();
+const actualApiCore = jest.requireActual('@pipeline-builder/api-core') as Record<string, unknown>;
 jest.unstable_mockModule('@pipeline-builder/api-core', () => stubModule('@pipeline-builder/api-core', {
   emitCounter,
+  // The real env readers, so config.ts (OFFERS_SENTIMENT_*) reads the environment.
+  envInt: actualApiCore.envInt,
+  envStr: actualApiCore.envStr,
+  envBool: actualApiCore.envBool,
+  MAX_TIMER_MS: actualApiCore.MAX_TIMER_MS,
+  DEFAULT_LEADER_LOCK_TTL_MS: actualApiCore.DEFAULT_LEADER_LOCK_TTL_MS,
+  // No Redis here: the cap's own suite drives both backends.
+  createEnvRedisClient: () => null,
+  incrWindow: actualApiCore.incrWindow,
   createLogger: () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }),
   errorMessage: (e: unknown) => String(e),
   // A real vocabulary, not a stub: the case query spreads it.
   LIVE_SUPPORT_CASE_STATUSES,
 }));
+/** `ai_requests_total`, through api-server's metric sink. */
+const incCounter = jest.fn<(name: string, labels?: Record<string, string>, value?: number) => void>();
+jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', { incCounter }));
 jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@pipeline-builder/pipeline-data', {
   runWithTenantContext: (_ctx: unknown, fn: () => unknown) => fn(),
   withTenantTxRead: (fn: (tx: unknown) => unknown) => fn({ select: () => chain() }),
@@ -251,16 +264,89 @@ describe('it degrades, never throws', () => {
     });
   });
 
-  it('spends the PLATFORM key, never the account\'s', async () => {
+  it('runs on the Platform model, named by nobody: no org, no key, no customer quota', async () => {
     queueSelect([{ threadId: 't1' }]);
     queueSelect([{ subject: 's', content: 'hello' }]);
-    resolveModelSelection.mockReturnValueOnce({ model: {}, provider: 'anthropic', modelId: 'm', keySource: 'platform' });
+    resolveModelSelection.mockReturnValueOnce({ model: {}, provider: 'openai-compatible', modelId: 'local', keySource: 'platform' });
     generateText.mockResolvedValueOnce({ output: { frustrated: false, confidence: 0.9 } });
-    await frustrationSignalFor('org-1');
-    // No org id, no key: metering an account's own aiCalls — or billing its own
-    // provider key — to decide whether to sell to it would charge the customer
-    // for being marketed at.
+    const signal = await frustrationSignalFor('org-1');
     expect(resolveModelSelection).toHaveBeenLastCalledWith({});
+    expect(signal).toMatchObject({ degraded: false, frustrated: false, confidence: 0.9 });
+  });
+
+  it('meters each call as internal Platform model usage: ai_requests_total{route="offers-sentiment",key_source="platform"}', async () => {
+    queueSelect([{ threadId: 't1' }]);
+    queueSelect([{ subject: 's', content: 'hello' }]);
+    resolveModelSelection.mockReturnValueOnce({ model: {}, provider: 'platform-bedrock', modelId: 'us.anthropic.claude-haiku-5-5', keySource: 'platform' });
+    generateText.mockResolvedValueOnce({ output: { frustrated: true, confidence: 0.7 } });
+    await frustrationSignalFor('org-1');
+    expect(incCounter).toHaveBeenCalledWith('ai_requests_total', {
+      route: 'offers-sentiment', provider: 'platform-bedrock', model: 'us.anthropic.claude-haiku-5-5', outcome: 'success', key_source: 'platform',
+    });
+    // No customer attribution on the metric.
+    expect(JSON.stringify(incCounter.mock.calls)).not.toContain('org-1');
+  });
+
+  it('meters a failed call as an error', async () => {
+    queueSelect([{ threadId: 't1' }]);
+    queueSelect([{ subject: 's', content: 'hello' }]);
+    resolveModelSelection.mockReturnValueOnce({ model: {}, provider: 'openai-compatible', modelId: 'local', keySource: 'platform' });
+    generateText.mockRejectedValueOnce(new Error('down'));
+    await frustrationSignalFor('org-1');
+    expect(incCounter).toHaveBeenCalledWith('ai_requests_total', expect.objectContaining({ route: 'offers-sentiment', outcome: 'error', key_source: 'platform' }));
+  });
+
+  it.each([
+    ['disabled or out of hours (409 AI_PROVIDER_REQUIRED)', Object.assign(new Error('choose a provider'), { statusCode: 409, code: 'AI_PROVIDER_REQUIRED' })],
+    ['scheduled off (503)', Object.assign(new Error('off'), { statusCode: 503, code: 'PLATFORM_MODEL_SCHEDULED_OFF' })],
+  ])('degrades while the Platform model is %s, with no call made or metered', async (_label, error) => {
+    queueSelect([{ threadId: 't1' }]);
+    queueSelect([{ subject: 's', content: 'hello' }]);
+    resolveModelSelection.mockImplementationOnce(() => { throw error; });
+    const signal = await frustrationSignalFor('org-1');
+    expect(signal).toMatchObject({ degraded: true, frustrated: false });
+    expect(generateText).not.toHaveBeenCalled();
+    expect(incCounter).not.toHaveBeenCalled();
+    expect(emitCounter).toHaveBeenCalledWith('offers_sentiment_total', { outcome: 'platform_unavailable' });
+  });
+
+  it('never runs on anything but the Platform model', async () => {
+    queueSelect([{ threadId: 't1' }]);
+    queueSelect([{ subject: 's', content: 'hello' }]);
+    resolveModelSelection.mockReturnValueOnce({ model: {}, provider: 'anthropic', modelId: 'm', keySource: 'org' });
+    const signal = await frustrationSignalFor('org-1');
+    expect(signal).toMatchObject({ degraded: true });
+    expect(generateText).not.toHaveBeenCalled();
+  });
+});
+
+describe('the switch and the hourly cap', () => {
+  beforeEach(() => { built.length = 0; selectQueue.length = 0; });
+  afterEach(() => { delete process.env.OFFERS_SENTIMENT_ENABLED; });
+
+  it('OFFERS_SENTIMENT_ENABLED=false: no support text is read and no model is asked', async () => {
+    process.env.OFFERS_SENTIMENT_ENABLED = 'false';
+    const signal = await frustrationSignalFor('org-1');
+    expect(signal).toMatchObject({ degraded: true, frustrated: false, sampled: 0 });
+    expect(built).toHaveLength(0);
+    expect(resolveModelSelection).not.toHaveBeenCalled();
+    expect(emitCounter).toHaveBeenCalledWith('offers_sentiment_total', { outcome: 'disabled' });
+  });
+
+  it('over the hourly cap: degraded as rate_capped, no model call', async () => {
+    queueSelect([{ threadId: 't1' }]);
+    queueSelect([{ subject: 's', content: 'hello' }]);
+    const signal = await frustrationSignalFor('org-1', { cap: { take: async () => false } });
+    expect(signal).toMatchObject({ degraded: true, frustrated: false, sampled: 1 });
+    expect(resolveModelSelection).not.toHaveBeenCalled();
+    expect(emitCounter).toHaveBeenCalledWith('offers_sentiment_total', { outcome: 'rate_capped' });
+  });
+
+  it('takes one slot of the cap only when there is text to read', async () => {
+    const take = jest.fn(async () => true);
+    queueSelect([]);
+    await frustrationSignalFor('org-1', { cap: { take } });
+    expect(take).not.toHaveBeenCalled();
   });
 });
 
@@ -284,7 +370,7 @@ describe('the sentiment outcome counter', () => {
   it('labels a provider failure as ai_failed, distinctly from a bad read', async () => {
     queueSelect([{ threadId: 't1' }]);
     queueSelect([{ subject: 's', content: 'still waiting' }]);
-    resolveModelSelection.mockImplementationOnce(() => ({ provider: 'anthropic', model: 'm' }));
+    resolveModelSelection.mockImplementationOnce(() => ({ provider: 'openai-compatible', model: {}, modelId: 'local', keySource: 'platform' }));
     generateText.mockImplementationOnce(() => Promise.reject(new Error('provider down')));
     await frustrationSignalFor('org-1');
     expect(emitCounter).toHaveBeenCalledWith('offers_sentiment_total', { outcome: 'ai_failed' });

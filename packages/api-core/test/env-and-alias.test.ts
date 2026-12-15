@@ -11,7 +11,7 @@ import {
 } from '../src/utils/alias-resolver.js';
 import {
   assertEnvValid, envBool, envBoolStrict, envFloat, envFloatStrict, envInt, envIntStrict, envJson, envList, envOneOf, envOneOfStrict,
-  envParsed, envProblems, envStr, resetEnvProblems,
+  envParsed, envProblems, envStr, recordEnvProblem, resetEnvProblems,
 } from '../src/utils/env.js';
 
 const ENV_KEYS = ['T_INT', 'T_BOOL', 'T_STR', 'T_ENUM', 'T_FLOAT', 'T_LIST', 'T_JSON', 'T_PARSED', 'SUPPORT_ALIASES'];
@@ -206,5 +206,14 @@ describe('support alias resolver', () => {
     const r = resolveRecipientAlias('org-123');
     expect(r.wasAlias).toBe(false);
     expect(r.resolvedOrgId).toBe('org-123');
+  });
+});
+
+describe('recordEnvProblem', () => {
+  it('records a cross-setting problem a single reader cannot see, refusing the boot', () => {
+    recordEnvProblem('T_STR', 'T_STR is set while T_BOOL is off');
+    recordEnvProblem('T_STR', 'a second message for the same name is dropped');
+    expect(envProblems().get('T_STR')).toBe('T_STR is set while T_BOOL is off');
+    expect(() => assertEnvValid()).toThrow(/T_STR is set while T_BOOL is off/);
   });
 });

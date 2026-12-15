@@ -162,8 +162,8 @@ export default function AIPluginBuilderTab({ canPublish, disabled, onCreated, on
       setError('Please enter a description of your plugin.');
       return;
     }
-    if (!ai.selectedProvider || !ai.selectedModel) {
-      setError('Please select a provider and model.');
+    if (!ai.ready) {
+      setError(ai.missing ?? 'Choose an AI provider and model.');
       return;
     }
     setSuccess(null);
@@ -173,12 +173,10 @@ export default function AIPluginBuilderTab({ canPublish, disabled, onCreated, on
     setDockerfileViolations([]);
     setServed(null);
 
-    const keyToUse = ai.customApiKey.trim() || undefined;
-
     await generate<PluginGenerationDone<GeneratedConfig>>({
       stream: (signal) => (routesViaAskAgent(ai.selectedProvider)
         ? streamAgentDraft('plugin', prompt.trim(), ai.selectedModel, { signal })
-        : api.streamPluginGeneration(prompt.trim(), ai.selectedProvider, ai.selectedModel, { apiKey: keyToUse, signal })),
+        : api.streamPluginGeneration(prompt.trim(), ai.selectedProvider, ai.selectedModel, { ...ai.credentials, signal })),
       onDone: (data) => {
         setGeneratedConfig(data.config);
         setGeneratedDockerfile(data.dockerfile);
@@ -271,7 +269,7 @@ export default function AIPluginBuilderTab({ canPublish, disabled, onCreated, on
           </p>
           <Button
             onClick={handleGenerate}
-            disabled={disabled || isWorking || ai.aiDisabled || quotaBlocked || !prompt.trim()}
+            disabled={disabled || isWorking || ai.aiDisabled || !ai.ready || quotaBlocked || !prompt.trim()}
           >
             {generating ? (
               <>

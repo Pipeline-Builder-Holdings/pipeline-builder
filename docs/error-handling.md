@@ -52,7 +52,9 @@ A thrown value that is **not** an `AppError` becomes `500 INTERNAL_ERROR` with t
 | `ConcurrencyConflictError` | 412 | `PRECONDITION_FAILED` — an optimistic-concurrency write lost; `details` carries `expectedUpdatedAt` / `currentUpdatedAt`. System org: replacing a toolchain release's canary set (`PUT /plugins/toolchain/releases/:v/rollout`, body `{ orgIds, expectedOrgIds }`) when the stored set is not `expectedOrgIds` — another operator changed it; nothing is written and `details.currentOrgIds` holds the set as it is now |
 | `AIDisabledError` | 403 | `AI_DISABLED` — the organization switched AI features off |
 | `AIOutputInvalidError` | 502 | `AI_OUTPUT_INVALID` — the AI model answered, but not with a usable result (see [AI generation codes](#ai-generation-codes)) |
-| `AIConfigurationError` | 503 (default) | `SERVICE_UNAVAILABLE` (default) — an AI request can't be served as asked (the org's own provider key won't load, nothing is configured); thrown instead of falling back to the platform key |
+| `AIConfigurationError` | 503 (default) | `SERVICE_UNAVAILABLE` (default) — an AI request can't be served as asked (the org's own provider key won't load, nothing is configured); it never falls back to another key or provider |
+| `AIProviderRequiredError` | 409 | `AI_PROVIDER_REQUIRED` — the request named no provider while the Platform model is disabled or outside its window (`details.resumesAt` when scheduled off) |
+| `PlatformModelScheduledOffError` | 503 | `PLATFORM_MODEL_SCHEDULED_OFF` — the request named the Platform model outside its window (`details.resumesAt`) |
 | `AppError` (base) | *explicit* | *explicit* |
 
 `AppError` is the escape hatch for a one-off `(status, code, message, details?)`. Every `code` has a default status in `ErrorCodeStatus` (`packages/api-core/src/types/error-codes.ts`); the subclasses take their status from there.
@@ -106,6 +108,9 @@ Every AI generation (pipeline from a prompt, from a Git URL, refine; plugin; JSO
 
 | `code` | Status | When |
 |--------|:------:|------|
+| `AI_PROVIDER_REQUIRED` | 409 | The request named no provider while the Platform model is unavailable: disabled ("This platform has no model of its own — choose an AI provider and key.") or outside its schedule window ("The platform model is off right now (back at 07:45 EST) — choose an AI provider and key.", with `details.resumesAt`). Nothing is reserved. Name a provider; its key is your organization's saved one or the `apiKey` you send. An organization's saved key is never picked implicitly |
+| `PLATFORM_MODEL_SCHEDULED_OFF` | 503 | The request named the Platform model outside its schedule window ("The platform model runs 07:45-17:00 EST, Monday to Friday, and is off right now; back at 07:45"), with `details.resumesAt`. Nothing is reserved. A BYOK provider is never affected |
+| `INTERNAL_ERROR` (provider 401/403) | 502 | The provider refused the credential. On your own or your organization's key: "The AI provider rejected the API key used for this request. Check the key in Settings, or the one you supplied." On the Platform model: "The platform model's access is not configured; an operator must check its Bedrock grant." — an operator problem, not yours |
 | `AI_OUTPUT_INVALID` | 502 | The model answered, but not with a usable pipeline or plugin. `details.reason` says why, and the message says what to do: `truncated` (the answer was cut off at the output limit), `invalid-json` (it was not valid JSON), `schema-mismatch` (it did not match the pipeline or plugin format), `no-output` (the model returned nothing), `context-overflow` (the request was larger than the self-hosted model's context window, `OPENAI_COMPATIBLE_CONTEXT_TOKENS`). The `invalid-json` and `schema-mismatch` messages name the model and suggest a larger or more capable one. The service log line carries the request id, provider, model, finish reason, output length, token counts and, for a schema mismatch, the failing paths and issue codes; it never carries the model's text, the prompt or any value. An Ask draft that a generator refused this way is declined with the same advice |
 
 ## Plugin ecosystem codes

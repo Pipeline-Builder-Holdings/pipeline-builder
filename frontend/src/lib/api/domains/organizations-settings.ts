@@ -5,6 +5,16 @@ import type { ApiCore } from '../core';
 import type { ApiResponse, OrgAIConfig } from '@/types';
 
 /**
+ * The `PUT /organization/ai-config` body: a key per BYOK provider id (`null` or
+ * `''` removes it), the Amazon Bedrock key's region, and/or the org's AI switch.
+ */
+export interface OrgAIConfigUpdate {
+  [provider: string]: string | null | boolean | OrgAIConfigUpdate['regions'] | undefined;
+  regions?: { 'amazon-bedrock'?: string | null };
+  aiEnabled?: boolean;
+}
+
+/**
  * Org settings that are neither identity nor security policy: the AI
  * provider configuration, the setup-guide popup state, and the org's support
  * contacts.
@@ -16,11 +26,12 @@ export function organizationSettingsApi(core: ApiCore) {
       return core.request<ApiResponse<OrgAIConfig>>('/api/organization/ai-config', { signal: opts?.signal });
     },
 
-    /** Update org AI provider keys (`provider: key | null`) and/or the org's AI
-     *  switch (`aiEnabled`). Step-up-gated server-side (persists provider secrets,
-     *  and turns AI on/off for the whole org), so the caller forwards a
-     *  `stepUpToken` obtained via StepUpModal. */
-    updateOrgAIConfig: async (data: { aiEnabled?: boolean } & Record<string, string | boolean | null | undefined>, stepUpToken?: string) => {
+    /** Update org AI provider keys (`provider: key | null`), the Amazon Bedrock
+     *  key's region (`regions['amazon-bedrock']`, required with a Bedrock key)
+     *  and/or the org's AI switch (`aiEnabled`). Step-up-gated server-side
+     *  (persists provider secrets, and turns AI on/off for the whole org), so the
+     *  caller forwards a `stepUpToken` obtained via StepUpModal. */
+    updateOrgAIConfig: async (data: OrgAIConfigUpdate, stepUpToken?: string) => {
       return core.request<ApiResponse<OrgAIConfig>>('/api/organization/ai-config', {
         method: 'PUT',
         body: JSON.stringify(data),

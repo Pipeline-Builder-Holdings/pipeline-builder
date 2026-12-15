@@ -17,7 +17,7 @@
 
 import { describe, it, expect, jest } from '@jest/globals';
 import type { Response } from 'express';
-import { AIConfigurationError, AIDisabledError, AIOutputInvalidError } from '../src/errors/app-errors.js';
+import { AIConfigurationError, AIDisabledError, AIOutputInvalidError, AIProviderRequiredError, PlatformModelScheduledOffError } from '../src/errors/app-errors.js';
 import { handleAIError } from '../src/helpers/sse-helpers.js';
 import { ErrorCode } from '../src/types/error-codes.js';
 
@@ -39,6 +39,7 @@ describe('handleAIError — configuration failures', () => {
       res,
       new AIConfigurationError('AI is not configured: no provider API key is set and OPENAI_COMPATIBLE_BASE_URL is unset.', 500, ErrorCode.INTERNAL_ERROR),
       'The assistant failed to respond',
+      undefined,
     );
 
     // The env var names are the actionable part — and they are KEYS, never values.
@@ -49,7 +50,7 @@ describe('handleAIError — configuration failures', () => {
 
   it('answers a configuration-shaped message that is NOT ours with a fixed sentence, not its text', () => {
     const res = mockRes();
-    handleAIError(res, 'AI provider "anthropic" is not configured. Set the corresponding API key environment variable.', 'fallback');
+    handleAIError(res, 'AI provider "anthropic" is not configured. Set the corresponding API key environment variable.', 'fallback', undefined);
     expect(res.statusCode).toBe(500);
     expect(res.body.message).toMatch(/^AI is not configured correctly/);
     expect(res.body.message).not.toContain('anthropic');
@@ -57,20 +58,20 @@ describe('handleAIError — configuration failures', () => {
 
   it('still uses the caller fallback for an unrelated failure', () => {
     const res = mockRes();
-    handleAIError(res, 'socket hang up', 'The assistant failed to respond');
+    handleAIError(res, 'socket hang up', 'The assistant failed to respond', undefined);
     expect(res.body.message).toBe('The assistant failed to respond');
   });
 
   it('maps an unavailable model to a 400 rather than a 500', () => {
     const res = mockRes();
-    handleAIError(res, 'model "x" is not available for provider "y"', 'fallback');
+    handleAIError(res, 'model "x" is not available for provider "y"', 'fallback', undefined);
     expect(res.statusCode).toBe(400);
   });
 
   it('writes an SSE error event once the stream has started', () => {
     // Mid-stream there is no status code left to set — the turn has begun.
     const res = mockRes(true);
-    handleAIError(res, 'AI is not configured: …', 'fallback');
+    handleAIError(res, 'AI is not configured: …', 'fallback', undefined);
     expect(res.written.join('')).toContain('"type":"error"');
     expect(res.end).toHaveBeenCalled();
   });
@@ -86,7 +87,7 @@ describe('handleAIError — provider failures map on STATUS, with a sanitized me
 
   it('429 → 429 with the provider\'s Retry-After, never the provider text', () => {
     const res = mockRes();
-    handleAIError(res, providerError(429, LEAK, { 'retry-after': '17' }), 'fallback');
+    handleAIError(res, providerError(429, LEAK, { 'retry-after': '17' }), 'fallback', undefined);
     expect(res.statusCode).toBe(429);
     expect(res.headers['Retry-After']).toBe('17');
     expect(res.body.code).toBe('RATE_LIMIT_EXCEEDED');
@@ -97,7 +98,7 @@ describe('handleAIError — provider failures map on STATUS, with a sanitized me
   it('529 (overloaded) and 5xx → 503', () => {
     for (const status of [529, 500, 502, 503]) {
       const res = mockRes();
-      handleAIError(res, providerError(status, LEAK), 'fallback');
+      handleAIError(res, providerError(status, LEAK), 'fallback', undefined);
       expect(res.statusCode).toBe(503);
       expect(JSON.stringify(res.body)).not.toContain('req_abc');
     }
@@ -105,20 +106,37 @@ describe('handleAIError — provider failures map on STATUS, with a sanitized me
 
   it('a provider 401 is NOT mistaken for a configuration message, though its text says "API key"', () => {
     const res = mockRes();
-    handleAIError(res, providerError(401, 'invalid x-api-key: sk-ant-REDACTME'), 'fallback');
+    handleAIError(res, providerError(401, 'invalid x-api-key: sk-ant-REDACTME'), 'fallback', undefined);
     expect(res.statusCode).toBe(502);
     expect(JSON.stringify(res.body)).not.toContain('sk-ant');
   });
 
+  it('a 401/403 on the PLATFORM model names the operator\'s grant, never the tenant\'s key', () => {
+    for (const status of [401, 403]) {
+      const res = mockRes();
+      handleAIError(res, providerError(status, LEAK), 'fallback', 'platform');
+      expect(res.statusCode).toBe(502);
+      expect(res.body.message).toBe('The platform model\'s access is not configured; an operator must check its Bedrock grant.');
+    }
+  });
+
+  it('a 401/403 on an org or request key keeps "check your key"', () => {
+    for (const keySource of ['org', 'request', undefined] as const) {
+      const res = mockRes();
+      handleAIError(res, providerError(403, LEAK), 'fallback', keySource);
+      expect(res.body.message).toMatch(/rejected the API key/);
+    }
+  });
+
   it('a timeout signal → 504', () => {
     const res = mockRes();
-    handleAIError(res, Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' }), 'fallback');
+    handleAIError(res, Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' }), 'fallback', undefined);
     expect(res.statusCode).toBe(504);
   });
 
   it('the SSE error frame carries the sanitized message, never the raw provider text', () => {
     const res = mockRes(true);
-    handleAIError(res, providerError(529, LEAK, { 'retry-after': '3' }), 'fallback');
+    handleAIError(res, providerError(529, LEAK, { 'retry-after': '3' }), 'fallback', undefined);
     const frame = res.written.join('');
     expect(frame).toContain('"type":"error"');
     expect(frame).toContain('"status":503');
@@ -133,7 +151,7 @@ describe('handleAIError — provider failures map on STATUS, with a sanitized me
     // status is the only safe part of that refusal: the body carries org ids,
     // request ids and the prompt.
     const res = mockRes();
-    handleAIError(res, providerError(400, LEAK), 'The assistant failed to respond');
+    handleAIError(res, providerError(400, LEAK), 'The assistant failed to respond', undefined);
     expect(res.statusCode).toBe(502);
     expect(res.body.message).toContain('HTTP 400');
     expect(res.body.message).toContain('The assistant failed to respond');
@@ -143,18 +161,18 @@ describe('handleAIError — provider failures map on STATUS, with a sanitized me
 
   it('an unrelated Error gets the fallback with NO details (the raw message stays in the log)', () => {
     const res = mockRes();
-    handleAIError(res, new Error('stack-ish internal text'), 'The assistant failed to respond');
+    handleAIError(res, new Error('stack-ish internal text'), 'The assistant failed to respond', undefined);
     expect(res.body.message).toBe('The assistant failed to respond');
     expect(res.body.details).toBeUndefined();
   });
 
   it('AppErrors keep their own status and message (AI switched off, org key unloadable)', () => {
     const off = mockRes();
-    handleAIError(off, new AIDisabledError(), 'fallback');
+    handleAIError(off, new AIDisabledError(), 'fallback', undefined);
     expect(off.statusCode).toBe(403);
     expect(off.body.code).toBe('AI_DISABLED');
     const key = mockRes();
-    handleAIError(key, new AIConfigurationError('The organization\'s anthropic API key could not be loaded'), 'fallback');
+    handleAIError(key, new AIConfigurationError('The organization\'s anthropic API key could not be loaded'), 'fallback', undefined);
     expect(key.statusCode).toBe(503);
     expect(key.body.message).toContain('could not be loaded');
   });
@@ -169,7 +187,7 @@ describe('handleAIError — an answer that is not a usable structured result', (
 
   it('answers 502 AI_OUTPUT_INVALID with its own message, never the caller fallback', () => {
     const res = mockRes();
-    handleAIError(res, error(), 'Failed to generate pipeline from URL');
+    handleAIError(res, error(), 'Failed to generate pipeline from URL', undefined);
     expect(res.statusCode).toBe(502);
     expect(res.body.code).toBe('AI_OUTPUT_INVALID');
     expect(res.body.message).toMatch(/didn't match the pipeline format/);
@@ -179,11 +197,39 @@ describe('handleAIError — an answer that is not a usable structured result', (
 
   it('carries the same code and message on the SSE error event', () => {
     const res = mockRes(true);
-    handleAIError(res, error(), 'Failed to stream pipeline configuration');
+    handleAIError(res, error(), 'Failed to stream pipeline configuration', undefined);
     const frame = res.written.join('');
     expect(frame).toContain('"code":"AI_OUTPUT_INVALID"');
     expect(frame).toContain('"status":502');
     expect(frame).toContain("didn't match the pipeline format");
     expect(frame).not.toContain('synth.source');
+  });
+});
+
+describe('handleAIError — the Platform model\'s availability', () => {
+  it('AI_PROVIDER_REQUIRED (409) carries resumesAt in its details, over HTTP and SSE', () => {
+    const err = new AIProviderRequiredError('The platform model is off right now (back at 07:45 EST) — choose an AI provider and key.', { resumesAt: '2026-12-15T12:45:00.000Z' });
+    expect(err.statusCode).toBe(409);
+    expect(err.code).toBe(ErrorCode.AI_PROVIDER_REQUIRED);
+    const res = mockRes();
+    handleAIError(res, err, 'fallback', undefined);
+    expect(res.statusCode).toBe(409);
+    expect(res.body.code).toBe('AI_PROVIDER_REQUIRED');
+    expect(res.body.details).toEqual({ resumesAt: '2026-12-15T12:45:00.000Z' });
+
+    const sse = mockRes(true);
+    handleAIError(sse, err, 'fallback', undefined);
+    expect(sse.written.join('')).toContain('"details":{"resumesAt":"2026-12-15T12:45:00.000Z"}');
+  });
+
+  it('PLATFORM_MODEL_SCHEDULED_OFF is a 503 with its own code and resumesAt', () => {
+    const err = new PlatformModelScheduledOffError('The platform model runs 07:45-17:00 EST and is off right now; back at 07:45', '2026-12-15T12:45:00.000Z');
+    expect(err.statusCode).toBe(503);
+    expect(err.code).toBe(ErrorCode.PLATFORM_MODEL_SCHEDULED_OFF);
+    expect(err.details).toEqual({ resumesAt: '2026-12-15T12:45:00.000Z' });
+    const res = mockRes();
+    handleAIError(res, err, 'fallback', 'platform');
+    expect(res.statusCode).toBe(503);
+    expect(res.body.code).toBe('PLATFORM_MODEL_SCHEDULED_OFF');
   });
 });

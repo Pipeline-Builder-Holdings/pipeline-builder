@@ -291,7 +291,7 @@ describe('ai helpers degrade gracefully without a key', () => {
     delete process.env.AI_PROVIDER;
     delete process.env.AI_MODEL;
     delete process.env.AWS_ACCESS_KEY_ID;
-    // Bedrock is keyless (IAM role): an AWS region makes it "configured", so clear
+    // platform-bedrock runs on the AWS role: an AWS region makes it "configured", so clear
     // both region vars to keep the no-config cases deterministic.
     delete process.env.AWS_REGION;
     delete process.env.AWS_DEFAULT_REGION;
@@ -305,28 +305,24 @@ describe('ai helpers degrade gracefully without a key', () => {
     process.env.ANTHROPIC_API_KEY = 'sk-test';
     expect(isAiConfigured()).toBe(true);
   });
-  it('resolves the bedrock alias to the canonical amazon-bedrock id for key detection', () => {
-    delete process.env.AWS_ACCESS_KEY_ID;
-    expect(isAiConfigured({ provider: 'bedrock' })).toBe(false);
+  it('maps the bedrock alias to platform-bedrock, configured by an AWS region (the deployment role), never by an access key alone', () => {
     process.env.AWS_ACCESS_KEY_ID = 'AKIA_test';
-    // Both the friendly alias and the canonical id must detect the AWS key.
-    expect(isAiConfigured({ provider: 'bedrock' })).toBe(true);
-    expect(isAiConfigured({ provider: 'amazon-bedrock' })).toBe(true);
-    delete process.env.AWS_ACCESS_KEY_ID;
-  });
-  it('treats Bedrock as configured on an instance role (AWS region, no access key)', () => {
-    // The regression: gating Bedrock on AWS_ACCESS_KEY_ID left it permanently off on
-    // instance-role EC2/EKS. An AWS region is the keyless "running in AWS" signal.
     expect(isAiConfigured({ provider: 'bedrock' })).toBe(false);
+    delete process.env.AWS_ACCESS_KEY_ID;
+    // An instance role sets no access key: an AWS region is the "running in AWS" signal.
     process.env.AWS_REGION = 'us-east-1';
     expect(isAiConfigured({ provider: 'bedrock' })).toBe(true);
-    expect(isAiConfigured({ provider: 'amazon-bedrock' })).toBe(true);
+    expect(isAiConfigured({ provider: 'platform-bedrock' })).toBe(true);
     delete process.env.AWS_REGION;
     process.env.AWS_DEFAULT_REGION = 'eu-west-1';
     expect(isAiConfigured({ provider: 'bedrock' })).toBe(true);
   });
+  it('never treats amazon-bedrock (a customer\'s own long-term key) as configured from the CLI environment', () => {
+    process.env.AWS_REGION = 'us-east-1';
+    expect(isAiConfigured({ provider: 'amazon-bedrock' })).toBe(false);
+  });
   it('does not treat a bare AWS region as configuring a key-based provider', () => {
-    // AWS_REGION only unlocks the keyless provider; anthropic still needs its key.
+    // AWS_REGION only unlocks bedrock (the Platform model on the caller's AWS credentials); anthropic still needs its key.
     process.env.AWS_REGION = 'us-east-1';
     expect(isAiConfigured({ provider: 'anthropic' })).toBe(false);
   });

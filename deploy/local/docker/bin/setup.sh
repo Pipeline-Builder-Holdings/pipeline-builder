@@ -90,6 +90,43 @@ pb_sync_env_keys "$DEPLOY_DIR/.env" "$DEPLOY_DIR/.env.example"
 # healthy alerting. Set both SLACK_*_WEBHOOK_URL empty in .env to run without it.
 pb_check_alert_delivery "$DEPLOY_DIR/.env" "$DEPLOY_DIR/../../shared/config/alertmanager/alertmanager.yml" || exit 1
 
+# THE PLATFORM MODEL (deploy/bin/platform-model.sh). Validates .env (strict
+# values, no backend/opt-in mismatch, a readable schedule, no env cloud key,
+# both AWS keys for backend=bedrock, valid OFFERS_SENTIMENT_*) and resolves it —
+# the self-hosted endpoint and model, Bedrock's default profiles from
+# AWS_REGION — into files that are EXPORTED below, so compose's
+# x-platform-model-env hands pipeline, plugin, ask-agent and message the
+# resolved values, and message alone its OFFERS_SENTIMENT_* and (for bedrock)
+# PLATFORM_MODEL_BEDROCK_PROXY_URL (the shell environment wins over .env in
+# compose interpolation).
+PB_PM_ENV=$(mktemp) || exit 1
+PB_PM_MESSAGE_ENV=$(mktemp) || { rm -f "$PB_PM_ENV"; exit 1; }
+trap 'rm -f "$PB_PM_ENV" "$PB_PM_MESSAGE_ENV"' EXIT
+pb_platform_model_env "$DEPLOY_DIR/.env" docker "$PB_PM_ENV" "" "$PB_PM_MESSAGE_ENV" || exit 1
+set -a
+# shellcheck disable=SC1090
+. "$PB_PM_ENV"
+# shellcheck disable=SC1090
+. "$PB_PM_MESSAGE_ENV"
+set +a
+rm -f "$PB_PM_ENV" "$PB_PM_MESSAGE_ENV"
+# The self-hosted model runs under the `platform-model` compose profile, started
+# here exactly for PLATFORM_MODEL_BACKEND=self-hosted. A COMPOSE_PROFILES that
+# says otherwise would start a model nothing calls, or leave the services
+# pointed at one that is not running — refused rather than guessed.
+case ",${COMPOSE_PROFILES:-}," in
+  *,platform-model,*)
+    if [ "$PB_PLATFORM_MODEL_SELF_HOSTED" != true ]; then
+      echo "ERROR: COMPOSE_PROFILES names platform-model but the Platform model is not self-hosted" >&2
+      echo "  (PLATFORM_MODEL_ENABLED / PLATFORM_MODEL_BACKEND in .env). Remove it from COMPOSE_PROFILES;" >&2
+      echo "  setup.sh starts the profile itself for PLATFORM_MODEL_BACKEND=self-hosted." >&2
+      exit 1
+    fi ;;
+esac
+PB_COMPOSE_PROFILE_ARGS=""
+[ "$PB_PLATFORM_MODEL_SELF_HOSTED" = true ] && PB_COMPOSE_PROFILE_ARGS="--profile platform-model"
+pb_platform_model_summary
+
 # -----------------------------------------------------------------------
 # Ensure TLS certificates exist
 # -----------------------------------------------------------------------
@@ -206,7 +243,19 @@ echo "=== Starting Docker Compose ==="
 # `pipeline-manager infra provision` can proceed to health checks + init-platform, and
 # a direct run doesn't block on streamed container logs). Matches the README
 # quick-start. Watch logs any time with: docker compose logs -f
-docker compose up -d --remove-orphans "$@"
+# shellcheck disable=SC2086  # PB_COMPOSE_PROFILE_ARGS is empty or two words
+docker compose $PB_COMPOSE_PROFILE_ARGS up -d --remove-orphans "$@"
+# Off self-hosted, remove what an earlier self-hosted run left: the container
+# (`--remove-orphans` keeps it — the service is still defined, just in an
+# inactive profile) and its model cache, as the k8s targets delete theirs.
+if [ "$PB_PLATFORM_MODEL_SELF_HOSTED" != true ]; then
+  docker compose --profile platform-model rm --stop --force platform-model >/dev/null 2>&1 || true
+  PB_PM_PROJECT="${COMPOSE_PROJECT_NAME:-$(basename "$DEPLOY_DIR")}"
+  for _v in $(docker volume ls -q --filter label=com.docker.compose.volume=platform-model-models \
+                --filter "label=com.docker.compose.project=$PB_PM_PROJECT" 2>/dev/null); do
+    docker volume rm "$_v" >/dev/null 2>&1 && echo "  removed the self-hosted model cache ($_v)"
+  done
+fi
 echo "Stack started (detached). Follow logs with: docker compose logs -f"
 
 # Post-provision smoke checks (non-fatal): test alert -> Slack, test email.

@@ -42,13 +42,13 @@ jest.mock('@/lib/api', () => {
     recordAiDraftOutcome: (...a: unknown[]) => recordAiDraftOutcome(...a),
     // PromptGenerateTab's own reads.
     getOwnQuotas: async () => ({ success: true, data: { quota: { quotas: {} } } }),
-    getAIProviders: async () => ({ data: { providers: [{ id: 'anthropic', name: 'Anthropic', models: [{ id: 'm', name: 'M' }] }], default: { provider: 'anthropic', model: 'm', available: true, configured: false } } }),
-    getAskProviders: async () => ({ data: { providers: [] } }),
+    getAIProviders: async () => require('./helpers/aiProviderFixtures').platformAvailable('bedrock', [{ id: 'm', name: 'M' }]),
+    getAskProviders: async () => require('./helpers/aiProviderFixtures').platformDisabled(),
     getOrgAIConfig: async () => ({ data: { providers: {}, aiEnabled: true } }),
     getAskAvailability: async () => ({ success: true, data: { available: true } }),
     streamPipelineFromPrompt: (...a: unknown[]) => streamPipelineFromPrompt(...a),
     // AIPluginBuilderTab's own reads.
-    getPluginAIProviders: async () => ({ data: { providers: [{ id: 'anthropic', name: 'Anthropic', models: [{ id: 'm', name: 'M' }] }], default: { provider: 'anthropic', model: 'm', available: true, configured: false } } }),
+    getPluginAIProviders: async () => require('./helpers/aiProviderFixtures').platformAvailable('bedrock', [{ id: 'm', name: 'M' }]),
     streamPluginGeneration: (...a: unknown[]) => streamPluginGeneration(...a),
     deployGeneratedPlugin: (...a: unknown[]) => deployGeneratedPlugin(...a),
     isAuthenticated: () => false,

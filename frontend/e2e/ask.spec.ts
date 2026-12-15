@@ -7,8 +7,9 @@
  *
  *  - a question gets a streamed answer, cited sources render one row per doc,
  *    and the in-app citation opens the Help page with that topic expanded;
- *  - with the platform model scheduled off, the drawer explains why, offers
- *    the help topics, and offers the reader's own key.
+ *  - with the Platform model scheduled off, the drawer explains why, offers
+ *    the help topics, and offers "Use an AI provider" — nothing preselected,
+ *    and Ask stays disabled until a provider and its key are given.
  *
  * The stream is answered by a dedicated route (registered after the stub, so
  * it wins): the shared stub answers JSON only, and the turn is Server-Sent Events.
@@ -16,8 +17,7 @@
 
 import { test, expect, type Page } from '@playwright/test';
 import { OWNER, ok, signedInPage, type Backend } from './support/backend';
-
-const LOCAL = { id: 'openai-compatible', name: 'Local model', models: [{ id: 'qwen2.5:7b-instruct', name: 'Qwen 2.5 7B Instruct' }] };
+import { platformModelAvailable, platformModelScheduledOff } from './support/fixtures/ai-providers';
 
 /** The turn's events: two chunks of one in-app doc, then the answer tokens. */
 const ANSWER = [
@@ -30,16 +30,15 @@ const ANSWER = [
   { type: 'done', data: { servedBy: { provider: 'openai-compatible', model: 'qwen2.5:7b-instruct' }, slotsCharged: 1 } },
 ];
 
-const SCHEDULED_OFF = {
-  available: false,
-  reason: 'scheduled-off',
-  message: "The Ask assistant's self-hosted model runs 07:45-17:00 EST, Monday to Friday and is switched off right now. It will be available again at 07:45 EST.",
-  resumesAt: '07:45 EST',
-};
+const OFF_MESSAGE = 'The platform model runs 07:45-17:00 EST, Monday to Friday and is switched off right now. It will be available again at 07:45 EST.';
+const RESUMES_AT = '2099-01-02T12:45:00.000Z';
+const SCHEDULED_OFF = { available: false, reason: 'scheduled-off', message: OFF_MESSAGE, requiresProvider: true, resumesAt: RESUMES_AT };
 
 async function openAsk(page: Page, availability: Record<string, unknown> = { available: true }): Promise<Backend> {
   const api = await signedInPage(page, { ...OWNER, features: ['ai_generation'] });
-  api.on('GET /api/ask-agent/providers', ok({ providers: [LOCAL], default: { provider: 'openai-compatible', model: 'qwen2.5:7b-instruct', available: true } }));
+  api.on('GET /api/ask-agent/providers', ok(availability.available === false
+    ? platformModelScheduledOff(OFF_MESSAGE, RESUMES_AT)
+    : platformModelAvailable()));
   api.on('GET /api/ask-agent/availability', ok(availability));
   api.on('GET /api/organization/ai-config', ok({ aiEnabled: true, providers: {} }));
   await page.route('**/api/ask-agent/agent/stream', (route) => route.fulfill({
@@ -82,7 +81,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 800 }, { name: '
       expect(api.pageErrors).toEqual([]);
     });
 
-    test('scheduled off: the notice, the help topics, and the own-key way out', async ({ page }) => {
+    test('scheduled off: the notice, the help topics, and the Use-an-AI-provider way out', async ({ page }) => {
       const api = await openAsk(page, SCHEDULED_OFF);
       const drawer = page.getByRole('dialog', { name: 'Ask the platform assistant' });
 
@@ -90,11 +89,19 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 800 }, { name: '
       await expect(drawer.getByPlaceholder('Search help topics…')).toBeVisible();
       await expect(drawer.getByLabel('Ask a question')).toHaveCount(0);
 
-      // The way out for a reader with their own vendor key: the agent, with the model settings open.
-      await drawer.getByRole('button', { name: /use your own api key/i }).click();
-      await expect(drawer.getByLabel('Provider')).toBeVisible();
-      await expect(drawer.getByText(/switched off right now/)).toBeVisible();
+      // The way out: the agent, with the model settings open and NOTHING preselected.
+      await drawer.getByRole('button', { name: 'Use an AI provider' }).click();
+      const provider = drawer.getByLabel('Provider');
+      await expect(provider).toBeVisible();
+      await expect(provider.locator('option:checked')).toHaveText('Choose an AI provider');
+      await expect(drawer.getByText(/switched off right now/).first()).toBeVisible();
       await expect(drawer.getByLabel('Ask a question')).toBeDisabled();
+
+      // A provider without an org key still needs one before Ask opens.
+      await provider.selectOption('anthropic');
+      await expect(drawer.getByLabel('Ask a question')).toBeDisabled();
+      await drawer.getByLabel('API key for Anthropic').fill('x'.repeat(24));
+      await expect(drawer.getByLabel('Ask a question')).toBeEnabled();
       expect(api.pageErrors).toEqual([]);
     });
   });

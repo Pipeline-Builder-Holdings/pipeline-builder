@@ -7,7 +7,7 @@
  * apply them: kustomize, THEN the deploy-time `${TOKEN}` substitution.
  *
  * It validated the raw kustomize output instead, so a token in a typed field
- * reached kubeconform as a literal string — `suspend: ${ASK_SCHEDULE_SUSPEND}`
+ * reached kubeconform as a literal string — `suspend: ${PLATFORM_MODEL_SCHEDULE_SUSPEND}`
  * is not a boolean — and every change under deploy/ failed that step from the
  * day those tokens landed. deploy/bin/render-for-schema-check.sh now does the
  * substitution with representative values; this holds its token list to the

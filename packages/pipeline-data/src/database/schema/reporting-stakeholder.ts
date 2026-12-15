@@ -100,6 +100,13 @@ export const reportDefinition = pgTable('report_definitions', {
    * ("we paused deploys Tuesday for the migration").
    */
   autoSend: boolean('auto_send').default(false).notNull(),
+  /**
+   * The AI provider whose saved ORG key drafts a scheduled run's executive summary
+   * (an AI_KEY_PROVIDER_ID, at its catalog default model). Null → no scheduled draft
+   * (`no_ai_provider`); a provider whose key was later removed → `no_org_key`, never
+   * another provider.
+   */
+  aiProvider: text('ai_provider'),
   isActive: boolean('is_active').default(true).notNull(),
   pausedReason: varchar('paused_reason', { length: 30 }).$type<ReportPauseReason>(),
   nextRunAt: timestamp('next_run_at', { withTimezone: true }),

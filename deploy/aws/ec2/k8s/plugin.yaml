@@ -206,39 +206,19 @@ spec:
             # Credentials (DB_PASSWORD, MONGODB_URI, API keys, …) split out of app-env.
             - secretRef:
                 name: app-secrets
+            # The Platform model's settings (deploy/bin/platform-model.sh), for
+            # pipeline, plugin and ask-agent ONLY. LAST, so it wins over app-env.
+            - configMapRef:
+                name: platform-model-env
+            # Plugin's OWN Platform-model env (ec2 only): with backend=bedrock its
+            # Bedrock calls go through ask-agent's /internal/bedrock proxy —
+            # plugin never gets IMDS (it shares a network namespace with
+            # buildkitd running tenant `RUN` steps). Empty for other backends.
+            - configMapRef:
+                name: platform-model-plugin-env
           env:
             - name: SERVICE_NAME
               value: "plugin"
-            # Self-hosted model (ask-model.yaml) for AI generation. Ask's drafting
-            # tools delegate here (/plugins/generate); without these every
-            # Ask draft fails `AI provider "openai-compatible" is not configured`.
-            # Must match ask-agent.yaml's OPENAI_COMPATIBLE_MODELS; ask-model-allow
-            # admits this service account. LEAN=1 strips both with ask-model.
-            - name: OPENAI_COMPATIBLE_BASE_URL
-              value: "http://ask-model:11434/v1"
-            - name: OPENAI_COMPATIBLE_MODELS
-              value: "qwen2.5:1.5b-instruct-ctx16k|Qwen 2.5 1.5B Instruct"
-            # The served model's window (ask-model.yaml's OLLAMA_NUM_CTX), so
-            # generation fits its prompt to it instead of overflowing it.
-            - name: OPENAI_COMPATIBLE_CONTEXT_TOKENS
-              value: "16384"
-            # The self-hosted model stays the DEFAULT and the ONLY failover target.
-            # This target has NO Bedrock grant: the instance role carries no
-            # bedrock:* permission, and bootstrap.sh / startup.sh refuse
-            # BEDROCK_ENABLED and AI_BEDROCK_PROFILES. The pins still matter:
-            # without them a refused connection to a scaled-down ask-model could
-            # fail over to a platform API key in .env, and the default pin is what
-            # the dashboard pickers follow. AI_DEFAULT_MODEL "" means the
-            # provider's first model, and is pinned so a .env value cannot apply.
-            # Change them HERE, never in .env (startup.sh refuses that).
-            # LEAN=1 … ask-model strips the default pins (provider + model) and a
-            # failover pin that name exactly openai-compatible (any case).
-            - name: AI_DEFAULT_PROVIDER
-              value: "openai-compatible"
-            - name: AI_DEFAULT_MODEL
-              value: ""
-            - name: AI_FAILOVER_PROVIDERS
-              value: "openai-compatible"
             - name: IMAGE_REGISTRY_HOST
               value: "registry"
             - name: IMAGE_REGISTRY_PORT

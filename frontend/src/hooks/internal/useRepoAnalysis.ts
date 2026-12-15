@@ -167,8 +167,8 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
   const [target, setTarget] = useState<RepoTargetChoice>({ branch: '', subdirectory: '', runOnPush: true, connectionArn: '' });
   const updateTarget = useCallback((patch: Partial<RepoTargetChoice>) => setTarget((t) => ({ ...t, ...patch })), []);
 
-  // The Git URL form checks the Ask agent's model is answering before making it
-  // the default; when it is not, the local provider is selected instead.
+  // The Platform model routes through the Ask agent when the agent serves it and
+  // is answering; otherwise straight to this service's Platform model.
   const ai = useAIProviders(() => api.getAIProviders(), { askAgent: true });
   const { generating, error, preview: previewJson, setError, setPreview: setPreviewJson, incomplete, failed, cancel, generate } = useAiStreamGeneration();
   const draft = useGeneratedDraft(setPreviewJson);
@@ -269,8 +269,8 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
       setError(urlProblem);
       return;
     }
-    if (!ai.selectedProvider || !ai.selectedModel) {
-      setError('Please select a provider and model.');
+    if (!ai.ready) {
+      setError(ai.missing ?? 'Choose an AI provider and model.');
       return;
     }
 
@@ -289,7 +289,6 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
     setDraftGitUrl(requestUrl);
     if (!choice) setTarget((t) => ({ ...t, branch: '', subdirectory: '' }));
 
-    const keyToUse = ai.customApiKey.trim() || undefined;
     // After REPOSITORY_NOT_ACCESSIBLE the person's choice decides how it is read:
     // the stored token or no read at all (never with a pasted token), or the token they paste.
     const repoRead = repoNotAccessible && effectiveReadMode !== 'token' ? effectiveReadMode : undefined;
@@ -321,7 +320,7 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
           signal,
         })
         : api.streamPipelineFromUrl(requestUrl, ai.selectedProvider, ai.selectedModel, {
-          apiKey: keyToUse,
+          ...ai.credentials,
           repoToken: tokenToUse,
           ...(choice ? { branch: choice.branch.trim() || undefined, subdirectory: choice.subdirectory.trim(), runOnPush: choice.runOnPush } : {}),
           ...(arn ? { connectionArn: arn } : {}),
@@ -398,22 +397,22 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
         setKeptPrevious(true);
       },
     });
-  }, [gitUrl, requestUrl, analysis, draftGitUrl, missingPlugins, pluginStatus, target, snapshotDraft, restoreDraft, urlProblem, repoToken, repoNotAccessible, effectiveReadMode, readConnectionArn, viaAgent, deployTarget, ai.selectedProvider, ai.selectedModel, ai.customApiKey, generate, setError, resetDraft, onPartial, accept, cancelledRef]);
+  }, [gitUrl, requestUrl, analysis, draftGitUrl, missingPlugins, pluginStatus, target, snapshotDraft, restoreDraft, urlProblem, repoToken, repoNotAccessible, effectiveReadMode, readConnectionArn, viaAgent, deployTarget, ai.ready, ai.missing, ai.selectedProvider, ai.selectedModel, ai.credentials, generate, setError, resetDraft, onPartial, accept, cancelledRef]);
 
   /**
    * Refine the draft: the instruction plus the current draft as
    * `previousConfig` (see `refineStream`). The review's source choices are
    * kept — they are re-applied to whatever comes back.
    */
-  const { selectedProvider, selectedModel, customApiKey } = ai;
+  const { selectedProvider, selectedModel, credentials, ready: aiReady } = ai;
   const refine = useCallback(async (instruction: string, current: BuilderProps) => {
-    if (!instruction.trim() || !selectedProvider || !selectedModel) return;
+    if (!instruction.trim() || !aiReady) return;
     // The draft before it: put back when the refinement produces nothing, and what Undo refinement restores.
     const before = snapshotDraft();
     let produced = false;
     setKeptPrevious(false);
     await generate<GeneratedDraftResult>({
-      stream: (signal) => refineStream({ selectedProvider, selectedModel, customApiKey }, instruction.trim(), current, signal),
+      stream: (signal) => refineStream({ selectedProvider, selectedModel, credentials }, instruction.trim(), current, signal),
       cancelledRef,
       onDone: (data) => { produced = true; accept(data, 'refine'); setBeforeRefine(before); },
       onSettled: () => {
@@ -422,7 +421,7 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
         setKeptPrevious(true);
       },
     });
-  }, [selectedProvider, selectedModel, customApiKey, generate, cancelledRef, accept, snapshotDraft, restoreDraft]);
+  }, [selectedProvider, selectedModel, credentials, aiReady, generate, cancelledRef, accept, snapshotDraft, restoreDraft]);
 
   /** Put back the draft as it was before the last refinement. */
   const undoRefine = useCallback(() => {
@@ -457,8 +456,9 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
   }, [setError, runCreatePlugins]);
 
   // Auto-generate when initialUrl + autoGenerate are set. Fires exactly once,
-  // when both provider and model are non-empty AND providers have finished
-  // loading. `autoGenAttemptedRef` — not a trimmed dependency list — is what
+  // when the AI choice is complete (the Platform model preselected, plan v4 §4b —
+  // with no default nothing is preselected and it never starts by itself) AND
+  // providers have finished loading. `autoGenAttemptedRef` — not a trimmed dependency list — is what
   // makes it once-only, so the effect can depend on everything it reads: the
   // guard flips before the first call and short-circuits every later run.
   const autoGenAttemptedRef = useRef(false);
@@ -466,8 +466,7 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
     if (
       autoGenerate &&
       initialUrl &&
-      ai.selectedProvider &&
-      ai.selectedModel &&
+      ai.ready &&
       !ai.loading &&
       autoGenerateAllowed &&
       !autoGenAttemptedRef.current
@@ -475,7 +474,7 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
       autoGenAttemptedRef.current = true;
       void runGenerate();
     }
-  }, [autoGenerate, autoGenerateAllowed, initialUrl, ai.loading, ai.selectedProvider, ai.selectedModel, runGenerate]);
+  }, [autoGenerate, autoGenerateAllowed, initialUrl, ai.loading, ai.ready, runGenerate]);
 
   return {
     gitUrl, setGitUrl: changeGitUrl,

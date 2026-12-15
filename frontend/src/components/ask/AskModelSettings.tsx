@@ -20,8 +20,8 @@ interface AskModelSettingsProps {
 
 /** The Ask panel's provider/model picker and private-repository token, collapsed by default. */
 export function AskModelSettings({ ai, repoToken, onRepoTokenChange, busy, defaultOpen }: AskModelSettingsProps) {
-  // Which model answers, and what it may read. Collapsed by default — the
-  // defaults are the ask-agent service's own and work untouched.
+  // Which model answers, and what it may read. Collapsed while the Platform
+  // model is the default (it works untouched); open when a provider must be chosen.
   return (
     <Disclosure
       title="Model and repository access"

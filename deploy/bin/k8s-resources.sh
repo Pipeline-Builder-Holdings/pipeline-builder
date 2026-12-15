@@ -29,6 +29,11 @@
 # (>= 1.24); ensure_istioctl installs exactly this istioctl. KEDA_VERSION must be
 # tested against the newest cluster any target runs (EKS_VERSION) per the KEDA
 # compatibility matrix.
+# The Platform model's settings resolver (pb_platform_model_env), shared with
+# gen-env-secrets.sh and docker.
+# shellcheck source=platform-model.sh
+. "$(dirname "${BASH_SOURCE[0]}")/platform-model.sh"
+
 ISTIO_VERSION="${ISTIO_VERSION:-1.30.3}"
 GATEWAY_API_VERSION="${GATEWAY_API_VERSION:-v1.3.0}"
 KEDA_VERSION="${KEDA_VERSION:-2.20.2}"
@@ -114,6 +119,11 @@ pb_configmap() { local _n="$1"; shift; pb_kube_apply_ss create configmap "$_n" "
 # Every workload that reads app-env via envFrom ALSO lists app-secrets (except frontend,
 # which reads no secret), so the split changes where values live, not what apps see.
 #
+# PLATFORM-MODEL keys (PLATFORM_MODEL_*, AI_BEDROCK_PROFILES, OPENAI_COMPATIBLE_*,
+# OFFERS_SENTIMENT_*) are dropped from both too: pb_platform_model_resources builds
+# them into the platform-model-env ConfigMap that only pipeline, plugin, ask-agent
+# and message read, and the offers settings into message's own ConfigMap.
+#
 # ADMIN-ONLY keys are dropped from BOTH: the Postgres/Mongo/RustFS superusers, the
 # admin-UI logins, and the REPLICATION role.
 #
@@ -173,6 +183,10 @@ pb_split_app_env() {
       key = $0; sub(/=.*/, "", key)
       if (key ~ /^(POSTGRES_USER|POSTGRES_PASSWORD|MONGO_INITDB_ROOT_USERNAME|MONGO_INITDB_ROOT_PASSWORD|RUSTFS_ROOT_ACCESS_KEY|RUSTFS_ROOT_SECRET_KEY|GRAFANA_ADMIN_USER|GRAFANA_ADMIN_PASSWORD|KIALI_SIGNING_KEY|GHCR_TOKEN|DB_REPLICATION_USER|DB_REPLICATION_PASSWORD)$/ \
           || key ~ /^(ME_CONFIG_|PGADMIN_|LOKI_S3_|THANOS_S3_|REGISTRY_S3_|REGISTRY_HTTP_|PLUGIN_S3_|RUSTFS_SSE_)/) next
+      # The Platform model settings reach ONLY pipeline, plugin and ask-agent,
+      # through the platform-model-env ConfigMap (pb_platform_model_resources):
+      # message and reporting have no Bedrock role and no self-hosted model.
+      if (key ~ /^(PLATFORM_MODEL_|OPENAI_COMPATIBLE_|OFFERS_SENTIMENT_)/ || key == "AI_BEDROCK_PROFILES") next
       # PASSWORD_BREACH_CHECK* are knobs, not credentials — a mode, a public
       # k-anonymity endpoint and a timeout. They only CONTAIN "PASSWORD", so the
       # by-name rule below would otherwise bury them in the Secret, where an
@@ -575,7 +589,7 @@ pb_install_istio_ambient() {
   fi
 }
 
-# pb_lean_filter <lean> [extra-names] — with <lean>=1, drop the optional
+# pb_lean_filter <lean> — with <lean>=1, drop the optional
 # observability/admin workloads from a rendered manifest stream so no pods
 # schedule for them, and collapse every workload/HPA/ScaledObject to one replica
 # (on a small node the core stack + mesh already fills it, so 2nd replicas sit
@@ -583,44 +597,22 @@ pb_install_istio_ambient() {
 #
 # Dropped: the Deployment/StatefulSet/DaemonSet/CronJob/Job/Service/PV/PVC/HPA/
 # PDB/ServiceAccount/ConfigMap/RBAC docs of prometheus, loki, thanos,
-# alertmanager, alloy, jaeger, mongo-express, pgadmin, grafana, kiali — plus
-# [extra-names] (an awk alternation, e.g. "ask-model"). Kept: everything else,
-# including the AuthZ/NetworkPolicy docs that merely reference them (harmless,
-# no pod). The spec-level replica fields are 2-space indented; the ScaledObject
-# `fallback` replicas is deeper and intentionally left alone.
+# alertmanager, alloy, jaeger, mongo-express, pgadmin, grafana, kiali. Kept:
+# everything else, including the AuthZ/NetworkPolicy docs that merely reference
+# them (harmless, no pod). The spec-level replica fields are 2-space indented;
+# the ScaledObject `fallback` replicas is deeper and intentionally left alone.
+# The name pattern is `^(names)(-.*)?$` — a SUFFIX match.
 #
-# CronJob/Job are in that kind list because the name pattern is
-# `^(names)(-.*)?$` — a SUFFIX match, so "ask-model" also selects the
-# `ask-model-up`/`ask-model-down` scalers and the `ask-model-scaler` RBAC. With
-# CronJob missing, ec2's `LEAN=1 ... ask-model` dropped the Deployment and the
-# ServiceAccount but KEPT both CronJobs, which then fired daily against a
-# ServiceAccount that no longer existed to scale a Deployment that was never
-# applied: pure noise in a cluster the operator had deliberately slimmed.
-#
-# When ask-model is dropped, the env vars that exist only for it go too
-# (ask-agent.yaml, pipeline.yaml, plugin.yaml): a set OPENAI_COMPATIBLE_BASE_URL
-# registers a provider, so every Ask turn would dial a Service that no longer
-# exists instead of falling back to a cloud key (or reporting "AI is not
-# configured"); OPENAI_COMPATIBLE_CONTEXT_TOKENS describes that model's window;
-# AI_DEFAULT_PROVIDER / AI_FAILOVER_PROVIDERS go when they pin exactly that model
-# (case-insensitively, as ai-core compares), which no longer exists — left in,
-# every AI call would fail with "AI_DEFAULT_PROVIDER … not configured" — and the
-# AI_DEFAULT_MODEL pin goes with a stripped default; a pin to another provider
-# stays, with its model;
-# AI_REQUEST_TIMEOUT_MS / SSE_STREAM_TIMEOUT_MS are raised there
-# for the self-hosted model's CPU speed, and a cloud provider should keep the
-# code defaults. Unambiguous at that point in the pipe — ask-model.yaml, the
-# only other file naming them, has already been dropped, and no other manifest
-# sets them.
+# The self-hosted Platform model is NOT a LEAN concern: pb_platform_model_filter
+# keeps it exactly for PLATFORM_MODEL_BACKEND=self-hosted, and ec2 refuses LEAN
+# together with that backend (pb_platform_model_lean_check).
 #
 # The filter shapes the APPLY, which does not prune: flipping a provisioned
 # cluster from LEAN=0 to LEAN=1 leaves the dropped workloads running — delete
 # them by hand when downsizing in place.
 pb_lean_filter() {
   if [ "${1:-0}" != "1" ]; then cat; return; fi
-  local _names="prometheus|loki|thanos-query|thanos-store-gateway|thanos-compact|alertmanager|alloy|jaeger|mongo-express|pgadmin|grafana|kiali${2:+|$2}"
-  local _strip_ask_env=0
-  case "|${2:-}|" in *"|ask-model|"*) _strip_ask_env=1 ;; esac
+  local _names="prometheus|loki|thanos-query|thanos-store-gateway|thanos-compact|alertmanager|alloy|jaeger|mongo-express|pgadmin|grafana|kiali"
   awk -v names="^(${_names})(-.*)?$" '
     function emit(  o,d) {
       o = (nm ~ names)
@@ -631,63 +623,58 @@ pb_lean_filter() {
     /^---$/ { emit(); next }
     { buf = buf $0 "\n"; if ($1=="kind:") kd=$2; if ($0 ~ /^  name: / && nm=="") nm=$2 }
     END { emit() }
-  ' | sed -E 's/^(  replicas:) [0-9]+/\1 1/; s/^(  (min|max)Replicas:) [0-9]+/\1 1/; s/^(  (min|max)ReplicaCount:) [0-9]+/\1 1/' \
-    | if [ "$_strip_ask_env" = 1 ]; then
-        awk '
-          /- name: (OPENAI_COMPATIBLE_(BASE_URL|MODELS|CONTEXT_TOKENS)|AI_REQUEST_TIMEOUT_MS|SSE_STREAM_TIMEOUT_MS)$/ { skip=1; next }
-          skip && /^[[:space:]]*value:/               { skip=0; next }
-          # The default / failover pins go ONLY when they name exactly the dropped
-          # model: an operator pin to amazon-bedrock (or a multi-provider chain)
-          # must survive, or LEAN would silently reopen the implicit default.
-          # Matched case-insensitively, as ai-core compares provider ids. The
-          # AI_DEFAULT_MODEL pin (the next entry after AI_DEFAULT_PROVIDER) goes
-          # with a stripped default and stays with a kept one.
-          /^---$/ || (/- name: / && !/- name: AI_DEFAULT_MODEL$/) { drop_model=0 }
-          /- name: AI_DEFAULT_MODEL$/ && drop_model { skip=1; drop_model=0; next }
-          /- name: (AI_DEFAULT_PROVIDER|AI_FAILOVER_PROVIDERS)$/ { held=$0; next }
-          held != "" {
-            if (tolower($0) ~ /^[[:space:]]*value:[[:space:]]*"?openai-compatible"?[[:space:]]*$/) {
-              if (held ~ /AI_DEFAULT_PROVIDER$/) drop_model=1
-              held=""; next
-            }
-            if (held ~ /AI_DEFAULT_PROVIDER$/) drop_model=0
-            print held; held=""
-          }
-          { skip=0; print }
-        '
-      else cat; fi
+  ' | sed -E 's/^(  replicas:) [0-9]+/\1 1/; s/^(  (min|max)Replicas:) [0-9]+/\1 1/; s/^(  (min|max)ReplicaCount:) [0-9]+/\1 1/'
 }
 
-# pb_ask_schedule_env — resolve + VALIDATE the ask-model business-hours window
-# from .env, and export the three tokens k8s/ask-model-schedule.yaml carries.
-#
-# Why a helper and not three `: "${X:=...}"` lines per target: one of the three
-# tokens cannot be substituted straight from .env. The operator-facing knob is
-# ASK_SCHEDULE_ENABLED (true = run the window), but the CronJob field is
-# `suspend`, whose polarity is INVERTED — and sed cannot negate. So the negation
-# happens here, once, instead of being re-derived (and eventually re-derived
-# wrongly) in each target's setup script.
-#
-# Validation is the other reason, and it is not pedantry:
-#
-#   * ASK_SCHEDULE_ENABLED must be exactly true|false. A plausible-looking
-#     `yes` would make the ternary take the false branch and silently SUSPEND
-#     both CronJobs — the operator would have typed something meaning "on" and
-#     got a permanently-off schedule, with ask-model then stuck at whatever
-#     replica count it happened to have. Worse, it fails in the safe-looking
-#     direction (nothing crashes), so nobody looks.
-#
-#   * The cron expressions are checked for FIVE fields here rather than left to
-#     the API server. Kubernetes does reject a malformed schedule, but by then
-#     it is one failed doc inside a `kubectl apply -f -` of the whole stream:
-#     the apply reports the rejection and pb_apply_manifests fails the deploy,
-#     having already applied an arbitrary prefix. Catching it before the apply
-#     keeps a typo in a cron field from being a half-applied cluster.
-#     Deliberately a FIELD-COUNT check only — validating cron ranges properly
-#     means reimplementing the parser, and the API server does that correctly.
-#
-# Exports PB_ASK_SCHEDULE_{UP,DOWN,SUSPEND}, prefixed because they are derived
-# deploy state rather than operator input (same convention as PB_DNS_CLUSTER_IP).
+# pb_platform_model_filter <keep> — with <keep>=true pass the stream through;
+# otherwise drop every document labelled
+# `app.kubernetes.io/component: platform-model` (the self-hosted model, its
+# schedule, RBAC, volume and network policies). <keep> is
+# PB_PLATFORM_MODEL_SELF_HOSTED from pb_platform_model_env: the documents exist
+# exactly for PLATFORM_MODEL_BACKEND=self-hosted, independent of LEAN.
+pb_platform_model_filter() {
+  if [ "${1:-false}" = true ]; then cat; return; fi
+  awk '
+    function emit() { if (buf != "" && !pm) printf "---\n%s", buf; buf=""; pm=0 }
+    /^---$/ { emit(); next }
+    { buf = buf $0 "\n"
+      if ($0 ~ /(^|[{ ,])app\.kubernetes\.io\/component: *"?platform-model"?([ ,}]|$)/) pm=1 }
+    END { emit() }
+  '
+}
+
+# pb_platform_model_prune — after a switch AWAY from the self-hosted model:
+# delete what an earlier apply left (`kubectl apply` never prunes). Every
+# platform-model document carries the label; the model's volume goes too (its
+# weights can be pulled again), and on ec2 its hostPath PersistentVolume.
+pb_platform_model_prune() {
+  $PB_KUBECTL delete deploy,svc,sa,cronjob,role,rolebinding,pvc,networkpolicy,authorizationpolicy -n "$PB_NAMESPACE" -l app.kubernetes.io/component=platform-model --ignore-not-found || return 1
+  $PB_KUBECTL delete pv -l app.kubernetes.io/component=platform-model --ignore-not-found || return 1
+}
+
+# pb_platform_model_resources <env_file> <eks|ec2|minikube> — resolve the
+# Platform model (pb_platform_model_env, which also exports the PB_PLATFORM_MODEL_*
+# state the apply needs) and build the platform-model-env ConfigMap that ONLY
+# pipeline, plugin and ask-agent read (envFrom, last, so it wins over app-env).
+# Also platform-model-message-env, read by message alone (last): the offers
+# sentiment settings and, for backend=bedrock, ask-agent's Bedrock proxy URL
+# (message holds no AWS credentials); and on ec2 platform-model-plugin-env, read
+# by plugin alone (last): the proxy URL for backend=bedrock, empty otherwise.
+pb_platform_model_resources() {
+  local _tmp _plugin _message _rc=0
+  _tmp=$(mktemp) || return 1
+  _plugin=$(mktemp) || { rm -f "$_tmp"; return 1; }
+  _message=$(mktemp) || { rm -f "$_tmp" "$_plugin"; return 1; }
+  pb_platform_model_env "$1" "$2" "$_tmp" "$_plugin" "$_message" \
+    && { [ -z "${PB_ENV_FILE_OWNER:-}" ] || chown "$PB_ENV_FILE_OWNER" "$_tmp" "$_plugin" "$_message"; } \
+    && pb_configmap platform-model-env --from-env-file="$_tmp" \
+    && pb_configmap platform-model-message-env --from-env-file="$_message" \
+    && { [ "$2" != ec2 ] || pb_configmap platform-model-plugin-env --from-env-file="$_plugin"; } \
+    && pb_platform_model_summary || _rc=$?
+  rm -f "$_tmp" "$_plugin" "$_message"
+  return "$_rc"
+}
+
 # pb__cron_fields <expr> — the field count of a cron expression.
 #
 # Counted with awk, NOT with `set -- $expr`. A cron expression is mostly
@@ -730,47 +717,6 @@ pb__enabled_to_suspend() {
   return 1
 }
 
-pb_ask_schedule_env() {
-  local _name _expr
-  : "${ASK_SCHEDULE_ENABLED:=true}"
-  # Mon-Fri 07:45-17:00 in ASK_SCHEDULE_TIMEZONE (default America/New_York),
-  # matching every target's .env.example. These are
-  # the LAST resort (an old .env with none of the keys); keeping them in step
-  # with the examples is what stops a deploy running a schedule nobody wrote.
-  : "${ASK_SCHEDULE_UP:=45 7 * * 1-5}"
-  : "${ASK_SCHEDULE_DOWN:=0 17 * * 1-5}"
-  # The zone those expressions are READ IN. Kubernetes applies it per CronJob
-  # (`spec.timeZone`, stable since 1.27; every target here runs >= 1.35), which
-  # is what makes a business-hours window track daylight saving. A fixed UTC
-  # cron cannot: "08:00 Eastern" is 13:00 UTC in winter and 12:00 UTC in summer,
-  # so one of the two halves of the year is always an hour wrong.
-  : "${ASK_SCHEDULE_TIMEZONE:=America/New_York}"
-  PB_ASK_SCHEDULE_SUSPEND=$(pb__enabled_to_suspend ASK_SCHEDULE_ENABLED "$ASK_SCHEDULE_ENABLED" \
-    "ask-model would stay at whatever replica count it already had") || return 1
-  for _name in UP DOWN; do
-    case "$_name" in UP) _expr="$ASK_SCHEDULE_UP" ;; *) _expr="$ASK_SCHEDULE_DOWN" ;; esac
-    pb__cron_check "ASK_SCHEDULE_$_name" "$_expr" \
-      "'45 7 * * 1-5' = 07:45 Mon-Fri in ASK_SCHEDULE_TIMEZONE (the default); '45 7 * * *' = every day" || return 1
-  done
-  # An IANA name (`Area/Location`), not an abbreviation. Kubernetes rejects
-  # "EST"/"EDT" — and it SHOULD: a fixed-offset abbreviation is the bug this
-  # field exists to remove. Checked here so a typo fails before the apply
-  # rather than as one rejected doc partway through it.
-  case "$ASK_SCHEDULE_TIMEZONE" in
-    */*) ;;
-    *) echo "ERROR: ASK_SCHEDULE_TIMEZONE must be an IANA zone like 'America/New_York' or 'UTC', not '$ASK_SCHEDULE_TIMEZONE'. An abbreviation (EST/EDT) is a fixed offset and is rejected by Kubernetes." >&2; return 1 ;;
-  esac
-  PB_ASK_SCHEDULE_UP="$ASK_SCHEDULE_UP"
-  PB_ASK_SCHEDULE_DOWN="$ASK_SCHEDULE_DOWN"
-  PB_ASK_SCHEDULE_TIMEZONE="$ASK_SCHEDULE_TIMEZONE"
-  export PB_ASK_SCHEDULE_UP PB_ASK_SCHEDULE_DOWN PB_ASK_SCHEDULE_SUSPEND PB_ASK_SCHEDULE_TIMEZONE
-  if [ "$PB_ASK_SCHEDULE_SUSPEND" = true ]; then
-    echo "  ask-model schedule: DISABLED (both CronJobs applied suspended; replicas left as-is)"
-  else
-    echo "  ask-model schedule: up '$PB_ASK_SCHEDULE_UP' / down '$PB_ASK_SCHEDULE_DOWN' ($PB_ASK_SCHEDULE_TIMEZONE)"
-  fi
-}
-
 # pb_backup_schedule_env — resolve + VALIDATE the nightly backup schedule and
 # export the tokens k8s/backup-cronjob.yaml carries.
 #
@@ -783,7 +729,7 @@ pb_ask_schedule_env() {
 # the two targets also could not be reasoned about together. The timer is gone;
 # the CronJob is the schedule on both.
 #
-# Same shape as pb_ask_schedule_env, sharing pb__cron_check and
+# Shares pb__cron_check and
 # pb__enabled_to_suspend: `schedule` and `suspend` are CronJob SPEC fields, so
 # no ConfigMap or Secret can reach them and the values are substituted at apply
 # time instead.
@@ -797,8 +743,8 @@ pb_ask_schedule_env() {
 # never pulls, and CronJobNotScheduled ignores suspended jobs by design.
 pb_backup_schedule_env() {
   : "${BACKUP_ENABLED:=true}"
-  # 02:00 UTC daily. Early enough to be well clear of the 07:45 ask-model
-  # scale-up and of business hours in every timezone this runs in.
+  # 02:00 UTC daily. Early enough to be well clear of the platform-model
+  # schedule and of business hours in every timezone this runs in.
   : "${BACKUP_SCHEDULE:=0 2 * * *}"
   : "${BACKUP_IMAGE:=REPLACE_ME/backup:1.0.0}"
   # Retention is by AGE, not by archive count: the job prunes objects older than
@@ -901,8 +847,8 @@ pb_backup_schedule_env() {
   fi
 }
 
-# pb_apply_manifests <k8s_dir> <sed-expr> <lean> [lean-extra-names] — the
-# manifest apply phase every k8s target shares:
+# pb_apply_manifests <k8s_dir> <sed-expr> <lean> <self-hosted> — the manifest
+# apply phase every k8s target shares:
 #
 #   1. HARD GATE on istiod. The stream carries AuthorizationPolicy docs, and
 #      CREATING one calls istiod's validating webhook — with istiod still
@@ -910,7 +856,9 @@ pb_backup_schedule_env() {
 #      after applying an arbitrary PREFIX of the manifests. The install-time
 #      waits are advisory, so this is the second, longer chance: a slow-but-
 #      healthy istiod still succeeds, a broken mesh fails HERE naming the cause.
-#   2. kustomize | sed <sed-expr> | pb_lean_filter | apply. <sed-expr> expands
+#   2. kustomize | sed <sed-expr> | pb_platform_model_filter <self-hosted> |
+#      pb_lean_filter | apply, then (off self-hosted) pb_platform_model_prune
+#      deletes what an earlier self-hosted apply left. <sed-expr> expands
 #      ONLY the deploy tokens (${BUILDKIT_MEMORY_LIMIT}, …) — sed, not envsubst,
 #      so runtime `$` tokens in inline configs (nginx ${NS}/$s, the rustfs-init
 #      `$b` loop) survive.
@@ -1010,15 +958,19 @@ pb_read_replica_env() {
 }
 
 pb_apply_manifests() {
-  local _dir="$1" _sed="$2" _lean="${3:-0}" _extra="${4:-}" _wl _wls _failed=""
+  local _dir="$1" _sed="$2" _lean="${3:-0}" _pm="${4:-false}" _wl _wls _failed=""
   if ! $PB_KUBECTL wait --for=condition=Available deployment/istiod -n istio-system --timeout=300s >/dev/null 2>&1; then
     echo "ERROR: istiod is not Available — the manifests include Istio AuthorizationPolicy" >&2
     echo "       resources whose admission webhook it serves, so this apply cannot succeed." >&2
     echo "       Check: kubectl -n istio-system get pods,deploy" >&2
     return 1
   fi
-  [ "$_lean" = "1" ] && echo "  LEAN=1 — omitting optional observability + admin services (prometheus/thanos/loki/alloy/jaeger/alertmanager/mongo-express/pgadmin/grafana/kiali${_extra:+/$_extra})"
-  $PB_KUBECTL kustomize "$_dir" | sed "$_sed" | pb_lean_filter "$_lean" "$_extra" | $PB_KUBECTL apply -f - || return 1
+  [ "$_lean" = "1" ] && echo "  LEAN=1 — omitting optional observability + admin services (prometheus/thanos/loki/alloy/jaeger/alertmanager/mongo-express/pgadmin/grafana/kiali)"
+  $PB_KUBECTL kustomize "$_dir" | sed "$_sed" | pb_platform_model_filter "$_pm" | pb_lean_filter "$_lean" | $PB_KUBECTL apply -f - || return 1
+  # Off self-hosted, delete what an earlier apply left: a GPU node, a model volume.
+  if [ "$_pm" != true ]; then
+    pb_platform_model_prune || return 1
+  fi
   echo ""; echo "=== Restarting workloads to (re)enroll in the ambient mesh ==="
   _wls=$($PB_KUBECTL get deploy,statefulset -n "$PB_NAMESPACE" -o name) || return 1
   while IFS= read -r _wl; do

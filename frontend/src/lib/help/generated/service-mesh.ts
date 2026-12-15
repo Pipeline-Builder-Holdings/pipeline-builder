@@ -1,6 +1,6 @@
 // GENERATED FROM docs/service-mesh.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 16545802baf0b432643f3a43b2b1d8f98b3748fa7e4635fc521ed717973a4a78
+// SOURCE-SHA256: d9d269b19faa6ec9a2ff12ab0bf9120b2629993d4de179154829d043fbc8d422
 // SPDX-License-Identifier: Apache-2.0
 import { Network } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -623,7 +623,7 @@ export const serviceMeshTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "LEAN omits the optional observability/admin services (prometheus, thanos, loki, alloy, jaeger, alertmanager, mongo-express, pgadmin, grafana, kiali; on ec2 also ask-model) and collapses every workload to a single replica, leaving the core stack + mesh room to schedule. Both targets drive the same pb_lean_filter (deploy/bin/k8s-resources.sh) over the kustomize stream. The full stack is the default (LEAN=0) for larger machines; eks is unaffected (Karpenter provisions more nodes instead)."
+          "content": "LEAN omits the optional observability/admin services (prometheus, thanos, loki, alloy, jaeger, alertmanager, mongo-express, pgadmin, grafana, kiali) and collapses every workload to a single replica, leaving the core stack + mesh room to schedule. On ec2, LEAN together with PLATFORM_MODEL_BACKEND=self-hosted is refused: LEAN is sized without the self-hosted model. Both targets drive the same pb_lean_filter (deploy/bin/k8s-resources.sh) over the kustomize stream. The full stack is the default (LEAN=0) for larger machines; eks is unaffected (Karpenter provisions more nodes instead)."
         }
       ],
       "anchor": "lean-mode-trimming-the-footprint"

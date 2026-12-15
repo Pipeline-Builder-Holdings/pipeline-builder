@@ -291,7 +291,7 @@ export function GenerationProgress({ title, detail }: { title: string; detail: s
 export function stageProgress(stageCount: number): string {
   return stageCount > 0
     ? `Building pipeline — ${stageCount} stage${stageCount > 1 ? 's' : ''} generated so far`
-    : 'AI is building your pipeline — this may take a minute with local models';
+    : 'AI is building your pipeline — this may take a minute';
 }
 
 interface GeneratedConfigReviewProps {
@@ -330,6 +330,11 @@ interface GeneratedConfigReviewProps {
   /** Put back the draft as it was before the last refinement (absent when there is nothing to undo). */
   onUndoRefine?: () => void;
   onRegenerate: () => void;
+  /**
+   * A new AI call cannot be sent right now (no provider/key chosen, AI off, quota
+   * spent): Regenerate and Refine are disabled; the draft itself stays editable.
+   */
+  aiBlocked?: boolean;
   /** Move the draft into the Upload tab's JSON editor. */
   onEditJson: () => void;
   /** Refine the draft by an instruction (`previousConfig` = the draft). */
@@ -374,7 +379,7 @@ export function GeneratedConfigReview({
   generatedProps, draft, previewJson, generating, disabled,
   projectOverride, setProjectOverride, organization,
   onPluginChange, onRemoveStep, onRemoveStage, removal, onUndoRemoval, sourceConnection, sourceFields,
-  check, generatorWarnings = [], tabProblems = [], incomplete, keptPrevious = false, onUndoRefine, onRegenerate, onEditJson, onRefine,
+  check, generatorWarnings = [], tabProblems = [], incomplete, keptPrevious = false, onUndoRefine, onRegenerate, aiBlocked = false, onEditJson, onRefine,
   children, regenerateHint,
 }: GeneratedConfigReviewProps) {
   const uid = useId();
@@ -395,7 +400,7 @@ export function GeneratedConfigReview({
               ? "Generation didn't finish, so nothing was kept from it — we kept the draft you had."
               : "Generation didn't finish, so nothing was kept from it."}
           </p>
-          <Button variant="secondary" onClick={onRegenerate} disabled={disabled}>Regenerate</Button>
+          <Button variant="secondary" onClick={onRegenerate} disabled={disabled || aiBlocked}>Regenerate</Button>
         </div>
       )}
 
@@ -466,7 +471,7 @@ export function GeneratedConfigReview({
         />
       )}
 
-      {generatedProps && !generating && <RefineBox onRefine={onRefine} disabled={locked} />}
+      {generatedProps && !generating && <RefineBox onRefine={onRefine} disabled={locked || aiBlocked} />}
       {generatedProps && !generating && onUndoRefine && (
         <div className="flex justify-end">
           <Button variant="secondary" size="sm" onClick={onUndoRefine} disabled={locked}>Undo refinement</Button>

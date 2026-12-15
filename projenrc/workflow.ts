@@ -1701,7 +1701,7 @@ export class Workflow extends Component {
                         // Rendered as the deploy scripts apply it — kustomize, THEN the
                         // deploy-time token substitution, with representative values.
                         // Validating the raw kustomize output sent `${TOKEN}`s to the
-                        // schema as strings (`suspend: ${ASK_SCHEDULE_SUSPEND}` is not a
+                        // schema as strings (`suspend: ${PLATFORM_MODEL_SCHEDULE_SUSPEND}` is not a
                         // boolean), failing every deploy change. See the script header.
                         'for t in deploy/local/minikube deploy/aws/ec2 deploy/aws/eks; do',
                         '  echo "render $t"',

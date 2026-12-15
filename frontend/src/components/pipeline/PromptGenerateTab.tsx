@@ -148,19 +148,17 @@ const PromptGenerateTab = forwardRef<PromptGenerateTabRef, PromptGenerateTabProp
         setError('Please describe the pipeline you want to generate.');
         return;
       }
-      if (!ai.selectedProvider || !ai.selectedModel) {
-        setError('Please select a provider and model.');
+      if (!ai.ready) {
+        setError(ai.missing ?? 'Choose an AI provider and model.');
         return;
       }
 
       generated.reset();
 
-      const keyToUse = ai.customApiKey.trim() || undefined;
-
       await generate<GeneratedDraftResult>({
         stream: (signal) => (routesViaAskAgent(ai.selectedProvider)
           ? streamAgentDraft('pipeline', prompt.trim(), ai.selectedModel, { signal })
-          : api.streamPipelineFromPrompt(prompt.trim(), ai.selectedProvider, ai.selectedModel, { apiKey: keyToUse, signal })),
+          : api.streamPipelineFromPrompt(prompt.trim(), ai.selectedProvider, ai.selectedModel, { ...ai.credentials, signal })),
         cancelledRef,
         onPartial: generated.onPartial,
         onDone: (data) => {
@@ -218,7 +216,7 @@ const PromptGenerateTab = forwardRef<PromptGenerateTabRef, PromptGenerateTabProp
             </p>
             <Button
               onClick={handleGenerate}
-              disabled={disabled || generating || ai.aiDisabled || quotaBlocked || !prompt.trim()}
+              disabled={disabled || generating || ai.aiDisabled || !ai.ready || quotaBlocked || !prompt.trim()}
             >
               {generating ? (
                 <>
@@ -244,7 +242,7 @@ const PromptGenerateTab = forwardRef<PromptGenerateTabRef, PromptGenerateTabProp
         {/* After a failed generation the error is the ONE panel, with Regenerate. */}
         <ErrorAlert
           message={error || ai.error}
-          onRetry={failed && error && !disabled && !generating && !ai.aiDisabled && !quotaBlocked && prompt.trim() ? () => { void handleGenerate(); } : undefined}
+          onRetry={failed && error && !disabled && !generating && !ai.aiDisabled && ai.ready && !quotaBlocked && prompt.trim() ? () => { void handleGenerate(); } : undefined}
           retryLabel="Regenerate"
         />
 
@@ -288,6 +286,7 @@ const PromptGenerateTab = forwardRef<PromptGenerateTabRef, PromptGenerateTabProp
           onRegenerate={() => { void handleGenerate(); }}
           onEditJson={editJson}
           onRefine={(instruction) => { void handleRefine(instruction); }}
+          aiBlocked={ai.aiDisabled || !ai.ready || quotaBlocked}
           regenerateHint="or refine your prompt and regenerate."
         />
         {generatedProps && <AIServedBy servedBy={servedBy} usage={usage} />}

@@ -56,12 +56,18 @@ describe('fetchOrgAIAccess', () => {
 describe('fetchOrgAIKey', () => {
   it('returns and briefly caches the key; reset drops it', async () => {
     mockGet.mockResolvedValue(ok({ provider: 'anthropic', apiKey: 'sk-ant-org' }));
-    expect(await fetchOrgAIKey('org1', 'anthropic')).toBe('sk-ant-org');
+    expect(await fetchOrgAIKey('org1', 'anthropic')).toEqual({ apiKey: 'sk-ant-org' });
     await fetchOrgAIKey('org1', 'anthropic');
     expect(mockGet).toHaveBeenCalledTimes(1);
     resetOrgAICache('org1');
     await fetchOrgAIKey('org1', 'anthropic');
     expect(mockGet).toHaveBeenCalledTimes(2);
+  });
+
+  it('returns the org\'s Bedrock region beside its key', async () => {
+    const key = `ABSK${'QmVk'.repeat(20)}`;
+    mockGet.mockResolvedValue(ok({ provider: 'amazon-bedrock', apiKey: key, region: 'eu-west-1' }));
+    expect(await fetchOrgAIKey('org1', 'amazon-bedrock')).toEqual({ apiKey: key, region: 'eu-west-1' });
   });
 
   it('fails clearly, without echoing the response body, when the key cannot be loaded', async () => {

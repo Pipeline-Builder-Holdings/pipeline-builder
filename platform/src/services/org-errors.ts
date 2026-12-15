@@ -50,6 +50,27 @@ export const ORG_SNAPSHOT_FAILED = 'ORG_SNAPSHOT_FAILED';
 /** An AI provider key value exceeded the accepted length (see organization-ai-secrets). → 400 */
 export const ORG_AI_KEY_TOO_LONG = 'ORG_AI_KEY_TOO_LONG';
 
+/** An Amazon Bedrock key that is not a long-term `ABSK…` key (blank and whitespace included). → 400 */
+export const ORG_AI_BEDROCK_KEY_INVALID = 'ORG_AI_BEDROCK_KEY_INVALID';
+
+/** A SHORT-TERM Amazon Bedrock key (`bedrock-api-key-…`), which expires within hours. → 400 */
+export const ORG_AI_BEDROCK_KEY_SHORT_TERM = 'ORG_AI_BEDROCK_KEY_SHORT_TERM';
+
+/** An Amazon Bedrock region outside api-core's `BEDROCK_BYOK_REGIONS`. → 400 */
+export const ORG_AI_BEDROCK_REGION_INVALID = 'ORG_AI_BEDROCK_REGION_INVALID';
+
+/** An Amazon Bedrock key that would be stored without a region. → 400 */
+export const ORG_AI_BEDROCK_REGION_REQUIRED = 'ORG_AI_BEDROCK_REGION_REQUIRED';
+
+/** An Amazon Bedrock region with no Bedrock key stored or given. → 400 */
+export const ORG_AI_BEDROCK_REGION_WITHOUT_KEY = 'ORG_AI_BEDROCK_REGION_WITHOUT_KEY';
+
+/** `regions` is not an object of region-scoped providers. → 400 */
+export const ORG_AI_REGIONS_INVALID = 'ORG_AI_REGIONS_INVALID';
+
+/** The stored Bedrock key or region an update relied on changed under it. → 409 */
+export const ORG_AI_CONFIG_CONFLICT = 'ORG_AI_CONFIG_CONFLICT';
+
 /** A team id that is not a (direct) team of the org named in the route. → 404 */
 export const ORG_TEAM_NOT_FOUND = 'ORG_TEAM_NOT_FOUND';
 

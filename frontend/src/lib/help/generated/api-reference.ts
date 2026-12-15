@@ -1,6 +1,6 @@
 // GENERATED FROM docs/api-reference.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 1a6db84c320630630e0ec4e09fb907e556a8b762d461431ebfbbe11cdc55329c
+// SOURCE-SHA256: 69c21760ac7cbca40f4674e8093846b2c92a5aa462e9c2422f248681442a6a2d
 // SPDX-License-Identifier: Apache-2.0
 import { Code } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -283,7 +283,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "GET",
               "/pipelines/providers",
-              "List AI providers"
+              "List AI providers: { providers, default, window }, as /ask-agent/providers"
             ],
             [
               "POST",
@@ -517,7 +517,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "GET",
               "/plugins/providers",
-              "List AI providers"
+              "List AI providers: { providers, default, window }, as /ask-agent/providers"
             ],
             [
               "POST",
@@ -1175,7 +1175,7 @@ export const apiReferenceTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "The three answering routes take one body: { query (1–6000 chars), provider?, model?, apiKey?, history?: [{ role: 'user' | 'assistant', content (≤ 8000) }] (≤ 20 entries, ≤ 32000 chars in all), repoToken? (agent only, ≤ 500; handed to the repository tools, never shown to the model) }."
+          "content": "The three answering routes take one body: { query (1–6000 chars), provider?, model?, apiKey?, providerRegion? (required with an Amazon Bedrock apiKey), history?: [{ role: 'user' | 'assistant', content (≤ 8000) }] (≤ 20 entries, ≤ 32000 chars in all), repoToken? (agent only, ≤ 500; handed to the repository tools, never shown to the model) }."
         },
         {
           "type": "table",
@@ -1188,15 +1188,18 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "GET",
               "/ask-agent/providers",
-              "{ providers } — the AI providers this deployment can answer with"
+              "{ providers, default, window } — the AI providers this deployment can answer with. default is the Platform model ({ provider, model, backend, window }) while it can serve, else null (name a provider and key); window is `{ state: 'disabled' \\",
+              "'always-on' \\",
+              "'open' \\",
+              "'closed', message, resumesAt, closesAt }`"
             ],
             [
               "GET",
               "/ask-agent/availability",
-              "{ available: true }, or `{ available: false, reason: 'disabled' \\",
-              "'not-configured' \\",
+              "{ available: true }, or `{ available: false, reason: 'own-key-only' \\",
               "'scheduled-off' \\",
-              "'unreachable', message, resumesAt?, window? } — asked when the panel opens; reads no key. ?provider= asks about a configured provider instead of the predicted default; ?probe=true also makes one live request to the self-hosted model (unreachable when it does not answer). Capped per user too (ASK_AVAILABILITY_RATE_LIMIT_PER_MIN`, default 30 a minute)"
+              "'disabled' \\",
+              "'unreachable', message, resumesAt?, requiresProvider? } — asked when the panel opens; reads no key. own-key-only (the Platform model is disabled) and scheduled-off (outside its window, with resumesAt) carry requiresProvider: true: a turn must name a provider and key. disabled means the organization switched AI off. ?provider= asks about the provider the caller will name (a BYOK provider is always available); ?probe=true also makes one live request to the self-hosted model (unreachable when it does not answer). Capped per user too (ASK_AVAILABILITY_RATE_LIMIT_PER_MIN`, default 30 a minute)"
             ],
             [
               "POST",
@@ -1206,7 +1209,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/ask-agent/stream",
-              "The same answer as SSE: { type: 'sources' }, then { type: 'token', data } deltas, then { type: 'done', data: { servedBy: { provider, model, fallbackFrom? }, usage } } and [DONE]. A scheduled-off model mid-stream ends with { type: 'error', message }. Audited ask.query"
+              "The same answer as SSE: { type: 'sources' }, then { type: 'token', data } deltas, then { type: 'done', data: { servedBy: { provider, model }, usage } } and [DONE]. A turn naming no provider while the Platform model is unavailable is refused with 409 AI_PROVIDER_REQUIRED; one naming the Platform model outside its window with 503 PLATFORM_MODEL_SCHEDULED_OFF (both with details.resumesAt when scheduled off). A scheduled-off model mid-stream ends with { type: 'error', message }. Audited ask.query"
             ],
             [
               "POST",

@@ -5432,9 +5432,9 @@ tests:
   # are a supported state and never count as errors.
   - interval: 1m
     input_series:
-      - series: 'ai_requests_total{route="agent",provider="openai-compatible",model="m",outcome="error"}'
+      - series: 'ai_requests_total{route="agent",provider="openai-compatible",model="m",key_source="platform",outcome="error"}'
         values: '0+1x40'
-      - series: 'ai_requests_total{route="howto-stream",provider="openai-compatible",model="m",outcome="success"}'
+      - series: 'ai_requests_total{route="howto-stream",provider="openai-compatible",model="m",key_source="platform",outcome="success"}'
         values: '0+1x40'
     alert_rule_test:
       - eval_time: 30m
@@ -5448,13 +5448,13 @@ tests:
               summary: "Ask is failing 50% of turns"
               description: "More than 25% of Ask turns (agent, howto, howto-stream) have ended in an error over 15m, sustained for 10m. AIProviderErrorBurst names the provider when one is browning out; otherwise check the ask-agent logs for the error class (timeout, quota, a model that refuses tools). Scheduled-off turns are not counted as errors."
 
-  # Negative control: a model switched off by its window answers every turn
+  # Negative control: the Platform model outside its window answers every turn
   # scheduled_off — no errors, no alert.
   - interval: 1m
     input_series:
-      - series: 'ai_requests_total{route="agent",provider="openai-compatible",model="m",outcome="scheduled_off"}'
+      - series: 'ai_requests_total{route="agent",provider="openai-compatible",model="m",key_source="platform",outcome="scheduled_off"}'
         values: '0+5x40'
-      - series: 'ai_requests_total{route="agent",provider="openai-compatible",model="m",outcome="error"}'
+      - series: 'ai_requests_total{route="agent",provider="openai-compatible",model="m",key_source="platform",outcome="error"}'
         values: '0+0x40'
     alert_rule_test:
       - eval_time: 30m
@@ -5465,12 +5465,46 @@ tests:
   # 3-turn floor) stays silent even at a 100% ratio.
   - interval: 1m
     input_series:
-      - series: 'ai_requests_total{route="howto",provider="openai-compatible",model="m",outcome="error"}'
+      - series: 'ai_requests_total{route="howto",provider="openai-compatible",model="m",key_source="platform",outcome="error"}'
         values: '0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1'
     alert_rule_test:
       - eval_time: 15m
         alertname: AskErrorRatioHigh
         exp_alerts: []
+
+  # Negative control: a tenant's own key failing (key_source byok / org) is the
+  # tenant's to fix — it never pages operators, at any rate or ratio.
+  - interval: 1m
+    input_series:
+      - series: 'ai_requests_total{route="agent",provider="anthropic",model="m",key_source="byok",outcome="error"}'
+        values: '0+10x40'
+      - series: 'ai_requests_total{route="howto",provider="openai",model="m",key_source="org",outcome="error"}'
+        values: '0+10x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: AskErrorRatioHigh
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: AIProviderErrorBurst
+        exp_alerts: []
+
+  # AIProviderErrorBurst: the Platform model erroring fires, per provider.
+  - interval: 1m
+    input_series:
+      - series: 'ai_requests_total{route="generate",provider="platform-bedrock",model="m",key_source="platform",outcome="error"}'
+        values: '0+10x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: AIProviderErrorBurst
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: ai
+              tenancy: platform
+              provider: platform-bedrock
+            exp_annotations:
+              summary: "AI provider platform-bedrock erroring"
+              description: "166.7m failed Platform-model AI turns/sec for provider platform-bedrock over 5m sustained for 10m — likely a provider brownout, or the Platform model's grant or endpoint. Tenants' own keys are not counted. Check the ask-agent/generation logs."
 
   # AskLatencyHigh: 20% of turns over 300s (p90 > 300) fires per provider;
   # 5% over 300s does not.
@@ -5526,61 +5560,38 @@ tests:
         alertname: AiCallsQuotaDenialsHigh
         exp_alerts: []
 
-  # AskFailoverHigh: a steady stream of failovers fires per (route, from, to);
-  # an occasional one does not.
-  - interval: 1m
-    input_series:
-      - series: 'ai_failover_total{service="ask-agent",route="agent",from="openai-compatible",to="amazon-bedrock"}'
-        values: '0+1x60'
-      - series: 'ai_failover_total{service="ask-agent",route="howto",from="openai-compatible",to="anthropic"}'
-        values: '0 0 0 0 0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1'
-    alert_rule_test:
-      - eval_time: 50m
-        alertname: AskFailoverHigh
-        exp_alerts:
-          - exp_labels:
-              severity: warning
-              component: ai
-              tenancy: platform
-              route: agent
-              from: openai-compatible
-              to: amazon-bedrock
-            exp_annotations:
-              summary: "AI requests on agent failing over from openai-compatible to amazon-bedrock"
-              description: "30 requests on route agent failed over from openai-compatible to amazon-bedrock in 30m, sustained for 15m. The primary is failing retryably: if it is the self-hosted model, check ask-model (AskModelNotReady, its pod and GPU); if hosted, the provider's status page. Requests are being served by amazon-bedrock meanwhile."
-
-  # AskModelNotReady: wanted 1, available 0 for 45m fires; the off-window
+  # PlatformModelNotReady: wanted 1, available 0 for 45m fires; the off-window
   # (spec 0, available 0) never does, and a short cold start does not either.
   - interval: 1m
     input_series:
-      - series: 'kube_deployment_spec_replicas{namespace="pipeline-builder",deployment="ask-model"}'
+      - series: 'kube_deployment_spec_replicas{namespace="pipeline-builder",deployment="platform-model"}'
         values: '1+0x60'
-      - series: 'kube_deployment_status_replicas_available{namespace="pipeline-builder",deployment="ask-model"}'
+      - series: 'kube_deployment_status_replicas_available{namespace="pipeline-builder",deployment="platform-model"}'
         values: '0+0x60'
     alert_rule_test:
       - eval_time: 40m
-        alertname: AskModelNotReady
+        alertname: PlatformModelNotReady
         exp_alerts: []
       - eval_time: 50m
-        alertname: AskModelNotReady
+        alertname: PlatformModelNotReady
         exp_alerts:
           - exp_labels:
               severity: warning
               component: ai
               tenancy: platform
               namespace: pipeline-builder
-              deployment: ask-model
+              deployment: platform-model
             exp_annotations:
-              summary: "ask-model has had no ready replica for 45m"
-              description: "The ask-model Deployment wants a replica but none has been available for 45m, so Ask answers from the self-hosted model fail (the panel falls back to help topics). Check: kubectl -n pipeline-builder describe deploy/ask-model; kubectl -n pipeline-builder get pods -l app=ask-model; on eks, whether Karpenter could provision the GPU node (kubectl get nodeclaims)."
+              summary: "platform-model has had no ready replica for 45m"
+              description: "The platform-model Deployment wants a replica but none has been available for 45m, so Platform-model requests (Generate, AI plugin drafts, Ask) fail and Ask falls back to help topics. Check: kubectl -n pipeline-builder describe deploy/platform-model; kubectl -n pipeline-builder get pods -l app=platform-model; on eks, whether Karpenter could provision the GPU node (kubectl get nodeclaims)."
 
   - interval: 1m
     input_series:
-      - series: 'kube_deployment_spec_replicas{namespace="pipeline-builder",deployment="ask-model"}'
+      - series: 'kube_deployment_spec_replicas{namespace="pipeline-builder",deployment="platform-model"}'
         values: '0+0x60'
-      - series: 'kube_deployment_status_replicas_available{namespace="pipeline-builder",deployment="ask-model"}'
+      - series: 'kube_deployment_status_replicas_available{namespace="pipeline-builder",deployment="platform-model"}'
         values: '0+0x60'
     alert_rule_test:
       - eval_time: 60m
-        alertname: AskModelNotReady
+        alertname: PlatformModelNotReady
         exp_alerts: []

@@ -236,25 +236,23 @@ describe('ai-plugin-generation-service', () => {
     it('returns the SERVED provider/model, token usage and prompt version', async () => {
       streamReturning(mockAIOutput);
 
-      const result = await generatePluginConfig(baseRequest, { selection: { ...SELECTION, fallbackFrom: 'openai' } });
+      const result = await generatePluginConfig(baseRequest, { selection: SELECTION });
 
-      expect(result.servedBy).toEqual({ provider: 'anthropic', model: 'claude-sonnet-5', fallbackFrom: 'openai' });
+      expect(result.servedBy).toEqual({ provider: 'anthropic', model: 'claude-sonnet-5' });
       expect(result.usage).toEqual({ inputTokens: 900, outputTokens: 300, cachedInputTokens: 800, totalTokens: 1200 });
       expect(result.promptVersion).toBe(PLUGIN_PROMPT_VERSION);
     });
 
-    it('applies the shared per-call policy, caches the static prompt, and reports the first response', async () => {
+    it('applies the shared per-call policy and caches the static prompt', async () => {
       streamReturning(mockAIOutput);
-      const onProviderResponse = jest.fn();
       const controller = new AbortController();
 
-      await generatePluginConfig(baseRequest, { selection: { ...SELECTION, provider: 'openai', modelId: 'gpt-5.6-sol' }, signal: controller.signal, onProviderResponse });
+      await generatePluginConfig(baseRequest, { selection: { ...SELECTION, provider: 'openai', modelId: 'gpt-5.6-sol' }, signal: controller.signal });
 
       const call = mockStreamText.mock.calls[0][0];
       expect(call.maxOutputTokens).toBeGreaterThan(0);
       expect(call.temperature).toBe(0.2);
       expect(call.system[0].providerOptions.anthropic.cacheControl).toEqual({ type: 'ephemeral' });
-      expect(onProviderResponse).toHaveBeenCalledTimes(1);
       controller.abort();
       expect(call.abortSignal.aborted).toBe(true);
     });

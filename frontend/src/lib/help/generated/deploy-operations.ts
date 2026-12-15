@@ -1,6 +1,6 @@
 // GENERATED FROM docs/deploy-operations.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: c1eb66cc54401be55ac2490f99d7e27d58903aeb4c744af4c2365604e39c5564
+// SOURCE-SHA256: 6e30f2ee86be765586d9760e751cc16082ada386ba2bbddf01a198f4490d51eb
 // SPDX-License-Identifier: Apache-2.0
 import { Wrench } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -1062,7 +1062,7 @@ export const deployOperationsTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "When the full stack plus the Istio mesh exceeds ~8 vCPU — an ~8-core laptop, or a smaller EC2 instance — LEAN=1 brings up the core stack and mesh only. It omits the optional observability and admin services (prometheus, thanos, loki, alloy, jaeger, alertmanager, mongo-express, pgadmin, grafana, kiali; on ec2 also ask-model) and collapses every workload to a single replica."
+          "content": "When the full stack plus the Istio mesh exceeds ~8 vCPU — an ~8-core laptop, or a smaller EC2 instance — LEAN=1 brings up the core stack and mesh only. It omits the optional observability and admin services (prometheus, thanos, loki, alloy, jaeger, alertmanager, mongo-express, pgadmin, grafana, kiali) and collapses every workload to a single replica. On ec2, LEAN=1 together with PLATFORM_MODEL_BACKEND=self-hosted is refused: LEAN is sized without the self-hosted model, so use the Bedrock backend or disable the Platform model."
         },
         {
           "type": "text",
@@ -1650,7 +1650,7 @@ export const deployOperationsTopic: HelpTopic = {
           "type": "list",
           "items": [
             "db-backup POSTs to Alertmanager when it runs and fails, which leaves the worse case uncovered — a job that is suspended, deleted or never scheduled posts nothing, because nothing is left running to post. DatabaseBackupStale partly covers that through Pushgateway, but only once a backup has succeeded at least once to establish a series that can go stale.",
-            "ask-model-up could not self-report at all: its image is registry.k8s.io/kubectl, which is distroless and ships no shell and no HTTP client, so there was nothing to run a curl from. A GPU node that could not be provisioned (no capacity, a vCPU quota) left Ask unavailable for the day with the first signal being a user's question failing."
+            "platform-model-up (self-hosted backend only) could not self-report at all: its image is registry.k8s.io/kubectl, which is distroless and ships no shell and no HTTP client, so there was nothing to run a curl from. A GPU node that could not be provisioned (no capacity, a vCPU quota) left Ask unavailable for the day with the first signal being a user's question failing."
           ]
         },
         {
@@ -1659,7 +1659,7 @@ export const deployOperationsTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Suspended CronJobs are deliberately excluded from CronJobNotScheduled. Setting ASK_SCHEDULE_ENABLED=false legitimately applies both ask-model scalers suspended, and paging for a supported configuration is how an alert gets permanently muted."
+          "content": "Suspended CronJobs are deliberately excluded from CronJobNotScheduled. Setting PLATFORM_MODEL_SCHEDULE_ENABLED=false legitimately applies both platform-model scalers suspended, and paging for a supported configuration is how an alert gets permanently muted."
         },
         {
           "type": "text",
@@ -1948,7 +1948,7 @@ export const deployOperationsTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "At 271 rules one root cause is a pager flood, and a flood is functionally the same as no alert. The inhibition tree in alertmanager.yml suppresses the consequences of DNS failure, a dead waypoint, Redis at its cap, node saturation, and a service being down."
+          "content": "At 270 rules one root cause is a pager flood, and a flood is functionally the same as no alert. The inhibition tree in alertmanager.yml suppresses the consequences of DNS failure, a dead waypoint, Redis at its cap, node saturation, and a service being down."
         },
         {
           "type": "text",

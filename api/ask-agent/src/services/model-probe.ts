@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A LIVE check that the self-hosted model (`ask-model`) is answering — asked by
+ * A LIVE check that the self-hosted Platform model (`platform-model`) is answering — asked by
  * `GET /ask-agent/availability?probe=true` before a form defaults to the Ask agent.
  *
- * `askModelAvailability` only PREDICTS from the configured schedule, so a model
+ * `askModelAvailability` only PREDICTS from the configured window, so a model
  * that was scaled down by hand, crashed, or never pulled its weights still reads
  * as available and the user learns otherwise only from a failed generation.
  *
@@ -72,7 +72,7 @@ async function probeOnce(fetchImpl: typeof fetch): Promise<ModelProbeResult> {
 }
 
 /**
- * Whether the self-hosted model answers right now.
+ * Whether the self-hosted Platform model answers right now.
  *
  * @param fetchImpl - Injectable for tests.
  * @param now - Injectable clock for the cache.

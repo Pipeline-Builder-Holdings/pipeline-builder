@@ -229,14 +229,16 @@ const TARGET_SPECIFIC: Record<string, { targets: string[]; why: string }> = {
   IMAGE_REGISTRY_PULL_HOST: { targets: ['ec2', 'eks'], why: 'plugin pulls traverse the public gateway (${DOMAIN}) on AWS only' },
   IMAGE_REGISTRY_PULL_PORT: { targets: ['ec2', 'eks'], why: 'ditto' },
 
-  // --- The ask-model business-hours window. Substituted into
-  //     k8s/ask-model-schedule.yaml, which only the two AWS targets carry:
-  //     docker has no CronJob at all, and minikube is a laptop cluster that is
-  //     stopped when it is not wanted, so a schedule saves it nothing.
-  ASK_SCHEDULE_ENABLED: { targets: ['ec2', 'eks'], why: 'gates the ask-model scaler CronJobs; only the AWS targets ship them' },
-  ASK_SCHEDULE_UP: { targets: ['ec2', 'eks'], why: 'cron for the scale-to-1 job' },
-  ASK_SCHEDULE_DOWN: { targets: ['ec2', 'eks'], why: 'cron for the scale-to-0 job' },
-  ASK_SCHEDULE_TIMEZONE: { targets: ['ec2', 'eks'], why: 'the IANA zone both crons are read in (spec.timeZone), so the business-hours window holds across daylight saving' },
+  // --- The Platform model (deploy/bin/platform-model.sh). PLATFORM_MODEL_ENABLED
+  //     is on every target (true on AWS, false locally); the rest ship
+  //     uncommented only where the Platform model is on by default.
+  PLATFORM_MODEL_BACKEND: { targets: ['ec2', 'eks'], why: 'bedrock by default on AWS; the local targets ship the Platform model off, the backend commented ready' },
+  AI_BEDROCK_PROFILES: { targets: ['ec2', 'eks'], why: 'empty = the AWS_REGION default profiles for the bedrock default; commented locally where the Platform model is off (ec2 bootstrap.sh writes the stack choice)' },
+  PLATFORM_MODEL_SCHEDULE_ENABLED: { targets: ['ec2', 'eks'], why: 'empty = the backend default; commented locally, where the Platform model ships off and nothing can be scheduled' },
+  PLATFORM_MODEL_SCHEDULE_UP: { targets: ['ec2', 'eks'], why: 'the window opening (the CronJob fires 30 minutes earlier); commented locally with the schedule' },
+  PLATFORM_MODEL_SCHEDULE_DOWN: { targets: ['ec2', 'eks'], why: 'the window closing (the CronJob fires 15 minutes later); commented locally with the schedule' },
+  PLATFORM_MODEL_SCHEDULE_TIMEZONE: { targets: ['ec2', 'eks'], why: 'the IANA zone the window is read in (spec.timeZone and the services); commented locally with the schedule' },
+  PLATFORM_MODEL_MONTHLY_BUDGET_USD: { targets: ['eks'], why: 'the AWS Budget setup.sh phase 5 creates; ec2 takes it as the PlatformModelMonthlyBudgetUsd stack parameter, and the local targets have no AWS account to budget' },
 
   // --- The nightly database backup. One CronJob, applied by both AWS deploys.
   //     The local targets have no scheduled backup at all: their databases are
@@ -547,7 +549,7 @@ describe.each(TARGETS)('assistant surface — %s', (target) => {
 
 describe('.env.example — sources cleanly in bash', () => {
   // The AWS setup scripts `set -a; . .env`, so every uncommented line runs as
-  // shell. An unquoted multi-word value (`ASK_SCHEDULE_UP=45 7 * * 1-5`) is an
+  // shell. An unquoted multi-word value (`PLATFORM_MODEL_SCHEDULE_UP=45 7 * * 1-5`) is an
   // env-prefixed COMMAND: bash runs `7`, and the provision dies in Phase 4
   // with ".env: line 962: 7: command not found". Quote such values; the
   // ConfigMap builder (pb_split_app_env) strips one layer, as `source` does.

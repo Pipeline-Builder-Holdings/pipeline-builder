@@ -489,9 +489,9 @@ describe('alert-rules.yml is one file, copied', () => {
     // An OOMKill is reported as a container's last_terminated_reason — an
     // API-object field. The kubelet exposes no metric for it.
     'ContainerOOMKilled',
-    // ask-model's wanted-vs-available replicas: Deployment state. Compose has
+    // platform-model's wanted-vs-available replicas: Deployment state. Compose has
     // no equivalent signal in Prometheus (no cAdvisor, no healthcheck exporter).
-    'AskModelNotReady',
+    'PlatformModelNotReady',
   ];
   /**
    * Alerts needing the pgbouncer-exporter sidecar, which docker does not run at
@@ -669,9 +669,9 @@ describe('plugin ecosystem operations', () => {
         // and what its generation budget refused, and the off-allowlist fields a
         // propose tool refused (alerted as AskProposalRefusedFields).
         'ai_tool_generation_charged_total', 'ask_turn_generation_budget_refused_total', 'ask_proposal_refused_fields_total',
-        // Ask health — the series behind AskErrorRatioHigh, AiCallsQuotaDenialsHigh,
-        // AskFailoverHigh and AskLatencyHigh's companion, so a page lands on a panel.
-        'ai_requests_total', 'quota_denied_total{type="aiCalls"}', 'ai_failover_total',
+        // Ask health — the series behind AskErrorRatioHigh, AiCallsQuotaDenialsHigh
+        // and AskLatencyHigh's companion, so a page lands on a panel.
+        'ai_requests_total', 'quota_denied_total{type="aiCalls"}',
         'ai_ttft_seconds_bucket', 'ask_retrieval_empty_total', 'ask_docs_index_chunks',
         'billing_invoice_ingested_total',
         'mongo_index_unknown', 'platform_cascade_dead_total',
@@ -962,7 +962,7 @@ describe('ConfigMaps survive the 256 KB annotation cap', () => {
  * leaving an alert with no series — which looks exactly like a healthy Ask.
  */
 describe('Ask alerts read series the services actually emit', () => {
-  const ASK = ['AskErrorRatioHigh', 'AskLatencyHigh', 'AiCallsQuotaDenialsHigh', 'AskFailoverHigh'];
+  const ASK = ['AskErrorRatioHigh', 'AskLatencyHigh', 'AiCallsQuotaDenialsHigh'];
   const METRICS_SRC = read('api/ask-agent/src/services/ai-metrics.ts');
   const ruleOf = (text: string, alert: string) => {
     const block = text.split(/\n(?= {6}- alert: )/).find((b) => b.startsWith(`      - alert: ${alert}\n`));
@@ -972,8 +972,8 @@ describe('Ask alerts read series the services actually emit', () => {
   it.each([...K8S_TARGETS, 'deploy/local/docker'])('%s ships every Ask alert', (target) => {
     const rules = read(`${target}/config/prometheus/alert-rules.yml`);
     for (const a of ASK) expect([a, ruleOf(rules, a) !== '']).toEqual([a, true]);
-    // AskModelNotReady reads kube-state-metrics: every k8s copy, never docker.
-    expect(ruleOf(rules, 'AskModelNotReady') !== '').toBe(target !== 'deploy/local/docker');
+    // PlatformModelNotReady reads kube-state-metrics: every k8s copy, never docker.
+    expect(ruleOf(rules, 'PlatformModelNotReady') !== '').toBe(target !== 'deploy/local/docker');
   });
 
   it('uses the route and outcome values recordAi emits', () => {
@@ -981,7 +981,9 @@ describe('Ask alerts read series the services actually emit', () => {
       expect([route, read('api/ask-agent/src/routes/agent.ts') + read('api/ask-agent/src/routes/ask.ts')])
         .toEqual([route, expect.stringContaining(`recordAi('${route}'`)]);
     }
-    expect(METRICS_SRC).toContain("incCounter('ai_requests_total', { route, provider, model, outcome })");
+    // key_source: AIProviderErrorBurst and AskErrorRatioHigh page on
+    // key_source="platform" only, so a missing label silences both.
+    expect(METRICS_SRC).toMatch(/incCounter\('ai_requests_total', \{ route, provider, model, outcome, key_source: /);
     expect(METRICS_SRC).toContain("observe('ai_generation_duration_seconds', { route, provider, model }");
   });
 

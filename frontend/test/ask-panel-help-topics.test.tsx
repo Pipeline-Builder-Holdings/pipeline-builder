@@ -9,8 +9,8 @@
  *      Nothing is wrong, so there must be NO outage notice: telling someone the
  *      assistant is unavailable, when it was switched off on purpose, produces
  *      a support ticket about a working system.
- *   2. The agent is on but cannot answer — its self-hosted model is scaled to
- *      zero outside its business-hours window, or no provider is configured.
+ *   2. The agent is on but cannot answer — the Platform model is outside its
+ *      schedule window, or the platform has no model of its own (own-key-only).
  *      Here the reason IS shown, because the user would otherwise type a
  *      question and get a failure they cannot act on.
  *
@@ -125,19 +125,21 @@ describe('Ask drawer — the model is scheduled off', () => {
     expect(screen.queryByLabelText('Ask a question')).not.toBeInTheDocument();
   });
 
-  it('falls back with no provider configured, promising no return', async () => {
+  it('own-key-only: falls back with the reason, promising no return, and offers "Use an AI provider"', async () => {
     getAskAvailability.mockResolvedValue({
       success: true,
       data: {
         available: false,
-        reason: 'not-configured',
-        message: 'No AI provider is configured for this deployment, so the assistant cannot answer questions. The help topics below cover the same material.',
+        reason: 'own-key-only',
+        requiresProvider: true,
+        message: 'This platform has no model of its own; use your organization\'s or your own API key.',
       },
     });
     render(<AskPanel onClose={jest.fn<AnyFn>()} />);
 
-    expect(await screen.findByText(/No AI provider is configured/)).toBeInTheDocument();
+    expect(await screen.findByText(/This platform has no model of its own/)).toBeInTheDocument();
     expect(screen.queryByText(/available again at/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Use an AI provider/ })).toBeInTheDocument();
   });
 
   it('locks to topics when the org turned AI off, and says so in the header', async () => {
@@ -156,22 +158,6 @@ describe('Ask drawer — the model is scheduled off', () => {
     expect(screen.queryByLabelText('Ask a question')).not.toBeInTheDocument();
   });
 
-  it('says a misconfigured platform default needs an operator, naming the setting — not "no provider is configured"', async () => {
-    getAskAvailability.mockResolvedValue({
-      success: true,
-      data: {
-        available: false,
-        reason: 'misconfigured',
-        message: 'The assistant cannot answer: The platform\'s default AI model (AI_DEFAULT_MODEL) is not offered by its default provider. An operator must correct AI_DEFAULT_MODEL. The help topics below cover the same material.',
-      },
-    });
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
-
-    expect(await screen.findByText(/An operator must correct AI_DEFAULT_MODEL/)).toBeInTheDocument();
-    expect(screen.getByText(/AI needs an operator's attention · help topics/)).toBeInTheDocument();
-    expect(screen.queryByText(/No AI provider is configured/)).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('Ask a question')).not.toBeInTheDocument();
-  });
 });
 
 describe('Ask drawer — the probe fails open', () => {

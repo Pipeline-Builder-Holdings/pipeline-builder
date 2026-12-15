@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { readEveryAiCoreSetting, warnOnMisconfiguredAiDefault } from '@pipeline-builder/ai-core';
+import { readEveryAiCoreSetting } from '@pipeline-builder/ai-core';
 import { readEveryPipelineDataSetting } from '@pipeline-builder/pipeline-data';
 
 import { readEveryConfigValue } from './config.js';
@@ -19,8 +19,6 @@ export function readEveryPipelineSetting(): void {
   readEveryConfigValue();
   readEveryRunnerSetting();
   readEveryPipelineDataSetting();
+  // Switches the Platform model gating on and records every cross-setting problem.
   readEveryAiCoreSetting();
-  // A configured AI default that cannot serve (AI_DEFAULT_PROVIDER not available here,
-  // AI_DEFAULT_MODEL not offered by it) is logged now, not on the first AI request.
-  warnOnMisconfiguredAiDefault();
 }

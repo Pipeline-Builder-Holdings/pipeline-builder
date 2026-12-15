@@ -16,7 +16,7 @@
  *    or a reference cycle would be creatable and surface only at synth.
  */
 
-import { aiCallSettings, asPromptData, asPromptDataBlock, Output, runWithFailover, streamText, tokenUsage, tool } from '@pipeline-builder/ai-core';
+import { aiCallSettings, asPromptData, asPromptDataBlock, Output, streamText, tokenUsage, tool } from '@pipeline-builder/ai-core';
 import type { AITokenUsage, ToolSet } from '@pipeline-builder/ai-core';
 import { AIGenerateBodySchema, AIGenerateFromUrlBodySchema, InstantiateTemplateSchema, PipelineTemplateCreateSchema } from '@pipeline-builder/api-core';
 import { validateTemplateDraft } from '@pipeline-builder/pipeline-core';
@@ -118,69 +118,51 @@ export function createTools(deps: AgentToolDeps): ToolSet {
 
   /**
    * The provider/model the turn resolved, plus the caller's OWN key when they
-   * supplied one, added to a delegated generator's body. `apiKey` is the
-   * generators' existing bring-your-own field (`AIGenerateBodySchema.apiKey`): it
-   * travels out-of-band exactly like `repoToken` — set here from the request, never
-   * from model output, never in the model's context — so a delegated draft is billed
-   * to the same key as the turn that asked for it, instead of silently to the
-   * org/platform key.
+   * supplied one (and its `providerRegion`, for an Amazon Bedrock key), added to a
+   * delegated generator's body. `apiKey` / `providerRegion` are the generators'
+   * existing bring-your-own fields (`AIGenerateBodySchema`): they travel
+   * out-of-band exactly like `repoToken` — set here from the request, never from
+   * model output, never in the model's context — so a delegated draft is billed to
+   * the same key, in the same region, as the turn that asked for it.
    */
   const generationBody = (base: Record<string, unknown>): Record<string, unknown> => {
-    // The CURRENT selection: after a failover, the provider that is answering.
     const current = selection();
     const body: Record<string, unknown> = { ...base, provider: current.provider, model: current.modelId };
     if (defaults.apiKey) body.apiKey = defaults.apiKey;
+    if (defaults.providerRegion) body.providerRegion = defaults.providerRegion;
     return body;
   };
 
   /**
-   * Draft a template on the turn's model. `onSend` marks the slot consumed just
-   * before each attempt sends its request, so an abort, a timeout or a provider
-   * error after the send keeps it — the provider billed what it processed — and
-   * only a failure before the send is refunded. Streamed (not a one-shot
-   * `generateObject`) for the first-response signal that gates failover: the
-   * platform chain is tried only before the provider answered. Bounded by the
-   * turn's abort signal AND the AI request timeout.
+   * Draft a template on the turn's model. `charge.markConsumed()` runs just before
+   * the request is sent, so an abort, a timeout or a provider error after the send
+   * keeps the slot — the provider billed what it processed — and only a failure
+   * before the send is refunded. Bounded by the turn's abort signal AND the AI
+   * request timeout.
    */
   const draftTemplate = async (
     prompt: string,
     charge: AiToolCharge,
     onUsage: (usage: AITokenUsage) => void,
   ): Promise<z.infer<typeof TemplateSchema> | undefined> => {
-    let responded = false;
-    // A failover's quota refusal is final: never "fail over" past it (a 503
-    // quota-unavailable would otherwise read as retryable).
-    let quotaRefused = false;
-    const first = selection();
-    const { value } = await runWithFailover(first, async (sel) => {
-      let failure: unknown;
-      if (sel !== first) {
-        try {
-          await charge.failover(sel);
-        } catch (err) {
-          quotaRefused = true;
-          throw err;
-        }
-      }
-      charge.markConsumed();
-      const result = streamText({
-        model: sel.model,
-        ...aiCallSettings({ selection: sel, signal: abortSignal, maxOutputTokens, temperature: TEMPLATE_TEMPERATURE }),
-        output: Output.object({ schema: TemplateSchema }),
-        prompt:
-          `Create a reusable Pipeline Builder template for: ${prompt}\n`
-          + 'Parameterize values with {{ vars.NAME }} and declare each one in "inputs". Keep it minimal and valid.',
-        onChunk: () => { responded = true; },
-        onError: ({ error }) => { failure = error; },
-      });
-      for await (const _partial of result.partialOutputStream) {
-        // Drained only for the first-response signal and error surfacing.
-      }
-      if (failure !== undefined) throw failure;
-      onUsage(tokenUsage(await Promise.resolve(result.totalUsage).catch(() => undefined)));
-      return (await Promise.resolve(result.output).catch(() => undefined)) ?? undefined;
-    }, { contacted: () => responded || quotaRefused, onFailover: (from, to) => deps.onFailover?.(from, to) });
-    return value;
+    const sel = selection();
+    let failure: unknown;
+    charge.markConsumed();
+    const result = streamText({
+      model: sel.model,
+      ...aiCallSettings({ selection: sel, signal: abortSignal, maxOutputTokens, temperature: TEMPLATE_TEMPERATURE }),
+      output: Output.object({ schema: TemplateSchema }),
+      prompt:
+        `Create a reusable Pipeline Builder template for: ${prompt}\n`
+        + 'Parameterize values with {{ vars.NAME }} and declare each one in "inputs". Keep it minimal and valid.',
+      onError: ({ error }) => { failure = error; },
+    });
+    for await (const _partial of result.partialOutputStream) {
+      // Drained only for error surfacing; the final output is read below.
+    }
+    if (failure !== undefined) throw failure;
+    onUsage(tokenUsage(await Promise.resolve(result.totalUsage).catch(() => undefined)));
+    return (await Promise.resolve(result.output).catch(() => undefined)) ?? undefined;
   };
 
   return {
@@ -347,10 +329,6 @@ export function createTools(deps: AgentToolDeps): ToolSet {
         let object: z.infer<typeof TemplateSchema> | undefined;
         try {
           object = await draftTemplate(prompt, charge, (u) => { usage = u; });
-        } catch (err) {
-          // A failover the org could not pay for declines like the first slot's denial.
-          if ((err as { name?: unknown } | null)?.name === 'AiCallQuotaDeniedError') return declined('template', AI_QUOTA_EXHAUSTED);
-          throw err;
         } finally {
           // Every path settles: a slot whose request was never sent is refunded, the tokens recorded.
           charge.settle(usage);

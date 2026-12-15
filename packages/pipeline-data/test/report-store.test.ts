@@ -196,6 +196,7 @@ describe('StakeholderReportStore', () => {
         autoSend: false,
         ownerId: 'user-lead',
         createdBy: 'user-lead',
+        aiProvider: null,
       });
       expect(created.id).toBe('def-1');
       const values = tx.of('insert')[0].arg('values') as Record<string, unknown>;

@@ -31,6 +31,7 @@ jest.unstable_mockModule('../src/services/index.js', () => ({
   organizationService: { create: (...a: unknown[]) => mockCreate(...a) },
   orgHierarchyService: {},
   changedAiProviderFields: () => [],
+  changedAiProviderRegions: () => ({}),
 }));
 jest.unstable_mockModule('../src/services/org-cascade-service.js', () => ({ softDeleteOrg: jest.fn(), exportOrg: jest.fn() }));
 jest.unstable_mockModule('../src/utils/validation.js', () => ({

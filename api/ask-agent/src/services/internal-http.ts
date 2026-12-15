@@ -83,7 +83,7 @@ export const GENERATION_TIMEOUT_MS = Math.max(HTTP_TIMEOUT_MS, AI_REQUEST_TIMEOU
 const MAX_RESPONSE_BYTES = config.http.maxResponseBytes;
 
 /** The statuses whose ErrorCode a tool may act on (never the body's text). */
-const CODE_BEARING_STATUSES: ReadonlySet<number> = new Set([400, 409, 429, 502]);
+const CODE_BEARING_STATUSES: ReadonlySet<number> = new Set([400, 409, 429, 502, 503]);
 
 /** The peer's `code` from an error body, when it is a plain upper-snake identifier. */
 function errorCodeOf(body: unknown): string | undefined {
@@ -97,7 +97,8 @@ const IDENTIFIER = /^[a-z][a-z0-9_]{0,63}$/;
 
 /**
  * The allowlisted STRUCTURED details of a peer's error: the stored-token offer
- * (`{ available, reason }`), a refusal `reason` and a rate limit's `resetAt` —
+ * (`{ available, reason }`), a refusal `reason`, a rate limit's `resetAt` and the
+ * Platform model's `resumesAt` —
  * each a boolean, a short identifier or an ISO time, so nothing a peer wrote as
  * text (a message, a stack, SQL, an id) is ever carried. Undefined when none.
  */
@@ -112,6 +113,7 @@ function errorDetailsOf(body: unknown): DownstreamErrorDetails | undefined {
   }
   if (typeof raw.reason === 'string' && IDENTIFIER.test(raw.reason)) out.reason = raw.reason;
   if (typeof raw.resetAt === 'string' && !Number.isNaN(Date.parse(raw.resetAt)) && raw.resetAt.length <= 40) out.resetAt = raw.resetAt;
+  if (typeof raw.resumesAt === 'string' && !Number.isNaN(Date.parse(raw.resumesAt)) && raw.resumesAt.length <= 40) out.resumesAt = raw.resumesAt;
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
@@ -172,11 +174,12 @@ function makeClient(host: string, port: number, authHeader: string, onBehalf?: O
       // Status only — never the downstream body. The error text reaches the
       // model as a tool result (and can surface to the user); an internal
       // service's error body can carry stack traces, SQL, internal ids or
-      // another request's details. Only the `code` of a 400, 409, 429 or 502 is
+      // another request's details. Only the `code` of a 400, 409, 429, 502 or 503 is
       // read (a plain identifier), so a tool can say WHICH limit refused it (see
       // `quotaRefusalMessage`), that the model's answer was unusable
-      // (`AI_OUTPUT_INVALID`), or that a repository couldn't be read
-      // (`REPOSITORY_NOT_ACCESSIBLE`).
+      // (`AI_OUTPUT_INVALID`), that a repository couldn't be read
+      // (`REPOSITORY_NOT_ACCESSIBLE`), or that the Platform model is scheduled off
+      // (`PLATFORM_MODEL_SCHEDULED_OFF`) or absent (`AI_PROVIDER_REQUIRED`).
       const code = CODE_BEARING_STATUSES.has(res.statusCode) ? errorCodeOf(res.body) : undefined;
       // A code-bearing refusal also keeps its allowlisted structured details (flags
       // and identifiers only — see errorDetailsOf), e.g. the stored-token offer.

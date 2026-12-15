@@ -12,6 +12,7 @@
 import type { Page } from '@playwright/test';
 import { fakeJwt, OWNER, signedInPage } from '../backend';
 import { PIPELINE_ID, RUNNER_PROD, TARGETS, deploy, stubDeployablePipeline } from './deploys';
+import { platformModelAvailable } from './ai-providers';
 
 const GENERATED = {
   project: 'web', organization: 'acme',
@@ -28,7 +29,7 @@ export async function stubGenerateCreateAndDeploy(page: Page) {
   // A two-factor session (`aal: 2`): deploying needs one, so "Deploy with" offers a runner only then.
   api.on('POST /api/auth/refresh', ok({ accessToken: fakeJwt({ aal: 2 }), expiresIn: 3600 }));
   api.on('GET /api/pipelines/identity', ok({ organization: 'acme' }));
-  api.on('GET /api/pipelines/providers', ok({ providers: [{ id: 'anthropic', name: 'Anthropic', models: [{ id: 'claude', name: 'Claude' }] }] }));
+  api.on('GET /api/pipelines/providers', ok(platformModelAvailable()));
   api.on('GET /api/organization/ai-config', ok({ aiEnabled: true, providers: { anthropic: { configured: true } } }));
   // The generation stream (Server-Sent Events): the repo analysis, then the draft.
   await page.route('**/api/pipelines/generate/from-url/stream', (route) => route.fulfill({

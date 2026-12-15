@@ -24,6 +24,7 @@ import { openIdleWarning, openStepUp } from './support/fixtures/session';
 import { openKmsConfig } from './support/fixtures/admin';
 import { stubInbox } from './support/fixtures/inbox';
 import { stubStorageCleanup } from './support/fixtures/storage';
+import { platformModelAvailable } from './support/fixtures/ai-providers';
 
 const WCAG = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
 
@@ -154,7 +155,7 @@ test('axe: settings pipeline toolchain, older releases expanded', async ({ page 
 // on screen: the nav walk never opens it.
 test('axe: Ask drawer with an answer', async ({ page }) => {
   const api = await signedInPage(page, SYSADMIN);
-  api.on('GET /api/ask-agent/providers', ok({ providers: [{ id: 'openai-compatible', name: 'Local model', models: [{ id: 'qwen', name: 'Qwen' }] }], default: { provider: 'openai-compatible', model: 'qwen', available: true } }));
+  api.on('GET /api/ask-agent/providers', ok(platformModelAvailable({ id: 'qwen', name: 'Qwen' })));
   api.on('GET /api/ask-agent/availability', ok({ available: true }));
   api.on('GET /api/organization/ai-config', ok({ aiEnabled: true, providers: {} }));
   const events = [

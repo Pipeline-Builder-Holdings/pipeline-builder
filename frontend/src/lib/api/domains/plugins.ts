@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ApiCore } from '../core';
+import type { AIProvidersResponseData } from '@/lib/ai-constants';
 import type { StoragePruneResult, StorageReclaimPlan } from '@/types/storage-reclaim';
 import type { TidyPreviewView, TidySettings, TidySettingsWrite, TidySummaryView } from '@/types/plugin-tidy';
 import { buildQuery, type ProposedByOptions } from '../util';
@@ -433,7 +434,7 @@ export function pluginsApi(core: ApiCore) {
     // Plugin AI generation endpoints
     // ============================================
     getPluginAIProviders: async () => {
-      return core.request<ApiResponse<{ providers: Array<{ id: string; name: string; models: Array<{ id: string; name: string }> }> }>>('/api/plugins/providers');
+      return core.request<ApiResponse<AIProvidersResponseData>>('/api/plugins/providers');
     },
 
     deployGeneratedPlugin: async (data: {
@@ -470,9 +471,10 @@ export function pluginsApi(core: ApiCore) {
      * event's data is a `PluginGenerationDone` (config, dockerfile, and the
      * `similarPlugins` reuse hint).
      */
-    streamPluginGeneration: async function*(prompt: string, provider: string, model: string, opts: { apiKey?: string; signal?: AbortSignal } = {}) {
+    streamPluginGeneration: async function*(prompt: string, provider: string, model: string, opts: { apiKey?: string; providerRegion?: string; signal?: AbortSignal } = {}) {
       yield* core.streamRequest('/api/plugins/generate/stream', {
         prompt, provider, model, ...(opts.apiKey ? { apiKey: opts.apiKey } : {}),
+        ...(opts.providerRegion ? { providerRegion: opts.providerRegion } : {}),
       }, { signal: opts.signal });
     },
 

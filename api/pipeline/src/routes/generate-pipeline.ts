@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { AI_ROUTE_TIMEOUT_MS, getAvailableProviders, platformDefault } from '@pipeline-builder/ai-core';
+import { AI_ROUTE_TIMEOUT_MS, getAvailableProviders, platformDefault, platformModelWindow } from '@pipeline-builder/ai-core';
 import {
   audited,
   clientAbortSignal,
@@ -446,7 +446,9 @@ function onGenerationError(run: GenerationRun, requestId: string, logMessage: st
       error: errorMessage(error),
       ...(error instanceof AIOutputInvalidError ? error.diagnostics : {}),
     });
-    handleAIError(res, error, clientMessage);
+    // Whose key failed decides a 401/403's wording: the operator's Platform model
+    // grant, or the customer's key. Undefined when it failed before resolution.
+    handleAIError(res, error, clientMessage, run.served?.keySource);
   };
 }
 
@@ -471,9 +473,10 @@ function tierOf(req: Request): string | undefined {
  *  - is refused outright for an org whose administrators switched AI off
  *    (`requireOrgAIEnabled`, mounted BEFORE the quota reservation so a disabled
  *    org is never charged);
- *  - runs on the model `resolveOrgModelSelection` picks — the caller's own key
- *    (`apiKey`), else the org's configured key, else the platform's — with
- *    platform-key failover (`fallbackProviders`, else the platform chain);
+ *  - runs on the model `resolveOrgModelSelection` picks — with no
+ *    provider named, the Platform model (a 409 `AI_PROVIDER_REQUIRED` while it is
+ *    disabled or outside its window); with one named, the caller's own key
+ *    (`apiKey`, plus `providerRegion` for Amazon Bedrock), else the org's saved key;
  *  - resolves that model BEFORE reserving, then consumes its `aiCalls` slot
  *    ({@link withAiCallReservation}: the model's weight in units, or nothing for
  *    a BYOK key / impersonation session / weight-0 model), KEPT once the request
@@ -510,8 +513,10 @@ export function createGeneratePipelineRoutes(quotaService: QuotaService): Router
 
   // -- GET /providers — list configured AI providers ------------------------
   /**
-   * Returns the list of AI providers that have API keys configured via
-   * environment variables on the pipeline service.
+   * The Platform model this service offers (the only registered provider), the
+   * picker's default — `platformDefault()`, null while it is disabled or outside
+   * its window, when a picker starts empty, never on an org key — and the window itself, so
+   * a picker can show the reason and time its edges without asking ask-agent.
    */
   router.get( '/providers',
     ...createAuthenticatedWithOrgRoute(),
@@ -519,8 +524,7 @@ export function createGeneratePipelineRoutes(quotaService: QuotaService): Router
     requireFeature('ai_generation'),
     withRoute(async ({ res }) => {
       const providers = getAvailableProviders();
-      // `default`: the operator's AI_DEFAULT_PROVIDER, which a picker must follow (see platformDefault).
-      return sendSuccess(res, 200, { providers, default: platformDefault() });
+      return sendSuccess(res, 200, { providers, default: platformDefault(), window: platformModelWindow() });
     }),
   );
 
@@ -553,7 +557,7 @@ export function createGeneratePipelineRoutes(quotaService: QuotaService): Router
         const plugins = await getFilteredPlugins(orgId, { prompt });
         const request: GenerationRequest = { prompt: prompt.trim(), plugins, orgId, organization: await pipelineOrganizationOf(orgId), ...(previousConfig ? { previousConfig } : {}) };
         const result = await run.run(modelRequest, (selection) =>
-          generatePipelineConfig(request, { selection, signal, onProviderResponse: run.markResponded }));
+          generatePipelineConfig(request, { selection, signal }));
 
         run.succeed(result.usage, { stageCount: stageCount(result.props) });
         ctx.log('COMPLETED', 'AI pipeline generation completed', { pluginCount: plugins.length, servedBy: result.servedBy, tokens: result.usage.totalTokens });
@@ -589,10 +593,8 @@ export function createGeneratePipelineRoutes(quotaService: QuotaService): Router
         const request: GenerationRequest = { prompt: prompt.trim(), plugins, orgId, organization: await pipelineOrganizationOf(orgId), ...(previousConfig ? { previousConfig } : {}) };
 
         const sse = initSSEStream(req, res, CoreConstants.SSE_STREAM_TIMEOUT_MS);
-        // The whole stream runs inside the failover: a platform provider that
-        // fails retryably BEFORE its first chunk is retried on the next one.
         const outcome = await run.run(modelRequest, (selection) =>
-          streamGeneration(streamPipelineConfig(request, { selection, signal: sse.signal, onProviderResponse: run.markResponded }), sse, ctx.requestId, { orgId, userId }));
+          streamGeneration(streamPipelineConfig(request, { selection, signal: sse.signal }), sse, ctx.requestId, { orgId, userId }));
 
         if (outcome.completed) {
           run.succeed(outcome.usage, { stageCount: stageCount(outcome.props), emptyOutput: outcome.props === null });
@@ -655,7 +657,7 @@ export function createGeneratePipelineRoutes(quotaService: QuotaService): Router
 
         const request = await repositoryGenerationRequest(orgId, analysis);
         const result = await run.run(modelRequest, (selection) =>
-          generatePipelineConfig(request, { selection, signal, onProviderResponse: run.markResponded }));
+          generatePipelineConfig(request, { selection, signal }));
         repositorySourceOf(analysis, { runOnPush, connectionArn })(result.props);
 
         // The run started before the prompt existed: record the one that was built.
@@ -788,7 +790,7 @@ export function createGeneratePipelineRoutes(quotaService: QuotaService): Router
         // Step 2: stream the generation from the analysis-enhanced prompt.
         const request = await repositoryGenerationRequest(orgId, analysis);
         const outcome = await run.run(modelRequest, (selection) =>
-          streamGeneration(streamPipelineConfig(request, { selection, signal: sse.signal, onProviderResponse: run.markResponded }), sse, ctx.requestId, { orgId, userId }, repositorySourceOf(analysis, { runOnPush, connectionArn })));
+          streamGeneration(streamPipelineConfig(request, { selection, signal: sse.signal }), sse, ctx.requestId, { orgId, userId }, repositorySourceOf(analysis, { runOnPush, connectionArn })));
 
         if (outcome.completed) {
           // Step 3: report the plugins the config references but the org lacks.

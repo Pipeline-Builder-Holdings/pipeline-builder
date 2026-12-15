@@ -152,6 +152,39 @@ describe('looksSensitive', () => {
   });
 });
 
+/**
+ * AI provider keys: a tenant's bring-your-own key reaches logs in a provider's
+ * error text or a pasted request body. Fixtures are BUILT, never literal.
+ */
+describe('AI provider keys', () => {
+  const body = (n: number): string => 'Ab3_'.repeat(Math.ceil(n / 4)).slice(0, n);
+  const b64 = (n: number): string => 'Qm9/c+3Z'.repeat(Math.ceil(n / 8)).slice(0, n);
+  const cases: Array<[string, string]> = [
+    ['bedrock_long_term_key', `ABSK${b64(60)}==`],
+    ['bedrock_short_term_key', `bedrock-api-key-${b64(80)}`],
+    ['anthropic_key', `sk-ant-api03-${body(40)}`],
+    ['openai_key', `sk-proj-${body(40)}`],
+    ['openai_key', `sk-${body(48)}`],
+    ['xai_key', `xai-${'Ab3d'.repeat(20)}`],
+    ['google_api_key', `AIza${body(35)}`],
+  ];
+
+  it.each(cases)('%s is masked whole in free text, by maskLine and its RE2 twin', (name, key) => {
+    const line = `provider call failed using ${key} for org`;
+    expect(maskLine(line)).toBe(`provider call failed using ${REDACTED} for org`);
+    const pattern = SENSITIVE_VALUE_PATTERNS.find((p) => p.name === name);
+    expect(pattern?.re2).toBeTruthy();
+    const match = new RegExp(pattern!.re2!).exec(line);
+    expect(match?.[1]).toBe(key);
+  });
+
+  it('leaves ordinary words that merely start like a key alone', () => {
+    for (const line of ['use sk-learn for that', 'xai-sdk is a package', 'ABSK is a prefix']) {
+      expect(maskLine(line)).toBe(line);
+    }
+  });
+});
+
 describe('promtail portability', () => {
   it('every RE2 source compiles and is lookaround-free', () => {
     // Go's RE2 has no lookaround. A pattern needing it must declare `re2: null`
@@ -168,6 +201,7 @@ describe('promtail portability', () => {
     for (const required of [
       'jwt', 'bearer_token', 'aws_access_key_id', 'url_credentials', 'url_secret_param',
       'github_token', 'github_fine_grained_pat', 'gitlab_token', 'stripe_key', 'slack_token',
+      'bedrock_long_term_key', 'bedrock_short_term_key', 'anthropic_key', 'openai_key', 'xai_key', 'google_api_key',
     ]) {
       expect(named).toContain(required);
     }

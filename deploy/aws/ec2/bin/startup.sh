@@ -105,9 +105,15 @@ set +a
 # still a placeholder — alerting that 404s into nothing is indistinguishable
 # from healthy alerting, so it has to be caught here and not at 3am.
 pb_check_alert_delivery "$ENV_FILE" "$CONFIG_DIR/alertmanager/alertmanager.yml" || exit 1
-# AI provider pre-flight (pb_check_ai_env): AI_DEFAULT_PROVIDER / AI_DEFAULT_MODEL
-# belong in the manifests, and this target has NO Bedrock grant.
+# Platform model pre-flight (pb_check_ai_env = pb_platform_model_env, validate-only):
+# strict values, no backend/opt-in mismatch, a readable schedule, no env cloud
+# key. The Bedrock grant itself is the stack's (template.yaml,
+# PlatformModelBackend), persisted into .env by bootstrap.sh.
 pb_check_ai_env "$ENV_FILE" ec2 || exit 1
+# LEAN is sized without the self-hosted model: refuse the pair rather than
+# starve the core stack on a t3.xlarge.
+pb_platform_model_env "$ENV_FILE" ec2 >/dev/null || exit 1
+pb_platform_model_lean_check "$LEAN" || exit 1
 
 # TOKEN-SIGNING PRE-FLIGHT, for the same reason: under TOKEN_SIGNING_MODE=kms
 # (the AWS default) the key is created out of band, and without this the first
@@ -313,6 +319,9 @@ chown minikube:minikube "$CLEAN_ENV"; chmod 600 "$CLEAN_ENV"
 # superuser/admin creds go to neither. The split files get the same owner/mode.
 PB_ENV_FILE_OWNER=minikube:minikube pb_app_env_resources "$CLEAN_ENV"
 rm -f "$CLEAN_ENV"
+# The Platform model's env, for pipeline, plugin and ask-agent ONLY (the
+# platform-model-env ConfigMap; app-env never carries it).
+PB_ENV_FILE_OWNER=minikube:minikube pb_platform_model_resources "$ENV_FILE" ec2
 
 # Application secrets + optional GHCR pull secret (shared creators).
 pb_create_app_secrets
@@ -426,21 +435,10 @@ bash "$BIN_DIR/verify-image-signatures.sh"
 # Only ${BUILDKIT_MEMORY_LIMIT} is expanded. istiod gate + apply + mesh
 # re-enrollment restart: pb_apply_manifests (shared with minikube/eks).
 #
-# The trailing `ask-model` is pb_lean_filter's extra name: LEAN drops it because
-# it is BY FAR the heaviest optional workload. Measured against the rendered
-# kustomize stream, LEAN steady state is 3.60 cpu / 11.56Gi WITH it and
-# 3.35 cpu / 5.56Gi without — it alone was 52% of the LEAN memory footprint when
-# it was a 7B asking for 6Gi. The 1.5B now asks for 1.5Gi, but its 4-cpu burst
-# ceiling is the whole of the t3.xlarge (4 vCPU / 16Gi) LEAN targets, where a
-# generation would starve istiod/ztunnel/KEDA and the core stack. It degrades cleanly: `ask-agent` falls back to
-# whatever cloud provider key is in .env, and with none the assistant reports
-# "AI is not configured". Downsizing in place leaves it running (the apply does
-# not prune): kubectl delete -n pipeline-builder deploy/ask-model pvc/ask-model-models
-# The ask-model business-hours window (ASK_SCHEDULE_* in .env), resolved and
-# validated before the apply: a bad value must fail HERE, not as one rejected
-# doc partway through a `kubectl apply -f -` of the whole stream. Harmless
-# under LEAN=1, which drops ask-model and its scalers from the stream entirely.
-pb_ask_schedule_env || exit 1
+# The self-hosted Platform model's documents are applied exactly for
+# PLATFORM_MODEL_BACKEND=self-hosted (pb_platform_model_filter) and deleted
+# otherwise, hostPath PV included (pb_platform_model_prune); the schedule's
+# CronJob tokens come from pb_platform_model_env, run above.
 # The nightly backup schedule (BACKUP_* in .env). This is now the ONLY backup
 # trigger on ec2 — the host systemd timer bootstrap.sh used to install is gone.
 pb_backup_schedule_env || exit 1
@@ -448,7 +446,7 @@ pb_backup_schedule_env || exit 1
 # before the apply: this target binds hostPath PVs manually, so a MAX above the
 # declared standby PV count would scale into a pod that sits Pending forever.
 pb_read_replica_env "$K8S_DIR" || exit 1
-pb_apply_manifests "$K8S_DIR" "s|[\$]{PG_READ_REPLICA_MIN}|${PB_PG_READ_REPLICA_MIN}|g; s|[\$]{PG_READ_REPLICA_MAX}|${PB_PG_READ_REPLICA_MAX}|g; s|[\$]{BUILDKIT_MEMORY_LIMIT}|${BUILDKIT_MEMORY_LIMIT}|g; s|[\$]{ASK_SCHEDULE_UP}|${PB_ASK_SCHEDULE_UP}|g; s|[\$]{ASK_SCHEDULE_DOWN}|${PB_ASK_SCHEDULE_DOWN}|g; s|[\$]{ASK_SCHEDULE_TIMEZONE}|${PB_ASK_SCHEDULE_TIMEZONE}|g; s|[\$]{ASK_SCHEDULE_SUSPEND}|${PB_ASK_SCHEDULE_SUSPEND}|g; s|[\$]{BACKUP_SCHEDULE}|${PB_BACKUP_SCHEDULE}|g; s|[\$]{BACKUP_SUSPEND}|${PB_BACKUP_SUSPEND}|g; s|[\$]{BACKUP_IMAGE_VERSION}|${PB_BACKUP_IMAGE_VERSION}|g; s|[\$]{BACKUP_IMAGE}|${PB_BACKUP_IMAGE}|g; s|: [\$]{BACKUP_RETENTION_DAYS}$|: \"${PB_BACKUP_RETENTION_DAYS}\"|; s|[\$]{BACKUP_RETENTION_DAYS}|${PB_BACKUP_RETENTION_DAYS}|g" "$LEAN" ask-model
+pb_apply_manifests "$K8S_DIR" "s|[\$]{PG_READ_REPLICA_MIN}|${PB_PG_READ_REPLICA_MIN}|g; s|[\$]{PG_READ_REPLICA_MAX}|${PB_PG_READ_REPLICA_MAX}|g; s|[\$]{BUILDKIT_MEMORY_LIMIT}|${BUILDKIT_MEMORY_LIMIT}|g; s|[\$]{PLATFORM_MODEL_SCALE_UP}|${PB_PLATFORM_MODEL_SCALE_UP}|g; s|[\$]{PLATFORM_MODEL_SCALE_DOWN}|${PB_PLATFORM_MODEL_SCALE_DOWN}|g; s|[\$]{PLATFORM_MODEL_SCHEDULE_TIMEZONE}|${PB_PLATFORM_MODEL_SCHEDULE_TIMEZONE}|g; s|[\$]{PLATFORM_MODEL_SCHEDULE_SUSPEND}|${PB_PLATFORM_MODEL_SCHEDULE_SUSPEND}|g; s|[\$]{BACKUP_SCHEDULE}|${PB_BACKUP_SCHEDULE}|g; s|[\$]{BACKUP_SUSPEND}|${PB_BACKUP_SUSPEND}|g; s|[\$]{BACKUP_IMAGE_VERSION}|${PB_BACKUP_IMAGE_VERSION}|g; s|[\$]{BACKUP_IMAGE}|${PB_BACKUP_IMAGE}|g; s|: [\$]{BACKUP_RETENTION_DAYS}$|: \"${PB_BACKUP_RETENTION_DAYS}\"|; s|[\$]{BACKUP_RETENTION_DAYS}|${PB_BACKUP_RETENTION_DAYS}|g" "$LEAN" "$PB_PLATFORM_MODEL_SELF_HOSTED"
 
 log "Post-deploy fixups"
 mk minikube ssh --profile="$PROFILE" -- "sudo chown -R 1000:1000 ${DATA_DIR}/rustfs-data"
@@ -461,17 +459,17 @@ mk kubectl wait --for=condition=Ready pod -l app=postgres -n "$NAMESPACE" --time
 mk kubectl wait --for=condition=Ready pod -l app=mongodb  -n "$NAMESPACE" --timeout=180s 2>/dev/null || echo "  mongodb not ready"
 # Two exclusions, without which this wait burns its full 300s and fails every
 # run — silently, since `|| true` swallows it:
-#   - ask-model: its startupProbe deliberately holds the pod NotReady until
+#   - platform-model: its startupProbe deliberately holds the pod NotReady until
 #     `ollama list` shows the model, and the first provision pulls ~1GB —
 #     longer than any timeout worth blocking a deploy on.
 #   - Succeeded pods: `-l app` is an EXISTENCE selector, so it also matches
 #     one-shot Job pods (rustfs-init carries `app: rustfs-init`), whose Ready
 #     condition stays False/PodCompleted forever.
 # Mirrors the same wait in local/minikube/bin/setup.sh.
-mk kubectl wait --for=condition=Ready pod -l 'app,app!=ask-model' -n "$NAMESPACE" \
+mk kubectl wait --for=condition=Ready pod -l 'app,app!=platform-model' -n "$NAMESPACE" \
   --field-selector=status.phase!=Succeeded --timeout=300s 2>/dev/null || true
-if mk kubectl get deploy ask-model -n "$NAMESPACE" >/dev/null 2>&1; then
-  echo "  ask-model: pulling the model in the background (~1GB on first run);"
+if mk kubectl get deploy platform-model -n "$NAMESPACE" >/dev/null 2>&1; then
+  echo "  platform-model: pulling the model in the background (~1GB on first run);"
   echo "             it stays NotReady until the model is present, then Ask works."
 fi
 

@@ -23,17 +23,6 @@ PROFILE="pipeline-builder"
 # services + DBs are unaffected. Full stack is the default (LEAN=0) for larger
 # machines.
 LEAN="${LEAN:-0}"
-# ASK_MODEL=1 additionally deploys the self-hosted Ask model (k8s/ask-model.yaml,
-# Ollama) and points the ask-agent service at it. OFF by default because it is the one
-# workload that may not fit: it asks for 2Gi on a VM that is already tight (see
-# the sizing warning below). The AWS targets ship it enabled — only minikube
-# makes it a choice.
-#
-# Without it (and with no cloud provider key in .env) the Ask assistant has NO
-# provider and every turn fails with "AI is not configured" — which is correct,
-# just not useful for local testing. NOT folded into LEAN: that flag SUBTRACTS
-# optional workloads, so a "LEAN=2" that added one would invert its meaning.
-ASK_MODEL="${ASK_MODEL:-0}"
 # Minikube VM disk size. Applied only at cluster CREATE — to grow an existing
 # cluster, re-run with RECREATE=y (which WIPES /data; see the RECREATE block
 # further down). On the docker driver it's bounded by Docker Desktop's
@@ -150,6 +139,13 @@ set +a
 # a placeholder — alerting that 404s into nothing is indistinguishable from
 # healthy alerting. Set both SLACK_*_WEBHOOK_URL empty in .env to run without it.
 pb_check_alert_delivery "$ENV_FILE" "$CONFIG_DIR/alertmanager/alertmanager.yml" || exit 1
+# Platform model pre-flight (pb_check_ai_env = pb_platform_model_env, validate-only):
+# strict values, no backend/opt-in mismatch, a readable schedule, no env cloud
+# key. .env.example ships PLATFORM_MODEL_ENABLED=false: a laptop is BYOK-only
+# unless the operator turns it on. PLATFORM_MODEL_BACKEND=self-hosted deploys
+# k8s/platform-model.yaml (Ollama: a 2Gi request on an already-tight VM, so
+# size the VM for it); bedrock needs AWS credentials in .env.
+pb_check_ai_env "$ENV_FILE" minikube || exit 1
 
 # Generate the MongoDB replica-set keyfile per-deploy if absent (idempotent —
 # skips if present). It is not tracked in git, so a fresh checkout has none; the
@@ -380,23 +376,13 @@ pb_kube_apply create namespace "$NAMESPACE"
 # then diverge. `grep -E '^[[:space:]]*(#|$)'` is POSIX (`\s` is a GNU extension).
 CLEAN_ENV=$(mktemp); trap 'rm -f "$CLEAN_ENV"' EXIT
 grep -Ev '^[[:space:]]*(#|$)' "$ENV_FILE" | sed "s|[\$]{PLATFORM_FRONTEND_URL}|${PLATFORM_FRONTEND_URL}|g" > "$CLEAN_ENV"
-# ASK_MODEL=1: point the ask-agent service at the self-hosted model. Appended to the
-# app-env source rather than edited into k8s/ask-agent.yaml because `ask-agent` already
-# consumes app-env via `envFrom`, so one knob covers both the manifest and the
-# ConfigMap. A cloud key in .env still wins — the registry lists key-based
-# providers first, and this only ADDS the local one.
-if [ "$ASK_MODEL" = "1" ]; then
-  {
-    echo "OPENAI_COMPATIBLE_BASE_URL=http://ask-model:11434/v1"
-    echo "OPENAI_COMPATIBLE_MODELS=qwen2.5:1.5b-instruct-ctx16k|Qwen 2.5 1.5B Instruct"
-    # The served model's window (k8s/ask-model.yaml OLLAMA_NUM_CTX).
-    echo "OPENAI_COMPATIBLE_CONTEXT_TOKENS=16384"
-  } >> "$CLEAN_ENV"
-fi
 # Split into the app-env ConfigMap (settings) + app-secrets Secret (credentials);
 # superuser/admin creds go to neither (see pb_split_app_env).
 pb_app_env_resources "$CLEAN_ENV"
 rm -f "$CLEAN_ENV"
+# The Platform model's settings: their own ConfigMap (platform-model-env), read
+# by pipeline, plugin and ask-agent only — never app-env.
+pb_platform_model_resources "$ENV_FILE" minikube
 
 # Application secrets + optional GHCR pull secret (shared creators — the same
 # Secret set, keys included, that ec2 and eks create).
@@ -472,19 +458,12 @@ bash "$BIN_DIR/ensure-binfmt.sh" "${PUBLISH_PLATFORM:-linux/amd64}"
 
 log "Applying Kubernetes manifests"
 # Only ${BUILDKIT_MEMORY_LIMIT} is expanded; istiod gate + apply + mesh
-# re-enrollment restart are shared with ec2/eks (pb_apply_manifests).
-pb_apply_manifests "$K8S_DIR" "s|[\$]{BUILDKIT_MEMORY_LIMIT}|${BUILDKIT_MEMORY_LIMIT}|g" "$LEAN"
-
-# ASK_MODEL=1: the self-hosted Ask model. Applied separately (it is deliberately
-# NOT in kustomization.yaml) because it is the one optional workload whose 2Gi
-# request may not fit beside the core stack on a small VM. The file is
-# self-contained — Deployment + Service + PVC + ServiceAccount + Istio AuthZ +
-# NetworkPolicy — so a plain apply brings everything `ask-agent` needs to reach it.
-if [ "$ASK_MODEL" = "1" ]; then
-  echo "  Deploying self-hosted Ask model (ASK_MODEL=1)..."
-  kubectl apply -n "$NAMESPACE" -f "$K8S_DIR/ask-model.yaml"
-  echo "  NOTE: first start pulls the model (~1GB); the ask-agent pod answers once ask-model is Ready."
-fi
+# re-enrollment restart are shared with ec2/eks (pb_apply_manifests). The
+# platform-model resources are applied only for PLATFORM_MODEL_BACKEND=self-hosted
+# (and deleted otherwise); the first start pulls the model (~1GB) and the pod
+# stays NotReady until it is present (startupProbe).
+pb_platform_model_env "$ENV_FILE" minikube >/dev/null || exit 1
+pb_apply_manifests "$K8S_DIR" "s|[\$]{BUILDKIT_MEMORY_LIMIT}|${BUILDKIT_MEMORY_LIMIT}|g" "$LEAN" "$PB_PLATFORM_MODEL_SELF_HOSTED"
 
 log "Post-deploy fixups"
 pb_registry_hosts_fixup "$PROFILE"
@@ -501,10 +480,10 @@ kubectl wait --for=condition=Ready pod -l app=mongodb  -n "$NAMESPACE" --timeout
 # Exclude finished pods, and say which pods are actually lagging instead of
 # hiding the result.
 #
-# ask-model is excluded for a second reason: its startupProbe deliberately holds
+# platform-model is excluded for a second reason: its startupProbe deliberately holds
 # the pod NotReady until `ollama list` shows the model, and the first run pulls
 # ~1GB — longer than this wait, and not something the rest of the stack depends on.
-if ! kubectl wait --for=condition=Ready pod -l 'app,app!=ask-model' -n "$NAMESPACE" \
+if ! kubectl wait --for=condition=Ready pod -l 'app,app!=platform-model' -n "$NAMESPACE" \
      --field-selector=status.phase!=Succeeded --timeout=300s >/dev/null 2>&1; then
   echo "  some pods are not ready yet:"
   kubectl get pods -n "$NAMESPACE" \

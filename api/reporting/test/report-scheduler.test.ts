@@ -802,4 +802,9 @@ describe('the scheduled AI summary draft', () => {
     expect(opts.orgId).toBe('acme');
     expect(opts.attribution).toEqual({ principalType: 'user', principalId: 'user-lead', route: 'schedule:report-summary' });
   });
+  it.each([['openai'], [null]])('drafts on the definition\'s own aiProvider (%s), never one picked for it', async (aiProvider) => {
+    store.dueDefinitions.mockResolvedValue([definition({ autoSend: false, aiProvider })]);
+    await cycle();
+    expect((mockAttachSummary.mock.calls[0]?.[1] as { provider: unknown }).provider).toBe(aiProvider);
+  });
 });

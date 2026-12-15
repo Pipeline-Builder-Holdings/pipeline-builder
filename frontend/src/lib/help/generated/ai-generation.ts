@@ -1,6 +1,6 @@
 // GENERATED FROM docs/ai-generation.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: cdcaa6e2e01e7a3884fa2c7309c44c1b90cee43f8605a635ac4d2b439defd566
+// SOURCE-SHA256: 888b325ada54b3aeb5d38bedbbf6d728d5c14bedcb0f8073a5b3e7fdcdef3852
 // SPDX-License-Identifier: Apache-2.0
 import { Sparkles } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -27,51 +27,179 @@ export const aiGenerationTopic: HelpTopic = {
       "title": "Supported AI Providers",
       "blocks": [
         {
+          "type": "text",
+          "content": "There are two kinds of model, and every AI feature uses one or the other."
+        },
+        {
           "type": "table",
           "headers": [
-            "Provider",
+            "Kind",
+            "Provider id",
             "Models",
-            "Enabled by"
+            "Credential",
+            "Who pays"
           ],
           "rows": [
             [
-              "Local model",
-              "The models listed in OPENAI_COMPATIBLE_MODELS (default local)",
-              "OPENAI_COMPATIBLE_BASE_URL"
+              "Platform model (the deployment's own)",
+              "platform-bedrock (Amazon Bedrock backend) or openai-compatible (self-hosted backend)",
+              "Bedrock: the inference profiles in AI_BEDROCK_PROFILES (by default Claude Haiku 5.5 and Sonnet 5.5 in the deployment region's geography). Self-hosted: the models in OPENAI_COMPATIBLE_MODELS",
+              "None from you: the deployment's IAM role, or the in-cluster server",
+              "The operator; metered on your aiCalls quota"
             ],
             [
               "Anthropic",
+              "anthropic",
               "Claude Sonnet 5.5, Claude Opus 5.5, Claude Fable 5.2, Claude Fable 5.1, Claude Haiku 5.5",
-              "ANTHROPIC_API_KEY"
+              "Your API key",
+              "You (your provider bill); aiCalls waived"
             ],
             [
               "OpenAI",
+              "openai",
               "GPT-5.6 Sol, GPT-5.6 Terra, GPT-5.6 Luna",
-              "OPENAI_API_KEY"
+              "Your API key",
+              "You"
             ],
             [
               "Google",
+              "google",
               "Gemini 3.7 Flash, Gemini 3.1 Pro",
-              "GOOGLE_GENERATIVE_AI_API_KEY"
+              "Your API key",
+              "You"
             ],
             [
               "xAI (Grok)",
+              "xai",
               "Grok 4.6, Grok 4.5, Grok 4.3",
-              "XAI_API_KEY"
+              "Your API key",
+              "You"
             ],
             [
               "Amazon Bedrock",
-              "The listed inference profiles",
-              "AI_BEDROCK_PROFILES (EKS Pod Identity role) or BEDROCK_ENABLED"
+              "amazon-bedrock",
+              "Claude Haiku 5.5, Claude Sonnet 5.5, Claude Opus 5.5 (us., eu. and apac. profiles), Amazon Nova Pro (US only)",
+              "Your long-term Bedrock API key plus a region (how to)",
+              "You"
             ]
           ]
         },
         {
-          "type": "note",
-          "content": "A request that names no provider uses the organization's own provider key when an admin has configured one (Settings → Organization → AI). Otherwise it uses the platform default: AI_DEFAULT_PROVIDER when set, else the self-hosted Local model when it is configured, else the first configured provider. The dashboard's model pickers start on that same choice. See Environment Variables."
+          "type": "text",
+          "content": "The operator chooses the Platform model's backend (PLATFORM_MODEL_ENABLED, PLATFORM_MODEL_BACKEND; see AWS Deployment). The Platform model on Bedrock and your own Amazon Bedrock key are separate providers: one runs on the deployment's role and is metered, the other on your key and is billed to your AWS account."
+        },
+        {
+          "type": "text",
+          "content": "The other providers are bring your own key (BYOK). A key comes from one of two places: an administrator saves one per provider under Settings → AI providers (an Amazon Bedrock key is saved with its region), or a user types one into the dialog for a single request. A service never reads a cloud provider key from its environment."
         }
       ],
       "anchor": "supported-ai-providers"
+    },
+    {
+      "id": "which-model-answers",
+      "title": "Which model answers",
+      "blocks": [
+        {
+          "type": "text",
+          "content": "The rule is the same in every picker (From prompt, Git URL, the plugin AI Builder, Ask) and on the server."
+        },
+        {
+          "type": "text",
+          "content": "While the Platform model is available, that is, enabled and inside its schedule window (or with no schedule):"
+        },
+        {
+          "type": "list",
+          "items": [
+            "\"Platform model — default\" is selected in every picker.",
+            "A request that names no provider is answered by the Platform model, even when your organization has saved keys.",
+            "Your organization's saved key, or a key you type, is used only when you pick that provider."
+          ]
+        },
+        {
+          "type": "text",
+          "content": "While the Platform model is unavailable, that is, disabled or outside its window:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "There is no default. Pickers start on \"Choose an AI provider\" and list every BYOK provider, each marked \"org key saved\" or \"key required\". When the Platform model is only outside its window, it is listed but disabled, with the time it is back; when it is disabled, it is not listed.",
+            "You pick a provider. Its key is your organization's saved key when there is one; otherwise you type a key (and a region for Amazon Bedrock). Generate, Ask's send button and Regenerate stay disabled until the provider, model and key (and region) are complete.",
+            "A request that names no provider is refused with 409 AI_PROVIDER_REQUIRED, and nothing is charged. Outside the window the message says when the model is back (details.resumesAt), for example \"The platform model is off right now (back at 07:45 EST) — choose an AI provider and key.\" When it is disabled: \"This platform has no model of its own — choose an AI provider and key.\"",
+            "A request that names the Platform model outside its window is refused with 503 PLATFORM_MODEL_SCHEDULED_OFF: \"The platform model runs 07:45-17:00 EST, Monday to Friday, and is off right now; back at 07:45\"."
+          ]
+        },
+        {
+          "type": "text",
+          "content": "Your organization's saved keys are never picked for you, and a failed call is never retried on another provider: there is no failover."
+        },
+        {
+          "type": "text",
+          "content": "When the window changes while a dialog is open, the picker follows it. At the close, a dialog on the Platform model clears its selection, shows why, and asks you to pick. A request already in flight finishes. At the opening, a dialog where you never picked a provider switches to the Platform model; a provider you picked yourself is never replaced."
+        },
+        {
+          "type": "text",
+          "content": "Ask runs on the Platform model while it is available. While it is not, the panel opens on the help topics with the reason and a Use an AI provider button, which opens the model settings with no provider selected; you can send once a provider and key (and region) are set."
+        },
+        {
+          "type": "text",
+          "content": "Background features have no picker. Stakeholder-report AI summaries are drafted only on a key your organization saved, for the provider the report names (chosen when drafting by hand, or set as the report's aiProvider for scheduled runs), with that provider's catalog default model. They never use the Platform model and never switch to another provider. With no provider set, or its key removed, the lead is asked to write the summary. The offers sentiment read is the platform's own: it sends masked support-ticket text to the Platform model (inside the platform's AWS account or cluster), charges no customer, and only ever holds an offer back. An operator turns it off with OFFERS_SENTIMENT_ENABLED=false."
+        }
+      ],
+      "anchor": "which-model-answers"
+    },
+    {
+      "id": "use-your-own-amazon-bedrock-api-key",
+      "title": "Use your own Amazon Bedrock API key",
+      "blocks": [
+        {
+          "type": "text",
+          "content": "Amazon Bedrock as a BYOK provider runs on your AWS account: you need a long-term Bedrock API key and the region to call it in."
+        },
+        {
+          "type": "list",
+          "items": [
+            "Create a long-term API key. In the Amazon Bedrock console, open API keys and generate a long-term key, with the expiry your policy allows. AWS creates an IAM user for it. The key starts with ABSK. Short-term keys (bedrock-api-key-…) expire within hours and are refused, as are blank keys and anything else that is not a long-term key.",
+            "Scope the key's IAM user to the models you will use. Cross-region inference profiles need two statements: invoke on the inference profiles in the region you call from, and invoke on the foundation models behind them in every region the profile can route to, allowed only when the call comes through one of those profiles:"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "json { \"Version\": \"2012-10-17\", \"Statement\": [ { \"Sid\": \"InvokeThroughProfiles\", \"Effect\": \"Allow\", \"Action\": [\"bedrock:InvokeModel\", \"bedrock:InvokeModelWithResponseStream\"], \"Resource\": [ \"arn:aws:bedrock:eu-west-1:111122223333:inference-profile/eu.anthropic.claude-haiku-5-5\", \"arn:aws:bedrock:eu-west-1:111122223333:inference-profile/eu.anthropic.claude-sonnet-5-5\" ] }, { \"Sid\": \"FoundationModelsOnlyViaProfiles\", \"Effect\": \"Allow\", \"Action\": [\"bedrock:InvokeModel\", \"bedrock:InvokeModelWithResponseStream\"], \"Resource\": [ \"arn:aws:bedrock:::foundation-model/anthropic.claude-haiku-5-5\", \"arn:aws:bedrock:::foundation-model/anthropic.claude-sonnet-5-5\" ], \"Condition\": { \"StringLike\": { \"bedrock:InferenceProfileArn\": [ \"arn:aws:bedrock:eu-west-1:111122223333:inference-profile/eu.anthropic.claude-haiku-5-5\", \"arn:aws:bedrock:eu-west-1:111122223333:inference-profile/eu.anthropic.claude-sonnet-5-5\" ] } } } ] }"
+        },
+        {
+          "type": "text",
+          "content": "Replace the account id, the region and the eu. geography with yours. Without the second statement every call is denied once the profile routes to another region; without its condition the key could call the foundation models directly in any region. The IAM user also needs bedrock:CallWithBearerToken to authenticate with an API key at all. The AmazonBedrockLimitedAccess policy the console attaches includes it; if you replace that policy with the one above, add a statement allowing bedrock:CallWithBearerToken on \"*\"."
+        },
+        {
+          "type": "list",
+          "items": [
+            "Enable the models once in the Bedrock console (Model access) in that region, and check their tokens-per-minute quota in Service Quotas is above 0.",
+            "Choose the region. The region decides which inference profile is called, and so where your data can be processed: a us. profile stays in US regions, eu. in EU regions and apac. in Asia Pacific regions. Only regions the catalog lists for the model are offered: us-east-1, us-east-2 and us-west-2; eu-central-1, eu-north-1, eu-west-1 and eu-west-3; ap-northeast-1, ap-south-1, ap-southeast-1 and ap-southeast-2. Amazon Nova Pro is offered in the US regions only. global. profiles are never offered.",
+            "Save it or type it. An administrator saves it once under Settings → AI providers: provider Amazon Bedrock, the key and the region. Or pick Amazon Bedrock in a dialog and type the key and region for that request. Through the API, send provider: \"amazon-bedrock\" with apiKey and providerRegion; providerRegion is required with a Bedrock apiKey and refused for any other provider."
+          ]
+        },
+        {
+          "type": "text",
+          "content": "A key AWS rejects (401/403) is reported as a problem with your key. A rejection on the Platform model instead says the operator must check its Bedrock grant."
+        }
+      ],
+      "anchor": "use-your-own-amazon-bedrock-api-key"
+    },
+    {
+      "id": "what-is-sent-to-the-model",
+      "title": "What is sent to the model",
+      "blocks": [
+        {
+          "type": "list",
+          "items": [
+            "Your prompt, and what the feature reads for it: for a Git URL, the repository's summary and selected files; for Ask, the question, the conversation and the docs and resources its tools read.",
+            "Masked first. Secret values are masked before anything leaves the platform: values that look like credentials in repository files (provider API keys, AWS keys, private keys and tokens), and secret properties of pipelines and plugins, which Ask's tools replace with placeholders the model never sees through. Repository descriptions, topics and language names are masked too.",
+            "Where it goes. On the Platform model with Bedrock, to the profile's geography: a us., eu. or apac. profile may be served from any region of that geography. global. profiles, which may route anywhere, are refused. On the self-hosted Platform model, nothing leaves the cluster. On a BYOK provider, to that provider under your own agreement with it; for your own Amazon Bedrock key, the geography of the region you chose.",
+            "Never sent: your keys. They authenticate the call and are never put in a prompt. The audit trail records only the provider, model, key source and token counts of a call, never the prompt or the answer."
+          ]
+        }
+      ],
+      "anchor": "what-is-sent-to-the-model"
     },
     {
       "id": "generate-a-pipeline",
@@ -90,7 +218,7 @@ export const aiGenerationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "You can also generate through the API. provider and model are both required:"
+          "content": "You can also generate through the API. provider and model are both required. To use the Platform model, name its provider id and model (GET /api/pipelines/providers returns them as default while it can serve). To use a BYOK provider, name it; the organization's saved key for it is used, or send your own in apiKey (with providerRegion for Amazon Bedrock):"
         },
         {
           "type": "code",

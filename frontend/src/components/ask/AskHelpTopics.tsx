@@ -20,11 +20,12 @@ export interface AskHelpTopicsProps {
   /** `scheduled-off` is temporary and says when it returns; the rest are not. */
   temporary?: boolean;
   /**
-   * Offered when the platform's model is the only thing missing (scheduled off,
-   * not configured, unreachable): opens the agent with the model settings open,
-   * so a reader with their own vendor key is not stuck on the docs.
+   * Offered when the Platform model is the only thing missing (own-key-only,
+   * scheduled off, unreachable): opens the agent with the model settings open
+   * and no provider preselected, so a reader with their organization's saved key
+   * or their own is not stuck on the docs.
    */
-  onUseOwnKey?: () => void;
+  onUseProvider?: () => void;
   /** Closes the drawer when the reader leaves for the full help page. */
   onClose: () => void;
 }
@@ -38,10 +39,9 @@ export interface AskHelpTopicsProps {
  *   1. `ASK_UI_MODE=help-topics` — the deployment never offers the agent. No
  *      notice: nothing is wrong, and saying "the assistant is unavailable"
  *      about a deliberate configuration invites a support ticket.
- *   2. The agent is enabled but cannot answer right now on the platform
- *      default (self-hosted or Bedrock) — no provider is configured, the default
- *      is misconfigured, the org turned AI off, or (self-hosted only) the model
- *      is outside its business-hours window or not answering.
+ *   2. The agent is enabled but cannot answer right now on the Platform model —
+ *      the platform has no model of its own, the model is outside its schedule
+ *      window, the org turned AI off, or (self-hosted) the model is not answering.
  *      `GET /ask-agent/availability` supplies the sentence, which already states
  *      times in the schedule's timezone and, when the schedule is the cause,
  *      when it returns.
@@ -52,7 +52,7 @@ export interface AskHelpTopicsProps {
  * is only ever reached from the lazily-loaded AskPanel, so neither the corpus
  * nor this file touches the signed-out landing page's chunk.
  */
-export function AskHelpTopics({ notice, temporary, onUseOwnKey, onClose }: AskHelpTopicsProps) {
+export function AskHelpTopics({ notice, temporary, onUseProvider, onClose }: AskHelpTopicsProps) {
   const [query, setQuery] = useState('');
   // The same corpus load, search and miss reporting the Help page runs — a
   // reader who lands here because the assistant is off is exactly whose unmet
@@ -68,13 +68,13 @@ export function AskHelpTopics({ notice, temporary, onUseOwnKey, onClose }: AskHe
             : <Sparkles className="w-4 h-4 mt-0.5 shrink-0 text-fg-subtle" aria-hidden="true" />}
           <span className="flex-1">
             {notice}
-            {onUseOwnKey && (
+            {onUseProvider && (
               <button
                 type="button"
-                onClick={onUseOwnKey}
+                onClick={onUseProvider}
                 className="mt-2 flex items-center gap-1 text-xs font-medium action-link"
               >
-                <KeyRound className="w-3.5 h-3.5" aria-hidden="true" /> Use your own API key
+                <KeyRound className="w-3.5 h-3.5" aria-hidden="true" /> Use an AI provider
               </button>
             )}
           </span>

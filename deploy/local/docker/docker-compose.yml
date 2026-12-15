@@ -277,34 +277,52 @@ x-plan-tier-developer-env: &plan-tier-developer-env
   PLAN_TIER_DEVELOPER_SEATS: ${PLAN_TIER_DEVELOPER_SEATS:-}
 
 # -- Env for services that use AI generation --
-# Everything the shared AI provider registry (packages/ai-core) reads: the
-# per-provider keys, the Bedrock opt-in and the self-hosted OpenAI-compatible
-# endpoint. Used by every service that runs ai-core — ask-agent, pipeline, plugin,
-# reporting (report summaries) and message (support-case sentiment) — so a
-# provider configured once in .env is available to every AI surface.
+# What every ai-core service reads: the per-call policy. Used by ask-agent,
+# pipeline, plugin, reporting (report summaries) and message (support-case
+# sentiment). No provider keys: the services never use an env cloud key (an
+# organization's own key comes from the request or its saved key). The Platform
+# model is NOT here either: see x-platform-model-env below.
 x-ai-env: &ai-env
-  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-  GOOGLE_GENERATIVE_AI_API_KEY: ${GOOGLE_GENERATIVE_AI_API_KEY:-}
-  XAI_API_KEY: ${XAI_API_KEY:-}
-  BEDROCK_ENABLED: ${BEDROCK_ENABLED:-}
+  # Per-call AI policy (ai-core) and the org half of every AI call (api-core's
+  # platform client): blank = the code default.
+  AI_REQUEST_TIMEOUT_MS: ${AI_REQUEST_TIMEOUT_MS:-}
+  AI_MAX_OUTPUT_TOKENS: ${AI_MAX_OUTPUT_TOKENS:-}
+  AI_MODEL_WEIGHTS: ${AI_MODEL_WEIGHTS:-}
+  PIPELINE_GENERATE_ANSWER_RESERVE_TOKENS: ${PIPELINE_GENERATE_ANSWER_RESERVE_TOKENS:-}
+  AI_MAX_RETRIES: ${AI_MAX_RETRIES:-}
+  ORG_AI_ACCESS_TTL_MS: ${ORG_AI_ACCESS_TTL_MS:-}
+  ORG_AI_KEY_TTL_MS: ${ORG_AI_KEY_TTL_MS:-}
+
+# -- The Platform model (deploy/bin/platform-model.sh) --
+# pipeline (Generate), plugin (AI plugin drafts), ask-agent (Ask) and message
+# (offers sentiment, internal platform usage) ONLY — reporting never offers it.
+# setup.sh resolves .env through pb_platform_model_env and EXPORTS the result
+# before `compose up`, so these carry the resolved values (the self-hosted
+# defaults, Bedrock's default profiles from AWS_REGION), not just what .env
+# spells out.
+x-platform-model-env: &platform-model-env
+  PLATFORM_MODEL_ENABLED: ${PLATFORM_MODEL_ENABLED:-false}
+  PLATFORM_MODEL_BACKEND: ${PLATFORM_MODEL_BACKEND:-}
   AI_BEDROCK_PROFILES: ${AI_BEDROCK_PROFILES:-}
   OPENAI_COMPATIBLE_BASE_URL: ${OPENAI_COMPATIBLE_BASE_URL:-}
   OPENAI_COMPATIBLE_MODELS: ${OPENAI_COMPATIBLE_MODELS:-}
   OPENAI_COMPATIBLE_NAME: ${OPENAI_COMPATIBLE_NAME:-}
   OPENAI_COMPATIBLE_API_KEY: ${OPENAI_COMPATIBLE_API_KEY:-}
   OPENAI_COMPATIBLE_CONTEXT_TOKENS: ${OPENAI_COMPATIBLE_CONTEXT_TOKENS:-}
-  # Per-call AI policy (ai-core) and the org half of every AI call (api-core's
-  # platform client): blank = the code default.
-  AI_REQUEST_TIMEOUT_MS: ${AI_REQUEST_TIMEOUT_MS:-}
-  AI_MAX_OUTPUT_TOKENS: ${AI_MAX_OUTPUT_TOKENS:-}
-  PIPELINE_GENERATE_ANSWER_RESERVE_TOKENS: ${PIPELINE_GENERATE_ANSWER_RESERVE_TOKENS:-}
-  AI_MAX_RETRIES: ${AI_MAX_RETRIES:-}
-  AI_FAILOVER_PROVIDERS: ${AI_FAILOVER_PROVIDERS:-}
-  AI_DEFAULT_PROVIDER: ${AI_DEFAULT_PROVIDER:-}
-  AI_DEFAULT_MODEL: ${AI_DEFAULT_MODEL:-}
-  ORG_AI_ACCESS_TTL_MS: ${ORG_AI_ACCESS_TTL_MS:-}
-  ORG_AI_KEY_TTL_MS: ${ORG_AI_KEY_TTL_MS:-}
+  PLATFORM_MODEL_SCHEDULE_ENABLED: ${PLATFORM_MODEL_SCHEDULE_ENABLED:-false}
+  PLATFORM_MODEL_SCHEDULE_TIMEZONE: ${PLATFORM_MODEL_SCHEDULE_TIMEZONE:-}
+  PLATFORM_MODEL_SCHEDULE_UP: ${PLATFORM_MODEL_SCHEDULE_UP:-}
+  PLATFORM_MODEL_SCHEDULE_DOWN: ${PLATFORM_MODEL_SCHEDULE_DOWN:-}
+
+# -- Bedrock signing for the Platform model --
+# pipeline, plugin and ask-agent sign Bedrock calls themselves with
+# AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY (x-tunables-env) plus the session
+# token and region here; setup.sh refuses backend=bedrock without both keys.
+# message is NOT given these: it holds no AWS credentials and reaches Bedrock
+# through ask-agent's proxy (PLATFORM_MODEL_BEDROCK_PROXY_URL).
+x-bedrock-credentials-env: &bedrock-credentials-env
+  AWS_REGION: ${AWS_REGION:-}
+  AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
 
 # -- Tunables read by the shared packages (api-core, api-server, pipeline-core,
 # pipeline-data, ai-core) and therefore by every API service. Each is optional:
@@ -401,7 +419,7 @@ services:
     environment:
       # Redis (x-redis-env) is how this service learns an impersonation session
       # was ended; without it impersonation tokens are rejected.
-      <<: [*common-env, *server-env, *redis-env, *ai-env, *tunables-env]
+      <<: [*common-env, *server-env, *redis-env, *ai-env, *platform-model-env, *bedrock-credentials-env, *tunables-env]
       SERVICE_NAME: ask-agent
       ASK_DRAFT_OUTCOME_RATE_LIMIT_PER_MIN: ${ASK_DRAFT_OUTCOME_RATE_LIMIT_PER_MIN:-}
       ASK_AGENT_MAX_STEPS: ${ASK_AGENT_MAX_STEPS:-}
@@ -421,29 +439,28 @@ services:
           cpus: '0.10'
           memory: 160M
 
-  # Opt-in self-hosted model (Ollama, OpenAI-compatible). Start with:
-  #   docker compose --profile ask-model up -d
-  # then set OPENAI_COMPATIBLE_BASE_URL=http://ask-model:11434/v1 and
-  #   OPENAI_COMPATIBLE_MODELS=qwen2.5:1.5b-instruct-ctx16k|Qwen 2.5 1.5B Instruct
-  # in your .env. (See the "Self-hosted Ask model" block in .env.example.)
-  # Same model and window as the minikube and ec2 copies: the 1.5B Instruct model (~1GB
+  # The self-hosted Platform model (Ollama, OpenAI-compatible), for
+  # PLATFORM_MODEL_ENABLED=true + PLATFORM_MODEL_BACKEND=self-hosted. setup.sh
+  # starts it (--profile platform-model) exactly then, and points pipeline,
+  # plugin and ask-agent at http://platform-model:11434/v1. Same model and
+  # window as the minikube and ec2 copies: the 1.5B Instruct model (~1GB
   # download, ~1.5-2GiB resident with its 16k window), which runs on any
   # machine that runs this stack. A larger model: set OLLAMA_MODEL (e.g.
   # qwen2.5:7b-instruct, ~6-8Gi RAM) and OPENAI_COMPATIBLE_MODELS to
   # `<OLLAMA_MODEL>-ctx16k`, and raise the memory limit below to fit it.
-  ask-model:
+  platform-model:
     image: 'ollama/ollama@sha256:265409e1d931028a8f7d5a32bcbafddd7bffbc6cc629d77efe9560adf692a5e7'  # ollama/ollama:0.40.6
     labels:
       version: "0.40.6"
       track: stable
-    container_name: ask-model
-    profiles: [ask-model]
+    container_name: platform-model
+    profiles: [platform-model]
     restart: always
     environment:
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:1.5b-instruct}
       OLLAMA_HOST: 0.0.0.0:11434
       # Keep the model resident and serve one request at a time — as the k8s
-      # copies do (see deploy/aws/eks/k8s/ask-model.yaml for why).
+      # copies do (see deploy/aws/eks/k8s/platform-model.yaml for why).
       OLLAMA_KEEP_ALIVE: 24h
       OLLAMA_NUM_PARALLEL: "1"
       # THE CONTEXT WINDOW, and the name ask-agent calls. ollama's default window
@@ -485,7 +502,7 @@ services:
           || echo "warm-up failed; first request will pay the model load" >&2
         wait
     volumes:
-      - ask-model-models:/root/.ollama
+      - platform-model-models:/root/.ollama
     networks:
       - backend-network
     # GATE HEALTH ON THE MODEL, NOT THE SERVER. A probe that only reaches the
@@ -1247,7 +1264,7 @@ services:
     restart: always
     stop_grace_period: 10s
     environment:
-      <<: [*common-env, *postgres-env, *server-env, *redis-env, *quota-client-env, *ai-env, *tunables-env]
+      <<: [*common-env, *postgres-env, *server-env, *redis-env, *quota-client-env, *ai-env, *platform-model-env, *bedrock-credentials-env, *tunables-env]
       SERVICE_NAME: plugin
       # Service tunables (blank = code default; see .env.example).
       PLUGIN_BUILD_CONCURRENCY_DEVELOPER: ${PLUGIN_BUILD_CONCURRENCY_DEVELOPER:-}
@@ -1586,7 +1603,7 @@ services:
     restart: always
     stop_grace_period: 10s
     environment:
-      <<: [*common-env, *postgres-env, *server-env, *redis-env, *quota-client-env, *ai-env, *tunables-env]
+      <<: [*common-env, *postgres-env, *server-env, *redis-env, *quota-client-env, *ai-env, *platform-model-env, *bedrock-credentials-env, *tunables-env]
       SERVICE_NAME: pipeline
       # Service tunables (blank = code default; see .env.example).
       PIPELINE_EXEC_IDEMPOTENCY_WINDOW_SECONDS: ${PIPELINE_EXEC_IDEMPOTENCY_WINDOW_SECONDS:-}
@@ -1648,10 +1665,21 @@ services:
     restart: always
     stop_grace_period: 10s
     environment:
-      # *ai-env: support-case sentiment (offers-sentiment) resolves its model
-      # through ai-core; without it message never has a provider on this target.
-      <<: [*common-env, *postgres-env, *server-env, *redis-env, *quota-client-env, *ai-env, *tunables-env]
+      # Offers sentiment (support-case sentiment) runs on the Platform model as
+      # internal platform usage: *ai-env is the per-call policy, and
+      # *platform-model-env the model. No *bedrock-credentials-env: message
+      # holds no AWS credentials (the two keys x-tunables-env carries are
+      # blanked below); for backend=bedrock it calls ask-agent's proxy.
+      <<: [*common-env, *postgres-env, *server-env, *redis-env, *quota-client-env, *ai-env, *platform-model-env, *tunables-env]
       SERVICE_NAME: message
+      AWS_ACCESS_KEY_ID: ''
+      AWS_SECRET_ACCESS_KEY: ''
+      # Resolved by setup.sh (pb_platform_model_env): set exactly when the
+      # backend is bedrock, to http://ask-agent:3000/internal/bedrock.
+      PLATFORM_MODEL_BEDROCK_PROXY_URL: ${PLATFORM_MODEL_BEDROCK_PROXY_URL:-}
+      # Offers sentiment: on/off and the hourly cap on scored messages.
+      OFFERS_SENTIMENT_ENABLED: ${OFFERS_SENTIMENT_ENABLED:-true}
+      OFFERS_SENTIMENT_MAX_PER_HOUR: ${OFFERS_SENTIMENT_MAX_PER_HOUR:-200}
       # Service tunables (blank = code default; see .env.example).
       MESSAGE_SEND_RATE_MAX: ${MESSAGE_SEND_RATE_MAX:-}
       MESSAGE_SEND_RATE_WINDOW_MS: ${MESSAGE_SEND_RATE_WINDOW_MS:-}
@@ -3363,7 +3391,7 @@ networks:
 volumes:
   # The pulled Ollama model (~1-5GB); re-downloading it on every recreate is the
   # slowest thing in this stack.
-  ask-model-models:
+  platform-model-models:
   # The plugin service's grype vulnerability DB (see GRYPE_DB_CACHE_DIR on the
   # plugin service). A named volume rather than a ./data bind mount so it
   # inherits the image's node-owned /var/cache/grype.

@@ -25,8 +25,12 @@ interface AskConversationProps {
   /** Sending is not possible right now (quota, or the model is unavailable and no own key is in use). */
   sendBlocked: boolean;
   isReadOnly: boolean;
-  /** No provider is listed and no key was pasted: say so before a turn is sent. */
-  noProviderHint: boolean;
+  /**
+   * No provider is chosen (no Platform model default, plan v4 §4b): say so
+   * before a turn is sent, with why (the window's message, may be empty). Null
+   * when a provider is chosen.
+   */
+  noProviderHint: string | null;
   commitAllowed: (p: Proposal) => boolean;
   onSend: (question: string) => void;
   onRate: (index: number, rating: 'up' | 'down', sources: string[]) => void;
@@ -181,17 +185,14 @@ export function AskConversation({
       )}
 
       {/* Said BEFORE a turn is sent, not after one fails. `ai.loading` gates it
-          so the empty state does not flash while the provider list is still
-          being fetched, and a fetch ERROR suppresses it — the picker already
-          says the list could not be loaded, and "no provider is listed" would
-          misreport an outage as an unconfigured deployment. */}
-      {noProviderHint && (
+          so it does not flash while the provider list is still being fetched. */}
+      {noProviderHint !== null && (
         <div className="flex items-start gap-2 text-sm text-fg-muted">
           <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0 text-warning" aria-hidden="true" />
           <span>
-            No AI provider is listed for your organization. Ask will try this deployment&apos;s
-            default model, which needs no key. To use a specific vendor instead, paste a key
-            under <strong>Model and repository access</strong> below.
+            {noProviderHint ? `${noProviderHint} ` : ''}
+            Choose an AI provider under <strong>Model and repository access</strong> below — your
+            organization&apos;s saved key is used when it has one; otherwise enter your own.
           </span>
         </div>
       )}

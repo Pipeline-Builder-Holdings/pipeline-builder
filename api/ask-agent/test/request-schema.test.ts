@@ -83,3 +83,23 @@ describe('AskDraftOutcomeSchema', () => {
     expect(AskDraftOutcomeSchema.safeParse({ feature: 'agent', outcome: 'accepted', draftId: 'short' }).success).toBe(false);
   });
 });
+
+describe('AskBodySchema providerRegion (BYOK Amazon Bedrock)', () => {
+  const key = `ABSK${'Q'.repeat(32)}`;
+
+  it('requires providerRegion with an Amazon Bedrock key, and accepts it', () => {
+    expect(AskBodySchema.safeParse({ query: 'q', provider: 'amazon-bedrock', apiKey: key }).success).toBe(false);
+    const ok = AskBodySchema.safeParse({ query: 'q', provider: 'amazon-bedrock', apiKey: key, providerRegion: 'eu-west-1' });
+    expect(ok.success).toBe(true);
+    expect(ok.data?.providerRegion).toBe('eu-west-1');
+  });
+
+  it('refuses providerRegion for any other provider, and a short-term Bedrock key', () => {
+    expect(AskBodySchema.safeParse({ query: 'q', provider: 'anthropic', apiKey: 'k'.repeat(24), providerRegion: 'us-east-1' }).success).toBe(false);
+    expect(AskBodySchema.safeParse({ query: 'q', provider: 'amazon-bedrock', apiKey: `bedrock-api-key-${'x'.repeat(24)}`, providerRegion: 'us-east-1' }).success).toBe(false);
+  });
+
+  it('keeps the repository read rule beside it', () => {
+    expect(AskBodySchema.safeParse({ query: 'q', repoToken: 't', repoRead: 'skip' }).success).toBe(false);
+  });
+});

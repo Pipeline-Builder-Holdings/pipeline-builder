@@ -39,6 +39,7 @@ function templateStream(object: unknown, { respond = true, error }: { respond?: 
     totalUsage: Promise.resolve({ inputTokens: 100, outputTokens: 20 }),
   }));
 }
+const mockPlatformModelWindow = jest.fn<AnyFn>(() => ({ state: 'always-on', message: null, resumesAt: null, closesAt: null }));
 jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipeline-builder/ai-core', {
   tool: (def: unknown) => def,
   buildGroundingContext: (hits: Array<{ doc: { title?: string; text: string } }>) => hits.map((h) => `${h.doc.title}: ${h.doc.text}`).join('\n'),
@@ -50,15 +51,10 @@ jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipelin
   streamText: mockStreamText,
   Output: { object: (o: unknown) => o } as never,
   tokenUsage: (u: { inputTokens?: number; outputTokens?: number } | undefined) => ({ inputTokens: u?.inputTokens ?? 0, outputTokens: u?.outputTokens ?? 0, cachedInputTokens: 0 }),
-  // The per-call helpers, reduced: settings pass the signal + cap through; failover
-  // runs the attempt once; the fence is the real shape the plugin generator sees.
+  // The per-call helpers, reduced: settings pass the signal + cap through; the
+  // fence is the real shape the plugin generator sees.
   aiCallSettings: (o: { signal?: AbortSignal; maxOutputTokens?: number }) => ({ abortSignal: o.signal, maxOutputTokens: o.maxOutputTokens, maxRetries: 2 }),
-  // Asks the caller's `contacted` probe once, as the real helper does before deciding a failover.
-  runWithFailover: async (sel: unknown, attempt: (s: unknown) => Promise<unknown>, opts?: { contacted?: () => boolean }) => {
-    const value = await attempt(sel);
-    opts?.contacted?.();
-    return { value, selection: sel, failedOver: [] };
-  },
+  platformModelWindow: () => mockPlatformModelWindow(),
   asPromptDataBlock: (label: string, value: unknown) => `<<<DATA ${label}>>>\n${JSON.stringify(value)}\n<<<END ${label}>>>`,
 }));
 
@@ -85,7 +81,7 @@ const opsCenter = client();
 const compliance = client();
 const reporting = client();
 const quota = client();
-// The turn's CURRENT selection, read through a getter (it moves on a failover).
+// The turn's selection, read through a getter.
 const selection = { model: { id: 'm' }, provider: 'anthropic', modelId: 'claude-sonnet-5', keySource: 'platform' } as never;
 
 // The instance-wide email switch, read from platform's AUTHORITATIVE internal
@@ -93,7 +89,7 @@ const selection = { model: { id: 'm' }, provider: 'anthropic', modelId: 'claude-
 // so the suite can drive all three states — including the one that matters most,
 // `unknown` ("could not determine"), which is NOT "disabled".
 const emailStatus = jest.fn<() => Promise<'enabled' | 'disabled' | 'unknown'>>(async () => 'enabled');
-const charge = { markConsumed: jest.fn<() => void>(), settle: jest.fn<(u: unknown) => void>(), failover: jest.fn<(s: unknown) => Promise<void>>(async () => undefined) };
+const charge = { markConsumed: jest.fn<() => void>(), settle: jest.fn<(u: unknown) => void>() };
 const chargeAiCall = jest.fn<(tool: string, promptVersion?: string) => Promise<typeof charge | null>>(async () => charge);
 const onRefusedFields = jest.fn<(tool: string, fields: string[]) => void>();
 // The turn's generation budget (ASK_MAX_TURN_GENERATIONS): granted by default.
@@ -856,6 +852,33 @@ describe('create proposals', () => {
     expect(out).toMatchObject({ kind: 'pipeline', error: expect.stringContaining(wording) });
     expect(String(out.error)).not.toContain('429');
     expect(generations.delegated).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['propose_pipeline', { prompt: 'ci' }, 'pipeline'],
+    ['propose_pipeline_from_repo', { gitUrl: 'https://github.com/o/app' }, 'pipeline'],
+  ])('%s: the Platform model closing mid-turn (peer 503 PLATFORM_MODEL_SCHEDULED_OFF) DECLINES saying when it is back', async (tool, input, kind) => {
+    mockPlatformModelWindow.mockReturnValueOnce({ state: 'closed', message: 'The platform model runs 07:45-17:00 EST and is off right now; back at 07:45', resumesAt: '2026-12-15T12:45:00.000Z', closesAt: null });
+    pipeline.post.mockRejectedValue(new DownstreamError('POST /pipelines/generate -> 503', 503, 'PLATFORM_MODEL_SCHEDULED_OFF', { resumesAt: '2026-12-15T12:45:00.000Z' }));
+    const out = await call(tool, input);
+    expect(out).toMatchObject({ kind, error: expect.stringContaining('back at 07:45') });
+    expect(String(out.error)).toMatch(/choose an AI provider and key/);
+    expect(String(out.error)).not.toContain('503');
+  });
+
+  it('a peer 409 AI_PROVIDER_REQUIRED DECLINES asking for a provider, never a bare status', async () => {
+    plugin.post.mockRejectedValue(new DownstreamError('POST /plugins/generate -> 409', 409, 'AI_PROVIDER_REQUIRED'));
+    const out = await call('propose_plugin', { prompt: 'lint' });
+    expect(out).toMatchObject({ kind: 'plugin', error: expect.stringMatching(/choose an AI provider and key/) });
+    expect(String(out.error)).not.toContain('409');
+  });
+
+  it('forwards the caller\'s Amazon Bedrock key WITH its providerRegion to a delegated generator', async () => {
+    pipeline.post.mockResolvedValue({ data: { props: { project: 'p' } } });
+    compliance.post.mockResolvedValue(CLEAN);
+    const tools = makeTools({ defaults: { apiKey: `ABSK${'Q'.repeat(32)}`, providerRegion: 'eu-west-1' } });
+    await tools.propose_pipeline.execute({ prompt: 'ci' }, {});
+    expect(pipeline.post).toHaveBeenCalledWith('/pipelines/generate', expect.objectContaining({ apiKey: `ABSK${'Q'.repeat(32)}`, providerRegion: 'eu-west-1' }), GEN);
   });
 
   it('a generator\'s unusable model answer (502 AI_OUTPUT_INVALID) DECLINES with what to do, never a bare status', async () => {

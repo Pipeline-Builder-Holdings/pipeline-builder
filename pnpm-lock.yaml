@@ -1006,6 +1006,12 @@ importers:
       '@pipeline-builder/api-core':
         specifier: workspace:*
         version: link:../api-core
+      '@smithy/core':
+        specifier: 3.41.1
+        version: 3.41.1
+      '@smithy/signature-v4':
+        specifier: 5.7.5
+        version: 5.7.5
       ai:
         specifier: 7.0.187
         version: 7.0.187(zod@4.6.7)

@@ -26,8 +26,6 @@ const mockReserve = jest.fn<AnyFn>();
 const mockReportUsage = jest.fn<AnyFn>(async () => undefined);
 const mockDecrement = jest.fn<AnyFn>();
 const mockGenerate = jest.fn<AnyFn>();
-/** The failover runner: one attempt by default; a test makes it fail BEFORE the attempt (pre-send). */
-const mockFailover = jest.fn(async (sel: unknown, attempt: (s: unknown) => Promise<unknown>) => ({ value: await attempt(sel), selection: sel, failedOver: [] }));
 
 const mockAssertEnabled = jest.fn<AnyFn>();
 const mockSelect = jest.fn<AnyFn>();
@@ -63,7 +61,6 @@ jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipelin
     outputTokens: u?.outputTokens ?? 0,
     cachedInputTokens: u?.inputTokenDetails?.cacheReadTokens ?? 0,
   }),
-  runWithFailover: (...a: unknown[]) => mockFailover(...(a as [unknown, (s: unknown) => Promise<unknown>])),
   aiUsageAuditDetails: (sel: { provider: string; modelId: string; keySource: string }, extra: { quotaSlot?: string; promptVersion?: string; usage?: { inputTokens?: number; outputTokens?: number } }) => ({
     provider: sel.provider,
     model: sel.modelId,
@@ -123,6 +120,7 @@ const opts = (over: Record<string, unknown> = {}) => ({
   features: FEATURES,
   quotaService: { reportUsage: mockReportUsage } as never,
   generate: mockGenerate as never,
+  provider: 'openai',
   ...over,
 });
 
@@ -132,7 +130,8 @@ const systemOf = () => String((mockGenerate.mock.calls[0]?.[0] as { system: { co
 beforeEach(() => {
   jest.clearAllMocks();
   mockReserve.mockResolvedValue({ exceeded: false, quota: { resetAt: '2026-10-01T00:00:00Z' } });
-  mockAssertEnabled.mockResolvedValue({ aiEnabled: true, providers: [] });
+  // The org saved keys for two providers; a draft names one of them explicitly.
+  mockAssertEnabled.mockResolvedValue({ aiEnabled: true, providers: ['openai', 'anthropic'] });
   mockSelect.mockResolvedValue(SELECTION);
   mockGenerate.mockResolvedValue({
     text: 'Success rate was 91%, down 4 points on 120 runs. Flaky tests caused 12 failures.',
@@ -323,15 +322,6 @@ describe('quota', () => {
     expect(mockDecrement).not.toHaveBeenCalled();
   });
 
-  it('refunds, and says so on the usage block, when the call fails BEFORE the request is sent', async () => {
-    mockFailover.mockImplementationOnce(async () => { throw Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }); });
-    const result = await draftExecutiveSummary(opts());
-    expect(mockGenerate).not.toHaveBeenCalled();
-    expect(result).toMatchObject({ ok: false, reason: 'unavailable', ai: { quotaSlot: 'refunded' } });
-    expect((result as { message: string }).message).not.toContain('socket hang up');
-    expect(mockDecrement).toHaveBeenCalledTimes(1);
-  });
-
   it('KEEPS the slot when the call is ABORTED after the send', async () => {
     mockGenerate.mockRejectedValue(Object.assign(new Error('This operation was aborted'), { name: 'AbortError' }));
     expect(await draftExecutiveSummary(opts())).toMatchObject({ ok: false, reason: 'unavailable', ai: { quotaSlot: 'kept' } });
@@ -342,6 +332,68 @@ describe('quota', () => {
     mockGenerate.mockRejectedValue(Object.assign(new Error('The operation timed out'), { name: 'TimeoutError' }));
     expect(await draftExecutiveSummary(opts())).toMatchObject({ ok: false, reason: 'unavailable', ai: { quotaSlot: 'kept' } });
     expect(mockDecrement).not.toHaveBeenCalled();
+  });
+});
+
+describe('whose key drafts the summary: the provider the caller names, from the org\'s saved keys', () => {
+  it('drafts on the named provider\'s org key, at that provider\'s catalog default model', async () => {
+    await draftExecutiveSummary(opts({ provider: 'openai' }));
+    expect(mockSelect).toHaveBeenCalledTimes(1);
+    // No model: resolveOrgModelSelection picks the provider's catalog default.
+    expect(mockSelect).toHaveBeenCalledWith({ orgId: 'acme', provider: 'openai' });
+  });
+
+  it('never picks a provider itself: catalog order does not matter', async () => {
+    await draftExecutiveSummary(opts({ provider: 'openai' }));
+    expect(mockSelect).not.toHaveBeenCalledWith(expect.objectContaining({ provider: 'anthropic' }));
+  });
+
+  it('with no saved org key there is no draft (no_org_key), and no model is resolved or called', async () => {
+    mockAssertEnabled.mockResolvedValue({ aiEnabled: true, providers: [] });
+    const result = await draftExecutiveSummary(opts());
+    expect(result).toMatchObject({ ok: false, reason: 'no_org_key' });
+    expect((result as { message: string }).message).toMatch(/Settings > AI Providers/);
+    expect(mockSelect).not.toHaveBeenCalled();
+    expect(mockReserve).not.toHaveBeenCalled();
+    expect(mockGenerate).not.toHaveBeenCalled();
+  });
+
+  it('no provider set (a scheduled report without one) → no_ai_provider, nothing resolved', async () => {
+    const result = await draftExecutiveSummary(opts({ provider: null }));
+    expect(result).toEqual({
+      ok: false,
+      reason: 'no_ai_provider',
+      message: 'This report has no AI provider set. Choose one of your organization\'s saved keys in the report\'s settings.',
+    });
+    expect(mockSelect).not.toHaveBeenCalled();
+    expect(mockReserve).not.toHaveBeenCalled();
+  });
+
+  it('a provider whose key was removed later → no_org_key, and it never switches to another saved key', async () => {
+    mockAssertEnabled.mockResolvedValue({ aiEnabled: true, providers: ['anthropic'] });
+    const result = await draftExecutiveSummary(opts({ provider: 'openai' }));
+    expect(result).toMatchObject({ ok: false, reason: 'no_org_key' });
+    expect((result as { message: string }).message).toMatch(/OpenAI/);
+    expect(mockSelect).not.toHaveBeenCalled();
+    expect(mockGenerate).not.toHaveBeenCalled();
+  });
+
+  it('a Platform model id is never a report\'s provider', async () => {
+    mockAssertEnabled.mockResolvedValue({ aiEnabled: true, providers: ['anthropic', 'platform-bedrock'] });
+    const result = await draftExecutiveSummary(opts({ provider: 'platform-bedrock' }));
+    expect(result).toMatchObject({ ok: false, reason: 'no_org_key' });
+    expect(mockSelect).not.toHaveBeenCalled();
+  });
+
+  it('the org AI switch is checked ahead of the provider', async () => {
+    mockAssertEnabled.mockRejectedValue(Object.assign(new Error('off'), { code: 'AI_DISABLED' }));
+    await expect(draftExecutiveSummary(opts({ provider: null }))).resolves.toMatchObject({ reason: 'ai_disabled' });
+  });
+
+  it('a failed call is final: there is one attempt, no failover', async () => {
+    mockGenerate.mockRejectedValue(Object.assign(new Error('overloaded'), { statusCode: 529 }));
+    await draftExecutiveSummary(opts());
+    expect(mockGenerate).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -361,9 +413,9 @@ describe('org AI posture, cancellation and accounting', () => {
   });
 
   it('uses the ORG-aware selection and surfaces an unloadable org key in words — resolved BEFORE any reservation', async () => {
-    mockSelect.mockRejectedValue(Object.assign(new Error('The organization\'s anthropic API key could not be loaded.'), { name: 'AIConfigurationError' }));
+    mockSelect.mockRejectedValue(Object.assign(new Error('The organization\'s openai API key could not be loaded.'), { name: 'AIConfigurationError' }));
     const result = await draftExecutiveSummary(opts());
-    expect(mockSelect).toHaveBeenCalledWith({ orgId: 'acme' });
+    expect(mockSelect).toHaveBeenCalledWith({ orgId: 'acme', provider: 'openai' });
     expect((result as { message: string }).message).toContain('could not be loaded');
     expect(mockReserve).not.toHaveBeenCalled();
     expect(mockDecrement).not.toHaveBeenCalled();

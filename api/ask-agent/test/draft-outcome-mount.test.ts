@@ -34,8 +34,9 @@ process.env.QUOTA_SERVICE_HOST = '127.0.0.1';
 process.env.QUOTA_SERVICE_PORT = '1';
 
 jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipeline-builder/ai-core', {
-  // GET /providers reports the operator's default (AI_DEFAULT_PROVIDER); none here.
+  // GET /providers reports the Platform model default (none here) and its window.
   platformDefault: jest.fn(() => null),
+  platformModelWindow: jest.fn(() => ({ state: 'disabled', message: 'm', resumesAt: null, closesAt: null })),
   getAvailableProviders: jest.fn<AnyFn>(() => [{ id: 'anthropic', name: 'Anthropic', models: [] }]),
   AI_REQUEST_TIMEOUT_MS: 120_000,
 }));

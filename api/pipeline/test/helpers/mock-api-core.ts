@@ -39,7 +39,7 @@ const actualApiCore = jest.requireActual('@pipeline-builder/api-core') as Record
 const pipelineDefaults = (): Record<string, unknown> => ({
   ...serviceAuditDefaults(),
   loadAndPurge: async () => null,
-  // The `openai-compatible` (local model) provider is deployment-defined; ai-core's
+  // The `openai-compatible` (self-hosted Platform model) provider is deployment-defined; ai-core's
   // provider-registry imports these from api-core, so the mock must expose them.
   OPENAI_COMPATIBLE_PROVIDER_ID: 'openai-compatible',
   getOpenAICompatibleProvider: () => null,

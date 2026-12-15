@@ -41,7 +41,11 @@
     // not read: `lhci` (test:lighthouse) and `tsc` (typecheck:tests,
     // typecheck:catalog — the TS7 native compiler).
     "@lhci/cli",
-    "@typescript/native"
+    "@typescript/native",
+    // Declared so nx builds ai-core before the frontend: scripts/generate-help.mjs
+    // and test/ask-help-section-ids.test.tsx load its built chunkMarkdown by path
+    // (packages/ai-core/lib/grounding.js), which knip cannot see as a use.
+    "@pipeline-builder/ai-core"
   ],
   "ignoreIssues": {
     // The jest.mock factory helpers are consumed as

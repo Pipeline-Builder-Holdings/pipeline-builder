@@ -29,7 +29,7 @@ jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipe
   setGauge: jest.fn(),
 }));
 
-const { recordAi, recordAiTokens, recordAskFeedback, recordHelpSearchMiss, recordFailover, recordRetrieval, recordTtft } = await import('../src/services/ai-metrics.js');
+const { recordAi, recordAiTokens, recordAskFeedback, recordHelpSearchMiss, recordRetrieval, recordTtft } = await import('../src/services/ai-metrics.js');
 
 /** The labels a metric was emitted with, by series kind. */
 const emitted = (name: string) => incCounter.mock.calls.filter((c) => c[0] === name);
@@ -133,22 +133,24 @@ describe('recordAi', () => {
     // failures that never got as far as choosing a model.
     recordAi('ask', {}, 'error', Date.now());
     expect(emitted('ai_requests_total')[0]?.[1]).toEqual({
-      route: 'ask', provider: 'unresolved', model: 'unresolved', outcome: 'error',
+      route: 'ask', provider: 'unresolved', model: 'unresolved', outcome: 'error', key_source: 'unresolved',
     });
+  });
+
+  it('labels whose key served the turn (key_source), so operator alerts can watch the Platform model only', () => {
+    recordAi('agent', { provider: 'platform-bedrock', model: 'us.anthropic.claude-haiku-5-5', keySource: 'platform' }, 'error', Date.now());
+    recordAi('agent', { provider: 'anthropic', model: 'claude', keySource: 'org' }, 'error', Date.now());
+    expect(emitted('ai_requests_total').map((c) => c[1]?.key_source)).toEqual(['platform', 'org']);
   });
 });
 
 describe('the Ask reliability metrics', () => {
   it('ai_requests_total carries outcome="scheduled_off" for a scheduled outage (not "error")', () => {
     recordAi('howto', { provider: 'openai-compatible', model: 'qwen3' }, 'scheduled_off', Date.now());
-    expect(emitted('ai_requests_total')[0]![1]).toEqual({ route: 'howto', provider: 'openai-compatible', model: 'qwen3', outcome: 'scheduled_off' });
+    expect(emitted('ai_requests_total')[0]![1]).toEqual({ route: 'howto', provider: 'openai-compatible', model: 'qwen3', outcome: 'scheduled_off', key_source: 'unresolved' });
     expect(observe).not.toHaveBeenCalled();
   });
 
-  it('ai_failover_total{route,from,to}', () => {
-    recordFailover('agent', 'openai-compatible', 'bedrock');
-    expect(emitted('ai_failover_total')).toEqual([['ai_failover_total', { route: 'agent', from: 'openai-compatible', to: 'bedrock' }]]);
-  });
 
   it('ask_retrieval_hits{route} histogram, and ask_retrieval_empty_total{route} when nothing matched', () => {
     recordRetrieval('howto', 3);

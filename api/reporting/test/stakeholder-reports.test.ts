@@ -79,6 +79,9 @@ const mockDeliver = jest.fn<AnyFn>();
 const mockStartDelivery = jest.fn<AnyFn>();
 const mockSendConfirmation = jest.fn<AnyFn>();
 const mockDescendants = jest.fn<AnyFn>();
+/** The org's AI switch and saved-key providers, as platform reports them. */
+const mockAccess = jest.fn<AnyFn>();
+const mockAttachSummary = jest.fn<AnyFn>();
 
 const NOW = new Date('2026-09-21T12:00:00.000Z');
 const PERIOD = {
@@ -105,6 +108,14 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   recordAudit: (event: any) => mockRecordAudit(event),
   // The platform subtree read behind a rollup run (report-helpers' strict resolver).
   fetchOrgDescendants: (...a: unknown[]) => mockDescendants(...a),
+  fetchOrgAIAccess: (...a: unknown[]) => mockAccess(...a),
+}));
+
+// The draft itself is report-ai-summary's suite; here only what the route hands it.
+const actualSummary = await import('../src/services/report-ai-summary.js');
+jest.unstable_mockModule('../src/services/report-ai-summary.js', () => ({
+  ...actualSummary,
+  attachExecutiveSummary: (...a: unknown[]) => mockAttachSummary(...a),
 }));
 
 const actualHtml = jest.requireActual('@pipeline-builder/pipeline-data') as {
@@ -187,6 +198,7 @@ const definition = (over: Record<string, unknown> = {}) => ({
   scope: { kind: 'org' },
   recipients: [],
   autoSend: false,
+  aiProvider: null,
   isActive: true,
   pausedReason: null,
   ownerId: 'user-lead',
@@ -254,6 +266,7 @@ describe('stakeholder report routes', () => {
       status: jest.fn().mockReturnThis(),
       json: jest.fn(),
       end: jest.fn(),
+      on: jest.fn(),
       setHeader: jest.fn((k: string, v: string) => { headers.set(k, v); }),
     };
     return lastRes;
@@ -283,6 +296,8 @@ describe('stakeholder report routes', () => {
     store.getRecipients.mockResolvedValue([]);
     mockRetentionWindow.mockResolvedValue({ minFromMs: 0, maxRangeMs: 0 });
     mockStartDelivery.mockResolvedValue({ finished: Promise.resolve({ state: 'delivered' }) });
+    mockAccess.mockResolvedValue({ aiEnabled: true, providers: ['anthropic', 'openai'] });
+    mockAttachSummary.mockResolvedValue({ ok: true, draft: 'd' });
     router = createStakeholderReportRoutes();
   });
 
@@ -301,6 +316,38 @@ describe('stakeholder report routes', () => {
       await call('/definitions', 'get');
       expect(payload().definitions).toHaveLength(1);
       expect(payload().definitions[0]).toMatchObject({ id: 'def-1', cadence: 'weekly' });
+    });
+
+    it('stores the aiProvider a report drafts on, and shows it', async () => {
+      store.createDefinition.mockResolvedValue(definition({ aiProvider: 'openai' }));
+      await call('/definitions', 'post', { body: { ...body, aiProvider: 'openai' } });
+      expect(store.createDefinition).toHaveBeenCalledWith(expect.objectContaining({ aiProvider: 'openai' }));
+      expect(payload().definition.aiProvider).toBe('openai');
+    });
+
+    it('stores no aiProvider when none is named', async () => {
+      store.createDefinition.mockResolvedValue(definition());
+      await call('/definitions', 'post', { body });
+      expect(store.createDefinition).toHaveBeenCalledWith(expect.objectContaining({ aiProvider: null }));
+    });
+
+    it.each([
+      ['a provider with no saved org key', 'google'],
+      ['a Platform model id', 'openai-compatible'],
+    ])('refuses %s as aiProvider on create', async (_label, aiProvider) => {
+      await call('/definitions', 'post', { body: { ...body, aiProvider } });
+      expect(mockSendBadRequest).toHaveBeenCalledWith(expect.anything(), expect.stringMatching(/saved key/), 'VALIDATION_ERROR');
+      expect(store.createDefinition).not.toHaveBeenCalled();
+    });
+
+    it('validates aiProvider on update too, and clears it with null', async () => {
+      store.requireDefinition.mockResolvedValue(definition({ aiProvider: 'openai' }));
+      await call('/definitions/:id', 'put', { params: { id: 'def-1' }, body: { aiProvider: 'google' } });
+      expect(mockSendBadRequest).toHaveBeenCalled();
+      expect(store.updateDefinition).not.toHaveBeenCalled();
+      store.updateDefinition.mockResolvedValue(definition());
+      await call('/definitions/:id', 'put', { params: { id: 'def-1' }, body: { aiProvider: null } });
+      expect(store.updateDefinition).toHaveBeenCalledWith('acme', 'def-1', expect.objectContaining({ aiProvider: null }), 'user-lead');
     });
 
     it('falls back to the template’s own section list', async () => {
@@ -1029,10 +1076,50 @@ describe('stakeholder report routes', () => {
   // ── AI summary ────────────────────────────────────────────────────────────
 
   describe('summary', () => {
+    const draft = (body: Record<string, unknown>) =>
+      call('/runs/:id/summary', 'post', { params: { id: 'run-1' }, body, user: { permissions: [], features: ['ai_generation'] } });
+
+    it('drafts on the provider the body names', async () => {
+      store.requireRun.mockResolvedValue(run());
+      await draft({ provider: 'openai' });
+      expect(mockAttachSummary).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ provider: 'openai' }), expect.anything());
+    });
+
+    it('400s without a provider, with nothing drafted', async () => {
+      store.requireRun.mockResolvedValue(run());
+      await draft({});
+      expect(mockSendBadRequest).toHaveBeenCalled();
+      expect(mockAttachSummary).not.toHaveBeenCalled();
+    });
+
+    it('400s on a Platform model id: a report drafts on an org key only', async () => {
+      store.requireRun.mockResolvedValue(run());
+      await draft({ provider: 'platform-bedrock' });
+      expect(mockSendBadRequest).toHaveBeenCalledWith(expect.anything(), expect.stringMatching(/saved key/), 'VALIDATION_ERROR');
+      expect(mockAttachSummary).not.toHaveBeenCalled();
+    });
+
+    it('400s on a provider the org has no saved key for, naming it', async () => {
+      store.requireRun.mockResolvedValue(run());
+      await draft({ provider: 'google' });
+      expect(mockSendBadRequest).toHaveBeenCalledWith(expect.anything(), expect.stringMatching(/no saved Google/), 'VALIDATION_ERROR');
+      expect(mockAttachSummary).not.toHaveBeenCalled();
+    });
+
+    it('with no saved key at all, or AI switched off, the draft answers its own refusal (no_org_key / ai_disabled), not a 400', async () => {
+      store.requireRun.mockResolvedValue(run());
+      mockAccess.mockResolvedValueOnce({ aiEnabled: true, providers: [] });
+      await draft({ provider: 'openai' });
+      mockAccess.mockResolvedValueOnce({ aiEnabled: false, providers: ['anthropic'] });
+      await draft({ provider: 'openai' });
+      expect(mockSendBadRequest).not.toHaveBeenCalled();
+      expect(mockAttachSummary).toHaveBeenCalledTimes(2);
+    });
+
     /** The store refuses the write after publish, but only AFTER the provider call. */
     it('409s on a published run WITHOUT drafting (no AI call, no aiCalls unit spent)', async () => {
       store.requireRun.mockResolvedValue(run({ status: 'published', publishedAt: NOW }));
-      await call('/runs/:id/summary', 'post', { params: { id: 'run-1' }, user: { permissions: [], features: ['ai_generation'] } });
+      await call('/runs/:id/summary', 'post', { params: { id: 'run-1' }, body: { provider: 'openai' }, user: { permissions: [], features: ['ai_generation'] } });
       expect(lastRes.status).toHaveBeenCalledWith(409);
       expect(store.setRunNotes).not.toHaveBeenCalled();
       expect(mockRecordAudit).not.toHaveBeenCalled();

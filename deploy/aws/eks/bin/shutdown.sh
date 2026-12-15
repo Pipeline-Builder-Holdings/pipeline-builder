@@ -208,7 +208,8 @@ fi
 # -plugin and -pipeline (SECRET_ENCRYPTION_KMS_KEY_ID) and
 # -eks-secret-encryption-per-org and -per-org-pipeline
 # (SECRET_ENCRYPTION_PER_ORG_KMS=true), and -eks-bedrock-pipeline, -plugin and
-# -ask-agent (AI_BEDROCK_PROFILES, bin/bedrock-grant.sh).
+# -ask-agent (PLATFORM_MODEL_BACKEND=bedrock, bin/bedrock-grant.sh), plus the
+# <cluster>-platform-model-bedrock AWS Budget.
 #
 # These are deleted with or without --domain: each is bound to a Pod Identity
 # association that died with the cluster, and setup.sh recreates it. The SES
@@ -281,6 +282,13 @@ if [ -n "$ACCOUNT_ID" ] && [ "$ACCOUNT_ID" != None ]; then
   for _sa in pipeline plugin ask-agent; do
     delete_managed_policy "${CLUSTER_NAME}-eks-bedrock-${_sa}"
   done
+  # The Platform model's monthly AWS Budget (PLATFORM_MODEL_MONTHLY_BUDGET_USD,
+  # bin/bedrock-grant.sh). Absent = nothing to do.
+  if aws budgets describe-budget --account-id "$ACCOUNT_ID" --budget-name "${CLUSTER_NAME}-platform-model-bedrock" >/dev/null 2>&1; then
+    aws budgets delete-budget --account-id "$ACCOUNT_ID" --budget-name "${CLUSTER_NAME}-platform-model-bedrock" >/dev/null \
+      && echo "  deleted AWS Budget ${CLUSTER_NAME}-platform-model-bedrock" \
+      || echo "  (could not delete AWS Budget ${CLUSTER_NAME}-platform-model-bedrock — delete it by hand)" >&2
+  fi
   delete_token_signing_key
 
   # The Marketplace license-events rule + topic (BILLING_PROVIDER=aws-marketplace).

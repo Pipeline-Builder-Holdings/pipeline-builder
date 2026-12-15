@@ -1,9 +1,9 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { aiUsageAuditDetails, resolveOrgModelSelection, runWithFailover } from '@pipeline-builder/ai-core';
+import { aiUsageAuditDetails, resolveOrgModelSelection } from '@pipeline-builder/ai-core';
 import type { AITokenUsage, ResolvedModelSelection } from '@pipeline-builder/ai-core';
-import { actorId, errorMessage, recordAudit } from '@pipeline-builder/api-core';
+import { actorId, recordAudit } from '@pipeline-builder/api-core';
 import { incCounter, observe, type AiCallSlot } from '@pipeline-builder/api-server';
 
 import { PLUGIN_PROMPT_VERSION } from './ai-plugin-generation-service.js';
@@ -15,10 +15,10 @@ export type GenerationRoute = 'generate' | 'generate-stream';
 export interface GenerationModelRequest {
   provider?: string;
   model?: string;
-  /** The caller's own bring-your-own key — beats the org's and the platform's. */
+  /** The caller's own bring-your-own key for `provider` — beats the org's saved one. */
   apiKey?: string;
-  /** Platform providers to try, in order, when the chosen one fails retryably. */
-  fallbackProviders?: string[];
+  /** Amazon Bedrock only: the region the key is called in (else the org's saved region). */
+  providerRegion?: string;
 }
 
 export interface GenerationRunInit {
@@ -34,15 +34,15 @@ export interface GenerationRunInit {
 
 /**
  * One AI plugin generation, start to settle: resolves the model for the org
- * (caller key > org key > platform key, honouring the org's AI switch), runs the
- * call under platform failover, marks the `aiCalls` slot consumed the moment the
- * request is SENT to the provider, and on settle emits the metrics and the
- * `plugin.ai.generate` audit row. Mirrors pipeline's `GenerationRun`.
+ * (no provider → the Platform model, or a 409 while it is unavailable;
+ * a named provider → the caller's key, else the org's saved key — honouring the
+ * org's AI switch), runs the call once, marks the `aiCalls` slot consumed the
+ * moment the request is SENT to the provider, and on settle emits the metrics and
+ * the `plugin.ai.generate` audit row. Mirrors pipeline's `GenerationRun`.
  *
- * The metrics and the audit row name the provider and model that ANSWERED (after
- * org-key selection and any failover) — never the requested one, which hid which
- * provider was browning out — and whose key paid. The audit row carries SAFE
- * METADATA ONLY: never the prompt, the output or a key.
+ * The metrics and the audit row name the provider and model that served and whose
+ * key paid (`key_source`). The audit row carries SAFE METADATA ONLY: never the
+ * prompt, the output or a key.
  */
 export class GenerationRun {
   /** The selection that served (or was serving) the call; undefined before resolution. */
@@ -54,11 +54,6 @@ export class GenerationRun {
    * send (model resolution, a reservation, repository analysis) refunds.
    */
   sent = false;
-  /**
-   * True once the provider RESPONDED (its first chunk). Gates failover only: an
-   * attempt that already streamed output to the client is never re-run elsewhere.
-   */
-  responded = false;
   private slot?: AiCallSlot;
   private readonly startedAt = Date.now();
 
@@ -75,7 +70,7 @@ export class GenerationRun {
       provider: request.provider,
       model: request.model,
       apiKey: request.apiKey,
-      fallbacks: request.fallbackProviders,
+      region: request.providerRegion,
     });
     this.served = selection;
     return selection;
@@ -87,11 +82,6 @@ export class GenerationRun {
     return this;
   }
 
-  /** Pass as `onProviderResponse`: the provider answered, so failover is off from here on. */
-  readonly markResponded = (): void => {
-    this.responded = true;
-  };
-
   /** The request goes to the provider: the slot is paid for from here on. */
   private markSent(): void {
     this.sent = true;
@@ -99,30 +89,17 @@ export class GenerationRun {
   }
 
   /**
-   * Run `attempt` on the model {@link resolve} picked, failing over to the next
-   * platform provider when a PLATFORM-key attempt fails retryably before the
-   * provider responded (a BYO or org-key call is never re-run on someone else's key).
+   * Run `attempt` once on the model {@link resolve} picked. There is no failover:
+   * the Platform model is one backend, and a customer's key is never re-run on
+   * anyone else's.
    *
-   * Each attempt marks the slot consumed BEFORE it starts: `attempt` is what sends
-   * the request, so everything after this point is spent provider capacity.
+   * Marks the slot consumed BEFORE the attempt starts: `attempt` is what sends the
+   * request, so everything after this point is spent provider capacity.
    */
   async run<T>(request: GenerationModelRequest, attempt: (selection: ResolvedModelSelection) => Promise<T>): Promise<T> {
     const selection = this.served ?? await this.resolve(request);
-    const { value } = await runWithFailover(selection, async (sel) => {
-      this.served = sel;
-      this.markSent();
-      return attempt(sel);
-    }, {
-      contacted: () => this.responded,
-      // The request's own list, which ai-core bounds by the operator's
-      // AI_FAILOVER_PROVIDERS pin when one is set (it can narrow, never widen).
-      ...(request.fallbackProviders?.length ? { chain: [...request.fallbackProviders] } : {}),
-      onFailover: (from, to, error) => {
-        this.init.log('WARN', 'AI plugin generation failed over', { from, to, error: errorMessage(error) });
-        incCounter('ai_failovers_total', { route: this.init.route, from, to });
-      },
-    });
-    return value;
+    this.markSent();
+    return attempt(selection);
   }
 
   /** Settle a generation that produced a config. */
@@ -136,19 +113,23 @@ export class GenerationRun {
    */
   fail(extra: { aborted?: boolean; error?: unknown; usage?: AITokenUsage } = {}): void {
     const { error, usage, ...rest } = extra;
-    this.settle('failure', usage, {
+    const errorCode = error !== undefined ? errorCodeOf(error) : undefined;
+    // The Platform model outside its window is a closed shop, not a fault.
+    this.settle(errorCode === 'PLATFORM_MODEL_SCHEDULED_OFF' ? 'scheduled_off' : 'failure', usage, {
       ...rest,
-      ...(error !== undefined ? { errorCode: errorCodeOf(error) } : {}),
+      ...(errorCode !== undefined ? { errorCode } : {}),
     });
   }
 
-  private settle(outcome: 'success' | 'failure', usage: AITokenUsage | undefined, extra: Record<string, unknown>): void {
+  private settle(outcome: 'success' | 'failure' | 'scheduled_off', usage: AITokenUsage | undefined, extra: Record<string, unknown>): void {
     const kept = outcome === 'success' || this.sent;
     const served = this.served;
     const provider = served?.provider ?? 'unresolved';
     const model = served?.modelId ?? 'unresolved';
-    const metricOutcome = extra.aborted ? 'aborted' : outcome === 'success' ? 'success' : 'error';
-    incCounter('ai_requests_total', { route: this.init.route, provider, model, outcome: metricOutcome });
+    const metricOutcome = extra.aborted ? 'aborted' : outcome === 'failure' ? 'error' : outcome;
+    // `key_source` lets the operator alerts watch the Platform model only: a
+    // tenant's bad key must never page anyone.
+    incCounter('ai_requests_total', { route: this.init.route, provider, model, outcome: metricOutcome, key_source: served?.keySource ?? 'unresolved' });
     if (outcome === 'success') {
       observe('ai_generation_duration_seconds', { route: this.init.route, provider, model }, (Date.now() - this.startedAt) / 1000);
     }
@@ -166,7 +147,7 @@ export class GenerationRun {
       actorId: actorId({ userId: this.init.userId }),
       orgId: this.init.orgId,
       targetType: 'plugin',
-      outcome,
+      outcome: outcome === 'success' ? 'success' : 'failure',
       details: {
         route: this.init.route,
         promptLength: this.init.promptLength,

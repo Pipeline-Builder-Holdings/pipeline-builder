@@ -20,17 +20,16 @@ export type AIKeySource = 'platform' | 'org' | 'request';
 /**
  * The key source a call WILL use, from the picker state the AI surfaces share
  * (`useAIProviders`). Precedence matches the backend: the caller's own key >
- * the org's key > the platform's.
+ * the org's key; the Platform model is the platform's.
  *
- * The "Local model" entry takes no key override (the Ask agent's delegated
- * generation cannot forward one, and the local provider is keyless), so a key
- * left typed in the hidden override field is ignored there.
+ * The "Platform model" entry takes no key, so a key left typed in a hidden field
+ * is ignored there. A BYOK provider with no org key is served on the key the user
+ * types (the request cannot be sent without one), so it is never `platform`.
  */
 export function aiKeySource(ai: { customApiKey: string; currentSource?: string }): AIKeySource {
-  if (ai.currentSource === 'local') return 'platform';
-  if (ai.customApiKey.trim()) return 'request';
-  if (ai.currentSource === 'org') return 'org';
-  return 'platform';
+  if (ai.currentSource === 'platform' || ai.currentSource === undefined) return 'platform';
+  if (ai.customApiKey.trim() || ai.currentSource === 'none') return 'request';
+  return 'org';
 }
 
 /**

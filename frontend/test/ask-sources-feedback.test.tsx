@@ -33,7 +33,7 @@ jest.mock('@/lib/api', () => ({
   __esModule: true,
   default: {
     getAskAvailability: async () => ({ success: true, data: { available: true } }),
-    getAskProviders: async () => ({ success: true, data: { providers: [] } }),
+    getAskProviders: async () => require('./helpers/aiProviderFixtures').platformAvailable(),
     getOrgAIConfig: async () => ({ success: true, data: {} }),
     askAgentStream: (...a: unknown[]) => askAgentStream(...a),
     sendAskFeedback: (...a: unknown[]) => sendAskFeedback(...a),
@@ -79,11 +79,19 @@ beforeEach(() => {
 });
 
 async function ask() {
-  render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+  await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
   const box = await screen.findByLabelText('Ask a question');
   fireEvent.change(box, { target: { value: 'how do I set up SSO?' } });
   fireEvent.submit(box.closest('form')!);
   await screen.findAllByText(/Use SSO\./); // also in the sr-only live region
+}
+
+
+/** Render the panel and wait for its AI choice to settle: Send stays disabled until it does (plan v4 §4b). */
+async function renderReady(ui: Parameters<typeof render>[0]) {
+  const view = render(ui);
+  await waitFor(() => expect(screen.getByLabelText('Provider')).not.toHaveValue(''));
+  return view;
 }
 
 describe('Ask citations', () => {
@@ -148,7 +156,7 @@ describe('Ask feedback', () => {
 
 describe('Ask transcript', () => {
   it('survives the panel closing', async () => {
-    const { unmount } = render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    const { unmount } = await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     const box = await screen.findByLabelText('Ask a question');
     fireEvent.change(box, { target: { value: 'how do I set up SSO?' } });
     fireEvent.submit(box.closest('form')!);
@@ -156,7 +164,7 @@ describe('Ask transcript', () => {
     await waitFor(() => expect(loadTranscript().length).toBeGreaterThan(0));
 
     unmount(); // what closing the drawer does
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     expect((await screen.findAllByText(/Use SSO\./)).length).toBeGreaterThan(0);
   });
 
@@ -168,7 +176,7 @@ describe('Ask transcript', () => {
   });
 
   it('is dropped at a session boundary, and a panel still open never writes it back', async () => {
-    const { unmount } = render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    const { unmount } = await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     const box = await screen.findByLabelText('Ask a question');
     fireEvent.change(box, { target: { value: 'how do I set up SSO?' } });
     fireEvent.submit(box.closest('form')!);
@@ -187,7 +195,7 @@ describe('Ask transcript', () => {
     expect(loadTranscript()).toEqual([]);
 
     unmount();
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     await screen.findByLabelText('Ask a question');
     expect(screen.queryAllByText(/Use SSO\./)).toHaveLength(0);
   });
@@ -210,7 +218,7 @@ describe('what the transcript keeps', () => {
         },
       };
     });
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     const box = await screen.findByLabelText('Ask a question');
     fireEvent.change(box, { target: { value: 'draft me a plugin' } });
     fireEvent.submit(box.closest('form')!);
@@ -225,7 +233,7 @@ describe('what the transcript keeps', () => {
 });
 
 describe('transcript store', () => {
-  it('survives storage being unavailable', () => {
+  it('survives storage being unavailable', async () => {
     // Private windows and blocked site data make the ACCESSOR throw, not return
     // null. A panel that cannot persist must still open.
     const original = Object.getOwnPropertyDescriptor(window, 'sessionStorage')!;
@@ -242,7 +250,7 @@ describe('transcript store', () => {
     }
   });
 
-  it('drops the oldest turns rather than failing on an oversized transcript', () => {
+  it('drops the oldest turns rather than failing on an oversized transcript', async () => {
     const fat = { role: 'assistant', content: 'x'.repeat(200 * 1024) };
     saveTranscript([fat, fat, { role: 'user', content: 'keep me' }]);
     const back = loadTranscript<{ role: string; content: string }>();

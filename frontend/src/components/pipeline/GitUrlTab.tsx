@@ -150,7 +150,7 @@ const GitUrlTab = forwardRef<GitUrlTabRef, GitUrlTabProps>(
     // An automatic start waits for the quota read, and never spends a used-up quota.
     const gateOpen = quotaLoaded && !quotaBlocked;
     useEffect(() => { setAutoGenerateAllowed(gateOpen); }, [gateOpen]);
-    const canGenerate = !disabled && !generating && !ai.aiDisabled && !quotaBlocked && !!gitUrl.trim() && !urlProblem;
+    const canGenerate = !disabled && !generating && !ai.aiDisabled && ai.ready && !quotaBlocked && !!gitUrl.trim() && !urlProblem;
     // A regeneration replaces the draft — and with it whatever the review changed.
     // Edited since the generator answered: ask first.
     const [confirmRegenerate, setConfirmRegenerate] = useState<(() => void) | null>(null);
@@ -429,7 +429,7 @@ const GitUrlTab = forwardRef<GitUrlTabRef, GitUrlTabProps>(
               {targetChanged && (
                 <div className="flex items-center justify-between gap-3 rounded-lg bg-info-bg border border-info-border p-3">
                   <p className="text-xs text-info-strong">The build steps were generated for {analyzedTarget!.subdirectory ? `"${analyzedTarget!.subdirectory}"` : 'the repository root'} on {analyzedTarget!.branch}. Regenerate to read the new branch / directory.</p>
-                  <Button variant="secondary" size="sm" onClick={regenerateWithTarget} disabled={disabled || generating || !!branchProblem || !!subdirProblem || quotaBlocked}>
+                  <Button variant="secondary" size="sm" onClick={regenerateWithTarget} disabled={disabled || generating || !!branchProblem || !!subdirProblem || quotaBlocked || ai.aiDisabled || !ai.ready}>
                     Regenerate with these
                   </Button>
                 </div>
@@ -443,6 +443,7 @@ const GitUrlTab = forwardRef<GitUrlTabRef, GitUrlTabProps>(
           keptPrevious={keptPrevious}
           onUndoRefine={canUndoRefine ? undoRefine : undefined}
           onRegenerate={handleGenerate}
+          aiBlocked={ai.aiDisabled || !ai.ready || quotaBlocked}
           onEditJson={editJson}
           onRefine={(instruction) => { const current = withOverrides(); if (current) void refine(instruction, current); }}
           regenerateHint="or regenerate with a different URL."

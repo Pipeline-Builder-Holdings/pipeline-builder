@@ -44,6 +44,22 @@ const AI_TOKEN_BUDGET_CODE = 'AI_TOKEN_BUDGET_EXCEEDED';
 const AI_OUTPUT_INVALID_CODE = 'AI_OUTPUT_INVALID';
 const AI_OUTPUT_INVALID_MESSAGE = 'The AI model\'s answer was not a usable result. Choose a larger or more capable model and try again.';
 
+/**
+ * A request named no provider while the Platform model cannot serve (disabled,
+ * or outside its window: `details.resumesAt`) — 409. Plan v4 §4b: there is no
+ * default then, so the user must choose a provider and key.
+ */
+const AI_PROVIDER_REQUIRED_CODE = 'AI_PROVIDER_REQUIRED';
+
+/** The Platform model was named outside its schedule window — 503, `details.resumesAt`. */
+const PLATFORM_MODEL_SCHEDULED_OFF_CODE = 'PLATFORM_MODEL_SCHEDULED_OFF';
+
+/** "The platform model is back <local time>.", from `details.resumesAt`; '' without one. */
+function backAt(err: ApiError): string {
+  const resumesAt = typeof err.details?.resumesAt === 'string' ? Date.parse(err.details.resumesAt) : NaN;
+  return Number.isFinite(resumesAt) ? ` The platform model is back ${new Date(resumesAt).toLocaleString()}.` : '';
+}
+
 /** True for a refusal because this member used up their share of the org's AI calls. */
 export function isAIMemberShareError(err: unknown): boolean {
   return err instanceof ApiError && err.code === AI_MEMBER_SHARE_CODE;
@@ -78,7 +94,8 @@ export function isAIDisabledError(err: unknown): boolean {
  * that arrives mid-stream reads exactly like one that arrived as an HTTP status.
  */
 export function streamEventError(event: StreamEvent, fallback = 'The AI request failed'): ApiError {
-  const error = new ApiError(event.message || fallback, event.status ?? 500, event.code);
+  const details = event.details && typeof event.details === 'object' ? event.details as Record<string, unknown> : undefined;
+  const error = new ApiError(event.message || fallback, event.status ?? 500, event.code, details);
   if (typeof event.retryAfterSeconds === 'number') error.retryAfter = event.retryAfterSeconds;
   return error;
 }
@@ -94,6 +111,15 @@ export function formatAIError(err: unknown, fallback: string): string {
   if (isAIDisabledError(err)) return AI_DISABLED_MESSAGE;
   if (isAIMemberShareError(err)) return memberShareMessage(err as ApiError);
   if (err instanceof ApiError && err.code === AI_OUTPUT_INVALID_CODE) return err.message || AI_OUTPUT_INVALID_MESSAGE;
+  if (err instanceof ApiError && err.code === AI_PROVIDER_REQUIRED_CODE) {
+    return err.message || `Choose an AI provider and key.${backAt(err)}`;
+  }
+  // Not a busy provider: "try again in a moment" would be wrong until the window
+  // reopens, and a BYOK provider works meanwhile.
+  if (err instanceof ApiError && err.code === PLATFORM_MODEL_SCHEDULED_OFF_CODE) {
+    const base = err.message || `The platform model is off right now.${backAt(err)}`;
+    return `${/[.!?]$/.test(base) ? base : `${base}.`} Choose an AI provider and key to continue now.`;
+  }
   // The server's sentence already says what was spent and who can raise it;
   // it must just not fall into the busy-provider branch below ("try again in a
   // moment" — it will not work again until the period resets).

@@ -32,6 +32,13 @@ describe('aiCallWeight', () => {
     expect(aiCallWeight({ provider: 'google', modelId: 'gemini-pro' })).toBe(1);
   });
 
+  it('the shipped {"sonnet":3}: Platform-model Sonnet weighs 3, Haiku 1, the self-hosted model 0', () => {
+    process.env.AI_MODEL_WEIGHTS = '{"sonnet":3}';
+    expect(aiCallWeight({ provider: 'platform-bedrock', modelId: 'us.anthropic.claude-sonnet-5-5' })).toBe(3);
+    expect(aiCallWeight({ provider: 'platform-bedrock', modelId: 'eu.anthropic.claude-haiku-5-5' })).toBe(1);
+    expect(aiCallWeight({ provider: 'openai-compatible', modelId: 'qwen2.5:1.5b' })).toBe(0);
+  });
+
   it('lets the operator meter the self-hosted provider like any other', () => {
     process.env.AI_MODEL_WEIGHTS = '{"openai-compatible": 1}';
     expect(aiCallWeight({ provider: 'openai-compatible', modelId: 'qwen3' })).toBe(1);

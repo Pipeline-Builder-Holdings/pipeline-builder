@@ -37,7 +37,7 @@ Written for team leads who compose reports and for administrators who decide whe
 2. **The scheduler waits for the period to end**, then waits `REPORT_SETTLE_HOURS` (6 by default) longer, so the event ingest has finished redriving its dead-letter queue.
 3. **The run re-checks its authorization.** There is no caller, so it is authorized as the definition's owner — active member, still holds `reports:write` (and `reports:rollup` for a report that covers the teams), account still holds the add-on. Nothing is cached.
 4. **Sections are computed and frozen.** They come from the same queries the dashboards run, over the same window, and the computed result — not the query — is stored as a snapshot.
-5. **The run reaches `ready_for_review`.** The lead writes the executive summary beside the numbers, optionally having it drafted by a model first.
+5. **The run reaches `ready_for_review`.** The lead writes the executive summary beside the numbers, optionally having it drafted by a model first. The draft runs only on an AI provider key the organization saved under **Settings → AI providers**, for the provider that is **named**: the lead picks it for a manual draft, and a scheduled report uses its own `aiProvider` setting. It never runs on the deployment's Platform model, and it spends no `aiCalls`. With no key saved, no draft is offered (`no_org_key`).
 6. **The lead publishes.** This is the moment internal numbers leave the platform, so the whole outward path is audited. Publishing starts delivery itself; `autoSend` publishes and delivers without the review.
 7. **Delivery fans out.** In-app first, to the members who hold `reports:read`; then email (one message per address), Slack and Teams through the org's existing alert destinations.
 8. **A correction is a new version.** Regenerating produces version N+1 and repoints the row; the previous version stays exactly as its recipients read it.
@@ -315,7 +315,18 @@ The lead can have the executive summary **drafted** and then edit it. It needs t
 
 **Every number is verified afterwards.** The draft is parsed for numeric tokens and any the snapshot cannot account for *rejects the whole draft*, with the offending figures named. A summary's entire value is that its figures match the report beside it; one invented number and a manager stops trusting both, and editing a plausible fiction means re-checking every number by hand — the work the draft was supposed to save.
 
-Cost is bounded two ways: a per-run output cap, and an `aiCalls` quota slot **reserved** before generating. Over quota is not a failure — the report ships and the lead writes three sentences, with the reason shown.
+**Whose key, and which model.** A draft always runs on one of the organization's saved provider keys, for a provider that is named explicitly. Nothing picks one: there is no catalog-order or first-saved-key default, and never the Platform model.
+
+The model is that provider's **catalog default**: the first model the catalog lists for it. An Amazon Bedrock key is used in the region saved beside it.
+
+- **A manual draft** (`POST /runs/:id/summary`) takes a required body field, `{ "provider": "<id>" }`. It must name a provider the org has a saved key for. A Platform model id, or a provider with no saved key, is refused with `400`, and the message names the saved keys.
+- **A scheduled draft** uses the report definition's **`aiProvider`**, which is set on create or update (`aiProvider: "<id>" | null`) and validated against the org's saved keys the same way.
+  - With `aiProvider` set to `null`, there is no scheduled draft. The refusal is `no_ai_provider`: "This report has no AI provider set. Choose one of your organization's saved keys in the report's settings."
+  - If that provider's key was removed later, the refusal is `no_org_key`. It never switches to another saved key.
+
+**Refusal order.** An organization whose administrators switched AI off is refused first (`ai_disabled`). Next, if the org has no saved key at all, the refusal is `no_org_key`. Only after those comes the provider check.
+
+**Cost.** An organization's own key spends no `aiCalls` unit; the waived call is still recorded in the usage ledger. Each draft has a per-run output cap of 400 tokens. Over quota is not a failure: the report ships, and the lead writes three sentences, with the reason shown.
 
 ## The CLI
 

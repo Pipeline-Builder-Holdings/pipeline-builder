@@ -1,0 +1,179 @@
+// Copyright 2026 Pipeline Builder Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Report drafts run on ONE of the organization's saved keys, named explicitly:
+ *
+ *  - "Draft with AI" (ReportReview) offers only the org-key providers, labelled
+ *    "Org key" (a Bedrock key with its region). One saved key is preselected;
+ *    several start on nothing and the button waits for a choice. The request
+ *    names the provider.
+ *  - The definition editor's "AI provider for scheduled drafts" offers the same
+ *    providers plus "None (no AI draft)", sends `aiProvider` (string | null), and
+ *    warns when the saved provider no longer has an org key.
+ *  - The `no_ai_provider` refusal is said in words that point at the fix.
+ */
+
+import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { AnyFn } from './helpers/mock-fn';
+
+jest.mock('@/hooks/useAuthGuard', () => require('./helpers/pageMocks').authGuardModule());
+
+const getOrgAIConfig = jest.fn<AnyFn>();
+const draftReportSummary = jest.fn<AnyFn>();
+const createReportDefinition = jest.fn<AnyFn>();
+const updateReportDefinition = jest.fn<AnyFn>();
+jest.mock('@/lib/api', () => ({
+  __esModule: true,
+  default: {
+    getOwnQuotas: async () => ({ success: true, data: null }),
+    getOrgAIConfig: (...a: unknown[]) => getOrgAIConfig(...a),
+    draftReportSummary: (...a: unknown[]) => draftReportSummary(...a),
+    createReportDefinition: (...a: unknown[]) => createReportDefinition(...a),
+    updateReportDefinition: (...a: unknown[]) => updateReportDefinition(...a),
+  },
+}));
+
+import {
+  REPORT_NO_AI_PROVIDER_MESSAGE, REPORT_NO_ORG_KEY_MESSAGE, ReportReview,
+} from '../src/components/reports/stakeholder/ReportReview';
+import { ReportDefinitionForm } from '../src/components/reports/stakeholder/ReportDefinitionForm';
+
+const orgConfig = (providers: Record<string, unknown>) => ({ success: true, data: { providers, aiEnabled: true } });
+const ONE_KEY = { anthropic: { configured: true } };
+const TWO_KEYS = { anthropic: { configured: true }, 'amazon-bedrock': { configured: true, region: 'us-east-1' }, openai: { configured: false } };
+
+const run = {
+  id: 'run-1', status: 'review', version: 1, periodLabel: 'October 2026',
+  periodStart: '2026-10-01T00:00:00.000Z', periodEnd: '2026-10-31T00:00:00.000Z',
+  leadNotes: '', snapshot: { sections: [], notes: [] },
+} as never;
+const renderReview = () => render(
+  <ReportReview run={run} canAuthor canShare={false} externalSharing={false} onChanged={jest.fn<AnyFn>()} />,
+);
+
+beforeEach(() => { jest.clearAllMocks(); });
+
+describe('ReportReview: the draft provider', () => {
+  it('one saved key: preselected, labelled "Org key", and named in the request', async () => {
+    getOrgAIConfig.mockResolvedValue(orgConfig(ONE_KEY));
+    draftReportSummary.mockResolvedValue({ success: true, data: { drafted: true, aiDraft: 'Drafted.' } });
+    renderReview();
+    const select = await screen.findByLabelText('AI provider for this draft');
+    expect(select).toHaveValue('anthropic');
+    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['Anthropic — Org key']);
+    fireEvent.click(screen.getByTestId('draft-summary-ai'));
+    await waitFor(() => expect(draftReportSummary).toHaveBeenCalledWith('run-1', 'anthropic'));
+  });
+
+  it('several saved keys: nothing preselected, the button waits, a Bedrock key shows its region', async () => {
+    getOrgAIConfig.mockResolvedValue(orgConfig(TWO_KEYS));
+    draftReportSummary.mockResolvedValue({ success: true, data: { drafted: true, aiDraft: 'Drafted.' } });
+    renderReview();
+    const select = await screen.findByLabelText('AI provider for this draft');
+    expect(select).toHaveValue('');
+    expect(within(select).getByRole('option', { name: 'Amazon Bedrock — Org key · us-east-1' })).toBeInTheDocument();
+    expect(within(select).queryByRole('option', { name: /OpenAI/ })).toBeNull();
+    expect(screen.getByTestId('draft-summary-ai')).toBeDisabled();
+    fireEvent.change(select, { target: { value: 'amazon-bedrock' } });
+    expect(screen.getByTestId('draft-summary-ai')).toBeEnabled();
+    fireEvent.click(screen.getByTestId('draft-summary-ai'));
+    await waitFor(() => expect(draftReportSummary).toHaveBeenCalledWith('run-1', 'amazon-bedrock'));
+  });
+
+  it('no saved key: the admin message, no select and no button', async () => {
+    getOrgAIConfig.mockResolvedValue(orgConfig({}));
+    renderReview();
+    expect(await screen.findByText(REPORT_NO_ORG_KEY_MESSAGE)).toBeInTheDocument();
+    expect(screen.queryByLabelText('AI provider for this draft')).toBeNull();
+    expect(screen.queryByTestId('draft-summary-ai')).toBeNull();
+  });
+
+  it('an unreadable AI config: says drafting is unavailable instead of offering a button that cannot name a key', async () => {
+    getOrgAIConfig.mockRejectedValue(new Error('unreadable'));
+    renderReview();
+    expect(await screen.findByText(/AI providers could not be read/)).toBeInTheDocument();
+    expect(screen.queryByTestId('draft-summary-ai')).toBeNull();
+  });
+
+  it('a `no_ai_provider` refusal says to choose one of the saved keys in the report\'s settings', async () => {
+    getOrgAIConfig.mockResolvedValue(orgConfig(ONE_KEY));
+    draftReportSummary.mockResolvedValue({ success: true, data: { drafted: false, reason: 'no_ai_provider', message: 'server words' } });
+    renderReview();
+    fireEvent.click(await screen.findByTestId('draft-summary-ai'));
+    expect(await screen.findByText(REPORT_NO_AI_PROVIDER_MESSAGE)).toBeInTheDocument();
+    expect(REPORT_NO_AI_PROVIDER_MESSAGE).toBe('This report has no AI provider set. Choose one of your organization\'s saved keys in the report\'s settings.');
+  });
+
+  it('a `no_org_key` refusal (the key was removed meanwhile) shows the admin message and withdraws the button', async () => {
+    getOrgAIConfig.mockResolvedValue(orgConfig(ONE_KEY));
+    draftReportSummary.mockResolvedValue({ success: true, data: { drafted: false, reason: 'no_org_key', message: 'server words' } });
+    renderReview();
+    fireEvent.click(await screen.findByTestId('draft-summary-ai'));
+    expect(await screen.findByText(REPORT_NO_ORG_KEY_MESSAGE)).toBeInTheDocument();
+    expect(screen.queryByTestId('draft-summary-ai')).toBeNull();
+  });
+});
+
+describe('ReportDefinitionForm: AI provider for scheduled drafts', () => {
+  const definition = {
+    id: 'def-1', name: 'Weekly', template: 'weekly_delivery', sections: [], cadence: 'weekly', timezone: 'UTC',
+    weekStart: 'monday', scope: { kind: 'org' }, recipients: [], autoSend: false, isActive: true, pausedReason: null,
+    ownerId: 'u1', nextRunAt: null, lastRunAt: null, createdAt: '', updatedAt: '', aiProvider: 'openai',
+  } as never;
+  const renderForm = (def?: unknown) => render(
+    <ReportDefinitionForm {...(def ? { definition: def as never } : {})} recipients={[]} canRollup onSaved={jest.fn<AnyFn>()} onCancel={jest.fn<AnyFn>()} />,
+  );
+
+  it('offers "None (no AI draft)" and the saved-key providers, and sends `aiProvider` on create', async () => {
+    getOrgAIConfig.mockResolvedValue(orgConfig(TWO_KEYS));
+    createReportDefinition.mockResolvedValue({ success: true, data: { definition: { id: 'def-2' } } });
+    renderForm();
+    const select = await screen.findByLabelText('AI provider for scheduled drafts');
+    await waitFor(() => expect(within(select).getAllByRole('option')).toHaveLength(3));
+    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      'None (no AI draft)', 'Anthropic — Org key', 'Amazon Bedrock — Org key · us-east-1',
+    ]);
+    expect(select).toHaveValue('');
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'Weekly' } });
+    fireEvent.change(select, { target: { value: 'amazon-bedrock' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create report' }));
+    await waitFor(() => expect(createReportDefinition).toHaveBeenCalled());
+    expect(createReportDefinition.mock.calls[0]![0]).toMatchObject({ aiProvider: 'amazon-bedrock' });
+  });
+
+  it('sends `aiProvider: null` for None', async () => {
+    getOrgAIConfig.mockResolvedValue(orgConfig(ONE_KEY));
+    createReportDefinition.mockResolvedValue({ success: true, data: { definition: { id: 'def-2' } } });
+    renderForm();
+    await screen.findByRole('option', { name: 'Anthropic — Org key' });
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'Weekly' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create report' }));
+    await waitFor(() => expect(createReportDefinition).toHaveBeenCalled());
+    expect(createReportDefinition.mock.calls[0]![0]).toMatchObject({ aiProvider: null });
+  });
+
+  it('an edit that leaves a stale provider alone does not re-send it (the server would refuse the save)', async () => {
+    getOrgAIConfig.mockResolvedValue(orgConfig(ONE_KEY));
+    updateReportDefinition.mockResolvedValue({ success: true, data: { definition: { id: 'def-1' } } });
+    renderForm(definition);
+    await screen.findByTestId('ai-provider-stale');
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(updateReportDefinition).toHaveBeenCalled());
+    expect(updateReportDefinition.mock.calls[0]![1]).not.toHaveProperty('aiProvider');
+  });
+
+  it('warns when the saved provider no longer has an org key, and keeps it until changed', async () => {
+    getOrgAIConfig.mockResolvedValue(orgConfig(ONE_KEY));
+    updateReportDefinition.mockResolvedValue({ success: true, data: { definition: { id: 'def-1' } } });
+    renderForm(definition);
+    expect(await screen.findByText(/OpenAI no longer has an organization key, so scheduled drafts are refused until you choose one/)).toBeInTheDocument();
+    const select = screen.getByLabelText('AI provider for scheduled drafts');
+    expect(select).toHaveValue('openai');
+    fireEvent.change(select, { target: { value: 'anthropic' } });
+    expect(screen.queryByText(/no longer has an organization key/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(updateReportDefinition).toHaveBeenCalledWith('def-1', expect.objectContaining({ aiProvider: 'anthropic' })));
+  });
+});

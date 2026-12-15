@@ -61,24 +61,16 @@ export interface PluginGenerationRequest {
 
 /** HOW one generation call runs: on which resolved model, under which signal. */
 export interface PluginGenerationCall {
-  /** The selection serving this attempt (`resolveOrgModelSelection`, or a failover's). */
+  /** The selection serving this call (`resolveOrgModelSelection`). */
   selection: ResolvedModelSelection;
   /** The request's own signal (client disconnect); the per-call timeout is added to it. */
   signal?: AbortSignal;
-  /**
-   * Called once, on the provider's FIRST response chunk. Gates platform failover
-   * only (an attempt that already streamed output is never re-run elsewhere); the
-   * `aiCalls` slot was already consumed when the request was sent.
-   */
-  onProviderResponse?: () => void;
 }
 
-/** Which provider/model actually served a generation (after org-key selection and any failover). */
+/** Which provider/model served a generation. */
 export interface ServedBy {
   provider: string;
   model: string;
-  /** Set when a platform failover answered: the provider originally resolved. */
-  fallbackFrom?: string;
 }
 
 /** Token usage of one generation, as returned to the client. */
@@ -328,19 +320,14 @@ function withTotal(usage: AITokenUsage): GenerationUsage {
  */
 export function streamPluginConfig(request: PluginGenerationRequest, call: PluginGenerationCall): StreamingPluginGenerationResult {
   const { selection } = call;
-  const servedBy: ServedBy = {
-    provider: selection.provider,
-    model: selection.modelId,
-    ...(selection.fallbackFrom ? { fallbackFrom: selection.fallbackFrom } : {}),
-  };
+  const servedBy: ServedBy = { provider: selection.provider, model: selection.modelId };
 
-  // The SERVED provider/model (after org-key selection and failover), never the requested one.
+  // The SERVED provider/model and whose key pays, never the requested one.
   logger.info('Generating plugin config via AI', {
     orgId: request.orgId,
     provider: servedBy.provider,
     model: servedBy.model,
     keySource: selection.keySource,
-    ...(servedBy.fallbackFrom ? { fallbackFrom: servedBy.fallbackFrom } : {}),
     promptLength: request.prompt.length,
     promptVersion: PLUGIN_PROMPT_VERSION,
   });
@@ -354,18 +341,12 @@ export function streamPluginConfig(request: PluginGenerationRequest, call: Plugi
     contextWindow: modelContextWindow(selection.provider),
   };
   let failure: unknown;
-  let responded = false;
   const result = streamText({
     model: selection.model,
     system: buildSystemMessages(request.similarPlugins),
     prompt: request.prompt,
     output: Output.object({ schema: PluginGenerationSchema }),
     ...aiCallSettings({ selection, signal: call.signal, temperature: PLUGIN_TEMPERATURE }),
-    onChunk: () => {
-      if (responded) return;
-      responded = true;
-      call.onProviderResponse?.();
-    },
     onError: ({ error }) => { failure = outputFailure(error, failureContext) ?? error; },
   });
 
@@ -394,8 +375,7 @@ export function streamPluginConfig(request: PluginGenerationRequest, call: Plugi
 /**
  * Generate a plugin configuration from a natural language description (the JSON
  * route). Built on the stream rather than a one-shot `generateText`, so the JSON
- * and SSE routes share one path and the same first-response signal that gates
- * failover. The generated Dockerfile is checked
+ * and SSE routes share one path. The generated Dockerfile is checked
  * against the catalog's rules; violations are returned in `dockerfileViolations`.
  *
  * @throws AIEmptyOutputError if the provider responded but produced no config
@@ -406,7 +386,7 @@ export async function generatePluginConfig(
 ): Promise<PluginGenerationResult & GenerationProvenance> {
   const stream = streamPluginConfig(request, call);
   for await (const _partial of stream.partialOutputStream) {
-    // Drained only for the first-response signal and error surfacing.
+    // Drained only for error surfacing; the final output is read below.
   }
   const result = await stream.final;
   if (!result) {

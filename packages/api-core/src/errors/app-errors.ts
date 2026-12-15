@@ -80,7 +80,7 @@ export class AIDisabledError extends AppError {
 
 /**
  * An AI request could not be served AS ASKED — the org's own provider key could not
- * be loaded, a bring-your-own key named a keyless provider, nothing is configured.
+ * be loaded, a bring-your-own key named a Platform model provider, nothing is configured.
  * The message is written by us and names configuration, never a secret, so it is
  * safe to show; `handleAIError` surfaces it verbatim with this status. Thrown
  * INSTEAD of silently serving the request on the platform's key.
@@ -89,6 +89,31 @@ export class AIConfigurationError extends AppError {
   constructor(message: string, statusCode = 503, code: ErrorCode = ErrorCode.SERVICE_UNAVAILABLE) {
     super(statusCode, code, message);
     this.name = 'AIConfigurationError';
+  }
+}
+
+/**
+ * 409 `AI_PROVIDER_REQUIRED` — a request named no provider while the Platform model
+ * is unavailable (disabled, or outside its window). Nothing was reserved; the
+ * caller must choose a provider and key. `details.resumesAt` (ISO) when the model
+ * is merely scheduled off.
+ */
+export class AIProviderRequiredError extends AppError {
+  constructor(message: string, details?: { resumesAt: string }) {
+    super(getStatusForErrorCode(ErrorCode.AI_PROVIDER_REQUIRED), ErrorCode.AI_PROVIDER_REQUIRED, message, details);
+    this.name = 'AIProviderRequiredError';
+  }
+}
+
+/**
+ * 503 `PLATFORM_MODEL_SCHEDULED_OFF` — a request named the Platform model outside
+ * its schedule window. Thrown during model resolution, before any quota is
+ * reserved. `details.resumesAt` (ISO) is when it is back.
+ */
+export class PlatformModelScheduledOffError extends AppError {
+  constructor(message: string, resumesAt: string | null) {
+    super(getStatusForErrorCode(ErrorCode.PLATFORM_MODEL_SCHEDULED_OFF), ErrorCode.PLATFORM_MODEL_SCHEDULED_OFF, message, resumesAt ? { resumesAt } : undefined);
+    this.name = 'PlatformModelScheduledOffError';
   }
 }
 

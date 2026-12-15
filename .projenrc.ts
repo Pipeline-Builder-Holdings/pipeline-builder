@@ -609,8 +609,8 @@ const apiCore = new PackageProject({
     // NOTE: `@aws-sdk/client-sts` + `@aws-sdk/credential-providers` were removed here.
     // They were declared for a "per-org IAM role assumption helper" that does not exist in
     // this package — no assumeRole, no STSClient, no credential chain, static or lazy. The
-    // one real user of the credential chain is ai-core (Bedrock's keyless auth), which
-    // declares it itself.
+    // one real user of the credential chain is ai-core (the platform-bedrock Platform
+    // model, which signs with the deployment's IAM role), which declares it itself.
     // Redis client for the env-based token-revocation READER
     // (createEnvRedisTokenRevocationStore). Loaded via a guarded dynamic require
     // only when a service configures REDIS_URL/REDIS_SENTINELS, so it stays optional
@@ -879,11 +879,15 @@ const aiCore = new PackageProject({
     'ai@7.0.187',
     '@ai-sdk/anthropic@4.0.113', '@ai-sdk/openai@4.0.127', '@ai-sdk/google@4.0.130',
     '@ai-sdk/xai@5.0.54', '@ai-sdk/amazon-bedrock@5.0.152', '@ai-sdk/openai-compatible@3.0.98',
-    // Bedrock is the one KEYLESS provider: it authenticates with the runtime's
-    // IAM role (EKS Pod Identity / IRSA / EC2 instance profile). The ai-sdk
-    // provider only reads static keys unless it is handed a credential provider,
-    // so the AWS default chain has to be passed in explicitly.
+    // The Platform model on Bedrock authenticates with the runtime's IAM role
+    // (EKS Pod Identity / IRSA / EC2 instance profile / SSO / profiles): the
+    // ai-sdk provider only reads static keys unless it is handed a credential
+    // provider, so the AWS default chain is passed in explicitly.
     `@aws-sdk/credential-providers@${awsSdkVersion}`,
+    // platformBedrockSignedFetch (ask-agent's Bedrock proxy): the AWS SDK's own
+    // SigV4 signer and its Node SHA-256 (`@smithy/core/checksum`), at the versions
+    // the @aws-sdk ${awsSdkVersion} tree already resolves.
+    '@smithy/signature-v4@5.7.5', '@smithy/core@3.41.1',
   ],
   devDeps: [typesNode, `typescript@${typescriptVersion}`],
 });

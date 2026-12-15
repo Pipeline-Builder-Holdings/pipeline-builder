@@ -8,7 +8,7 @@
  * other's key. Gated behind RUN_MONGO_INTEGRATION (skipped by default).
  */
 
-import { it, expect, beforeAll, afterAll, beforeEach } from '@jest/globals';
+import { jest, describe, it, expect, beforeAll, afterAll, beforeEach } from '@jest/globals';
 import { integrationSuite } from './helpers/integration-gate.js';
 
 process.env.SECRET_ENCRYPTION_KEY ||= '0000000000000000000000000000000000000000000000000000000000000000';
@@ -64,6 +64,81 @@ suite('organization AI config (real Mongo)', () => {
     const stored = await m.Organization.findById(orgId).select('aiProviderKeys').lean();
     expect(stored.aiProviderKeys.anthropic).toMatch(/^\{/);
     expect(stored.aiProviderKeys.openai).toBeUndefined();
+  });
+
+  describe('Amazon Bedrock key + region', () => {
+    // Built, never literal.
+    const bedrockKey = 'ABSK' + 'Qm'.repeat(30);
+    const rotatedKey = 'ABSK' + 'Zz'.repeat(30);
+
+    it('round-trips the region beside the encrypted key, to the view and the internal read', async () => {
+      const view = await organizationService.updateAIConfig(orgId, {
+        'amazon-bedrock': bedrockKey, 'regions': { 'amazon-bedrock': 'eu-west-1' },
+      });
+      expect(view.providers['amazon-bedrock']).toEqual({ configured: true, hint: '***encrypted', region: 'eu-west-1' });
+      expect((await organizationService.getAIConfig(orgId)).providers['amazon-bedrock'].region).toBe('eu-west-1');
+      await expect(organizationService.readAIProviderKey(orgId, 'amazon-bedrock'))
+        .resolves.toEqual({ apiKey: bedrockKey, region: 'eu-west-1' });
+      const stored = await m.Organization.findById(orgId).select('aiProviderKeys aiProviderRegions').lean();
+      expect(stored.aiProviderKeys['amazon-bedrock']).toMatch(/^\{/);
+      expect(stored.aiProviderKeys['amazon-bedrock']).not.toContain(bedrockKey);
+      expect(stored.aiProviderRegions).toEqual({ 'amazon-bedrock': 'eu-west-1' });
+    });
+
+    it('refuses a key without a region, and a short-term key, writing nothing', async () => {
+      await expect(organizationService.updateAIConfig(orgId, { 'amazon-bedrock': bedrockKey }))
+        .rejects.toThrow('ORG_AI_BEDROCK_REGION_REQUIRED');
+      await expect(organizationService.updateAIConfig(orgId, {
+        'amazon-bedrock': 'bedrock-api-key-' + 'x'.repeat(40), 'regions': { 'amazon-bedrock': 'eu-west-1' },
+      })).rejects.toThrow('ORG_AI_BEDROCK_KEY_SHORT_TERM');
+      const stored = await m.Organization.findById(orgId).select('aiProviderKeys aiProviderRegions').lean();
+      expect(stored.aiProviderKeys?.['amazon-bedrock']).toBeUndefined();
+      expect(stored.aiProviderRegions?.['amazon-bedrock']).toBeUndefined();
+    });
+
+    it('keeps the stored region across a key change, and clears it with the key', async () => {
+      await organizationService.updateAIConfig(orgId, { 'amazon-bedrock': bedrockKey, 'regions': { 'amazon-bedrock': 'eu-west-1' } });
+      await organizationService.updateAIConfig(orgId, { 'amazon-bedrock': rotatedKey });
+      await expect(organizationService.readAIProviderKey(orgId, 'amazon-bedrock'))
+        .resolves.toEqual({ apiKey: rotatedKey, region: 'eu-west-1' });
+      const view = await organizationService.updateAIConfig(orgId, { 'amazon-bedrock': null });
+      expect(view.providers['amazon-bedrock']).toEqual({ configured: false });
+      const stored = await m.Organization.findById(orgId).select('aiProviderRegions').lean();
+      expect(stored.aiProviderRegions?.['amazon-bedrock']).toBeUndefined();
+    });
+
+    it('refuses a key change whose stored region vanished under it (409)', async () => {
+      await organizationService.updateAIConfig(orgId, { 'amazon-bedrock': bedrockKey, 'regions': { 'amazon-bedrock': 'eu-west-1' } });
+      const realFindOne = m.Organization.findOne.bind(m.Organization);
+      // Read the stored region, then lose it before the write lands.
+      const spy = jest.spyOn(m.Organization, 'findOne').mockImplementationOnce((...a: unknown[]) => {
+        const q = realFindOne(...a);
+        const lean = q.lean.bind(q);
+        q.lean = () => lean().then(async (doc: unknown) => {
+          await m.Organization.updateOne({ _id: orgId }, { $unset: { 'aiProviderRegions.amazon-bedrock': '' } });
+          return doc;
+        });
+        return q;
+      });
+      await expect(organizationService.updateAIConfig(orgId, { 'amazon-bedrock': rotatedKey })).rejects.toThrow('ORG_AI_CONFIG_CONFLICT');
+      spy.mockRestore();
+      await expect(organizationService.readAIProviderKey(orgId, 'amazon-bedrock')).resolves.toEqual({ apiKey: bedrockKey });
+    });
+
+    it('rotates the encryption of a Bedrock key with a stored region', async () => {
+      const { captureOrgSecrets, reencryptOrgSecrets } = await import('../src/services/secret-reencrypt.js');
+      await organizationService.updateAIConfig(orgId, { 'amazon-bedrock': bedrockKey, 'regions': { 'amazon-bedrock': 'eu-west-1' } });
+      const before = (await m.Organization.findById(orgId).select('aiProviderKeys').lean()).aiProviderKeys['amazon-bedrock'];
+
+      const counts = await reencryptOrgSecrets(orgId, await captureOrgSecrets(orgId));
+
+      expect(counts).toMatchObject({ aiKeysReencrypted: 1, concurrentlyChanged: [] });
+      const after = await m.Organization.findById(orgId).select('aiProviderKeys aiProviderRegions').lean();
+      expect(after.aiProviderKeys['amazon-bedrock']).not.toBe(before);
+      expect(after.aiProviderRegions).toEqual({ 'amazon-bedrock': 'eu-west-1' });
+      await expect(organizationService.readAIProviderKey(orgId, 'amazon-bedrock'))
+        .resolves.toEqual({ apiKey: bedrockKey, region: 'eu-west-1' });
+    });
   });
 
   it('refuses a soft-deleted org', async () => {

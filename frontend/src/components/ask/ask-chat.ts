@@ -28,7 +28,7 @@ export interface ChatMessage {
   proposalApplied?: string[];
   /** True while the assistant message is still streaming. */
   pending?: boolean;
-  /** Who answered (after org-key selection and any failover) and what it cost — from the `done` event. */
+  /** Who answered and what it cost — from the `done` event. */
   servedBy?: AIServedByInfo;
   usage?: AIUsageInfo;
   /** Tokens the turn's in-process tool generations spent (added to the footer's total). */
@@ -63,7 +63,7 @@ export function persistable(messages: readonly ChatMessage[]): ChatMessage[] {
 }
 
 /** Appended to an answer the reader stopped (or that a close cut short). */
-export const STOPPED_SUFFIX = ' (stopped)';
+const STOPPED_SUFFIX = ' (stopped)';
 
 /**
  * A pending answer as it stands when its turn ends early: kept, with what

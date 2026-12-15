@@ -15,6 +15,8 @@
  *    diff as the commit payload, and off-allowlist fields reported, not dropped.
  */
 
+import { platformModelWindow } from '@pipeline-builder/ai-core';
+
 import { DownstreamError } from './downstream-error.js';
 
 /** Unwrap `sendSuccess`'s `{ data: … }` envelope; tolerate a bare body. */
@@ -97,6 +99,20 @@ const REPOSITORY_READ_REFUSAL_MESSAGES = {
  * host's limit on anonymous reads is used up (GitHub allows 60 an hour). A token
  * lifts it, so say where to add one.
  */
+/** A peer's 409 `AI_PROVIDER_REQUIRED`: there is no Platform model to draft on. */
+const PROVIDER_REQUIRED = 'No draft was generated: the platform model is not available right now — choose an AI provider and key in the Ask panel\'s model settings, then ask again.';
+
+/**
+ * A peer's 503 `PLATFORM_MODEL_SCHEDULED_OFF`: the window closed mid-turn. The
+ * sentence (which names the window and when it is back) is this service's own
+ * reading of the same schedule the peer enforces — never the peer's body.
+ */
+function platformModelOffRefusal(): string {
+  const window = platformModelWindow();
+  const off = window.state === 'closed' && window.message ? `${window.message}.` : 'The platform model is off right now.';
+  return `${off} No draft was generated — ask again then, or choose an AI provider and key in the Ask panel's model settings.`;
+}
+
 const REPOSITORY_READ_RATE_LIMITED = 'The Git host\'s limit on anonymous reads is used up for now. '
   + 'Try again later — or add an access token under Private repository token in the Ask panel\'s model settings, which raises the limit.';
 
@@ -110,10 +126,17 @@ const REPOSITORY_READ_RATE_LIMITED = 'The Git host\'s limit on anonymous reads i
  *    `repository` call a REPOSITORY_RATE_LIMITED is the Git host's limit
  *    ({@link REPOSITORY_READ_RATE_LIMITED}).
  *  - 502 AI_OUTPUT_INVALID: the model's answer was unusable ({@link AI_OUTPUT_UNUSABLE}).
+ *  - 503 PLATFORM_MODEL_SCHEDULED_OFF: the Platform model's window closed while
+ *    the turn ran (a turn crossing the close) — {@link platformModelOffRefusal},
+ *    which says when it is back.
+ *  - 409 AI_PROVIDER_REQUIRED: the peer has no Platform model to run the draft on
+ *    ({@link PROVIDER_REQUIRED}).
  *  - 400, `repository` calls only: {@link REPOSITORY_REFUSAL_MESSAGES}.
  */
 export function peerRefusal(err: unknown, opts: { repository?: boolean } = {}): string | null {
   if (!(err instanceof DownstreamError)) return null;
+  if (err.status === 503 && err.code === 'PLATFORM_MODEL_SCHEDULED_OFF') return platformModelOffRefusal();
+  if (err.status === 409 && err.code === 'AI_PROVIDER_REQUIRED') return PROVIDER_REQUIRED;
   if (err.status === 429) {
     return opts.repository && err.code === 'REPOSITORY_RATE_LIMITED' ? REPOSITORY_READ_RATE_LIMITED : quotaRefusalMessage(err.code);
   }

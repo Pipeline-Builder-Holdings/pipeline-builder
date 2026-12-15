@@ -1,28 +1,50 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// Every lazily read ai-core knob, read at a service's boot before its env check.
-export { readEveryAiCoreSetting } from './config.js';
+// A SERVICE's start-up read of every ai-core knob (switches the Platform model
+// gating on and records every cross-setting problem before its env check).
+export { readEveryAiCoreSetting, aiCoreServiceMode, platformBedrockProfiles, PLATFORM_MODEL_BACKENDS } from './config.js';
+export type { PlatformModelBackend } from './config.js';
 
 export {
+  createModelWithKey,
   getAvailableProviders,
   getProviderModels,
   modelContextWindow,
   platformDefault,
-  platformDefaultProblem,
   resolveModel,
   resolveModelSelection,
-  warnOnMisconfiguredAiDefault,
 } from './provider-registry.js';
-export type { ModelSelection, PlatformDefault, PlatformDefaultProblem, ResolvedModelSelection } from './provider-registry.js';
+export type { ModelSelection, PlatformDefault, ResolvedModelSelection } from './provider-registry.js';
 
-// Org-aware selection: request BYO key > the org's own provider key > platform key,
-// honouring the org's AI switch, never silently downgrading to the platform key.
+// The Platform model's schedule window (moved from ask-agent's model-window).
+export {
+  PLATFORM_MODEL_DISABLED_MESSAGE,
+  parsePlatformModelSchedule,
+  platformModelScheduleNotice,
+  platformModelScheduledOff,
+  platformModelWindow,
+} from './platform-model-window.js';
+export type {
+  PlatformModelSchedule,
+  PlatformModelScheduleParse,
+  PlatformModelWindow,
+  PlatformModelWindowState,
+} from './platform-model-window.js';
+
+// SigV4-signed fetch for relaying Bedrock calls with the deployment's own AWS identity.
+export { platformBedrockSignedFetch } from './platform-bedrock-signed-fetch.js';
+export type {
+  PlatformBedrockCredential, PlatformBedrockRequest, PlatformBedrockSignedFetch, PlatformBedrockSignedFetchOptions,
+} from './platform-bedrock-signed-fetch.js';
+
+// Org-aware selection: no provider → the Platform model (or 409);
+// a named provider → the request's key, else the org's saved key.
 export { resolveOrgModelSelection } from './org-selection.js';
 export type { OrgModelSelection, OrgSelectionDeps } from './org-selection.js';
 
 // Per-call policy every AI entry point shares (timeout/abort, output cap, retries,
-// temperature, prompt caching, untrusted-data fencing, platform failover, audit).
+// temperature, prompt caching, untrusted-data fencing, audit).
 export {
   AI_REQUEST_TIMEOUT_MS,
   AI_ROUTE_TIMEOUT_MS,
@@ -33,16 +55,12 @@ export {
   cachedSystemPrompt,
   asPromptData,
   asPromptDataBlock,
-  runWithFailover,
-  platformFailoverChain,
   tokenUsage,
   aiUsageAuditDetails,
 } from './ai-call.js';
 export type {
   AICallOptions,
   AICallSettings,
-  FailoverOptions,
-  FailoverOutcome,
   AITokenUsage,
   AIUsageAuditDetails,
 } from './ai-call.js';

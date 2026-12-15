@@ -164,16 +164,28 @@ export interface OrganizationData {
    */
   aiEnabled?: boolean;
   /**
-   * The org's own provider API keys, encrypted at rest. Key-based providers only
-   * (api-core `AI_KEY_PROVIDER_IDS`) — Amazon Bedrock authenticates with the
-   * deployment's IAM role, so there is no org key to store. Hidden from default
+   * The org's own provider API keys, encrypted at rest — one slot per BYOK
+   * provider (api-core `AI_KEY_PROVIDER_IDS`). Amazon Bedrock's slot holds a
+   * long-term Bedrock API key (`ABSK…`); the deployment's own Bedrock access
+   * (the Platform model, `platform-bedrock`) never reads it. Hidden from default
    * queries: a reader must `.select('aiProviderKeys')` explicitly.
    */
   aiProviderKeys?: {
-    anthropic?: string;
-    openai?: string;
-    google?: string;
-    xai?: string;
+    'anthropic'?: string;
+    'openai'?: string;
+    'google'?: string;
+    'xai'?: string;
+    'amazon-bedrock'?: string;
+  };
+  /**
+   * The region each region-scoped BYOK key is used in — Amazon Bedrock only.
+   * PLAINTEXT (a region is not a secret), so key re-encryption never touches it.
+   * Present exactly when the Bedrock key is: the PUT refuses a Bedrock key
+   * without a region from api-core's `BEDROCK_BYOK_REGIONS`, and clearing the
+   * key clears the region.
+   */
+  aiProviderRegions?: {
+    'amazon-bedrock'?: string;
   };
   /**
    * Per-org AWS IAM role for build / runtime AWS API calls. When set,
@@ -647,10 +659,15 @@ const organizationSchema = new Schema<OrganizationData>(
     // Encrypted provider keys — never in a default projection (see interface
     // docs). Every reader selects `aiProviderKeys` explicitly.
     aiProviderKeys: {
-      anthropic: { type: String, default: undefined, select: false },
-      openai: { type: String, default: undefined, select: false },
-      google: { type: String, default: undefined, select: false },
-      xai: { type: String, default: undefined, select: false },
+      'anthropic': { type: String, default: undefined, select: false },
+      'openai': { type: String, default: undefined, select: false },
+      'google': { type: String, default: undefined, select: false },
+      'xai': { type: String, default: undefined, select: false },
+      'amazon-bedrock': { type: String, default: undefined, select: false },
+    },
+    // Plaintext, beside the encrypted keys (see interface docs).
+    aiProviderRegions: {
+      'amazon-bedrock': { type: String, default: undefined },
     },
     awsConfig: {
       assumeRoleArn: { type: String, default: undefined },

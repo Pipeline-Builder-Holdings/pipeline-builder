@@ -3633,9 +3633,12 @@ groups:
 
       # ---- AI provider errors ----
       # ai_requests_total{outcome="error"} increments on a failed AI turn (provider
-      # brownout, bad key, timeout). A burst usually means a provider-side outage.
+      # brownout, bad key, timeout). Only the Platform model (key_source="platform")
+      # pages: a tenant's own bad or rate-limited key is the tenant's to fix, and
+      # must never page operators. A burst usually means a provider-side outage, or
+      # the Platform model's grant (Bedrock) or endpoint (self-hosted).
       - alert: AIProviderErrorBurst
-        expr: sum by (provider) (rate(ai_requests_total{outcome="error"}[5m])) > 0.1
+        expr: sum by (provider) (rate(ai_requests_total{key_source="platform",outcome="error"}[5m])) > 0.1
         for: 10m
         labels:
           severity: warning
@@ -3643,7 +3646,7 @@ groups:
           tenancy: platform
         annotations:
           summary: "AI provider {{ $labels.provider }} erroring"
-          description: "{{ $value | humanize }} failed AI turns/sec for provider {{ $labels.provider }} over 5m sustained for 10m — likely a provider brownout or credential issue. Check the ask-agent/generation logs."
+          description: "{{ $value | humanize }} failed Platform-model AI turns/sec for provider {{ $labels.provider }} over 5m sustained for 10m — likely a provider brownout, or the Platform model's grant or endpoint. Tenants' own keys are not counted. Check the ask-agent/generation logs."
 
       # ---- Ask agent: prompt-injection signal ----
       # ask_proposal_refused_fields_total{tool} counts field names a propose_*
@@ -3691,16 +3694,17 @@ groups:
       # The routes the Ask panel serves: `agent` (the tool-using agent) and
       # `howto` / `howto-stream` (grounded how-to answers), from
       # api/ask-agent/src/services/ai-metrics.ts. `outcome` is success | error |
-      # aborted | scheduled_off. scheduled_off — the self-hosted model switched
-      # off by its ASK_SCHEDULE_* window — is a supported state, not a failure:
-      # it counts in the denominator, never the numerator. The floor of 3 turns
-      # keeps one failed question on a quiet deployment silent.
+      # aborted | scheduled_off. scheduled_off — the Platform model outside its
+      # PLATFORM_MODEL_SCHEDULE_* window — is a supported state, not a failure:
+      # it counts in the denominator, never the numerator. Platform-model turns
+      # only (key_source="platform"): a tenant's own key failing never pages. The
+      # floor of 3 turns keeps one failed question on a quiet deployment silent.
       - alert: AskErrorRatioHigh
         expr: |
-          sum(rate(ai_requests_total{route=~"agent|howto|howto-stream",outcome="error"}[15m]))
-            / sum(rate(ai_requests_total{route=~"agent|howto|howto-stream"}[15m])) > 0.25
+          sum(rate(ai_requests_total{route=~"agent|howto|howto-stream",key_source="platform",outcome="error"}[15m]))
+            / sum(rate(ai_requests_total{route=~"agent|howto|howto-stream",key_source="platform"}[15m])) > 0.25
           and
-          sum(increase(ai_requests_total{route=~"agent|howto|howto-stream"}[15m])) >= 3
+          sum(increase(ai_requests_total{route=~"agent|howto|howto-stream",key_source="platform"}[15m])) >= 3
         for: 10m
         labels:
           severity: warning
@@ -3749,42 +3753,28 @@ groups:
           summary: "{{ $value | humanize }} AI-call quota denials in the last hour"
           description: "More than 20 requests were refused for the aiCalls quota in 1h. An Ask agent turn costs up to 3 aiCalls (docs/quotas.md), so a Developer tier's 20 runs out after about 7 turns. Check whether one org is looping (quota audit rows) or the tier limits need raising."
 
-      # ai_failover_total{route,from,to} counts a request a platform provider
-      # failed retryably (5xx, a refused connection) and the AI_FAILOVER_PROVIDERS
-      # chain re-ran elsewhere. A few are the chain doing its job; a steady
-      # stream means `from` is down and every request is paying for the failed
-      # attempt first — and is being served (and billed) by `to`.
-      - alert: AskFailoverHigh
-        expr: sum by (route, from, to) (increase(ai_failover_total[30m])) >= 5
-        for: 15m
-        labels:
-          severity: warning
-          component: ai
-          tenancy: platform
-        annotations:
-          summary: "AI requests on {{ $labels.route }} failing over from {{ $labels.from }} to {{ $labels.to }}"
-          description: "{{ $value | humanize }} requests on route {{ $labels.route }} failed over from {{ $labels.from }} to {{ $labels.to }} in 30m, sustained for 15m. The primary is failing retryably: if it is the self-hosted model, check ask-model (AskModelNotReady, its pod and GPU); if hosted, the provider's status page. Requests are being served by {{ $labels.to }} meanwhile."
-
-      # ask-model should be up (its Deployment wants >= 1 replica: inside the
-      # ASK_SCHEDULE_* window, or with the schedule off) but has none available.
+      # platform-model (the self-hosted Platform model) should be up (its
+      # Deployment wants >= 1 replica: inside the PLATFORM_MODEL_SCHEDULE_* window,
+      # or with the schedule off) but has none available. No backend condition:
+      # on bedrock the Deployment is not applied, so there is no series.
       # A GPU node Karpenter cannot provision (no capacity, a vCPU quota), a
       # model whose weights never load (the startupProbe holds it NotReady), a
       # crash loop. 45m covers a cold GPU node plus the model pull. Outside the
       # window spec replicas is 0, so the off-hours state never fires this.
       # Needs kube-state-metrics (eks, ec2); inert on minikube, absent on docker.
-      - alert: AskModelNotReady
+      - alert: PlatformModelNotReady
         expr: |
-          kube_deployment_spec_replicas{namespace="pipeline-builder",deployment="ask-model"} >= 1
+          kube_deployment_spec_replicas{namespace="pipeline-builder",deployment="platform-model"} >= 1
           and on (namespace, deployment)
-          kube_deployment_status_replicas_available{namespace="pipeline-builder",deployment="ask-model"} == 0
+          kube_deployment_status_replicas_available{namespace="pipeline-builder",deployment="platform-model"} == 0
         for: 45m
         labels:
           severity: warning
           component: ai
           tenancy: platform
         annotations:
-          summary: "ask-model has had no ready replica for 45m"
-          description: "The ask-model Deployment wants a replica but none has been available for 45m, so Ask answers from the self-hosted model fail (the panel falls back to help topics). Check: kubectl -n pipeline-builder describe deploy/ask-model; kubectl -n pipeline-builder get pods -l app=ask-model; on eks, whether Karpenter could provision the GPU node (kubectl get nodeclaims)."
+          summary: "platform-model has had no ready replica for 45m"
+          description: "The platform-model Deployment wants a replica but none has been available for 45m, so Platform-model requests (Generate, AI plugin drafts, Ask) fail and Ask falls back to help topics. Check: kubectl -n pipeline-builder describe deploy/platform-model; kubectl -n pipeline-builder get pods -l app=platform-model; on eks, whether Karpenter could provision the GPU node (kubectl get nodeclaims)."
 
       # ---- Service mesh (Istio ambient) ----
       # Fires when two MESHED workloads talk without mTLS. Ambient applies
@@ -4595,8 +4585,8 @@ groups:
       # (k8s/kube-state-metrics.yaml) is what makes it alertable at all.
       #
       # Generic by design — keyed on CronJobs in the namespace rather than on
-      # `db-backup` by name, so `ask-model-up`/`ask-model-down` and anything
-      # scheduled later are covered without a new rule. ask-model-up is the
+      # `db-backup` by name, so `platform-model-up`/`platform-model-down` and anything
+      # scheduled later are covered without a new rule. platform-model-up is the
       # case that motivated this: its image is distroless kubectl, with no
       # shell to curl Alertmanager from, so a GPU node that cannot be
       # provisioned left Ask down for the day with no signal anywhere.
@@ -4623,7 +4613,7 @@ groups:
           tenancy: platform
         annotations:
           summary: "Scheduled job {{ $labels.job_name }} failed"
-          description: "A Job in pipeline-builder reached its Failed condition in the last 6h. For db-backup that means last night's dump did not complete; for ask-model-up it means the model never scaled up and Ask is unavailable for the day. Check: kubectl -n pipeline-builder describe job {{ $labels.job_name }}; kubectl -n pipeline-builder logs job/{{ $labels.job_name }}"
+          description: "A Job in pipeline-builder reached its Failed condition in the last 6h. For db-backup that means last night's dump did not complete; for platform-model-up it means the model never scaled up and Ask is unavailable for the day. Check: kubectl -n pipeline-builder describe job {{ $labels.job_name }}; kubectl -n pipeline-builder logs job/{{ $labels.job_name }}"
 
       - alert: CronJobNotScheduled
         # The case nothing else can see: a CronJob that has stopped being
@@ -4633,8 +4623,8 @@ groups:
         # it stops advancing the moment runs stop and `time()` marches past it.
         #
         # SUSPENDED CronJobs ARE EXCLUDED, and that is not laziness:
-        # `ASK_SCHEDULE_ENABLED=false` legitimately applies both ask-model
-        # scalers suspended, and paging for a supported configuration is how an
+        # `PLATFORM_MODEL_SCHEDULE_ENABLED=false` legitimately applies both
+        # platform-model scalers suspended, and paging for a supported configuration is how an
         # alert gets muted permanently.
         expr: |
           (

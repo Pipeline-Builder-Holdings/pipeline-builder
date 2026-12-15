@@ -983,11 +983,11 @@ spec:
         # without this the controller cannot reach the API server at all.
         # kube-state-metrics joins them: its entire job is LISTing and WATCHing
         # this namespace's API objects, which is API-server traffic like theirs.
-        # ask-model-scaler: the ask-model-up/down CronJobs (ask-model-schedule.yaml)
-        # run `kubectl scale deployment/ask-model` — API-server traffic. Without
+        # platform-model-scaler: the platform-model-up/down CronJobs (platform-model-schedule.yaml)
+        # run `kubectl scale deployment/platform-model` — API-server traffic. Without
         # it here their pods time out on the TLS handshake and the GPU is never
         # scaled down (2026-11-23).
-        values: [alloy, prometheus, ops-center, kube-state-metrics, ask-model-scaler]
+        values: [alloy, prometheus, ops-center, kube-state-metrics, platform-model-scaler]
   policyTypes:
     - Egress
   egress:
@@ -1091,6 +1091,55 @@ spec:
         - podSelector:
             matchLabels:
               app: ask-agent
+      ports:
+        - port: 3000
+---
+# =============================================================================
+# plugin -> ask-agent (POST /internal/bedrock): with PLATFORM_MODEL_BACKEND=bedrock
+# plugin's Platform-model calls go through ask-agent's authenticated proxy,
+# because plugin has no IMDS on this target (it shares a network namespace with
+# buildkitd running tenant `RUN` steps) and ask-agent does. The route itself
+# admits only plugin's service token (api-core requireInternalService).
+# =============================================================================
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ask-agent-from-plugin
+spec:
+  podSelector:
+    matchLabels:
+      app: ask-agent
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: plugin
+      ports:
+        - port: 3000
+---
+# =============================================================================
+# message -> ask-agent (POST /internal/bedrock): offers sentiment runs on the
+# Platform model, and with PLATFORM_MODEL_BACKEND=bedrock message's calls go
+# through ask-agent's authenticated proxy, because message holds no AWS
+# credentials. Opened for every backend so a backend switch needs no policy change.
+# =============================================================================
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ask-agent-from-message
+spec:
+  podSelector:
+    matchLabels:
+      app: ask-agent
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: message
       ports:
         - port: 3000
 ---
@@ -1408,7 +1457,7 @@ spec:
 #
 # It excepts the METADATA / CREDENTIAL addresses exactly, NOT the whole
 # 169.254.0.0/16 link-local range. That distinction is the resolution of an old
-# contradiction in these manifests: ask-model.yaml recorded that excepting
+# contradiction in these manifests: platform-model.yaml recorded that excepting
 # 169.254.0.0/16 severed its TLS under Istio ambient (ztunnel/istio-cni use
 # link-local addresses such as 169.254.7.127 on the node side), while the
 # platform/billing rules carried that very carve-out and reached the internet.
@@ -1551,12 +1600,14 @@ spec:
 
 ---
 # =============================================================================
-# Ask External Egress — hosted AI providers (Anthropic, OpenAI, Google, xAI)
-# over 443. The self-hosted ask-model is in-namespace. NO credential endpoint:
-# this target has no Bedrock path (bootstrap / startup refuse BEDROCK_ENABLED and
-# AI_BEDROCK_PROFILES; the instance role carries no bedrock:*), so IMDS stays
-# closed to ask-agent — and to plugin, the other AI-drafting pod. Bedrock on AWS
-# is the aws/eks target's opt-in (a per-pod Pod Identity grant).
+# Ask External Egress — hosted AI providers (an organization's own key) over
+# 443, and IMDS (169.254.169.254:80): with PLATFORM_MODEL_BACKEND=bedrock the
+# Platform model calls Bedrock as the INSTANCE role (template.yaml
+# InstanceRoleBedrockPolicy: invoke on the granted profiles only). The
+# self-hosted platform-model is in-namespace. Plugin NEVER gets IMDS: it
+# shares a network namespace with buildkitd running tenant `RUN` steps, so its
+# Platform-model drafts go through ask-agent on this target. Pipeline has its
+# own IMDS rule (allow-pipeline-external-egress).
 # =============================================================================
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -1569,6 +1620,12 @@ spec:
   policyTypes:
     - Egress
   egress:
+    - to:
+        - ipBlock:
+            cidr: 169.254.169.254/32 # EC2 instance metadata (instance-role creds)
+      ports:
+        - port: 80
+          protocol: TCP
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0

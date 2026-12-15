@@ -279,4 +279,5 @@ export {
   requireOrgAIEnabled,
   resetOrgAICache,
   type OrgAIAccess,
+  type OrgAIKey,
 } from './org-ai-client.js';

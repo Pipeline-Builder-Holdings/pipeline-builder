@@ -92,7 +92,7 @@ describe('diagnoseFailure', () => {
   });
 });
 
-describe('--ai-provider bedrock is the explicit opt-in', () => {
+describe('--ai-provider bedrock runs the Platform model on Amazon Bedrock (the deployment\'s AWS role)', () => {
   const saved = { ...process.env };
   beforeEach(() => {
     generateText.mockReset();
@@ -100,42 +100,58 @@ describe('--ai-provider bedrock is the explicit opt-in', () => {
     resolveModel.mockReset();
     resolveModel.mockImplementation((provider: string, id: string) => ({ provider, id }));
     getProviderModels.mockReset();
-    // ai-core's Bedrock list (Haiku 5.5 leads it): the CLI must not follow that reorder.
+    // The granted profiles (Haiku 5.5 leads them): the CLI must not follow that order.
     getProviderModels.mockImplementation(() => [{ id: 'us.anthropic.claude-haiku-5-5' }, { id: 'us.anthropic.claude-sonnet-5-5' }]);
-    for (const k of ['BEDROCK_ENABLED', 'AI_BEDROCK_PROFILES', 'AI_PROVIDER', 'AI_MODEL', 'AWS_DEFAULT_REGION', 'CDK_DEFAULT_REGION']) delete process.env[k];
+    for (const k of ['PLATFORM_MODEL_ENABLED', 'PLATFORM_MODEL_BACKEND', 'AI_BEDROCK_PROFILES', 'AI_PROVIDER', 'AI_MODEL', 'AWS_DEFAULT_REGION', 'CDK_DEFAULT_REGION']) delete process.env[k];
     process.env.AWS_REGION = 'us-east-1';
   });
   afterAll(() => {
     process.env = saved;
   });
 
-  it('REGRESSION: opts Bedrock in for the process (ai-core registers it only with BEDROCK_ENABLED / AI_BEDROCK_PROFILES) and keeps Sonnet 5.5', async () => {
-    let enabledAtResolve: string | undefined;
+  it('turns the Platform model on, on the bedrock backend, for this process, and keeps Sonnet 5.5', async () => {
+    let atResolve: Array<string | undefined> = [];
     resolveModel.mockImplementation((provider: string, id: string) => {
-      enabledAtResolve = process.env.BEDROCK_ENABLED;
+      atResolve = [process.env.PLATFORM_MODEL_ENABLED, process.env.PLATFORM_MODEL_BACKEND];
       return { provider, id };
     });
     await expect(diagnoseFailure('CREATE_FAILED', { provider: 'bedrock' })).resolves.toBe('cause');
-    expect(enabledAtResolve).toBe('true');
-    expect(resolveModel).toHaveBeenCalledWith('amazon-bedrock', 'us.anthropic.claude-sonnet-5-5');
+    expect(atResolve).toEqual(['true', 'bedrock']);
+    expect(getProviderModels).toHaveBeenCalledWith('platform-bedrock');
+    expect(resolveModel).toHaveBeenCalledWith('platform-bedrock', 'us.anthropic.claude-sonnet-5-5');
   });
 
-  it('with AI_BEDROCK_PROFILES, uses the first granted profile when Sonnet 5.5 is not granted (and leaves BEDROCK_ENABLED alone)', async () => {
+  it('uses the first granted profile when Sonnet 5.5 is not granted', async () => {
     process.env.AI_BEDROCK_PROFILES = 'us.anthropic.claude-haiku-5-5';
     getProviderModels.mockImplementation(() => [{ id: 'us.anthropic.claude-haiku-5-5' }]);
     await diagnoseFailure('CREATE_FAILED', { provider: 'bedrock' });
-    expect(process.env.BEDROCK_ENABLED).toBeUndefined();
-    expect(resolveModel).toHaveBeenCalledWith('amazon-bedrock', 'us.anthropic.claude-haiku-5-5');
+    expect(resolveModel).toHaveBeenCalledWith('platform-bedrock', 'us.anthropic.claude-haiku-5-5');
+  });
+
+  it('leaves a Platform model setting the environment already states', async () => {
+    process.env.PLATFORM_MODEL_ENABLED = 'false';
+    process.env.PLATFORM_MODEL_BACKEND = 'self-hosted';
+    await diagnoseFailure('CREATE_FAILED', { provider: 'bedrock' });
+    expect(process.env.PLATFORM_MODEL_ENABLED).toBe('false');
+    expect(process.env.PLATFORM_MODEL_BACKEND).toBe('self-hosted');
+  });
+
+  it('hands the CLI\'s CDK_DEFAULT_REGION to ai-core as AWS_REGION', async () => {
+    delete process.env.AWS_REGION;
+    process.env.CDK_DEFAULT_REGION = 'eu-west-1';
+    await diagnoseFailure('CREATE_FAILED', { provider: 'bedrock' });
+    expect(process.env.AWS_REGION).toBe('eu-west-1');
   });
 
   it('says WHY when the chosen provider still cannot be resolved, instead of degrading silently', async () => {
-    resolveModel.mockImplementation(() => { throw new Error('AI provider "amazon-bedrock" is not configured.'); });
+    resolveModel.mockImplementation(() => { throw new Error('AI provider "platform-bedrock" is not configured here.'); });
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
       await expect(diagnoseFailure('CREATE_FAILED', { provider: 'bedrock' })).resolves.toBeNull();
       const printed = warn.mock.calls.map((c) => String(c[0])).join('\n');
-      expect(printed).toMatch(/amazon-bedrock/);
+      expect(printed).toMatch(/platform-bedrock/);
       expect(printed).toMatch(/AWS_REGION/);
+      expect(printed).toMatch(/AI_BEDROCK_PROFILES/);
     } finally {
       warn.mockRestore();
     }

@@ -559,7 +559,9 @@ export const PLATFORM_INTERNAL = {
   }),
   /**
    * The DECRYPTED org key for one provider (audited on platform, never logged).
-   * 400 for a provider that is not key-based — checked AFTER the org scope (403).
+   * 400 for a provider that is not a BYOK catalog provider — checked AFTER the
+   * org scope (403). `region` is the org's saved region for Amazon Bedrock
+   * (`aiProviderRegions`, plaintext beside the key), absent for every other provider.
    */
   orgAIKey: defineInternalEndpoint({
     id: 'platform.orgAIKey',
@@ -572,7 +574,12 @@ export const PLATFORM_INTERNAL = {
       orgId: z.string({ error: ORG_ID_MESSAGE }).regex(AI_ORG_ID, ORG_ID_MESSAGE).transform((s) => s.toLowerCase()),
       provider: z.string().refine((p) => AI_PROVIDERS.has(p), 'provider must be a key-based AI provider'),
     }),
-    response: z.object({ provider: z.string().optional(), apiKey: z.string().min(1) }),
+    response: z.object({
+      provider: z.string().optional(),
+      apiKey: z.string().min(1),
+      // Validated where it is used: the BYOK Bedrock factory refuses a region the catalog does not offer.
+      region: z.string().optional(),
+    }),
   }),
   /**
    * An org's per-org KMS config (`Organization.kmsConfig`) — what the pipeline

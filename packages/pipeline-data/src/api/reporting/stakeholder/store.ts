@@ -117,6 +117,8 @@ export interface CreateDefinitionInput {
   scope: ReportScope;
   recipients: string[];
   autoSend: boolean;
+  /** The saved org-key provider a scheduled draft uses; null → none. */
+  aiProvider: string | null;
   ownerId: string;
   createdBy: string;
   nextRunAt?: Date | null;
@@ -133,6 +135,7 @@ export interface UpdateDefinitionInput {
   scope?: ReportScope;
   recipients?: string[];
   autoSend?: boolean;
+  aiProvider?: string | null;
   isActive?: boolean;
   pausedReason?: ReportPauseReason | null;
   nextRunAt?: Date | null;
@@ -193,6 +196,7 @@ export class StakeholderReportStore {
       scope: input.scope,
       recipients: input.recipients,
       autoSend: input.autoSend,
+      aiProvider: input.aiProvider,
       nextRunAt: input.nextRunAt ?? null,
       createdBy: input.createdBy,
     }).returning());

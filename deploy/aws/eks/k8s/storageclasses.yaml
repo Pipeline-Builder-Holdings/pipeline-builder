@@ -5,8 +5,13 @@
 # any node), so workloads bind PVCs instead. Actual usage (keep in sync with the
 # manifests):
 #   - pb-ebs (RWO):  single-writer data — postgres, mongodb, prometheus, grafana,
-#                    pgadmin, ask-model, rustfs, and the redis-sentinel
+#                    pgadmin, rustfs, and the redis-sentinel
 #                    StatefulSet (volumeClaimTemplate).
+#   - pb-model-ebs (RWO, reclaim DELETE): the self-hosted Platform model's
+#                    weights only (platform-model.yaml). Deleted with its PVC
+#                    because the weights can be pulled again — a switch to
+#                    Bedrock (pb_platform_model_prune) must not leave a 50Gi
+#                    volume billing in the account.
 #   - pb-efs (RWX):  alertmanager only (its silences/nflog need to survive a
 #                    reschedule onto any node).
 # No PVC: registry is stateless (blobs live in RustFS/S3); loki uses an emptyDir
@@ -25,6 +30,18 @@ parameters:
   encrypted: "true"
 volumeBindingMode: WaitForFirstConsumer   # provision in the pod's AZ
 reclaimPolicy: Retain                      # don't delete DB volumes on PVC delete
+allowVolumeExpansion: true
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: pb-model-ebs
+provisioner: ebs.csi.eks.amazonaws.com
+parameters:
+  type: gp3
+  encrypted: "true"
+volumeBindingMode: WaitForFirstConsumer   # provision beside the GPU node
+reclaimPolicy: Delete                      # re-downloadable model weights
 allowVolumeExpansion: true
 ---
 apiVersion: storage.k8s.io/v1

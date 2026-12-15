@@ -16,7 +16,7 @@ const { readEveryPluginServiceSetting } = await import('../src/read-every-settin
 const BAD: Array<[string, string]> = [
   ['PLUGIN_MAX_UPLOAD_MB', '0'], // the service's own config
   ['SOFT_DELETE_PURGE_INTERVAL_HOURS', 'six'], // pipeline-data
-  ['BEDROCK_ENABLED', 'perhaps'], // ai-core
+  ['PLATFORM_MODEL_ENABLED', 'perhaps'], // ai-core
   ['S3_FORCE_PATH_STYLE', 'sometimes'], // the S3 client
 ];
 

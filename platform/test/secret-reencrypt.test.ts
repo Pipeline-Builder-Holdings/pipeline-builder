@@ -260,6 +260,29 @@ describe('reencryptOrgSecrets', () => {
   });
 });
 
+describe('rotation with a stored Amazon Bedrock region', () => {
+  it('re-wraps the Bedrock key and leaves its plaintext region untouched', async () => {
+    mockOrgFindById.mockReturnValue(leanDoc({
+      aiProviderKeys: { 'amazon-bedrock': 'old:bedrock' },
+      aiProviderRegions: { 'amazon-bedrock': 'eu-west-1' },
+    }));
+    mockIdpFindOne.mockReturnValue(leanDoc(null));
+    mockUnwrap.mockImplementation((raw: unknown) => `plain:${raw}`);
+
+    const captured = await captureOrgSecrets('org-1');
+    expect(captured.aiKeys).toEqual({ 'amazon-bedrock': 'plain:old:bedrock' });
+    const counts = await reencryptOrgSecrets('org-1', captured);
+
+    expect(counts).toMatchObject({ aiKeysReencrypted: 1, concurrentlyChanged: [], unreadableConcurrentWrites: [] });
+    expect(mockOrgUpdateOne).toHaveBeenCalledTimes(1);
+    expect(mockOrgUpdateOne).toHaveBeenCalledWith(
+      { '_id': 'org-1', 'aiProviderKeys.amazon-bedrock': 'old:bedrock' },
+      { $set: { 'aiProviderKeys.amazon-bedrock': 'enc:plain:old:bedrock' } },
+    );
+    expect(JSON.stringify(mockOrgUpdateOne.mock.calls)).not.toContain('aiProviderRegions');
+  });
+});
+
 describe('captureOrgSecrets', () => {
   it('throws when an existing AI key blob cannot be decrypted (rotation must not proceed)', async () => {
     mockOrgFindById.mockReturnValue({

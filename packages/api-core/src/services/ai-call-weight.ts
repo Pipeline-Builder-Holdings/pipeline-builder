@@ -12,7 +12,7 @@ const MAX_AI_CALL_WEIGHT = 100;
 
 /**
  * Built-in weights, under whatever `AI_MODEL_WEIGHTS` sets. The self-hosted
- * OpenAI-compatible provider (the in-cluster `ask-model`) runs on hardware the
+ * OpenAI-compatible provider (the in-cluster `platform-model`) runs on hardware the
  * operator already pays for, so a call on it spends NO `aiCalls` unit by default;
  * set `{"openai-compatible": 1}` to meter it like any other model.
  */

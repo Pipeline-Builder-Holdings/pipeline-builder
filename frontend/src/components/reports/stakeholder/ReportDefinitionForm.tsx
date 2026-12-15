@@ -11,6 +11,8 @@ import { FormField } from '@/components/ui/FormField';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { useFormState } from '@/hooks/useFormState';
+import { useOrgKeyProviders } from '@/hooks/useOrgKeyProviders';
+import { AI_PROVIDER_NAMES } from '@/lib/ai-constants';
 import api from '@/lib/api';
 import type {
   ReportCadence,
@@ -121,6 +123,13 @@ export function ReportDefinitionForm({
   const [projects, setProjects] = useState((definition?.scope.projects ?? []).join(', '));
   const [autoSend, setAutoSend] = useState(definition?.autoSend ?? false);
   const [selected, setSelected] = useState<string[]>(definition?.recipients ?? []);
+  // Scheduled runs draft their summary on ONE org-saved key, named here — or none.
+  const [aiProvider, setAiProvider] = useState<string | null>(definition?.aiProvider ?? null);
+  const orgKeys = useOrgKeyProviders();
+  const savedKeys = orgKeys.data?.providers ?? [];
+  // A provider saved on the report whose org key has gone since: kept (and shown)
+  // until the lead changes it, so a save never silently drops it — but said.
+  const staleProvider = aiProvider && orgKeys.data?.loaded && !savedKeys.some((p) => p.id === aiProvider) ? aiProvider : null;
 
   // The seeded zone is always an option, even one outside the short list (a
   // report saved in, or an org default of, `America/Phoenix`).
@@ -153,6 +162,9 @@ export function ReportDefinitionForm({
         : { kind: scopeKind },
       recipients: selected,
       autoSend,
+      // An edit sends it only when changed: an unchanged provider whose org key
+      // has gone would make the server refuse the whole save.
+      ...(!definition || aiProvider !== (definition.aiProvider ?? null) ? { aiProvider } : {}),
     };
     await form.run(
       async () => {
@@ -266,6 +278,25 @@ export function ReportDefinitionForm({
             This installation has no outbound email configured, so reports are delivered
             in-app only. Recipients you pick here stay on the report and will be emailed once
             email is set up; until then, share a published report with a link.
+          </p>
+        )}
+
+        <FormField
+          label="AI provider for scheduled drafts"
+          hint="Scheduled runs draft the executive summary on this saved organization key. Choose None to write it yourself."
+        >
+          <Select value={aiProvider ?? ''} onChange={(e) => setAiProvider(e.target.value || null)}>
+            <option value="">None (no AI draft)</option>
+            {savedKeys.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+            {aiProvider && !savedKeys.some((p) => p.id === aiProvider) && (
+              <option value={aiProvider}>{`${AI_PROVIDER_NAMES[aiProvider] ?? aiProvider} — no org key`}</option>
+            )}
+          </Select>
+        </FormField>
+        {staleProvider && (
+          <p className="text-xs text-warning-strong" role="alert" data-testid="ai-provider-stale">
+            {AI_PROVIDER_NAMES[staleProvider] ?? staleProvider} no longer has an organization key, so scheduled drafts are
+            refused until you choose one of your saved keys — or None.
           </p>
         )}
 

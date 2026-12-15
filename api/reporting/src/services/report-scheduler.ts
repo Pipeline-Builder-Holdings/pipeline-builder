@@ -258,6 +258,9 @@ async function runPeriod(
       snapshot: result.run.snapshot as never,
       orgId: definition.orgId,
       features: authorityFeatures,
+      // The definition's own saved-key provider; null → `no_ai_provider`, and a key
+      // removed since → `no_org_key`. Never another provider.
+      provider: definition.aiProvider,
       attribution: { principalType: 'user', principalId: definition.ownerId, route: 'schedule:report-summary' },
       signal,
     }, stakeholderReportStore);

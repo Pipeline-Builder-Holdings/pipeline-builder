@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { VisibilitySchema } from './common-schemas.js';
 import { PLUGIN_NAME_PATTERN, PLUGIN_VERSION_PATTERN } from './plugin-spec-schema.js';
 import { apiCoreConfig } from '../config.js';
+import { AMAZON_BEDROCK_PROVIDER_ID, bedrockKeyProblem, bedrockProfileFor } from '../types/ai-catalog.js';
 import { BUILD_CLASSES, BUILD_SIZES } from '../types/build-catalog.js';
 import { AWS_REGION_PATTERN } from '../types/pipeline-runners.js';
 import { CONNECTION_ARN_MESSAGE, GIT_URL_CREDENTIALS_MESSAGE, gitBranchProblem, gitUrlCredentialProblem, isConnectionArn, subdirectoryProblem } from '../types/pipeline-source.js';
@@ -35,7 +36,49 @@ const PLUGIN_VERSION_MAX = 50;
 const AI_PROVIDER_MAX = 64;
 const AI_MODEL_MAX = 256;
 const AI_API_KEY_MAX = 1000;
-const AI_FALLBACK_PROVIDERS_MAX = 10;
+
+/**
+ * The model-selection region of a BYOK Amazon Bedrock key (`providerRegion`):
+ * where the call is made, which picks the model's inference profile. Named
+ * `providerRegion`, not `region`: the from-URL body's `region` is the RUNNER's
+ * region for a repository read. Spread into every body that takes a model
+ * selection (here, and api/ask-agent's `AskBodySchema`), with
+ * {@link refineAIProviderRegion}.
+ */
+export const AIProviderRegionShape = {
+  providerRegion: z.string().regex(AWS_REGION_PATTERN, 'providerRegion must be an AWS region').optional(),
+};
+
+/**
+ * The cross-field rules of a model selection's key and region:
+ *  - `providerRegion` is required exactly when `provider === 'amazon-bedrock'`
+ *    carries an `apiKey` (an org's saved Bedrock key brings its own region);
+ *  - it is refused for any other provider, and must be a region the catalog
+ *    offers the model in;
+ *  - a Bedrock `apiKey` must be a long-term `ABSK` key (`bedrockKeyProblem`).
+ */
+export function refineAIProviderRegion(
+  body: { provider?: string; model?: string; apiKey?: string; providerRegion?: string },
+  ctx: z.RefinementCtx,
+): void {
+  const bedrock = body.provider === AMAZON_BEDROCK_PROVIDER_ID;
+  if (!bedrock) {
+    if (body.providerRegion !== undefined) {
+      ctx.addIssue({ code: 'custom', path: ['providerRegion'], message: 'providerRegion applies to an Amazon Bedrock key only.' });
+    }
+    return;
+  }
+  if (body.apiKey !== undefined) {
+    const problem = bedrockKeyProblem(body.apiKey);
+    if (problem) ctx.addIssue({ code: 'custom', path: ['apiKey'], message: problem });
+    if (body.providerRegion === undefined) {
+      ctx.addIssue({ code: 'custom', path: ['providerRegion'], message: 'An Amazon Bedrock API key needs providerRegion, the AWS region to call it in.' });
+    }
+  }
+  if (body.providerRegion !== undefined && body.model !== undefined && !bedrockProfileFor(body.model, body.providerRegion)) {
+    ctx.addIssue({ code: 'custom', path: ['providerRegion'], message: `Amazon Bedrock does not offer ${body.model} in ${body.providerRegion} here; choose another region.` });
+  }
+}
 
 // AI Generation Request
 
@@ -59,14 +102,14 @@ export const AIGenerateBodySchema = z.object({
   /** Optional custom API key to override the server/org key for this request. */
   apiKey: z.string().min(1).max(AI_API_KEY_MAX).optional(),
 
+  /** The AWS region of a BYOK Amazon Bedrock key (see {@link AIProviderRegionShape}). */
+  ...AIProviderRegionShape,
+
   /** Previous pipeline config for iterative refinement. */
   previousConfig: z.record(z.string(), z.unknown())
     .refine((v) => JSON.stringify(v).length <= MAX_PREVIOUS_CONFIG_CHARS, `previousConfig must serialize to ${MAX_PREVIOUS_CONFIG_CHARS} characters or fewer`)
     .optional(),
-
-  /** Fallback AI providers if primary fails (e.g., ["openai", "google"]). */
-  fallbackProviders: z.array(z.string().max(AI_PROVIDER_MAX)).max(AI_FALLBACK_PROVIDERS_MAX).optional(),
-});
+}).superRefine(refineAIProviderRegion);
 
 // Plugin Deploy-Generated Request
 
@@ -218,6 +261,9 @@ export const AIGenerateFromUrlBodySchema = z.object({
   /** Optional custom API key to override the server config. */
   apiKey: z.string().min(1).max(AI_API_KEY_MAX).optional(),
 
+  /** The AWS region of a BYOK Amazon Bedrock key — NOT `region`, the runner's (see {@link AIProviderRegionShape}). */
+  ...AIProviderRegionShape,
+
   /** Optional authentication token for accessing private repositories. */
   repoToken: z.string().min(1).optional(),
 
@@ -226,7 +272,10 @@ export const AIGenerateFromUrlBodySchema = z.object({
 
   /** Start a run on every push to the branch (the source's trigger AUTO); default true. */
   runOnPush: z.boolean().optional(),
-}).superRefine(oneReadMode);
+}).superRefine((body, ctx) => {
+  oneReadMode(body, ctx);
+  refineAIProviderRegion(body, ctx);
+});
 
 // Repository Analysis Request
 

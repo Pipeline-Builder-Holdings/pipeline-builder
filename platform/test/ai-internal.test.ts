@@ -56,7 +56,7 @@ const call = async (fn: unknown, params: Record<string, string>, user: unknown =
 beforeEach(() => {
   jest.clearAllMocks();
   mockAccess.mockResolvedValue({ aiEnabled: true, providers: ['anthropic'] });
-  mockKey.mockResolvedValue('sk-ant-PLAINTEXT');
+  mockKey.mockResolvedValue({ apiKey: 'sk-ant-PLAINTEXT' });
 });
 
 describe('GET /internal/ai/access/:orgId', () => {
@@ -90,8 +90,21 @@ describe('GET /internal/ai/keys/:orgId/:provider', () => {
     expect(JSON.stringify(mockAudit.mock.calls)).not.toContain('PLAINTEXT');
   });
 
-  it('refuses a keyless or unknown provider, and 404s (unaudited) when the org has no key', async () => {
-    expect((await call(getOrgAIKey, { orgId: ORG, provider: 'amazon-bedrock' })).res.statusCode).toBe(400);
+  it('returns an Amazon Bedrock key WITH its region, and audits the region but never the key', async () => {
+    const bedrockKey = 'ABSK' + 'Qm'.repeat(30);
+    mockKey.mockResolvedValue({ apiKey: bedrockKey, region: 'eu-west-1' });
+    const { res, req } = await call(getOrgAIKey, { orgId: ORG, provider: 'amazon-bedrock' });
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data).toEqual({ provider: 'amazon-bedrock', apiKey: bedrockKey, region: 'eu-west-1' });
+    expect(mockAudit).toHaveBeenCalledWith(req, 'org.ai-key.read', {
+      targetType: 'organization', targetId: ORG, affectedOrgId: ORG, details: { provider: 'amazon-bedrock', region: 'eu-west-1' },
+    });
+    expect(JSON.stringify(mockAudit.mock.calls)).not.toContain(bedrockKey);
+  });
+
+  it('refuses a Platform-model or unknown provider, and 404s (unaudited) when the org has no key', async () => {
+    expect((await call(getOrgAIKey, { orgId: ORG, provider: 'platform-bedrock' })).res.statusCode).toBe(400);
+    expect((await call(getOrgAIKey, { orgId: ORG, provider: 'openai-compatible' })).res.statusCode).toBe(400);
     mockKey.mockResolvedValue(null);
     expect((await call(getOrgAIKey, { orgId: ORG, provider: 'openai' })).res.statusCode).toBe(404);
     expect(mockAudit).not.toHaveBeenCalled();

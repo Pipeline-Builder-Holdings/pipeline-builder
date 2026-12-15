@@ -324,6 +324,8 @@ export interface Organization {
 export interface AIProviderStatus {
   configured: boolean;
   hint?: string;
+  /** Amazon Bedrock only: the AWS region saved with the organization's key. */
+  region?: string;
 }
 
 export interface OrgAIConfig {

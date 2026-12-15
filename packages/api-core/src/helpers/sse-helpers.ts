@@ -4,6 +4,7 @@
 import type { Request, Response } from 'express';
 import { AppError } from '../errors/app-errors.js';
 import { ErrorCode } from '../types/error-codes.js';
+import type { AiKeySource } from '../types/wire-vocabulary.js';
 import { createLogger } from '../utils/logger.js';
 import { errorMessage, sendError } from '../utils/response.js';
 
@@ -100,7 +101,12 @@ export interface AIErrorResponse {
   message: string;
   /** Seconds, from the provider's own `Retry-After` when it sent one. */
   retryAfterSeconds?: number;
+  /** An AppError's structured details (e.g. `resumesAt` of AI_PROVIDER_REQUIRED). Ours, safe to send. */
+  details?: Record<string, unknown>;
 }
+
+/** A 401/403 on the deployment's own credentials (the Platform model): an operator problem, not the tenant's. */
+const PLATFORM_ACCESS_MESSAGE = 'The platform model\'s access is not configured; an operator must check its Bedrock grant.';
 
 /** The fields of an ai-sdk `APICallError` this classifier reads (duck-typed: api-core does not depend on `ai`). */
 interface ProviderCallError {
@@ -152,7 +158,9 @@ function isTimeout(error: unknown): boolean {
  *
  *  - 429 → 429 (with the provider's `Retry-After`): the provider is rate limiting.
  *  - 529 / 5xx → 503 (with `Retry-After`): the provider is overloaded or down.
- *  - 401 / 403 → 502: the provider refused the credential (a BYO or org key is wrong).
+ *  - 401 / 403 → 502: the provider refused the credential — on an org or request key
+ *    "check your key"; on the Platform model (`keySource: 'platform'`) the
+ *    operator's grant, which no tenant can fix.
  *  - a timeout signal → 504.
  *  - an {@link AppError} (AIDisabledError, AIConfigurationError, …) → its own status and
  *    message: those messages are OURS (the provider registry's configuration errors
@@ -163,9 +171,9 @@ function isTimeout(error: unknown): boolean {
  *    failure → 500, an unavailable model → 400, otherwise `fallbackMessage`. Its
  *    raw text is logged server-side (see {@link handleAIError}), never sent.
  */
-function classifyAIError(error: unknown, fallbackMessage: string): AIErrorResponse {
+function classifyAIError(error: unknown, fallbackMessage: string, keySource: AiKeySource | undefined): AIErrorResponse {
   if (error instanceof AppError) {
-    return { status: error.statusCode, code: error.code, message: error.message };
+    return { status: error.statusCode, code: error.code, message: error.message, ...(error.details ? { details: error.details } : {}) };
   }
   const providerStatus = typeof (error as ProviderCallError | null)?.statusCode === 'number'
     ? (error as ProviderCallError).statusCode as number
@@ -180,6 +188,7 @@ function classifyAIError(error: unknown, fallbackMessage: string): AIErrorRespon
       return { status: 503, code: ErrorCode.SERVICE_UNAVAILABLE, message: 'The AI provider is temporarily unavailable. Try again shortly.', ...withRetry };
     }
     if (providerStatus === 401 || providerStatus === 403) {
+      if (keySource === 'platform') return { status: 502, code: ErrorCode.INTERNAL_ERROR, message: PLATFORM_ACCESS_MESSAGE };
       return { status: 502, code: ErrorCode.INTERNAL_ERROR, message: 'The AI provider rejected the API key used for this request. Check the key in Settings, or the one you supplied.' };
     }
     // A 4xx that is not 401/403/429: the provider understood us and refused.
@@ -215,13 +224,17 @@ function classifyAIError(error: unknown, fallbackMessage: string): AIErrorRespon
  * provider status is what decides the answer (see {@link classifyAIError}). A string
  * is still accepted; like any non-AppError, only its class reaches the client and its
  * text goes to the log.
+ *
+ * @param keySource - Whose credential served the call (`ResolvedModelSelection.keySource`),
+ *   or undefined when the failure came before a model was resolved. Required so every
+ *   route states it: a 401/403 on the Platform model is the operator's to fix.
  */
-export function handleAIError(res: Response, error: unknown, fallbackMessage: string): void {
+export function handleAIError(res: Response, error: unknown, fallbackMessage: string, keySource: AiKeySource | undefined): void {
   // After the SDK's own retries the provider's error is the RetryError's last
   // attempt: classify THAT, so a 429 / 5xx / 401 keeps its answer and Retry-After.
   const retried = isSdkRetryError(error);
   const cause = retried ? error.lastError : error;
-  const answer = classifyAIError(cause, fallbackMessage);
+  const answer = classifyAIError(cause, fallbackMessage, keySource);
   // The client gets a sentence of ours; the raw failure (which may be a
   // provider's text) is kept here so it stays diagnosable — except a
   // RetryError's, whose message repeats the provider's text (which can name a
@@ -242,13 +255,14 @@ export function handleAIError(res: Response, error: unknown, fallbackMessage: st
   }
   if (!res.headersSent) {
     if (answer.retryAfterSeconds !== undefined) res.setHeader('Retry-After', String(answer.retryAfterSeconds));
-    return sendError(res, answer.status, answer.message, answer.code);
+    return sendError(res, answer.status, answer.message, answer.code, answer.details);
   }
   res.write(`data: ${JSON.stringify({
     type: 'error',
     message: answer.message,
     code: answer.code,
     status: answer.status,
+    ...(answer.details ? { details: answer.details } : {}),
     ...(answer.retryAfterSeconds !== undefined ? { retryAfterSeconds: answer.retryAfterSeconds } : {}),
   })}\n\n`);
   res.end();

@@ -551,26 +551,24 @@ describe('ai-generation-service', () => {
     it('returns who served it, the token usage and the prompt version', async () => {
       streamReturning(mockAIOutput);
 
-      const result = await generatePipelineConfig(baseRequest, { selection: { ...SELECTION, fallbackFrom: 'openai' } });
+      const result = await generatePipelineConfig(baseRequest, { selection: SELECTION });
 
-      expect(result.servedBy).toEqual({ provider: 'anthropic', model: 'claude-sonnet-5', fallbackFrom: 'openai' });
+      expect(result.servedBy).toEqual({ provider: 'anthropic', model: 'claude-sonnet-5' });
       expect(result.usage).toEqual({ inputTokens: 120, outputTokens: 40, cachedInputTokens: 100, totalTokens: 160 });
       expect(result.promptVersion).toBe(PIPELINE_PROMPT_VERSION);
     });
 
-    it('applies the shared per-call policy and reports the provider\'s first response', async () => {
+    it('applies the shared per-call policy', async () => {
       streamReturning(mockAIOutput);
-      const onProviderResponse = jest.fn();
       const controller = new AbortController();
 
-      await generatePipelineConfig(baseRequest, { selection: { ...SELECTION, provider: 'openai', modelId: 'gpt-5.6-sol' }, signal: controller.signal, onProviderResponse });
+      await generatePipelineConfig(baseRequest, { selection: { ...SELECTION, provider: 'openai', modelId: 'gpt-5.6-sol' }, signal: controller.signal });
 
       const call = mockStreamText.mock.calls[0][0];
       expect(call.abortSignal).toBeInstanceOf(AbortSignal);
       expect(call.maxOutputTokens).toBeGreaterThan(0);
       expect(call.maxRetries).toBeGreaterThanOrEqual(0);
       expect(call.temperature).toBe(0.2);
-      expect(onProviderResponse).toHaveBeenCalledTimes(1);
       // A client disconnect aborts the provider call.
       controller.abort();
       expect(call.abortSignal.aborted).toBe(true);

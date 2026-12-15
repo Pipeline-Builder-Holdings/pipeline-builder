@@ -12,6 +12,8 @@ const mockAnalyzeRepository = jest.fn<AnyFn>();
 const mockBuildEnhancedPrompt = jest.fn<AnyFn>();
 const mockStreamPipelineConfig = jest.fn<AnyFn>();
 const mockGetAvailableProviders = jest.fn<AnyFn>();
+const mockPlatformDefault = jest.fn<AnyFn>(() => null);
+const mockPlatformModelWindow = jest.fn<AnyFn>(() => ({ state: 'disabled', message: 'm', resumesAt: null, closesAt: null }));
 const mockValidateBody = jest.fn<AnyFn>();
 const mockSendBadRequest = jest.fn<AnyFn>();
 const mockSendError = jest.fn<AnyFn>();
@@ -236,9 +238,9 @@ const mockResolveOrgModelSelection = jest.fn<AnyFn>(async () => SELECTION);
 jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipeline-builder/ai-core', {
   AI_ROUTE_TIMEOUT_MS: 135_000,
   getAvailableProviders: mockGetAvailableProviders,
+  platformDefault: () => mockPlatformDefault(),
+  platformModelWindow: () => mockPlatformModelWindow(),
   resolveOrgModelSelection: (...a: unknown[]) => mockResolveOrgModelSelection(...a),
-  // No failover in these suites (covered by ai-byo-key-no-fallback): run once on the selection.
-  runWithFailover: async (selection: unknown, attempt: (s: unknown) => Promise<unknown>) => ({ value: await attempt(selection), selection, failedOver: [] }),
   aiUsageAuditDetails: (sel: any, extra: any) => ({ provider: sel.provider, model: sel.modelId, keySource: sel.keySource, quotaSlot: extra.quotaSlot, promptVersion: extra.promptVersion, tokens: extra.usage }),
 }));
 const mockGetFilteredPlugins = jest.fn<(...args: any[]) => any>(async () => []);
@@ -301,6 +303,7 @@ jest.unstable_mockModule('../src/runners/deps.js', () => ({ runnerDeps: () => RU
 
 ({ withAiCallReservation: realWithAiCallReservation } = await import('@pipeline-builder/api-server/lib/api/ai-call-reservation.js'));
 const { createGeneratePipelineRoutes } = await import('../src/routes/generate-pipeline.js');
+const { handleAIError } = await import('@pipeline-builder/api-core');
 
 // A deployment shares one Redis draft store across services (ask-agent redeems
 // what this service issues); a process-local memory store would issue no id here.
@@ -584,7 +587,7 @@ describe('POST /generate/from-url/stream', () => {
     expect(mockResolveOrgModelSelection).toHaveBeenCalledWith(expect.objectContaining({ orgId: 'test-org', provider: 'anthropic', model: 'claude-sonnet-5' }));
     expect(mockStreamPipelineConfig).toHaveBeenCalledWith(
       expect.objectContaining({ prompt: 'Generated prompt for test/app', orgId: 'test-org' }),
-      expect.objectContaining({ selection: SELECTION, signal: expect.any(AbortSignal), onProviderResponse: expect.any(Function) }),
+      expect.objectContaining({ selection: SELECTION, signal: expect.any(AbortSignal) }),
     );
 
     // One audit row: who served it, whose key paid, tokens, prompt version, slot kept.
@@ -811,9 +814,9 @@ describe('POST /generate/from-url/stream', () => {
 
   it('KEEPS the slot when the client leaves AFTER the provider responded', async () => {
     const { req, close } = closableReq();
-    mockStreamPipelineConfig.mockImplementation((_request: unknown, call: { onProviderResponse: () => void }) => ({
+    mockStreamPipelineConfig.mockImplementation(() => ({
       ...createMockStreamResult([]),
-      partialOutputStream: (async function* () { call.onProviderResponse(); close(); yield { project: 'x' }; })(),
+      partialOutputStream: (async function* () { close(); yield { project: 'x' }; })(),
     }));
 
     await handler(req, mockSseRes());
@@ -1293,8 +1296,7 @@ describe('POST /generate (aiCalls refund policy)', () => {
   });
 
   it('keeps the slot when the provider responded and then failed', async () => {
-    mockGeneratePipelineConfig.mockImplementation(async (_request: unknown, call: { onProviderResponse: () => void }) => {
-      call.onProviderResponse();
+    mockGeneratePipelineConfig.mockImplementation(async () => {
       throw new Error('stream broke mid-body');
     });
 
@@ -1560,6 +1562,48 @@ describe('POST /generate/from-url (JSON) — BYOK spends no aiCalls unit', () =>
     expect(mockReserveQuota).not.toHaveBeenCalled();
     expect(mockGeneratePipelineConfig).toHaveBeenCalled();
     expect(auditRows()[0].details).toEqual(expect.objectContaining({ quota: { type: 'aiCalls', slot: 'waived', waived: 'byok', amount: 0 } }));
+  });
+});
+
+describe('Platform model selection on the generate routes', () => {
+  const handler = getHandler('post', '/generate');
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockReserveQuota.mockResolvedValue({ exceeded: false, quota: { type: 'aiCalls', limit: 1000, used: 1, remaining: 999, resetAt: '2026-01-01T00:00:00Z' } });
+    mockGetFilteredPlugins.mockResolvedValue([]);
+  });
+
+  it('GET /providers answers the providers, the Platform model default and its window', async () => {
+    const window = { state: 'closed', message: 'The platform model runs 07:45-17:00 EST and is off right now; back at 07:45', resumesAt: '2026-12-15T12:45:00.000Z', closesAt: null };
+    mockGetAvailableProviders.mockReturnValueOnce([{ id: 'openai-compatible', name: 'Platform model (self-hosted)', models: [] }]);
+    mockPlatformModelWindow.mockReturnValueOnce(window);
+    const res = mockSseRes();
+    await getHandler('get', '/providers')(mockReq(), res);
+    expect(mockSendSuccess).toHaveBeenCalledWith(res, 200, {
+      providers: [{ id: 'openai-compatible', name: 'Platform model (self-hosted)', models: [] }],
+      default: null,
+      window,
+    });
+  });
+
+  it('forwards the body\'s providerRegion to model selection', async () => {
+    mockValidateBody.mockReturnValue({ ok: true, value: { prompt: 'p', provider: 'amazon-bedrock', apiKey: 'k', providerRegion: 'eu-west-1' } });
+    mockGeneratePipelineConfig.mockResolvedValue({ props: { project: 'a' }, usage: USAGE, servedBy: { provider: 'amazon-bedrock', model: 'm' }, promptVersion: 'p' });
+    await handler(mockReq({ body: {} }), mockSseRes());
+    expect(mockResolveOrgModelSelection).toHaveBeenCalledWith(expect.objectContaining({ provider: 'amazon-bedrock', apiKey: 'k', region: 'eu-west-1' }));
+  });
+
+  it('hands handleAIError whose key failed (platform), and undefined before a model was resolved', async () => {
+    mockValidateBody.mockReturnValue({ ok: true, value: { prompt: 'p' } });
+    mockGeneratePipelineConfig.mockRejectedValueOnce(Object.assign(new Error('forbidden'), { statusCode: 403 }));
+    await handler(mockReq({ body: {} }), mockSseRes());
+    expect(handleAIError).toHaveBeenLastCalledWith(expect.anything(), expect.any(Error), expect.any(String), 'platform');
+
+    mockResolveOrgModelSelection.mockRejectedValueOnce(Object.assign(new Error('choose an AI provider and key'), { code: 'AI_PROVIDER_REQUIRED', statusCode: 409 }));
+    await handler(mockReq({ body: {} }), mockSseRes());
+    expect(handleAIError).toHaveBeenLastCalledWith(expect.anything(), expect.any(Error), expect.any(String), undefined);
+    expect(mockReserveQuota).toHaveBeenCalledTimes(1);
   });
 });
 

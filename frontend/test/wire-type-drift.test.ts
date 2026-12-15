@@ -52,8 +52,14 @@ const REGISTERED: ReadonlyArray<readonly [string, string, string]> = [
   ['AppliedUpgrade', 'frontend/src/lib/api/pipeline-security-types.ts', 'api/pipeline/src/helpers/plugin-upgrades.ts'],
   ['ApproverCount', 'frontend/src/types/ecosystem.ts', 'api/plugin/src/services/ecosystem/platform-reads.ts'],
   ['AskSource', 'frontend/src/lib/api/domains/ask.ts', 'packages/ai-core/src/ask-agent.ts'],
+  // The Platform model's default and schedule window on every `GET …/providers` (ai-core, not importable).
+  ['PlatformDefault', 'frontend/src/lib/ai-constants.ts', 'packages/ai-core/src/provider-registry.ts'],
+  ['PlatformModelWindow', 'frontend/src/lib/ai-constants.ts', 'packages/ai-core/src/platform-model-window.ts'],
   // One client-held conversation turn (the Ask request's `history`; ai-core, not importable).
   ['AskTurn', 'frontend/src/lib/api/domains/ask.ts', 'packages/ai-core/src/ask-agent.ts'],
+  // `GET /ask-agent/availability` and its reasons (api/ask-agent, not importable).
+  ['AskAvailability', 'frontend/src/lib/api/domains/ask.ts', 'api/ask-agent/src/services/model-window.ts'],
+  ['AskUnavailableReason', 'frontend/src/lib/api/domains/ask.ts', 'api/ask-agent/src/services/model-window.ts'],
   ['AuditChainBreak', 'frontend/src/types/audit.ts', 'platform/src/helpers/audit-chain.ts'],
   ['BlockedInfo', 'frontend/src/types/plugin-installs.ts', 'api/plugin/src/services/ecosystem/installs-views.ts'],
   ['BuildHealth', 'frontend/src/lib/api/domains/reporting.ts', 'packages/pipeline-data/src/api/reporting/types.ts'],
@@ -70,6 +76,8 @@ const REGISTERED: ReadonlyArray<readonly [string, string, string]> = [
   ['CrossoverVerdict', 'frontend/src/types/billing.ts', 'api/billing/src/helpers/crossover.ts'],
   // A published report run's delivery record (api/reporting, not importable).
   ['DeliveryOutcome', 'frontend/src/lib/api/domains/stakeholder-reports.ts', 'api/reporting/src/services/report-delivery.ts'],
+  // Why a report summary was not drafted (api/reporting, not importable).
+  ['SummaryRefusal', 'frontend/src/lib/api/domains/stakeholder-reports.ts', 'api/reporting/src/services/report-ai-summary.ts'],
   ['ErrorEntry', 'frontend/src/components/reports/types.ts', 'packages/pipeline-data/src/api/reporting/types.ts'],
   ['StageBottleneck', 'frontend/src/components/reports/types.ts', 'packages/pipeline-data/src/api/reporting/types.ts'],
   ['StageFailure', 'frontend/src/components/reports/types.ts', 'packages/pipeline-data/src/api/reporting/types.ts'],

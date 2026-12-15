@@ -104,6 +104,16 @@
       "type": "runtime"
     },
     {
+      "name": "@smithy/core",
+      "version": "3.41.1",
+      "type": "runtime"
+    },
+    {
+      "name": "@smithy/signature-v4",
+      "version": "5.7.5",
+      "type": "runtime"
+    },
+    {
       "name": "ai",
       "version": "7.0.187",
       "type": "runtime"

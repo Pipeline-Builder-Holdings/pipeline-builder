@@ -1962,7 +1962,7 @@
     "sort": "desc"
    }
   },
-  "description": "Ask turns per route by outcome: success, error, aborted (the reader stopped or left) and scheduled_off (the self-hosted model switched off by its ASK_SCHEDULE_* window, a supported state, not an error). AskErrorRatioHigh fires above 25% errors."
+  "description": "Ask turns per route by outcome: success, error, aborted (the reader stopped or left) and scheduled_off (the Platform model outside its PLATFORM_MODEL_SCHEDULE_* window, a supported state, not an error). AskErrorRatioHigh fires above 25% errors."
  },
  {
   "id": 51,
@@ -2009,50 +2009,6 @@
   "description": "Requests refused for the aiCalls quota per hour, by the service that refused them. An Ask agent turn costs up to 3 aiCalls on a weight-1 provider (docs/quotas.md). AiCallsQuotaDenialsHigh fires above 20 an hour."
  },
  {
-  "id": 52,
-  "type": "timeseries",
-  "title": "AI failovers by route",
-  "datasource": {
-   "type": "prometheus",
-   "uid": "${datasource}"
-  },
-  "gridPos": {
-   "x": 0,
-   "y": 165,
-   "w": 12,
-   "h": 8
-  },
-  "targets": [
-   {
-    "refId": "A",
-    "datasource": {
-     "type": "prometheus",
-     "uid": "${datasource}"
-    },
-    "expr": "sum by (route, from, to) (increase(ai_failover_total[30m]))",
-    "legendFormat": "{{route}}: {{from}} -> {{to}}"
-   }
-  ],
-  "fieldConfig": {
-   "defaults": {
-    "unit": "short"
-   },
-   "overrides": []
-  },
-  "options": {
-   "legend": {
-    "displayMode": "list",
-    "placement": "bottom",
-    "showLegend": true
-   },
-   "tooltip": {
-    "mode": "multi",
-    "sort": "desc"
-   }
-  },
-  "description": "Requests a platform provider failed retryably that the AI_FAILOVER_PROVIDERS chain re-ran on another provider, per 30m. A steady stream means `from` is down and `to` is serving (and billing) the traffic. AskFailoverHigh fires at 5 per 30m sustained."
- },
- {
   "id": 53,
   "type": "timeseries",
   "title": "Ask time to first token and retrieval",
@@ -2061,9 +2017,9 @@
    "uid": "${datasource}"
   },
   "gridPos": {
-   "x": 12,
+   "x": 0,
    "y": 165,
-   "w": 12,
+   "w": 24,
    "h": 8
   },
   "targets": [

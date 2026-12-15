@@ -10,7 +10,7 @@
 #     left running to post. Pushgateway + a staleness rule covers that today,
 #     which works but needs the job to have succeeded ONCE to establish a
 #     series to go stale.
-#   * `ask-model-up` (k8s/ask-model-schedule.yaml) cannot self-report at all:
+#   * `platform-model-up` (k8s/platform-model-schedule.yaml) cannot self-report at all:
 #     its image is `registry.k8s.io/kubectl`, which is distroless and ships no
 #     shell and no HTTP client, so there is nothing to run a curl from. If the
 #     GPU node cannot be provisioned (no capacity, a vCPU quota) Ask is simply
