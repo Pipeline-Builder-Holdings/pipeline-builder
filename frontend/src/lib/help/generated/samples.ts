@@ -146,8 +146,9 @@ export const samplesTopic: HelpTopic = {
           ]
         },
         {
-          "type": "text",
-          "content": "bash gh auth token | pipeline-manager infra store-github-token --region <your-region>"
+          "type": "code",
+          "content": "gh auth token | pipeline-manager infra store-github-token --region <your-region>",
+          "language": "bash"
         },
         {
           "type": "text",

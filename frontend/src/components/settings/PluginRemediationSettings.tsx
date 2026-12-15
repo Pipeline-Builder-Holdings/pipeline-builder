@@ -78,6 +78,16 @@ export function PluginRemediationSettings({ orgId, canEdit, readOnly }: {
   const toast = useToast();
   const [view, setView] = useState<PluginRemediationSettingsView | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
+  // The settings page stays mounted across an org switch, so a new `orgId`
+  // arrives in place: drop the previous org's settings and draft at once rather
+  // than show (and offer to save) them as this org's until — or, if its read
+  // fails, instead of — the new read.
+  const [seededFor, setSeededFor] = useState(orgId);
+  if (seededFor !== orgId) {
+    setSeededFor(orgId);
+    setView(null);
+    setDraft(null);
+  }
 
   const apply = useCallback((v: PluginRemediationSettingsView) => {
     setView(v);

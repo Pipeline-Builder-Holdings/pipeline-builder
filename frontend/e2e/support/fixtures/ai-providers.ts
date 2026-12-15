@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `GET …/providers` bodies for the AI journeys (plan v4 §4b): the Platform
+ * `GET …/providers` bodies for the AI journeys: the Platform
  * model available (and so THE default — preselected), or scheduled off
  * (listed but disabled, nothing preselected, the window's message shown).
  */

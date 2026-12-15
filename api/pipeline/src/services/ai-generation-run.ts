@@ -29,7 +29,6 @@ export interface GenerationRunInit {
   tier?: string;
   /** Length of the user's prompt / repo-derived prompt — recorded, never the text. */
   promptLength: number;
-  log: (level: 'WARN', message: string, meta?: Record<string, unknown>) => void;
 }
 
 /**
@@ -169,9 +168,15 @@ export class GenerationRun {
   }
 }
 
-/** A stable code for the audit row — an AppError's `code`, a provider's HTTP status, else the error's name. */
+/**
+ * A stable code for the audit row — an AppError's `code`, a provider's HTTP status, else the error's name.
+ * The ai-sdk's `AI_RetryError` (its retries spent) carries no status: its `lastError`, the provider's
+ * own answer, is read instead, as `handleAIError` does.
+ */
 function errorCodeOf(error: unknown): string {
-  const e = error as { code?: unknown; statusCode?: unknown; name?: unknown } | null;
+  const retried = error as { name?: unknown; lastError?: unknown } | null;
+  const cause = retried?.name === 'AI_RetryError' && retried.lastError != null && retried.lastError !== error ? retried.lastError : error;
+  const e = cause as { code?: unknown; statusCode?: unknown; name?: unknown } | null;
   if (typeof e?.code === 'string') return e.code;
   if (typeof e?.statusCode === 'number') return `provider_${e.statusCode}`;
   return typeof e?.name === 'string' ? e.name : 'Error';

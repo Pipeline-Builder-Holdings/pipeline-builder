@@ -11,6 +11,8 @@ import { Callout } from '@/components/ui/Callout';
 
 /** Mirrors the server's minimum; the server enforces it regardless. */
 export const BREAKGLASS_JUSTIFICATION_MIN = 20;
+/** The platform refuses a longer one (`BREAKGLASS_JUSTIFICATION_TOO_LONG`, platform `IMPERSONATION_REASON_MAX`). */
+export const BREAKGLASS_JUSTIFICATION_MAX = 500;
 
 interface BreakglassModalProps {
   /** Shown so the operator is sure whose account they're about to open. */
@@ -76,6 +78,7 @@ export function BreakglassModal({ targetLabel, onContinue, onClose }: Breakglass
           <Textarea
             id="breakglass-justification"
             rows={4}
+            maxLength={BREAKGLASS_JUSTIFICATION_MAX}
             value={justification}
             onChange={(e) => setJustification(e.target.value)}
             placeholder="INC-1234: customer pipelines failing since 09:10, need to see their dashboard"

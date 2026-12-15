@@ -145,6 +145,31 @@ describe('updateOrgAIConfig audit — admin.org.ai-config.update', () => {
     expect(mockAudit).not.toHaveBeenCalled();
   });
 
+  it('400s a provider key that is neither a string nor null, a non-boolean aiEnabled and a non-object body, before any write', async () => {
+    const bodies: unknown[] = [
+      { openai: 123 },
+      { 'amazon-bedrock': { key: 'x' } },
+      { anthropic: true },
+      { aiEnabled: 'false' },
+      ['openai'],
+    ];
+    for (const body of bodies) {
+      const res = mockRes();
+      await (updateOrgAIConfig as any)({ user: { sub: 'admin-1', organizationId: 'org-acme' }, body }, res);
+      expect(res.status).toHaveBeenCalledWith(400);
+    }
+    expect(mockUpdateAIConfig).not.toHaveBeenCalled();
+    expect(mockGetAIConfig).not.toHaveBeenCalled();
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  it('accepts a request with no JSON body as a no-op save', async () => {
+    mockUpdateAIConfig.mockResolvedValue({ providers: {}, aiEnabled: true });
+    const res = mockRes();
+    await (updateOrgAIConfig as any)({ user: { sub: 'admin-1', organizationId: 'org-acme' }, body: undefined }, res);
+    expect(res.status).toHaveBeenCalledWith(200);
+  });
+
   it('records the org AI switch with its before/after when it changes', async () => {
     mockGetAIConfig.mockResolvedValue({ providers: {}, aiEnabled: true });
     mockUpdateAIConfig.mockResolvedValue({ providers: {}, aiEnabled: false });

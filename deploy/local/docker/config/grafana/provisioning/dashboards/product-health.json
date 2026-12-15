@@ -1962,7 +1962,7 @@
     "sort": "desc"
    }
   },
-  "description": "Ask turns per route by outcome: success, error, aborted (the reader stopped or left) and scheduled_off (the Platform model outside its PLATFORM_MODEL_SCHEDULE_* window, a supported state, not an error). AskErrorRatioHigh fires above 25% errors."
+  "description": "Ask turns per route by outcome: success, error, aborted (the reader stopped or left) scheduled_off (the Platform model outside its PLATFORM_MODEL_SCHEDULE_* window) and ask_scheduled_off (a question outside Ask's own ASK_AGENT_SCHEDULE_* window); both are supported states, not errors. AskErrorRatioHigh fires above 25% errors."
  },
  {
   "id": 51,

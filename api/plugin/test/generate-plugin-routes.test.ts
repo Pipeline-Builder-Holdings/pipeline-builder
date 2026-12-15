@@ -318,10 +318,14 @@ describe('POST /generate/stream — quota reserve auth', () => {
     const res = mockRes();
     await handler(mockReq(), res);
 
-    // No `type:'done'` event, but the stream still terminates cleanly with [DONE].
+    // No draft: the stream ends in the error event (as the JSON route answers),
+    // never a bare [DONE], and the run settles as a failure — the slot still kept.
     expect(mockDecrementQuota).not.toHaveBeenCalled();
-    expect(res.write).toHaveBeenCalledWith('data: [DONE]\n\n');
-    expect(res.end).toHaveBeenCalled();
+    expect(res.write).not.toHaveBeenCalledWith('data: [DONE]\n\n');
+    expect(handleAIError).toHaveBeenLastCalledWith(res, expect.any(MockAIEmptyOutputError), expect.any(String), 'platform');
+    const row = auditRows().at(-1);
+    expect(row.outcome).toBe('failure');
+    expect(row.details.quota.slot).toBe('kept');
   });
 
   // Keep-on-provider-contact: once a partial has streamed the provider was
@@ -482,6 +486,13 @@ describe('Platform model selection on the plugin routes', () => {
     mockStreamPluginConfig.mockImplementation(streamed({ name: 'x', dockerfile: 'FROM node' }));
     await getHandler('post', path)(mockReq(), mockRes());
     expect(mockResolveOrgModelSelection).toHaveBeenCalledWith(expect.objectContaining({ provider: 'amazon-bedrock', apiKey: 'k', region: 'eu-west-1' }));
+  });
+
+  it('audits a provider refusal behind the SDK\'s spent retries by the provider\'s status', async () => {
+    const lastError = Object.assign(new Error('Too many requests'), { statusCode: 429 });
+    mockGeneratePluginConfig.mockRejectedValueOnce(Object.assign(new Error('Failed after 3 attempts'), { name: 'AI_RetryError', lastError }));
+    await getHandler('post', '/generate')(mockReq(), mockRes());
+    expect(auditRows().at(-1).details.errorCode).toBe('provider_429');
   });
 
   it.each(['/generate', '/generate/stream'])('%s hands handleAIError whose key failed, undefined before resolution', async (path) => {

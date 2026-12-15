@@ -1,6 +1,6 @@
 // GENERATED FROM docs/aws-deployment.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 28f755d1662cbfdb597b9cd64cf490283e730032810cca4c8978f9e3ebb11013
+// SOURCE-SHA256: dcc34778e704217173eea20979e900b7090c5f9e6f0e157f46976b7e1c7e0b8f
 // SPDX-License-Identifier: Apache-2.0
 import { Server } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -1510,13 +1510,23 @@ export const deploymentTopic: HelpTopic = {
             ],
             [
               "PLATFORM_MODEL_SCHEDULE_ENABLED",
-              "(empty)",
-              "true limits the model to a weekly window; empty or false = always on"
+              "false",
+              "false = the Platform model is available 24/7; true limits it to a weekly window"
             ],
             [
               "PLATFORM_MODEL_SCHEDULE_TIMEZONE / _UP / _DOWN",
-              "America/New_York, 45 7 * * 1-5, 0 17 * * 1-5",
-              "The weekly window, as M H * * <dow> with the same day field"
+              "commented examples: America/New_York, 45 7 * * 1-5, 0 17 * * 1-5",
+              "The weekly window while the schedule is on, as M H * * <dow> with the same day field. _UP and _DOWN are required while it is on (the deploy stops with an error naming the missing one); _TIMEZONE unset = America/New_York"
+            ],
+            [
+              "ASK_AGENT_SCHEDULE_ENABLED",
+              "false",
+              "Ask's own weekly window, independent of the Platform model's: false = Ask is available 24/7; true = outside the window Ask takes no questions, whatever the provider or key (503 ASK_SCHEDULED_OFF), while help topics stay available. Read by ask-agent only, through the ask-agent-schedule-env ConfigMap"
+            ],
+            [
+              "ASK_AGENT_SCHEDULE_TIMEZONE / _UP / _DOWN",
+              "commented examples: America/New_York, 0 8 * * 3,5, 0 17 * * 3,5 (Wednesday and Friday 08:00-17:00)",
+              "Ask's window while its schedule is on, with the same rules as the Platform model's: _UP and _DOWN are required while it is on, and _TIMEZONE defaults to America/New_York"
             ],
             [
               "PLATFORM_MODEL_MONTHLY_BUDGET_USD",
@@ -1579,7 +1589,7 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "The schedule window. With the schedule on, pipeline, plugin, ask-agent and message refuse new Platform-model requests outside the window: a request naming no provider gets 409 AI_PROVIDER_REQUIRED with resumesAt, one naming the Platform model gets 503 PLATFORM_MODEL_SCHEDULED_OFF. Organizations' own keys keep working. Bedrock bills per token, so the window limits when the model may be used, not what it costs while idle; nothing is scaled. See Environment Variables."
+          "content": "The schedule window. Off by default (PLATFORM_MODEL_SCHEDULE_ENABLED=false): the Platform model is available 24/7. With the schedule on, pipeline, plugin, ask-agent and message refuse new Platform-model requests outside the window: a request naming no provider gets 409 AI_PROVIDER_REQUIRED with resumesAt, one naming the Platform model gets 503 PLATFORM_MODEL_SCHEDULED_OFF. Organizations' own keys keep working. Bedrock bills per token, so the window limits when the model may be used, not what it costs while idle; nothing is scaled. See Environment Variables."
         },
         {
           "type": "text",
@@ -1884,8 +1894,13 @@ export const deploymentTopic: HelpTopic = {
           ]
         },
         {
+          "type": "code",
+          "content": "aws sesv2 put-email-identity-mail-from-attributes --email-identity <domain> \\\n  --mail-from-domain mail.<domain> --behavior-on-mx-failure USE_DEFAULT_VALUE --region REGION",
+          "language": "bash"
+        },
+        {
           "type": "text",
-          "content": "bash aws sesv2 put-email-identity-mail-from-attributes --email-identity <domain> \\ --mail-from-domain mail.<domain> --behavior-on-mx-failure USE_DEFAULT_VALUE --region REGION  then publish mail.<domain> MX 10 feedback-smtp.REGION.amazonses.com and mail.<domain> TXT \"v=spf1 include:amazonses.com ~all\"."
+          "content": "then publish mail.<domain> MX 10 feedback-smtp.REGION.amazonses.com and mail.<domain> TXT \"v=spf1 include:amazonses.com ~all\"."
         },
         {
           "type": "list",
@@ -1914,8 +1929,13 @@ export const deploymentTopic: HelpTopic = {
           ]
         },
         {
+          "type": "code",
+          "content": "aws sns subscribe --topic-arn TOPIC_ARN --protocol email \\\n  --notification-endpoint <you>@<domain> --region REGION",
+          "language": "bash"
+        },
+        {
           "type": "text",
-          "content": "bash aws sns subscribe --topic-arn TOPIC_ARN --protocol email \\ --notification-endpoint <you>@<domain> --region REGION  Click the confirmation link. Re-running subscribe for an address that is still pending does not reliably resend it, and a pending subscription cannot be deleted (it expires after 3 days). Use Request confirmation on the subscription in the SNS console, or subscribe a plus-address (<you>+alerts@<domain>) if your mail host supports sub-addressing."
+          "content": "Click the confirmation link. Re-running subscribe for an address that is still pending does not reliably resend it, and a pending subscription cannot be deleted (it expires after 3 days). Use Request confirmation on the subscription in the SNS console, or subscribe a plus-address (<you>+alerts@<domain>) if your mail host supports sub-addressing."
         },
         {
           "type": "list",
@@ -2142,8 +2162,22 @@ export const deploymentTopic: HelpTopic = {
           ]
         },
         {
+          "type": "code",
+          "content": "sudo usermod -aG docker \"$(whoami)\" && newgrp docker\nDEPLOY_TARGET=ec2 ./build-plugin-images.sh --only pipeline-bootstrap,cdk-synth",
+          "language": "bash"
+        },
+        {
           "type": "text",
-          "content": "bash sudo usermod -aG docker \"$(whoami)\" && newgrp docker DEPLOY_TARGET=ec2 ./build-plugin-images.sh --only pipeline-bootstrap,cdk-synth  If you must use sudo, hand root the kubeconfig + context explicitly: bash sudo KUBECONFIG=/home/minikube/.kube/config KUBECTL_CONTEXT=pipeline-builder \\ DEPLOY_TARGET=ec2 ./build-plugin-images.sh --only pipeline-bootstrap,cdk-synth  (Find the context name with kubectl config get-contexts; default is pipeline-builder.)"
+          "content": "If you must use sudo, hand root the kubeconfig + context explicitly:"
+        },
+        {
+          "type": "code",
+          "content": "sudo KUBECONFIG=/home/minikube/.kube/config KUBECTL_CONTEXT=pipeline-builder \\\n  DEPLOY_TARGET=ec2 ./build-plugin-images.sh --only pipeline-bootstrap,cdk-synth",
+          "language": "bash"
+        },
+        {
+          "type": "text",
+          "content": "(Find the context name with kubectl config get-contexts; default is pipeline-builder.)"
         },
         {
           "type": "list",

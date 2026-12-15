@@ -6,11 +6,13 @@
  * plugin generation, report summaries).
  *
  * The backend already answers with a sentence of its own (`handleAIError` never
- * forwards a provider's raw error body), so this only adds the two things a
- * generic `formatError` cannot: a busy provider's wait time ("retry in N s",
- * from its `Retry-After`), the org's AI switch being off, a member's share of
- * the org's AI calls being used up, and a model answer that was not usable. An org quota refusal is
- * not handled here — `QuotaExceededError` raises the global notice already.
+ * forwards a provider's raw error body), so this only adds what a generic
+ * `formatError` cannot: a busy provider's wait time ("retry in N s", from its
+ * `Retry-After`), the org's AI switch being off, a member's share of the org's
+ * AI calls or the org's token budget being used up, a model answer that was not
+ * usable, and the Platform model being unavailable (choose a provider and key).
+ * An org quota refusal is not handled here — `QuotaExceededError` raises the
+ * global notice already.
  */
 
 import type { StreamEvent } from '@/lib/api/client/stream';
@@ -46,7 +48,7 @@ const AI_OUTPUT_INVALID_MESSAGE = 'The AI model\'s answer was not a usable resul
 
 /**
  * A request named no provider while the Platform model cannot serve (disabled,
- * or outside its window: `details.resumesAt`) — 409. Plan v4 §4b: there is no
+ * or outside its window: `details.resumesAt`) — 409. There is no
  * default then, so the user must choose a provider and key.
  */
 const AI_PROVIDER_REQUIRED_CODE = 'AI_PROVIDER_REQUIRED';
@@ -54,10 +56,18 @@ const AI_PROVIDER_REQUIRED_CODE = 'AI_PROVIDER_REQUIRED';
 /** The Platform model was named outside its schedule window — 503, `details.resumesAt`. */
 const PLATFORM_MODEL_SCHEDULED_OFF_CODE = 'PLATFORM_MODEL_SCHEDULED_OFF';
 
-/** "The platform model is back <local time>.", from `details.resumesAt`; '' without one. */
-function backAt(err: ApiError): string {
+/** Ask was used outside its own schedule window (`ASK_AGENT_SCHEDULE_*`) — 503, `details.resumesAt`. */
+const ASK_SCHEDULED_OFF_CODE = 'ASK_SCHEDULED_OFF';
+
+/** "<What> is back <local time>.", from `details.resumesAt`; '' without one. */
+function backAt(err: ApiError, what = 'The platform model'): string {
   const resumesAt = typeof err.details?.resumesAt === 'string' ? Date.parse(err.details.resumesAt) : NaN;
-  return Number.isFinite(resumesAt) ? ` The platform model is back ${new Date(resumesAt).toLocaleString()}.` : '';
+  return Number.isFinite(resumesAt) ? ` ${what} is back ${new Date(resumesAt).toLocaleString()}.` : '';
+}
+
+/** True for a turn refused because Ask is outside its own schedule window. */
+export function isAskScheduledOffError(err: unknown): boolean {
+  return err instanceof ApiError && err.code === ASK_SCHEDULED_OFF_CODE;
 }
 
 /** True for a refusal because this member used up their share of the org's AI calls. */
@@ -116,6 +126,12 @@ export function formatAIError(err: unknown, fallback: string): string {
   }
   // Not a busy provider: "try again in a moment" would be wrong until the window
   // reopens, and a BYOK provider works meanwhile.
+  // Ask itself is off: no provider or key opens it, and retrying will not help
+  // until the window reopens — so neither is suggested.
+  if (err instanceof ApiError && err.code === ASK_SCHEDULED_OFF_CODE) {
+    const base = err.message || `Ask is off right now.${backAt(err, 'Ask')}`;
+    return /[.!?]$/.test(base) ? base : `${base}.`;
+  }
   if (err instanceof ApiError && err.code === PLATFORM_MODEL_SCHEDULED_OFF_CODE) {
     const base = err.message || `The platform model is off right now.${backAt(err)}`;
     return `${/[.!?]$/.test(base) ? base : `${base}.`} Choose an AI provider and key to continue now.`;

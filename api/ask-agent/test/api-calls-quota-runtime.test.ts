@@ -36,6 +36,8 @@ process.env.QUOTA_INCREMENT_FLUSH_MS = '0';
 // The handler's only dependency: a spy proves whether the route was reached.
 const mockGetAvailableProviders = jest.fn<AnyFn>(() => [{ id: 'anthropic', name: 'Anthropic', models: [] }]);
 jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipeline-builder/ai-core', {
+  // Ask's own window: always on here (its behaviour is ai-core's schedule suite).
+  askWindow: jest.fn(() => ({ state: 'always-on', message: null, resumesAt: null, closesAt: null })),
   // GET /providers reports the Platform model default (none here) and its window.
   platformDefault: jest.fn(() => null),
   platformModelWindow: jest.fn(() => ({ state: 'disabled', message: 'm', resumesAt: null, closesAt: null })),

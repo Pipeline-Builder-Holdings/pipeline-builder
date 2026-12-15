@@ -217,6 +217,17 @@ export function RecipientPicker({
     [onRecipientUserIdChange, user],
   );
 
+  // Typing in the user field is a new search, not an edit of the pick: drop
+  // the previous target so the "Only <name> will see this" line can never name
+  // the typed text while the send still goes to the earlier pick.
+  const handleUserInput = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      user.handleInputChange(e);
+      if (recipientUserId) onRecipientUserIdChange('');
+    },
+    [user, recipientUserId, onRecipientUserIdChange],
+  );
+
   const clearUser = useCallback(() => {
     setUserText('');
     onRecipientUserIdChange('');
@@ -285,7 +296,7 @@ export function RecipientPicker({
               ref={user.inputRef}
               type="text"
               value={userText}
-              onChange={user.handleInputChange}
+              onChange={handleUserInput}
               onFocus={() => user.setOpen(true)}
               onKeyDown={(e) => user.handleKeyDown(e, members, handleUserSelect)}
               placeholder="To a specific user (optional) — leave blank for the whole team"

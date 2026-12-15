@@ -2,14 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- *  react-grid-layout driver for the dashboard editor.
+ * react-grid-layout driver for the dashboard editor.
  *
  * Lives in its own module so the dashboard editor page can pull it in via
  * `next/dynamic` with `ssr: false`. That keeps react-grid-layout (~120 KB
  * + react-resizable + react-draggable transitive deps) out of every other
  * route's bundle.
  *
- * Mapping between `layoutJson` and react-grid-layout's `Layout[]` * - layoutJson is keyed by panel id: `{ [panelId]: { x, y, w, h, minW?, minH? } }`
+ * Mapping between `layoutJson` and react-grid-layout's `Layout`:
+ * - layoutJson is keyed by panel id: `{ [panelId]: { x, y, w, h, minW?, minH? } }`
  * - the grid library wants an array of `{ i, x, y, w, h, minW?, minH? }`
  * - panels missing from layoutJson (every panel of a seeded or never-arranged
  * dashboard, whose layoutJson starts `{}`) get a default position derived
@@ -34,7 +35,7 @@ export interface PanelCoords {
   minH?: number;
 }
 
-/** Minimum info we need to lay out a panel  title + an id-equivalent key. */
+/** Minimum info we need to lay out a panel: title + an id-equivalent key. */
 export interface LayoutPanelInput {
   /** Stable id for the panel within the dashboard. Editor uses `position`
    * for unsaved panels, but the key just has to be unique within the set. */
@@ -115,9 +116,9 @@ export default function DashboardLayoutGrid(props: {
   panels: LayoutPanelInput[];
   layoutJson: Record<string, PanelCoords>;
   /** Called on every drag / resize when `readOnly` is false. Required only
-   * in editor mode  the read-only page passes a no-op or omits it. */
+   * in editor mode; the read-only page passes a no-op or omits it. */
   onChange?: (next: Record<string, PanelCoords>) => void;
-  /** Per-panel render slot  the parent supplies the actual content
+  /** Per-panel render slot: the parent supplies the actual content
    * (control row in the editor, panel viz on the read page). */
   renderPanel: (panel: LayoutPanelInput, index: number) => React.ReactNode;
   /** Container width in px, supplied by the parent. We don't use

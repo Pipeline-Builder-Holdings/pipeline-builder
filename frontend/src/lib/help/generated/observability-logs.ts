@@ -260,8 +260,9 @@ export const observabilityLogsTopic: HelpTopic = {
           ]
         },
         {
-          "type": "text",
-          "content": "bash node scripts/gen-alloy-masking.mjs # print the block node scripts/gen-alloy-masking.mjs --write # rewrite the block in all four config.alloy files node scripts/gen-alloy-masking.mjs --check # CI: fail if a config drifted"
+          "type": "code",
+          "content": "node scripts/gen-alloy-masking.mjs          # print the block\nnode scripts/gen-alloy-masking.mjs --write  # rewrite the block in all four config.alloy files\nnode scripts/gen-alloy-masking.mjs --check  # CI: fail if a config drifted",
+          "language": "bash"
         },
         {
           "type": "text",

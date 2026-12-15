@@ -21,6 +21,7 @@ import type { QuotaSummary } from '../src/types';
 import { aiKeySource, aiQuotaBlocked, isAITrialTier } from '../src/lib/ai-quota';
 import { AIQuotaHint } from '../src/components/ui/AIQuotaHint';
 import { useAIQuota } from '../src/hooks/useAIQuota';
+import { useAIProviders } from '../src/hooks/useAIProviders';
 import { ApiError } from '../src/lib/api/errors';
 import { formatAIError, isAIMemberShareError } from '../src/lib/ai-errors';
 import PromptGenerateTab from '../src/components/pipeline/PromptGenerateTab';
@@ -57,13 +58,26 @@ const quotaResponse = (s: QuotaSummary, tier = 'pro') => ({
 
 describe('lib/ai-quota', () => {
   it('derives the key source the call will use, with the backend precedence', () => {
-    expect(aiKeySource({ customApiKey: '', currentSource: 'platform' })).toBe('platform');
-    expect(aiKeySource({ customApiKey: '', currentSource: 'org' })).toBe('org');
-    expect(aiKeySource({ customApiKey: 'sk-1', currentSource: 'org' })).toBe('request');
+    const key = 'k'.repeat(24);
+    expect(aiKeySource({ credentials: {}, currentSource: 'platform' })).toBe('platform');
+    expect(aiKeySource({ credentials: {}, currentSource: 'org' })).toBe('org');
+    expect(aiKeySource({ credentials: { apiKey: key }, currentSource: 'org' })).toBe('request');
     // No org key: the call can only go out on the key the user types.
-    expect(aiKeySource({ customApiKey: '  ', currentSource: 'none' })).toBe('request');
-    // The Platform model takes no key, so a leftover typed key is ignored.
-    expect(aiKeySource({ customApiKey: 'sk-1', currentSource: 'platform' })).toBe('platform');
+    expect(aiKeySource({ credentials: {}, currentSource: 'none' })).toBe('request');
+    // The Platform model takes no key (the hook forwards none for it).
+    expect(aiKeySource({ credentials: {}, currentSource: 'platform' })).toBe('platform');
+  });
+
+  it('reads the key the request will forward, not one left in a collapsed field', async () => {
+    getOrgAIConfig.mockResolvedValue({ success: true, data: { providers: { openai: { configured: true } }, aiEnabled: true } });
+    const { result } = renderHook(() => useAIProviders(async () => ({ success: true, data: { providers: [], default: null, window: { state: 'disabled', message: null, resumesAt: null, closesAt: null } } }) as never));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => { result.current.setSelectedProvider('openai'); });
+    act(() => { result.current.setShowKeyOverride(true); });
+    act(() => { result.current.setCustomApiKey('k'.repeat(24)); });
+    expect(aiKeySource(result.current)).toBe('request');
+    act(() => { result.current.setShowKeyOverride(false); });
+    expect(aiKeySource(result.current)).toBe('org');
   });
 
   it('blocks only a platform-key call on a capped, exhausted quota', () => {

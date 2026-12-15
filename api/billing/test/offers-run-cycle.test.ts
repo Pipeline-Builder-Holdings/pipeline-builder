@@ -335,6 +335,19 @@ describe('the operator veto and the model signal', () => {
     expect(out?.decision.reason).toBe('account_frustrated');
   });
 
+  it('does not ask the model about an account a gate before it already refused', async () => {
+    // Each read is a Platform model call under a fleet-wide hourly cap. Spent on
+    // excluded, opted-out, quiet-period or holdout accounts (whose decision the
+    // signal cannot change), the cap runs dry and the accounts that ARE about to
+    // be offered to get a degraded read: no suppression where it matters.
+    mockExists.mockResolvedValue({ _id: 'x' });
+    expect((await runForAccount(SUB))?.decision.reason).toBe('offers_disabled_account');
+    mockExists.mockResolvedValue(null);
+    mockOfferFindOne.mockReturnValue({ sort: () => ({ lean: async () => ({ sentAt: new Date(), status: 'sent' }) }) });
+    expect((await runForAccount(SUB))?.decision.reason).toBe('quiet_period');
+    expect(mockFetchFrustration).not.toHaveBeenCalled();
+  });
+
   it('is unaffected when the signal is unreachable', async () => {
     mockFetchFrustration.mockRejectedValue(new Error('down'));
     const out = await runForAccount(SUB);

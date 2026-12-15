@@ -371,8 +371,10 @@ export const NAV_SECTIONS: NavSection[] = [
         extraActivePaths: ['/dashboard/observability/audit-activity'],
         keywords: 'govern audit trail',
       },
-      // Org-wide audit activity charts — same audience as the Audit log.
-      { title: 'Audit activity', href: '/dashboard/observability/audit-activity', icon: LineChart, requiredPermission: 'observability:read', paletteOnly: true },
+      // Org-wide audit activity charts. Org admins only: ops-center marks every
+      // audit-store panel `adminOnly` (observability/catalog.ts), so a member
+      // with `observability:read` alone would get the page and a 403 per panel.
+      { title: 'Audit activity', href: '/dashboard/observability/audit-activity', icon: LineChart, requiredPermission: 'observability:read', adminOnly: true, paletteOnly: true },
     ],
   },
   {

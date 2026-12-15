@@ -39,9 +39,7 @@ export function CurrentTierPanel({
       <div className="flex items-center justify-between gap-4 flex-wrap">
         <div className="flex items-center gap-3">
           <span
-            className={`flex items-center justify-center w-11 h-11 rounded-xl flex-shrink-0 ${
-              isUnlimited ? 'bg-surface-muted' : 'bg-surface-muted'
-            }`}
+            className="flex items-center justify-center w-11 h-11 rounded-xl flex-shrink-0 bg-surface-muted"
             aria-hidden="true"
           >
             {isUnlimited ? (

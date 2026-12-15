@@ -33,14 +33,17 @@ const ANSWER = [
 const OFF_MESSAGE = 'The platform model runs 07:45-17:00 EST, Monday to Friday and is switched off right now. It will be available again at 07:45 EST.';
 const RESUMES_AT = '2099-01-02T12:45:00.000Z';
 const SCHEDULED_OFF = { available: false, reason: 'scheduled-off', message: OFF_MESSAGE, requiresProvider: true, resumesAt: RESUMES_AT };
+const ASK_OFF_MESSAGE = 'Ask runs 08:00-17:00 EST on Wednesday and Friday, and is off right now; back Wednesday at 08:00';
+const ASK_SCHEDULED_OFF = { available: false, reason: 'ask-scheduled-off', message: ASK_OFF_MESSAGE, requiresProvider: false, resumesAt: RESUMES_AT };
 
 async function openAsk(page: Page, availability: Record<string, unknown> = { available: true }): Promise<Backend> {
   const api = await signedInPage(page, { ...OWNER, features: ['ai_generation'] });
-  api.on('GET /api/ask-agent/providers', ok(availability.available === false
+  api.on('GET /api/ask-agent/providers', ok(availability.reason === 'scheduled-off'
     ? platformModelScheduledOff(OFF_MESSAGE, RESUMES_AT)
     : platformModelAvailable()));
+  // An org key is saved: Ask's own window must still not be opened by it.
+  api.on('GET /api/organization/ai-config', ok({ aiEnabled: true, providers: availability.reason === 'ask-scheduled-off' ? { anthropic: { configured: true } } : {} }));
   api.on('GET /api/ask-agent/availability', ok(availability));
-  api.on('GET /api/organization/ai-config', ok({ aiEnabled: true, providers: {} }));
   await page.route('**/api/ask-agent/agent/stream', (route) => route.fulfill({
     status: 200,
     contentType: 'text/event-stream',
@@ -102,6 +105,19 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 800 }, { name: '
       await expect(drawer.getByLabel('Ask a question')).toBeDisabled();
       await drawer.getByLabel('API key for Anthropic').fill('x'.repeat(24));
       await expect(drawer.getByLabel('Ask a question')).toBeEnabled();
+      expect(api.pageErrors).toEqual([]);
+    });
+
+    test('Ask outside its own window: help topics with the message, and no way to ask', async ({ page }) => {
+      const api = await openAsk(page, ASK_SCHEDULED_OFF);
+      const drawer = page.getByRole('dialog', { name: 'Ask the platform assistant' });
+
+      await expect(drawer.getByText(ASK_OFF_MESSAGE)).toBeVisible();
+      await expect(drawer.getByPlaceholder('Search help topics…')).toBeVisible();
+      await expect(drawer.getByLabel('Ask a question')).toHaveCount(0);
+      // No provider or key opens Ask outside its window — not even the org's saved one.
+      await expect(drawer.getByRole('button', { name: 'Use an AI provider' })).toHaveCount(0);
+      expect(api.calls('POST /api/ask-agent/agent/stream')).toHaveLength(0);
       expect(api.pageErrors).toEqual([]);
     });
   });

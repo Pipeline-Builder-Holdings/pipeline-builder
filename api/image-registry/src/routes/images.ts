@@ -20,7 +20,8 @@ import { registerListRoutes } from './images/images-list.js';
  * `registry:read`/`:write` are system-org-only and so carry requireSystemOrg +
  * an MFA-grade session alongside the permission; `registry:purge` stays
  * superadmin-only (in no bundle, so the flag is its only holder) and carries
- * the step-up too. The gates are attached inside the per-concern register*
+ * an MFA-grade session (aal2); the manifest/repo DELETEs are not step-up
+ * gated. The gates are attached inside the per-concern register*
  * modules below; `requireAuth` runs at mount time (see src/index.ts) so
  * `req.user` is always populated before any gate.
  *

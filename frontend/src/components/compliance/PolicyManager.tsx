@@ -53,7 +53,12 @@ export default function PolicyManager({ readOnly = false }: PolicyManagerProps) 
       if (res.success && data.isActive !== undefined) invalidate.complianceRules();
       return { success: res.success, data: res.data ? { item: res.data.policy } : undefined };
     },
-    delete: (id: string) => api.deleteCompliancePolicy(id),
+    delete: async (id: string) => {
+      const res = await api.deleteCompliancePolicy(id);
+      // Deleting a DEACTIVATED policy puts its rules back into force.
+      if (res.success) invalidate.complianceRules();
+      return res;
+    },
   }), [page.limit, page.offset]);
   const { items: policies, loading, loadError, mutationError, clearError, total, fetch: fetchPolicies, create: createPolicy, update: updatePolicy, remove: deletePolicy } = useCrudResource<CompliancePolicy, PolicyCreate, PolicyUpdate, PolicyParams>(crudApi, 'compliance policies');
 
@@ -266,7 +271,8 @@ export default function PolicyManager({ readOnly = false }: PolicyManagerProps) 
 
       {/* Recently deleted — restore soft-deleted policies within the retention
           window. Gated on write (restore is compliance:write + step-up gated). */}
-      {!readOnly && <RecentlyDeletedPanel resource="compliance-policy" onRestored={() => fetchPolicies()} />}
+      {/* A restored deactivated policy switches its rules off again, so the rule views re-read too. */}
+      {!readOnly && <RecentlyDeletedPanel resource="compliance-policy" onRestored={() => { invalidate.complianceRules(); void fetchPolicies(); }} />}
 
       {del.target && (
         <DeleteConfirmModal

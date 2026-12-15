@@ -97,3 +97,18 @@ it('offers no provider button when the invitation allows none', async () => {
   expect(await screen.findByText(/approved\s+sign-in provider/i)).toBeTruthy();
   expect(screen.queryByRole('button', { name: /continue with/i })).toBeNull();
 });
+
+it('names the provider by its label, and offers no password path, when site storage is blocked', async () => {
+  oauthOnlyInvite(['github']);
+  mockApi.getOAuthUrl.mockResolvedValue({ success: true, data: { url: 'https://github.example/authorize', state: 's-1' } });
+  const setItem = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked'); });
+  try {
+    render(<AcceptInvitePage />);
+    fireEvent.click(await screen.findByRole('button', { name: /continue with github/i }));
+    const message = await screen.findByText(/accept an invitation with GitHub\./);
+    // This invitation offers no password path, so the advice must not send the invitee to one.
+    expect(message.textContent).not.toMatch(/password/i);
+  } finally {
+    setItem.mockRestore();
+  }
+});

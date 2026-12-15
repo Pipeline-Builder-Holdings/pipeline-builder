@@ -20,6 +20,7 @@ import { releaseActionAvailability } from '@/lib/toolchain-console';
 import { shortDigest } from '@/lib/format';
 import type { ToolchainConsoleRelease, ToolchainReleaseHalf, ToolchainReleasesView } from '@/types/toolchain';
 import { SetPlatformDefaultFlow } from './SetPlatformDefaultFlow';
+import { shellOwnsRefusal } from './shell-refusal';
 
 type Pending = { kind: 'notes' | 'deprecate' | 'undeprecate' | 'yank' | 'delete'; release: ToolchainConsoleRelease };
 
@@ -63,31 +64,41 @@ export function ToolchainReleasesPanel({ view, canWrite, onChanged, onOpenCanary
 
   const run = async (p: Pending, token: string) => {
     const v = p.release.releaseVersion;
-    try {
-      if (p.kind === 'notes') {
-        await api.updateToolchainReleaseNotes(v, text.trim(), token);
-        toast.success(`Release notes for ${v} saved`);
-      } else if (p.kind === 'deprecate') {
-        await api.deprecateToolchainRelease(v, token);
-        toast.success(`Release ${v} deprecated`);
-      } else if (p.kind === 'undeprecate') {
-        await api.undeprecateToolchainRelease(v, token);
-        toast.success(`Release ${v} is no longer deprecated`);
-      } else if (p.kind === 'yank') {
-        const res = await api.yankToolchainRelease(v, text.trim(), token);
-        const restoredDefault = res.data?.restoredDefault ?? null;
-        setYanked({ releaseVersion: v, restoredDefault, wasDefault: p.release.status === 'default' });
-        toast.success(restoredDefault ? `Release ${v} yanked; ${restoredDefault} is the platform default again` : `Release ${v} yanked`);
-      } else {
-        await api.deleteToolchainRelease(v, token);
-        toast.success(`Release ${v} deleted`);
+    const done = async (res: Sent | undefined) => {
+      switch (p.kind) {
+        case 'notes':
+          toast.success(`Release notes for ${v} saved`);
+          break;
+        case 'deprecate':
+          toast.success(`Release ${v} deprecated`);
+          break;
+        case 'undeprecate':
+          toast.success(`Release ${v} is no longer deprecated`);
+          break;
+        case 'yank': {
+          const restoredDefault = (res?.data as { restoredDefault?: string | null } | undefined)?.restoredDefault ?? null;
+          setYanked({ releaseVersion: v, restoredDefault, wasDefault: p.release.status === 'default' });
+          toast.success(restoredDefault ? `Release ${v} yanked; ${restoredDefault} is the platform default again` : `Release ${v} yanked`);
+          break;
+        }
+        case 'delete':
+          toast.success(`Release ${v} deleted`);
+          break;
       }
       await onChanged();
+    };
+    let res: Sent;
+    try {
+      res = await send(p, text.trim(), token);
     } catch (err) {
-      setError(formatError(err, `Could not ${p.kind === 'notes' ? 'save the notes for' : p.kind === 'undeprecate' ? 'un-deprecate' : p.kind} ${v}`));
+      if (!shellOwnsRefusal<Sent>(err, (r) => { void done(r); })) {
+        setError(formatError(err, `Could not ${p.kind === 'notes' ? 'save the notes for' : p.kind === 'undeprecate' ? 'un-deprecate' : p.kind} ${v}`));
+      }
+      return;
     } finally {
       setPending(null);
     }
+    await done(res);
   };
 
   const columns: Column<ToolchainConsoleRelease>[] = [
@@ -246,6 +257,21 @@ export function ToolchainReleasesPanel({ view, canWrite, onChanged, onOpenCanary
       )}
     </div>
   );
+}
+
+/** What a lifecycle write answers: only a yank's carries anything (the restored default). */
+type Sent = { data?: unknown };
+
+/** Send one lifecycle write; `text` is the notes, or the yank reason. */
+function send(p: Pending, text: string, token: string): Promise<Sent> {
+  const v = p.release.releaseVersion;
+  switch (p.kind) {
+    case 'notes': return api.updateToolchainReleaseNotes(v, text, token);
+    case 'deprecate': return api.deprecateToolchainRelease(v, token);
+    case 'undeprecate': return api.undeprecateToolchainRelease(v, token);
+    case 'yank': return api.yankToolchainRelease(v, text, token);
+    case 'delete': return api.deleteToolchainRelease(v, token);
+  }
 }
 
 function modalCopy(p: Pending, platformDefault: string | null): { title: string; action: string; body?: string } {

@@ -25,7 +25,7 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 import { mockAuthGuard, mockRouter, pageToast } from './helpers/pageMocks';
 import ToolchainConsolePage from '../pages/dashboard/toolchain';
 import { ToolchainManagedNote, PluginLifecycleModal } from '../src/components/plugin/PluginLifecycleModal';
-import { ApiError } from '../src/lib/api/errors';
+import { ApiError, MfaRequiredError, StepUpRequiredError } from '../src/lib/api/errors';
 import { resolvePageGate } from '../src/lib/page-access';
 import { NAV_SECTIONS } from '../src/lib/nav';
 import {
@@ -707,5 +707,82 @@ describe('managed toolchain note', () => {
     unmount();
     render(<Harness can={false} />);
     expect(screen.queryByRole('link', { name: 'Toolchain console' })).not.toBeInTheDocument();
+  });
+});
+
+// A step-up token that raced its expiry is refused again: the global dialog
+// takes the refusal over and replays the request. A single-factor session's
+// MFA_REQUIRED is explained by the shell's own dialog. Neither is this panel's
+// failure to report, and a replay that lands must refresh what it changed.
+describe('Toolchain console: refusals the dashboard shell owns', () => {
+  const replayed = (result: unknown) => {
+    const err = new StepUpRequiredError('Confirm it is you', 'STEP_UP_REQUIRED');
+    err.attachResume(Promise.resolve(result));
+    return err;
+  };
+
+  it('cleanup: a replayed delete reports no error and re-reads the candidates', async () => {
+    fns.deleteToolchainRelease.mockImplementation(() => Promise.reject(replayed({ success: true })));
+    await renderConsole();
+    tab('Cleanup');
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete 1.2.0' }));
+    confirmStepUp();
+    await waitFor(() => expect(fns.getToolchainCleanup).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText(/Could not delete 1\.2\.0/)).not.toBeInTheDocument();
+    expect(screen.queryByText('Confirm it is you')).not.toBeInTheDocument();
+  });
+
+  it('releases: an MFA_REQUIRED refusal is left to the shell, not shown as a failure', async () => {
+    fns.deprecateToolchainRelease.mockImplementation(() => Promise.reject(new MfaRequiredError('Two-factor sign-in required', 'MFA_REQUIRED')));
+    await renderConsole();
+    fireEvent.click(screen.getByRole('button', { name: 'Deprecate 1.4.1' }));
+    confirmStepUp();
+    await waitFor(() => expect(fns.deprecateToolchainRelease).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'step-up' })).not.toBeInTheDocument());
+    expect(screen.queryByText('Two-factor sign-in required')).not.toBeInTheDocument();
+  });
+
+  it('releases: a replayed write re-reads the releases', async () => {
+    fns.deprecateToolchainRelease.mockImplementation(() => Promise.reject(replayed({ success: true })));
+    await renderConsole();
+    fireEvent.click(screen.getByRole('button', { name: 'Deprecate 1.4.1' }));
+    confirmStepUp();
+    await waitFor(() => expect(fns.listToolchainReleases).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText(/Could not deprecate/)).not.toBeInTheDocument();
+  });
+
+  it('set as default: a replayed promotion closes the flow without a refusal and refreshes', async () => {
+    fns.setToolchainPlatformDefault.mockImplementation(() => Promise.reject(replayed({ success: true, data: { platformDefault: '1.4.1' } })));
+    await renderConsole();
+    fireEvent.click(screen.getByRole('button', { name: 'Set as default 1.4.1' }));
+    await within(stepUp()).findByTestId('toolchain-guards');
+    confirmStepUp();
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'step-up' })).not.toBeInTheDocument());
+    expect(screen.queryByTestId('toolchain-set-default-refusal')).not.toBeInTheDocument();
+    await waitFor(() => expect(pageToast.success).toHaveBeenCalledWith('1.4.1 is now the platform default'));
+    expect(fns.listToolchainReleases).toHaveBeenCalledTimes(2);
+  });
+
+  it('affected: a replayed notify shows the result, not an error', async () => {
+    fns.notifyToolchainAffected.mockImplementation(() => Promise.reject(replayed({ success: true, data: { notifiedOrgs: 1, notifiedPipelines: 2 } })));
+    await renderConsole();
+    tab('Rollout');
+    tab('Affected');
+    await screen.findByTestId('toolchain-affected');
+    fireEvent.click(screen.getByRole('button', { name: /notify affected owners/i }));
+    confirmStepUp();
+    expect(await screen.findByTestId('toolchain-notified')).toHaveTextContent('Notified 2 pipeline owners in 1 org.');
+    expect(screen.queryByText(/Could not notify/)).not.toBeInTheDocument();
+  });
+
+  it('canary: a replayed change re-reads the canary without an error', async () => {
+    fns.setToolchainRollout.mockImplementation(() => Promise.reject(replayed({ success: true, data: { members: [] } })));
+    await renderConsole();
+    tab('Rollout');
+    await screen.findByTestId('toolchain-canary');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Acme' }));
+    confirmStepUp();
+    await waitFor(() => expect(fns.getToolchainCanary).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText(/Could not change the canary/)).not.toBeInTheDocument();
   });
 });

@@ -104,3 +104,34 @@ describe('useProposalActions — retry after a partial apply', () => {
     expect(updatePluginSecurityNotifications).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('useProposalActions — the transcript changes under a commit in flight', () => {
+  it('does not stamp the outcome on a different proposal now at the same index', async () => {
+    let release: () => void = () => {};
+    updatePluginSecurityNotifications.mockImplementation(() => new Promise((r) => { release = () => r({ success: true }); }));
+    updateComplianceNotificationPreference.mockReset();
+    updateComplianceNotificationPreference.mockResolvedValue({ success: true });
+    const accepted = jest.fn();
+    const pendingDraftIndex = { current: 0 as number | null };
+    const OTHER: Proposal = { ...ORG_SETTINGS, id: 'org-2' };
+    const { result } = renderHook(() => {
+      const [messages, setMessages] = useState<ChatMessage[]>([{ role: 'assistant', content: 'x', proposal: ORG_SETTINGS }]);
+      const actions = useProposalActions({
+        messages, setMessages, can: () => true, isReadOnly: false,
+        draftOutcome: { accepted, discarded: jest.fn() } as never,
+        pendingDraftIndex,
+      });
+      return { messages, setMessages, ...actions };
+    });
+
+    let commit: Promise<void> = Promise.resolve();
+    act(() => { commit = result.current.commitProposal(0); });
+    // Clear, and a new answer with a NEW proposal lands at index 0 before the write returns.
+    act(() => { result.current.setMessages([{ role: 'assistant', content: 'y', proposal: OTHER }]); });
+    pendingDraftIndex.current = 0;
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); release(); await commit; });
+
+    expect(result.current.messages[0]!.proposalStatus).toBeUndefined();
+    expect(accepted).not.toHaveBeenCalled();
+  });
+});

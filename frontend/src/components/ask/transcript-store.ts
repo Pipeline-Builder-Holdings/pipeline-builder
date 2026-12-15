@@ -25,8 +25,8 @@ const KEY = 'pb.ask.transcript.v1';
 /**
  * Cap on the stored JSON.
  *
- * A transcript carrying drafted plugins (config + Dockerfile) grows quickly,
- * and `sessionStorage` throws `QuotaExceededError` when it is full — which, in
+ * A long conversation (answers, their cited sources) grows quickly, and
+ * `sessionStorage` throws `QuotaExceededError` when it is full — which, in
  * a shared try/catch, would silently stop persisting ANYTHING from then on.
  * Dropping the oldest turns keeps the recent conversation, which is the part
  * worth keeping.

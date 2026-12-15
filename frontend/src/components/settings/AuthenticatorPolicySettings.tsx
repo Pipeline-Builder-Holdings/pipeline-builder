@@ -53,6 +53,18 @@ export function AuthenticatorPolicySettings({ orgId, readOnly }: { orgId: string
   const [rawAaguid, setRawAaguid] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [confirmingSave, setConfirmingSave] = useState(false);
+  // The settings page stays mounted across an org switch, so a new `orgId`
+  // arrives in place: drop the previous org's draft, error and open
+  // confirmation at once — confirming that would save its draft to this org.
+  const [seededFor, setSeededFor] = useState(orgId);
+  if (seededFor !== orgId) {
+    setSeededFor(orgId);
+    setDraft(null);
+    setSearch('');
+    setRawAaguid('');
+    setError(null);
+    setConfirmingSave(false);
+  }
 
   const read = useFetch(
     async (signal): Promise<OrgAuthenticatorPolicy | null> => (await api.getAuthenticatorPolicy(orgId, { signal })).data ?? null,

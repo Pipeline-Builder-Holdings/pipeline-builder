@@ -28,7 +28,7 @@ import {
   runTeardown,
   verifyHealth,
 } from './provision-steps.js';
-import { isAiConfigured, parseGoal } from '../agent/ai.js';
+import { aiProviderProblem, isAiConfigured, parseGoal } from '../agent/ai.js';
 import { bootstrapCommand, resolveBootstrap } from '../agent/bootstrap.js';
 import { executionBlocked } from '../agent/executor.js';
 import { deriveHealthUrl } from '../agent/health.js';
@@ -88,7 +88,7 @@ export function provision(program: Command): void {
     .option('--skip-ses-identity', 'Skip SES identity creation (domain already verified)')
     .option('--ai-provider <provider>', 'AI provider (anthropic|openai|google|xai|bedrock)')
     .option('--model <model>', 'AI model id')
-    .option('--diagnose <file>', 'Diagnose a CloudFormation/deploy failure from a file (needs an AI key)')
+    .option('--diagnose <file>', 'Diagnose a CloudFormation/deploy failure from a file (needs AI configured: a provider key, or AWS credentials for bedrock)')
     .option('-y, --yes', 'Auto-accept all confirmation prompts (for CI / non-interactive)', false)
     .option('--retries <n>', 'Auto-fix + retry attempts after a failure (deploy scripts are idempotent)', '1')
     .option('--teardown', 'Tear down an existing deployment instead of creating one (gated; AWS targets require a typed confirmation)', false)
@@ -130,6 +130,12 @@ export function provision(program: Command): void {
         // 1. Assemble params from explicit flags (flags always win over NL parse).
         const params = buildParams(options, selfInit);
         const aiOpts = { provider: options.aiProvider, model: options.model };
+        const providerProblem = aiProviderProblem(aiOpts);
+        if (providerProblem) {
+          printError(providerProblem);
+          process.exitCode = 1;
+          return;
+        }
 
         // Bootstrap (sparse clone) + post-install selections.
         const wantBootstrap = options.repo !== undefined && options.repo !== false;
@@ -172,7 +178,7 @@ export function provision(program: Command): void {
             }
           } else if (!options.json) {
             // Don't print human text before a --json plan (it would corrupt the stream).
-            printWarning('A --prompt was given but no AI key is set — ignoring it and using flags only. Set ANTHROPIC_API_KEY (or --ai-provider + its key).');
+            printWarning('A --prompt was given but AI is not configured — ignoring it and using flags only. Set ANTHROPIC_API_KEY, or name --ai-provider with its key (or --ai-provider bedrock with an AWS region).');
           }
         }
 

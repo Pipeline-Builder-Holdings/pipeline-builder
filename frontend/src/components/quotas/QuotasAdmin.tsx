@@ -33,7 +33,7 @@ import {
  * All data/state is owned by the page and threaded in via props.
  *
  * TWO props rather than one `isSuperAdmin`, because the authority behind them
- * split: seeing the fleet is `platform:read` and changing a limit is
+ * split: seeing the fleet is `orgs:read` and changing a limit is
  * `quotas:manage`. A read-only operator used to get the tenant view of their own
  * org instead of the fleet.
  */
@@ -67,7 +67,7 @@ export function QuotasAdmin({
   fetchAtRisk,
   onResetUsage,
 }: {
-  /** Holds `platform:read` — the fleet view rather than one's own org. */
+  /** Holds `orgs:read` — the fleet view rather than one's own org. */
   isFleetOperator: boolean;
   /** Holds `quotas:manage` — may change a limit or reset usage. */
   canEditQuotas: boolean;
@@ -175,7 +175,7 @@ export function QuotasAdmin({
       mainClassName="!p-0"
     >
       <div className="flex flex-col md:flex-row min-h-[calc(100vh-theme(spacing.16))]">
-        {/* The org sidebar — the fleet view, so `platform:read`. On a phone it
+        {/* The org sidebar — the fleet view, so `orgs:read`. On a phone it
             stacks above the quotas (with a bounded list) rather than taking a
             fixed 16rem column beside them. */}
         {isFleetOperator && (

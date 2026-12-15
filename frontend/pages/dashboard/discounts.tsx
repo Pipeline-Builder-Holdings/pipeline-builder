@@ -31,14 +31,17 @@ import api from '@/lib/api';
 import type { Discount } from '@/types';
 
 /**
- * Discounts management page (system admin only). Lists all minted discounts with
+ * Discounts management page (`billing:operate`). Lists all minted discounts with
  * authoring (mint), token issuance, direct-to-org grant, and revoke. Backend is
  * gated by BILLING_DISCOUNTS_ENABLED — when off, the endpoints 404 and we fall
  * back to a "not enabled" empty state instead of an error banner.
  */
 export default function DiscountsPage() {
-  // System-admin gate comes from page-access.ts (a "Billing admin" sub-route).
-  const { accessDenied, user, isReady, isAuthenticated, can } = useAuthGuard();
+  // The `billing:operate` gate comes from page-access.ts (the nav entry).
+  const { accessDenied, user, isReady, can } = useAuthGuard();
+  // Every viewer here holds `billing:operate` (the page gate); `can()` is false
+  // only in a read-only session, where the list reads and every write 403s.
+  const canOperate = can('billing:operate');
   // Discount open in the detail drawer — `?id=` so it's deep-linkable.
   const [detailId, setDetailId] = useDetailParam();
   const toast = useToast();
@@ -77,10 +80,10 @@ export default function DiscountsPage() {
         throw err;
       }
     },
-    // The page's own gate is `billing:operate` (the nav entry), so an Account Manager
-    // resolves it. Gating the FETCH on the superadmin flag instead meant the
-    // page rendered and stayed empty for the Role that was created to run it.
-    enabled: isAuthenticated && can('billing:operate'),
+    // The page's own gate is `billing:operate` (the nav entry), so an Account
+    // Manager resolves it. Gated on that read gate, not `can()`: `can()` is
+    // false in a read-only session, which may still list.
+    enabled: isReady,
   });
 
   // ── Create (mint) ──────────────────────────────────────
@@ -217,6 +220,7 @@ export default function DiscountsPage() {
           >
             <Eye className="w-3.5 h-3.5" /> Details
           </button>
+          {canOperate && (<>
           <button
             onClick={() => issueToken(d)}
             disabled={issuingId !== null}
@@ -242,10 +246,11 @@ export default function DiscountsPage() {
           {d.isActive && (
             <button onClick={() => del.open(d)} className="action-link-danger">Revoke</button>
           )}
+          </>)}
         </div>
       ),
     },
-  ], [issueToken, issuingId, del, setDetailId]);
+  ], [issueToken, issuingId, del, setDetailId, canOperate]);
 
   if (accessDenied) return <AccessDenied denial={accessDenied} />;
   if (!isReady || !user) return <LoadingPage />;
@@ -254,10 +259,9 @@ export default function DiscountsPage() {
     <DashboardLayout
       title="Discounts"
       subtitle="Mint and manage billing discounts"
-      titleExtra={<Badge color="red">System Admin</Badge>}
       actions={
         !notEnabled && (
-          <Button onClick={openCreate}>
+          <Button onClick={openCreate} readOnly={!canOperate}>
             <Plus className="w-4 h-4 mr-1.5" /> New Discount
           </Button>
         )

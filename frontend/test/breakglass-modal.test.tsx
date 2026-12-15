@@ -4,7 +4,7 @@
 import { describe, it, expect, jest } from '@jest/globals';
 import type { AnyFn } from './helpers/mock-fn';
 import { render, screen, fireEvent } from '@testing-library/react';
-import { BreakglassModal, BREAKGLASS_JUSTIFICATION_MIN } from '../src/components/users/BreakglassModal';
+import { BreakglassModal, BREAKGLASS_JUSTIFICATION_MAX, BREAKGLASS_JUSTIFICATION_MIN } from '../src/components/users/BreakglassModal';
 
 describe('BreakglassModal', () => {
   const setup = () => {
@@ -39,5 +39,11 @@ describe('BreakglassModal', () => {
 
     fireEvent.click(next());
     expect(onContinue).toHaveBeenCalledWith(text);
+  });
+
+  it('caps the justification at the platform\'s 500 characters, so the limit is met before a 400', () => {
+    const { box } = setup();
+    expect(BREAKGLASS_JUSTIFICATION_MAX).toBe(500);
+    expect(box).toHaveAttribute('maxLength', '500');
   });
 });

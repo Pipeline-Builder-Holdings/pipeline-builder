@@ -3492,8 +3492,12 @@ export const authenticationTopic: HelpTopic = {
           ]
         },
         {
+          "type": "code",
+          "content": "_pipeline-builder-verify.acme.com  TXT  \"pb-verify=<token>\""
+        },
+        {
           "type": "text",
-          "content": "_pipeline-builder-verify.acme.com TXT \"pb-verify=<token>\"  The platform resolves the record (bounded timeout) and, on match, marks the domain verified. First org to verify a domain owns it."
+          "content": "The platform resolves the record (bounded timeout) and, on match, marks the domain verified. First org to verify a domain owns it."
         },
         {
           "type": "list",

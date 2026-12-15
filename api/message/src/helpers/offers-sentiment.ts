@@ -81,6 +81,20 @@ const MAX_EXCERPTS = 12;
 /** Characters kept per message. Enough for tone; not a transcript. */
 export const EXCERPT_CHARS = 600;
 
+/**
+ * Raw characters masked per message. Masking runs before the excerpt cap (so it
+ * never cuts an identifier in half), but its patterns rescan long runs, so a
+ * 32 KiB message would stall the event loop: a few excerpts' worth is masked.
+ */
+const RAW_CHARS = EXCERPT_CHARS * 4;
+
+/**
+ * Bound on one Platform model call: inside the request deadline
+ * (`REQUEST_TIMEOUT_MS`, 25s), so a slow model ends as a degraded answer rather
+ * than running on, and being paid for, after the caller has its 503.
+ */
+const MODEL_TIMEOUT_MS = 20_000;
+
 export interface FrustrationSignal {
   orgId: string;
   windowDays: number;
@@ -108,18 +122,37 @@ const SentimentSchema = z.object({
 });
 
 /**
+ * The first {@link RAW_CHARS} characters, cut at whitespace so no identifier is
+ * split (a half address no pattern recognises would reach the prompt). Text
+ * with no whitespace inside the bound is one giant token, and is dropped.
+ */
+function boundRaw(text: string): string {
+  if (text.length <= RAW_CHARS) return text;
+  let i = RAW_CHARS;
+  while (i > 0 && !/\s/.test(text[i]!)) i -= 1;
+  return text.slice(0, i);
+}
+
+/** A long run mixing letters and digits: an API key, a JWT segment, an id. */
+function maskToken(run: string): string {
+  return /\d/.test(run) && /[A-Za-z]/.test(run) ? '[token]' : run;
+}
+
+/**
  * Strip the things that must not reach a model.
  *
- * Emails, phone numbers, URLs (which carry tokens and tenant names), and @
- * handles, then truncate. Not a general-purpose anonymiser and not claimed to
- * be one: it is a specific refusal to send the identifiers that appear in
+ * Emails, URLs (which carry tokens and tenant names), long letter-and-digit
+ * tokens (keys, ids), phone numbers and @ handles, then truncate. Not a
+ * general-purpose anonymiser and not claimed to be one: it is a specific
+ * refusal to send the identifiers that appear in
  * support text, backed by the excerpt cap above — the prompt gets tone, not a
  * record.
  */
 export function redactForPrompt(text: string): string {
-  return text
+  return boundRaw(text)
     .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '[email]')
     .replace(/https?:\/\/\S+/g, '[link]')
+    .replace(/[A-Za-z0-9_+/=-]{24,}/g, maskToken)
     .replace(/\+?\d[\d\s().-]{7,}\d/g, '[phone]')
     .replace(/(^|\s)@[\w.-]+/g, '$1[handle]')
     .replace(/\s+/g, ' ')
@@ -172,12 +205,6 @@ export async function frustrationSignalFor(rawOrgId: string, deps: { cap?: Senti
     return noSignal(orgId, 0, false);
   }
 
-  // The fleet-wide hourly cap on Platform model calls.
-  if (!(await (deps.cap ?? sentimentRateCap()).take())) {
-    emitCounter('offers_sentiment_total', { outcome: 'rate_capped' });
-    return noSignal(orgId, excerpts.length, true);
-  }
-
   // The Platform model, named by nobody: no org, no key, no customer quota.
   let selection: ReturnType<typeof resolveModelSelection>;
   try {
@@ -192,6 +219,20 @@ export async function frustrationSignalFor(rawOrgId: string, deps: { cap?: Senti
     emitCounter('offers_sentiment_total', { outcome: 'no_model' });
     return noSignal(orgId, excerpts.length, true);
   }
+
+  // The fleet-wide hourly cap on Platform model calls, taken only for a call
+  // that will be made: an outage or an off-schedule hour must not spend it. A
+  // cap that cannot be consulted (a bad Redis configuration) holds closed.
+  let admitted = false;
+  try {
+    admitted = await (deps.cap ?? sentimentRateCap()).take();
+  } catch (err) {
+    logger.warn('Offers-sentiment cap unavailable; holding closed', { error: errorMessage(err) });
+  }
+  if (!admitted) {
+    emitCounter('offers_sentiment_total', { outcome: 'rate_capped' });
+    return noSignal(orgId, excerpts.length, true);
+  }
   // Internal usage of the platform's own model: no customer on the labels.
   const meter = (outcome: 'success' | 'error'): void => {
     incCounter('ai_requests_total', { route: 'offers-sentiment', provider: selection.provider, model: selection.modelId, outcome, key_source: 'platform' });
@@ -202,7 +243,7 @@ export async function frustrationSignalFor(rawOrgId: string, deps: { cap?: Senti
     try {
       result = await generateText({
         model: selection.model,
-        ...aiCallSettings({ selection, temperature: 0 }),
+        ...aiCallSettings({ selection, temperature: 0, timeoutMs: MODEL_TIMEOUT_MS }),
         system: SENTIMENT_SYSTEM_PROMPT,
         prompt: excerpts.map((e, i) => `Message ${i + 1}: ${e}`).join('\n'),
         output: Output.object({ schema: SentimentSchema }),

@@ -309,8 +309,8 @@ export default function BillingTab() {
               />
             )}
 
-            {/* The one place an expansion offer APPEARS unprompted (F4).
-                Here rather than in QuotaBanner on purpose (F5): the banner is
+            {/* The one place an expansion offer APPEARS unprompted.
+                Here rather than in QuotaBanner on purpose: the banner is
                 the warning channel, and offers placed there would compete with
                 real pressure warnings and train people to dismiss it. Renders
                 nothing when there is no live offer, which is the normal state.
@@ -319,8 +319,11 @@ export default function BillingTab() {
             <OfferCard
               canRespond={canChangePlan}
               subscriptionId={subscription?.id}
+              heldAddons={subscription?.addons}
               bundles={bundles}
-              interval={billingInterval}
+              // What the basket is CHARGED at — the subscription's own interval,
+              // not the Plans tab's monthly/annual what-if toggle.
+              interval={subscription?.interval ?? billingInterval}
               onApplied={reloadAll}
             />
 
@@ -471,6 +474,7 @@ export default function BillingTab() {
             currentPlanName={subscription.planName || subscription.planId}
             interval={billingInterval}
             isDowngrade={isPlanDowngrade(subscription.planId, pendingPlan.id)}
+            cadenceOnly={pendingPlan.id === subscription.planId}
             loading={busy}
             onConfirm={() => void doSubscribe(pendingPlan.id)}
             onClose={() => { if (!actionLoading) setPendingPlan(null); }}

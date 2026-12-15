@@ -28,7 +28,7 @@ import { RemediationCapCard } from './RemediationCapCard';
 /** One at-risk quota dimension for the caller's own org (from `getOrgAtRisk`). */
 export interface AtRiskDimension {
   /** The FULL backend `QuotaType`: the at-risk scan iterates every dimension,
-   *  not just the four the cards below display. */
+   *  not just the ones the cards below display (`QUOTA_KEYS`). */
   type: QuotaType;
   used: number;
   limit: number;
@@ -197,9 +197,6 @@ export function QuotasReadOnly({
             ))}
           </div>
         ) : null}
-        {/* The other half of warning somebody: storage is the one quota a tenant
-            could not free, so the page that now shows the limit also shows what
-            can be reclaimed. Renders nothing for an org with no plugin images. */}
         {/* The crossover sits ABOVE the capacity cards: it is about the whole
             account's bill rather than one dimension, and it is the one thing on
             this page that can make every limit on it larger at once. */}
@@ -207,6 +204,10 @@ export function QuotasReadOnly({
 
         {!loading && orgData ? (
           <div className="mt-4 grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {/* The other half of warning somebody: storage is the one quota a
+                tenant could not free, so the page that shows the limit also shows
+                what can be reclaimed. Renders nothing for an org with no plugin
+                images. */}
             <StorageReclaimCard />
             {/* The other half of "why is my build waiting?": the credits card
                 above says what is left to spend, this says how much can run at

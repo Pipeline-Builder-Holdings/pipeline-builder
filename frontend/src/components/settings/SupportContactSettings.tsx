@@ -58,6 +58,15 @@ export function SupportContactSettings({ orgId, readOnly = false }: { orgId: str
   const [pick, setPick] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState('');
+  // The settings page stays mounted across an org switch, so a new `orgId`
+  // arrives in place: drop the previous org's pick (a member of THAT org) and
+  // refusal rather than offer them as this org's.
+  const [seededFor, setSeededFor] = useState(orgId);
+  if (seededFor !== orgId) {
+    setSeededFor(orgId);
+    setPick('');
+    setError('');
+  }
 
   // Contacts + the account allowance, and the roster to nominate from. Read
   // together because the picker is unusable without both: it has to exclude

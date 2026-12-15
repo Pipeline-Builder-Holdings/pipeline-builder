@@ -133,7 +133,7 @@ export function complianceApi(core: ApiCore) {
     },
 
     /** Get compliance audit log */
-    getComplianceAuditLog: async (params?: { target?: string; result?: string; scanId?: string; dateFrom?: string; dateTo?: string; limit?: number; offset?: number }, opts?: { signal?: AbortSignal }) => {
+    getComplianceAuditLog: async (params?: { target?: string; result?: string; action?: string; scanId?: string; dateFrom?: string; dateTo?: string; limit?: number; offset?: number }, opts?: { signal?: AbortSignal }) => {
       return core.request<ApiResponse<{ entries: ComplianceAuditEntry[]; pagination?: { total: number; limit: number; offset: number; hasMore: boolean } }>>(`/api/compliance/audit${buildQuery(params)}`, { signal: opts?.signal });
     },
 

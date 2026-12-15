@@ -13,6 +13,7 @@ import { useAuthGuard } from '@/hooks/useAuthGuard';
 import { useFetch } from '@/hooks/useFetch';
 import { AccessDenied } from '@/components/ui/AccessDenied';
 import api from '@/lib/api';
+import { hasPermission } from '@/lib/auth-helpers';
 import { downloadCsv, datedFilename } from '@/lib/csv-export';
 import { CheckCircle2, Download } from 'lucide-react';
 import { formatError } from '@/lib/constants';
@@ -77,8 +78,12 @@ export default function TriagePage() {
    * flag-shaped thing here is the BREADTH of the data, and the server decides
    * that on its own.
    */
-  const { accessDenied, isReady, can } = useAuthGuard();
-  const canTriage = can('plugins:write');
+  const { accessDenied, isReady, user, can } = useAuthGuard();
+  // The read is a GET, which a read-only session may still make, so it rides
+  // the raw permission (can() reports false for every mutation permission in a
+  // read-only session); Replay is a write and needs a writable session too.
+  const canTriage = hasPermission(user, 'plugins:write');
+  const canReplay = can('plugins:write');
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [replaying, setReplaying] = useState<Set<string | number>>(new Set());
   // Per-job replay outcome, keyed by job id — a single shared message would be
@@ -246,7 +251,7 @@ export default function TriagePage() {
                               </span>
                               <div className="flex items-center gap-2">
                                 {s.failedAt && <RelativeTime value={s.failedAt} />}
-                                {s.source === 'dlq' && !replayed.has(s.id) && (
+                                {s.source === 'dlq' && canReplay && !replayed.has(s.id) && (
                                   <button
                                     type="button"
                                     onClick={() => void handleReplay(s.id)}

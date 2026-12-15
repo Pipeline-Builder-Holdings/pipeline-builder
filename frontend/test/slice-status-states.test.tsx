@@ -92,7 +92,7 @@ describe('registry mid-session 403', () => {
 describe('build triage empty state', () => {
   it('is an EmptyState with words, not an emoji success alert', async () => {
     getQueueTriage.mockResolvedValue({ success: true, data: { totalFailed: 0, groups: [] } });
-    mockAuthGuard({ isSuperAdmin: true, user: { id: 'op', organizationId: 'system' } });
+    mockAuthGuard({ isSuperAdmin: true, user: { id: 'op', organizationId: 'system', permissions: ['plugins:write'] } });
     const { default: TriagePage } = await import('../pages/dashboard/triage');
 
     render(<TriagePage />);

@@ -53,6 +53,10 @@ export function DirectMfaResetModal({
       onDone();
       onClose();
     },
+    // A token that raced its expiry is refused again and replayed by the global
+    // dialog (which says it completed): the reset happened, so close instead of
+    // leaving the form open to be filed a second time.
+    onStepUpResumed: () => { onDone(); onClose(); },
     onError: (err) => { if (err instanceof MfaRequiredError) onClose(); },
   });
 

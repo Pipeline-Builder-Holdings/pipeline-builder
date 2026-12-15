@@ -70,6 +70,8 @@ const streamHowTo = jest.fn((opts: { abortSignal?: AbortSignal }) => {
   };
 });
 jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipeline-builder/ai-core', {
+  // Ask's own window: always on here (its behaviour is ai-core's schedule suite).
+  askWindow: jest.fn(() => ({ state: 'always-on', message: null, resumesAt: null, closesAt: null })),
   resolveOrgModelSelection: jest.fn(async () => ({ model: { id: 'model' }, provider: 'anthropic', modelId: 'claude-sonnet-5-5', keySource: 'platform' })),
   resolveModelSelection: jest.fn(() => ({ model: { id: 'model' }, provider: 'anthropic', modelId: 'claude-sonnet-5-5', keySource: 'platform' })),
   // Per-call helpers, reduced to pass-throughs (their behaviour is ai-core's suite).

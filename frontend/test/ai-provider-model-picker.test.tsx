@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * AiProviderModelPicker (plan v4 §4b, §5):
+ * AiProviderModelPicker:
  *  - the "Platform model" option: labelled "— default", no key field, helper
  *    text naming Amazon Bedrock and the model; "— unavailable" and disabled
  *    outside its window;

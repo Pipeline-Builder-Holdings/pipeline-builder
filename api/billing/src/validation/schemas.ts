@@ -51,6 +51,11 @@ export const AddonMutateSchema = z.object({
  * At most eight items, because a basket is sized to the dimensions actually
  * under pressure and there are not eight of those — a larger one is a mistake or
  * an abuse, not a purchase.
+ *
+ * Each item's `quantity` is the RESULTING held quantity of that bundle, not an
+ * increment: the route sets the bundle to it (`applyAddon`), checks it against
+ * the bundle's ceiling, and the charge is the difference from what is held
+ * today. An offer's "+N packs" is sent as held + N, capped at the bundle's max.
  */
 export const AddonBasketSchema = z.object({
   items: z.array(z.object({

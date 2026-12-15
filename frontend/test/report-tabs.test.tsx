@@ -270,6 +270,20 @@ describe('time-bucketed reads carry a timezone', () => {
     expect(paramsOf(scoped.getBuildSuccessRate)[0]).not.toHaveProperty('weekStart');
   });
 
+  // A range-only read sends `tz` with its bounds too: it waits for the policy
+  // like a bucketed one, so it fires ONCE in the org zone — not first in the
+  // browser zone and again once the policy lands.
+  it('a ranged read waits for the org timezone and fires once', async () => {
+    const orgTz = browserTz === 'Asia/Tokyo' ? 'America/Chicago' : 'Asia/Tokyo';
+    getReportPolicy.mockResolvedValue({ data: { policy: { defaultTimezone: orgTz, defaultWeekStart: null } } });
+    render(<PipelinesTab filters={{ ...filters, dateFrom: '2026-01-01', dateTo: '2026-02-01' }} onStatus={jest.fn<AnyFn>()} />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Performance' }));
+    await waitFor(() => expect(getPipelineDuration).toHaveBeenCalled());
+    await waitFor(() => expect(getStageBottlenecks).toHaveBeenCalled());
+    expect(paramsOf(getPipelineDuration)).toEqual([expect.objectContaining({ from: '2026-01-01', tz: orgTz })]);
+    expect(paramsOf(getStageBottlenecks)).toEqual([expect.objectContaining({ tz: orgTz })]);
+  });
+
   it('a failed policy read never blocks the dashboard: browser zone, DORA trend included', async () => {
     getReportPolicy.mockRejectedValue(new Error('403'));
     render(<DoraTab filters={filters} enabled canMark onStatus={jest.fn<AnyFn>()} />);

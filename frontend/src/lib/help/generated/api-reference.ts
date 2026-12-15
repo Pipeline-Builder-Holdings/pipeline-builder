@@ -1,6 +1,6 @@
 // GENERATED FROM docs/api-reference.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 19ec526fd8d9e3284230a6d62cf1c2a66cd035952632f6634f4ee7f23fa81a81
+// SOURCE-SHA256: e4fa3fd37ba74db1dfcdb9b8994a6494528378fb2da6c4f66720f0cab484ea7b
 // SPDX-License-Identifier: Apache-2.0
 import { Code } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -1196,24 +1196,25 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "GET",
               "/ask-agent/availability",
-              "{ available: true }, or `{ available: false, reason: 'own-key-only' \\",
-              "'scheduled-off' \\",
-              "'disabled', message, resumesAt?, requiresProvider? } — asked when the panel opens; reads no key. own-key-only (the Platform model is disabled) and scheduled-off (outside its window, with resumesAt) carry requiresProvider: true: a turn must name a provider and key. disabled means the organization switched AI off. A configuration-only read: no provider is contacted. Capped per user too (ASK_AVAILABILITY_RATE_LIMIT_PER_MIN`, default 30 a minute)"
+              "{ available: true, closesAt? }, or `{ available: false, reason: 'disabled' \\",
+              "'ask-scheduled-off' \\",
+              "'own-key-only' \\",
+              "'scheduled-off', message, resumesAt?, requiresProvider? } — asked when the panel opens; reads no key. The reasons, in order of precedence: disabled means the organization switched AI off; ask-scheduled-off means outside Ask's own window (ASK_AGENT_SCHEDULE_*), with resumesAt and requiresProvider: false — no provider or key lets a question through, and only help topics are offered; own-key-only (the Platform model is disabled) and scheduled-off (outside the Platform model's window, with resumesAt) carry requiresProvider: true: a turn must name a provider and key. closesAt is present while Ask's own scheduled window is open: when it closes (the panel re-reads availability then). A configuration-only read: no provider is contacted. Capped per user too (ASK_AVAILABILITY_RATE_LIMIT_PER_MIN`, default 30 a minute)"
             ],
             [
               "POST",
               "/ask-agent",
-              "One JSON answer: { text, sources: [{ id, title?, url? }] } (the docs it cited). Audited ask.query"
+              "One JSON answer: { text, sources: [{ id, title?, url? }] } (the docs it cited). Outside Ask's own window it is refused with 503 ASK_SCHEDULED_OFF (with details.resumesAt), like the two streaming routes below. Audited ask.query"
             ],
             [
               "POST",
               "/ask-agent/stream",
-              "The same answer as SSE: { type: 'sources' }, then { type: 'token', data } deltas, then { type: 'done', data: { servedBy: { provider, model }, usage } } and [DONE]. A turn naming no provider while the Platform model is unavailable is refused with 409 AI_PROVIDER_REQUIRED; one naming the Platform model outside its window with 503 PLATFORM_MODEL_SCHEDULED_OFF (both with details.resumesAt when scheduled off). A scheduled-off model mid-stream ends with { type: 'error', message }. Audited ask.query"
+              "The same answer as SSE: { type: 'sources' }, then { type: 'token', data } deltas, then { type: 'done', data: { servedBy: { provider, model }, usage } } and [DONE]. A turn naming no provider while the Platform model is unavailable is refused with 409 AI_PROVIDER_REQUIRED; one naming the Platform model outside its window with 503 PLATFORM_MODEL_SCHEDULED_OFF (both with details.resumesAt when scheduled off). A scheduled-off model mid-stream ends with { type: 'error', message }. Outside Ask's own window (ASK_AGENT_SCHEDULE_*) every turn, whatever the provider or key, is refused with 503 ASK_SCHEDULED_OFF and details.resumesAt, before anything is reserved or charged. Audited ask.query"
             ],
             [
               "POST",
               "/ask-agent/agent/stream",
-              "One agent turn as SSE: token, tool-call ({ toolName }), sources, proposal (a draft pipeline, plugin or template for the user to review, with its draftId — the agent writes nothing; the client applies a draft through the owning service), then done and [DONE]. Tools run as the caller, with the caller's own token and permissions. Each generating tool reserves its own aiCalls slot on top of the turn's. Audited ask.agent.turn"
+              "One agent turn as SSE: token, tool-call ({ toolName }), sources, proposal (a draft pipeline, plugin or template for the user to review, with its draftId — the agent writes nothing; the client applies a draft through the owning service), then done and [DONE]. Tools run as the caller, with the caller's own token and permissions. Each generating tool reserves its own aiCalls slot on top of the turn's. Outside Ask's own window, refused with 503 ASK_SCHEDULED_OFF (with details.resumesAt) before anything is reserved. Audited ask.agent.turn"
             ],
             [
               "POST",

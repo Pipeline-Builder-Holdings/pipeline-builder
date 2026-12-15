@@ -117,6 +117,18 @@ export class PlatformModelScheduledOffError extends AppError {
   }
 }
 
+/**
+ * 503 `ASK_SCHEDULED_OFF` — a question reached Ask outside its own schedule window
+ * (`ASK_AGENT_SCHEDULE_*`), whatever the provider or key. Thrown before any quota is
+ * reserved. `details.resumesAt` (ISO) is when Ask is back.
+ */
+export class AskScheduledOffError extends AppError {
+  constructor(message: string, resumesAt: string | null) {
+    super(getStatusForErrorCode(ErrorCode.ASK_SCHEDULED_OFF), ErrorCode.ASK_SCHEDULED_OFF, message, resumesAt ? { resumesAt } : undefined);
+    this.name = 'AskScheduledOffError';
+  }
+}
+
 /** Why an AI model's answer could not be used as a structured result. */
 export type AIOutputFailureReason = 'truncated' | 'invalid-json' | 'schema-mismatch' | 'no-output';
 

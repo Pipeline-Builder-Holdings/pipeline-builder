@@ -115,7 +115,6 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
 
 const {
   getAvailableProviders,
-  getProviderModels,
   AIEmptyOutputError,
   generatePluginConfig,
   streamPluginConfig,
@@ -172,20 +171,6 @@ describe('ai-plugin-generation-service', () => {
 
   afterAll(() => {
     process.env = originalEnv;
-  });
-
-  // getProviderModels
-
-  describe('getProviderModels', () => {
-    it('returns models for a valid provider', () => {
-      const models = getProviderModels('anthropic');
-      expect(models.length).toBeGreaterThan(0);
-      expect(models[0]).toHaveProperty('id');
-    });
-
-    it('returns empty array for unknown provider', () => {
-      expect(getProviderModels('nonexistent')).toEqual([]);
-    });
   });
 
   // getAvailableProviders

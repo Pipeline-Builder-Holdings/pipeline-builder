@@ -463,8 +463,11 @@ export default function BillingAdminPage() {
                 className="text-sm"
                 disabled={editForm.loading}
               >
-                {/* Keep the current planId selectable even if it's not in the active catalog. */}
-                {plans.length === 0 && <option value={editSub.planId}>{editSub.planName ?? editSub.planId}</option>}
+                {/* Keep the current planId selectable even if it's not in the active catalog
+                    (a retired plan, or no catalog loaded) — else the select shows another plan. */}
+                {!plans.some((p) => p.id === editSub.planId) && (
+                  <option value={editSub.planId}>{editSub.planName ?? editSub.planId} ({editSub.planId})</option>
+                )}
                 {plans.map((p) => (
                   <option key={p.id} value={p.id}>{p.name} ({p.id})</option>
                 ))}

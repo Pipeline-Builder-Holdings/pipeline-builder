@@ -238,3 +238,16 @@ describe('a crashing volume chart is contained', () => {
     expect(within(alert).getByRole('button', { name: 'Retry' })).toBeInTheDocument();
   });
 });
+
+describe('LogsPage — a refused viewer', () => {
+  it('reads no logs when the page gate refuses (no 403s behind the denial)', async () => {
+    mockAuthGuard({
+      isReady: false, isAuthenticated: true, user: { id: 'u1', organizationId: 'org-1' },
+      accessDenied: { kind: 'permission', permission: 'observability:read', pathname: '/dashboard/logs' },
+    });
+    render(<LogsPage />);
+    await act(async () => { await Promise.resolve(); });
+    expect(logSearch).not.toHaveBeenCalled();
+    expect(logVolume).not.toHaveBeenCalled();
+  });
+});

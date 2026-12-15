@@ -147,3 +147,18 @@ describe('MfaPolicySettings — administrative actions require MFA', () => {
     expect(screen.getByText('Acme Corp').closest('div')!).toHaveTextContent(/for administrative actions/i);
   });
 });
+
+describe('MfaPolicySettings — org switched in place', () => {
+  it('closes a confirmation opened for the previous org: it would save that org\'s draft to this one', async () => {
+    getMfaPolicy.mockResolvedValue({ success: true, data: policy() });
+    const { rerender } = render(<MfaPolicySettings orgId="org-1" readOnly={false} />);
+    await screen.findByText(/^require two-factor authentication$/i);
+    fireEvent.click(screen.getByRole('switch', { name: /^require two-factor authentication$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
+    expect(await screen.findByTestId('stepup-details')).toBeInTheDocument();
+    rerender(<MfaPolicySettings orgId="org-2" readOnly={false} />);
+    await screen.findByText(/^require two-factor authentication$/i);
+    expect(screen.queryByTestId('stepup-details')).not.toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: /^require two-factor authentication$/i })).toHaveAttribute('aria-checked', 'false');
+  });
+});

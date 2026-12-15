@@ -301,6 +301,13 @@ function StepDomains({
   const verified = useVerifiedDomains(orgId);
   useEffect(() => { setDomains(config.allowedEmailDomains); }, [config.allowedEmailDomains]);
 
+  type IdpPatchResult = Awaited<ReturnType<typeof api.patchOwnOrgIdpConfig>>;
+  const saved = (res: IdpPatchResult | undefined) => {
+    if (res?.data?.config) onSaved(res.data.config);
+    if (res) showIdpSaveWarnings(res, toast);
+    onContinue();
+  };
+
   // The step-up modal closes the moment it hands the token over, so without a
   // busy flag the button is live again while the PATCH is still on the wire —
   // a second click re-opens step-up and sends the write twice. `useMutation`
@@ -310,11 +317,10 @@ function StepDomains({
     fn: (next: string[], stepUpToken: string) => api.patchOwnOrgIdpConfig(orgId, { allowedEmailDomains: next }, stepUpToken),
     scopeKey: orgId,
     errorFallback: 'Could not save the domains',
-    onSuccess: (res) => {
-      if (res.data?.config) onSaved(res.data.config);
-      showIdpSaveWarnings(res, toast);
-      onContinue();
-    },
+    onSuccess: (res) => saved(res),
+    // A token that raced its expiry is refused again and the global dialog
+    // replays the PATCH: the domains were saved all the same, so move on.
+    onStepUpResumed: (replay) => saved(replay as IdpPatchResult | undefined),
   });
   const saving = saveM.pending;
   const error = saveM.error;

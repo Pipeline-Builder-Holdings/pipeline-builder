@@ -27,7 +27,7 @@ import { Router, type Request } from 'express';
 import { config } from '../config.js';
 import { parentOrgIdOf } from '../helpers/plugin-helpers.js';
 import { GenerationRun, type GenerationModelRequest } from '../services/ai-generation-run.js';
-import { getAvailableProviders, generatePluginConfig, streamPluginConfig } from '../services/ai-plugin-generation-service.js';
+import { AIEmptyOutputError, getAvailableProviders, generatePluginConfig, streamPluginConfig } from '../services/ai-plugin-generation-service.js';
 import { findSimilarPlugins } from '../services/similar-plugin-lookup.js';
 
 /**
@@ -128,7 +128,7 @@ export function createGeneratePluginRoutes(quotaService: QuotaService): Router {
       return sendBadRequest(res, validation.error);
     }
     const { prompt, provider, model, apiKey, providerRegion } = validation.value;
-    const run = new GenerationRun({ route: 'generate', orgId, userId, tier: tierOf(req), promptLength: prompt.length, log: ctx.log });
+    const run = new GenerationRun({ route: 'generate', orgId, userId, tier: tierOf(req), promptLength: prompt.length });
     const signal = clientAbortSignal(res);
 
     const modelRequest: GenerationModelRequest = { provider, model, apiKey, providerRegion };
@@ -173,7 +173,7 @@ export function createGeneratePluginRoutes(quotaService: QuotaService): Router {
       return sendBadRequest(res, validation.error);
     }
     const { prompt, provider, model, apiKey, providerRegion } = validation.value;
-    const run = new GenerationRun({ route: 'generate-stream', orgId, userId, tier: tierOf(req), promptLength: prompt.length, log: ctx.log });
+    const run = new GenerationRun({ route: 'generate-stream', orgId, userId, tier: tierOf(req), promptLength: prompt.length });
 
     const modelRequest: GenerationModelRequest = { provider, model, apiKey, providerRegion };
     await withAiCallReservation(reservation(req, orgId, res, ctx.log.bind(null, 'WARN'), run, modelRequest), async (slot) => {
@@ -195,22 +195,23 @@ export function createGeneratePluginRoutes(quotaService: QuotaService): Router {
         }
         if (sse.aborted()) return { completed: false as const };
         const final = await result.final;
+        // The provider answered with nothing usable: a failure, exactly as the JSON
+        // route answers it — the stream ends in an error event, never a bare [DONE].
+        // The slot stays kept (it was consumed when the request was sent).
+        if (!final) throw new AIEmptyOutputError();
         const usage = await result.usage;
-        if (final) {
-          const draftId = await issueAiDraftId({ orgId, userId, feature: 'plugin-generate' });
-          sse.send({
-            type: 'done',
-            data: { ...final, similarPlugins, usage, servedBy: result.servedBy, promptVersion: result.promptVersion, ...(draftId ? { draftId } : {}) },
-          });
-        }
-        return { completed: true as const, usage, empty: !final };
+        const draftId = await issueAiDraftId({ orgId, userId, feature: 'plugin-generate' });
+        sse.send({
+          type: 'done',
+          data: { ...final, similarPlugins, usage, servedBy: result.servedBy, promptVersion: result.promptVersion, ...(draftId ? { draftId } : {}) },
+        });
+        return { completed: true as const, usage };
       });
 
       // The slot needs no handling here: it was marked consumed when the request
-      // was sent, so a COMPLETED stream keeps it even when the final output is
-      // empty/unparseable, and so does an abort after the send.
+      // was sent, so a completed stream keeps it, and so does an abort after the send.
       if (outcome.completed) {
-        run.succeed(outcome.usage, { emptyOutput: outcome.empty });
+        run.succeed(outcome.usage);
         sse.done();
       } else {
         // The client left before the final output: refund — a no-op once the

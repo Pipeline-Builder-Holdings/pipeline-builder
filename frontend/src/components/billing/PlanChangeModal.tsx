@@ -17,6 +17,8 @@ interface PlanChangeModalProps {
   interval: BillingInterval;
   /** True when the target sits below the current plan — warrants a caps/features warning. */
   isDowngrade: boolean;
+  /** The target IS the current plan: only the billing interval changes. */
+  cadenceOnly?: boolean;
   loading: boolean;
   onConfirm: () => void;
   onClose: () => void;
@@ -45,6 +47,7 @@ export function PlanChangeModal({
   currentPlanName,
   interval,
   isDowngrade,
+  cadenceOnly = false,
   loading,
   onConfirm,
   onClose,
@@ -72,13 +75,13 @@ export function PlanChangeModal({
   const discounted = preview !== null && preview.discountCents > 0;
   return (
     <Modal
-      title={`Switch to ${targetPlan.name}?`}
+      title={cadenceOnly ? `Switch to ${interval} billing?` : `Switch to ${targetPlan.name}?`}
       onClose={onClose}
       footer={
         <ModalFooter
           onCancel={onClose}
           onConfirm={onConfirm}
-          confirmLabel={isDowngrade ? 'Downgrade plan' : 'Switch plan'}
+          confirmLabel={cadenceOnly ? 'Switch billing' : isDowngrade ? 'Downgrade plan' : 'Switch plan'}
           confirmVariant={isDowngrade ? 'danger' : 'primary'}
           loading={loading}
         />
@@ -86,8 +89,14 @@ export function PlanChangeModal({
     >
       <div className="space-y-4">
         <p className="text-sm text-fg">
-          You&apos;re changing your plan from <strong>{currentPlanName}</strong> to{' '}
-          <strong>{targetPlan.name}</strong>
+          {cadenceOnly ? (
+            <>You&apos;re moving your <strong>{currentPlanName}</strong> plan to {interval} billing</>
+          ) : (
+            <>
+              You&apos;re changing your plan from <strong>{currentPlanName}</strong> to{' '}
+              <strong>{targetPlan.name}</strong>
+            </>
+          )}
           {discounted ? (
             <>
               {' '}at{' '}

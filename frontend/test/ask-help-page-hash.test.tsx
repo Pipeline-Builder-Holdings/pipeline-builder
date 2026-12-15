@@ -98,4 +98,23 @@ describe('Help page — a topic link while mounted', () => {
     rerender(<HelpPage />);
     expect(search().value).toBe('');
   });
+
+  it("the page's own `?q=` write does not re-follow the hash and wipe the search", async () => {
+    window.history.replaceState(null, '', '/dashboard/help#topic-authentication');
+    const { rerender } = await renderHelp();
+    fireEvent.change(search(), { target: { value: 'compliance' } });
+    // The mirror effect wrote `?q=compliance` (keeping the hash); Next echoes it
+    // back as a query change and a routeChangeComplete.
+    expect(mockRouter.replace).toHaveBeenCalled();
+    mockRouter.query = { q: 'compliance' };
+    rerender(<HelpPage />);
+    await navigate('routeChangeComplete', '/dashboard/help?q=compliance#topic-authentication');
+    expect(search().value).toBe('compliance');
+  });
+
+  it('a malformed `#topic-…` escape is ignored instead of crashing the page', async () => {
+    await renderHelp();
+    await navigate('hashChangeComplete', '/dashboard/help#topic-%E0%A4%A');
+    expect(search()).toBeInTheDocument();
+  });
 });

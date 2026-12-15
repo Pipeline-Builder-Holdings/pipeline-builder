@@ -33,7 +33,7 @@ import TriagePage from '../pages/dashboard/triage';
 
 describe('triage — DLQ replay', () => {
   it('drops the Replay button once the job is re-enqueued, even when the refresh still lists it', async () => {
-    mockAuthGuard({ can: () => true });
+    mockAuthGuard({ user: { id: 'u', organizationId: 'o', permissions: ['plugins:write'] }, can: () => true });
     // The same (cached) answer before and after the replay.
     getQueueTriage.mockResolvedValue({ success: true, data: { totalFailed: 1, groups: [{
       category: 'other', count: 1, pluginNames: ['scan'],
@@ -51,7 +51,7 @@ describe('triage — DLQ replay', () => {
   });
 
   it('tells assistive tech whether a category is expanded', async () => {
-    mockAuthGuard({ can: () => true });
+    mockAuthGuard({ user: { id: 'u', organizationId: 'o', permissions: ['plugins:write'] }, can: () => true });
     getQueueTriage.mockResolvedValue({ success: true, data: { totalFailed: 1, groups: [{
       category: 'timeout', count: 1, pluginNames: ['scan'],
       samples: [{ id: 'q-1', pluginName: 'scan', version: null, error: 'slow', failedAt: null, source: 'queue' }],
@@ -61,5 +61,18 @@ describe('triage — DLQ replay', () => {
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('a read-only session still sees the triage (a GET), without a Replay it could not make', async () => {
+    // Read-only: the raw permission is held, but can() refuses every mutation permission.
+    mockAuthGuard({ user: { id: 'u', organizationId: 'o', permissions: ['plugins:write'] }, isReadOnly: true, can: () => false });
+    getQueueTriage.mockResolvedValue({ success: true, data: { totalFailed: 1, groups: [{
+      category: 'other', count: 1, pluginNames: ['scan'],
+      samples: [{ id: 'dlq-2', pluginName: 'scan', version: null, error: 'boom', failedAt: null, source: 'dlq' }],
+    }] } });
+    render(<TriagePage />);
+    fireEvent.click(await screen.findByText(/1 failure$/));
+    expect(await screen.findByText('boom')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Replay' })).not.toBeInTheDocument();
   });
 });

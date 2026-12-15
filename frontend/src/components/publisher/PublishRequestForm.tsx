@@ -150,7 +150,9 @@ export function PublishRequestForm({ pluginId, onSubmitted }: Props) {
   const previewValues = isNewListing
     ? applyCatalogEdits(draft.metadata, edits)
     : applyCatalogEdits(
-      draft.metadata.map((f) => ({ field: f.field, value: f.current ?? f.value })),
+      // The LIVE listing's value — even when it is empty: an unaccepted
+      // detected value must not show on a card that will keep the current one.
+      draft.metadata.map((f) => ({ field: f.field, value: f.current !== undefined ? f.current : f.value })),
       offerEdits,
     );
 

@@ -51,7 +51,7 @@ function currentWeights(): Record<string, number> {
  *
  * MODEL-CLASS WEIGHTING is OFF by default: with `AI_MODEL_WEIGHTS` unset every
  * model weighs 1. Matching, first hit wins:
- *  1. a key equal to the PROVIDER id (`"platform-bedrock": 0`, `"bedrock": 2`);
+ *  1. a key equal to the PROVIDER id (`"platform-bedrock": 0`, `"amazon-bedrock": 2`);
  *  2. the LONGEST key contained in the model id (`"opus": 3` matches
  *     `claude-opus-4-1`; `"sonnet": 1`, `"haiku": 1`).
  * No match → 1. A weight of 0 means the call reserves nothing (it is still

@@ -386,6 +386,14 @@ describe('resolveModelSelection (a service)', () => {
     expect(caught(() => resolveModelSelection({ provider: 'amazon-bedrock' }))).toMatchObject({ statusCode: 400, message: expect.stringContaining('needs an API key') });
   });
 
+  it('an unknown provider without a key is the caller\'s mistake (400), not a server fault', async () => {
+    bedrockPlatform();
+    const { resolveModelSelection } = await serviceImport();
+    expect(caught(() => resolveModelSelection({ provider: 'nope' }))).toMatchObject({
+      statusCode: 400, code: 'VALIDATION_ERROR', message: expect.stringContaining('Unknown AI provider "nope"'),
+    });
+  });
+
   it('refuses a model or a key without a provider', async () => {
     bedrockPlatform();
     const { resolveModelSelection } = await serviceImport();

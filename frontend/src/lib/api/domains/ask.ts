@@ -51,22 +51,26 @@ export interface AskStreamOptions {
  * Platform model cannot serve opens straight into help topics instead of
  * inviting a question that will fail.
  *
- * The server PREDICTS this from configuration (the Platform model's switch and
- * schedule window) rather than probing the model, so `available: true` means
- * "no reason to think it is off" — a turn can still fail, and that failure
- * carries its own explanation.
+ * The server PREDICTS this from configuration (the org's AI switch, Ask's own
+ * schedule window and the Platform model's) rather than probing the model, so
+ * `available: true` means "no reason to think it is off" — a turn can still
+ * fail, and that failure carries its own explanation.
  */
 export type AskAvailability =
-  | { readonly available: true }
+  | {
+    readonly available: true;
+    /** When Ask's own window closes (ISO). Present only while a scheduled window is open. */
+    readonly closesAt?: string;
+  }
   | {
     readonly available: false;
     readonly reason: AskUnavailableReason;
     /** A ready sentence for the user, with times already stated in the schedule's timezone. */
     readonly message: string;
-    /** When the Platform model's window reopens (ISO time). Present for `scheduled-off` only. */
+    /** When the window that closed reopens (ISO): Ask's for `ask-scheduled-off`, the Platform model's for `scheduled-off`. */
     readonly resumesAt?: string;
-    /** Set (to `true`) for `own-key-only` / `scheduled-off`: a turn must name a provider and key. */
-    readonly requiresProvider?: true;
+    /** True for `own-key-only` / `scheduled-off` (a turn must name a provider and key); false for `ask-scheduled-off`. */
+    readonly requiresProvider?: boolean;
   };
 
 /**
@@ -76,9 +80,13 @@ export type AskAvailability =
  * - `scheduled-off` — the Platform model is outside its window and returns by
  *   itself (`resumesAt`); a provider can be chosen meanwhile;
  * - `disabled`      — the organization's administrators turned AI off
- *   (`AI_DISABLED`); it returns only when one turns it back on in Settings.
+ *   (`AI_DISABLED`); it returns only when one turns it back on in Settings;
+ * - `ask-scheduled-off` — Ask itself is outside its own window
+ *   (`ASK_AGENT_SCHEDULE_*`); no provider or key opens it, and it returns by itself
+ *   (`resumesAt`). Help topics stay available.
  */
 type AskUnavailableReason =
+  | 'ask-scheduled-off'
   | 'own-key-only'
   | 'scheduled-off'
   | 'disabled';
@@ -90,9 +98,9 @@ type AskUnavailableReason =
 export function askApi(core: ApiCore) {
   return {
     /**
-     * Whether the assistant can answer right now on the Platform model. Cheap and
-     * side-effect free: the server reads CONFIGURATION only (the AI switch and
-     * the Platform model's window).
+     * Whether the assistant can answer right now. Cheap and side-effect free:
+     * the server reads CONFIGURATION only (the AI switch, Ask's window and the
+     * Platform model's).
      */
     getAskAvailability: async () =>
       core.request<ApiResponse<AskAvailability>>('/api/ask-agent/availability'),

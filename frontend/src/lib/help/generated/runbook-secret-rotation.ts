@@ -318,7 +318,12 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "fresh one takes its place: bash bash deploy/bin/token-signing-keys.sh deploy/<target>/certs --rotate"
+          "content": "fresh one takes its place:"
+        },
+        {
+          "type": "code",
+          "content": "bash deploy/bin/token-signing-keys.sh deploy/<target>/certs --rotate",
+          "language": "bash"
         },
         {
           "type": "list",
@@ -328,7 +333,12 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "window — without it every live session dies at the cutover): bash # deploy/<target>/.env TOKEN_SIGNING_KEY_PREVIOUS_FILE=/etc/pipeline-builder/keys/token-signing-previous.key"
+          "content": "window — without it every live session dies at the cutover):"
+        },
+        {
+          "type": "code",
+          "content": "# deploy/<target>/.env\nTOKEN_SIGNING_KEY_PREVIOUS_FILE=/etc/pipeline-builder/keys/token-signing-previous.key",
+          "language": "bash"
         },
         {
           "type": "list",
@@ -338,7 +348,12 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "or reads it: bash # k8s targets . deploy/bin/k8s-resources.sh pb_create_token_signing_secret deploy/<target>/certs/token-signing/token-signing.key \\ deploy/<target>/certs/token-signing/token-signing-previous.key kubectl -n pipeline-builder rollout restart deploy/platform # docker cd deploy/local/docker && docker compose up -d --force-recreate platform"
+          "content": "or reads it:"
+        },
+        {
+          "type": "code",
+          "content": "# k8s targets\n. deploy/bin/k8s-resources.sh\npb_create_token_signing_secret deploy/<target>/certs/token-signing/token-signing.key \\\n  deploy/<target>/certs/token-signing/token-signing-previous.key\nkubectl -n pipeline-builder rollout restart deploy/platform\n# docker\ncd deploy/local/docker && docker compose up -d --force-recreate platform",
+          "language": "bash"
         },
         {
           "type": "list",
@@ -347,8 +362,9 @@ export const runbookSecretRotationTopic: HelpTopic = {
           ]
         },
         {
-          "type": "text",
-          "content": "bash curl -sk https://<host>/.well-known/jwks.json | jq '.keys[].kid' # two entries"
+          "type": "code",
+          "content": "curl -sk https://<host>/.well-known/jwks.json | jq '.keys[].kid'   # two entries",
+          "language": "bash"
         },
         {
           "type": "list",
@@ -395,8 +411,13 @@ export const runbookSecretRotationTopic: HelpTopic = {
           ]
         },
         {
+          "type": "code",
+          "content": "KEY=$(aws kms create-key --key-spec ECC_NIST_P256 --key-usage SIGN_VERIFY \\\n  --query KeyMetadata.KeyId --output text)\naws kms create-alias --alias-name alias/pipeline-builder-token-signing-next \\\n  --target-key-id \"$KEY\"",
+          "language": "bash"
+        },
+        {
           "type": "text",
-          "content": "bash KEY=$(aws kms create-key --key-spec ECC_NIST_P256 --key-usage SIGN_VERIFY \\ --query KeyMetadata.KeyId --output text) aws kms create-alias --alias-name alias/pipeline-builder-token-signing-next \\ --target-key-id \"$KEY\"  Grant platform's role kms:Sign + kms:GetPublicKey on it, and keep kms:GetPublicKey on the current key — platform reads the retiring key's public half to keep publishing its kid. The deploy's own grant is scoped to the one key it created, so extend it by hand: on eks edit the <cluster>-eks-token-signing policy (setup.sh reuses an existing policy as-is), on ec2 attach a policy to the instance role (the stack's pipeline-builder-token-signing-kms policy names only the stack's key). Always reference keys by alias, never by ARN — an ARN embeds the AWS account id, which must never reach config, logs, a token or the JWKS."
+          "content": "Grant platform's role kms:Sign + kms:GetPublicKey on it, and keep kms:GetPublicKey on the current key — platform reads the retiring key's public half to keep publishing its kid. The deploy's own grant is scoped to the one key it created, so extend it by hand: on eks edit the <cluster>-eks-token-signing policy (setup.sh reuses an existing policy as-is), on ec2 attach a policy to the instance role (the stack's pipeline-builder-token-signing-kms policy names only the stack's key). Always reference keys by alias, never by ARN — an ARN embeds the AWS account id, which must never reach config, logs, a token or the JWKS."
         },
         {
           "type": "list",
@@ -502,7 +523,12 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "aside and its PUBLIC half stays in the bundle: bash bash deploy/bin/service-signing-keys.sh deploy/<target>/certs --rotate billing"
+          "content": "aside and its PUBLIC half stays in the bundle:"
+        },
+        {
+          "type": "code",
+          "content": "bash deploy/bin/service-signing-keys.sh deploy/<target>/certs --rotate billing",
+          "language": "bash"
         },
         {
           "type": "list",
@@ -531,8 +557,9 @@ export const runbookSecretRotationTopic: HelpTopic = {
           ]
         },
         {
-          "type": "text",
-          "content": "bash kubectl -n pipeline-builder create secret generic service-key-bundle \\ --from-file=bundle.json=deploy/<target>/certs/service-keys/bundle.json \\ --dry-run=client -o yaml | kubectl apply -f -"
+          "type": "code",
+          "content": "kubectl -n pipeline-builder create secret generic service-key-bundle \\\n  --from-file=bundle.json=deploy/<target>/certs/service-keys/bundle.json \\\n  --dry-run=client -o yaml | kubectl apply -f -",
+          "language": "bash"
         },
         {
           "type": "list",
@@ -541,8 +568,13 @@ export const runbookSecretRotationTopic: HelpTopic = {
           ]
         },
         {
+          "type": "code",
+          "content": "kubectl -n pipeline-builder create secret generic service-key-billing \\\n  --from-file=service.key=deploy/<target>/certs/service-keys/billing.key \\\n  --dry-run=client -o yaml | kubectl apply -f -\nkubectl -n pipeline-builder rollout restart deploy/billing",
+          "language": "bash"
+        },
+        {
           "type": "text",
-          "content": "bash kubectl -n pipeline-builder create secret generic service-key-billing \\ --from-file=service.key=deploy/<target>/certs/service-keys/billing.key \\ --dry-run=client -o yaml | kubectl apply -f - kubectl -n pipeline-builder rollout restart deploy/billing  docker: docker compose up -d --force-recreate billing."
+          "content": "docker: docker compose up -d --force-recreate billing."
         },
         {
           "type": "list",
@@ -562,7 +594,12 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "bundle as in step 2: bash bash deploy/bin/service-signing-keys.sh deploy/<target>/certs --finish billing"
+          "content": "bundle as in step 2:"
+        },
+        {
+          "type": "code",
+          "content": "bash deploy/bin/service-signing-keys.sh deploy/<target>/certs --finish billing",
+          "language": "bash"
         },
         {
           "type": "text",
@@ -690,8 +727,9 @@ export const runbookSecretRotationTopic: HelpTopic = {
           ]
         },
         {
-          "type": "text",
-          "content": "bash . deploy/bin/gen-env-secrets.sh pb_rotate_env_secret deploy/<target>/.env SECRET_ENCRYPTION_KEY hex"
+          "type": "code",
+          "content": ". deploy/bin/gen-env-secrets.sh\npb_rotate_env_secret deploy/<target>/.env SECRET_ENCRYPTION_KEY hex",
+          "language": "bash"
         },
         {
           "type": "list",
@@ -711,7 +749,16 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "the same key material and per-org KMS setting: bash # k8s targets kubectl -n pipeline-builder exec deploy/platform -- node scripts/reencrypt-secrets.js # docker docker compose exec platform node scripts/reencrypt-secrets.js  It walks every org, every IdP config, every authenticator enrolment and the SAML SP keys, decrypts each through the fallback and rewrites under the current key, then calls the pipeline service's connector-signing-key re-encrypt and the plugin service's secret re-encrypt (a failure of either also makes it exit 1). It takes no arguments and refuses any, and records the run as one admin.secrets.reencrypt audit event. It exits non-zero and lists each row it could not decrypt — such a row's secret was written under a key you no longer have and must be re-entered by the org admin (AI keys: Settings → AI providers; SSO: Admin → org → IdP). Re-run until it reports failures: 0."
+          "content": "the same key material and per-org KMS setting:"
+        },
+        {
+          "type": "code",
+          "content": "# k8s targets\nkubectl -n pipeline-builder exec deploy/platform -- node scripts/reencrypt-secrets.js\n# docker\ndocker compose exec platform node scripts/reencrypt-secrets.js",
+          "language": "bash"
+        },
+        {
+          "type": "text",
+          "content": "It walks every org, every IdP config, every authenticator enrolment and the SAML SP keys, decrypts each through the fallback and rewrites under the current key, then calls the pipeline service's connector-signing-key re-encrypt and the plugin service's secret re-encrypt (a failure of either also makes it exit 1). It takes no arguments and refuses any, and records the run as one admin.secrets.reencrypt audit event. It exits non-zero and lists each row it could not decrypt — such a row's secret was written under a key you no longer have and must be re-entered by the org admin (AI keys: Settings → AI providers; SSO: Admin → org → IdP). Re-run until it reports failures: 0."
         },
         {
           "type": "list",
@@ -872,8 +919,9 @@ export const runbookSecretRotationTopic: HelpTopic = {
           "content": "DB_REPLICATION_PASSWORD_PREVIOUS key, so pb_rotate_env_secret refuses this one; write the value directly:"
         },
         {
-          "type": "text",
-          "content": "bash . deploy/bin/gen-env-secrets.sh pb_set_env_value deploy/<target>/.env DB_REPLICATION_PASSWORD \"$(openssl rand -base64 32 | tr -d '=+/')\""
+          "type": "code",
+          "content": ". deploy/bin/gen-env-secrets.sh\npb_set_env_value deploy/<target>/.env DB_REPLICATION_PASSWORD \"$(openssl rand -base64 32 | tr -d '=+/')\"",
+          "language": "bash"
         },
         {
           "type": "list",
@@ -886,8 +934,9 @@ export const runbookSecretRotationTopic: HelpTopic = {
           "content": "restart nothing — the role's password is changed with SQL, not by a restart:"
         },
         {
-          "type": "text",
-          "content": "bash kubectl exec -n pipeline-builder deploy/postgres -c postgres -- \\ psql -U \"$POSTGRES_USER\" -d postgres -c \\ \"ALTER ROLE \\\"$DB_REPLICATION_USER\\\" WITH PASSWORD '$DB_REPLICATION_PASSWORD'\""
+          "type": "code",
+          "content": "kubectl exec -n pipeline-builder deploy/postgres -c postgres -- \\\n  psql -U \"$POSTGRES_USER\" -d postgres -c \\\n  \"ALTER ROLE \\\"$DB_REPLICATION_USER\\\" WITH PASSWORD '$DB_REPLICATION_PASSWORD'\"",
+          "language": "bash"
         },
         {
           "type": "text",
@@ -914,8 +963,9 @@ export const runbookSecretRotationTopic: HelpTopic = {
           "content": "container clones again with the new credential:"
         },
         {
-          "type": "text",
-          "content": "bash kubectl delete pvc -n pipeline-builder postgres-replica-data-postgres-replica-0 kubectl delete pod -n pipeline-builder postgres-replica-0"
+          "type": "code",
+          "content": "kubectl delete pvc -n pipeline-builder postgres-replica-data-postgres-replica-0\nkubectl delete pod -n pipeline-builder postgres-replica-0",
+          "language": "bash"
         },
         {
           "type": "text",
@@ -929,7 +979,12 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "is left Released and will not bind to the new claim. Empty its directory on the node (/data/db-data/postgres-replica-<n> inside the minikube node, /opt/pipeline/pipeline-data/db-data/postgres-replica-<n> on the ec2 instance), then release it for the new claim: bash kubectl patch pv postgres-replica-pv-0 --type json \\ -p '[{\"op\":\"remove\",\"path\":\"/spec/claimRef\"}]'"
+          "content": "is left Released and will not bind to the new claim. Empty its directory on the node (/data/db-data/postgres-replica-<n> inside the minikube node, /opt/pipeline/pipeline-data/db-data/postgres-replica-<n> on the ec2 instance), then release it for the new claim:"
+        },
+        {
+          "type": "code",
+          "content": "kubectl patch pv postgres-replica-pv-0 --type json \\\n  -p '[{\"op\":\"remove\",\"path\":\"/spec/claimRef\"}]'",
+          "language": "bash"
         },
         {
           "type": "list",
@@ -956,8 +1011,9 @@ export const runbookSecretRotationTopic: HelpTopic = {
           "content": "creates a new slot; the old one stays and retains WAL forever, which is the failure mode max_slot_wal_keep_size and PostgresReplicationSlotRetainedBytes exist for:"
         },
         {
-          "type": "text",
-          "content": "bash kubectl exec -n pipeline-builder deploy/postgres -c postgres -- \\ psql -U \"$POSTGRES_USER\" -d postgres -c \\ \"SELECT slot_name, active, pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)) AS retained FROM pg_replication_slots\""
+          "type": "code",
+          "content": "kubectl exec -n pipeline-builder deploy/postgres -c postgres -- \\\n  psql -U \"$POSTGRES_USER\" -d postgres -c \\\n  \"SELECT slot_name, active, pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)) AS retained FROM pg_replication_slots\"",
+          "language": "bash"
         },
         {
           "type": "text",
@@ -974,8 +1030,9 @@ export const runbookSecretRotationTopic: HelpTopic = {
           "content": "is Ready is not necessarily streaming:"
         },
         {
-          "type": "text",
-          "content": "bash kubectl exec -n pipeline-builder deploy/postgres -c postgres -- \\ psql -U \"$POSTGRES_USER\" -d postgres -c \"SELECT client_addr, state, sync_state FROM pg_stat_replication\""
+          "type": "code",
+          "content": "kubectl exec -n pipeline-builder deploy/postgres -c postgres -- \\\n  psql -U \"$POSTGRES_USER\" -d postgres -c \"SELECT client_addr, state, sync_state FROM pg_stat_replication\"",
+          "language": "bash"
         },
         {
           "type": "text",
@@ -1008,7 +1065,12 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "first. It now accepts old and new. bash kubectl -n pipeline-builder patch secret alertmanager-relay -p \\ \"{\\\"stringData\\\":{\\\"ALERT_WEBHOOK_INSTANCE_TOKEN\\\":\\\"$NEW\\\",\\\"ALERT_WEBHOOK_INSTANCE_TOKEN_PREVIOUS\\\":\\\"$OLD\\\"}}\" kubectl -n pipeline-builder rollout restart deploy/ops-center"
+          "content": "first. It now accepts old and new."
+        },
+        {
+          "type": "code",
+          "content": "kubectl -n pipeline-builder patch secret alertmanager-relay -p \\\n  \"{\\\"stringData\\\":{\\\"ALERT_WEBHOOK_INSTANCE_TOKEN\\\":\\\"$NEW\\\",\\\"ALERT_WEBHOOK_INSTANCE_TOKEN_PREVIOUS\\\":\\\"$OLD\\\"}}\"\nkubectl -n pipeline-builder rollout restart deploy/ops-center",
+          "language": "bash"
         },
         {
           "type": "list",
@@ -1073,8 +1135,9 @@ export const runbookSecretRotationTopic: HelpTopic = {
           ]
         },
         {
-          "type": "text",
-          "content": "bash cd \"$(mktemp -d)\" openssl genrsa -out new.key 4096 openssl req -x509 -new -nodes -key new.key -sha256 -days 3650 \\ -subj \"/CN=pipeline-image-registry-token-issuer\" -out new.crt kubectl -n pipeline-builder get secret registry-token-secret \\ -o jsonpath='{.data.jwt-public\\.pem}' | base64 -d > old.crt cat new.crt old.crt > bundle.crt # NEW FIRST"
+          "type": "code",
+          "content": "cd \"$(mktemp -d)\"\nopenssl genrsa -out new.key 4096\nopenssl req -x509 -new -nodes -key new.key -sha256 -days 3650 \\\n  -subj \"/CN=pipeline-image-registry-token-issuer\" -out new.crt\nkubectl -n pipeline-builder get secret registry-token-secret \\\n  -o jsonpath='{.data.jwt-public\\.pem}' | base64 -d > old.crt\ncat new.crt old.crt > bundle.crt        # NEW FIRST",
+          "language": "bash"
         },
         {
           "type": "list",
@@ -1084,7 +1147,12 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "http-secret (the registry replicas' shared upload-session secret, which the registry Deployment requires), so carry it over unchanged: bash HTTP_SECRET=$(kubectl -n pipeline-builder get secret registry-token-secret \\ -o jsonpath='{.data.http-secret}' | base64 -d) kubectl -n pipeline-builder create secret generic registry-token-secret \\ --from-file=jwt-private.pem=new.key --from-file=jwt-public.pem=bundle.crt \\ --from-literal=http-secret=\"$HTTP_SECRET\" \\ --dry-run=client -o yaml | kubectl apply -f -"
+          "content": "http-secret (the registry replicas' shared upload-session secret, which the registry Deployment requires), so carry it over unchanged:"
+        },
+        {
+          "type": "code",
+          "content": "HTTP_SECRET=$(kubectl -n pipeline-builder get secret registry-token-secret \\\n  -o jsonpath='{.data.http-secret}' | base64 -d)\nkubectl -n pipeline-builder create secret generic registry-token-secret \\\n  --from-file=jwt-private.pem=new.key --from-file=jwt-public.pem=bundle.crt \\\n  --from-literal=http-secret=\"$HTTP_SECRET\" \\\n  --dry-run=client -o yaml | kubectl apply -f -",
+          "language": "bash"
         },
         {
           "type": "list",
@@ -1094,7 +1162,16 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "image-registry so it starts signing with the new key: bash kubectl -n pipeline-builder rollout restart deploy/registry kubectl -n pipeline-builder rollout status deploy/registry kubectl -n pipeline-builder rollout restart deploy/image-registry  docker: docker compose up -d --force-recreate registry then image-registry (mount certs/image-registry-jwt.crt = the bundle, …jwt.key = the new key)."
+          "content": "image-registry so it starts signing with the new key:"
+        },
+        {
+          "type": "code",
+          "content": "kubectl -n pipeline-builder rollout restart deploy/registry\nkubectl -n pipeline-builder rollout status  deploy/registry\nkubectl -n pipeline-builder rollout restart deploy/image-registry",
+          "language": "bash"
+        },
+        {
+          "type": "text",
+          "content": "docker: docker compose up -d --force-recreate registry then image-registry (mount certs/image-registry-jwt.crt = the bundle, …jwt.key = the new key)."
         },
         {
           "type": "list",
@@ -1113,8 +1190,9 @@ export const runbookSecretRotationTopic: HelpTopic = {
           ]
         },
         {
-          "type": "text",
-          "content": "bash kubectl -n pipeline-builder create secret generic registry-token-secret \\ --from-file=jwt-private.pem=new.key --from-file=jwt-public.pem=new.crt \\ --from-literal=http-secret=\"$HTTP_SECRET\" \\ --dry-run=client -o yaml | kubectl apply -f -"
+          "type": "code",
+          "content": "kubectl -n pipeline-builder create secret generic registry-token-secret \\\n  --from-file=jwt-private.pem=new.key --from-file=jwt-public.pem=new.crt \\\n  --from-literal=http-secret=\"$HTTP_SECRET\" \\\n  --dry-run=client -o yaml | kubectl apply -f -",
+          "language": "bash"
         },
         {
           "type": "list",
@@ -1197,7 +1275,12 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "embeds the AWS account id, which must never reach config): bash KEY=$(aws kms create-key --key-spec ECC_NIST_P256 --key-usage SIGN_VERIFY \\ --description \"pipeline-builder plugin-image signing\" \\ --query KeyMetadata.KeyId --output text) aws kms create-alias --alias-name alias/pipeline-builder-plugin-signing \\ --target-key-id \"$KEY\""
+          "content": "embeds the AWS account id, which must never reach config):"
+        },
+        {
+          "type": "code",
+          "content": "KEY=$(aws kms create-key --key-spec ECC_NIST_P256 --key-usage SIGN_VERIFY \\\n  --description \"pipeline-builder plugin-image signing\" \\\n  --query KeyMetadata.KeyId --output text)\naws kms create-alias --alias-name alias/pipeline-builder-plugin-signing \\\n  --target-key-id \"$KEY\"",
+          "language": "bash"
         },
         {
           "type": "list",
@@ -1236,8 +1319,9 @@ export const runbookSecretRotationTopic: HelpTopic = {
           ]
         },
         {
-          "type": "text",
-          "content": "bash PLUGIN_SIGNING_MODE=kms PLUGIN_SIGNING_KMS_KEY_ID=alias/pipeline-builder-plugin-signing"
+          "type": "code",
+          "content": "PLUGIN_SIGNING_MODE=kms\nPLUGIN_SIGNING_KMS_KEY_ID=alias/pipeline-builder-plugin-signing",
+          "language": "bash"
         },
         {
           "type": "list",
@@ -1525,7 +1609,16 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "material and per-org KMS setting): bash # k8s targets kubectl -n pipeline-builder exec deploy/pipeline -- node scripts/reencrypt-runner-keys.js # docker docker compose exec pipeline node scripts/reencrypt-runner-keys.js # one org only docker compose exec pipeline node scripts/reencrypt-runner-keys.js --org <orgId>  (The image puts lib/ at /app, so the repo's lib/scripts/ is scripts/ in the container.) The only argument it accepts is --org <orgId> (or --org=<orgId>), once, with a 24-character hex organization id; any other argument — a typo included — is refused with exit 1 before anything runs, so a mistyped --org never silently widens the run to every org. Without --org it re-wraps every non-retired row under the current master, decrypting through SECRET_ENCRYPTION_KEY_PREVIOUS where needed. --org reads with the org's current provider, then the shared one. It does not know the org's previous KMS config, so it can't read rows still wrapped under an old CMK; only the org KMS config PUT/DELETE passes that config to the job. It reports scanned, reencrypted and failures (org id and key id per failed row; a failed row is left untouched), rewrites each row in its own transaction, and exits 0 only when no row failed. It audits pipeline.runner.key.reencrypt: the script is not the service, so it writes that event to the pipeline service's durable audit spool in Redis (awaited before it exits), and the running pipeline replicas deliver it to platform. With no Redis configured the event is only logged."
+          "content": "material and per-org KMS setting):"
+        },
+        {
+          "type": "code",
+          "content": "# k8s targets\nkubectl -n pipeline-builder exec deploy/pipeline -- node scripts/reencrypt-runner-keys.js\n# docker\ndocker compose exec pipeline node scripts/reencrypt-runner-keys.js\n# one org only\ndocker compose exec pipeline node scripts/reencrypt-runner-keys.js --org <orgId>",
+          "language": "bash"
+        },
+        {
+          "type": "text",
+          "content": "(The image puts lib/ at /app, so the repo's lib/scripts/ is scripts/ in the container.) The only argument it accepts is --org <orgId> (or --org=<orgId>), once, with a 24-character hex organization id; any other argument — a typo included — is refused with exit 1 before anything runs, so a mistyped --org never silently widens the run to every org. Without --org it re-wraps every non-retired row under the current master, decrypting through SECRET_ENCRYPTION_KEY_PREVIOUS where needed. --org reads with the org's current provider, then the shared one. It does not know the org's previous KMS config, so it can't read rows still wrapped under an old CMK; only the org KMS config PUT/DELETE passes that config to the job. It reports scanned, reencrypted and failures (org id and key id per failed row; a failed row is left untouched), rewrites each row in its own transaction, and exits 0 only when no row failed. It audits pipeline.runner.key.reencrypt: the script is not the service, so it writes that event to the pipeline service's durable audit spool in Redis (awaited before it exits), and the running pipeline replicas deliver it to platform. With no Redis configured the event is only logged."
         },
         {
           "type": "text",
@@ -1852,7 +1945,21 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "rotating. Open a shell on the database — the credentials are the ones the container already holds, exactly as in its own readiness probe: bash # k8s targets kubectl -n pipeline-builder exec -it deploy/mongodb -- bash -c \\ 'mongosh --host localhost:27017 --username \"$MONGO_INITDB_ROOT_USERNAME\" \\ --password \"$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin platform' # docker cd deploy/local/docker && docker compose exec mongodb bash -c \\ 'mongosh --host localhost:27017 --username \"$MONGO_INITDB_ROOT_USERNAME\" \\ --password \"$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin platform'  Then, at the mongosh prompt — all three, or just the purpose you are rotating. Dropping only signing leaves encryption and the test marker untouched: javascript db.saml_sp_keys.deleteMany({}) // rotate all three db.saml_sp_keys.deleteOne({ _id: 'signing' }) // or just one purpose"
+          "content": "rotating. Open a shell on the database — the credentials are the ones the container already holds, exactly as in its own readiness probe:"
+        },
+        {
+          "type": "code",
+          "content": "# k8s targets\nkubectl -n pipeline-builder exec -it deploy/mongodb -- bash -c \\\n  'mongosh --host localhost:27017 --username \"$MONGO_INITDB_ROOT_USERNAME\" \\\n     --password \"$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin platform'\n# docker\ncd deploy/local/docker && docker compose exec mongodb bash -c \\\n  'mongosh --host localhost:27017 --username \"$MONGO_INITDB_ROOT_USERNAME\" \\\n     --password \"$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin platform'",
+          "language": "bash"
+        },
+        {
+          "type": "text",
+          "content": "Then, at the mongosh prompt — all three, or just the purpose you are rotating. Dropping only signing leaves encryption and the test marker untouched:"
+        },
+        {
+          "type": "code",
+          "content": "db.saml_sp_keys.deleteMany({})                  // rotate all three\ndb.saml_sp_keys.deleteOne({ _id: 'signing' })   // or just one purpose",
+          "language": "javascript"
         },
         {
           "type": "list",
@@ -1862,7 +1969,12 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "per-process cache is what makes the restart mandatory; without it, replicas keep serving the deleted keys until they happen to recycle. bash kubectl -n pipeline-builder rollout restart deploy/platform # docker cd deploy/local/docker && docker compose up -d --force-recreate platform"
+          "content": "per-process cache is what makes the restart mandatory; without it, replicas keep serving the deleted keys until they happen to recycle."
+        },
+        {
+          "type": "code",
+          "content": "kubectl -n pipeline-builder rollout restart deploy/platform\n# docker\ncd deploy/local/docker && docker compose up -d --force-recreate platform",
+          "language": "bash"
         },
         {
           "type": "list",
@@ -1872,7 +1984,12 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Generated SAML service-provider key once per purpose — and read the new certificate back: bash curl -sk \"https://<host>/api/auth/sso/<orgId>/saml/metadata\" | grep -c X509Certificate"
+          "content": "Generated SAML service-provider key once per purpose — and read the new certificate back:"
+        },
+        {
+          "type": "code",
+          "content": "curl -sk \"https://<host>/api/auth/sso/<orgId>/saml/metadata\" | grep -c X509Certificate",
+          "language": "bash"
         },
         {
           "type": "list",

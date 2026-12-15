@@ -1116,6 +1116,14 @@ describe('stakeholder report routes', () => {
       expect(mockAttachSummary).toHaveBeenCalledTimes(2);
     });
 
+    it('with the org\'s AI settings unreadable, the draft answers its own `unavailable` refusal (a 200), not an error', async () => {
+      store.requireRun.mockResolvedValue(run());
+      mockAccess.mockRejectedValueOnce(Object.assign(new Error('The organization\'s AI settings could not be read'), { name: 'AIConfigurationError', statusCode: 503 }));
+      await expect(draft({ provider: 'openai' })).resolves.not.toThrow();
+      expect(mockSendBadRequest).not.toHaveBeenCalled();
+      expect(mockAttachSummary).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ provider: 'openai' }), expect.anything());
+    });
+
     /** The store refuses the write after publish, but only AFTER the provider call. */
     it('409s on a published run WITHOUT drafting (no AI call, no aiCalls unit spent)', async () => {
       store.requireRun.mockResolvedValue(run({ status: 'published', publishedAt: NOW }));

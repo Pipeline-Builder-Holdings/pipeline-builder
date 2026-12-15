@@ -64,10 +64,12 @@ export default function SupportPage() {
   // The ACCOUNT's one-time incident balance — read whether or not the org holds
   // a support add-on, because an incident is exactly the door for an org that
   // holds none. `messages:read` like this page; a team member sees the root's.
+  // Not before the session is ready: a read sent without it fails, and the
+  // empty deps would never send it again.
   const incidents = useFetch(async (signal) => {
     const res = await api.getSupportIncidentBalance({ signal });
     return res.data?.balance ?? 0;
-  }, []);
+  }, [], { enabled: isReady });
 
   const [exportTruncated, setExportTruncated] = useState(false);
   const exportMutation = useMutation({

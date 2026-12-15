@@ -135,4 +135,11 @@ describe('verifyEmail — a newly verified BOOTSTRAP_SUPERADMIN_EMAILS address i
     expect(res.status).toHaveBeenCalledWith(400);
     expect(mockMaybePromote).not.toHaveBeenCalled();
   });
+
+  it('400s a request with no parsed body (Express 5 leaves req.body undefined) instead of throwing', async () => {
+    const res = makeRes();
+    await (verifyEmail as any)({}, res).catch(() => undefined);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(mockVerifyWithToken).not.toHaveBeenCalled();
+  });
 });

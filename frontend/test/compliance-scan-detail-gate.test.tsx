@@ -110,3 +110,19 @@ it('says the entity results failed to load, with a retry, instead of "No audit e
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   expect(await screen.findByText('No audit entries for this scan.')).toBeInTheDocument();
 });
+
+it('a refused entity-results read (success: false) is an error, not "No audit entries"', async () => {
+  getComplianceAuditLog.mockResolvedValueOnce({ success: false, message: 'results refused' });
+  render(<ScanDetail scanId="scan-1" onBack={jest.fn<AnyFn>()} />);
+  expect(await screen.findByText(/results refused/)).toBeInTheDocument();
+  expect(screen.queryByText('No audit entries for this scan.')).not.toBeInTheDocument();
+});
+
+it('hands the entity-results read its abort signal, so a superseded page read stops on the wire', async () => {
+  render(<ScanDetail scanId="scan-1" onBack={jest.fn<AnyFn>()} />);
+  await waitFor(() => expect(getComplianceAuditLog).toHaveBeenCalled());
+  expect(getComplianceAuditLog).toHaveBeenCalledWith(
+    expect.objectContaining({ scanId: 'scan-1' }),
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  );
+});

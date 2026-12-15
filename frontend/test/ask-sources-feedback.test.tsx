@@ -24,7 +24,7 @@ import { BookOpen } from 'lucide-react';
 jest.mock('@/hooks/useAuthGuard', () => require('./helpers/pageMocks').authGuardModule());
 jest.mock('@/hooks/useFeatures', () => ({
   __esModule: true,
-  useFeatures: () => ({ askUiMode: 'ask-agent', isLoaded: true, isEnabled: () => true }),
+  useFeatures: () => ({ askAgentEnabled: true, isLoaded: true, isEnabled: () => true }),
 }));
 
 const askAgentStream = jest.fn<AnyFn>();
@@ -87,7 +87,7 @@ async function ask() {
 }
 
 
-/** Render the panel and wait for its AI choice to settle: Send stays disabled until it does (plan v4 §4b). */
+/** Render the panel and wait for its AI choice to settle: Send stays disabled until it does. */
 async function renderReady(ui: Parameters<typeof render>[0]) {
   const view = render(ui);
   await waitFor(() => expect(screen.getByLabelText('Provider')).not.toHaveValue(''));

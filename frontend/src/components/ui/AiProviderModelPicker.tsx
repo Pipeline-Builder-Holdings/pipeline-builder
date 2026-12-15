@@ -16,7 +16,7 @@ interface AiProviderModelPickerProps {
   disabled?: boolean;
 }
 
-/** The placeholder while nothing is chosen (no Platform model default, plan v4 §4b). */
+/** The placeholder while nothing is chosen (no Platform model default). */
 const CHOOSE_PROVIDER_LABEL = 'Choose an AI provider';
 
 /**

@@ -23,6 +23,9 @@ const mockFetchOrgAIAccess = jest.fn<(...a: any[]) => any>();
 /** The Platform model's window (ai-core's own behaviour is its platform-model-window suite). */
 const ALWAYS_ON = { state: 'always-on', message: null, resumesAt: null, closesAt: null };
 const mockPlatformModelWindow = jest.fn<(...a: any[]) => any>(() => ALWAYS_ON);
+/** Ask's own window (ai-core `askWindow`; its behaviour is ai-core's schedule suite). */
+const mockAskWindow = jest.fn<(...a: any[]) => any>(() => ALWAYS_ON);
+const ASK_CLOSED = { state: 'closed', message: 'Ask runs 08:00-17:00 EST on Wednesday and Friday, and is off right now; back Wednesday at 08:00', resumesAt: '2026-12-16T13:00:00.000Z', closesAt: null };
 const mockPlanHowTo = jest.fn<(...a: any[]) => any>(() => ({ messages: [], sources: [] }));
 const mockStreamHowTo = jest.fn<(...a: any[]) => any>();
 const mockGetAvailableProviders = jest.fn<(...a: any[]) => any>(() => [{ id: 'anthropic', name: 'Anthropic', models: [{ id: 'claude-sonnet-5', name: 'Claude Sonnet 5' }] }]);
@@ -31,6 +34,7 @@ jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipelin
   // GET /providers reports the Platform model default; none here.
   platformDefault: jest.fn(() => null),
   platformModelWindow: (...a: unknown[]) => mockPlatformModelWindow(...a),
+  askWindow: (...a: unknown[]) => mockAskWindow(...a),
   resolveOrgModelSelection: jest.fn(async () => ({ model: { id: 'model' }, provider: 'anthropic', modelId: 'claude-sonnet-5-5', keySource: 'platform' })),
   resolveModelSelection: jest.fn(() => ({ model: { id: 'model' }, provider: 'anthropic', modelId: 'claude-sonnet-5-5', keySource: 'platform' })),
   // Per-call helpers, reduced to pass-throughs (their behaviour is ai-core's suite).
@@ -152,6 +156,7 @@ function mockRes(): any {
 beforeEach(() => {
   jest.clearAllMocks();
   mockPlatformModelWindow.mockReturnValue(ALWAYS_ON);
+  mockAskWindow.mockReturnValue(ALWAYS_ON);
   mockPlanHowTo.mockImplementation(() => ({ messages: [], sources: [] }));
   mockFetchOrgAIAccess.mockResolvedValue({ aiEnabled: true, providers: [] });
   mockGetServiceAuthHeader.mockReturnValue(SERVICE_TOKEN);
@@ -240,6 +245,45 @@ describe('GET /ask-agent/availability', () => {
     const res = mockRes();
     await getHandler('get', '/availability')({ ...mockReq(undefined), query: { provider: 'amazon-bedrock' } }, res);
     expect(res.json.mock.calls[0]?.[0]?.data).toEqual({ available: false, reason: 'own-key-only', message: 'm', requiresProvider: true });
+  });
+
+  it('outside Ask\'s own window → ask-scheduled-off with resumesAt, and no provider offered', async () => {
+    mockAskWindow.mockReturnValue(ASK_CLOSED);
+    expect(await availability()).toEqual({
+      available: false,
+      reason: 'ask-scheduled-off',
+      message: ASK_CLOSED.message,
+      resumesAt: ASK_CLOSED.resumesAt,
+      requiresProvider: false,
+    });
+  });
+
+  it.each([
+    ['disabled', { state: 'disabled', message: 'm', resumesAt: null, closesAt: null }],
+    ['closed', { state: 'closed', message: 'm', resumesAt: '2026-12-15T12:45:00.000Z', closesAt: null }],
+  ])('Ask closed outranks a Platform model that is %s', async (_state, platform) => {
+    mockAskWindow.mockReturnValue(ASK_CLOSED);
+    mockPlatformModelWindow.mockReturnValue(platform);
+    expect(await availability()).toMatchObject({ available: false, reason: 'ask-scheduled-off' });
+  });
+
+  it('the org\'s AI switch outranks Ask\'s window', async () => {
+    mockAskWindow.mockReturnValue(ASK_CLOSED);
+    mockFetchOrgAIAccess.mockResolvedValue({ aiEnabled: false, providers: [] });
+    expect(await availability()).toMatchObject({ available: false, reason: 'disabled' });
+  });
+
+  it('inside a scheduled Ask window says when it closes, so the panel can re-read at the edge', async () => {
+    mockAskWindow.mockReturnValue({ state: 'open', message: null, resumesAt: null, closesAt: '2026-12-16T22:00:00.000Z' });
+    expect(await availability()).toEqual({ available: true, closesAt: '2026-12-16T22:00:00.000Z' });
+    mockAskWindow.mockReturnValue(ALWAYS_ON);
+    expect(await availability()).toEqual({ available: true });
+  });
+
+  it('inside Ask\'s window the Platform model\'s window still applies', async () => {
+    mockAskWindow.mockReturnValue({ state: 'open', message: null, resumesAt: null, closesAt: '2026-12-16T22:00:00.000Z' });
+    mockPlatformModelWindow.mockReturnValue({ state: 'closed', message: 'm', resumesAt: '2026-12-15T12:45:00.000Z', closesAt: null });
+    expect(await availability()).toMatchObject({ available: false, reason: 'scheduled-off', requiresProvider: true });
   });
 
   it('predicts from the Platform model when the org settings cannot be read', async () => {
@@ -557,6 +601,41 @@ describe.each([['/'], ['/stream']])('POST /ask-agent%s — prompt planning, metr
     answersWith({ text: 'answer', sources: [] });
     await getHandler('post', path)(mockReq({ query: 'how do I deploy', provider: 'anthropic' }), mockRes());
     expect(mockIncCounter).toHaveBeenCalledWith('ai_requests_total', expect.objectContaining({ route, outcome: 'success', key_source: 'org' }));
+  });
+});
+
+describe.each([['/'], ['/stream']])('POST /ask-agent%s outside Ask\'s own window', (path) => {
+  const route = path === '/' ? 'howto' : 'howto-stream';
+
+  it.each([
+    ['no provider', {}],
+    ['a BYOK key', { provider: 'anthropic', apiKey: 'k'.repeat(24) }],
+  ])('refuses with 503 ASK_SCHEDULED_OFF (%s), before resolving a model or reserving anything', async (_label, extra) => {
+    mockAskWindow.mockReturnValue(ASK_CLOSED);
+    const { handleAIError } = await import('@pipeline-builder/api-core') as unknown as { handleAIError: jest.Mock };
+    await getHandler('post', path)(mockReq({ query: 'how do I deploy', ...extra }), mockRes());
+    expect(ai.resolveOrgModelSelection).not.toHaveBeenCalled();
+    expect(mockReserveQuota).not.toHaveBeenCalled();
+    expect(mockStreamHowTo).not.toHaveBeenCalled();
+    expect(handleAIError).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ statusCode: 503, code: 'ASK_SCHEDULED_OFF', message: ASK_CLOSED.message, details: { resumesAt: ASK_CLOSED.resumesAt } }),
+      expect.any(String),
+      undefined,
+    );
+  });
+
+  it('meters the refusal as outcome="ask_scheduled_off"', async () => {
+    mockAskWindow.mockReturnValue(ASK_CLOSED);
+    await getHandler('post', path)(mockReq({ query: 'how do I deploy' }), mockRes());
+    expect(mockIncCounter).toHaveBeenCalledWith('ai_requests_total', expect.objectContaining({ route, outcome: 'ask_scheduled_off', key_source: 'unresolved' }));
+  });
+
+  it('answers while Ask\'s window is open', async () => {
+    mockAskWindow.mockReturnValue({ state: 'open', message: null, resumesAt: null, closesAt: '2026-12-16T22:00:00.000Z' });
+    answersWith({ text: 'answer', sources: [] });
+    await getHandler('post', path)(mockReq({ query: 'how do I deploy' }), mockRes());
+    expect(mockStreamHowTo).toHaveBeenCalled();
   });
 });
 

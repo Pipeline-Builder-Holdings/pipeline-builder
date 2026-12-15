@@ -6,10 +6,11 @@
  *
  *   POST /api/admin/impersonate/:userId
  *
- * Open to a platform SYSADMIN (any user) or to an admin of an org that is a
- * strict ANCESTOR of the target's org (their own subtree only) — see
+ * Open to a SYSTEM-org member holding `impersonation:open` (any user) or to an
+ * admin of an org that is a strict ANCESTOR of the target's org holding
+ * `team_access:open` (their own subtree only) — see
  * `helpers/impersonation-authority.ts`. Step-up gated for both: a parent admin's
- * session is no less sensitive than a sysadmin's.
+ * session is no less sensitive than an operator's.
  *
  * Returns an access token that grants the
  * caller the target user's identity for `IMPERSONATION_SESSION_TTL_MS`. The token
@@ -34,6 +35,7 @@ import {
   isServiceAccountPrincipal,
   isServicePrincipal,
   isSystemAdmin,
+  normalizeOrgId,
   paginationMeta,
   recordAuthzDenial,
   refuseWeakSession,
@@ -54,7 +56,7 @@ import { expandOrgScope } from '../helpers/org-hierarchy.js';
 import { toOrgId } from '../helpers/org-id.js';
 import { isSameId } from '../helpers/same-id.js';
 import { publishImpersonationSessionRevocation } from '../helpers/session-revocation.js';
-import { ImpersonationRequest, User, UserOrganization } from '../models/index.js';
+import { IMPERSONATION_REASON_MAX, ImpersonationRequest, User, UserOrganization } from '../models/index.js';
 import { incCounter } from '../observability/metrics.js';
 import { IMP_NOT_APPROVED } from '../services/impersonation-errors.js';
 import { decideInitialApproval, impersonationService } from '../services/impersonation-service.js';
@@ -144,7 +146,9 @@ export const impersonateUser = withController('Impersonate user', async (req, re
   // the request would be refused, even though they chose that member from the
   // team's roster. The org is a property of the request, not of the target's
   // browsing history.
-  const requestedOrgId = typeof req.body?.orgId === 'string' && req.body.orgId ? req.body.orgId : undefined;
+  // Canonical (lowercase) form: it becomes the session token's org claim and the
+  // request record's org, and Mongo would cast a mixed-case id to the same org.
+  const requestedOrgId = typeof req.body?.orgId === 'string' ? normalizeOrgId(req.body.orgId) : undefined;
   let sessionOrgIdStr: string | undefined;
   if (requestedOrgId) {
     // A named org must actually be one the target belongs to — otherwise the
@@ -180,6 +184,11 @@ export const impersonateUser = withController('Impersonate user', async (req, re
   }
 
   const reason = typeof req.body?.reason === 'string' ? req.body.reason : undefined;
+  // Refused rather than cut: the reason is sent to whoever is asked and shown to
+  // the org, so what they read must be exactly what the record keeps.
+  if (reason !== undefined && reason.length > IMPERSONATION_REASON_MAX) {
+    return sendError(res, 400, `The reason must be at most ${IMPERSONATION_REASON_MAX} characters`, 'IMPERSONATION_REASON_TOO_LONG');
+  }
 
   // The ancestor carve-out (below) rests on the parent administering the team.
   // It does NOT administer what the person does in OTHER accounts, and their
@@ -422,7 +431,10 @@ async function redeemAndIssue(
 export const decideImpersonationRequest = withController('Decide impersonation request', async (req, res) => {
   if (!ensureAuthenticated(req, res)) return;
   const requestId = String(req.params.id);
-  const approve = req.body?.approve === true;
+  // A boolean, or nothing is decided: reading anything else as "deny" would let
+  // a malformed body silently refuse someone's request.
+  if (typeof req.body?.approve !== 'boolean') return sendError(res, 400, 'approve must be true or false');
+  const approve: boolean = req.body.approve;
 
   const request = await ImpersonationRequest.findById(requestId).lean();
   if (!request) return sendError(res, 404, 'Request not found');
@@ -659,6 +671,16 @@ export const breakglassImpersonation = withController('Break-glass impersonation
       `Emergency access needs a written justification of at least ${BREAKGLASS_JUSTIFICATION_MIN} characters. `
         + 'It is shown to the organization.',
       'BREAKGLASS_JUSTIFICATION_REQUIRED',
+    );
+  }
+  // The org is notified with, and the audit row records, this text; the request
+  // record keeps at most IMPERSONATION_REASON_MAX of it. Refuse rather than let
+  // the three disagree.
+  if (justification.length > IMPERSONATION_REASON_MAX) {
+    return sendError(
+      res, 400,
+      `Emergency access justification must be at most ${IMPERSONATION_REASON_MAX} characters`,
+      'BREAKGLASS_JUSTIFICATION_TOO_LONG',
     );
   }
 

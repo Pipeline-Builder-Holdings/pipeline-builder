@@ -95,8 +95,9 @@ export const serviceMeshTopic: HelpTopic = {
           ]
         },
         {
-          "type": "text",
-          "content": "bash kubectl get pods -n istio-system # istiod, ztunnel, istio-cni Ready istioctl analyze -n pipeline-builder # policy sanity istioctl ztunnel-config workloads # every pod PROTOCOL=HBONE"
+          "type": "code",
+          "content": "kubectl get pods -n istio-system            # istiod, ztunnel, istio-cni Ready\nistioctl analyze -n pipeline-builder        # policy sanity\nistioctl ztunnel-config workloads           # every pod PROTOCOL=HBONE",
+          "language": "bash"
         },
         {
           "type": "text",

@@ -716,8 +716,10 @@ support-case messages as internal platform usage). It is Amazon Bedrock
 |---------|-------------|---------|
 | `PLATFORM_MODEL_ENABLED` | `true` | `false` = no model of its own: every AI request names a provider and a key |
 | `AI_BEDROCK_PROFILES` | *(empty)* | The inference profiles offered; the first is the default model. Empty = Haiku 5.5 + Sonnet 5.5 in `AWS_REGION`'s geography (`us.`, `eu.`, `apac.`). `global.` is refused |
-| `PLATFORM_MODEL_SCHEDULE_ENABLED` | *(empty)* | `true` limits the model to a weekly window; empty or `false` = always on |
-| `PLATFORM_MODEL_SCHEDULE_TIMEZONE` / `_UP` / `_DOWN` | `America/New_York`, `45 7 * * 1-5`, `0 17 * * 1-5` | The weekly window, as `M H * * <dow>` with the same day field |
+| `PLATFORM_MODEL_SCHEDULE_ENABLED` | `false` | `false` = the Platform model is available 24/7; `true` limits it to a weekly window |
+| `PLATFORM_MODEL_SCHEDULE_TIMEZONE` / `_UP` / `_DOWN` | commented examples: `America/New_York`, `45 7 * * 1-5`, `0 17 * * 1-5` | The weekly window while the schedule is on, as `M H * * <dow>` with the same day field. `_UP` and `_DOWN` are required while it is on (the deploy stops with an error naming the missing one); `_TIMEZONE` unset = `America/New_York` |
+| `ASK_AGENT_SCHEDULE_ENABLED` | `false` | Ask's **own** weekly window, independent of the Platform model's: `false` = Ask is available 24/7; `true` = outside the window Ask takes no questions, whatever the provider or key (503 `ASK_SCHEDULED_OFF`), while help topics stay available. Read by ask-agent only, through the `ask-agent-schedule-env` ConfigMap |
+| `ASK_AGENT_SCHEDULE_TIMEZONE` / `_UP` / `_DOWN` | commented examples: `America/New_York`, `0 8 * * 3,5`, `0 17 * * 3,5` (Wednesday and Friday 08:00-17:00) | Ask's window while its schedule is on, with the same rules as the Platform model's: `_UP` and `_DOWN` are required while it is on, and `_TIMEZONE` defaults to `America/New_York` |
 | `PLATFORM_MODEL_MONTHLY_BUDGET_USD` | *(empty)* | An AWS Budget on Bedrock spend, alerting the alert email |
 | `OFFERS_SENTIMENT_ENABLED` | `true` | `false` = message scores no support-case sentiment. Read by message only |
 | `OFFERS_SENTIMENT_MAX_PER_HOUR` | `200` | The cap on messages scored per hour (a positive whole number). Read by message only |
@@ -770,7 +772,7 @@ providers. See [AI Generation](ai-generation.md#which-model-answers).
 **Turning it off.** Set `PLATFORM_MODEL_ENABLED=false` and re-run the deploy;
 on eks, phase 5 revokes the grant.
 
-**The schedule window.** With the schedule on, pipeline, plugin, ask-agent and
+**The schedule window.** Off by default (`PLATFORM_MODEL_SCHEDULE_ENABLED=false`): the Platform model is available 24/7. With the schedule on, pipeline, plugin, ask-agent and
 message refuse new Platform-model requests outside the window: a request naming
 no provider gets `409 AI_PROVIDER_REQUIRED` with `resumesAt`, one naming the
 Platform model gets `503 PLATFORM_MODEL_SCHEDULED_OFF`. Organizations' own keys

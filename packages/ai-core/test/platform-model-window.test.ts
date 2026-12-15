@@ -70,6 +70,18 @@ describe('platformModelWindow', () => {
     expect(platformModelWindow(SAT_1000_EST)).toMatchObject({ state: 'closed', resumesAt: '2026-12-21T12:45:00.000Z' });
   });
 
+  it('names the days of any other day list, so the window never reads as daily', () => {
+    schedule('45 7 * * 1,3,5', '0 17 * * 1,3,5');
+    expect(platformModelWindow(MON_1800_EST)).toMatchObject({
+      state: 'closed',
+      message: 'The platform model runs 07:45-17:00 EST on Monday, Wednesday and Friday, and is off right now; back Wednesday at 07:45',
+    });
+    schedule('0 9 * * 6', '0 12 * * 6');
+    expect(platformModelWindow(MON_1000_EST)).toMatchObject({
+      message: 'The platform model runs 09:00-12:00 EST on Saturday, and is off right now; back Saturday at 09:00',
+    });
+  });
+
   it('reads the clock in the zone, with the abbreviation in force (EDT in summer)', () => {
     schedule('45 7 * * *', '0 17 * * *');
     const summer0600 = new Date('2026-07-06T10:00:00Z');

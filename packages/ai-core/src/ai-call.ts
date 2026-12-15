@@ -200,7 +200,7 @@ export function tokenUsage(usage: Partial<LanguageModelUsage> | undefined | null
 
 /** The audit `details` block every AI call records. SAFE METADATA ONLY — never a prompt, an answer or a key. */
 export interface AIUsageAuditDetails {
-  /** The provider that ANSWERED, not the one requested. */
+  /** The provider that served the call. */
   provider: string;
   model: string;
   /** Whose key paid: the caller's own (`request`), the org's (`org`), or the platform's. */

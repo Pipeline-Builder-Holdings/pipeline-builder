@@ -345,7 +345,8 @@ export default function BuildQueuePage() {
               onPageChange={failed.setOffset}
               loading={failed.loading}
               title="failed jobs"
-              onAction={setRetryTarget}
+              // Retry is a write: hidden when `can()` says no (read-only impersonation).
+              onAction={canManageQueue ? setRetryTarget : undefined}
               actionPendingIds={retryingIds}
               actionLabel="Retry"
               actionPendingLabel="Retrying…"
@@ -393,7 +394,7 @@ export default function BuildQueuePage() {
               loading={dlq.loading}
               title="DLQ jobs"
               showCategory
-              onAction={setReplayTarget}
+              onAction={canManageQueue ? setReplayTarget : undefined}
               actionPendingIds={replayingIds}
               actionLabel="Replay"
               actionPendingLabel="Replaying…"

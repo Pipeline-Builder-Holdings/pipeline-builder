@@ -21,6 +21,9 @@ interface ComplianceAuditFilters {
 
 export interface UseComplianceAuditResult {
   entries: ComplianceAuditEntry[];
+  /** False until the first read settles — until then `entries` is no claim
+   *  that the log is empty. */
+  loaded: boolean;
   /** A failed fetch surfaces here so the caller can show a retry banner. */
   error: string | null;
   filters: ComplianceAuditFilters;
@@ -48,6 +51,7 @@ export interface UseComplianceAuditResult {
 export function useComplianceAudit(): UseComplianceAuditResult {
   const [entries, setEntries] = useState<ComplianceAuditEntry[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
 
   const [target, setTarget] = useState('');
   const [result, setResult] = useState('');
@@ -95,8 +99,11 @@ export function useComplianceAudit(): UseComplianceAuditResult {
         } else {
           setError(res.message || 'Failed to load audit log');
         }
+        setLoaded(true);
       } catch (err) {
-        if (genRef.current === gen) setError(formatError(err, 'Failed to load audit log'));
+        if (genRef.current !== gen) return;
+        setError(formatError(err, 'Failed to load audit log'));
+        setLoaded(true);
       }
     })();
     // Invalidate the in-flight read on unmount too, so a late answer can't
@@ -108,6 +115,7 @@ export function useComplianceAudit(): UseComplianceAuditResult {
 
   return {
     entries,
+    loaded,
     error,
     filters: { target, result, action, dateFrom, dateTo },
     setTarget,

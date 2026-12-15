@@ -54,3 +54,15 @@ it('re-reads the queue status after a DLQ replay', async () => {
   await waitFor(() => expect(replayDlqJob).toHaveBeenCalledWith('dlq-job-1'));
   await waitFor(() => expect(getQueueStatus.mock.calls.length).toBeGreaterThan(calls));
 });
+
+it('offers no Replay or Retry when the viewer cannot manage the queue (read-only impersonation)', async () => {
+  mockAuthGuard({ isSuperAdmin: true, user: { id: 'op', organizationId: 'system' }, can: () => false });
+  getQueueStatus.mockResolvedValue({
+    data: { waiting: 0, active: 0, completed: 0, failed: 1, delayed: 0, dlq: { waiting: 1, active: 0, failed: 0, delayed: 0 } },
+  });
+  render(<BuildQueuePage />);
+  fireEvent.click(await screen.findByRole('button', { name: 'View DLQ Jobs' }));
+  await screen.findByText('rust');
+  expect(screen.queryByRole('button', { name: /^Replay/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: /Purge DLQ/ })).toBeNull();
+});

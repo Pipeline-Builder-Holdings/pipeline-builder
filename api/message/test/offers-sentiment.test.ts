@@ -26,6 +26,7 @@ import { PgDialect, pgTable, text, timestamp, uuid, varchar } from 'drizzle-orm/
 // argument — a failure jest never sees and `typecheck:tests` always does.
 const resolveModelSelection = jest.fn<(...a: unknown[]) => unknown>();
 const generateText = jest.fn<(...a: unknown[]) => Promise<unknown>>();
+const aiCallSettings = jest.fn<(...a: unknown[]) => unknown>(() => ({}));
 
 // `stubModule`, not a hand-rolled factory: a factory replaces the WHOLE
 // namespace, so any export it omits links as `undefined` and breaks the moment
@@ -35,7 +36,7 @@ jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipelin
   resolveModelSelection,
   generateText,
   Output: { object: (o: unknown) => o },
-  aiCallSettings: () => ({}),
+  aiCallSettings,
 }));
 
 const THROW = Symbol('throw');
@@ -143,7 +144,32 @@ describe('nothing identifying reaches the prompt', () => {
   });
 
   it('truncates to the excerpt cap — tone, not a transcript', () => {
-    expect(redactForPrompt('x'.repeat(5_000))).toHaveLength(EXCERPT_CHARS);
+    expect(redactForPrompt('word '.repeat(1_000))).toHaveLength(EXCERPT_CHARS);
+  });
+
+  it('drops a run with no whitespace inside the raw bound: one giant token is not tone', () => {
+    expect(redactForPrompt('x'.repeat(5_000))).toBe('');
+  });
+
+  it('strips long tokens (keys, JWT segments, ids) that mix letters and digits', () => {
+    const key = `sk${'a1'.repeat(16)}`;
+    expect(redactForPrompt(`my key ${key} leaked`)).toBe('my key [token] leaked');
+    // A long ordinary word is tone, not a token.
+    expect(redactForPrompt('internationalization-and-localization')).toBe('internationalization-and-localization');
+  });
+
+  it('bounds the regex work on a maximum-size message (no event-loop stall)', () => {
+    // 32 KiB of word characters, the content cap: unbounded, the email pattern
+    // rescans the rest of the run from every position (quadratic).
+    const started = Date.now();
+    redactForPrompt('a'.repeat(32_768));
+    expect(Date.now() - started).toBeLessThan(500);
+  });
+
+  it('never splits an identifier at the raw bound and leaks its head', () => {
+    const filler = 'word '.repeat(479); // 2395 chars, so the address straddles a 2400-char bound
+    const out = redactForPrompt(`${filler}dana.lee@acme-corp.example`);
+    expect(out).not.toContain('dana');
   });
 
   it('is applied to the text the reader returns, not only available to it', async () => {
@@ -336,9 +362,10 @@ describe('the switch and the hourly cap', () => {
   it('over the hourly cap: degraded as rate_capped, no model call', async () => {
     queueSelect([{ threadId: 't1' }]);
     queueSelect([{ subject: 's', content: 'hello' }]);
+    resolveModelSelection.mockReturnValueOnce({ model: {}, provider: 'platform-bedrock', modelId: 'm', keySource: 'platform' });
     const signal = await frustrationSignalFor('org-1', { cap: { take: async () => false } });
     expect(signal).toMatchObject({ degraded: true, frustrated: false, sampled: 1 });
-    expect(resolveModelSelection).not.toHaveBeenCalled();
+    expect(generateText).not.toHaveBeenCalled();
     expect(emitCounter).toHaveBeenCalledWith('offers_sentiment_total', { outcome: 'rate_capped' });
   });
 
@@ -347,6 +374,38 @@ describe('the switch and the hourly cap', () => {
     queueSelect([]);
     await frustrationSignalFor('org-1', { cap: { take } });
     expect(take).not.toHaveBeenCalled();
+  });
+});
+
+describe('the cap counts model calls, not attempts', () => {
+  beforeEach(() => { built.length = 0; selectQueue.length = 0; });
+
+  it('takes no slot while the Platform model is unavailable', async () => {
+    const take = jest.fn(async () => true);
+    queueSelect([{ threadId: 't1' }]);
+    queueSelect([{ subject: 's', content: 'hello' }]);
+    resolveModelSelection.mockImplementationOnce(() => { throw Object.assign(new Error('off'), { statusCode: 503 }); });
+    await frustrationSignalFor('org-1', { cap: { take } });
+    expect(take).not.toHaveBeenCalled();
+  });
+
+  it('degrades (never throws) when the cap itself fails', async () => {
+    queueSelect([{ threadId: 't1' }]);
+    queueSelect([{ subject: 's', content: 'hello' }]);
+    resolveModelSelection.mockReturnValueOnce({ model: {}, provider: 'platform-bedrock', modelId: 'm', keySource: 'platform' });
+    const signal = await frustrationSignalFor('org-1', { cap: { take: async () => { throw new Error('bad redis config'); } } });
+    expect(signal).toMatchObject({ degraded: true, frustrated: false, sampled: 1 });
+    expect(generateText).not.toHaveBeenCalled();
+    expect(emitCounter).toHaveBeenCalledWith('offers_sentiment_total', { outcome: 'rate_capped' });
+  });
+
+  it('bounds the model call inside the request deadline', async () => {
+    queueSelect([{ threadId: 't1' }]);
+    queueSelect([{ subject: 's', content: 'hello' }]);
+    resolveModelSelection.mockReturnValueOnce({ model: {}, provider: 'platform-bedrock', modelId: 'm', keySource: 'platform' });
+    generateText.mockResolvedValueOnce({ output: { frustrated: false, confidence: 0.5 } });
+    await frustrationSignalFor('org-1', { cap: { take: async () => true } });
+    expect(aiCallSettings).toHaveBeenCalledWith(expect.objectContaining({ timeoutMs: 20_000 }));
   });
 });
 

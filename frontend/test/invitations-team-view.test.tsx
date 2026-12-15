@@ -80,7 +80,7 @@ describe('invitations page — team view', () => {
 
   it("lists the chosen team's invitations via targetOrgId", async () => {
     await selectTeam();
-    expect(listInvitations).toHaveBeenCalledWith(expect.objectContaining({ targetOrgId: 'team-1' }));
+    expect(listInvitations).toHaveBeenCalledWith(expect.objectContaining({ targetOrgId: 'team-1' }), expect.anything());
     // The org's own view sends no target.
     expect(at(listInvitations.mock.calls, 0)[0]).not.toHaveProperty('targetOrgId');
   });

@@ -882,8 +882,8 @@ export const billingProvidersTopic: HelpTopic = {
           ]
         },
         {
-          "type": "text",
-          "content": "POST /billing/marketplace/resolve Body: { \"token\": \"<x-amzn-marketplace-token>\" } → { registrationRef, planName } | { alreadyRegistered: true }"
+          "type": "code",
+          "content": "POST /billing/marketplace/resolve   Body: { \"token\": \"<x-amzn-marketplace-token>\" }\n→ { registrationRef, planName }  |  { alreadyRegistered: true }"
         },
         {
           "type": "list",
@@ -893,7 +893,11 @@ export const billingProvidersTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "The customer key is the license ARN. AWS Concurrent Agreements let one buyer account hold several agreements for the same product, each with its own license, so ResolveCustomer returns a LicenseArn (and no CustomerIdentifier) and the subscription stores it as metadata.awsLicenseArn. Entitlements are read with the LICENSE_ARN filter, and usage is metered with LicenseArn + CustomerAWSAccountId and no ProductCode, as AWS requires. The buyer's account id is read from the license's entitlement at metering time and never stored. A license ARN embeds AWS License Manager's account, not the buyer's.  POST /billing/marketplace/claim Body: { \"registrationRef\": \"<ref>\" }"
+          "content": "The customer key is the license ARN. AWS Concurrent Agreements let one buyer account hold several agreements for the same product, each with its own license, so ResolveCustomer returns a LicenseArn (and no CustomerIdentifier) and the subscription stores it as metadata.awsLicenseArn. Entitlements are read with the LICENSE_ARN filter, and usage is metered with LicenseArn + CustomerAWSAccountId and no ProductCode, as AWS requires. The buyer's account id is read from the license's entitlement at metering time and never stored. A license ARN embeds AWS License Manager's account, not the buyer's."
+        },
+        {
+          "type": "code",
+          "content": "POST /billing/marketplace/claim   Body: { \"registrationRef\": \"<ref>\" }"
         },
         {
           "type": "text",

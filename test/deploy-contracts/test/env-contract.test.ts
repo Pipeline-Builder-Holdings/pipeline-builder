@@ -229,14 +229,9 @@ const TARGET_SPECIFIC: Record<string, { targets: string[]; why: string }> = {
   IMAGE_REGISTRY_PULL_HOST: { targets: ['ec2', 'eks'], why: 'plugin pulls traverse the public gateway (${DOMAIN}) on AWS only' },
   IMAGE_REGISTRY_PULL_PORT: { targets: ['ec2', 'eks'], why: 'ditto' },
 
-  // --- The Platform model (deploy/bin/platform-model.sh). PLATFORM_MODEL_ENABLED
-  //     is on every target (true on AWS, false locally); the rest ship
-  //     uncommented only where the Platform model is on by default.
-  AI_BEDROCK_PROFILES: { targets: ['ec2', 'eks'], why: 'empty = the AWS_REGION default profiles; commented locally where the Platform model is off (ec2 bootstrap.sh writes the stack choice)' },
-  PLATFORM_MODEL_SCHEDULE_ENABLED: { targets: ['ec2', 'eks'], why: 'empty = off; commented locally, where the Platform model ships off and nothing can be scheduled' },
-  PLATFORM_MODEL_SCHEDULE_UP: { targets: ['ec2', 'eks'], why: 'the window opening, enforced by the services; commented locally with the schedule' },
-  PLATFORM_MODEL_SCHEDULE_DOWN: { targets: ['ec2', 'eks'], why: 'the window closing, enforced by the services; commented locally with the schedule' },
-  PLATFORM_MODEL_SCHEDULE_TIMEZONE: { targets: ['ec2', 'eks'], why: 'the IANA zone the services read the window in; commented locally with the schedule' },
+  // --- The Platform model (deploy/bin/platform-model.sh). Every setting ships on
+  //     every target (the Platform model is on, its schedule off: 24/7) except
+  //     the AWS Budget.
   PLATFORM_MODEL_MONTHLY_BUDGET_USD: { targets: ['eks'], why: 'the AWS Budget setup.sh phase 5 creates; ec2 takes it as the PlatformModelMonthlyBudgetUsd stack parameter, and the local targets have no AWS account to budget' },
 
   // --- The nightly database backup. One CronJob, applied by both AWS deploys.
@@ -529,20 +524,17 @@ describe('gen-env-secrets.sh', () => {
 describe.each(TARGETS)('assistant surface — %s', (target) => {
   const env = parseEnv(target);
 
-  it('declares ASK_UI_MODE with one of the two values the frontend reads', () => {
-    // platform's config module maps anything that is not exactly `help-topics`
-    // to the `ask-agent` default rather than failing a boot over a UI
-    // preference — so a typo (`help_topics`, `helptopics`) silently serves the
-    // agent on a deployment that asked not to run it. The deploy file is where
-    // that shows, which is why it is asserted here and not in the module.
-    expect(env.ASK_UI_MODE).toBeDefined();
-    expect(['ask-agent', 'help-topics']).toContain(env.ASK_UI_MODE);
+  it('declares ASK_AGENT_ENABLED as exactly true or false', () => {
+    // platform's config module refuses anything else at boot, so a value
+    // outside the two would stop every fresh install of this target.
+    expect(env.ASK_AGENT_ENABLED).toBeDefined();
+    expect(['true', 'false']).toContain(env.ASK_AGENT_ENABLED);
   });
 
   it('ships the agent by default', () => {
-    // help-topics is the opt-OUT. A target quietly shipping it would turn the
-    // assistant off for every fresh install of that target.
-    expect(env.ASK_UI_MODE).toBe('ask-agent');
+    // false (help topics only) is the opt-OUT. A target quietly shipping it
+    // would turn the assistant off for every fresh install of that target.
+    expect(env.ASK_AGENT_ENABLED).toBe('true');
   });
 });
 

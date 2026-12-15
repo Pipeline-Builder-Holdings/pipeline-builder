@@ -151,14 +151,22 @@ function parseBlocks(lines) {
     // H3+ lead-in (captured by toSections as a sentinel) → a text block.
     if (line.startsWith(SUBHEAD)) { flushPara(); flushList(); blocks.push({ type: 'text', content: line.slice(SUBHEAD.length) }); continue; }
 
-    // Fenced code block (tolerate an info string after the language).
-    const fence = line.match(/^```(\w*)/);
+    // Fenced code block, by the rule `fenceTracker` (and the Ask chunker) uses:
+    // ``` or ~~~, possibly indented (a fence inside a list item), closed only by
+    // its own marker character at least as long. The fence's indentation is
+    // stripped from its lines. An info string may follow the language.
+    const fence = /^(\s*)(`{3,}|~{3,})\s*(\w*)/.exec(line);
     if (fence) {
       flushPara(); flushList();
-      const lang = fence[1];
+      const [, indent, marker, lang] = fence;
+      const closes = (l) => {
+        const m = /^\s*(`{3,}|~{3,})\s*$/.exec(l);
+        return !!m && m[1][0] === marker[0] && m[1].length >= marker.length;
+      };
+      const dedent = (l) => (l.startsWith(indent) ? l.slice(indent.length) : l.trimStart());
       const code = [];
       i++;
-      while (i < lines.length && !/^```/.test(lines[i])) { code.push(lines[i]); i++; }
+      while (i < lines.length && !closes(lines[i])) { code.push(dedent(lines[i])); i++; }
       blocks.push(lang ? { type: 'code', content: code.join('\n'), language: lang } : { type: 'code', content: code.join('\n') });
       continue;
     }

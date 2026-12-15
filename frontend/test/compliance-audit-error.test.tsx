@@ -42,6 +42,13 @@ beforeEach(() => {
 });
 
 describe('ComplianceDashboard — audit fetch error', () => {
+  it('does not claim "No check results recorded yet" before the first read answers', async () => {
+    listFetch = () => new Promise(() => {});
+    render(<ComplianceDashboard />);
+    expect(await screen.findByRole('status', { name: 'Loading check results' })).toBeInTheDocument();
+    expect(screen.queryByText(/no check results recorded yet/i)).not.toBeInTheDocument();
+  });
+
   it('shows an error + retry banner when the audit fetch rejects', async () => {
     listFetch = () => Promise.reject(new Error('Audit store unavailable'));
 

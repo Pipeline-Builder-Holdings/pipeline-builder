@@ -16,6 +16,7 @@ const { BEDROCK_BYOK_REGIONS } = actualApiCore;
 const bedrockKeyProblem = jest.fn(actualApiCore.bedrockKeyProblem);
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   AI_KEY_PROVIDER_IDS: actualApiCore.AI_KEY_PROVIDER_IDS,
+  AMAZON_BEDROCK_PROVIDER_ID: actualApiCore.AMAZON_BEDROCK_PROVIDER_ID,
   BEDROCK_BYOK_REGIONS,
   isReasonableString: actualApiCore.isReasonableString,
   bedrockKeyProblem,
@@ -139,8 +140,36 @@ describe('planAIRegionUpdate', () => {
     expect(() => planAIRegionUpdate({ regions: { [BEDROCK]: null } }, stored)).toThrow(errors.ORG_AI_BEDROCK_REGION_REQUIRED);
   });
 
+  it('clears an orphan region only while there is still no key, guarded on that', () => {
+    // A concurrent save of key + region must not lose its region to this clear.
+    expect(planAIRegionUpdate({ regions: { [BEDROCK]: null } }, none)).toEqual({
+      $set: {},
+      $unset: { [`aiProviderRegions.${BEDROCK}`]: '' },
+      guard: { [`aiProviderKeys.${BEDROCK}`]: { $exists: false } },
+    });
+  });
+
   it('leaves other providers alone', () => {
     expect(planAIRegionUpdate({ anthropic: 'k', aiEnabled: true }, none)).toEqual({ $set: {}, $unset: {}, guard: {} });
+  });
+});
+
+describe('a missing body (Express 5 leaves req.body undefined without a JSON content type)', () => {
+  it('is an update that changes nothing, not a TypeError', async () => {
+    const keys: Record<string, string | undefined> = {};
+    await applyAIProviderKeyUpdates(keys, undefined, 'org-1');
+    expect(keys).toEqual({});
+    expect(planAIRegionUpdate(undefined, { [BEDROCK]: { hasKey: true, region: REGION } })).toEqual({ $set: {}, $unset: {}, guard: {} });
+    expect(changedAiProviderFields(undefined)).toEqual([]);
+    expect(changedAiProviderRegions(undefined)).toEqual({});
+    expect(changedAiProviderFields(null)).toEqual([]);
+  });
+});
+
+describe('changedAiProviderFields (audit details)', () => {
+  it('names only the slots the update writes: a string sets, null or empty clears, any other type is ignored', () => {
+    expect(changedAiProviderFields({ anthropic: 'k', openai: null, google: '', xai: 7, [BEDROCK]: { k: 1 } }))
+      .toEqual(['anthropic', 'openai', 'google']);
   });
 });
 

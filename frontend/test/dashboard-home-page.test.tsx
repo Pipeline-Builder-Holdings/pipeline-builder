@@ -107,6 +107,23 @@ describe('dashboard home — member', () => {
     expect(arg).toMatchObject({ from: day(-6), to: day(1), tz: Intl.DateTimeFormat().resolvedOptions().timeZone });
   });
 
+  it('the trend draws canceled runs apart from passed ones, and an empty day as no runs', async () => {
+    // The bar was solid green with a red slice for failures: canceled runs (in
+    // the bar's height) read as passed, and a day with no runs was a green stub.
+    apiFn('getSuccessRate').mockResolvedValue({ success: true, data: { timeline: [
+      { period: '2026-11-09', succeeded: 2, failed: 0, canceled: 2 },
+      { period: '2026-11-10', succeeded: 0, failed: 0, canceled: 0 },
+    ] } });
+    const { container } = render(<DashboardPage />);
+    const bar = await screen.findByTitle('2 passed, 0 failed, 2 canceled');
+    expect(bar.querySelector('[data-segment="succeeded"]')).toHaveStyle({ height: '50%' });
+    expect(bar.querySelector('[data-segment="canceled"]')).toHaveStyle({ height: '50%' });
+    expect(bar.querySelector('[data-segment="failed"]')).toBeNull();
+    const empty = screen.getByTitle('No runs');
+    expect(empty.querySelector('[data-segment]')).toBeNull();
+    expect(container).toHaveTextContent('Canceled');
+  });
+
   it('both headline reads failing is a load error with Retry, not a fresh org', async () => {
     apiFn('getExecutionCount').mockRejectedValue(new Error('exec down'));
     apiFn('listPipelines').mockRejectedValue(new Error('pipelines down'));

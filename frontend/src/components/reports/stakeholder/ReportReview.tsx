@@ -284,10 +284,6 @@ interface ReportReviewProps {
 export const REPORT_NO_ORG_KEY_MESSAGE =
   'AI drafting uses your organization\'s own AI provider key, and none is saved. An organization administrator can add a provider key in Settings → Organization → AI providers. Until then, write the summary yourself.';
 
-/** The `no_ai_provider` refusal: a scheduled draft whose report names no provider. */
-export const REPORT_NO_AI_PROVIDER_MESSAGE =
-  'This report has no AI provider set. Choose one of your organization\'s saved keys in the report\'s settings.';
-
 /** The org's AI config could not be read, so there is no saved key to name. */
 const REPORT_AI_CONFIG_UNREADABLE =
   'Your organization\'s AI providers could not be read, so AI drafting is unavailable right now. Reload to try again, or write the summary yourself.';
@@ -349,7 +345,7 @@ export function ReportReview({ run, canAuthor, canShare, externalSharing, readOn
       } else if (data) {
         if (data.reason === 'ai_disabled') setAiRefusedDisabled(true);
         if (data.reason === 'no_org_key') setRefusedNoOrgKey(true);
-        else setDraftNotice(data.reason === 'no_ai_provider' ? REPORT_NO_AI_PROVIDER_MESSAGE : data.message);
+        else setDraftNotice(data.message);
       }
     } catch (err) {
       if (err instanceof ApiError && err.statusCode === 409) {

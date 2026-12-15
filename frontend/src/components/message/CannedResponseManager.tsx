@@ -69,7 +69,14 @@ function CannedResponseLibrary() {
 
   const list: CannedResponse[] = templates.data ?? [];
 
-  const run = async (label: string, fn: () => Promise<{ success: boolean; message?: string }>) => {
+  const resetForm = () => {
+    setTitle('');
+    setBody('');
+    setEditing(null);
+  };
+
+  /** Run one write; `onSaved` runs only when the server accepted it. */
+  const run = async (label: string, fn: () => Promise<{ success: boolean; message?: string }>, onSaved: () => void) => {
     setBusy(label);
     setError('');
     try {
@@ -77,9 +84,7 @@ function CannedResponseLibrary() {
       if (!res.success) {
         setError(res.message ?? 'That change was not saved');
       } else {
-        setTitle('');
-        setBody('');
-        setEditing(null);
+        onSaved();
         await templates.refetch();
       }
     } catch (err) {
@@ -94,8 +99,8 @@ function CannedResponseLibrary() {
     const b = body.trim();
     if (!t || !b) return;
     return editing
-      ? run('save', () => api.updateCannedResponse(editing, { title: t, body: b }))
-      : run('save', () => api.createCannedResponse(t, b));
+      ? run('save', () => api.updateCannedResponse(editing, { title: t, body: b }), resetForm)
+      : run('save', () => api.createCannedResponse(t, b), resetForm);
   };
 
   const edit = (tpl: CannedResponse) => {
@@ -174,7 +179,7 @@ function CannedResponseLibrary() {
               <Button
                 variant="secondary"
                 disabled={busy !== null}
-                onClick={() => { setEditing(null); setTitle(''); setBody(''); }}
+                onClick={resetForm}
               >
                 Cancel
               </Button>
@@ -190,7 +195,11 @@ function CannedResponseLibrary() {
           loading={busy !== null}
           onConfirm={() => {
             const target = retiring;
-            void run(target.id, () => api.deleteCannedResponse(target.id)).finally(() => setRetiring(null));
+            // Retiring one reply leaves an unsaved edit of ANOTHER alone; only
+            // an edit of the retired reply itself is dropped (nothing to save to).
+            void run(target.id, () => api.deleteCannedResponse(target.id), () => {
+              if (editing === target.id) resetForm();
+            }).finally(() => setRetiring(null));
           }}
           onCancel={() => setRetiring(null)}
         >

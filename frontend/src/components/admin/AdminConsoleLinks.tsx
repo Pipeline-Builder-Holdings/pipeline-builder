@@ -19,7 +19,7 @@ import type { User } from '@/types';
  * All five operator consoles, for whoever holds the permission each one needs,
  * on every target that serves them.
  *
- * TWO things vary by target and both are handled here rather than hidden:
+ * THREE things vary by target and all are handled here rather than hidden:
  *
  *  1. **How it is reached.** Four are a path on this same origin. The RustFS
  *     console is a whole nginx `server` on :9001 (its UI calls ROOT paths, so it

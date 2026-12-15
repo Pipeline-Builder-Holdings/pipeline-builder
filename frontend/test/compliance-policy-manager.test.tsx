@@ -16,7 +16,9 @@ import type { CompliancePolicy } from '../src/types/compliance';
 
 jest.mock('@/components/RecentlyDeletedPanel', () => ({
   __esModule: true,
-  RecentlyDeletedPanel: () => <div data-testid="recently-deleted" />,
+  RecentlyDeletedPanel: ({ onRestored }: { onRestored?: () => void }) => (
+    <div data-testid="recently-deleted"><button type="button" onClick={() => onRestored?.()}>mock restore</button></div>
+  ),
 }));
 
 const getCompliancePolicies = jest.fn<AnyFn>();
@@ -114,6 +116,23 @@ it('toggling a policy re-reads every rule view: its rules leave or rejoin the en
   expect(await screen.findByText('Baseline')).toBeInTheDocument();
   updateCompliancePolicy.mockResolvedValueOnce({ success: true, data: { policy: policy({ isActive: false }) } });
   fireEvent.click(screen.getByRole('button', { name: 'Deactivate policy' }));
+  await waitFor(() => expect(invalidateComplianceRules).toHaveBeenCalled());
+});
+
+it('deleting a policy re-reads every rule view: a deactivated policy\'s rules rejoin the enforced set', async () => {
+  getCompliancePolicies.mockResolvedValue(listOk([policy({ isActive: false })]));
+  render(<PolicyManager />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Delete policy' }));
+  deleteCompliancePolicy.mockResolvedValueOnce({ success: true });
+  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
+  await waitFor(() => expect(deleteCompliancePolicy).toHaveBeenCalledWith('p1'));
+  await waitFor(() => expect(invalidateComplianceRules).toHaveBeenCalled());
+});
+
+it('restoring a policy re-reads every rule view: a deactivated policy switches its rules off again', async () => {
+  render(<PolicyManager />);
+  expect(await screen.findByText('Baseline')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'mock restore' }));
   await waitFor(() => expect(invalidateComplianceRules).toHaveBeenCalled());
 });
 

@@ -38,7 +38,7 @@ import { config } from '../config.js';
 import { AskBodySchema, AskFeedbackSchema } from '../request-schema.js';
 import { recordAi, recordAiTokens, recordAskFeedback, recordHelpSearchMiss, recordRetrieval, recordTtft, type AiMetricLabels, type AiOutcome } from '../services/ai-metrics.js';
 import { getDocsIndex } from '../services/docs-index.js';
-import { askModelAvailability, isScheduledOff } from '../services/model-window.js';
+import { askModelAvailability, assertAskOpen, failureKind } from '../services/model-window.js';
 import { ASK_MAX_OUTPUT_TOKENS, ASK_TEMPERATURE } from '../services/model.js';
 
 const logger = createLogger('ask-agent');
@@ -118,9 +118,9 @@ export function askQuotaDetail(slot: DetailSlot | undefined, kept: boolean): Ask
   };
 }
 
-/** `scheduled_off` when the Platform model's window explains the failure, else `error`. */
+/** `ask_scheduled_off` / `scheduled_off` when one of the two windows explains the failure, else `error`. */
 export function failureOutcome(error: unknown): AiOutcome {
-  return isScheduledOff(error) ? 'scheduled_off' : 'error';
+  return failureKind(error) ?? 'error';
 }
 
 
@@ -156,10 +156,13 @@ export function createAskRoutes(quotaService: QuotaService): Router {
   // Asked by the panel BEFORE the user types, so it can open straight into help
   // topics rather than inviting a question that is going to fail.
   //
-  // A turn naming NO provider runs on the Platform model, so the answer is its
-  // window (`askModelAvailability`): disabled → `own-key-only`, outside its window
-  // → `scheduled-off` (with `resumesAt`), both `requiresProvider: true` — the panel
-  // offers "Use an AI provider". An org's saved keys never answer an unnamed turn,
+  // In precedence order: the org switched AI off → `disabled`; Ask outside its
+  // own window → `ask-scheduled-off` (with `resumesAt`, `requiresProvider:
+  // false`: the panel shows help topics and offers no provider). Then, since a
+  // turn naming NO provider runs on the Platform model, its window
+  // (`askModelAvailability`): disabled → `own-key-only`, outside its window →
+  // `scheduled-off` (with `resumesAt`), both `requiresProvider: true` — the
+  // panel offers "Use an AI provider". An org's saved keys never answer an unnamed turn,
   // so they do not make the assistant "available" here. An org whose
   // administrators switched AI off is told so (`reason: 'disabled'`).
   //
@@ -213,9 +216,9 @@ export function createAskRoutes(quotaService: QuotaService): Router {
   // is the user's words.
   //
   // NOT gated on `ai_generation`, unlike every route around it. Feedback is
-  // about the DOCS corpus, which help serves to everyone — a reader on a
-  // help-topics deployment, or an org without the AI entitlement, is exactly
-  // whose failed searches this is meant to count, and the gate would drop them
+  // about the DOCS corpus, which help serves to everyone — a reader on an
+  // ASK_AGENT_ENABLED=false deployment, or an org without the AI entitlement,
+  // is exactly whose failed searches this is meant to count, and the gate would drop them
   // silently. Nothing is bypassed: an answer rating can only follow a turn that
   // was itself gated, and `requireAskAccess` still applies.
   //
@@ -267,7 +270,11 @@ export function createAskRoutes(quotaService: QuotaService): Router {
     // that reserves nothing.
     await withAiCallReservation({
       ...reservation,
-      resolve: async () => (served = await resolveOrgModelSelection({ orgId, provider, model, apiKey, region: providerRegion })),
+      resolve: async () => {
+        // Outside Ask's own window no question is taken: 503, nothing reserved.
+        assertAskOpen();
+        return (served = await resolveOrgModelSelection({ orgId, provider, model, apiKey, region: providerRegion }));
+      },
     }, async (slot, selection) => {
       aiSlot = slot;
       ctx.log('INFO', 'Ask how-to requested', { queryLength: query.length, provider, model, waived: slot.waived });
@@ -356,7 +363,11 @@ export function createAskRoutes(quotaService: QuotaService): Router {
     // error rather than an SSE frame.
     await withAiCallReservation({
       ...reservation,
-      resolve: async () => (served = await resolveOrgModelSelection({ orgId, provider, model, apiKey, region: providerRegion })),
+      resolve: async () => {
+        // Outside Ask's own window no question is taken: 503, nothing reserved.
+        assertAskOpen();
+        return (served = await resolveOrgModelSelection({ orgId, provider, model, apiKey, region: providerRegion }));
+      },
     }, async (slot, selection) => {
       aiSlot = slot;
       ctx.log('INFO', 'Ask how-to stream requested', { queryLength: query.length, provider, model, waived: slot.waived });

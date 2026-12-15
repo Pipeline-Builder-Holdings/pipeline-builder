@@ -303,7 +303,9 @@ export const logContext = withController('Log context', async (req, res) => {
     // itself therefore comes back in `after`; the client drops that one copy by
     // identity (time + line + labels), which only it can do.
     const [before, after] = await Promise.all([
-      loki.queryLogs(logQL, tenants, { startMs: atMs - span, endMs: atMs, limit, direction: 'backward' }),
+      // Floored at the epoch: an anchor nearer to it than `span` would send Loki
+      // a negative start it cannot parse (a 500 for bad input).
+      loki.queryLogs(logQL, tenants, { startMs: Math.max(0, atMs - span), endMs: atMs, limit, direction: 'backward' }),
       loki.queryLogs(logQL, tenants, { startMs: atMs, endMs: atMs + span, limit, direction: 'forward' }),
     ]);
     sendSuccess(res, 200, { before: before.reverse(), after });

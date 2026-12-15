@@ -3,7 +3,7 @@
 
 /**
  * The shared per-call policy: signal/timeout, output cap, temperature rule, prompt
- * fencing, failover (platform keys only, before any response) and the audit block.
+ * fencing and the audit block.
  */
 
 import { describe, it, expect } from '@jest/globals';
@@ -79,13 +79,6 @@ describe('aiUsageAuditDetails', () => {
       tokens: { inputTokens: 10, outputTokens: 5, cachedInputTokens: 8 },
       promptVersion: 'ask-howto@2',
     });
-  });
-});
-
-describe('no cross-provider failover', () => {
-  it('a single Platform model has nothing to fail over to: the failover API is gone', () => {
-    expect(aiCall).not.toHaveProperty('runWithFailover');
-    expect(aiCall).not.toHaveProperty('platformFailoverChain');
   });
 });
 

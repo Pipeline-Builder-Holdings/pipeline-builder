@@ -447,7 +447,7 @@ export const updateUserFeatures = withController('Update user features', async (
   if (!admin) return;
 
   const { id } = req.params;
-  const { overrides, organizationId: rawOrgId } = req.body;
+  const { overrides, organizationId: rawOrgId } = req.body ?? {};
 
   if (!overrides || typeof overrides !== 'object' || Array.isArray(overrides)) {
     return sendError(res, 400, 'Request body must include an "overrides" object', 'VALIDATION_ERROR');

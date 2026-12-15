@@ -11,8 +11,6 @@ import {
   type PlatformDefault,
   type PlatformModelWindow,
   PLATFORM_MODEL_NAME,
-  ORG_PROVIDER_MODELS,
-  AI_PROVIDER_NAMES,
   acceptsApiKey,
   isBedrockByok,
 } from '@/lib/ai-constants';
@@ -109,7 +107,7 @@ function platformEntry(server: ProvidersResponse | null): AIProviderInfo | null 
 type OrgAIConfigResponse = Awaited<ReturnType<typeof api.getOrgAIConfig>>;
 
 /**
- * The picker's entries (plan v4 §5): the single "Platform model" entry first
+ * The picker's entries: the single "Platform model" entry first
  * while it can serve (see {@link platformEntry}), then the BYOK providers the
  * organization saved a key for (`org`, with the saved Bedrock region), then the
  * other BYOK providers (`none`: the user's own key) — each group in CATALOG
@@ -123,10 +121,8 @@ export function mergeAIProviders(
   org: OrgAIConfigResponse | null,
 ): AIProviderInfo[] {
   const statuses = org?.data?.providers ?? {};
-  const byok: AIProviderInfo[] = Object.keys(AI_PROVIDER_CATALOG).map((id) => {
+  const byok: AIProviderInfo[] = Object.values(AI_PROVIDER_CATALOG).map(({ id, name, models }) => {
     const status = statuses[id];
-    const name = AI_PROVIDER_NAMES[id] ?? id;
-    const models = ORG_PROVIDER_MODELS[id] ?? [];
     if (!status?.configured) return { id, name, source: 'none' as const, models };
     return { id, name, source: 'org' as const, models, ...(status.region ? { orgRegion: status.region } : {}) };
   });
@@ -140,7 +136,7 @@ export function mergeAIProviders(
 }
 
 /**
- * The provider to preselect (plan v4 §4b): the Platform model while it is THE
+ * The provider to preselect: the Platform model while it is THE
  * default — `default` on `GET …/providers` is non-null and its entry can serve —
  * else NOTHING. The organization's saved keys are never picked implicitly: with
  * no Platform model the user chooses a provider, and its org key (when saved) is
@@ -176,8 +172,9 @@ function platformNoticeOf(serverDefault: PlatformDefault | null, window: Platfor
 
 /**
  * When to re-read the providers so the picker follows the window: just after it
- * closes (open) or reopens (closed). Never a past instant twice in a row — a
- * client clock ahead of the server's would otherwise spin.
+ * closes (open) or reopens (closed). An edge already past on this clock (one
+ * ahead of the server's) re-reads every 5 s until the server's window moves,
+ * never in a tight loop.
  */
 function nextWindowEdgeMs(window: PlatformModelWindow | undefined, now: number): number | null {
   const at = window?.state === 'open' ? window.closesAt : window?.state === 'closed' ? window.resumesAt : null;
@@ -213,7 +210,7 @@ function missingOf(provider: AIProviderInfo | undefined, model: string, key: str
 
 /**
  * Fetch and merge the Platform model, the org's saved keys and the BYOK catalog,
- * and manage the picker's selection (plan v4 §4b):
+ * and manage the picker's selection:
  *
  *  - Platform model available: it is preselected.
  *  - Otherwise nothing is preselected; the user picks a provider, and its org
@@ -265,11 +262,13 @@ export function useAIProviders(
   }, [], {
     onSuccess: ({ picked, pickedModel }) => {
       if (picked) {
-        // Opening (or first load): fill an untouched picker, or re-read a Platform
-        // selection's default. A user's own pick stays.
+        // Opening (or first load): fill an untouched picker. A Platform selection
+        // keeps the model the user chose while it is still offered; a user's own
+        // pick of another provider stays.
         if (!touchedRef.current || platformSelectedRef.current) {
+          const keep = platformSelectedRef.current;
           setSelectedProviderState(picked.id);
-          setSelectedModel(pickedModel ?? '');
+          setSelectedModel((m) => (keep && picked.models.some((x) => x.id === m) ? m : pickedModel ?? ''));
           platformSelectedRef.current = true;
         }
       } else if (platformSelectedRef.current) {
@@ -325,9 +324,9 @@ export function useAIProviders(
     // typed for another provider, so it is never forwarded to a route it was not
     // typed for. A key typed for one vendor is never sent to another either.
     setCustomApiKey('');
-    if (!provider || !acceptsApiKey(providerId)) setShowKeyOverride(false);
-    // No org key: the user's own key is the only way, so open its field.
-    else if (provider.source === 'none') setShowKeyOverride(true);
+    // No org key: the user's own key is the only way, so open its field. An org
+    // key starts collapsed ("Uses your organization's saved key").
+    setShowKeyOverride(!!provider && acceptsApiKey(providerId) && provider.source === 'none');
   };
 
   const current = providers.find((p) => p.id === selectedProvider);
@@ -335,7 +334,10 @@ export function useAIProviders(
   const regionOptions = current && isBedrockByok(current.id)
     ? (selectedModel ? bedrockModelRegions(selectedModel) : [...BEDROCK_BYOK_REGIONS])
     : NO_REGIONS;
-  const key = acceptsApiKey(selectedProvider) ? customApiKey.trim() : '';
+  // A key counts only while its field is shown: an org-key provider with the
+  // field collapsed reads "Uses your organization's saved key", so it must.
+  const keyShown = current?.source === 'none' || showKeyOverride;
+  const key = acceptsApiKey(selectedProvider) && keyShown ? customApiKey.trim() : '';
   const missing = loading && !data ? 'Loading AI providers…' : missingOf(current, selectedModel, key, providerRegion, regionOptions);
   // Stable between renders, so callbacks that list it do not churn.
   const credentials = useMemo<AIRequestCredentials>(() => (key

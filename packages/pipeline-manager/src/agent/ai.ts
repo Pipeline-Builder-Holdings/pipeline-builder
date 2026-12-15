@@ -13,7 +13,7 @@
  * the deterministic path instead of erroring.
  */
 
-import { AI_PROVIDER_ENV_VARS, PLATFORM_BEDROCK_PROVIDER_ID, REDACTED, SENSITIVE_VALUE_PATTERNS } from '@pipeline-builder/api-core';
+import { AI_PROVIDER_ENV_VARS, AMAZON_BEDROCK_PROVIDER_ID, PLATFORM_BEDROCK_PROVIDER_ID, REDACTED, SENSITIVE_VALUE_PATTERNS } from '@pipeline-builder/api-core';
 import { z } from 'zod';
 import { cliEnv } from '../config/cli.constants.js';
 import { envAwsRegion } from '../utils/aws-env.js';
@@ -36,24 +36,43 @@ const PROVIDER_ALIASES: Record<string, string> = {
 };
 
 /**
- * Model used when neither --ai-model nor AI_MODEL names one. Taking the first
+ * Model used when neither --model nor AI_MODEL names one. Taking the first
  * entry of ai-core's catalog made the default whatever happened to be listed
  * first — a reorder for the PLATFORM's cost (Haiku 5.5 now leads the Bedrock
  * profiles) silently changed the CLI's model. Diagnosing an arbitrary
  * CloudFormation failure wants the stronger model, so both Claude providers are
- * pinned to the current Sonnet. Other providers still fall back to their catalog
- * head; `platform-bedrock` whose granted profiles do not include the pinned one
- * uses the first granted one (see {@link defaultModelId}).
+ * pinned to the current Sonnet. For `platform-bedrock` the pin is the BASE model
+ * id: its granted profile in whatever geography the region is in (`us.`, `eu.`,
+ * `apac.`), else the first granted one (see {@link defaultModelId}). Other
+ * providers fall back to their catalog head.
  */
 const DEFAULT_MODELS: Record<string, string> = {
-  [PLATFORM_BEDROCK_PROVIDER_ID]: 'us.anthropic.claude-sonnet-5-5',
+  [PLATFORM_BEDROCK_PROVIDER_ID]: 'anthropic.claude-sonnet-5-5',
   anthropic: 'claude-sonnet-5-5',
 };
+
+/** The providers `--ai-provider` accepts: every key-based one, and `bedrock` (the Platform model). */
+const CLI_PROVIDERS = [...Object.keys(AI_PROVIDER_ENV_VARS), ...Object.keys(PROVIDER_ALIASES)];
 
 /** Resolve the canonical provider id from options/env, defaulting to anthropic. */
 function providerId(opts: AiOptions): string {
   const raw = opts.provider || cliEnv('AI_PROVIDER') || 'anthropic';
   return PROVIDER_ALIASES[raw] ?? raw;
+}
+
+/**
+ * Why the selected provider cannot be named from the CLI, or null when it can. A
+ * typo, or `amazon-bedrock` (a customer's long-term key, which the CLI never reads),
+ * would otherwise make AI look merely "not configured" and skip it with the wrong
+ * advice. `provision` refuses the run with this before any AI use.
+ */
+export function aiProviderProblem(opts: AiOptions = {}): string | null {
+  const id = providerId(opts);
+  if (id === PLATFORM_BEDROCK_PROVIDER_ID || Object.hasOwn(AI_PROVIDER_ENV_VARS, id)) return null;
+  if (id === AMAZON_BEDROCK_PROVIDER_ID) {
+    return 'The CLI does not read an Amazon Bedrock API key (amazon-bedrock); use --ai-provider bedrock, which runs on your own AWS credentials.';
+  }
+  return `Unknown AI provider "${id}". Use one of: ${CLI_PROVIDERS.join('|')}.`;
 }
 
 /**
@@ -93,7 +112,8 @@ async function loadAiCore(): Promise<typeof import('@pipeline-builder/ai-core') 
  */
 function enableChosenPlatformBedrock(provider: string): void {
   if (provider !== PLATFORM_BEDROCK_PROVIDER_ID) return;
-  process.env.PLATFORM_MODEL_ENABLED ??= 'true';
+  // An empty value is unset (ai-core reads it as such), so it is the CLI's choice too.
+  if (!process.env.PLATFORM_MODEL_ENABLED) process.env.PLATFORM_MODEL_ENABLED = 'true';
   if (!process.env.AWS_REGION && !process.env.AWS_DEFAULT_REGION) {
     const region = envAwsRegion();
     if (region) process.env.AWS_REGION = region;
@@ -108,28 +128,38 @@ function enableChosenPlatformBedrock(provider: string): void {
  */
 function defaultModelId(provider: string, offered: ReadonlyArray<{ id: string }>): string | undefined {
   const pinned = DEFAULT_MODELS[provider];
-  const narrowed = provider === PLATFORM_BEDROCK_PROVIDER_ID;
-  if (pinned && (!narrowed || offered.some((m) => m.id === pinned))) return pinned;
-  return offered[0]?.id;
+  if (provider === PLATFORM_BEDROCK_PROVIDER_ID) {
+    return offered.find((m) => m.id.replace(/^(?:us|eu|apac)\./, '') === pinned)?.id ?? offered[0]?.id;
+  }
+  return pinned ?? offered[0]?.id;
 }
 
-/** Providers already explained, so a run that asks the model twice says it once. */
+/** Failures already explained, so a run that asks the model twice says each once. */
 const explained = new Set<string>();
 
-/** Say why the chosen provider cannot be used, instead of silently skipping AI. */
+/**
+ * Say why the chosen provider cannot be used — its model could not be resolved,
+ * or the call itself failed (a refused key, a role without the profile, expired
+ * credentials) — instead of silently skipping AI. The reason is a provider's or
+ * the AWS SDK's text, so it is redacted ({@link redactForAi}) first.
+ */
 function explainUnresolved(provider: string, error: unknown): void {
-  if (explained.has(provider)) return;
-  explained.add(provider);
-  const reason = error instanceof Error ? error.message : String(error);
-  const hint = provider === PLATFORM_BEDROCK_PROVIDER_ID
-    ? ' Bedrock needs an AWS region (AWS_REGION) and AWS credentials the default chain can resolve (a profile, static keys or an instance role);'
-      + ' set AI_BEDROCK_PROFILES to the inference profiles your role is granted, or name one with --ai-model.'
-    : ` Check its API key (${AI_PROVIDER_ENV_VARS[provider] ?? 'the provider\'s key variable'}) and --ai-model.`;
+  const reason = redactForAi(error instanceof Error ? error.message : String(error));
+  const key = `${provider}\u0000${reason}`;
+  if (explained.has(key)) return;
+  explained.add(key);
+  const enabled = process.env.PLATFORM_MODEL_ENABLED;
+  const hint = provider !== PLATFORM_BEDROCK_PROVIDER_ID
+    ? ` Check its API key (${AI_PROVIDER_ENV_VARS[provider] ?? 'the provider\'s key variable'}) and --model.`
+    : enabled !== 'true'
+      ? ` PLATFORM_MODEL_ENABLED=${enabled} in your environment turns the Platform model off; unset it or set it to true.`
+      : ' Bedrock needs an AWS region (AWS_REGION) and AWS credentials the default chain can resolve (a profile, static keys or an instance role);'
+        + ' set AI_BEDROCK_PROFILES to the inference profiles your role is granted, or name one with --model.';
   printWarning(`AI provider "${provider}" could not be used, so AI assistance is skipped: ${reason}${hint}`);
 }
 
 /** Resolve a model, or null if the provider/model/key can't be resolved. */
-async function resolve(opts: AiOptions): Promise<{ ai: NonNullable<Awaited<ReturnType<typeof loadAiCore>>>; model: unknown } | null> {
+async function resolve(opts: AiOptions): Promise<{ ai: NonNullable<Awaited<ReturnType<typeof loadAiCore>>>; model: unknown; provider: string } | null> {
   if (!isAiConfigured(opts)) return null;
   const provider = providerId(opts);
   enableChosenPlatformBedrock(provider);
@@ -138,7 +168,7 @@ async function resolve(opts: AiOptions): Promise<{ ai: NonNullable<Awaited<Retur
   try {
     const modelId = opts.model || cliEnv('AI_MODEL') || defaultModelId(provider, ai.getProviderModels(provider));
     if (!modelId) throw new Error(`no model is known for provider "${provider}"`);
-    return { ai, model: ai.resolveModel(provider, modelId) };
+    return { ai, model: ai.resolveModel(provider, modelId), provider };
   } catch (error) {
     explainUnresolved(provider, error);
     return null;
@@ -203,7 +233,8 @@ export async function diagnoseFailure(failureText: string, opts: AiOptions = {})
       prompt: `Diagnose this deploy failure:\n\n${redactForAi(failureText).slice(0, 8000)}`,
     });
     return text.trim() || null;
-  } catch {
+  } catch (error) {
+    explainUnresolved(r.provider, error);
     return null;
   }
 }
@@ -243,7 +274,8 @@ export async function parseGoal(prompt: string, opts: AiOptions = {}): Promise<P
       output: r.ai.Output.object({ schema: GoalSchema }),
     });
     return result.output ?? null;
-  } catch {
+  } catch (error) {
+    explainUnresolved(r.provider, error);
     return null;
   }
 }

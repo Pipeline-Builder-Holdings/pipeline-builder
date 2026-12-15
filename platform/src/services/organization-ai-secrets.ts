@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { AI_KEY_PROVIDER_IDS, BEDROCK_BYOK_REGIONS, bedrockKeyProblem, isReasonableString } from '@pipeline-builder/api-core';
+import { AI_KEY_PROVIDER_IDS, AMAZON_BEDROCK_PROVIDER_ID, BEDROCK_BYOK_REGIONS, bedrockKeyProblem, isReasonableString } from '@pipeline-builder/api-core';
 import {
   ORG_AI_BEDROCK_KEY_INVALID,
   ORG_AI_BEDROCK_KEY_SHORT_TERM,
@@ -17,17 +17,14 @@ import { wrapEncrypted } from '../utils/secret-blob.js';
  * The providers an org can hold its own key for — the catalog's BYOK providers
  * ({@link AI_KEY_PROVIDER_IDS}), never a hand-kept copy. Amazon Bedrock is one of
  * them: its slot holds a long-term Bedrock API key, used in the region stored
- * beside it ({@link BEDROCK_PROVIDER_ID}). The deployment's own Bedrock access
+ * beside it ({@link AMAZON_BEDROCK_PROVIDER_ID}). The deployment's own Bedrock access
  * (the Platform model, provider `platform-bedrock`) is a different provider and
  * never reads an org key.
  */
 const AI_PROVIDERS = AI_KEY_PROVIDER_IDS;
 
-/** The one BYOK provider whose key is used in a region the org chooses. */
-export const BEDROCK_PROVIDER_ID = 'amazon-bedrock';
-
-/** Providers whose key carries a region (`Organization.aiProviderRegions`). */
-const AI_REGION_PROVIDERS: readonly string[] = [BEDROCK_PROVIDER_ID];
+/** Providers whose key carries a region (`Organization.aiProviderRegions`): Amazon Bedrock only. */
+const AI_REGION_PROVIDERS: readonly string[] = [AMAZON_BEDROCK_PROVIDER_ID];
 
 /** Max accepted length of an AI provider key before encryption — a defense-in-depth
  *  bound so an over-long value can't be wrapped/persisted. */
@@ -64,22 +61,33 @@ export function buildProvidersMap(
   return providers;
 }
 
-/**
- * The AI-provider field NAMES present in an update body (value !== undefined) —
- * i.e. the provider slots this update would set or clear. Mirrors the skip logic
- * in {@link applyAIProviderKeyUpdates}. Used for audit `details`: it records
- * WHICH provider keys changed and never any key value (the values are secrets).
- */
-export function changedAiProviderFields(body: Record<string, unknown>): string[] {
-  return AI_PROVIDERS.filter((p) => body[p] !== undefined);
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
+
+/**
+ * An update body as an object: anything else (Express 5 leaves `req.body`
+ * undefined for a request with no JSON body) is an update that changes nothing.
+ */
+const asBody = (body: unknown): Record<string, unknown> => (isPlainObject(body) ? body : {});
 
 /** `null`/`''` — the update clears the field. */
 const isClear = (v: unknown): boolean => v === null || v === '';
 
-function isPlainObject(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
+/** A key value {@link applyAIProviderKeyUpdates} writes: a string sets the slot, `null`/`''` clears it; any other type is ignored. */
+const writesKey = (v: unknown): boolean => typeof v === 'string' || isClear(v);
+
+/**
+ * The AI-provider field NAMES this update body sets or clears — the same skip
+ * logic as {@link applyAIProviderKeyUpdates} (a non-string value writes nothing,
+ * so it is not listed). Used for audit `details`: it records WHICH provider keys
+ * changed and never any key value (the values are secrets).
+ */
+export function changedAiProviderFields(body: unknown): string[] {
+  const b = asBody(body);
+  return AI_PROVIDERS.filter((p) => writesKey(b[p]));
 }
+
 
 /**
  * The region changes an (already validated) update body makes, for audit
@@ -87,11 +95,12 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
  * cleared — explicitly, or because the provider's key was cleared. Regions are not
  * secrets; the key is never part of this.
  */
-export function changedAiProviderRegions(body: Record<string, unknown>): Record<string, string | null> {
-  const regions = isPlainObject(body.regions) ? body.regions : {};
+export function changedAiProviderRegions(body: unknown): Record<string, string | null> {
+  const b = asBody(body);
+  const regions = asBody(b.regions);
   const out: Record<string, string | null> = {};
   for (const p of AI_REGION_PROVIDERS) {
-    if (isClear(body[p])) out[p] = null;
+    if (isClear(b[p])) out[p] = null;
     else if (typeof regions[p] === 'string' && regions[p] !== '') out[p] = regions[p] as string;
     else if (isClear(regions[p])) out[p] = null;
   }
@@ -125,12 +134,13 @@ function assertBedrockKey(value: string): void {
  */
 export async function applyAIProviderKeyUpdates(
   keys: Record<string, string | undefined>,
-  body: Record<string, unknown>,
+  body: unknown,
   orgIdStr: string,
 ): Promise<void> {
+  const b = asBody(body);
   for (const p of AI_PROVIDERS) {
-    const value = body[p];
-    if (value === undefined) continue;
+    const value = b[p];
+    if (!writesKey(value)) continue;
     if (isClear(value)) {
       keys[p] = undefined;
     } else if (typeof value === 'string') {
@@ -140,7 +150,7 @@ export async function applyAIProviderKeyUpdates(
       if (!isReasonableString(value, AI_PROVIDER_KEY_MAX_LEN)) {
         throw new Error(ORG_AI_KEY_TOO_LONG);
       }
-      if (p === BEDROCK_PROVIDER_ID) assertBedrockKey(value);
+      if (p === AMAZON_BEDROCK_PROVIDER_ID) assertBedrockKey(value);
       keys[p] = await wrapEncrypted(value, orgIdStr);
     }
   }
@@ -177,14 +187,17 @@ export interface AIRegionUpdate {
  *  - Clearing the key clears its region. Clearing the key while setting a region,
  *    or setting a region with no key stored or given, is
  *    {@link ORG_AI_BEDROCK_REGION_WITHOUT_KEY}.
- *  - Clearing the region while a key stays is {@link ORG_AI_BEDROCK_REGION_REQUIRED}.
+ *  - Clearing the region while a key stays is {@link ORG_AI_BEDROCK_REGION_REQUIRED};
+ *    with no key stored, the clear is guarded on there still being none, so a
+ *    concurrent save of key + region cannot lose its region to it.
  */
 export function planAIRegionUpdate(
-  body: Record<string, unknown>,
+  body: unknown,
   stored: Record<string, StoredRegionState>,
 ): AIRegionUpdate {
+  const b = asBody(body);
   const plan: AIRegionUpdate = { $set: {}, $unset: {}, guard: {} };
-  const regions = body.regions;
+  const regions = b.regions;
   if (regions !== undefined && regions !== null && !isPlainObject(regions)) throw new Error(ORG_AI_REGIONS_INVALID);
   const given = (regions ?? {}) as Record<string, unknown>;
   for (const name of Object.keys(given)) {
@@ -192,7 +205,7 @@ export function planAIRegionUpdate(
   }
 
   for (const p of AI_REGION_PROVIDERS) {
-    const keyValue = body[p];
+    const keyValue = b[p];
     const regionValue = given[p];
     const regionPath = `aiProviderRegions.${p}`;
     const keyPath = `aiProviderKeys.${p}`;
@@ -225,6 +238,7 @@ export function planAIRegionUpdate(
     } else if (regionCleared) {
       if (state.hasKey) throw new Error(ORG_AI_BEDROCK_REGION_REQUIRED);
       plan.$unset[regionPath] = '';
+      plan.guard[keyPath] = { $exists: false };
     }
   }
   return plan;

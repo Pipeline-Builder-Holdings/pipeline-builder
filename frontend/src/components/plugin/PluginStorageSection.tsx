@@ -21,14 +21,18 @@ export interface VersionStorageRow {
   imageBytes: number | null;
 }
 
-type VersionFacts = Pick<Plugin, 'id' | 'name' | 'version'> & Partial<Pick<Plugin, 'sourceKind' | 'sourceSizeBytes'>>;
+type VersionFacts = Pick<Plugin, 'id' | 'orgId' | 'name' | 'version'> & Partial<Pick<Plugin, 'sourceKind' | 'sourceSizeBytes'>>;
 
-/** Join a name's versions with the registry's per-version marginal bytes. */
-export function versionStorageRows(name: string, versions: readonly VersionFacts[], plan: StorageReclaimPlan | null): VersionStorageRow[] {
+/**
+ * Join a name's versions with the registry's per-version marginal bytes. Only
+ * the owning org's versions: the list route also returns the system catalog's
+ * public rows, and a same-named catalog plugin is not this plugin's storage.
+ */
+export function versionStorageRows(name: string, orgId: string, versions: readonly VersionFacts[], plan: StorageReclaimPlan | null): VersionStorageRow[] {
   const image = new Map<string, number>();
   for (const c of plan?.candidates ?? []) if (c.pluginName === name && c.version) image.set(c.version, c.marginalBytes);
   return versions
-    .filter((v) => v.name === name)
+    .filter((v) => v.name === name && v.orgId === orgId)
     .map((v) => ({
       id: v.id,
       version: v.version,
@@ -48,15 +52,17 @@ const STORAGE_FIELDS = 'id,orgId,name,version,sourceKind,sourceSizeBytes';
  * The tidy controls' Keep and Never tidy follow `canWrite` as well as the
  * server's `canKeep` (which cannot see a read-only impersonation session).
  */
-export function PluginStorageSection({ name, canWrite }: {
+export function PluginStorageSection({ name, orgId, canWrite }: {
   name: string;
+  /** The org that owns the plugin (whose versions and storage are listed). */
+  orgId: string;
   /** `plugins:write` in a writable session (the page's `can('plugins:write')`): Keep and Never tidy. */
   canWrite: boolean;
 }) {
   const { data: versions, loading } = useFetch<VersionFacts[]>(async () => {
-    const res = await api.listPlugins({ name, fields: STORAGE_FIELDS, limit: '100' });
+    const res = await api.listPlugins({ name, orgId, fields: STORAGE_FIELDS, limit: '100' });
     return (res.data?.plugins ?? []);
-  }, [name]);
+  }, [name, orgId]);
   const { data: plan } = useFetch<StorageReclaimPlan | null>(async () => {
     try {
       const res = await api.getStorageReclaim();
@@ -76,7 +82,7 @@ export function PluginStorageSection({ name, canWrite }: {
     }
   }, []);
 
-  const rows = versionStorageRows(name, versions ?? [], plan ?? null);
+  const rows = versionStorageRows(name, orgId, versions ?? [], plan ?? null);
   const freed = rows.reduce((n, r) => n + (r.sourceBytes ?? 0) + (r.imageBytes ?? 0), 0);
 
   return (

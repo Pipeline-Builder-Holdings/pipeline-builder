@@ -11,7 +11,7 @@ import type { AskAvailability, AskSource, AskTurn } from '@/lib/api/domains/ask'
 import { useFeatures } from '@/hooks/useFeatures';
 import { AskHelpTopics } from './AskHelpTopics';
 import { clearTranscript, getTranscriptEpoch, loadTranscript, saveTranscript } from './transcript-store';
-import { formatAIError, streamEventError } from '@/lib/ai-errors';
+import { formatAIError, isAskScheduledOffError, streamEventError } from '@/lib/ai-errors';
 import type { AIServedByInfo, AIUsageInfo } from '@/components/ui/AIServedBy';
 import { useAIQuota } from '@/hooks/useAIQuota';
 import { useAiDraftOutcome } from '@/hooks/useAiDraftOutcome';
@@ -36,8 +36,12 @@ import { useProposalActions } from './useProposalActions';
 /**
  * Why-unavailable reasons an AI provider of the reader's choosing gets around
  * (the organization's saved key or their own): only the Platform model is
- * missing. Not `disabled` — the org turned AI off, and the server refuses every key.
+ * missing. Not `disabled` — the org turned AI off, and the server refuses every
+ * key; not `ask-scheduled-off` — Ask itself is outside its window, whatever the key.
  */
+/** Reasons that pass by themselves at a window edge (the notice shows a clock). */
+const TEMPORARY: ReadonlySet<string> = new Set<Extract<AskAvailability, { available: false }>['reason']>(['scheduled-off', 'ask-scheduled-off']);
+
 const PROVIDER_RESCUABLE: ReadonlySet<string> = new Set<Extract<AskAvailability, { available: false }>['reason']>(['own-key-only', 'scheduled-off']);
 
 export function AskPanel({ onClose }: { onClose: () => void }) {
@@ -46,9 +50,10 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
   // for POST /pipelines, `templates:write` for POST /pipeline-templates), so the
   // entitlement that opens this panel is not enough to show its Create action.
   const { can, isReadOnly } = useAuthGuard();
-  // Which assistant surface this DEPLOYMENT offers (ASK_UI_MODE via /config).
-  // Runtime, because one prebuilt frontend image serves every deploy target.
-  const { askUiMode } = useFeatures();
+  // Whether this DEPLOYMENT offers the agent (ASK_AGENT_ENABLED via /config) or
+  // help topics only. Runtime, because one prebuilt frontend image serves every
+  // deploy target.
+  const { askAgentEnabled } = useFeatures();
   // Same hook, same picker as the pipeline and plugin AI tabs: the Platform model
   // is the ask-agent service's own (`GET /ask-agent/providers`) and the default
   // while it is available; the BYOK providers follow, with the org's saved keys.
@@ -118,18 +123,23 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
   }, []);
 
   // Which surface this drawer is: the agent, or help topics (see useAskAvailability).
-  const availability = useAskAvailability(askUiMode);
+  // Re-read at Ask's next window edge while the drawer is open (and on request).
+  const { availability, refresh: refreshAvailability } = useAskAvailability(askAgentEnabled);
   // `available === false` EXPLICITLY, not `!available`. A payload that does not
   // carry the field (a proxy's generic envelope) would otherwise read as
   // unavailable and replace the assistant with a help page — failing CLOSED,
   // which is the opposite of what the probe promises everywhere else.
   const blocked = availability?.available === false ? availability : null;
   const providerRescuable = blocked !== null && PROVIDER_RESCUABLE.has(blocked.reason);
+  // Ask itself is outside its own window: nothing opens the question box. A turn
+  // already streaming when it closes is left to finish (only Send is blocked).
+  const askClosed = blocked?.reason === 'ask-scheduled-off';
+  const temporary = blocked !== null && TEMPORARY.has(blocked.reason);
   // A complete BYOK choice (an org-saved key, or one the reader typed — plus a
   // region for Amazon Bedrock) is what gets a turn past an unavailable Platform model.
   const ownProviderReady = ai.ready && ai.currentSource !== 'platform';
   const unavailable = blocked !== null && !(providerRescuable && ownProviderReady);
-  // Nothing is sent until provider, model and key are complete (plan v4 §4b).
+  // Nothing is sent until provider, model and key are complete.
   const sendBlocked = quotaBlocked || unavailable || !ai.ready;
 
   useEffect(() => {
@@ -216,13 +226,17 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
         return;
       }
       setError(formatAIError(e, 'The assistant failed to respond.'));
+      // Ask closed since the drawer last asked: follow it (help topics, Send blocked).
+      if (isAskScheduledOffError(e)) refreshAvailability();
       // Nothing streamed: take the question back out of the transcript and put
-      // it in the box, so a retry is one keypress. A partially-streamed answer
-      // is kept (the error shows below) and the question is offered again too.
+      // it in the box, so a retry is one keypress. A partially-streamed answer —
+      // or a proposal drafted before the failure, which is reviewable and
+      // appliable on its own — is kept (the error shows below) and the question
+      // is offered again too.
       setMessages((prev) => {
         const next = [...prev];
         const last = next[next.length - 1];
-        if (last?.pending && !last.content) {
+        if (last?.pending && !last.content && !last.proposal) {
           next.pop();
           if (next[next.length - 1]?.role === 'user') next.pop();
         } else if (last?.pending) {
@@ -243,7 +257,7 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
         return last?.pending ? [...prev.slice(0, -1), settleStopped(last)] : prev;
       });
     }
-  }, [busy, sendBlocked, isReadOnly, messages, ai.selectedProvider, ai.selectedModel, ai.credentials, repoToken, cancelledRef, draftOutcome]);
+  }, [busy, sendBlocked, isReadOnly, messages, ai.selectedProvider, ai.selectedModel, ai.credentials, repoToken, cancelledRef, draftOutcome, refreshAvailability]);
 
   /** Stop the turn in flight, keeping what has streamed so far. */
   const stop = useCallback(() => {
@@ -279,11 +293,12 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
   // reader has started (or the transcript was restored); swapping then hid the
   // conversation they were reading. An org with AI off is help-only outright —
   // the server refuses every turn, the reader's own key included.
-  const helpOnly = askUiMode === 'help-topics' || ai.aiDisabled
-    || (blocked !== null && messages.length === 0 && !busy && !byoKey);
+  // Ask outside its own window ignores "Use an AI provider" (no key opens it).
+  const helpOnly = !askAgentEnabled || ai.aiDisabled
+    || (blocked !== null && messages.length === 0 && !busy && (!byoKey || askClosed));
   const disabledByOrg = blocked?.reason === 'disabled' || ai.aiDisabled;
 
-  // NOT gated on the probe finishing. `help-topics` mode is known synchronously
+  // NOT gated on the probe finishing. ASK_AGENT_ENABLED=false is known synchronously
   // (it rides /config, already loaded by the time a drawer can be opened), so
   // that case never flashes. Holding the agent body back for the probe would
   // instead put a round-trip in front of EVERY open to spare a brief composer
@@ -305,7 +320,7 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
         <div className="flex flex-col h-full min-h-0">
           <AskHelpTopics
             notice={blocked?.message}
-            temporary={blocked?.reason === 'scheduled-off'}
+            temporary={temporary}
             onUseProvider={providerRescuable && !ai.aiDisabled ? chooseProvider : undefined}
             onClose={onClose}
           />
@@ -347,7 +362,7 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
           scrollRef={scrollRef}
           messages={messages}
           error={error}
-          notice={blocked ? { message: blocked.message, temporary: blocked.reason === 'scheduled-off' } : null}
+          notice={blocked ? { message: blocked.message, temporary } : null}
           sendBlocked={sendBlocked}
           isReadOnly={isReadOnly}
           noProviderHint={!ai.loading && !ai.selectedProvider ? (ai.platformNotice ?? '') : null}

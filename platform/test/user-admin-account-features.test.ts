@@ -145,8 +145,8 @@ function mockRes() {
 // `{ isSuperAdmin: false, orgId }`. Authority lives in the FIXTURE below.
 /** A platform administrator — fleet-wide scope. */
 const SYSADMIN = { sub: 'admin', isSuperAdmin: true };
-/** An org admin holding `members:manage`, scoped to `orgA`. */
-const ORG_ADMIN = { sub: 'admin', organizationId: 'orgA', role: 'admin' };
+/** An org admin holding `members:manage`, scoped to `orga` (org ids are lowercase: the scope normalizes them). */
+const ORG_ADMIN = { sub: 'admin', organizationId: 'orga', role: 'admin' };
 
 /** `Organization.findById(id).select('featureEntitlements').lean()` stub. */
 function orgLean(value: unknown) {
@@ -245,7 +245,7 @@ describe('the member-management scope gate bites', () => {
     );
 
     expect(res.status).toHaveBeenCalledWith(403);
-    expect(mockHasMembershipInOrg).toHaveBeenCalledWith('user1', 'orgA');
+    expect(mockHasMembershipInOrg).toHaveBeenCalledWith('user1', 'orga');
   });
 });
 
@@ -294,7 +294,7 @@ describe('updateUserFeatures — purchased account features', () => {
     // Admin's org purchased the `sso` add-on → the override is permitted.
     mockOrgFindById.mockReturnValue(orgLean({ tier: 'developer', featureEntitlements: ['sso'] }));
     mockUpdateFeatures.mockResolvedValue({
-      user: { _id: 'user1', username: 'alice', email: 'a@x.io', isSuperAdmin: false, isEmailVerified: true, lastActiveOrgId: 'orgA' },
+      user: { _id: 'user1', username: 'alice', email: 'a@x.io', isSuperAdmin: false, isEmailVerified: true, lastActiveOrgId: 'orga' },
       organizationName: 'Acme',
       activeOrgRole: 'member',
       tier: 'developer',
@@ -311,7 +311,7 @@ describe('updateUserFeatures — purchased account features', () => {
   it('ALLOWS a system admin to enable a gated feature (gate is org-admin-only)', async () => {
     mockOrgFindById.mockReturnValue(orgLean({ tier: 'developer', featureEntitlements: [] }));
     mockUpdateFeatures.mockResolvedValue({
-      user: { _id: 'user1', username: 'alice', email: 'a@x.io', isSuperAdmin: false, isEmailVerified: true, lastActiveOrgId: 'orgA' },
+      user: { _id: 'user1', username: 'alice', email: 'a@x.io', isSuperAdmin: false, isEmailVerified: true, lastActiveOrgId: 'orga' },
       organizationName: 'Acme',
       activeOrgRole: 'member',
       tier: 'developer',
@@ -329,7 +329,7 @@ describe('updateUserFeatures — purchased account features', () => {
     mockHasMembershipInOrg.mockResolvedValue(true);
     mockOrgFindById.mockReturnValue(orgLean({ tier: 'developer', featureEntitlements: [] }));
     mockUpdateFeatures.mockResolvedValue({
-      user: { _id: 'user1', username: 'alice', email: 'a@x.io', isSuperAdmin: false, isEmailVerified: true, lastActiveOrgId: 'orgA' },
+      user: { _id: 'user1', username: 'alice', email: 'a@x.io', isSuperAdmin: false, isEmailVerified: true, lastActiveOrgId: 'orga' },
       organizationName: 'Acme',
       activeOrgRole: 'member',
       tier: 'developer',
@@ -379,8 +379,8 @@ describe('per-org feature overrides', () => {
     await (updateUserFeatures as unknown as (r: any, s: any) => Promise<void>)(req, res);
 
     expect(res.status).toHaveBeenCalledWith(200);
-    expect(mockUpdateFeatures).toHaveBeenCalledWith('user1', 'orgA', { sso: false });
-    expect(mockAudit).toHaveBeenCalledWith(req, 'admin.user.features.update', expect.objectContaining({ affectedOrgId: 'orgA' }));
+    expect(mockUpdateFeatures).toHaveBeenCalledWith('user1', 'orga', { sso: false });
+    expect(mockAudit).toHaveBeenCalledWith(req, 'admin.user.features.update', expect.objectContaining({ affectedOrgId: 'orga' }));
   });
 
   it('REFUSES an org admin naming another org in the body (no write)', async () => {
@@ -432,6 +432,15 @@ describe('per-org feature overrides', () => {
     expect(mockUpdateFeatures).not.toHaveBeenCalled();
   });
 
+  it('400s a request with no parsed body (Express 5 leaves req.body undefined) instead of a 500', async () => {
+    const res = mockRes();
+    const req: any = { user: SYSADMIN, params: { id: 'user1' } };
+    await (updateUserFeatures as unknown as (r: any, s: any) => Promise<void>)(req, res);
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(mockUpdateFeatures).not.toHaveBeenCalled();
+  });
+
   it("getUserById shows an org admin ONLY their own org's overrides", async () => {
     mockGetByIdWithOrgs.mockResolvedValue({
       user: {
@@ -441,10 +450,10 @@ describe('per-org feature overrides', () => {
         isSuperAdmin: false,
         isEmailVerified: true,
         lastActiveOrgId: 'orgB',
-        featureOverrides: { orgA: { audit_log: false }, orgB: { sso: true } },
+        featureOverrides: { orga: { audit_log: false }, orgB: { sso: true } },
       },
-      memberships: [{ organizationId: 'orgA', role: 'member' }, { organizationId: 'orgB', role: 'member' }],
-      orgMap: new Map([['orgA', { _id: 'orgA', name: 'A', slug: 'a', tier: 'pro' }]]),
+      memberships: [{ organizationId: 'orga', role: 'member' }, { organizationId: 'orgB', role: 'member' }],
+      orgMap: new Map([['orga', { _id: 'orga', name: 'A', slug: 'a', tier: 'pro' }]]),
     });
 
     const res = mockRes();

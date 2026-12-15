@@ -100,15 +100,19 @@ pb_check_alert_delivery "$DEPLOY_DIR/.env" "$DEPLOY_DIR/../../shared/config/aler
 # .env in compose interpolation).
 PB_PM_ENV=$(mktemp) || exit 1
 PB_PM_MESSAGE_ENV=$(mktemp) || { rm -f "$PB_PM_ENV"; exit 1; }
-trap 'rm -f "$PB_PM_ENV" "$PB_PM_MESSAGE_ENV"' EXIT
-pb_platform_model_env "$DEPLOY_DIR/.env" docker "$PB_PM_ENV" "" "$PB_PM_MESSAGE_ENV" || exit 1
+PB_PM_ASK_ENV=$(mktemp) || { rm -f "$PB_PM_ENV" "$PB_PM_MESSAGE_ENV"; exit 1; }
+trap 'rm -f "$PB_PM_ENV" "$PB_PM_MESSAGE_ENV" "$PB_PM_ASK_ENV"' EXIT
+pb_platform_model_env "$DEPLOY_DIR/.env" docker "$PB_PM_ENV" "" "$PB_PM_MESSAGE_ENV" "$PB_PM_ASK_ENV" || exit 1
 set -a
 # shellcheck disable=SC1090
 . "$PB_PM_ENV"
 # shellcheck disable=SC1090
 . "$PB_PM_MESSAGE_ENV"
+# Ask's own schedule (ASK_AGENT_SCHEDULE_*): compose hands it to ask-agent alone.
+# shellcheck disable=SC1090
+. "$PB_PM_ASK_ENV"
 set +a
-rm -f "$PB_PM_ENV" "$PB_PM_MESSAGE_ENV"
+rm -f "$PB_PM_ENV" "$PB_PM_MESSAGE_ENV" "$PB_PM_ASK_ENV"
 pb_platform_model_summary
 
 # -----------------------------------------------------------------------

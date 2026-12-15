@@ -243,7 +243,7 @@ describe('GeneratedConfigReview', () => {
 
   it('describes progress by stage count', () => {
     expect(stageProgress(0)).toMatch(/may take a minute/);
-    // The Platform model may be Amazon Bedrock: the note names no backend (plan v4 §9 rename).
+    // The Platform model may be Amazon Bedrock: the note names no backend.
     expect(stageProgress(0)).not.toMatch(/local model/i);
     expect(stageProgress(2)).toMatch(/2 stages generated/);
   });

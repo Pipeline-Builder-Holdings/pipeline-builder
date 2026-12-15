@@ -65,16 +65,12 @@ export function SystemOrgRoleRoster({
   const toast = useToast();
   const canAssign = isSuperAdmin && canWrite;
   /**
-   * WHY the controls are locked, when they are. The Callout below explains the
-   * `!isSuperAdmin` case; a SUPERADMIN under read-only impersonation just lost
-   * Add and Remove with nothing said, because `canWrite` is false for every
-   * mutation in that session. Same information, stated rather than implied.
+   * WHY a superadmin's Remove is locked, when it is. A non-superadmin sees no
+   * controls at all (the Callout below says why); a SUPERADMIN under read-only
+   * impersonation would otherwise lose Add and Remove with nothing said,
+   * because `canWrite` is false for every mutation in that session.
    */
-  const lockedReason = !isSuperAdmin
-    ? 'Only a platform superadmin can change this roster'
-    : !canWrite
-      ? 'Read-only session: staffing changes are disabled while viewing as another user'
-      : undefined;
+  const lockedReason = canWrite ? undefined : 'Read-only session: staffing changes are disabled while viewing as another user';
 
   const rolesQ = useFetch(async (signal): Promise<OrganizationRole | null> => {
     const res = await api.getOrganizationRoles(SYSTEM_ORG_ID, undefined, { signal });

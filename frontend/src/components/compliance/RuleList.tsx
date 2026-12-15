@@ -25,6 +25,7 @@ import { DeleteConfirmModal } from '@/components/ui/DeleteConfirmModal';
 import { LoadingSpinner } from '@/components/ui/Loading';
 import { Pagination } from '@/components/ui/Pagination';
 import { RecentlyDeletedPanel } from '@/components/RecentlyDeletedPanel';
+import { ruleFieldLabel } from './ruleFieldLabel';
 import { InheritedBadge, inheritedReason } from './InheritedBadge';
 
 interface RuleListProps {
@@ -52,11 +53,16 @@ export default function RuleList({ onEdit, onCreateNew, onViewHistory }: RuleLis
   const debouncedName = useDebounce(nameSearch.trim(), SEARCH_DEBOUNCE_MS);
   const debouncedTag = useDebounce(tagSearch.trim(), SEARCH_DEBOUNCE_MS);
 
-  // Any filter/sort change starts again from page 1.
-  const { reset: resetPage } = page;
-  useEffect(() => {
-    resetPage();
-  }, [resetPage, targetFilter, severityFilter, scopeFilter, debouncedName, debouncedTag, sortBy, sortOrder]);
+  // Any filter/sort change starts again from page 1 — DURING render, so the
+  // list read below sees the new filters and offset 0 together and issues ONE
+  // request. (Resetting in an effect first fetched the new filters at the old
+  // offset, then again at 0.)
+  const filterKey = [targetFilter, severityFilter, scopeFilter, debouncedName, debouncedTag, sortBy, sortOrder].join('\u0000');
+  const [shownFilterKey, setShownFilterKey] = useState(filterKey);
+  if (shownFilterKey !== filterKey) {
+    setShownFilterKey(filterKey);
+    page.reset();
+  }
 
   // Every filter, the sort and the page go to the server, so they apply across
   // ALL of the org's rules rather than just the rows already on screen.
@@ -150,7 +156,7 @@ export default function RuleList({ onEdit, onCreateNew, onViewHistory }: RuleLis
       id: 'field',
       header: 'Field',
       cellClassName: 'text-sm text-fg-muted font-mono',
-      render: (rule) => rule.field || (rule.conditions ? `${rule.conditions.length} conditions` : '-'),
+      render: (rule) => ruleFieldLabel(rule),
     },
     {
       id: 'scope',

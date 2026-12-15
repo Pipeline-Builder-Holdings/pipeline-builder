@@ -27,7 +27,7 @@
  * against figures that may predate a tier change.
  */
 
-import type { PlanTier, QuotaType } from '@pipeline-builder/api-core';
+import type { PlanTier } from '@pipeline-builder/api-core';
 import mongoose, { Schema } from 'mongoose';
 
 /** One quota dimension's state in a period. */
@@ -153,6 +153,3 @@ usageProfileSchema.index({ computedAt: 1 });
 export const UsageProfile =
   (mongoose.models.UsageProfile as mongoose.Model<UsageProfileDocument>) ||
   mongoose.model<UsageProfileDocument>('UsageProfile', usageProfileSchema);
-
-/** The dimensions a profile carries, as the quota service names them. */
-export type ProfileDimensionKey = QuotaType;

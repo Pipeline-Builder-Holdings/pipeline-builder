@@ -78,7 +78,7 @@ jest.mock('@/hooks/useFeatures', () => ({
     isEnabled: () => (globalThis as unknown as { __pbEntitled: boolean }).__pbEntitled !== false,
     isLoaded: true, isSuperAdmin: false, features: [],
     supportAlias: 'support@pipeline.test', supportAliases: ['support@pipeline.test'],
-    deployTarget: 'local', tierPresets: undefined,
+    deployTarget: 'local', tierPresets: undefined, askAgentEnabled: true,
   }),
 }));
 // Billing probes a module-level `/config` endpoint outside the API client; the
@@ -358,7 +358,7 @@ const SSO_CONFIG = {
   allowedEmailDomains: [], issuer: 'https://idp.test', clientId: 'cid',
 };
 const API_DEFAULTS: Record<string, unknown> = {
-  // The Platform model, available: THE default in every AI picker (plan v4 §4b),
+  // The Platform model, available: THE default in every AI picker,
   // so the Ask panel and the AI tabs can send without a pick.
   getAskProviders: platformAvailable().data,
   getAIProviders: platformAvailable().data,
@@ -3899,7 +3899,7 @@ const ROUTE_DISPOSITIONS: Record<string, Disposition> = {
       + '(src/components/ask/AskPanel.tsx) and the automatic help-search-miss count '
       + '(src/lib/help/use-search-miss.ts, used by the panel\'s topics view and the Help page). '
       + 'Deliberately carries NO feature gate while the launcher does: a reader on a '
-      + 'help-topics deployment, or an org without ai_generation, is exactly whose unmet '
+      + 'deployment with ASK_AGENT_ENABLED=false (help topics only), or an org without ai_generation, is exactly whose unmet '
       + 'searches it exists to count. Nothing is bypassed — a rating can only follow a turn '
       + 'that was itself gated, and requireAskAccess still applies.',
     coveredBy: 'Ask assistant (AI Q&A launcher)',

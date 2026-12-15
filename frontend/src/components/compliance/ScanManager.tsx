@@ -50,9 +50,8 @@ export default function ScanManager({ onViewScan, readOnly = false }: ScanManage
       if (filters.status) params.status = filters.status;
       if (filters.triggeredBy) params.triggeredBy = filters.triggeredBy as ComplianceScanTrigger;
       const res = await api.getScans(params, { signal });
-      if (!res.success || !res.data) {
-        return { items: [], pagination: { offset, limit, total: 0 } };
-      }
+      // A refused read is an error, not "No scans found".
+      if (!res.success || !res.data) throw new Error(res.message || 'Failed to load scans');
       return {
         items: res.data.scans,
         pagination: res.data.pagination

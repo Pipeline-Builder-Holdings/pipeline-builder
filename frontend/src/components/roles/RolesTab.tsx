@@ -1,3 +1,6 @@
+// Copyright 2026 Pipeline Builder Contributors
+// SPDX-License-Identifier: Apache-2.0
+
 import { useState, useId } from 'react';
 import { ShieldCheck, ShieldAlert, Users, UserPlus, UserMinus, Crown, AlertTriangle, Plus, Pencil, Trash2, KeyRound } from 'lucide-react';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
@@ -215,7 +218,9 @@ export default function RolesTab() {
     if (!orgId || !roleName.trim()) return;
     const payload = {
       name: roleName.trim(),
-      description: roleDesc.trim() || undefined,
+      // An edit sends the description even when cleared: platform's update reads
+      // an omitted field as "leave it" and `''` as "clear it". A create omits it.
+      description: editorRole ? roleDesc.trim() : roleDesc.trim() || undefined,
       permissions: [...rolePerms],
     };
     await editorForm.run(() => editorRole

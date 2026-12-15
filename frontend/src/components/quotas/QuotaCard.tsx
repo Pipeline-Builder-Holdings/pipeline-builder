@@ -29,7 +29,7 @@ function StatusBadge({ used, limit }: { used: number; limit: number }) {
 
 /**
  * Card displaying a single quota's usage, progress bar, and optional admin limit editor.
- * @param quotaKey - The quota type (plugins, pipelines, or apiCalls).
+ * @param quotaKey - The displayed quota type (see `QUOTA_KEYS`).
  * @param quota - Current quota data including used, limit, and reset info.
  * @param canManage - Whether to show the limit editing controls.
  * @param editVal - The current edited limit value.

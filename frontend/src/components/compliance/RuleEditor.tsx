@@ -62,6 +62,10 @@ interface RuleEditorProps {
   onCancel: () => void;
 }
 
+/** A condition row as the form holds it: `value` is the JSON text being typed.
+ *  `dependsOnRule` has no control here, but rides along so a save keeps it. */
+type FormCondition = { field: string; operator: RuleOperator; value: string; dependsOnRule?: string };
+
 interface FormState {
   name: string;
   description: string;
@@ -79,7 +83,7 @@ interface FormState {
   operator: RuleOperator;
   value: string;
   conditionMode: RuleConditionMode;
-  conditions: { field: string; operator: RuleOperator; value: string }[];
+  conditions: FormCondition[];
 }
 
 function ruleToForm(rule?: ComplianceRule): FormState {
@@ -111,7 +115,10 @@ function ruleToForm(rule?: ComplianceRule): FormState {
     value: rule.value != null ? safeStringify(rule.value) : '',
     conditionMode: rule.conditionMode || 'all',
     conditions: hasConditions
-      ? rule.conditions!.map(c => ({ field: c.field, operator: c.operator, value: c.value != null ? safeStringify(c.value) : '' }))
+      ? rule.conditions!.map(c => ({
+        field: c.field, operator: c.operator, value: c.value != null ? safeStringify(c.value) : '',
+        ...(c.dependsOnRule ? { dependsOnRule: c.dependsOnRule } : {}),
+      }))
       : [],
   };
 }
@@ -165,7 +172,7 @@ export default function RuleEditor({ rule, onSave, onCancel }: RuleEditorProps) 
     'cond',
   );
 
-  const updateCondition = (idx: number, patch: Partial<{ field: string; operator: RuleOperator; value: string }>) =>
+  const updateCondition = (idx: number, patch: Partial<Omit<FormCondition, 'dependsOnRule'>>) =>
     set('conditions', form.conditions.map((c, i) => i === idx ? { ...c, ...patch } : c));
 
   // The rule list and the overview's rule count read through the
@@ -177,6 +184,7 @@ export default function RuleEditor({ rule, onSave, onCancel }: RuleEditorProps) 
         ? form.conditions.map(c => ({
           field: c.field, operator: c.operator,
           ...(NO_VALUE_OPS.has(c.operator) ? {} : { value: parseValue(c.value) }),
+          ...(c.dependsOnRule ? { dependsOnRule: c.dependsOnRule } : {}),
         }))
         : undefined;
 
@@ -184,7 +192,9 @@ export default function RuleEditor({ rule, onSave, onCancel }: RuleEditorProps) 
         const baseForm = ruleToForm(baseRule);
         const data: ComplianceRuleUpdate = {
           name: form.name,
-          description: form.description || undefined,
+          // The update is a partial patch: a left-out description keeps the
+          // stored one, so a cleared box must be sent as '' to clear it.
+          description: form.description,
           severity: form.severity,
           priority: form.priority,
           tags,
@@ -200,7 +210,10 @@ export default function RuleEditor({ rule, onSave, onCancel }: RuleEditorProps) 
           effectiveUntil: form.effectiveUntil === baseForm.effectiveUntil ? undefined
             : form.effectiveUntil ? localDayEndIso(form.effectiveUntil) : null,
           conditionMode: form.useConditions ? form.conditionMode : undefined,
-          conditions,
+          // Single-field mode clears the stored conditions: the engine prefers a
+          // non-empty conditions list, so leaving it would keep the old predicate
+          // in force and the single field never evaluated.
+          conditions: form.useConditions ? conditions : [],
           ...(!form.useConditions ? {
             field: form.field || undefined,
             operator: form.operator,
@@ -527,6 +540,11 @@ export default function RuleEditor({ rule, onSave, onCancel }: RuleEditorProps) 
             <FlaskConical className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
             <span className="text-sm font-medium text-fg-muted">Dry-Run Validation</span>
           </div>
+          {/* The dry-run routes evaluate against the org's SAVED, enforced rule
+              set — never this form — so say so rather than imply it tests the edit. */}
+          <p className="text-xs text-fg-muted mb-2">
+            Checks sample {form.target} attributes against your organization&apos;s saved, enforced rules. Unsaved changes here are not included.
+          </p>
           <div className="flex gap-2">
             <Textarea
               value={dryRunAttrs}

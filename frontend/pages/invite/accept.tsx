@@ -141,7 +141,7 @@ export default function AcceptInvitePage({ siteUrl = DEFAULT_SITE_URL }: Partial
       } catch {
         throw new Error(
           'Your browser is blocking site storage, which is required to accept an invitation with '
-          + `${provider}. Enable site data for this page, or accept the invitation with a password instead.`,
+          + `${providerLabel(provider)}. Allow site data for this page, then try again.`,
         );
       }
       window.location.href = url;

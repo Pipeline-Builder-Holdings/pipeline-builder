@@ -28,8 +28,8 @@ export const PANEL_SPAN_CLASS: Record<NonNullable<PanelProps['span']>, string> =
 
 /**
  * Container for one observability panel. Handles three rendering states
- * that every panel shares  loading skeleton, error banner, "no data"
- * placeholder  so the inner viz components only deal with the happy path.
+ * that every panel shares (loading skeleton, error banner, "no data"
+ * placeholder) so the inner viz components only deal with the happy path.
  */
 export function Panel({ title, span = 6, loading, error, empty, children }: PanelProps) {
   return (

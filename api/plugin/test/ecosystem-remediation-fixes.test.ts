@@ -73,7 +73,7 @@ function seedRules(): void {
     approvedBy: 'system',
     conditions: { seeded: 'official_catalog', requestKinds: ['new_version', 'listing_update'], publisherTiers: ['official'], bumps: ['patch', 'minor'], submitterServiceAccount: 'official-catalog-loader', textOnlyListingUpdates: true, maxPerListingPerDay: 1, maxPerDay: 50, instanceFlag: 'OFFICIAL_AUTO_APPROVAL_ENABLED' },
   });
-  // The seed in postgres-init.sql (contracts §2.1).
+  // The seed in postgres-init.sql.
   db.seed('ecosystem_auto_approval_rules', {
     id: REMEDIATION_RULE,
     name: 'Remediation fixes',

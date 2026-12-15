@@ -37,11 +37,12 @@ interface RecordedCall {
 
 type Handler = (call: RecordedCall, req: Request) => StubReply | Promise<StubReply>;
 
-/** An unsigned JWT the client only DECODES (exp, org) — it never verifies. */
+/** An unsigned JWT the client only DECODES (exp, org, auth_time) — it never
+ *  verifies. Carries `auth_time` like the platform's tokens do (the sign-in). */
 export function fakeJwt(claims: Record<string, unknown> = {}): string {
   const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
   const now = Math.floor(Date.now() / 1000);
-  return `${b64({ alg: 'none', typ: 'JWT' })}.${b64({ sub: 'u-1', organizationId: 'org-1', iat: now, exp: now + 3600, ...claims })}.sig`;
+  return `${b64({ alg: 'none', typ: 'JWT' })}.${b64({ sub: 'u-1', organizationId: 'org-1', iat: now, auth_time: now, exp: now + 3600, ...claims })}.sig`;
 }
 
 export const OWNER = {
@@ -88,7 +89,7 @@ export const SYSADMIN: StubUser = {
 const CONFIG = {
   serviceFeatures: {}, deployTarget: 'local', adminConsolesEnabled: false,
   supportAlias: 'support@example.test', supportAliases: ['support@example.test', 'billing@example.test'],
-  askUiMode: 'ask-agent', cli: { npmPackage: '@pipeline-builder/cli', npmUrl: 'https://www.npmjs.com/package/@pipeline-builder/cli' },
+  askAgentEnabled: true, cli: { npmPackage: '@pipeline-builder/cli', npmUrl: 'https://www.npmjs.com/package/@pipeline-builder/cli' },
   passkeyAutofill: true,
 };
 

@@ -176,7 +176,11 @@ const policyBody = z.object({
  * can be set up before the switch is.
  */
 async function aiProviderProblem(orgId: string, provider: string): Promise<string | null> {
-  const saved = savedOrgKeyProviders((await fetchOrgAIAccess(orgId)).providers);
+  return savedKeyProblem(savedOrgKeyProviders((await fetchOrgAIAccess(orgId)).providers), provider);
+}
+
+/** {@link aiProviderProblem} over an already-read saved-key list. */
+function savedKeyProblem(saved: readonly string[], provider: string): string | null {
   if (saved.includes(provider)) return null;
   const name = AI_PROVIDER_NAMES[provider] ?? provider;
   return saved.length === 0
@@ -736,10 +740,12 @@ export function createStakeholderReportRoutes(): Router {
       }
       // The named provider must be one of the org's saved keys (400 otherwise). With AI
       // switched off, or no saved key at all, the draft answers its own refusal
-      // (`ai_disabled` first, then `no_org_key`) as a 200 like every other refusal.
-      const access = await fetchOrgAIAccess(orgId);
-      if (access.aiEnabled && savedOrgKeyProviders(access.providers).length > 0) {
-        const problem = await aiProviderProblem(orgId, provider);
+      // (`ai_disabled` first, then `no_org_key`) as a 200 like every other refusal —
+      // and so it does when the settings cannot be read (`unavailable`).
+      const access = await fetchOrgAIAccess(orgId).catch(() => null);
+      const saved = access ? savedOrgKeyProviders(access.providers) : [];
+      if (access?.aiEnabled && saved.length > 0) {
+        const problem = savedKeyProblem(saved, provider);
         if (problem) return sendBadRequest(res, problem, ErrorCode.VALIDATION_ERROR);
       }
       const result = await attachExecutiveSummary(run, {

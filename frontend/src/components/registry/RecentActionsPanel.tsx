@@ -4,7 +4,12 @@
 import { History, ExternalLink } from 'lucide-react';
 import { CopyButton } from '@/components/ui/CopyButton';
 import { Disclosure } from '@/components/ui/Disclosure';
+import { useAuth } from '@/hooks/useAuth';
+import { isNavPageVisibleTo } from '@/lib/nav';
 import { buildAuditLogLink } from '@/lib/registry-audit-link';
+
+/** Where the "audit" deep link lands: org admins only (`adminOnly` in the nav). */
+const AUDIT_ACTIVITY_PAGE = '/dashboard/observability/audit-activity';
 
 export type RecentAction =
   | { kind: 'copy'; at: string; source: string; target: string; digest?: string; blobs?: number; isPromotion: boolean }
@@ -17,14 +22,17 @@ interface RecentActionsPanelProps {
 /**
  * Session-local ring buffer of the last N registry mutations performed
  * from this tab. Closes the loop after a promotion or delete by showing
- * the operator what they just did + the resolved digest, plus a deep-link
- * to Grafana Explore filtered to the corresponding audit event — so they
- * can verify the event landed without leaving Pipeline Builder.
+ * the operator what they just did + the resolved digest, plus (for an org
+ * admin, who can open it) a deep link to Audit activity filtered to the
+ * event type — so they can verify the event landed.
  *
  * NOT persisted — refresh clears it. The authoritative source is the
  * structured audit log shipped via `logAuditEvent` in api-core.
  */
 export function RecentActionsPanel({ actions }: RecentActionsPanelProps) {
+  const { user } = useAuth();
+  // No link to a page the viewer would only be refused.
+  const canOpenAudit = isNavPageVisibleTo(AUDIT_ACTIVITY_PAGE, user ?? null);
   if (actions.length === 0) return null;
 
   return (
@@ -68,17 +76,19 @@ export function RecentActionsPanel({ actions }: RecentActionsPanelProps) {
                     <CopyButton text={a.digest} />
                   </span>
                 )}
-                <a
-                  href={buildAuditLogLink(a.kind)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title="View this event type in Audit Activity"
-                  aria-label="View in audit log"
-                  className="flex-shrink-0 inline-flex items-center gap-0.5 text-fg-muted hover:text-brand"
-                >
-                  <ExternalLink className="w-3 h-3" />
-                  <span className="hidden sm:inline">audit</span>
-                </a>
+                {canOpenAudit && (
+                  <a
+                    href={buildAuditLogLink(a.kind)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="View this event type in Audit Activity"
+                    aria-label="View in audit log"
+                    className="flex-shrink-0 inline-flex items-center gap-0.5 text-fg-muted hover:text-brand"
+                  >
+                    <ExternalLink className="w-3 h-3" />
+                    <span className="hidden sm:inline">audit</span>
+                  </a>
+                )}
               </li>
             );
           })}

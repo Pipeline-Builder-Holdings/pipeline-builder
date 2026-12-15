@@ -9,7 +9,7 @@ import type {
 } from '@simplewebauthn/browser';
 import type { ApiCore } from '../core';
 import { mapStepUpResume, withStepUpResume } from '../errors';
-import type { ApiResponse, AskUiMode, AuthTokens, MfaChallenge, Passkey, PasswordChangeChallenge, PlanTier, ReauthProvider, RecoveryCodeStatus, TotpEnrolment, TotpStatus, User, UserPreferences } from '@/types';
+import type { ApiResponse, AuthTokens, MfaChallenge, Passkey, PasswordChangeChallenge, PlanTier, ReauthProvider, RecoveryCodeStatus, TotpEnrolment, TotpStatus, User, UserPreferences } from '@/types';
 
 /**
  * One of the caller's sessions: a signed-in device (`interactive`) or a stored
@@ -135,9 +135,9 @@ export function authApi(core: ApiCore) {
         deployTarget: string;
         /** Whether the gateway serves the operator consoles (ADMIN_CONSOLES_ENABLED). */
         adminConsolesEnabled: boolean;
-        /** Which assistant surface the dashboard offers (ASK_UI_MODE):
-         *  'ask-agent' (default) or 'help-topics'. */
-        askUiMode: AskUiMode;
+        /** Whether the dashboard offers the Ask agent (ASK_AGENT_ENABLED):
+         *  true (default), or false for help topics only. */
+        askAgentEnabled: boolean;
         /** Effective per-tier quota presets (honors PLAN_TIER_* env overrides).
          *  Keyed by tier → the four displayed flow dimensions. */
         tierPresets: Record<string, { plugins: number; pipelines: number; apiCalls: number; automationCalls: number; aiCalls: number }>;

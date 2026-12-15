@@ -101,12 +101,14 @@ export default function ExemptionManager({ readOnly = false, sessionReadOnly = f
 
   const create = useMutation({
     fn: async (data: typeof form) => {
+      // Trimmed: the API only requires a non-empty reason, so "   " would
+      // otherwise be filed as the justification.
       const res = await api.createExemption({
-        ruleId: data.ruleId,
+        ruleId: data.ruleId.trim(),
         entityType: data.entityType,
-        entityId: data.entityId,
-        entityName: data.entityName || undefined,
-        reason: data.reason,
+        entityId: data.entityId.trim(),
+        entityName: data.entityName.trim() || undefined,
+        reason: data.reason.trim(),
       });
       if (!res.success) throw new Error(res.message || 'Failed to create exemption');
       return res;
@@ -122,8 +124,9 @@ export default function ExemptionManager({ readOnly = false, sessionReadOnly = f
   });
   const submitting = create.pending;
 
+  const formComplete = !!(form.ruleId.trim() && form.entityId.trim() && form.reason.trim());
   const handleCreate = async () => {
-    if (!form.ruleId || !form.entityId || !form.reason) return;
+    if (!formComplete) return;
     await create.run(form);
   };
 
@@ -384,7 +387,7 @@ export default function ExemptionManager({ readOnly = false, sessionReadOnly = f
               size="sm"
               onClick={handleCreate}
               loading={submitting}
-              disabled={!form.ruleId || !form.entityId || !form.reason}
+              disabled={!formComplete}
             >
               Submit Request
             </Button>

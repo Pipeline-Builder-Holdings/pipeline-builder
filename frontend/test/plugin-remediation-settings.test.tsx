@@ -128,4 +128,15 @@ describe('PluginRemediationSettings', () => {
     renderCard();
     expect(await screen.findByRole('button', { name: /retry/i })).toBeTruthy();
   });
+
+  it('drops the previous org\'s settings and draft when the org changes in place', async () => {
+    const { rerender } = renderCard();
+    await screen.findByTestId('plugin-remediation-settings');
+    fireEvent.change(screen.getByLabelText('Fix building'), { target: { value: 'apply' } });
+    getSettings.mockRejectedValue(new Error('boom'));
+    rerender(<PluginRemediationSettings orgId="org-2" canEdit readOnly={false} />);
+    // The old org's settings must not stay on screen (and saveable) under the new org.
+    expect(screen.queryByTestId('plugin-remediation-settings')).toBeNull();
+    expect(await screen.findByRole('button', { name: /retry/i })).toBeTruthy();
+  });
 });

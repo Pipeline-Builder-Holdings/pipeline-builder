@@ -94,10 +94,23 @@ describe('relayWebhook', () => {
     const res = await relayWebhook(payload(alert({ org_id: 'org-a', alertname: 'DiskFull', severity: 'critical' })));
     expect(res).toEqual({ delivered: 2, skipped: 0, failed: 0 });
     const [msg, target] = deliver.mock.calls[0]!;
-    expect(msg).toMatchObject({ recipientOrgId: 'org-a', subject: '[CRITICAL] DiskFull', priority: 'urgent', dedupeKey: 'fp-1', messageType: 'announcement' });
+    expect(msg).toMatchObject({ recipientOrgId: 'org-a', subject: '[CRITICAL] DiskFull', priority: 'urgent', dedupeKey: 'fp-1:firing', messageType: 'announcement' });
     expect(target).toEqual({ value: 'https://hooks.test/x', orgId: 'org-a' });
     expect(recordDeliveryOutcome).toHaveBeenCalledWith(expect.objectContaining({ id: 'd1' }), { ok: true });
     expect(incCounter).toHaveBeenCalledWith('alert_notification_delivery', { channel: 'slack', result: 'delivered' });
+  });
+
+  it('dedupes per status, so the RESOLVED email for an alert is not swallowed as a retry of its FIRING one', async () => {
+    // Alertmanager keeps one fingerprint for an alert's whole life; keyed on it
+    // alone, the email channel's dedupe window suppressed the "resolved" mail
+    // sent within ALERT_EMAIL_DEDUPE_TTL_MS of the "firing" one.
+    await relayWebhook(payload(alert({ org_id: 'org-a' }), alert({ org_id: 'org-a' }, { status: 'resolved' })));
+    expect(deliver.mock.calls.map((c) => c[0].dedupeKey)).toEqual(['fp-1:firing', 'fp-1:resolved']);
+  });
+
+  it('leaves the dedupe key unset when Alertmanager sends no fingerprint', async () => {
+    await relayWebhook(payload(alert({ org_id: 'org-a' }, { fingerprint: undefined })));
+    expect(deliver.mock.calls[0]![0].dedupeKey).toBeUndefined();
   });
 
   it('defaults the title when the alert has no alertname', async () => {

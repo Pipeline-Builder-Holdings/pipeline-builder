@@ -44,6 +44,7 @@ import { buildAgentTools } from '../services/agent-tools.js';
 import { addTokens, NO_TOKENS, recordAi, recordAiTokens, recordRetrieval, recordTtft, type TurnTokens } from '../services/ai-metrics.js';
 import { getDocsIndex } from '../services/docs-index.js';
 import { complianceClient, opsCenterClient, pipelineClient, platformClient, pluginClient, quotaClient, readInstanceEmailStatus, reportingClient } from '../services/internal-http.js';
+import { assertAskOpen } from '../services/model-window.js';
 import { ASK_MAX_AGENT_STEPS, ASK_MAX_OUTPUT_TOKENS, ASK_MAX_TURN_GENERATIONS, ASK_TEMPERATURE } from '../services/model.js';
 
 const logger = createLogger('ask-agent');
@@ -247,7 +248,9 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
 
     const logWarn = ctx.log.bind(null, 'WARN');
     const reservation: AiCallReservationOptions = { quotaService, orgId, serviceName: 'ask-agent', res, logWarn, req, feature: 'agent' };
-    // Org-aware: no provider named → the Platform model (a 409 while
+    // Ask's own window first: outside it the turn is refused (503
+    // ASK_SCHEDULED_OFF) before a model is resolved or anything reserved.
+    // Then org-aware: no provider named → the Platform model (a 409 while
     // it is unavailable); a named provider → the caller's own key (with its
     // region for Amazon Bedrock), else the org's saved key. An AI-off org, an
     // unloadable org key, a missing provider or the Platform model outside its
@@ -256,7 +259,11 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
     // selection tells the error path whose key served the turn.
     await withAiCallReservation({
       ...reservation,
-      resolve: async () => (served = await resolveOrgModelSelection({ orgId, provider, model, apiKey, region: providerRegion })),
+      resolve: async () => {
+        // Outside Ask's own window no question is taken: 503, nothing reserved.
+        assertAskOpen();
+        return (served = await resolveOrgModelSelection({ orgId, provider, model, apiKey, region: providerRegion }));
+      },
     }, async (slot, selection) => {
       aiSlot = slot;
       ctx.log('INFO', 'Ask agent turn requested', { queryLength: query.length, provider, model, waived: slot.waived });

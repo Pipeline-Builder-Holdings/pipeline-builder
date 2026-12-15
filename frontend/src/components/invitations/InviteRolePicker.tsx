@@ -41,7 +41,9 @@ export function InviteRolePicker({ orgId, value, onChange, disabled }: InviteRol
   const roles = useFetch<OrganizationRole[]>(async (signal) => {
     if (!orgId) return [];
     try {
-      const res = await api.getOrganizationRoles(orgId, { limit: 100 }, { signal });
+      // No `limit`: the route pages only when one is named, and a picker must
+      // offer every Role, not the first page of them.
+      const res = await api.getOrganizationRoles(orgId, undefined, { signal });
       return res.data?.roles ?? [];
     } catch {
       // `roles:manage` is a different permission from `invitations:manage`, so a

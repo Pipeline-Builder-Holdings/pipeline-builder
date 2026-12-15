@@ -135,6 +135,10 @@ export function StepUpDialog({ action, title, details, onConfirmed, requireStron
     [],
   );
   const factors = profile.loading ? null : profile.data ?? PASSWORD_ONLY;
+  // The fallback above is a guess, not the account: no "this account has no
+  // factor" claim is made from a failed read — the dialog says the read failed
+  // and offers it again.
+  const factorsUnknown = !profile.loading && !profile.data && !!profile.error;
 
   // Abandoning the dialog must also stop a popup round trip that's in flight.
   useEffect(() => () => abortRef.current?.abort(), []);
@@ -407,6 +411,16 @@ export function StepUpDialog({ action, title, details, onConfirmed, requireStron
               </div>
             )}
 
+            {factorsUnknown && (
+              <p className="text-xs text-fg-muted" role="status">
+                Couldn&apos;t check how you can confirm
+                {requireStrongFactor ? ' — this action needs a passkey or an authenticator app' : ''}.{' '}
+                <button type="button" className="action-link" onClick={() => void profile.refetch()}>
+                  Retry
+                </button>
+              </p>
+            )}
+
             {passkeyRefused && noOtherFactor && (
               <p className="text-xs text-fg-muted" role="status">
                 None of your passkeys is accepted by this organization, and this account has no other
@@ -419,7 +433,7 @@ export function StepUpDialog({ action, title, details, onConfirmed, requireStron
               </p>
             )}
 
-            {!passkeyRefused && requireStrongFactor && !hasPasskeys && !hasTotp && (
+            {!factorsUnknown && !passkeyRefused && requireStrongFactor && !hasPasskeys && !hasTotp && (
               <p className="text-xs text-fg-muted">
                 This account has neither a passkey nor an authenticator app, so there is no
                 way to confirm this action yet. Add one from{' '}
@@ -430,7 +444,7 @@ export function StepUpDialog({ action, title, details, onConfirmed, requireStron
               </p>
             )}
 
-            {!passkeyRefused && !requireStrongFactor && noOtherFactor && (
+            {!factorsUnknown && !passkeyRefused && !requireStrongFactor && noOtherFactor && (
               <p className="text-xs text-fg-muted">
                 This account has no way to confirm sensitive actions. Add a passkey
                 from{' '}

@@ -114,6 +114,8 @@ export function createBedrockProxyRoutes(deps: BedrockProxyDeps = {}): Router {
           signal: abort.signal,
         });
       } catch (err) {
+        // The caller left first: nothing to answer, and nothing went wrong upstream.
+        if (abort.signal.aborted) return;
         // No credential loaded, or Bedrock unreachable: either way nothing was relayed.
         logger.warn('The Bedrock proxy could not reach Amazon Bedrock', { modelId, operation, error: errorMessage(err) });
         return sendError(res, 502, 'The Bedrock proxy could not reach Amazon Bedrock.', ErrorCode.SERVICE_UNAVAILABLE);
@@ -129,7 +131,8 @@ export function createBedrockProxyRoutes(deps: BedrockProxyDeps = {}): Router {
       if (!upstream.body) return void res.end();
       const stream = Readable.fromWeb(upstream.body as import('node:stream/web').ReadableStream<Uint8Array>);
       stream.on('error', (err) => {
-        logger.warn('The Bedrock proxy stream broke', { modelId, operation, error: errorMessage(err) });
+        // A caller that left aborts the upstream read; that is not a broken stream.
+        if (!abort.signal.aborted) logger.warn('The Bedrock proxy stream broke', { modelId, operation, error: errorMessage(err) });
         res.destroy(err);
       });
       stream.pipe(res);

@@ -181,8 +181,11 @@ export function bedrockDefaultProfiles(region: string): string[] | null {
   return geo ? [`${geo}.anthropic.claude-haiku-5-5`, `${geo}.anthropic.claude-sonnet-5-5`] : null;
 }
 
-/** A long-term Bedrock API key: `ABSK` and base64, nothing around it. */
-export const BEDROCK_LONG_TERM_KEY_PATTERN = /^ABSK[A-Za-z0-9+/=]{20,}$/;
+/**
+ * A long-term Bedrock API key: `ABSK` and base64 (padding only at the end), nothing
+ * around it — exactly the shape the `bedrock_long_term_key` log mask hides whole.
+ */
+export const BEDROCK_LONG_TERM_KEY_PATTERN = /^ABSK[A-Za-z0-9+/]{20,}={0,2}$/;
 
 /**
  * Why `key` cannot be used as a BYOK Amazon Bedrock key, or null when it can.

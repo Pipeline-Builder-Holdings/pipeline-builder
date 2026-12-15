@@ -37,14 +37,15 @@ describe('AIGenerateBodySchema', () => {
     expect(result.success).toBe(true);
   });
 
-  it('rejects missing provider', () => {
-    const result = AIGenerateBodySchema.safeParse({ prompt: 'test', model: 'gpt-5.6-sol' });
-    expect(result.success).toBe(false);
+  it('takes a body naming no provider or model: the default rule (Platform model, else 409) decides', () => {
+    expect(AIGenerateBodySchema.safeParse({ prompt: 'test' }).success).toBe(true);
+    expect(AIGenerateBodySchema.safeParse({ prompt: 'test', provider: 'openai' }).success).toBe(true);
+    expect(AIGenerateFromUrlBodySchema.safeParse({ gitUrl: 'https://github.com/acme/app' }).success).toBe(true);
   });
 
-  it('rejects missing model', () => {
-    const result = AIGenerateBodySchema.safeParse({ prompt: 'test', provider: 'openai' });
-    expect(result.success).toBe(false);
+  it('still refuses an empty provider or model', () => {
+    expect(AIGenerateBodySchema.safeParse({ prompt: 'test', provider: '' }).success).toBe(false);
+    expect(AIGenerateBodySchema.safeParse({ prompt: 'test', provider: 'openai', model: '' }).success).toBe(false);
   });
 
   it('rejects empty apiKey', () => {
@@ -58,11 +59,6 @@ describe('AIGenerateBodySchema', () => {
     expect(ok({ provider: 'p'.repeat(65) })).toBe(false);
     expect(ok({ model: 'm'.repeat(257) })).toBe(false);
     expect(ok({ apiKey: 'x'.repeat(1001) })).toBe(false);
-  });
-
-  it('has no failover list any more: a single Platform model has nothing to fail over to', () => {
-    const parsed = AIGenerateBodySchema.parse({ ...validBody, fallbackProviders: ['openai'] });
-    expect(parsed).not.toHaveProperty('fallbackProviders');
   });
 
   it('applies the same provider/model/apiKey bounds to the from-URL body', () => {

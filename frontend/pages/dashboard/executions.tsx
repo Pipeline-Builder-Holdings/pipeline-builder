@@ -40,6 +40,7 @@ import { PostureHeadline } from '@/components/ui/PostureHeadline';
 import { downloadCsv, datedFilename } from '@/lib/csv-export';
 import { formatError } from '@/lib/constants';
 import { queries } from '@/lib/api-cache';
+import { localDayEndIso, localDayStartIso } from '@/lib/local-day';
 import type { ExecutionCountRow } from '@/types';
 
 type StatusFilter = 'all' | 'failing' | 'succeeding';
@@ -70,9 +71,14 @@ export default function ExecutionsPage() {
   // NOT server-paged, deliberately: this is a per-pipeline AGGREGATE (one row
   // per pipeline, bounded by the org's pipeline count), and the posture headline
   // and stat strip sum over every row — a page would make them lie.
+  //
+  // The date inputs give bare LOCAL days; the API reads a bare day as that
+  // day's midnight in UTC, which dropped the whole To day (From = To counted
+  // nothing) and shifted From by the viewer's offset. Send the local days'
+  // real bounds instead, as the audit log does.
   const countParams: { from?: string; to?: string; includeDescendants?: boolean } = {};
-  if (dateFrom) countParams.from = dateFrom;
-  if (dateTo) countParams.to = dateTo;
+  if (dateFrom) countParams.from = localDayStartIso(dateFrom);
+  if (dateTo) countParams.to = localDayEndIso(dateTo);
   if (includeDescendants) countParams.includeDescendants = true;
   const { data, loading, error: fetchError, refetch } = useQuery(
     isReady && user ? queries.executionCount(Object.keys(countParams).length ? countParams : undefined) : null,

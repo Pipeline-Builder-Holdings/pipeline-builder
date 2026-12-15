@@ -22,6 +22,7 @@ import {
   type AIProviderInfo,
   type AIModelInfo,
 } from '../src/constants/ai-providers.js';
+import { maskLine } from '../src/utils/sensitive-patterns.js';
 
 // Catalog Structure
 
@@ -192,7 +193,7 @@ describe('bedrockKeyProblem', () => {
   });
 
   it('is the ONE check platform\'s save and ai-core\'s request share: ABSK + 20 or more base64 characters', () => {
-    expect(BEDROCK_LONG_TERM_KEY_PATTERN.source).toBe('^ABSK[A-Za-z0-9+/=]{20,}$');
+    expect(BEDROCK_LONG_TERM_KEY_PATTERN.source).toBe('^ABSK[A-Za-z0-9+/]{20,}={0,2}$');
     expect(bedrockKeyProblem(`ABSK${'Q'.repeat(19)}`)).toMatch(/ABSK/);
     expect(bedrockKeyProblem(`ABSK${'Q'.repeat(20)}`)).toBeNull();
     expect(bedrockKeyProblem(`bedrock-api-key-${'Q'.repeat(30)}`)).toBe(
@@ -208,5 +209,14 @@ describe('bedrockKeyProblem', () => {
     expect(bedrockKeyProblem(`sk-ant-${'x'.repeat(30)}`)).toMatch(/ABSK/);
     expect(bedrockKeyProblem(` ${longTerm}`)).toMatch(/ABSK/);
     expect(bedrockKeyProblem('ABSK')).toMatch(/ABSK/);
+  });
+
+  it('accepts base64 padding only at the end — the shape the log masking hides whole', () => {
+    expect(bedrockKeyProblem(`${longTerm}==`)).toBeNull();
+    expect(bedrockKeyProblem(`ABSK${'Q'.repeat(10)}=${'Q'.repeat(20)}`)).toMatch(/ABSK/);
+    // Every key the check accepts is masked whole.
+    for (const key of [longTerm, `${longTerm}=`, `${longTerm}==`]) {
+      expect(maskLine(`provider said: ${key} is invalid`)).toBe('provider said: [REDACTED] is invalid');
+    }
   });
 });

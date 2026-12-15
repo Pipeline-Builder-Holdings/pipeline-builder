@@ -185,6 +185,7 @@ jest.unstable_mockModule('../src/runners/execution-routing.js', () => ({
 jest.unstable_mockModule('../src/services/ai-generation-service.js', () => ({
   generatePipelineConfig: jest.fn(),
   streamPipelineConfig: jest.fn(),
+  AIEmptyOutputError: class AIEmptyOutputError extends Error {},
   PIPELINE_PROMPT_VERSION: 'pipeline-generate@test',
 }));
 jest.unstable_mockModule('../src/services/plugin-catalog.js', () => ({

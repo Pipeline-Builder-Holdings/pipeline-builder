@@ -39,7 +39,7 @@ import type { Bundle, BillingInterval } from '@/types';
  * than re-derived, so the card cannot restate last month's offer at this
  * month's price.
  */
-export function OfferCard({ canRespond, subscriptionId, bundles, interval = 'monthly', onApplied }: {
+export function OfferCard({ canRespond, subscriptionId, heldAddons, bundles, interval = 'monthly', onApplied }: {
   /**
    * Whether this viewer may answer — `billing:manage`, the gate the routes
    * actually enforce. Without it the card still SHOWS (the offer is about the
@@ -49,8 +49,11 @@ export function OfferCard({ canRespond, subscriptionId, bundles, interval = 'mon
   canRespond: boolean;
   /** Needed only to BUY a basket; absent ⇒ the basket button is not offered. */
   subscriptionId?: string;
+  /** What the subscription holds now: the basket adds to it. */
+  heldAddons?: ReadonlyArray<{ bundleId: string; quantity: number }>;
   /** The account's tier-filtered catalogue, for pricing the basket. */
   bundles?: readonly Bundle[];
+  /** The SUBSCRIPTION's billing interval — what a basket is charged at. */
   interval?: BillingInterval;
   /** Called after a basket is applied, so the page can refetch its figures. */
   onApplied?: () => void;
@@ -145,6 +148,7 @@ export function OfferCard({ canRespond, subscriptionId, bundles, interval = 'mon
           offer={offer}
           subscriptionId={subscriptionId}
           bundles={bundles}
+          heldAddons={heldAddons}
           interval={interval}
           onClose={() => setBasketOpen(false)}
           onApplied={() => {

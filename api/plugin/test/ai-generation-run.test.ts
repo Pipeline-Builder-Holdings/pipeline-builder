@@ -71,7 +71,7 @@ jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipe
 const { readEveryAiCoreSetting } = await import('@pipeline-builder/ai-core');
 const { GenerationRun } = await import('../src/services/ai-generation-run.js');
 
-const newRun = () => new GenerationRun({ route: 'generate', orgId: 'test-org', userId: 'u-1', promptLength: 16, log: () => undefined });
+const newRun = () => new GenerationRun({ route: 'generate', orgId: 'test-org', userId: 'u-1', promptLength: 16 });
 
 // 2026-12-14 is a Monday; New York is on EST (UTC-5).
 const MON_0600_EST = new Date('2026-12-14T11:00:00Z');

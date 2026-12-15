@@ -104,3 +104,10 @@ it('says the scan list failed to load (with a retry) instead of "No scans found.
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   await screen.findByRole('button', { name: 'Cancel scan' });
 });
+
+it('a refused read (success: false) is an error, not "No scans found."', async () => {
+  getScans.mockResolvedValueOnce({ success: false, message: 'scan list refused' });
+  render(<ScanManager />);
+  expect(await screen.findByText(/scan list refused/)).toBeInTheDocument();
+  expect(screen.queryByText('No scans found.')).not.toBeInTheDocument();
+});

@@ -84,11 +84,6 @@ const REPOSITORY_REFUSAL_MESSAGES = {
     + 'Give the repository\'s https://, ssh:// or git@ URL, without credentials.',
 } as const satisfies Record<string, string>;
 
-/**
- * A from-repository tool's peer answered 429 `REPOSITORY_RATE_LIMITED`: the Git
- * host's limit on anonymous reads is used up (GitHub allows 60 an hour). A token
- * lifts it, so say where to add one.
- */
 /** A peer's 409 `AI_PROVIDER_REQUIRED`: there is no Platform model to draft on. */
 const PROVIDER_REQUIRED = 'No draft was generated: the platform model is not available right now — choose an AI provider and key in the Ask panel\'s model settings, then ask again.';
 
@@ -103,6 +98,11 @@ function platformModelOffRefusal(): string {
   return `${off} No draft was generated — ask again then, or choose an AI provider and key in the Ask panel's model settings.`;
 }
 
+/**
+ * A from-repository tool's peer answered 429 `REPOSITORY_RATE_LIMITED`: the Git
+ * host's limit on anonymous reads is used up (GitHub allows 60 an hour). A token
+ * lifts it, so say where to add one.
+ */
 const REPOSITORY_READ_RATE_LIMITED = 'The Git host\'s limit on anonymous reads is used up for now. '
   + 'Try again later — or add an access token under Private repository token in the Ask panel\'s model settings, which raises the limit.';
 

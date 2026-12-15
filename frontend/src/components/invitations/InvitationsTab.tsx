@@ -36,6 +36,7 @@ import { useOrgHierarchy } from '@/hooks/useOrgHierarchy';
 import { useAutoCloseTimer } from '@/hooks/useAutoCloseTimer';
 import api from '@/lib/api';
 import { canManageActiveOrg, hasPermission } from '@/lib/auth-helpers';
+import { BILLING_HREF } from '@/lib/tabbed-pages';
 
 export default function InvitationsTab() {
   const uid = useId();
@@ -51,7 +52,7 @@ export default function InvitationsTab() {
   const canViewInvitations = canManageInvitations || hasPermission(user, 'invitations:manage');
   // Drives the team wording in the invite follow-up notice: an org with teams
   // has somewhere to place the invitee AFTER acceptance; a flat org doesn't yet.
-  const { hasChildOrgs } = useOrgHierarchy();
+  const { hasChildOrgs, isChildOrg } = useOrgHierarchy();
 
   // Pooled seat usage for the account. At capacity the send form is disabled
   // and says how to free a seat, instead of letting every address come back
@@ -73,6 +74,10 @@ export default function InvitationsTab() {
   const teams = teamsQ.data ?? [];
   const atCapacity = seatsAtCapacity(seatUsage);
   const seatRemedyText = seatRemedyLabel(seatRemedy(seatUsage?.tier));
+  // Seats are bought at the account root (pooled billing): only there is the
+  // remedy a link to Billing — a team admin is told what to ask for instead.
+  // Seat usage is read by org admins only, so `isAdmin` holds wherever it shows.
+  const canBuySeatsHere = (isAdmin || can('billing:manage')) && !isChildOrg;
 
   const list = useListPage<InvitationListItem>({
     fields: [
@@ -83,7 +88,8 @@ export default function InvitationsTab() {
       // '' = the active org itself; otherwise a team id in its subtree.
       { key: 'team', type: 'select', defaultValue: '' },
     ],
-    fetcher: async (params) => {
+    // `signal` cancels a superseded read (a keystroke in search) on the wire.
+    fetcher: async (params, signal) => {
       const response = await api.listInvitations({
         ...(params.team && { targetOrgId: params.team }),
         ...(params.search && { search: params.search }),
@@ -92,7 +98,7 @@ export default function InvitationsTab() {
         ...(params.role && params.role !== 'all' && { role: params.role as 'admin' | 'member' }),
         offset: Number(params.offset || 0),
         limit: Number(params.limit || 25),
-      });
+      }, { signal });
       const data = response.data;
       return {
         items: (data?.invitations || []),
@@ -180,6 +186,8 @@ export default function InvitationsTab() {
     fn: async (ids: string[]) => {
       setBulkResult(null);
       const results = await settleEach(ids, (id) => api.revokeInvitation(id));
+      // A failure names the address — the id is meaningless to the admin.
+      const emailOf = new Map(list.data.map((inv) => [inv.id, inv.email]));
       const failedIds: string[] = [];
       const errors: string[] = [];
       let revoked = 0;
@@ -188,7 +196,7 @@ export default function InvitationsTab() {
           revoked++;
         } else {
           failedIds.push(id);
-          errors.push(`${id}: ${settledFailureMessage(r, 'revoke failed')}`);
+          errors.push(`${emailOf.get(id) ?? id}: ${settledFailureMessage(r, 'revoke failed')}`);
         }
       }
       setPendingBulkRevoke(false);
@@ -519,7 +527,9 @@ export default function InvitationsTab() {
             <Callout variant="warning" icon={Mail} className="mb-3">
               All {seatUsage.limit} account {seatUsage.limit === 1 ? 'seat is' : 'seats are'} in use (members and pending invitations).
               {' '}Remove a member or revoke a pending invitation{seatRemedyText ? <>, or{' '}
-                <Link href="/dashboard/usage?tab=billing" className="action-link font-medium underline">{seatRemedyText}</Link></> : ''}
+                {canBuySeatsHere
+                  ? <Link href={BILLING_HREF} className="action-link font-medium underline">{seatRemedyText}</Link>
+                  : <>ask an owner of the root organization to {seatRemedyText}</>}</> : ''}
               {' '}to invite more.
             </Callout>
           )}

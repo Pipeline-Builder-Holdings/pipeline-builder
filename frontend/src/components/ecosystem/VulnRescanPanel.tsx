@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Permission } from '@pipeline-builder/api-core/permissions';
 import { ScanSearch } from 'lucide-react';
 import { Badge } from '@/components/ui/Badge';
@@ -49,6 +49,17 @@ export function VulnRescanPanel({ can }: { can: (permission: Permission) => bool
     return res.data;
   }, []);
   const s = read.data;
+  // The server names the instant the 15-minute limit lifts; it says nothing
+  // when that instant passes. Marked expired by a timer, so Run now comes back
+  // on its own instead of staying disabled until the page is reloaded.
+  const allowedAt = s?.nextRequestAllowedAt ?? null;
+  const [limitPassed, setLimitPassed] = useState<string | null>(null);
+  useEffect(() => {
+    if (!allowedAt) return;
+    const t = setTimeout(() => setLimitPassed(allowedAt), Math.max(0, Date.parse(allowedAt) - Date.now()));
+    return () => clearTimeout(t);
+  }, [allowedAt]);
+  const throttledUntil = allowedAt && allowedAt !== limitPassed ? allowedAt : null;
 
   const runNow = async (_reason: string, token?: string) => {
     setRefusal(null);
@@ -67,7 +78,7 @@ export function VulnRescanPanel({ can }: { can: (permission: Permission) => bool
   const runDisabledReason = !mayModerate ? 'Requires plugins:moderate'
     : s && !s.enabled ? 'The rescan is switched off (PLUGIN_RESCAN_ENABLED=false)'
       : s?.pending ? 'A Run now is already queued'
-        : s?.nextRequestAllowedAt ? `The next Run now is allowed at ${new Date(s.nextRequestAllowedAt).toLocaleTimeString()}`
+        : throttledUntil ? `The next Run now is allowed at ${new Date(throttledUntil).toLocaleTimeString()}`
           : null;
 
   return (

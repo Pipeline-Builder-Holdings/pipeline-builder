@@ -57,9 +57,11 @@ const BEDROCK_ORG_KEY = `ABSK${'Q'.repeat(32)}`;
 const fetchOrgAIKey = jest.fn(async (_orgId: string, provider: string) =>
   (provider === 'amazon-bedrock' ? { apiKey: BEDROCK_ORG_KEY, region: 'us-east-1' } : { apiKey: 'k'.repeat(24) }));
 
+const recordAudit = jest.fn();
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   assertOrgAIEnabled: async () => ({ aiEnabled: true, providers: orgProviders }),
   fetchOrgAIKey,
+  recordAudit,
 }));
 const incCounter = jest.fn();
 jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', {
@@ -82,7 +84,7 @@ jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@p
 const { readEveryAiCoreSetting } = await import('@pipeline-builder/ai-core');
 const { GenerationRun } = await import('../src/services/ai-generation-run.js');
 
-const newRun = () => new GenerationRun({ route: 'generate', orgId: 'test-org', userId: 'u-1', promptLength: 16, log: () => undefined });
+const newRun = () => new GenerationRun({ route: 'generate', orgId: 'test-org', userId: 'u-1', promptLength: 16 });
 
 // 2026-12-14 is a Monday; New York is on EST (UTC-5).
 const MON_0600_EST = new Date('2026-12-14T11:00:00Z');
@@ -178,6 +180,18 @@ describe('GenerationRun model selection: the Platform model while available, els
     expect(served).toMatchObject({ provider: 'amazon-bedrock', keySource: 'request' });
     expect(createAmazonBedrock).toHaveBeenLastCalledWith(expect.objectContaining({ region: 'ap-northeast-1' }));
     expect(fetchOrgAIKey).not.toHaveBeenCalled();
+  });
+
+  it('a provider failure after the SDK\'s retries is audited with the provider\'s status, not the retry wrapper\'s name', async () => {
+    const run = newRun();
+    const error = Object.assign(new Error('Failed after 3 attempts'), { name: 'AI_RetryError', lastError: Object.assign(new Error('rate limited'), { statusCode: 429 }) });
+    await run.run({}, async () => { throw error; }).catch(() => undefined);
+    run.fail({ error });
+    expect(recordAudit).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'pipeline.ai.generate',
+      outcome: 'failure',
+      details: expect.objectContaining({ errorCode: 'provider_429' }),
+    }));
   });
 
   it('a failed attempt is final: there is no failover', async () => {

@@ -481,7 +481,7 @@ export function createOfferRoutes(): Router {
       const target = normalizeOrgId(getParam(req.params, 'orgId'));
       if (!target) return sendBadRequest(res, 'orgId is required', ErrorCode.MISSING_REQUIRED_FIELD);
       if (!config.offersEnabled || !config.enabled) {
-        return sendError(res, 409, 'Offers are disabled on this deployment', ErrorCode.SERVICE_UNAVAILABLE);
+        return sendError(res, 503, 'Offers are disabled on this deployment', ErrorCode.SERVICE_UNAVAILABLE);
       }
       // The account's LIVE subscription, as the cycle selects it: an org keeps
       // its canceled rows as history, and an unfiltered `findOne` could hand the

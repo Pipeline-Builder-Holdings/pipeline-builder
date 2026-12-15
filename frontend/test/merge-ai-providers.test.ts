@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * mergeAIProviders / pickDefaultProvider: the AI picker's entries and its default
- * (plan v4 §4b, §5).
+ * mergeAIProviders / pickDefaultProvider: the AI picker's entries and its default.
  *
  *  - ONE "Platform model" entry (Amazon Bedrock on the deployment's role) while
  *    it is available, then the BYOK providers the organization saved a key for,
@@ -95,7 +94,7 @@ describe('mergeAIProviders', () => {
   });
 });
 
-describe('pickDefaultProvider (§4b)', () => {
+describe('pickDefaultProvider', () => {
   it('preselects the Platform model while it is available, even when the organization saved keys', () => {
     const merged = mergeAIProviders(providersRes([bedrockPlatform], bedrockDefault, OPEN), orgRes({ anthropic: { configured: true } }));
     const picked = pickDefaultProvider(merged, bedrockDefault)!;

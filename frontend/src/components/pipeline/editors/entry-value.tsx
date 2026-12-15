@@ -5,7 +5,7 @@ import { useTemplateValidation } from '@/hooks/useTemplateValidation';
 import type { MetadataEntry } from '@/types/form-types';
 
 /**
- * Keep a typed entry's value legal for its type.
+ * Keep a typed entry's value legal for its type (boolean / number).
  *
  * `MetadataEntry.value` is always a string, so switching an entry to `boolean`
  * can leave arbitrary text behind where the UI then renders a `<select>` of
@@ -17,6 +17,11 @@ import type { MetadataEntry } from '@/types/form-types';
 export function coerceEntryValue(entry: MetadataEntry): MetadataEntry {
   if (entry.type === 'boolean' && entry.value !== 'true' && entry.value !== 'false') {
     return { ...entry, value: 'false' };
+  }
+  // Likewise a `number` entry renders an `<input type="number">`, which shows
+  // non-numeric text as blank while the assembler turns it into 0.
+  if (entry.type === 'number' && entry.value.trim() !== '' && !Number.isFinite(Number(entry.value))) {
+    return { ...entry, value: '' };
   }
   return entry;
 }

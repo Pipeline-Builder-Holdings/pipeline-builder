@@ -88,12 +88,12 @@ export function DashboardLayout({
   const toast = useToast();
   // Ask rides the ai_generation entitlement (the ask-agent service enforces it too).
   const askGate = useFeatureGate('ai_generation');
-  // On a `help-topics` deployment the drawer shows DOCS — no model is called and
+  // On an ASK_AGENT_ENABLED=false deployment the drawer shows DOCS — no model is called and
   // no AI entitlement applies. Gating the launcher on ai_generation there sold an
   // upsell for an assistant the deployment does not run, AND left the help topics
-  // the mode exists to provide unreachable for anyone without the entitlement.
-  const { askUiMode } = useFeatures();
-  const askIsHelpOnly = askUiMode === 'help-topics';
+  // the setting exists to provide unreachable for anyone without the entitlement.
+  const { askAgentEnabled } = useFeatures();
+  const askIsHelpOnly = !askAgentEnabled;
   const featuresLoaded = askGate.isLoaded;
   // Finish an in-flight AWS Marketplace registration wherever the purchaser
   // lands, not only on /dashboard.

@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { COMPLIANCE_INTERNAL, ErrorCode, callInternal, createLogger, sendError, sendSuccess, createSafeClient, getServiceAuthHeader, isSystemOrgId, errorMessage } from '@pipeline-builder/api-core';
+import { COMPLIANCE_INTERNAL, ErrorCode, callInternal, createLogger, sendError, sendSuccess, createSafeClient, getServiceAuthHeader, isSystemOrgId, errorMessage, normalizeOrgId } from '@pipeline-builder/api-core';
 import { config } from '../config/index.js';
 import type { RefreshSessionKind } from '../constants/vocabulary.js';
 import { audit } from '../helpers/audit.js';
@@ -587,8 +587,13 @@ export const switchOrg = withController('Switch org', async (req, res) => {
 
   // A STRING, not merely truthy: the membership gate casts an array to its first
   // element while the rest of the switch would carry the array itself.
-  const organizationId: unknown = req.body?.organizationId;
-  if (typeof organizationId !== 'string' || !organizationId) return sendError(res, 400, 'organizationId is required');
+  const rawOrgId: unknown = req.body?.organizationId;
+  // Canonical (trimmed, lowercase) form: it becomes the token's org claim, the
+  // slot's org and the audit row's `affectedOrgId`. Mongo casts a mixed-case id
+  // to the same org, so the raw spelling would pass every gate here and then
+  // ride the token into every raw comparison downstream.
+  const organizationId = typeof rawOrgId === 'string' ? normalizeOrgId(rawOrgId) : undefined;
+  if (!organizationId) return sendError(res, 400, 'organizationId is required');
 
   // Switching moves the caller's OWN session slot. A token with no slot — an
   // exchanged access key, a service account, an impersonation session — has
@@ -723,7 +728,7 @@ export const sendVerificationEmail = withController('Send verification email', a
  * Body: { token: string }
  */
 export const verifyEmail = withController('Verify email', async (req, res) => {
-  const { token } = req.body;
+  const { token } = req.body ?? {};
   if (!token || typeof token !== 'string') {
     return sendError(res, 400, 'Verification token is required');
   }

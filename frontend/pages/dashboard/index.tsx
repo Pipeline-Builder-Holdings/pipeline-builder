@@ -451,7 +451,14 @@ export default function DashboardPage() {
               {timeline.map((entry) => {
                 const total = entry.succeeded + entry.failed + entry.canceled;
                 const height = total > 0 ? Math.max(8, (total / timelineMax) * 100) : 4;
-                const failPct = total > 0 ? (entry.failed / total) * 100 : 0;
+                // Stacked from the bottom: failed, canceled, passed. Canceled
+                // runs are in the bar's height, so they get their own colour
+                // rather than reading as passed.
+                const segments = ([
+                  ['failed', entry.failed, 'bg-red-500 dark:bg-red-400/80'],
+                  ['canceled', entry.canceled, 'bg-gray-400 dark:bg-gray-500'],
+                  ['succeeded', entry.succeeded, 'bg-green-500 dark:bg-green-400/80'],
+                ] as const).filter(([, n]) => n > 0);
                 // Anchor the date-only period at local midnight (append T00:00:00)
                 // so `toLocaleDateString` doesn't shift the weekday back a day for
                 // users in negative-UTC offsets (parsing "2026-08-01" alone is UTC).
@@ -460,17 +467,13 @@ export default function DashboardPage() {
                 return (
                   <div key={entry.period} className="flex-1 flex flex-col items-center gap-1">
                     <div
-                      className="w-full rounded-md overflow-hidden relative"
+                      className="w-full rounded-md overflow-hidden flex flex-col-reverse bg-surface-muted"
                       style={{ height: `${height}%` }}
-                      title={`${entry.succeeded} passed, ${entry.failed} failed`}
+                      title={total > 0 ? `${entry.succeeded} passed, ${entry.failed} failed, ${entry.canceled} canceled` : 'No runs'}
                     >
-                      <div className="absolute inset-0 bg-green-500 dark:bg-green-400/80" />
-                      {failPct > 0 && (
-                        <div
-                          className="absolute bottom-0 inset-x-0 bg-red-500 dark:bg-red-400/80"
-                          style={{ height: `${failPct}%` }}
-                        />
-                      )}
+                      {segments.map(([kind, n, cls]) => (
+                        <div key={kind} data-segment={kind} className={cls} style={{ height: `${(n / total) * 100}%` }} />
+                      ))}
                     </div>
                     <span className="text-2xs text-fg-subtle">{day}</span>
                   </div>
@@ -481,6 +484,7 @@ export default function DashboardPage() {
             <div className="flex items-center gap-3 mt-3 text-2xs text-fg-subtle">
               <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm bg-green-500 inline-block" /> Passed</span>
               <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm bg-red-500 inline-block" /> Failed</span>
+              <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm bg-gray-400 inline-block" /> Canceled</span>
             </div>
           </Card>
         )}
@@ -510,8 +514,9 @@ export default function DashboardPage() {
 }
 
 /**
- * "My recent activity" strip — the user's own recent runs + unread messages,
- * surfaced first so the home leads with what's personally actionable. Sourced
+ * Recent activity strip — the org's most recently run pipelines (the
+ * execution report is per pipeline, not per person) + the user's unread
+ * messages, surfaced first so the home leads with what's actionable. Sourced
  * entirely from data the home already loads (no extra round trips). Links to the
  * fuller Inbox and Executions pages.
  */

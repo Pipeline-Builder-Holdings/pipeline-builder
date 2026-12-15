@@ -200,9 +200,10 @@ export default function CreatePluginModal({ canPublish, onClose, onCreated, init
   // subscription, so unmounting it would lose the build's completion).
   const [tabBuilding, setTabBuilding] = useState(false);
 
-  // Disable tab-switching mid-build so the user can't tear down the SSE
-  // subscription while events are still streaming in — on whichever tab.
-  const tabDisabled = isBuilding || tabBuilding;
+  // Disable tab-switching (and every way to close) mid-upload and mid-build so
+  // the user can't tear down the request or the SSE subscription while events
+  // are still streaming in — on whichever tab.
+  const tabDisabled = loading || isBuilding || tabBuilding;
 
   const tabItems: TabBarItem[] = [
     { id: 'ai', label: 'AI Builder' },
@@ -226,7 +227,7 @@ export default function CreatePluginModal({ canPublish, onClose, onCreated, init
   const uploadDisabled = loading || isBuilding;
   const uploadFooter = (
     <div className="flex justify-end space-x-3">
-      <Button variant="secondary" onClick={onClose} disabled={isBuilding}>
+      <Button variant="secondary" onClick={onClose} disabled={uploadDisabled}>
         {isComplete ? 'Close' : 'Cancel'}
       </Button>
       {isFailed && (
@@ -262,6 +263,8 @@ export default function CreatePluginModal({ canPublish, onClose, onCreated, init
       onClose={onClose}
       maxWidth="max-w-2xl"
       tall
+      // Escape / the backdrop / the X are refused like Cancel while a build runs.
+      busy={tabDisabled}
       subHeader={tabs}
       footer={activeTab === 'upload' ? uploadFooter : aiFooter}
     >

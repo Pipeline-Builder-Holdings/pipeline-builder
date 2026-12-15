@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { useFetch } from '@/hooks/useFetch';
 import { RetryError } from '@/components/ui/RetryError';
@@ -104,7 +104,14 @@ export function AIProviderConfig({ canEdit }: AIProviderConfigProps) {
     setEditApiKey('');
     setEditRegion('');
     setPendingOp(null);
+    setToggleLoading(false);
+    setAddLoading(false);
+    setLoading({});
   }
+  // A write still in flight at a switch answers for the PREVIOUS org: it must
+  // not paint that org's providers, switch or result onto this one.
+  const currentOrg = useRef(orgId);
+  useEffect(() => { currentOrg.current = orgId; }, [orgId]);
 
   // The stored config seeds `providers`; each write then replaces it with the
   // write's answer. 404 = the user has no org yet — an empty config, not an error.
@@ -165,9 +172,11 @@ export function AIProviderConfig({ canEdit }: AIProviderConfigProps) {
 
   // ── execute* : run the gated PUT with the fresh step-up token ──
   const executeToggle = async (enabled: boolean, stepUpToken: string) => {
+    const org = orgId;
     setToggleLoading(true);
     try {
       const response = await api.updateOrgAIConfig({ aiEnabled: enabled }, stepUpToken);
+      if (currentOrg.current !== org) return;
       setAiEnabled(response.data?.aiEnabled ?? enabled);
       if (response.data?.providers) setProviders(response.data.providers);
       // Every AI service caches the switch briefly, so say when it takes hold.
@@ -175,62 +184,69 @@ export function AIProviderConfig({ canEdit }: AIProviderConfigProps) {
         ? 'AI features turned on for this organization (takes effect within a minute).'
         : 'AI features turned off for this organization (takes effect within a minute).');
     } catch (err) {
-      setError(formatError(err, 'Failed to change the AI setting'));
+      if (currentOrg.current === org) setError(formatError(err, 'Failed to change the AI setting'));
     } finally {
-      setToggleLoading(false);
+      if (currentOrg.current === org) setToggleLoading(false);
     }
   };
 
   const executeAdd = async (stepUpToken: string) => {
     const key = newApiKey.trim();
     if (!selectedProvider || !key) return;
+    const org = orgId;
     setAddLoading(true);
     try {
       const response = await api.updateOrgAIConfig(keyWrite(selectedProvider, key, newRegion), stepUpToken);
+      if (currentOrg.current !== org) return;
       if (response.data?.providers) setProviders(response.data.providers);
       setSuccess(`${displayName(selectedProvider)} added`);
       setSelectedProvider('');
       setNewApiKey('');
       setNewRegion('');
     } catch (err) {
-      setError(formatError(err, 'Failed to add provider'));
+      if (currentOrg.current === org) setError(formatError(err, 'Failed to add provider'));
     } finally {
-      setAddLoading(false);
+      if (currentOrg.current === org) setAddLoading(false);
     }
   };
 
   const executeUpdate = async (id: string, stepUpToken: string) => {
     const key = editApiKey.trim();
     if (!key) return;
+    const org = orgId;
     setLoading(prev => ({ ...prev, [id]: true }));
     try {
       const response = await api.updateOrgAIConfig(keyWrite(id, key, editRegion), stepUpToken);
+      if (currentOrg.current !== org) return;
       if (response.data?.providers) setProviders(response.data.providers);
       setSuccess(`${displayName(id)} API key updated`);
       setEditingProvider(null);
       setEditApiKey('');
       setEditRegion('');
     } catch (err) {
-      setError(formatError(err, 'Failed to update API key'));
+      if (currentOrg.current === org) setError(formatError(err, 'Failed to update API key'));
     } finally {
-      setLoading(prev => ({ ...prev, [id]: false }));
+      if (currentOrg.current === org) setLoading(prev => ({ ...prev, [id]: false }));
     }
   };
 
   const executeRemove = async (id: string, stepUpToken: string) => {
+    const org = orgId;
     setLoading(prev => ({ ...prev, [id]: true }));
     try {
       const response = await api.updateOrgAIConfig({ [id]: null }, stepUpToken);
+      if (currentOrg.current !== org) return;
       if (response.data?.providers) setProviders(response.data.providers);
       setSuccess(`${displayName(id)} removed`);
       if (editingProvider === id) {
         setEditingProvider(null);
         setEditApiKey('');
+        setEditRegion('');
       }
     } catch (err) {
-      setError(formatError(err, 'Failed to remove provider'));
+      if (currentOrg.current === org) setError(formatError(err, 'Failed to remove provider'));
     } finally {
-      setLoading(prev => ({ ...prev, [id]: false }));
+      if (currentOrg.current === org) setLoading(prev => ({ ...prev, [id]: false }));
     }
   };
 

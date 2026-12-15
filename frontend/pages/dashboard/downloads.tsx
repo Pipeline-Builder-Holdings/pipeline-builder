@@ -203,7 +203,7 @@ export default function DownloadsPage() {
           className="reveal flex flex-wrap gap-3"
           style={revealStyle({ fromY: '12px', delay: 0.2 })}
         >
-          <LinkButton href="/dashboard/help" variant="secondary">
+          <LinkButton href="/dashboard/help#topic-cli-reference" variant="secondary">
             <ExternalLink className="w-4 h-4" />
             CLI Reference
           </LinkButton>

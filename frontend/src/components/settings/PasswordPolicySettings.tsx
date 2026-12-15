@@ -37,6 +37,16 @@ export function PasswordPolicySettings({ orgId, readOnly }: { orgId: string; rea
   const [draft, setDraft] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
   const [confirmingSave, setConfirmingSave] = useState(false);
+  // The settings page stays mounted across an org switch, so a new `orgId`
+  // arrives in place: drop the previous org's draft, error and open
+  // confirmation at once — confirming that would save its draft to this org.
+  const [seededFor, setSeededFor] = useState(orgId);
+  if (seededFor !== orgId) {
+    setSeededFor(orgId);
+    setDraft('');
+    setError(null);
+    setConfirmingSave(false);
+  }
 
   const read = useFetch(
     async (signal): Promise<OrgPasswordPolicy | null> => (await api.getPasswordPolicy(orgId, { signal })).data ?? null,

@@ -3,8 +3,9 @@
 
 /**
  * ask-agent's internal Bedrock proxy, through the REAL mount and app options:
- * plugin on aws/ec2 has no AWS credentials, so its Platform model calls come
- * here with plugin's own service token. Only plugin is admitted, only
+ * plugin on aws/ec2 and message (every target) have no Bedrock grant, so their
+ * Platform model calls come here with their own service tokens. Only plugin
+ * and message are admitted, only
  * `converse` / `converse-stream` on a profile ask-agent itself offers, the
  * body is forwarded byte for byte (capped), the caller's token never leaves,
  * the call is SigV4-signed with ask-agent's credential through ai-core's
@@ -193,6 +194,39 @@ describe('what it forwards', () => {
     expect(res.status).toBe(429);
     expect(res.headers.get('x-amzn-errortype')).toBe('ThrottlingException');
     expect(await res.text()).toBe('{"message":"Too many tokens"}');
+  });
+
+  it('cancels the Bedrock call when its caller leaves, and logs no upstream failure for it', async () => {
+    let upstreamSignal: AbortSignal | undefined;
+    let sent!: () => void;
+    const reached = new Promise<void>((done) => { sent = done; });
+    upstream.mockImplementationOnce((_url, init) => new Promise<Response>((_resolve, reject) => {
+      upstreamSignal = init.signal ?? undefined;
+      upstreamSignal?.addEventListener('abort', () => reject(Object.assign(new Error('This operation was aborted'), { name: 'AbortError' })));
+      sent();
+    }));
+    const lines: string[] = [];
+    const write = jest.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => {
+      lines.push(String(chunk));
+      return true;
+    });
+    try {
+      const caller = new AbortController();
+      const pending = fetch(`${base}${converse}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'authorization': as('plugin') },
+        body: '{"messages":[]}',
+        signal: caller.signal,
+      }).catch(() => undefined);
+      await reached;
+      caller.abort();
+      await pending;
+      await new Promise((done) => setTimeout(done, 50));
+    } finally {
+      write.mockRestore();
+    }
+    expect(upstreamSignal?.aborted).toBe(true);
+    expect(lines.join('')).not.toContain('could not reach Amazon Bedrock');
   });
 
   it('answers 502 when Bedrock cannot be reached', async () => {

@@ -203,6 +203,15 @@ describe('F1 — the modal prices the change', () => {
     expect(screen.queryByTestId('plan-change-discount')).not.toBeInTheDocument();
   });
 
+  it('words a same-plan change as a billing-interval switch', async () => {
+    getPlanPreview.mockResolvedValue({ data: { preview: null } });
+    render(<PlanChangeModal {...props} currentPlanName="Business" interval="annual" cadenceOnly />);
+    await waitFor(() => expect(getPlanPreview).toHaveBeenCalledWith('business', 'annual'));
+    expect(screen.getByRole('heading', { name: 'Switch to annual billing?' })).toBeInTheDocument();
+    expect(screen.getByText(/moving your/i)).toHaveTextContent('moving your Business plan to annual billing at $2,490.00 per year');
+    expect(screen.getByRole('button', { name: 'Switch billing' })).toBeInTheDocument();
+  });
+
   it('quotes no discount line when there is no discount', async () => {
     getPlanPreview.mockResolvedValue({ data: { preview: {
       tier: 'business', fromTier: 'team', interval: 'monthly',

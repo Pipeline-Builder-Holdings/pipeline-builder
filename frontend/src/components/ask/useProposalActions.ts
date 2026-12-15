@@ -58,13 +58,16 @@ export function useProposalActions({ messages, setMessages, can, isReadOnly, dra
     // Re-checked here, not only on the button: the write call would 403 anyway,
     // and a refused proposal should never look like a failed draft.
     if (!commitAllowed(p)) return;
-    const patch = (u: Partial<ChatMessage>) => setMessages((prev) => prev.map((m, i) => (i === index ? { ...m, ...u } : m)));
+    // Addressed by index AND proposal: the transcript can be cleared (and a new
+    // answer land at the same index) while the write is in flight, and its
+    // outcome belongs to this proposal, not to whatever sits there now.
+    const patch = (u: Partial<ChatMessage>) => setMessages((prev) => prev.map((m, i) => (i === index && m.proposal === p ? { ...m, ...u } : m)));
     committing.current.add(index);
     patch({ proposalStatus: 'creating', proposalError: undefined });
     try {
       await runCommit(p, { skipSurfaces: alreadyApplied });
       patch({ proposalStatus: 'created' });
-      if (pendingDraftIndex.current === index) {
+      if (pendingDraftIndex.current === index && messagesRef.current[index]?.proposal === p) {
         pendingDraftIndex.current = null;
         draftOutcome.accepted();
       }

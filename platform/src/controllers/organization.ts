@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { BEDROCK_BYOK_REGIONS, createLogger, DEFAULT_TIER, ErrorCode, getParam, isBillingEnabled, isSystemAdmin, paginationMeta, sendError, sendSuccess, SYSTEM_ORG_ID, userHasPermission, VALID_TIERS, listPage } from '@pipeline-builder/api-core';
+import { AI_KEY_PROVIDER_IDS, BEDROCK_BYOK_REGIONS, createLogger, DEFAULT_TIER, ErrorCode, getParam, isBillingEnabled, isSystemAdmin, paginationMeta, sendError, sendSuccess, SYSTEM_ORG_ID, userHasPermission, VALID_TIERS, listPage } from '@pipeline-builder/api-core';
 import { audit } from '../helpers/audit.js';
 import {
   canAccessOrg, canManageOrgScope, ensureAuthenticated, forbid, requirePlatformPermission, withController,
@@ -556,18 +556,35 @@ export const getOrgAIConfig = withController('Get AI config', async (req, res) =
   sendSuccess(res, 200, { providers: config.providers, aiEnabled: config.aiEnabled });
 });
 
+/** Why a `PUT /organization/ai-config` body is malformed, or undefined when it is well-formed. */
+function aiConfigBodyProblem(body: unknown): string | undefined {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) return 'Request body must be an object';
+  const b = body as Record<string, unknown>;
+  const bad = AI_KEY_PROVIDER_IDS.find((p) => b[p] !== undefined && b[p] !== null && typeof b[p] !== 'string');
+  if (bad) return `${bad} must be a key string, or null to clear it`;
+  if (b.aiEnabled !== undefined && typeof b.aiEnabled !== 'boolean') return 'aiEnabled must be a boolean';
+  return undefined;
+}
+
 export const updateOrgAIConfig = withController('Update AI config', async (req, res) => {
   if (!ensureAuthenticated(req, res)) return;
 
   const orgId = req.user!.organizationId;
   if (!orgId) return sendError(res, 404, 'No organization associated with this user');
 
-  const before = typeof req.body?.aiEnabled === 'boolean' ? await organizationService.getAIConfig(orgId as string) : null;
-  const config = await organizationService.updateAIConfig(orgId as string, req.body);
+  // A request with no JSON body changes nothing; any other non-object, a key that
+  // is neither a string (set) nor null/'' (clear), or a non-boolean switch is a
+  // malformed request — refused, rather than written as nothing and answered 200.
+  const body: unknown = req.body ?? {};
+  const problem = aiConfigBodyProblem(body);
+  if (problem) return sendError(res, 400, problem, ErrorCode.VALIDATION_ERROR);
+
+  const before = typeof (body as { aiEnabled?: unknown }).aiEnabled === 'boolean' ? await organizationService.getAIConfig(orgId as string) : null;
+  const config = await organizationService.updateAIConfig(orgId as string, body);
   if (!config) return sendError(res, 404, 'Organization not found');
 
   logger.info(`Organization ${orgId} AI config updated by ${req.user!.sub}`);
-  const regions = changedAiProviderRegions(req.body as Record<string, unknown>);
+  const regions = changedAiProviderRegions(body);
   // Audit AFTER the write succeeds. AI-provider keys are secrets, so `details`
   // records only WHICH provider slots changed (field names), never a key value.
   // A Bedrock region is not a secret: a set or cleared region is recorded as-is.
@@ -580,7 +597,7 @@ export const updateOrgAIConfig = withController('Update AI config', async (req, 
     targetId: orgId as string,
     affectedOrgId: orgId as string,
     details: {
-      providers: changedAiProviderFields(req.body as Record<string, unknown>),
+      providers: changedAiProviderFields(body),
       ...(Object.keys(regions).length ? { regions } : {}),
       ...(before && before.aiEnabled !== config.aiEnabled ? { aiEnabled: { before: before.aiEnabled, after: config.aiEnabled } } : {}),
     },

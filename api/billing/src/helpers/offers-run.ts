@@ -58,6 +58,8 @@ import {
   decideForAccount,
   packForDimension,
   recordDecision,
+  REFUSED_BEFORE_THE_MODEL,
+  type AccountFacts,
   type CycleDecision,
   type PackLike,
 } from './offers-cycle.js';
@@ -266,20 +268,12 @@ export async function runForAccount(
     packIdForDimension: (dimension) => packForDimension(dimension, bundles, tier, sub.interval)?.id ?? null,
   });
 
-  const [excluded, lastSent, frustration] = await Promise.all([
+  const [excluded, lastSent] = await Promise.all([
     OfferExclusion.exists({ orgId: rootOrgId }),
     Offer.findOne({ orgId: rootOrgId, sentAt: { $exists: true, $ne: null } }).sort({ sentAt: -1 }).lean(),
-    // The frustration signal. Read for every account the cycle reaches rather than
-    // only for the ones a rule matched — it is a SUPPRESSION, so skipping it for
-    // the accounts that are about to be offered to is skipping it exactly where
-    // it matters. Null (unreachable) is no signal, never contentment.
-    fetchFrustrationSignal(
-      rootOrgId,
-      getServiceAuthHeader({ serviceName: 'billing', orgId: rootOrgId, role: 'member' }),
-    ).catch(() => null),
   ]);
 
-  const decision = decideForAccount({
+  const accountFacts: AccountFacts = {
     orgId: rootOrgId,
     profiles,
     accountOptIn: consent.accountOptIn,
@@ -287,8 +281,25 @@ export async function runForAccount(
     lastSentAt: lastSent?.sentAt ?? null,
     lastWasDeclined: lastSent?.status === 'declined',
     candidates,
-    frustration,
-  }, { now });
+  };
+  // Decided once WITHOUT the signal: a refusal by a gate that runs before the
+  // model gate (switches, consent, holdout, quiet period, incomplete profile)
+  // is final whatever the signal says. Each read is a Platform model call under
+  // a fleet-wide hourly cap, so spending it there would starve the accounts the
+  // rules are about to offer to, which then get a degraded read and no
+  // suppression exactly where it matters.
+  const unsignalled = decideForAccount(accountFacts, { now });
+  const decision = unsignalled.status === 'suppressed' && unsignalled.reason && REFUSED_BEFORE_THE_MODEL.has(unsignalled.reason)
+    ? unsignalled
+    : decideForAccount({
+      ...accountFacts,
+      // Read for every account that reaches the model gate, not only the ones a
+      // rule matched. Null (unreachable) is no signal, never contentment.
+      frustration: await fetchFrustrationSignal(
+        rootOrgId,
+        getServiceAuthHeader({ serviceName: 'billing', orgId: rootOrgId, role: 'member' }),
+      ).catch(() => null),
+    }, { now });
 
   const facts = decision.status === 'sent'
     ? emailFactsFor({ decision, profiles, crossover, bundles, tier, interval: sub.interval })

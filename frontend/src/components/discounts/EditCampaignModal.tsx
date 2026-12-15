@@ -12,6 +12,7 @@ import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import { RetryError } from '@/components/ui/RetryError';
 import { WarningAlert } from '@/components/ui/WarningAlert';
 import { InlineLoading } from '@/components/ui/Loading';
+import { ReadOnlyNotice } from '@/components/ui/ReadOnlyNotice';
 import { formatError } from '@/lib/constants';
 import api from '@/lib/api';
 import type { Campaign } from '@/types';
@@ -23,6 +24,11 @@ interface EditCampaignModalProps {
   onClose: () => void;
   /** Called after an edit was saved. */
   onSaved: () => void;
+  /**
+   * A read-only (impersonation) session: the detail read works, but the PATCH
+   * would 403, so the form is shown disabled with the reason.
+   */
+  readOnly?: boolean;
 }
 
 /** ISO instant → the LOCAL `YYYY-MM-DD` an `<input type="date">` holds (the
@@ -46,7 +52,7 @@ const dateField = (iso?: string) => (iso ? localDay(new Date(iso)) : '');
  * shown in its own words. Ending stays on the list's End action, because it
  * also deactivates the codes.
  */
-export function EditCampaignModal({ campaign, onClose, onSaved }: EditCampaignModalProps) {
+export function EditCampaignModal({ campaign, onClose, onSaved, readOnly = false }: EditCampaignModalProps) {
   const uid = useId();
   const detail = useFetch(async (signal) => {
     const res = await api.getCampaign(campaign.id, { signal });
@@ -62,8 +68,10 @@ export function EditCampaignModal({ campaign, onClose, onSaved }: EditCampaignMo
   const [startsAt, setStartsAt] = useState(dateField(campaign.startsAt));
   const [endsAt, setEndsAt] = useState(dateField(campaign.endsAt));
   const form = useFormState();
+  const locked = form.loading || readOnly;
 
   const handleSave = async () => {
+    if (readOnly) return;
     // `null` clears a field on the server: an emptied budget box makes the
     // campaign unlimited, an emptied date opens that side of the window.
     const body: { name?: string; budgetCents?: number | null; exclusive?: boolean; startsAt?: string | null; endsAt?: string | null } = {};
@@ -110,11 +118,12 @@ export function EditCampaignModal({ campaign, onClose, onSaved }: EditCampaignMo
           onConfirm={handleSave}
           confirmLabel="Save changes"
           loading={form.loading}
-          confirmDisabled={!name.trim()}
+          confirmDisabled={readOnly || !name.trim()}
         />
       }
     >
       <div className="space-y-4">
+        <ReadOnlyNotice show={readOnly} />
         {form.error && <ErrorAlert message={form.error} />}
 
         <section aria-label="Campaign detail" className="rounded-md border border-default p-3 text-sm">
@@ -146,13 +155,13 @@ export function EditCampaignModal({ campaign, onClose, onSaved }: EditCampaignMo
         <div className="space-y-1">
           <label className="block text-xs font-medium text-fg-muted" htmlFor={`${uid}-name`}>Name</label>
           <Input id={`${uid}-name`} type="text" value={name}
-            onChange={(e) => setName(e.target.value)} className="text-sm" disabled={form.loading} />
+            onChange={(e) => setName(e.target.value)} className="text-sm" disabled={locked} />
         </div>
 
         <div className="space-y-1">
           <label className="block text-xs font-medium text-fg-muted" htmlFor={`${uid}-budget`}>Budget ({campaign.currency.toUpperCase()})</label>
           <Input id={`${uid}-budget`} type="number" min="0" step="0.01" placeholder="Unlimited"
-            value={budget} onChange={(e) => setBudget(e.target.value)} className="text-sm" disabled={form.loading} />
+            value={budget} onChange={(e) => setBudget(e.target.value)} className="text-sm" disabled={locked} />
           <p className="text-xs text-fg-subtle">
             The total across every code in the campaign. It cannot go below what is already committed.
           </p>
@@ -162,12 +171,12 @@ export function EditCampaignModal({ campaign, onClose, onSaved }: EditCampaignMo
           <div className="space-y-1">
             <label className="block text-xs font-medium text-fg-muted" htmlFor={`${uid}-starts`}>Starts</label>
             <Input id={`${uid}-starts`} type="date" value={startsAt}
-              onChange={(e) => setStartsAt(e.target.value)} className="text-sm" disabled={form.loading} />
+              onChange={(e) => setStartsAt(e.target.value)} className="text-sm" disabled={locked} />
           </div>
           <div className="space-y-1">
             <label className="block text-xs font-medium text-fg-muted" htmlFor={`${uid}-ends`}>Ends</label>
             <Input id={`${uid}-ends`} type="date" value={endsAt}
-              onChange={(e) => setEndsAt(e.target.value)} className="text-sm" disabled={form.loading} />
+              onChange={(e) => setEndsAt(e.target.value)} className="text-sm" disabled={locked} />
           </div>
         </div>
 
@@ -176,7 +185,7 @@ export function EditCampaignModal({ campaign, onClose, onSaved }: EditCampaignMo
             id={`${uid}-exclusive`}
             checked={exclusive}
             onChange={(e) => setExclusive(e.target.checked)}
-            disabled={form.loading}
+            disabled={locked}
             className="mt-0.5"
           />
           <label className="block text-xs font-medium text-fg-muted" htmlFor={`${uid}-exclusive`}>

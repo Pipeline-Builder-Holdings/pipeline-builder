@@ -48,6 +48,7 @@ import { PolicyTab } from '../src/components/plugin-installs/PolicyTab';
 import { ApprovalsTab } from '../src/components/plugin-installs/ApprovalsTab';
 import { CatalogTab } from '../src/components/plugin-installs/CatalogTab';
 import { InstallsTab } from '../src/components/plugin-installs/InstallsTab';
+import { ShadowingNotice } from '../src/components/plugin-installs/ShadowingNotice';
 
 const ok = (data: unknown) => Promise.resolve({ success: true, statusCode: 200, data });
 
@@ -120,6 +121,17 @@ describe('InstallControls', () => {
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Uninstall' }));
     await waitFor(() => expect(api.deletePluginInstall).toHaveBeenCalledWith('i1'));
     expect(await screen.findByRole('status')).toHaveTextContent('Uninstalled.');
+  });
+
+  // The install's baseline (1.0.0) is not in the listing's selectable versions:
+  // the select must still show it, not display "Latest stable" while the save
+  // sends 1.0.0.
+  it('change policy shows a baseline that is not in the version list as the selected value', async () => {
+    render(<InstallControls entry={catalogEntry({ install: installView() })} canInstall onChanged={() => undefined} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Change policy' }));
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() => expect(within(dialog).getByRole('option', { name: '1.2.0' })).toBeInTheDocument());
+    expect(within(dialog).getByLabelText('Baseline version')).toHaveDisplayValue(/1\.0\.0/);
   });
 
   it('a caller who needs an approver is told who can do a major upgrade, not offered a button the server refuses', async () => {
@@ -249,6 +261,8 @@ describe('PolicyTab', () => {
     render(<PolicyTab canManage />);
     expect(await screen.findByText('Inherited from your root organization')).toBeInTheDocument();
     expect(screen.getByTestId('effective-policy')).toHaveTextContent('Allowed tiers' + 'Official');
+    // The summary uses the editor's words, not the wire value ("critical").
+    expect(screen.getByTestId('effective-policy')).toHaveTextContent('Block on advisory' + 'Critical advisories');
   });
 
   it('saves only the changed fields, through step-up', async () => {
@@ -539,5 +553,22 @@ describe('ApprovalsTab reason dialogs — footer Cancel goes through the discard
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(await screen.findByText('Discard changes?')).toBeInTheDocument();
     expect(api.rejectInstallChange).not.toHaveBeenCalled();
+  });
+});
+
+// The shadowing check covers a listing from ANY publisher (GET /plugins/shadowing),
+// so the notice may only call it Official when it is.
+describe('ShadowingNotice', () => {
+  it('does not call a verified publisher\'s listing Official', () => {
+    render(<ShadowingNotice name="trivy" publisher="acme" />);
+    const note = screen.getByTestId('shadowing-notice');
+    expect(note).toHaveTextContent('acme/trivy');
+    expect(note).not.toHaveTextContent(/official/i);
+  });
+
+  it('names the Official listing as Official', () => {
+    render(<ShadowingNotice name="trivy" />);
+    expect(screen.getByTestId('shadowing-notice')).toHaveTextContent(/Shadows the Official listing/);
+    expect(screen.getByTestId('shadowing-notice')).toHaveTextContent(/to use the Official one/);
   });
 });

@@ -199,3 +199,14 @@ describe('staff support queue — paging', () => {
     expect(screen.getByRole('button', { name: 'Load more' })).toBeInTheDocument();
   });
 });
+
+describe('support page — reads wait for the session', () => {
+  it('does not read the incident balance before the auth guard is ready, and reads it once it is', async () => {
+    mockAuthGuard({ isReady: false, user: { id: 'u1', organizationId: 'org-1' }, can: () => true });
+    const { rerender } = render(<SupportPage />);
+    expect(api.getSupportIncidentBalance).not.toHaveBeenCalled();
+    mockAuthGuard({ user: { id: 'u1', organizationId: 'org-1' }, can: () => true });
+    rerender(<SupportPage />);
+    await waitFor(() => expect(api.getSupportIncidentBalance).toHaveBeenCalledTimes(1));
+  });
+});

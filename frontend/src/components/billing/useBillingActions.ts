@@ -118,7 +118,8 @@ export function useBillingActions({
       if (subscription) {
         const res = await api.changeSubscription(subscription.id, { planId, interval: billingInterval });
         if (res.success) {
-          toast.success('Plan changed successfully');
+          // Same plan: the grid offered it as an interval-only switch.
+          toast.success(planId === subscription.planId ? `Switched to ${billingInterval} billing` : 'Plan changed successfully');
           setPendingPlan(null);
           reloadAll();
           finishAddonIntent();

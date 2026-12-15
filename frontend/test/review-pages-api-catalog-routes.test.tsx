@@ -43,3 +43,12 @@ describe('API catalog — gateway routes', () => {
     expect(container.textContent).toMatch(/Authorization: Bearer <token>/);
   });
 });
+
+describe('API catalog — help links', () => {
+  it('"API Reference" links open that help topic, not the Help index', () => {
+    render(<ApiCatalogPage />);
+    const links = screen.getAllByRole('link', { name: /api reference/i });
+    expect(links.length).toBe(2);
+    for (const a of links) expect(a).toHaveAttribute('href', '/dashboard/help#topic-api-reference');
+  });
+});

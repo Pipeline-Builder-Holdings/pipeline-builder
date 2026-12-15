@@ -225,6 +225,17 @@ describe('PluginSecurityNotificationSettings', () => {
     expect(screen.getByRole('button', { name: /send test/i })).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByLabelText(/webhook url/i)).toBeDisabled();
   });
+
+  it('drops the previous org\'s preferences and draft when the org changes in place', async () => {
+    const { rerender } = renderCard();
+    const url = await screen.findByLabelText(/webhook url/i);
+    fireEvent.change(url, { target: { value: 'https://other.example.com/pb' } });
+    getPrefs.mockRejectedValue(new Error('boom'));
+    rerender(<PluginSecurityNotificationSettings orgId="org-2" canEdit readOnly={false} />);
+    // The old org's settings (and unsaved edits) must not stay on screen, saveable, under the new org.
+    expect(screen.queryByTestId('plugin-security-notifications')).not.toBeInTheDocument();
+    expect(await screen.findByText('boom')).toBeInTheDocument();
+  });
 });
 
 describe('/notifications/confirm', () => {

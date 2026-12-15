@@ -33,11 +33,17 @@ const TIER_LISTS: Array<{ key: TierListKey; label: string; hint: string }> = [
   { key: 'secretsAllowedTiers', label: 'Tiers that may receive secrets', hint: 'Other tiers get no secrets, even if the plugin declares them.' },
 ];
 
-/** Shared by the editor and the "in force" summary so they cannot drift. */
+/** Option labels, shared by the editor and the "in force" summary so they cannot drift. */
+const BLOCK_ON_ADVISORY_LABELS: Record<ConsumptionPolicy['blockOnAdvisory'], string> = {
+  critical: 'Critical advisories',
+  high: 'High or critical advisories',
+  never: 'Never block',
+};
+
 const SHADOWING_LABELS: Record<ConsumptionPolicy['shadowing'], string> = {
-  allow: 'Allowed silently',
-  warn: 'Allowed and flagged',
-  deny: 'Refused',
+  allow: 'Allow silently',
+  warn: 'Allow and flag it',
+  deny: 'Refuse the upload',
 };
 
 /**
@@ -164,9 +170,9 @@ export function PolicyTab({ canManage }: { canManage: boolean }) {
                 disabled={readOnly}
                 onChange={(e) => setDraft({ ...draft, blockOnAdvisory: e.target.value as ConsumptionPolicy['blockOnAdvisory'] })}
               >
-                <option value="critical">Critical advisories</option>
-                <option value="high">High or critical advisories</option>
-                <option value="never">Never block</option>
+                {(Object.keys(BLOCK_ON_ADVISORY_LABELS) as Array<ConsumptionPolicy['blockOnAdvisory']>).map((v) => (
+                  <option key={v} value={v}>{BLOCK_ON_ADVISORY_LABELS[v]}</option>
+                ))}
               </Select>
             </FormField>
             <FormField label="Official plugins" hint="Implicit: every Official plugin is available without installing it.">
@@ -190,9 +196,9 @@ export function PolicyTab({ canManage }: { canManage: boolean }) {
                 disabled={readOnly}
                 onChange={(e) => setDraft({ ...draft, shadowing: e.target.value as ConsumptionPolicy['shadowing'] })}
               >
-                <option value="allow">Allow silently</option>
-                <option value="warn">Allow and flag it</option>
-                <option value="deny">Refuse the upload</option>
+                {(Object.keys(SHADOWING_LABELS) as Array<ConsumptionPolicy['shadowing']>).map((v) => (
+                  <option key={v} value={v}>{SHADOWING_LABELS[v]}</option>
+                ))}
               </Select>
             </FormField>
           </div>
@@ -315,7 +321,7 @@ function EffectivePolicy({ policy }: { policy: ConsumptionPolicy }) {
         <div><dt className="text-fg-muted">Allowed tiers</dt><dd className="text-fg">{tiers(policy.allowedTiers)}</dd></div>
         <div><dt className="text-fg-muted">Need approval</dt><dd className="text-fg">{tiers(policy.requireApprovalTiers)}</dd></div>
         <div><dt className="text-fg-muted">May receive secrets</dt><dd className="text-fg">{tiers(policy.secretsAllowedTiers)}</dd></div>
-        <div><dt className="text-fg-muted">Block on advisory</dt><dd className="text-fg">{policy.blockOnAdvisory}</dd></div>
+        <div><dt className="text-fg-muted">Block on advisory</dt><dd className="text-fg">{BLOCK_ON_ADVISORY_LABELS[policy.blockOnAdvisory]}</dd></div>
         <div><dt className="text-fg-muted">Official plugins</dt><dd className="text-fg">{policy.officialInstalls === 'implicit' ? 'Installed automatically' : 'Must be installed'}</dd></div>
         <div><dt className="text-fg-muted">Warn above fixable High findings</dt><dd className="text-fg">{policy.warnFixableHigh ?? 'Never warn'}</dd></div>
         <div><dt className="text-fg-muted">Name shadowing</dt><dd className="text-fg">{SHADOWING_LABELS[policy.shadowing]}</dd></div>

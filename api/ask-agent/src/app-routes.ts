@@ -31,10 +31,11 @@ export const askAgentAppOptions: CreateAppOptions = { jsonBodyExclude: [BEDROCK_
  */
 export function mountRoutes(app: Express, { quotaService, bedrockProxy }: AskRouteDeps): void {
   // -- POST /internal/bedrock/model/:modelId/converse[-stream] -----------------------
-  // The Platform model on Amazon Bedrock for plugin on aws/ec2, which has no AWS
-  // credentials of its own. Service-to-service only: the gateway routes only
-  // /ask-agent here, `requireAuth` verifies the token and the route admits
-  // plugin alone (see routes/bedrock-proxy.ts).
+  // The Platform model on Amazon Bedrock for the services with no Bedrock grant
+  // of their own: plugin on aws/ec2 and message on every target.
+  // Service-to-service only: the gateway routes only /ask-agent here,
+  // `requireAuth` verifies the token and the route admits plugin and message
+  // alone (see routes/bedrock-proxy.ts).
   app.use(BEDROCK_PROXY_PREFIX, requireAuth, createBedrockProxyRoutes(bedrockProxy));
 
   // -- POST /ask-agent/draft-outcome ---------------------------------------------

@@ -641,9 +641,11 @@ export function ThreadView({ rootMessage, currentOrgId, currentUserId, resolveOr
           </ul>
         )}
         <ErrorAlert message={uploadError} className="mb-2" />
-        {/* Only when the viewer actually cannot reply: a requester on their own
-            support case may reply and attach on messages:read alone. */}
-        {!canReply && !canWrite && !readOnly && (
+        {/* Only when the missing permission IS messages:write: a requester on
+            their own support case may reply on messages:read alone, and a
+            refusal for another reason (read-only session, own announcement,
+            staff-only support thread) already names that reason. */}
+        {!canReply && noReplyReason === NO_WRITE_REASON && (
           <p className="mb-2 text-xs text-fg-muted">
             You can read this conversation, but replying and attaching files need the
             &ldquo;messages:write&rdquo; permission.

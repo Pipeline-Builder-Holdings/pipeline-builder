@@ -5,23 +5,20 @@
  * @module lib/ai-constants
  * @description Shared AI provider constants for frontend components.
  *
- * AIPluginBuilderTab and other AI surfaces use these for provider display
- * names and org-level model catalogs.
- * This is the frontend counterpart to the backend's `AI_PROVIDER_CATALOG`
- * in api-core.
+ * The AI pickers' wire types and labels. The provider and model catalog itself
+ * is api-core's `AI_PROVIDER_CATALOG` (the browser-safe `ai-catalog` subpath),
+ * read directly — never restated here.
  */
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
 
-// Re-exported from api-core so the server and the client cannot drift: this
-// was a second, identical declaration of a shape that crosses the wire.
+// The model shape is api-core's, so the server and the client cannot drift.
 import {
-  AI_PROVIDER_MODELS, AI_PROVIDER_NAMES, AMAZON_BEDROCK_PROVIDER_ID, isPlatformProviderId,
+  AI_PROVIDER_NAMES, AMAZON_BEDROCK_PROVIDER_ID, isPlatformProviderId,
   type AIModelInfo, type PlatformProviderId,
 } from '@pipeline-builder/api-core/ai-catalog';
-export type { AIModelInfo };
 
 /**
  * The Platform model's schedule window, as every service's `GET …/providers`
@@ -115,24 +112,7 @@ export function acceptsApiKey(providerId: string): boolean {
 // Constants
 // ---------------------------------------------------------------------------
 
-/**
- * Standard model lists for all known providers.
- *
- * When a provider is configured via organization settings (not server env vars),
- * the backend doesn't return a model list. This catalog provides the models
- * so the frontend can still offer model selection. Also used as the fallback
- * catalog when providers aren't configured (source: 'none').
- *
- * DERIVED from api-core's catalog (the browser-safe `ai-catalog` subpath), never
- * restated here: a second copy is how the picker came to offer model ids the
- * backend's registry no longer accepted.
- */
-export const ORG_PROVIDER_MODELS: Record<string, AIModelInfo[]> = AI_PROVIDER_MODELS;
-
-/**
- * Display names for AI provider IDs.
- * Used when constructing org-level or unconfigured provider entries.
- */
+/** Display names by BYOK provider id (the catalog's), for surfaces that name a provider. */
 export { AI_PROVIDER_NAMES };
 
 /**

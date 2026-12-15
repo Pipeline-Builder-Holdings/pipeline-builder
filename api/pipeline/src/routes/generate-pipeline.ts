@@ -39,6 +39,7 @@ import { runnerGitHubReader, storedTokenMessage, storedTokenRoute, StoredTokenUn
 import { asRunnerRouteError } from '../runners/routing.js';
 import { GenerationRun, type GenerationRoute } from '../services/ai-generation-run.js';
 import {
+  AIEmptyOutputError,
   generatePipelineConfig,
   streamPipelineConfig,
   type GenerationRequest,
@@ -367,7 +368,10 @@ async function streamPartials(stream: AsyncIterable<unknown>, sse: SseStream, re
  * final output. The `aiCalls` slot needs no handling here: it was marked
  * consumed when the request was sent (`GenerationRun`), so it is kept from then
  * on and refunded by the reservation helper only on a failure before the send.
- * `props` is null when the provider produced no final object.
+ *
+ * @throws AIEmptyOutputError when the provider produced no final object — the
+ *   same failure the JSON routes answer, so the stream ends with an `error` event
+ *   and the run settles as a failure, never as a success with nothing in it
  */
 async function streamGeneration(
   result: StreamingGenerationResult,
@@ -375,13 +379,13 @@ async function streamGeneration(
   requestId: string,
   caller: DraftCaller,
   finalize?: (props: Record<string, unknown>) => void,
-): Promise<{ completed: false } | { completed: true; props: Record<string, unknown> | null; usage: GenerationUsage }> {
+): Promise<{ completed: false } | { completed: true; props: Record<string, unknown>; usage: GenerationUsage }> {
   await streamPartials(result.partialOutputStream, sse, requestId);
   if (sse.aborted()) return { completed: false };
 
   const final = await result.final;
+  if (!final) throw new AIEmptyOutputError();
   const usage = await result.usage;
-  if (!final) return { completed: true, props: null, usage };
   finalize?.(final.props);
   const draftId = await issueDraftId(caller);
 
@@ -507,8 +511,8 @@ export function createGeneratePipelineRoutes(quotaService: QuotaService): Router
   ];
 
   /** A run for this request, labelled with its route. */
-  const newRun = (req: Request, route: GenerationRoute, orgId: string, userId: string, promptLength: number, log: GenerationRunLog) =>
-    new GenerationRun({ route, orgId, userId, tier: tierOf(req), promptLength, log });
+  const newRun = (req: Request, route: GenerationRoute, orgId: string, userId: string, promptLength: number) =>
+    new GenerationRun({ route, orgId, userId, tier: tierOf(req), promptLength });
 
   // -- GET /providers — list configured AI providers ------------------------
   /**
@@ -546,7 +550,7 @@ export function createGeneratePipelineRoutes(quotaService: QuotaService): Router
         return sendBadRequest(res, validation.error);
       }
       const { prompt, previousConfig, ...modelRequest } = validation.value;
-      const run = newRun(req, 'generate', orgId, userId, prompt.length, ctx.log);
+      const run = newRun(req, 'generate', orgId, userId, prompt.length);
       const signal = clientAbortSignal(res);
 
       await withAiCallReservation({ quotaService, orgId, res, logWarn: ctx.log.bind(null, 'WARN'), req, feature: 'pipeline-generate', resolve: () => run.resolve(modelRequest) }, async (slot) => {
@@ -582,7 +586,7 @@ export function createGeneratePipelineRoutes(quotaService: QuotaService): Router
         return sendBadRequest(res, validation.error);
       }
       const { prompt, previousConfig, ...modelRequest } = validation.value;
-      const run = newRun(req, 'generate-stream', orgId, userId, prompt.length, ctx.log);
+      const run = newRun(req, 'generate-stream', orgId, userId, prompt.length);
 
       await withAiCallReservation({ quotaService, orgId, res, logWarn: ctx.log.bind(null, 'WARN'), req, feature: 'pipeline-generate', resolve: () => run.resolve(modelRequest) }, async (slot) => {
         run.bind(slot);
@@ -596,7 +600,7 @@ export function createGeneratePipelineRoutes(quotaService: QuotaService): Router
           streamGeneration(streamPipelineConfig(request, { selection, signal: sse.signal }), sse, ctx.requestId, { orgId, userId }));
 
         if (outcome.completed) {
-          run.succeed(outcome.usage, { stageCount: stageCount(outcome.props), emptyOutput: outcome.props === null });
+          run.succeed(outcome.usage, { stageCount: stageCount(outcome.props) });
           sse.done();
         } else {
           // The client left before the final output: refund — a no-op once the
@@ -635,7 +639,7 @@ export function createGeneratePipelineRoutes(quotaService: QuotaService): Router
       const from = await prepareFromUrl(res, askerOf(req, orgId, userId), { gitUrl, repoToken, branch, subdirectory, repoRead, runnerId, region, connectionArn });
       if (!from) return;
       const { parsed } = from;
-      const run = newRun(req, 'from-url', orgId, userId, 0, ctx.log);
+      const run = newRun(req, 'from-url', orgId, userId, 0);
       const signal = clientAbortSignal(res);
 
       await withAiCallReservation({ quotaService, orgId, res, logWarn: ctx.log.bind(null, 'WARN'), req, feature: 'pipeline-generate', resolve: () => run.resolve(modelRequest) }, async (slot) => {
@@ -743,7 +747,7 @@ export function createGeneratePipelineRoutes(quotaService: QuotaService): Router
       const from = await prepareFromUrl(res, askerOf(req, orgId, userId), { gitUrl, repoToken, branch, subdirectory, repoRead, runnerId, region, connectionArn });
       if (!from) return;
       const { parsed } = from;
-      const run = newRun(req, 'from-url-stream', orgId, userId, 0, ctx.log);
+      const run = newRun(req, 'from-url-stream', orgId, userId, 0);
 
       await withAiCallReservation({ quotaService, orgId, res, logWarn: ctx.log.bind(null, 'WARN'), req, feature: 'pipeline-generate', resolve: () => run.resolve(modelRequest) }, async (slot) => {
         run.bind(slot);
@@ -795,7 +799,7 @@ export function createGeneratePipelineRoutes(quotaService: QuotaService): Router
           // Step 3: report the plugins the config references but the org lacks.
           // A model's output never creates anything by itself — the user confirms.
           let missing: Awaited<ReturnType<typeof planMissingPlugins>> | undefined;
-          if (outcome.props && !sse.aborted()) {
+          if (!sse.aborted()) {
             missing = await planMissingPlugins(outcome.props, orgId);
             if (missing.referenced.length > 0) {
               sse.send({ type: 'checking-plugins', data: { plugins: missing.referenced } });
@@ -807,7 +811,6 @@ export function createGeneratePipelineRoutes(quotaService: QuotaService): Router
             // The run started before the prompt existed: record the one that was built.
             promptLength: request.prompt.length,
             stageCount: stageCount(outcome.props),
-            emptyOutput: outcome.props === null,
             proposedPlugins: missing?.proposed.length ?? 0,
           });
           sse.done();
@@ -853,9 +856,7 @@ export function createGeneratePipelineRoutes(quotaService: QuotaService): Router
   return router;
 }
 
-type GenerationRunLog = (level: 'WARN', message: string, meta?: Record<string, unknown>) => void;
-
 /** Stage count of a generated config, for the audit row. */
-function stageCount(props: Record<string, unknown> | null): number {
-  return Array.isArray(props?.stages) ? props.stages.length : 0;
+function stageCount(props: Record<string, unknown>): number {
+  return Array.isArray(props.stages) ? props.stages.length : 0;
 }

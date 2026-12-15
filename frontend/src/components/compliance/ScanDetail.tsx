@@ -94,11 +94,10 @@ export default function ScanDetail({ scanId, onBack, readOnly = false, sessionRe
     setLimit: setAuditLimit,
     refetch: refetchAudit,
   } = useServerPagination<ComplianceAuditEntry, { scanId: string }>(
-    async ({ offset, limit, filters }) => {
-      const res = await api.getComplianceAuditLog({ scanId: filters.scanId, limit, offset });
-      if (!res.success || !res.data) {
-        return { items: [], pagination: { offset, limit, total: 0 } };
-      }
+    async ({ offset, limit, filters, signal }) => {
+      const res = await api.getComplianceAuditLog({ scanId: filters.scanId, limit, offset }, { signal });
+      // A refused read is an error, not "No audit entries for this scan".
+      if (!res.success || !res.data) throw new Error(res.message || 'Failed to load the entity results');
       return {
         items: res.data.entries,
         pagination: res.data.pagination

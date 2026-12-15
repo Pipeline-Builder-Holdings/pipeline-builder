@@ -1,13 +1,13 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { isSystemOrgId, DEFAULT_TIER, MAX_ORG_DEPTH, normalizeOrgId, PLAN_TIERS, SYSTEM_ORG_SLUG, pipelineOrganizationIdentity, tierAllowsTeams } from '@pipeline-builder/api-core';
+import { AMAZON_BEDROCK_PROVIDER_ID, isSystemOrgId, DEFAULT_TIER, MAX_ORG_DEPTH, normalizeOrgId, PLAN_TIERS, SYSTEM_ORG_SLUG, pipelineOrganizationIdentity, tierAllowsTeams } from '@pipeline-builder/api-core';
 import type { ClientSession, Types } from 'mongoose';
 import { RESERVED_ORG_NAME } from './auth-errors.js';
 import { discardDeletedOrgSnapshotsForOrg } from './deleted-org-snapshot-store.js';
 import { ORG_AI_CONFIG_CONFLICT, ORG_NOT_FOUND, ORG_RESTORE_PLATFORM_DELETED, SYSTEM_ORG_DELETE_FORBIDDEN, ORG_SLUG_IMMUTABLE } from './org-errors.js';
 import { orgHierarchyService } from './org-hierarchy-service.js';
-import { BEDROCK_PROVIDER_ID, applyAIProviderKeyUpdates, buildProvidersMap, planAIRegionUpdate, type OrgAIProviderView } from './organization-ai-secrets.js';
+import { applyAIProviderKeyUpdates, buildProvidersMap, planAIRegionUpdate, type OrgAIProviderView } from './organization-ai-secrets.js';
 import {
   checkTierOvercap,
   setSeatLimit,
@@ -650,19 +650,19 @@ class OrganizationService {
    * requirement at platform boot (config/index.ts), so this path is
    * encrypted-only — there is no clear-text fallback. The region is plaintext.
    */
-  async updateAIConfig(orgId: string, body: Record<string, unknown>): Promise<OrgAIConfigView | null> {
+  async updateAIConfig(orgId: string, body: unknown): Promise<OrgAIConfigView | null> {
     const id = toOrgId(orgId);
     // Refuse writes against a soft-deleted org (treat as not-found) — here and,
     // atomically, in the write's own filter.
     const live = { _id: id, deletedAt: null };
-    const current = await Organization.findOne(live).select('aiProviderKeys aiProviderRegions').lean();
+    const current = await Organization.findOne(live).select('aiProviderKeys aiProviderRegions aiEnabled').lean();
     if (!current) return null;
 
     // Validate BEFORE encrypting anything: the region rules read what is stored.
     const storedKeys = (current.aiProviderKeys ?? {}) as Record<string, string | undefined>;
     const storedRegions = (current.aiProviderRegions ?? {}) as Record<string, string | undefined>;
     const regionPlan = planAIRegionUpdate(body, {
-      [BEDROCK_PROVIDER_ID]: { hasKey: !!storedKeys[BEDROCK_PROVIDER_ID], region: storedRegions[BEDROCK_PROVIDER_ID] },
+      [AMAZON_BEDROCK_PROVIDER_ID]: { hasKey: !!storedKeys[AMAZON_BEDROCK_PROVIDER_ID], region: storedRegions[AMAZON_BEDROCK_PROVIDER_ID] },
     });
 
     // Only the provider slots this body names, each written as its OWN path: a
@@ -676,20 +676,21 @@ class OrganizationService {
       if (blob === undefined) $unset[`aiProviderKeys.${provider}`] = '';
       else $set[`aiProviderKeys.${provider}`] = blob;
     }
-    if (typeof body.aiEnabled === 'boolean') $set.aiEnabled = body.aiEnabled;
+    const aiEnabled = (body as { aiEnabled?: unknown } | null | undefined)?.aiEnabled;
+    if (typeof aiEnabled === 'boolean') $set.aiEnabled = aiEnabled;
 
     const projection = { aiProviderKeys: 1, aiProviderRegions: 1, aiEnabled: 1 };
     // The region decision relied on the stored key/region; the guard re-checks
     // them in the write's filter, so a concurrent change cannot leave a Bedrock
     // key without its region.
     const filter = { ...live, ...regionPlan.guard };
-    const org = Object.keys($set).length + Object.keys($unset).length > 0
-      ? await Organization.findOneAndUpdate(
-        filter,
-        { ...(Object.keys($set).length ? { $set } : {}), ...(Object.keys($unset).length ? { $unset } : {}) },
-        { returnDocument: 'after', projection },
-      ).lean()
-      : await Organization.findOne(live).select(projection).lean();
+    // Nothing to write: the document read above is the answer.
+    if (Object.keys($set).length + Object.keys($unset).length === 0) return aiConfigView(current);
+    const org = await Organization.findOneAndUpdate(
+      filter,
+      { ...(Object.keys($set).length ? { $set } : {}), ...(Object.keys($unset).length ? { $unset } : {}) },
+      { returnDocument: 'after', projection },
+    ).lean();
     if (!org) {
       if (Object.keys(regionPlan.guard).length && await Organization.exists(live)) throw new Error(ORG_AI_CONFIG_CONFLICT);
       return null;

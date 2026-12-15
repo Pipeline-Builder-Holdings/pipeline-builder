@@ -87,6 +87,10 @@ spec:
             # pipeline, plugin and ask-agent ONLY. LAST, so it wins over app-env.
             - configMapRef:
                 name: platform-model-env
+            # Ask's own schedule (ASK_AGENT_SCHEDULE_*), ask-agent ONLY and independent of
+            # the Platform model's. LAST.
+            - configMapRef:
+                name: ask-agent-schedule-env
           env:
             - name: SERVICE_NAME
               value: "ask-agent"

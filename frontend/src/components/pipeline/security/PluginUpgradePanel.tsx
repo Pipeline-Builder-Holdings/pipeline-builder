@@ -134,13 +134,17 @@ export function PluginUpgradePanel({ pipelineId, canWrite, onApplied }: {
   });
   const applying = applyMutation.pending;
 
-  const apply = async () => {
-    if (!preview || selected.size === 0) return;
-    setError(null);
-    await applyMutation.run([...selected]);
-  };
-
   const upgradable = preview?.upgrades.filter((u) => upgradeTarget(u, widen) !== null) ?? [];
+  // The selection as the CURRENT widen setting can apply it: after a failed
+  // re-preview the shown preview's selection was drafted for the other setting,
+  // and a step it cannot upgrade (its checkbox disabled) must not be sent.
+  const chosen = upgradable.filter((u) => selected.has(u.stepKey)).map((u) => u.stepKey);
+
+  const apply = async () => {
+    if (!preview || chosen.length === 0) return;
+    setError(null);
+    await applyMutation.run(chosen);
+  };
   const outcome = result?.results[0];
 
   return (
@@ -232,11 +236,11 @@ export function PluginUpgradePanel({ pipelineId, canWrite, onApplied }: {
             </label>
             <Button
               onClick={() => void apply()}
-              disabled={applying || loading || selected.size === 0}
+              disabled={applying || loading || chosen.length === 0}
               disabledReason={canWrite ? undefined : 'Requires pipelines:write'}
             >
               {applying ? <LoadingSpinner size="sm" /> : null}
-              Apply {selected.size} upgrade{selected.size === 1 ? '' : 's'}
+              Apply {chosen.length} upgrade{chosen.length === 1 ? '' : 's'}
             </Button>
           </div>
         )}

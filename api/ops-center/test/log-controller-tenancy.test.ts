@@ -137,6 +137,15 @@ describe('bad input is a 400, never a backend "rejection" 500', () => {
     expect(res.statusCode).toBe(400);
     expect(queryLogs).not.toHaveBeenCalled();
   });
+
+  // The same unparseable negative start, reached by an anchor near the epoch:
+  // `at - span` must not go below 0.
+  it('a context window reaching before the epoch starts at 0', async () => {
+    await call(ctl.logContext, MEMBER, { at: '1000' });
+    expect(queryLogs).toHaveBeenCalledTimes(2);
+    const before = queryLogs.mock.calls[0][2] as { startMs: number; endMs: number };
+    expect(before).toMatchObject({ startMs: 0, endMs: 1000 });
+  });
 });
 
 describe('orgs=all', () => {

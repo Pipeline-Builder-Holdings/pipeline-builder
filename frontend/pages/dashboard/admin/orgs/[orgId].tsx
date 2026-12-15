@@ -75,7 +75,7 @@ function PooledAtParent({ org, what }: { org: OrganizationDetail; what: string }
   return (
     <p className="text-xs text-fg-muted pt-2">
       {what} pool at the account root — these are{' '}
-      <Link href={`/dashboard/admin/orgs/${org.parentOrgId}`} className="action-link">
+      <Link href={`/dashboard/admin/orgs/${encodeURIComponent(org.parentOrgId ?? '')}`} className="action-link">
         {org.parentOrgName ?? 'the parent organization'}
       </Link>
       &apos;s, shared with every team.

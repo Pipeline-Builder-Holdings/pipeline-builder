@@ -48,6 +48,9 @@ jest.unstable_mockModule('../src/config/index.js', () => mockConfig({
   },
   deployTarget: 'local',
   adminConsolesEnabled: true,
+  // ASK_AGENT_ENABLED=false: help topics only. Off here so the test proves the
+  // value travels from config rather than defaulting.
+  askAgentEnabled: false,
   kms: { keyArn: 'arn:aws:kms:us-east-1:123:key/abc' },
   cli: { npmPackage: '@acme/pb-cli', npmUrl: 'https://registry.acme.test/pb-cli' },
   // The passkey autofill kill switch, turned OFF here so the test proves the
@@ -89,6 +92,13 @@ describe('GET /config', () => {
   // deploy, so the client cannot read the env var itself.
   it('reports whether the operator consoles are served at all', () => {
     expect(invoke().body.data.adminConsolesEnabled).toBe(true);
+  });
+
+  // ASK_AGENT_ENABLED=false: the dashboard offers help topics only (no question
+  // box, no model calls). Runtime through /config for the same one-image reason.
+  it('reports askAgentEnabled=false as a boolean, for a help topics only deployment', () => {
+    const data = invoke().body.data;
+    expect(data.askAgentEnabled).toBe(false);
   });
 
   it('exposes effective per-tier presets with only the four displayed dimensions (pkg#9)', () => {

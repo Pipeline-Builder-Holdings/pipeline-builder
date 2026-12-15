@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { AI_PROVIDER_CATALOG, isPlatformProviderId } from '@pipeline-builder/api-core/ai-catalog';
+import { AI_KEY_PROVIDER_IDS } from '@pipeline-builder/api-core/ai-catalog';
 import { useFetch } from '@/hooks/useFetch';
 import { AI_PROVIDER_NAMES, orgKeyLabel } from '@/lib/ai-constants';
 import api from '@/lib/api';
@@ -41,8 +41,9 @@ export function useOrgKeyProviders() {
     try {
       const cfg = (await api.getOrgAIConfig({ signal })).data;
       const statuses = cfg?.providers ?? {};
-      const providers = Object.keys(AI_PROVIDER_CATALOG)
-        .filter((id) => !isPlatformProviderId(id) && statuses[id]?.configured)
+      // The BYOK ids only: the Platform model is never an org key.
+      const providers = AI_KEY_PROVIDER_IDS
+        .filter((id) => statuses[id]?.configured)
         .map((id) => {
           const region = statuses[id]?.region;
           return { id, name: AI_PROVIDER_NAMES[id] ?? id, ...(region ? { region } : {}), label: orgKeyProviderLabel(id, region) };

@@ -414,6 +414,12 @@ services:
       # was ended; without it impersonation tokens are rejected.
       <<: [*common-env, *server-env, *redis-env, *ai-env, *platform-model-env, *bedrock-credentials-env, *tunables-env]
       SERVICE_NAME: ask-agent
+      # Ask's own schedule, ask-agent ONLY and independent of the Platform
+      # model's (setup.sh resolves and exports it: pb_platform_model_env).
+      ASK_AGENT_SCHEDULE_ENABLED: ${ASK_AGENT_SCHEDULE_ENABLED:-false}
+      ASK_AGENT_SCHEDULE_TIMEZONE: ${ASK_AGENT_SCHEDULE_TIMEZONE:-}
+      ASK_AGENT_SCHEDULE_UP: ${ASK_AGENT_SCHEDULE_UP:-}
+      ASK_AGENT_SCHEDULE_DOWN: ${ASK_AGENT_SCHEDULE_DOWN:-}
       ASK_DRAFT_OUTCOME_RATE_LIMIT_PER_MIN: ${ASK_DRAFT_OUTCOME_RATE_LIMIT_PER_MIN:-}
       ASK_AGENT_MAX_STEPS: ${ASK_AGENT_MAX_STEPS:-}
     volumes:
@@ -1015,11 +1021,11 @@ services:
       # Deployment target surfaced via /config so the frontend can gate the AWS-only
       # onboarding CLI-setup section (this compose stack is the `docker` target).
       DEPLOY_TARGET: ${DEPLOY_TARGET:-docker}
-      # Which assistant surface the dashboard offers, also via /config:
-      # `ask-agent` (default) or `help-topics`. Runtime rather than a
+      # Whether the dashboard offers the Ask agent, also via /config: `true`
+      # (default) or `false` for help topics only. Runtime rather than a
       # NEXT_PUBLIC_* build arg, because one prebuilt frontend image serves
       # every deploy target.
-      ASK_UI_MODE: ${ASK_UI_MODE:-ask-agent}
+      ASK_AGENT_ENABLED: ${ASK_AGENT_ENABLED:-true}
       CLI_NPM_PACKAGE: ${CLI_NPM_PACKAGE:-}
       CLI_NPM_URL: ${CLI_NPM_URL:-}
       SCIM_RATE_LIMIT_MAX: ${SCIM_RATE_LIMIT_MAX:-}

@@ -276,6 +276,49 @@ describe('F6 — the basket, applied as one change', () => {
     expect(screen.getByText(/none of the suggested add-ons are available/i)).toBeInTheDocument();
   });
 
+  it('adds the offered packs ON TOP of what the account holds — the route SETS the held quantity', async () => {
+    // The offer is "one more pack"; the basket route sets each item's quantity.
+    // Sent as-is, an account holding 3 Pipeline Packs that accepted "+2" would
+    // be cut to 2.
+    addAddonBasket.mockResolvedValue({ data: {} });
+    render(
+      <OfferBasketModal
+        offer={composed}
+        subscriptionId="sub1"
+        bundles={[PACK, PLUGIN_PACK]}
+        heldAddons={[{ bundleId: 'pipeline_pack', quantity: 3 }]}
+        interval="monthly"
+        onClose={jest.fn()}
+        onApplied={jest.fn()}
+      />,
+    );
+    // The total is what is ADDED: 2 more Pipeline Packs + 1 Plugin Pack.
+    expect(screen.getByTestId('offer-basket-total')).toHaveTextContent('$33.97');
+    await userEvent.click(screen.getByRole('button', { name: /add 2 add-ons/i }));
+    await waitFor(() => expect(addAddonBasket).toHaveBeenCalledTimes(1));
+    expect(addAddonBasket).toHaveBeenCalledWith('sub1', [
+      { bundleId: 'pipeline_pack', quantity: 5 },
+      { bundleId: 'plugin_pack', quantity: 1 },
+    ]);
+  });
+
+  it('leaves out a one-per-account add-on the account already holds — buying it again adds nothing', () => {
+    const SSO = { ...PACK, id: 'sso', name: 'SSO', stackable: false, prices: { monthly: 4_900, annual: 49_000 } } as Bundle;
+    render(
+      <OfferBasketModal
+        offer={offer({ offerType: 'compose', targetBundles: [{ bundleId: 'sso', quantity: 1 }, { bundleId: 'plugin_pack', quantity: 1 }] })}
+        subscriptionId="sub1"
+        bundles={[SSO, PLUGIN_PACK]}
+        heldAddons={[{ bundleId: 'sso', quantity: 1 }]}
+        interval="monthly"
+        onClose={jest.fn()}
+        onApplied={jest.fn()}
+      />,
+    );
+    expect(screen.getByTestId('offer-basket-total')).toHaveTextContent('$9.99');
+    expect(screen.queryByText('SSO')).not.toBeInTheDocument();
+  });
+
   it('titles the dialog by what is in the basket, not a fixed "three limits"', () => {
     render(
       <OfferBasketModal

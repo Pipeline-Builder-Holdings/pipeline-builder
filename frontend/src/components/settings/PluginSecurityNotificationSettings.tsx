@@ -107,6 +107,19 @@ export function PluginSecurityNotificationSettings({ orgId, canEdit, readOnly }:
   const [secret, setSecret] = useState('');
   const [clearSecret, setClearSecret] = useState(false);
   const [newEmail, setNewEmail] = useState('');
+  // The settings page stays mounted across an org switch, so a new `orgId`
+  // arrives in place: drop the previous org's preferences and unsaved edits at
+  // once rather than show (and offer to save) them as this org's until — or,
+  // if its read fails, instead of — the new read.
+  const [seededFor, setSeededFor] = useState(orgId);
+  if (seededFor !== orgId) {
+    setSeededFor(orgId);
+    setPrefs(null);
+    setDraft(null);
+    setSecret('');
+    setClearSecret(false);
+    setNewEmail('');
+  }
 
   const apply = useCallback((p: PluginSecurityNotificationPrefs) => {
     setPrefs(p);

@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Download, PackageOpen } from 'lucide-react';
 import { StepUpModal } from '@/components/admin/StepUpModal';
 import { Button } from '@/components/ui/Button';
@@ -26,30 +26,48 @@ export function OrgDataExport({ orgId, orgName }: { orgId: string; orgName?: str
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
-
-  const save = (json: string) => {
-    const slug = (orgName ?? orgId).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || orgId;
-    triggerBlobDownload(new Blob([json], { type: 'application/json' }), `org-${slug}-export.json`);
-    setDone(true);
-  };
+  // The settings page stays mounted across an org switch, so a new `orgId`
+  // arrives in place: drop the previous org's result, error and open dialog.
+  const [seededFor, setSeededFor] = useState(orgId);
+  if (seededFor !== orgId) {
+    setSeededFor(orgId);
+    setAsking(false);
+    setPending(false);
+    setError(null);
+    setDone(false);
+  }
+  // An export still in flight when the org changes keeps its file (named for
+  // the org it was taken from) but must not report into the new org's card.
+  const currentOrg = useRef(orgId);
+  useEffect(() => { currentOrg.current = orgId; }, [orgId]);
 
   const run = async (stepUpToken: string) => {
+    const forOrg = orgId;
+    const slug = (orgName ?? orgId).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || orgId;
+    const inScope = () => currentOrg.current === forOrg;
+    const save = (json: string) => {
+      triggerBlobDownload(new Blob([json], { type: 'application/json' }), `org-${slug}-export.json`);
+      if (inScope()) setDone(true);
+    };
+    const fail = (reason: unknown) => {
+      if (inScope()) setError(formatError(reason, 'Could not export the organization\'s data'));
+    };
     setAsking(false);
     setError(null);
     setDone(false);
     setPending(true);
     try {
-      save(await api.exportOrganization(orgId, stepUpToken));
+      save(await api.exportOrganization(forOrg, stepUpToken));
     } catch (err) {
       // A refused-again token hands the replay to the global dialog; the file
       // is saved when that replay answers. A replay that fails is reported; a
       // dismissed dialog is the person's choice and says nothing.
       if (continueAfterStepUp<string>(err, save, (reason) => {
-        if (stepUpReplayFailed(reason)) setError(formatError(reason, 'Could not export the organization\'s data'));
+        if (stepUpReplayFailed(reason)) fail(reason);
       })) return;
-      setError(formatError(err, 'Could not export the organization\'s data'));
+      fail(err);
     } finally {
-      setPending(false);
+      if (inScope()) setPending(false);
     }
   };
 

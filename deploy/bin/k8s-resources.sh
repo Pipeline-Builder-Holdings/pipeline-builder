@@ -120,9 +120,10 @@ pb_configmap() { local _n="$1"; shift; pb_kube_apply_ss create configmap "$_n" "
 # which reads no secret), so the split changes where values live, not what apps see.
 #
 # PLATFORM-MODEL keys (PLATFORM_MODEL_*, AI_BEDROCK_PROFILES, OFFERS_SENTIMENT_*)
-# are dropped from both too: pb_platform_model_resources builds
-# them into the platform-model-env ConfigMap that only pipeline, plugin, ask-agent
-# and message read, and the offers settings into message's own ConfigMap.
+# and Ask's schedule (ASK_AGENT_SCHEDULE_*) are dropped from both too:
+# pb_platform_model_resources builds them into the platform-model-env ConfigMap
+# that only pipeline, plugin, ask-agent and message read, the offers settings
+# into message's own ConfigMap, and the Ask schedule into ask-agent's own.
 #
 # ADMIN-ONLY keys are dropped from BOTH: the Postgres/Mongo/RustFS superusers, the
 # admin-UI logins, and the REPLICATION role.
@@ -186,7 +187,8 @@ pb_split_app_env() {
       # The Platform model settings reach ONLY pipeline, plugin and ask-agent,
       # through the platform-model-env ConfigMap (pb_platform_model_resources):
       # reporting has no Bedrock role, and message has its own ConfigMap.
-      if (key ~ /^(PLATFORM_MODEL_|OFFERS_SENTIMENT_)/ || key == "AI_BEDROCK_PROFILES") next
+      # ASK_AGENT_SCHEDULE_* reaches ask-agent alone (ask-agent-schedule-env).
+      if (key ~ /^(PLATFORM_MODEL_|OFFERS_SENTIMENT_|ASK_AGENT_SCHEDULE_)/ || key == "AI_BEDROCK_PROFILES") next
       # PASSWORD_BREACH_CHECK* are knobs, not credentials — a mode, a public
       # k-anonymity endpoint and a timeout. They only CONTAIN "PASSWORD", so the
       # by-name rule below would otherwise bury them in the Secret, where an
@@ -630,19 +632,23 @@ pb_lean_filter() {
 # message alone (last): the offers sentiment settings and, with the Platform
 # model on, ask-agent's Bedrock proxy URL (message holds no AWS credentials);
 # and on ec2 platform-model-plugin-env, read by plugin alone (last): the proxy
-# URL with the Platform model on, empty otherwise.
+# URL with the Platform model on, empty otherwise. And ask-agent-schedule-env,
+# read by ask-agent alone (last): Ask's own schedule (ASK_AGENT_SCHEDULE_*),
+# independent of the Platform model's.
 pb_platform_model_resources() {
-  local _tmp _plugin _message _rc=0
+  local _tmp _plugin _message _ask _rc=0
   _tmp=$(mktemp) || return 1
   _plugin=$(mktemp) || { rm -f "$_tmp"; return 1; }
   _message=$(mktemp) || { rm -f "$_tmp" "$_plugin"; return 1; }
-  pb_platform_model_env "$1" "$2" "$_tmp" "$_plugin" "$_message" \
-    && { [ -z "${PB_ENV_FILE_OWNER:-}" ] || chown "$PB_ENV_FILE_OWNER" "$_tmp" "$_plugin" "$_message"; } \
+  _ask=$(mktemp) || { rm -f "$_tmp" "$_plugin" "$_message"; return 1; }
+  pb_platform_model_env "$1" "$2" "$_tmp" "$_plugin" "$_message" "$_ask" \
+    && { [ -z "${PB_ENV_FILE_OWNER:-}" ] || chown "$PB_ENV_FILE_OWNER" "$_tmp" "$_plugin" "$_message" "$_ask"; } \
     && pb_configmap platform-model-env --from-env-file="$_tmp" \
     && pb_configmap platform-model-message-env --from-env-file="$_message" \
+    && pb_configmap ask-agent-schedule-env --from-env-file="$_ask" \
     && { [ "$2" != ec2 ] || pb_configmap platform-model-plugin-env --from-env-file="$_plugin"; } \
     && pb_platform_model_summary || _rc=$?
-  rm -f "$_tmp" "$_plugin" "$_message"
+  rm -f "$_tmp" "$_plugin" "$_message" "$_ask"
   return "$_rc"
 }
 

@@ -178,7 +178,7 @@ export default function PluginDirectoryPage(props: DirectoryPageProps) {
   );
 }
 
-export const getServerSideProps: GetServerSideProps<DirectoryPageProps> = async ({ query: raw, res }) => {
+export const getServerSideProps: GetServerSideProps<DirectoryPageProps> = async ({ query: raw, req, res }) => {
   const siteUrl = serverConfig.siteUrl;
   const query = parseDirectoryQuery(raw);
 
@@ -189,7 +189,7 @@ export const getServerSideProps: GetServerSideProps<DirectoryPageProps> = async 
       markUnavailable(res);
       return { props: { siteUrl, query, mode: 'unavailable' } };
     }
-    cachePublicly(res);
+    cachePublicly(res, req);
     return { props: { siteUrl, query, mode: 'results', results: results.data } };
   }
 
@@ -203,7 +203,7 @@ export const getServerSideProps: GetServerSideProps<DirectoryPageProps> = async 
     markUnavailable(res);
     return { props: { siteUrl, query, mode: 'unavailable' } };
   }
-  cachePublicly(res);
+  cachePublicly(res, req);
   return {
     props: {
       siteUrl,

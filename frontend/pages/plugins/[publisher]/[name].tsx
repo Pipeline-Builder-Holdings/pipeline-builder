@@ -244,7 +244,7 @@ export const getServerSideProps: GetServerSideProps<PluginPageProps> = async ({ 
   const reviews = tab === 'reviews'
     ? await getListingReviews(publisher, name, { sort: DEFAULT_REVIEW_SORT, limit: REVIEWS_PAGE_SIZE })
     : null;
-  cachePublicly(res);
+  cachePublicly(res, req);
   const nonce = requestNonce(req);
   return {
     props: {

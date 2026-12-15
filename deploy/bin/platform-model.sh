@@ -19,6 +19,12 @@
 #   OFFERS_SENTIMENT_ENABLED           true | false (default true): message's offers
 #                                      sentiment, which runs on the Platform model.
 #   OFFERS_SENTIMENT_MAX_PER_HOUR      positive whole number (default 200).
+#   ASK_AGENT_SCHEDULE_ENABLED         true | false | empty (= false): Ask's OWN window,
+#                                      independent of the Platform model's.
+#   ASK_AGENT_SCHEDULE_TIMEZONE / _UP / _DOWN
+#                                      the same rules as PLATFORM_MODEL_SCHEDULE_*: UP and
+#                                      DOWN required while it is on, TIMEZONE defaults to
+#                                      America/New_York. ask-agent only.
 #
 # These are kept OUT of the shared app-env (pb_split_app_env drops them) and
 # reach ONLY pipeline, plugin, ask-agent and message, through the env files this
@@ -79,7 +85,38 @@ _pb_pm_window_cron() {
     { print ($2 * 60 + $1), $5 }'
 }
 
-# pb_platform_model_env <env_file> <eks|ec2|minikube|docker> [out_file] [plugin_out_file] [message_out_file]
+# _pb_pm_window <PREFIX> <tz> <up> <down> <up_example> <down_example> — the
+# rules every weekly window follows (the Platform model's and Ask's): an IANA
+# zone, `M H * * <days>` crons naming the same days, DOWN later in the day than
+# UP. Each problem goes to stderr, named by <PREFIX>_TIMEZONE / _UP / _DOWN;
+# returns 1 if there was one.
+_pb_pm_window() {
+  local _p="$1" _tz="$2" _up="$3" _down="$4" _rc=0 _upm _updow _downm _downdow
+  case "$_tz" in
+    */*|UTC) ;;
+    *) echo "ERROR: ${_p}_TIMEZONE must be an IANA zone like 'America/New_York' or 'UTC', not '$_tz'. An abbreviation (EST/EDT) is a fixed offset that ignores daylight saving." >&2
+       _rc=1 ;;
+  esac
+  if ! read -r _upm _updow <<<"$(_pb_pm_window_cron "$_up")" || [ -z "$_upm" ]; then
+    echo "ERROR: ${_p}_UP must be 'M H * * <days>' (e.g. '$5'), got '$_up'." >&2
+    return 1
+  fi
+  if ! read -r _downm _downdow <<<"$(_pb_pm_window_cron "$_down")" || [ -z "$_downm" ]; then
+    echo "ERROR: ${_p}_DOWN must be 'M H * * <days>' (e.g. '$6'), got '$_down'." >&2
+    return 1
+  fi
+  if [ "$_updow" != "$_downdow" ]; then
+    echo "ERROR: ${_p}_UP and ${_p}_DOWN must name the same days ('$_updow' vs '$_downdow')." >&2
+    return 1
+  fi
+  if [ "$_downm" -le "$_upm" ]; then
+    echo "ERROR: ${_p}_DOWN ('$_down') must be later in the day than ${_p}_UP ('$_up')." >&2
+    return 1
+  fi
+  return "$_rc"
+}
+
+# pb_platform_model_env <env_file> <eks|ec2|minikube|docker> [out_file] [plugin_out_file] [message_out_file] [ask_out_file]
 #
 # Validate the settings; on success export PB_PLATFORM_MODEL_{ENABLED,
 # SCHEDULE_ENABLED,MONTHLY_BUDGET_USD} and PB_AI_BEDROCK_PROFILES, and write the
@@ -91,12 +128,15 @@ _pb_pm_window_cron() {
 # message_out_file is message's OWN env (always written): OFFERS_SENTIMENT_ENABLED
 # and OFFERS_SENTIMENT_MAX_PER_HOUR (offers sentiment runs on the Platform model)
 # and, with the Platform model on, on EVERY target, the proxy URL — message
-# never holds AWS credentials. Reads the .env file ITSELF, never the shell: a
+# never holds AWS credentials. ask_out_file is ask-agent's OWN env (always
+# written): ASK_AGENT_SCHEDULE_ENABLED and, while it is on,
+# ASK_AGENT_SCHEDULE_TIMEZONE / _UP / _DOWN. Reads the .env file ITSELF, never the shell: a
 # stale exported value must not decide.
 pb_platform_model_env() {
-  local _f="$1" _target="$2" _out="${3:-}" _plugin_out="${4:-}" _message_out="${5:-}" _bad=0 _k _v
+  local _f="$1" _target="$2" _out="${3:-}" _plugin_out="${4:-}" _message_out="${5:-}" _ask_out="${6:-}" _bad=0 _k _v
   local _proxy _sentiment _sentiment_max
-  local _enabled _profiles _p _list _sched _tz _up _down _upm _downm _updow _downdow _budget _region
+  local _enabled _profiles _p _list _sched _tz _up _down _budget _region _missing
+  local _ask _ask_tz _ask_up _ask_down
   case "$_target" in
     eks|ec2|minikube|docker) ;;
     *) echo "ERROR: pb_platform_model_env: unknown target '$_target' (eks|ec2|minikube|docker)" >&2; return 1 ;;
@@ -139,7 +179,23 @@ pb_platform_model_env() {
   if [ "$_enabled" = true ]; then
     _region=$(_pb_pm_value "$_f" AWS_REGION)
     [ -n "$_region" ] || _region=$(_pb_pm_value "$_f" AWS_DEFAULT_REGION)
-    if [ -z "$_region" ]; then
+    # Locally nothing but the .env keys can sign a Bedrock call (on eks that is
+    # Pod Identity, on ec2 the instance role): ask-agent (the Bedrock proxy),
+    # pipeline and plugin all sign with them. A fresh .env ships the Platform
+    # model on and the keys empty, so this is the first thing a new laptop
+    # meets: ONE message naming everything it needs and the way out.
+    _missing=""
+    case "$_target" in
+      minikube|docker)
+        for _k in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
+          [ -n "$(_pb_pm_value "$_f" "$_k")" ] || _missing="${_missing:+$_missing, }$_k"
+        done
+        [ -n "$_region" ] || _missing="${_missing:+$_missing, }AWS_REGION" ;;
+    esac
+    if [ -n "$_missing" ]; then
+      echo "ERROR: the Platform model (PLATFORM_MODEL_ENABLED=true) calls Amazon Bedrock on $_target with the AWS credentials in $_f, and these are not set: $_missing. Set AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and AWS_REGION (an IAM identity allowed bedrock:InvokeModel* on the inference profiles), or set PLATFORM_MODEL_ENABLED=false to run without the Platform model. Then re-run setup.sh." >&2
+      _bad=1
+    elif [ -z "$_region" ]; then
       echo "ERROR: PLATFORM_MODEL_ENABLED=true but .env has no AWS_REGION — the region the services call Bedrock in." >&2
       _bad=1
     elif [ -z "$_profiles" ]; then
@@ -156,21 +212,6 @@ pb_platform_model_env() {
       esac
       _list="${_list:+$_list,}$_p"
     done
-  fi
-
-  # The proxy (ask-agent) and pipeline/plugin sign Bedrock calls themselves. On
-  # eks that is Pod Identity and on ec2 the instance role; locally nothing but
-  # the .env keys can, so without them every Platform-model call would fail.
-  if [ "$_enabled" = true ]; then
-    case "$_target" in
-      minikube|docker)
-        for _k in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
-          if [ -z "$(_pb_pm_value "$_f" "$_k")" ]; then
-            echo "ERROR: PLATFORM_MODEL_ENABLED=true on $_target needs $_k in $_f — ask-agent (the Bedrock proxy), pipeline and plugin sign Bedrock calls with the .env AWS keys here." >&2
-            _bad=1
-          fi
-        done ;;
-    esac
   fi
 
   # ---- offers sentiment (message) ----
@@ -197,31 +238,46 @@ pb_platform_model_env() {
     echo "ERROR: PLATFORM_MODEL_SCHEDULE_ENABLED=true but the Platform model is disabled — there is no model to schedule." >&2
     return 1
   fi
-  _tz="America/New_York"; _up="45 7 * * 1-5"; _down="0 17 * * 1-5"
+  # While on, UP and DOWN are required (there is no default window). TIMEZONE
+  # defaults to America/New_York, exactly as ai-core reads it.
+  _tz=""; _up=""; _down=""
   if [ "$_sched" = true ]; then
-    _v=$(_pb_pm_value "$_f" PLATFORM_MODEL_SCHEDULE_TIMEZONE); [ -z "$_v" ] || _tz="$_v"
-    _v=$(_pb_pm_value "$_f" PLATFORM_MODEL_SCHEDULE_UP);       [ -z "$_v" ] || _up=$(printf '%s' "$_v" | awk '{$1=$1; print}')
-    _v=$(_pb_pm_value "$_f" PLATFORM_MODEL_SCHEDULE_DOWN);     [ -z "$_v" ] || _down=$(printf '%s' "$_v" | awk '{$1=$1; print}')
-    case "$_tz" in
-      */*|UTC) ;;
-      *) echo "ERROR: PLATFORM_MODEL_SCHEDULE_TIMEZONE must be an IANA zone like 'America/New_York' or 'UTC', not '$_tz'. An abbreviation (EST/EDT) is a fixed offset that ignores daylight saving." >&2
-         _bad=1 ;;
-    esac
-    if ! read -r _upm _updow <<<"$(_pb_pm_window_cron "$_up")" || [ -z "$_upm" ]; then
-      echo "ERROR: PLATFORM_MODEL_SCHEDULE_UP must be 'M H * * <days>' (e.g. '45 7 * * 1-5'), got '$_up'." >&2
+    _tz=$(_pb_pm_value "$_f" PLATFORM_MODEL_SCHEDULE_TIMEZONE); [ -n "$_tz" ] || _tz="America/New_York"
+    _up=$(_pb_pm_value "$_f" PLATFORM_MODEL_SCHEDULE_UP | awk '{$1=$1; print}')
+    _down=$(_pb_pm_value "$_f" PLATFORM_MODEL_SCHEDULE_DOWN | awk '{$1=$1; print}')
+    if [ -z "$_up" ] || [ -z "$_down" ]; then
+      for _k in PLATFORM_MODEL_SCHEDULE_UP PLATFORM_MODEL_SCHEDULE_DOWN; do
+        [ -n "$(_pb_pm_value "$_f" "$_k")" ] || echo "ERROR: $_k is required while PLATFORM_MODEL_SCHEDULE_ENABLED=true (see the commented example in .env.example: '45 7 * * 1-5', '0 17 * * 1-5')." >&2
+      done
       return 1
     fi
-    if ! read -r _downm _downdow <<<"$(_pb_pm_window_cron "$_down")" || [ -z "$_downm" ]; then
-      echo "ERROR: PLATFORM_MODEL_SCHEDULE_DOWN must be 'M H * * <days>' (e.g. '0 17 * * 1-5'), got '$_down'." >&2
-      return 1
-    fi
-    if [ "$_updow" != "$_downdow" ]; then
-      echo "ERROR: PLATFORM_MODEL_SCHEDULE_UP and PLATFORM_MODEL_SCHEDULE_DOWN must name the same days ('$_updow' vs '$_downdow')." >&2
-      return 1
-    fi
-    if [ "$_downm" -le "$_upm" ]; then
-      echo "ERROR: PLATFORM_MODEL_SCHEDULE_DOWN ('$_down') must be later in the day than PLATFORM_MODEL_SCHEDULE_UP ('$_up')." >&2
-      return 1
+    _pb_pm_window PLATFORM_MODEL_SCHEDULE "$_tz" "$_up" "$_down" '45 7 * * 1-5' '0 17 * * 1-5' || return 1
+  fi
+
+  # ---- Ask's own schedule (ask-agent only) ----
+  # Independent of the Platform model's: allowed whether or not the Platform
+  # model is on, and help topics stay available outside it (no model).
+  _ask=$(_pb_pm_value "$_f" ASK_AGENT_SCHEDULE_ENABLED)
+  case "$_ask" in
+    true|false) ;;
+    '') _ask=false ;;
+    *) echo "ERROR: ASK_AGENT_SCHEDULE_ENABLED must be exactly 'true', 'false' or empty (= false) (got '$_ask')." >&2
+       return 1 ;;
+  esac
+  # While on, UP and DOWN are required; TIMEZONE defaults to America/New_York,
+  # exactly as ai-core reads it (the same as the Platform model's schedule).
+  _ask_tz=""; _ask_up=""; _ask_down=""
+  if [ "$_ask" = true ]; then
+    _ask_tz=$(_pb_pm_value "$_f" ASK_AGENT_SCHEDULE_TIMEZONE); [ -n "$_ask_tz" ] || _ask_tz="America/New_York"
+    _ask_up=$(_pb_pm_value "$_f" ASK_AGENT_SCHEDULE_UP | awk '{$1=$1; print}')
+    _ask_down=$(_pb_pm_value "$_f" ASK_AGENT_SCHEDULE_DOWN | awk '{$1=$1; print}')
+    if [ -z "$_ask_up" ] || [ -z "$_ask_down" ]; then
+      for _k in ASK_AGENT_SCHEDULE_UP ASK_AGENT_SCHEDULE_DOWN; do
+        [ -n "$(_pb_pm_value "$_f" "$_k")" ] || echo "ERROR: $_k is required while ASK_AGENT_SCHEDULE_ENABLED=true (see the commented example in .env.example: '0 8 * * 3,5', '0 17 * * 3,5')." >&2
+      done
+      _bad=1
+    else
+      _pb_pm_window ASK_AGENT_SCHEDULE "$_ask_tz" "$_ask_up" "$_ask_down" '0 8 * * 3,5' '0 17 * * 3,5' || _bad=1
     fi
   fi
   [ "$_bad" = 0 ] || return 1
@@ -231,6 +287,8 @@ pb_platform_model_env() {
   PB_PLATFORM_MODEL_SCHEDULE_ENABLED="$_sched"
   PB_PLATFORM_MODEL_MONTHLY_BUDGET_USD="$_budget"
   export PB_PLATFORM_MODEL_ENABLED PB_AI_BEDROCK_PROFILES PB_PLATFORM_MODEL_SCHEDULE_ENABLED PB_PLATFORM_MODEL_MONTHLY_BUDGET_USD
+  PB_ASK_AGENT_SCHEDULE_ENABLED="$_ask"
+  export PB_ASK_AGENT_SCHEDULE_ENABLED
 
   if [ -n "$_out" ]; then
     {
@@ -259,18 +317,33 @@ pb_platform_model_env() {
       [ "$_enabled" != true ] || echo "PLATFORM_MODEL_BEDROCK_PROXY_URL=$_proxy"
     } > "$_message_out" || return 1
   fi
+  if [ -n "$_ask_out" ]; then
+    {
+      echo "ASK_AGENT_SCHEDULE_ENABLED=$_ask"
+      if [ "$_ask" = true ]; then
+        echo "ASK_AGENT_SCHEDULE_TIMEZONE=$_ask_tz"
+        echo "ASK_AGENT_SCHEDULE_UP=$_ask_up"
+        echo "ASK_AGENT_SCHEDULE_DOWN=$_ask_down"
+      fi
+    } > "$_ask_out" || return 1
+  fi
 }
 
 # pb_platform_model_summary — one line for the deploy log.
 pb_platform_model_summary() {
   if [ "$PB_PLATFORM_MODEL_ENABLED" != true ]; then
     echo "  Platform model: DISABLED (AI uses each organization's own keys)"
-    return 0
-  fi
-  echo "  Platform model: Amazon Bedrock ($PB_AI_BEDROCK_PROFILES)"
-  if [ "$PB_PLATFORM_MODEL_SCHEDULE_ENABLED" = true ]; then
-    echo "  Platform model schedule: on (the services refuse new requests outside the window)"
   else
-    echo "  Platform model schedule: off"
+    echo "  Platform model: Amazon Bedrock ($PB_AI_BEDROCK_PROFILES)"
+    if [ "$PB_PLATFORM_MODEL_SCHEDULE_ENABLED" = true ]; then
+      echo "  Platform model schedule: on (the services refuse new requests outside the window)"
+    else
+      echo "  Platform model schedule: off (available 24/7)"
+    fi
+  fi
+  if [ "${PB_ASK_AGENT_SCHEDULE_ENABLED:-false}" = true ]; then
+    echo "  Ask schedule: on (ask-agent offers help topics only outside its window)"
+  else
+    echo "  Ask schedule: off (available 24/7)"
   fi
 }

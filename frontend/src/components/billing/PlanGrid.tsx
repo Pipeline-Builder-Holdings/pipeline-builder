@@ -40,6 +40,10 @@ export function PlanGrid({
         const tierMeta = getTierMeta(plan.id);
         const accents = tierMeta.accent;
         const isCurrent = subscription?.planId === plan.id;
+        // The current plan at the OTHER interval is still a change the route
+        // takes (an interval-only switch), so it stays offerable.
+        const cadenceSwitch = isCurrent && !!subscription?.interval && subscription.interval !== billingInterval;
+        const unavailable = (isCurrent && !cadenceSwitch) || !canChangePlan || !selfService;
         const price = billingInterval === 'annual' ? plan.prices.annual : plan.prices.monthly;
 
         return (
@@ -87,17 +91,15 @@ export function PlanGrid({
               variant="primary"
               fullWidth
               onClick={() => onSubscribe(plan.id)}
-              disabled={isCurrent || actionLoading || !canChangePlan || !selfService}
-              className={`justify-center ${
-                isCurrent || !canChangePlan || !selfService
-                  ? 'bg-surface-muted text-fg-muted cursor-not-allowed'
-                  : ''
-              }`}
+              disabled={unavailable || actionLoading}
+              className={`justify-center ${unavailable ? 'bg-surface-muted text-fg-muted cursor-not-allowed' : ''}`}
             >
               {actionLoading ? (
                 <LoadingSpinner size="sm" />
               ) : !selfService ? (
                 'Managed in AWS Marketplace'
+              ) : cadenceSwitch ? (
+                `Switch to ${billingInterval} billing`
               ) : isCurrent ? (
                 'Current Plan'
               ) : subscription ? (

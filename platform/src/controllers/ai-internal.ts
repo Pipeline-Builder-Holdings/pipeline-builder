@@ -17,8 +17,8 @@
  * KEY HANDLING. The plaintext exists only in this response body: never logged (the
  * controller logs nothing about the value), never in an error, never cached here. Each
  * read is AUDITED (`org.ai-key.read`) with the calling service as actor and the provider
- * name as the only detail — so "who has been reading our key" has an answer, without
- * the trail itself holding key material. The caller caches for at most
+ * name (plus a Bedrock key's region) as the only details — so "who has been reading our
+ * key" has an answer, without the trail itself holding key material. The caller caches for at most
  * `ORG_AI_KEY_TTL_MS` (default 60s), which bounds the audit volume to about one row per
  * provider per service replica per minute of use.
  *
@@ -38,7 +38,7 @@ import { organizationService } from '../services/index.js';
  * Params are validated by the endpoints' contracts (api-core `PLATFORM_INTERNAL`):
  * org ids are ObjectIds plus the system org's well-known id, and a key read names
  * one of the catalog's BYOK providers — the same list the write side stores
- * (services/organization-ai-secrets.ts). The Platform model's providers
+ * (services/organization-ai-secrets.ts). The Platform model's provider
  * (`platform-bedrock`) is not in it: it never takes an org key.
  */
 const { orgAIAccess: ACCESS, orgAIKey: KEY } = PLATFORM_INTERNAL;

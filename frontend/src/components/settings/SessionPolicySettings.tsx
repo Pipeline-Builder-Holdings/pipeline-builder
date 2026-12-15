@@ -94,6 +94,16 @@ export function SessionPolicySettings({ orgId, readOnly }: { orgId: string; read
   const [maxAgeDraft, setMaxAgeDraft] = useState('');
   const [idleDraft, setIdleDraft] = useState<IdleDraft>({ choice: '', custom: '' });
   const [confirmingSave, setConfirmingSave] = useState(false);
+  // The settings page stays mounted across an org switch, so a new `orgId`
+  // arrives in place: drop the previous org's drafts and open confirmation at
+  // once — left set, the confirmation pops up at this org's first edit.
+  const [seededFor, setSeededFor] = useState(orgId);
+  if (seededFor !== orgId) {
+    setSeededFor(orgId);
+    setMaxAgeDraft('');
+    setIdleDraft({ choice: '', custom: '' });
+    setConfirmingSave(false);
+  }
 
   const read = useFetch(
     async (signal): Promise<OrgSessionPolicy | null> => {

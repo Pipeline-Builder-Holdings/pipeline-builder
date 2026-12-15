@@ -453,7 +453,6 @@ export async function draftExecutiveSummary(opts: DraftSummaryOptions): Promise<
     };
   }
   const slot: AiCallSlot = reserved.slot;
-  const served: ResolvedModelSelection = selection;
 
   // CONSUMED AT SEND, the platform rule for every AI call: once the request has
   // gone to the provider it costs money whatever happens next — an empty,
@@ -461,14 +460,14 @@ export async function draftExecutiveSummary(opts: DraftSummaryOptions): Promise<
   // is kept. Only a failure before the send is refunded.
   let usage: LanguageModelUsage | undefined;
   const usageBlock = (kept: boolean): { ai: AIUsageAuditDetails } => ({
-    ai: aiUsageAuditDetails(served, { usage, quotaSlot: kept ? 'kept' : 'refunded', promptVersion: SUMMARY_PROMPT_VERSION }),
+    ai: aiUsageAuditDetails(selection, { usage, quotaSlot: kept ? 'kept' : 'refunded', promptVersion: SUMMARY_PROMPT_VERSION }),
   });
   // Token accounting on every settled path: the usage ledger (and, for a waived
   // slot, its only row) and `ai_tokens_total{route="report-summary"}`.
   const recordTokens = (): void => {
     const tokens = tokenUsage(usage);
     slot.reportUsage(tokens);
-    const base = { route: 'report-summary', provider: served.provider, key_source: served.keySource, tier: opts.req?.user?.tier ?? 'unknown' };
+    const base = { route: 'report-summary', provider: selection.provider, key_source: selection.keySource, tier: opts.req?.user?.tier ?? 'unknown' };
     incCounter('ai_tokens_total', { ...base, kind: 'input' }, tokens.inputTokens);
     incCounter('ai_tokens_total', { ...base, kind: 'output' }, tokens.outputTokens);
     if (tokens.cachedInputTokens > 0) incCounter('ai_tokens_total', { ...base, kind: 'cached_input' }, tokens.cachedInputTokens);

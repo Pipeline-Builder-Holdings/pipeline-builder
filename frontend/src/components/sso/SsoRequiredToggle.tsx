@@ -51,6 +51,12 @@ export function SsoRequiredToggle({
     fn: (next: boolean, stepUpToken: string) => api.patchOwnOrgIdpConfig(orgId, { ssoRequired: next }, stepUpToken),
     scopeKey: orgId,
     onSuccess: (res) => { if (res.data?.config) onSaved(res.data.config); },
+    // A token that raced its expiry is refused again and the global dialog
+    // replays the PATCH: its config is the switch's new state too.
+    onStepUpResumed: (replay) => {
+      const replayed = (replay as Awaited<ReturnType<typeof api.patchOwnOrgIdpConfig>> | undefined)?.data?.config;
+      if (replayed) onSaved(replayed);
+    },
     onError: (err) => setError(formatError(err, 'Could not change the single sign-on requirement')),
   });
 

@@ -15,6 +15,7 @@ import { useFetch } from '@/hooks/useFetch';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
 import type { ToolchainCleanupCandidate } from '@/types/toolchain';
+import { shellOwnsRefusal } from './shell-refusal';
 
 /**
  * Cleanup: releases no deployed manifest, pin or org default references,
@@ -35,16 +36,20 @@ export function ToolchainCleanupPanel({ canWrite, onChanged }: { canWrite: boole
 
   const remove = async (v: string, token: string) => {
     setError(null);
-    try {
-      await api.deleteToolchainRelease(v, token);
+    const done = async () => {
       toast.success(`Release ${v} deleted`);
       await read.refetch();
       await onChanged();
+    };
+    try {
+      await api.deleteToolchainRelease(v, token);
     } catch (err) {
-      setError(formatError(err, `Could not delete ${v}`));
+      if (!shellOwnsRefusal(err, () => { void done(); })) setError(formatError(err, `Could not delete ${v}`));
+      return;
     } finally {
       setTarget(null);
     }
+    await done();
   };
 
   const columns: Column<ToolchainCleanupCandidate>[] = [

@@ -434,7 +434,7 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
   }, [setError, runCreatePlugins]);
 
   // Auto-generate when initialUrl + autoGenerate are set. Fires exactly once,
-  // when the AI choice is complete (the Platform model preselected, plan v4 §4b —
+  // when the AI choice is complete (the Platform model preselected —
   // with no default nothing is preselected and it never starts by itself) AND
   // providers have finished loading. `autoGenAttemptedRef` — not a trimmed dependency list — is what
   // makes it once-only, so the effect can depend on everything it reads: the

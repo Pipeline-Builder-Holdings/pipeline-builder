@@ -58,9 +58,10 @@ export function createProtectedRoute(
  * Applies middleware in order:
  * 1. requireAuth - Validates JWT and extracts user identity
  * 2. requireOrgId - Ensures request has x-org-id header
- * 3. withTenantContext - Opens the RLS tenant scope (orgId + isSuperAdmin) for the request
+ * 3. idempotencyMiddleware - Deduplicates a keyed mutation retry
+ * 4. withTenantContext - Opens the RLS tenant scope (orgId + isSuperAdmin) for the request
  *
- * Use this for read-only routes that don't consume quota.
+ * Use this for routes that don't consume quota (reads, and creates that reserve their own).
  *
  * @returns Array of middleware handlers ready to spread into route definition
  *

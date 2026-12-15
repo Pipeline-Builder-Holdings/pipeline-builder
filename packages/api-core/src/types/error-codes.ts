@@ -375,6 +375,10 @@ export enum ErrorCode {
   /** A request named the Platform model outside its schedule window. Comes back by
    *  itself at `details.resumesAt` (ISO); a BYOK provider still works meanwhile. */
   PLATFORM_MODEL_SCHEDULED_OFF = 'PLATFORM_MODEL_SCHEDULED_OFF',
+  /** Ask was asked a question outside its own schedule window (`ASK_AGENT_SCHEDULE_*`),
+   *  whatever the provider or key. Comes back by itself at `details.resumesAt` (ISO);
+   *  help topics stay available meanwhile. */
+  ASK_SCHEDULED_OFF = 'ASK_SCHEDULED_OFF',
   COMPLIANCE_SERVICE_UNAVAILABLE = 'COMPLIANCE_SERVICE_UNAVAILABLE',
 }
 
@@ -517,6 +521,7 @@ export const ErrorCodeStatus: Record<ErrorCode, number> = {
   [ErrorCode.AI_OUTPUT_INVALID]: 502,
   [ErrorCode.SERVICE_UNAVAILABLE]: 503,
   [ErrorCode.PLATFORM_MODEL_SCHEDULED_OFF]: 503,
+  [ErrorCode.ASK_SCHEDULED_OFF]: 503,
   [ErrorCode.COMPLIANCE_SERVICE_UNAVAILABLE]: 503,
 };
 

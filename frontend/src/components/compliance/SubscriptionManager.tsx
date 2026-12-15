@@ -18,7 +18,7 @@ import { useToast } from '@/components/ui/Toast';
 import { useFeatureGate, type FeatureGateState } from '@/hooks/useFeatureGate';
 import { useUrlTab } from '@/hooks/useUrlTab';
 import { complianceSetFlagForTags, type ComplianceSetFlag } from '@/lib/feature-flags';
-import { formatError } from '@/lib/constants';
+import { formatError, settledFailureMessage } from '@/lib/constants';
 import type { PublishedRuleCatalogEntry, ComplianceRule, ComplianceRuleSubscription, ComplianceCheckResult, RuleTarget, RuleSeverity } from '@/types/compliance';
 import { SeverityBadge } from './SeverityBadge';
 import { LoadingSpinner } from '@/components/ui/Loading';
@@ -101,6 +101,8 @@ export default function SubscriptionManager({ readOnly = false, sessionReadOnly 
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [previewResult, setPreviewResult] = useState<ComplianceCheckResult | null>(null);
   const [impactResult, setImpactResult] = useState<RuleImpact | null>(null);
+  /** Both preview reads failed: said in the row, not an empty open panel. */
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   // Pagination — the shared convention (page triple, default size, clamp rule).
@@ -171,11 +173,15 @@ export default function SubscriptionManager({ readOnly = false, sessionReadOnly 
     return () => { generation.current++; };
   }, [tab, fetchSubscriptions, fetchCatalog]);
 
-  // Reset catalog offset when filters change
-  const { reset: resetCatalogPage } = catalogPage;
-  useEffect(() => {
-    resetCatalogPage();
-  }, [resetCatalogPage, catalogTarget, catalogSeverity]);
+  // A catalog filter change starts again from page 1 — DURING render, so the
+  // catalog read sees the new filter and offset 0 together and issues ONE
+  // request (resetting in an effect first read the new filter at the old offset).
+  const catalogFilterKey = `${catalogTarget}\u0000${catalogSeverity}`;
+  const [shownCatalogFilterKey, setShownCatalogFilterKey] = useState(catalogFilterKey);
+  if (shownCatalogFilterKey !== catalogFilterKey) {
+    setShownCatalogFilterKey(catalogFilterKey);
+    catalogPage.reset();
+  }
 
   // Route mutation failures to a toast — without this a rejected promise is
   // unhandled and the user sees nothing happen.
@@ -225,39 +231,38 @@ export default function SubscriptionManager({ readOnly = false, sessionReadOnly 
   const previewSeqRef = useRef(0);
   const handlePreview = async (ruleId: string) => {
     const seq = ++previewSeqRef.current;
+    setPreviewResult(null);
+    setImpactResult(null);
+    setPreviewError(null);
     if (previewId === ruleId) {
       setPreviewId(null);
-      setPreviewResult(null);
-      setImpactResult(null);
       return;
     }
     setPreviewId(ruleId);
-    setPreviewResult(null);
-    setImpactResult(null);
-    try {
-      // Run both previews in parallel — the rule-shape one is for display,
-      // the impact one quantifies "how many of MY entities would fail."
-      const [ruleRes, impactRes] = await Promise.allSettled([
-        api.previewSubscription(ruleId),
-        api.previewRuleImpact(ruleId),
-      ]);
-      if (seq !== previewSeqRef.current) return;
-      if (ruleRes.status === 'fulfilled' && ruleRes.value.success && ruleRes.value.data?.preview) {
-        setPreviewResult(ruleRes.value.data.preview);
-      }
-      if (impactRes.status === 'fulfilled' && impactRes.value.success && impactRes.value.data) {
-        const d = impactRes.value.data;
-        setImpactResult({
-          total: d.total,
-          wouldPass: d.wouldPass,
-          wouldFail: d.wouldFail,
-          notEvaluated: d.notEvaluated,
-          fieldAbsent: d.fieldAbsent,
-          samples: d.samples,
-          truncated: d.truncated,
-        });
-      }
-    } catch { /* handled */ }
+    // Run both previews in parallel — the rule-shape one is for display,
+    // the impact one quantifies "how many of MY entities would fail."
+    // `allSettled` never rejects: either half may fail alone.
+    const [ruleRes, impactRes] = await Promise.allSettled([
+      api.previewSubscription(ruleId),
+      api.previewRuleImpact(ruleId),
+    ]);
+    if (seq !== previewSeqRef.current) return;
+    const preview = ruleRes.status === 'fulfilled' && ruleRes.value.success ? ruleRes.value.data?.preview : undefined;
+    const impact = impactRes.status === 'fulfilled' && impactRes.value.success ? impactRes.value.data : undefined;
+    if (preview) setPreviewResult(preview);
+    if (impact) {
+      setImpactResult({
+        total: impact.total,
+        wouldPass: impact.wouldPass,
+        wouldFail: impact.wouldFail,
+        notEvaluated: impact.notEvaluated,
+        fieldAbsent: impact.fieldAbsent,
+        samples: impact.samples,
+        truncated: impact.truncated,
+      });
+    }
+    // Neither half answered: say so, rather than leave the row open on nothing.
+    if (!preview && !impact) setPreviewError(settledFailureMessage(ruleRes, 'Could not preview this rule'));
   };
 
   const toggleSelect = (ruleId: string) => {
@@ -329,8 +334,16 @@ export default function SubscriptionManager({ readOnly = false, sessionReadOnly 
                       )}
                     </div>
                     <div className="flex items-center gap-1">
-                      {/* Preview is a stateful toggle: indigo at rest while its panel is open, else muted+hover-indigo. */}
-                      <IconButton restTone={previewId === sub.ruleId ? 'indigo' : undefined} tone="indigo" onClick={() => handlePreview(sub.ruleId)} title="Preview impact" aria-label="Preview impact">
+                      {/* Preview is a stateful toggle: indigo at rest while its panel is open, else muted+hover-indigo.
+                          Both preview reads are POSTs, which a read-only session is refused. */}
+                      <IconButton
+                        restTone={previewId === sub.ruleId ? 'indigo' : undefined}
+                        tone="indigo"
+                        onClick={() => handlePreview(sub.ruleId)}
+                        disabled={sessionReadOnly}
+                        title={sessionReadOnly ? READ_ONLY_REASON : 'Preview impact'}
+                        aria-label="Preview impact"
+                      >
                         <Eye className="h-4 w-4" />
                       </IconButton>
                       {/* Activate is opt-in (`compliance:read`); Deactivate needs write.
@@ -388,6 +401,9 @@ export default function SubscriptionManager({ readOnly = false, sessionReadOnly 
                         </div>
                       ))}
                     </div>
+                  )}
+                  {previewId === sub.ruleId && previewError && (
+                    <ErrorAlert message={previewError} className="mx-3 mb-3" />
                   )}
                   {previewId === sub.ruleId && impactResult && (
                     <RuleImpactPanel impact={impactResult} className="mx-3 mb-3" />

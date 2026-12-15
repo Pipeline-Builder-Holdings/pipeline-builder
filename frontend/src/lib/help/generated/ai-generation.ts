@@ -1,6 +1,6 @@
 // GENERATED FROM docs/ai-generation.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 56cf4c8c77538df763051e490269bd87735d56147ded720e3ba55c321d9a959a
+// SOURCE-SHA256: 767ee693f722221eb774e3c263526f0894dd8a80277ef8f057bce74d6b7798a8
 // SPDX-License-Identifier: Apache-2.0
 import { Sparkles } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -142,6 +142,20 @@ export const aiGenerationTopic: HelpTopic = {
         },
         {
           "type": "text",
+          "content": "Ask's own schedule. An operator can also give Ask a weekly window of its own (ASK_AGENT_SCHEDULE_*; see Environment variables), independent of the Platform model's, each with its own time zone. For example, the Platform model can run Monday to Friday while Ask runs only on Wednesday and Friday. It is off by default, so Ask is available 24/7."
+        },
+        {
+          "type": "list",
+          "items": [
+            "Outside Ask's window, questions are not offered at all, whatever the provider or key. The panel opens on the help topics with the message, for example \"Ask runs 08:00-17:00 EST on Wednesday and Friday, and is off right now; back Wednesday at 08:00\", and offers no Use an AI provider button. A question sent anyway is refused with 503 ASK_SCHEDULED_OFF (with details.resumesAt), and nothing is reserved or charged.",
+            "Help topics are always available. They call no model, so neither schedule hides them.",
+            "Inside Ask's window, the Platform model's window still applies on top. Ask answers on the Platform model only while that window is open too; otherwise you pick a provider and key as above.",
+            "At the window's edges the open panel re-reads its availability. When Ask closes during a session, Send is blocked and the notice shown; an answer already streaming finishes.",
+            "Pipeline and plugin create dialogs and the offers sentiment read are not affected by Ask's schedule. They follow only the Platform model's."
+          ]
+        },
+        {
+          "type": "text",
           "content": "Background features have no picker. Stakeholder-report AI summaries are drafted only on a key your organization saved, for the provider the report names (chosen when drafting by hand, or set as the report's aiProvider for scheduled runs), with that provider's catalog default model. They never use the Platform model and never switch to another provider. With no provider set, or its key removed, the lead is asked to write the summary. The offers sentiment read is the platform's own: it sends masked support-ticket text to the Platform model (inside the platform's AWS account or cluster), charges no customer, and only ever holds an offer back. An operator turns it off with OFFERS_SENTIMENT_ENABLED=false."
         }
       ],
@@ -163,8 +177,9 @@ export const aiGenerationTopic: HelpTopic = {
           ]
         },
         {
-          "type": "text",
-          "content": "json { \"Version\": \"2012-10-17\", \"Statement\": [ { \"Sid\": \"InvokeThroughProfiles\", \"Effect\": \"Allow\", \"Action\": [\"bedrock:InvokeModel\", \"bedrock:InvokeModelWithResponseStream\"], \"Resource\": [ \"arn:aws:bedrock:eu-west-1:111122223333:inference-profile/eu.anthropic.claude-haiku-5-5\", \"arn:aws:bedrock:eu-west-1:111122223333:inference-profile/eu.anthropic.claude-sonnet-5-5\" ] }, { \"Sid\": \"FoundationModelsOnlyViaProfiles\", \"Effect\": \"Allow\", \"Action\": [\"bedrock:InvokeModel\", \"bedrock:InvokeModelWithResponseStream\"], \"Resource\": [ \"arn:aws:bedrock:::foundation-model/anthropic.claude-haiku-5-5\", \"arn:aws:bedrock:::foundation-model/anthropic.claude-sonnet-5-5\" ], \"Condition\": { \"StringLike\": { \"bedrock:InferenceProfileArn\": [ \"arn:aws:bedrock:eu-west-1:111122223333:inference-profile/eu.anthropic.claude-haiku-5-5\", \"arn:aws:bedrock:eu-west-1:111122223333:inference-profile/eu.anthropic.claude-sonnet-5-5\" ] } } } ] }"
+          "type": "code",
+          "content": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Sid\": \"InvokeThroughProfiles\",\n      \"Effect\": \"Allow\",\n      \"Action\": [\"bedrock:InvokeModel\", \"bedrock:InvokeModelWithResponseStream\"],\n      \"Resource\": [\n        \"arn:aws:bedrock:eu-west-1:111122223333:inference-profile/eu.anthropic.claude-haiku-5-5\",\n        \"arn:aws:bedrock:eu-west-1:111122223333:inference-profile/eu.anthropic.claude-sonnet-5-5\"\n      ]\n    },\n    {\n      \"Sid\": \"FoundationModelsOnlyViaProfiles\",\n      \"Effect\": \"Allow\",\n      \"Action\": [\"bedrock:InvokeModel\", \"bedrock:InvokeModelWithResponseStream\"],\n      \"Resource\": [\n        \"arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-5-5\",\n        \"arn:aws:bedrock:*::foundation-model/anthropic.claude-sonnet-5-5\"\n      ],\n      \"Condition\": {\n        \"StringLike\": {\n          \"bedrock:InferenceProfileArn\": [\n            \"arn:aws:bedrock:eu-west-1:111122223333:inference-profile/eu.anthropic.claude-haiku-5-5\",\n            \"arn:aws:bedrock:eu-west-1:111122223333:inference-profile/eu.anthropic.claude-sonnet-5-5\"\n          ]\n        }\n      }\n    }\n  ]\n}",
+          "language": "json"
         },
         {
           "type": "text",

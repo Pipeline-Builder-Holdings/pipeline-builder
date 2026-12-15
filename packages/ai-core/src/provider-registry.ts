@@ -328,7 +328,8 @@ function platformSelection(named: { provider: string; model?: string } | undefin
  *  - a provider with `apiKey` → that key (`request`), never affected by the window;
  *  - a Platform model id → the Platform model, 503 `PLATFORM_MODEL_SCHEDULED_OFF`
  *    outside its window;
- *  - a BYOK provider without a key → 400 asking for one (the CLI: its env key).
+ *  - a BYOK provider without a key → 400 asking for one (the CLI: its env key);
+ *  - an unknown provider → 400.
  *
  * @param now - Injectable clock for the window.
  */
@@ -355,7 +356,10 @@ export function resolveModelSelection(selection: ModelSelection, now: Date = new
     if (aiCoreServiceMode() || aiCoreConfig.platformModel.enabled) return platformSelection({ provider, model }, now);
   }
 
-  if (aiCoreServiceMode() && Object.hasOwn(AI_PROVIDER_CATALOG, provider)) {
+  if (!isPlatformProviderId(provider) && !Object.hasOwn(AI_PROVIDER_CATALOG, provider)) {
+    throw invalid(`Unknown AI provider "${provider}". Supported: ${Object.keys(AI_PROVIDER_CATALOG).join(', ')}`);
+  }
+  if (aiCoreServiceMode()) {
     throw invalid(`AI provider "${provider}" needs an API key: save one in Settings > AI Providers, or send your own with the request.`);
   }
   if (provider === AMAZON_BEDROCK_PROVIDER_ID) {

@@ -165,6 +165,8 @@ export default function AIPluginBuilderTab({ canPublish, disabled, onCreated, on
       return;
     }
     setSuccess(null);
+    // A new draft starts over: the last deploy's build (its log, its failure) is not this one's.
+    setRequestId(null);
     setGeneratedConfig(null);
     setGeneratedDockerfile(null);
     setSimilarPlugins([]);
@@ -388,7 +390,8 @@ export default function AIPluginBuilderTab({ canPublish, disabled, onCreated, on
 
               <Button
                 onClick={handleDeploy}
-                disabled={disabled || isWorking || buildCreditsBlocked(creditQuota?.summary)}
+                // Deployed (the modal is waiting out its close): a second click would build it again.
+                disabled={disabled || isWorking || !!success || buildCreditsBlocked(creditQuota?.summary)}
               >
                 {deploying || isBuilding ? (
                   <>

@@ -11,8 +11,8 @@ export * from '../types/ai-catalog.js';
 /**
  * Environment variable names for each key-based provider's API key — read by the
  * CLI (pipeline-manager) only: a SERVICE never registers a provider from an env
- * key (only the Platform model), and refuses to start with one set beside an
- * enabled Platform model ({@link PLATFORM_ENV_KEY_VARS}). Amazon Bedrock has no
+ * key (only the Platform model), and refuses to start with one set, whether or
+ * not the Platform model is enabled ({@link PLATFORM_ENV_KEY_VARS}). Amazon Bedrock has no
  * entry: BYOK Bedrock takes a customer's key per request, and the Platform model
  * on Bedrock uses the deployment's IAM role.
  */
@@ -24,8 +24,8 @@ export const AI_PROVIDER_ENV_VARS: Record<string, string> = {
 };
 
 /**
- * Every platform-level cloud key a service refuses to start with while the
- * Platform model is enabled: each would be a second, unmetered, unchosen way to
+ * Every platform-level cloud key a service refuses to start with (whether or not
+ * the Platform model is enabled): each would be a second, unmetered, unchosen way to
  * serve tenants' data. `AWS_BEARER_TOKEN_BEDROCK` is read by the Bedrock SDK on
  * its own and would replace the deployment's IAM role.
  */

@@ -144,7 +144,10 @@ function toNotificationMessage(d: OrgAlertDestination, alert: Alert): AlertNotif
     priority: severityToPriority(severity),
     messageType: 'announcement',
     payload: alert, // generic `webhook` channel forwards this unchanged
-    dedupeKey: alert.fingerprint,
+    // Per status: Alertmanager keeps one fingerprint for an alert's whole life,
+    // so keyed on it alone the email dedupe window swallowed the RESOLVED mail
+    // sent soon after the FIRING one. Retries of the same status still dedupe.
+    dedupeKey: alert.fingerprint ? `${alert.fingerprint}:${alert.status}` : undefined,
   };
 }
 

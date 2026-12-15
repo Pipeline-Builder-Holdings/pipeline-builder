@@ -25,7 +25,7 @@ import type { Dashboard } from '@/types/observability';
  *
  * The 5 historical static dashboards (Platform Overview, Plugin Builds,
  * Queue Health, Registry Activity, Audit Activity) now live in the DB as
- * `visibility=public, org_id='system'` rows seeded by the platform service
+ * `visibility=public, org_id='system'` rows seeded by the ops-center service
  * at cold start, so they show up here automatically.
  */
 export default function ObservabilityIndexPage() {
@@ -70,7 +70,7 @@ export default function ObservabilityIndexPage() {
     'Plugin Builds': BarChart3,
     'Queue Health': ListChecks,
     'Registry Activity': Boxes,
-    'Audit activity': Activity,
+    'Audit Activity': Activity,
   };
 
   const visibilityIcon = (v: Dashboard['visibility']): LucideIcon => {
@@ -218,7 +218,7 @@ export default function ObservabilityIndexPage() {
             <EmptyState
               icon={LayoutDashboard}
               title="No dashboards yet"
-              description="The platform service seeds 5 default dashboards at cold start — if you don't see them, check Postgres connectivity."
+              description="The ops-center service seeds 5 default dashboards at cold start — if you don't see them, check Postgres connectivity."
             />
           </div>
         )}

@@ -171,7 +171,7 @@ Look things up.
 
 ### Dashboard and AI
 
-The web UI at `https://localhost:8443` provides visual pipeline and plugin management. The AI builder analyzes a Git repository (or a natural-language prompt) and generates the right stages and plugins automatically, streaming results over SSE. It runs on the deployment's **Platform model** (Amazon Bedrock on the deployment's IAM role, switched on by the operator), which is the default while it is on, or on an organization's own key for Anthropic, OpenAI, Google, xAI or Amazon Bedrock. While the Platform model is off or outside its schedule window there is no default: the user picks a provider and key. There is no failover between providers. See [AI Generation](ai-generation.md#which-model-answers).
+The web UI at `https://localhost:8443` provides visual pipeline and plugin management. The AI builder analyzes a Git repository (or a natural-language prompt) and generates the right stages and plugins automatically, streaming results over SSE. It runs on the deployment's **Platform model** (Amazon Bedrock on the deployment's IAM role, on by default and available 24/7 unless the operator sets a schedule), which is the default while it is on, or on an organization's own key for Anthropic, OpenAI, Google, xAI or Amazon Bedrock. While the Platform model is off or outside its schedule window there is no default: the user picks a provider and key. There is no failover between providers. See [AI Generation](ai-generation.md#which-model-answers).
 
 **Default credentials** (created by `init-platform.sh docker` on a fresh install):
 

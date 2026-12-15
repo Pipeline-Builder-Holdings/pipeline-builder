@@ -6,7 +6,7 @@
 # from deploy/local/docker. Run nightly by .github/workflows/nightly-smoke.yml
 # (generated from projenrc/workflow.ts); runnable locally, one phase at a time:
 #
-#   compose-smoke.sh up      # setup.sh (keys, .env, `compose up -d`) + wait for /ready
+#   compose-smoke.sh up      # seed .env (Platform model off), setup.sh (keys, `compose up -d`) + wait for /ready
 #   compose-smoke.sh init    # init-platform.sh docker: admin + the managed toolchain release
 #   compose-smoke.sh run     # device-flow login, status, pipeline create, pipeline synth
 #   compose-smoke.sh logs    # collect compose + CLI logs into $SMOKE_DIR/logs
@@ -72,6 +72,29 @@ wait_ready() {
   die "platform not ready at $PLATFORM_BASE_URL/ready after 450s"
 }
 
+# A fresh .env with PLATFORM_MODEL_ENABLED=false, seeded the way setup.sh seeds
+# one (0644, host-arch PUBLISH_PLATFORM, generated secrets). The runner has no
+# AWS keys, and setup.sh refuses the shipped PLATFORM_MODEL_ENABLED=true without
+# them. The resolver reads the .env FILE, never the shell, so the switch must be
+# in the file. An existing .env (SMOKE_ALLOW_EXISTING_STACK) is left alone.
+seed_env() {
+  local env="$DOCKER_DIR/.env"
+  [ ! -f "$env" ] || return 0
+  say "Seeding $env from .env.example (PLATFORM_MODEL_ENABLED=false)"
+  cp "$DOCKER_DIR/.env.example" "$env"
+  chmod 644 "$env"
+  sed -i.bak 's/^PLATFORM_MODEL_ENABLED=.*/PLATFORM_MODEL_ENABLED=false/' "$env" && rm -f "$env.bak"
+  grep -q '^PLATFORM_MODEL_ENABLED=false$' "$env" || die "could not set PLATFORM_MODEL_ENABLED=false in $env"
+  case "$(uname -m)" in
+    arm64|aarch64) echo "PUBLISH_PLATFORM=linux/arm64" >> "$env" ;;
+    *)             echo "PUBLISH_PLATFORM=linux/amd64" >> "$env" ;;
+  esac
+  # In a subshell: common.sh changes the working directory when sourced.
+  # shellcheck source=/dev/null
+  ( . "$REPO_ROOT/deploy/bin/common.sh" && . "$REPO_ROOT/deploy/bin/gen-env-secrets.sh" && pb_gen_env_secrets "$env" ) \
+    || die "could not generate the secrets in $env"
+}
+
 phase_up() {
   if [ -d "$DOCKER_DIR/data" ] && [ "${SMOKE_ALLOW_EXISTING_STACK:-false}" != true ]; then
     die "$DOCKER_DIR/data exists — a local stack is already provisioned. Set SMOKE_ALLOW_EXISTING_STACK=true to smoke-test it (it is then left running), or wipe it first."
@@ -79,6 +102,7 @@ phase_up() {
   # Claim the stack BEFORE booting it, so a bring-up that dies half-way is
   # still torn down by `down`.
   if [ ! -d "$DOCKER_DIR/data" ]; then mkdir -p "$DOCKER_DIR/data" && touch "$OWNED_MARKER"; fi
+  seed_env
   say "Booting deploy/local/docker (setup.sh)"
   bash "$DOCKER_DIR/bin/setup.sh"
   wait_ready

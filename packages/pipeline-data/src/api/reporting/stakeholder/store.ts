@@ -953,19 +953,6 @@ export class StakeholderReportStore {
     return (rows as ReportRecipient[])[0] ?? null;
   }
 
-  /** Honour an unsubscribe across every definition in the org. */
-  async unsubscribeByEmail(orgId: string, email: string, now = new Date()): Promise<boolean> {
-    const rows = await withTenantTx((tx) => tx.update(schema.reportRecipient)
-      .set({ unsubscribedAt: now })
-      .where(and(
-        eq(schema.reportRecipient.orgId, orgId),
-        eq(schema.reportRecipient.email, email.trim().toLowerCase()),
-        isNull(schema.reportRecipient.unsubscribedAt),
-      ))
-      .returning({ id: schema.reportRecipient.id }));
-    return (rows as unknown[]).length > 0;
-  }
-
   /**
    * Honour an unsubscribe from the link in a report email.
    *
@@ -1383,17 +1370,6 @@ export class StakeholderReportStore {
     });
   }
 
-  /** Every definition the owner must be re-checked for, for the pause sweep. */
-  async listOwnedDefinitions(orgId: string, ownerId: string): Promise<ReportDefinition[]> {
-    const rows = await withTenantTx((tx) => tx.select().from(schema.reportDefinition)
-      .where(and(
-        eq(schema.reportDefinition.orgId, orgId),
-        eq(schema.reportDefinition.ownerId, ownerId),
-        isNull(schema.reportDefinition.deletedAt),
-      )));
-    return rows as ReportDefinition[];
-  }
-
   // ── The scheduler's reads and writes ───────────────────────────────────────
 
   /**
@@ -1535,43 +1511,6 @@ export class StakeholderReportStore {
     const row = (rows as ReportDefinition[])[0];
     if (!row) throw new NotFoundError('Report definition not found');
     return row;
-  }
-
-  /**
-   * Pause every ACTIVE definition in an org, with the reason.
-   *
-   * The entitlement lapse leg: billing tells reporting the add-on is gone, and every
-   * definition in the account stops. Returns the rows so the caller can notify.
-   */
-  async pauseDefinitionsForOrg(orgId: string, reason: ReportPauseReason): Promise<ReportDefinition[]> {
-    const rows = await withTenantTx((tx) => tx.update(schema.reportDefinition)
-      .set({ isActive: false, pausedReason: reason, nextRunAt: null, updatedAt: new Date() })
-      .where(and(
-        eq(schema.reportDefinition.orgId, orgId),
-        eq(schema.reportDefinition.isActive, true),
-        isNull(schema.reportDefinition.deletedAt),
-      ))
-      .returning());
-    return rows as ReportDefinition[];
-  }
-
-  /**
-   * Every definition in an org paused for `reason`, for the resume leg.
-   *
-   * Scoped to the reason on purpose: re-subscribing must not un-pause a definition
-   * whose owner was deactivated. Those are different problems with different fixes,
-   * and resuming one by fixing the other is how a report starts running under a
-   * person who left.
-   */
-  async definitionsPausedFor(orgId: string, reason: ReportPauseReason): Promise<ReportDefinition[]> {
-    const rows = await withTenantTx((tx) => tx.select().from(schema.reportDefinition)
-      .where(and(
-        eq(schema.reportDefinition.orgId, orgId),
-        eq(schema.reportDefinition.isActive, false),
-        eq(schema.reportDefinition.pausedReason, reason),
-        isNull(schema.reportDefinition.deletedAt),
-      )));
-    return rows as ReportDefinition[];
   }
 }
 

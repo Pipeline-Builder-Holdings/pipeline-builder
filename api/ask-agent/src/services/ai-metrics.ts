@@ -20,11 +20,13 @@ export interface AiMetricLabels {
 
 /**
  * How a turn ended. `scheduled_off`: the Platform model is outside its window,
- * refused with 503 `PLATFORM_MODEL_SCHEDULED_OFF`. That is a deliberate
- * setting, kept apart from `error` so an error-ratio alert does not page every
+ * refused with 503 `PLATFORM_MODEL_SCHEDULED_OFF`. `ask_scheduled_off`: Ask is
+ * outside its own window (`ASK_AGENT_SCHEDULE_*`), refused with 503
+ * `ASK_SCHEDULED_OFF` before anything was resolved. Both are deliberate
+ * settings, kept apart from `error` so an error-ratio alert does not page every
  * evening.
  */
-export type AiOutcome = 'success' | 'error' | 'aborted' | 'scheduled_off';
+export type AiOutcome = 'success' | 'error' | 'aborted' | 'scheduled_off' | 'ask_scheduled_off';
 
 /**
  * Emit AI request metrics for one turn, so on-call can see provider brownouts and

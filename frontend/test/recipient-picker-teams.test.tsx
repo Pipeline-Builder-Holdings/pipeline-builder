@@ -55,3 +55,23 @@ it('drops the "Searching" state when the query is shortened mid-search', async (
   await waitFor(() => expect(screen.getByText(/no matching organizations/i)).toBeInTheDocument());
   expect(searchTeams).toHaveBeenCalledTimes(1);
 });
+
+// Editing the user field after picking someone must drop that pick: the
+// confirmation line names whatever is typed, so keeping the old id would
+// say "Only bob" while the message still goes to alice.
+it('clears a picked user target once the user field is edited', async () => {
+  const onRecipientUserIdChange = jest.fn<AnyFn>();
+  render(
+    <RecipientPicker
+      supportAlias="support@x.io"
+      teamOptions={[{ value: 'root-1', label: 'Acme' }]}
+      recipientOrgId="root-1"
+      onRecipientOrgIdChange={jest.fn<AnyFn>()}
+      recipientUserId="u-alice"
+      onRecipientUserIdChange={onRecipientUserIdChange}
+      fetchMembers={jest.fn<AnyFn>(async () => [])}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText('Recipient user (optional)'), { target: { value: 'bob' } });
+  expect(onRecipientUserIdChange).toHaveBeenCalledWith('');
+});

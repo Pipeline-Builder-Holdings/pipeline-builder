@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Which providers take a per-request API key (plan v4 §1, §3). Every BYOK
+ * Which providers take a per-request API key. Every BYOK
  * provider does — Amazon Bedrock included (a long-term key plus a region). The
  * Platform model (`platform-bedrock`, on the deployment's role) never does: a
  * key typed there would either be ignored or be forwarded to an endpoint nobody

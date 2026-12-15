@@ -7,7 +7,7 @@
  *
  * `pb_platform_model_env` (deploy/bin/platform-model.sh) is the single place
  * the deploy reads those settings. It validates them strictly, resolves the
- * defaults (the Bedrock profiles from AWS_REGION, the schedule window), and
+ * defaults (the Bedrock profiles from AWS_REGION, the window's time zone), and
  * writes the env that ONLY pipeline, plugin, ask-agent and message receive.
  * Every target runs it, so the settings cannot mean one thing on eks and
  * another on docker.
@@ -53,22 +53,24 @@ function envMap(text: string): Record<string, string> {
   return out;
 }
 
-interface Resolved { status: number | null; stderr: string; stdout: string; out: Record<string, string>; plugin: Record<string, string>; message: Record<string, string>; vars: Record<string, string> }
+interface Resolved { status: number | null; stderr: string; stdout: string; out: Record<string, string>; plugin: Record<string, string>; message: Record<string, string>; ask: Record<string, string>; vars: Record<string, string> }
 
 /** Run pb_platform_model_env on an .env for a target; `out` is the injected env, `vars` the exported PB_* state. */
 function resolve(env: string, target = 'eks', shell = ''): Resolved {
   const dir = tmp('pm-env-');
   writeFileSync(join(dir, '.env'), env);
   const script = `. "${PM}"; ${shell}
-    pb_platform_model_env "${dir}/.env" ${target} "${dir}/out.env" "${dir}/plugin.env" "${dir}/message.env" || exit $?
+    pb_platform_model_env "${dir}/.env" ${target} "${dir}/out.env" "${dir}/plugin.env" "${dir}/message.env" "${dir}/ask.env" || exit $?
     env | grep -E '^PB_(PLATFORM_MODEL|AI_BEDROCK)' > "${dir}/vars.env"`;
   const r = spawnSync('bash', ['-c', script], { encoding: 'utf-8', env: { PATH: process.env.PATH!, HOME: dir } });
   const at = (f: string) => (existsSync(join(dir, f)) ? envMap(readFileSync(join(dir, f), 'utf-8')) : {});
-  return { status: r.status, stderr: r.stderr, stdout: r.stdout, out: at('out.env'), plugin: at('plugin.env'), message: at('message.env'), vars: at('vars.env') };
+  return { status: r.status, stderr: r.stderr, stdout: r.stdout, out: at('out.env'), plugin: at('plugin.env'), message: at('message.env'), ask: at('ask.env'), vars: at('vars.env') };
 }
 
 const BEDROCK = 'PLATFORM_MODEL_ENABLED=true\nAWS_REGION=us-west-2\n';
 const DISABLED = 'PLATFORM_MODEL_ENABLED=false\nAWS_REGION=us-east-1\n';
+const PM_ON = 'PLATFORM_MODEL_SCHEDULE_ENABLED=true\nPLATFORM_MODEL_SCHEDULE_TIMEZONE="America/New_York"\nPLATFORM_MODEL_SCHEDULE_UP="45 7 * * 1-5"\nPLATFORM_MODEL_SCHEDULE_DOWN="0 17 * * 1-5"\n';
+const TARGETS = ['deploy/aws/eks', 'deploy/aws/ec2', 'deploy/local/minikube', 'deploy/local/docker'];
 
 describe('pb_platform_model_env: Bedrock', () => {
   it('PLATFORM_MODEL_ENABLED=true IS Bedrock: derives Haiku 5.5 then Sonnet 5.5 from AWS_REGION, with the schedule off', () => {
@@ -131,16 +133,48 @@ describe('pb_platform_model_env: Bedrock', () => {
 });
 
 describe('pb_platform_model_env: the schedule window (enforced by the services)', () => {
-  it('is off by default, and turned on resolves the default window for the services', () => {
+  it('accepts PLATFORM_MODEL_SCHEDULE_ENABLED=false with TIMEZONE, UP and DOWN unset (24/7)', () => {
+    for (const target of ['eks', 'ec2']) {
+      const r = resolve(`${BEDROCK}PLATFORM_MODEL_SCHEDULE_ENABLED=false\n`, target);
+      expect([target, r.stderr, r.status]).toEqual([target, '', 0]);
+      expect(r.out.PLATFORM_MODEL_SCHEDULE_ENABLED).toBe('false');
+    }
+    for (const target of ['minikube', 'docker']) {
+      const r = resolve(`${LOCAL_BEDROCK}PLATFORM_MODEL_SCHEDULE_ENABLED=false\n`, target);
+      expect([target, r.stderr, r.status]).toEqual([target, '', 0]);
+    }
+  });
+
+  it('is off by default, and turned on hands the configured window to the services', () => {
     expect(resolve(BEDROCK).out.PLATFORM_MODEL_SCHEDULE_ENABLED).toBe('false');
-    const r = resolve(`${BEDROCK}PLATFORM_MODEL_SCHEDULE_ENABLED=true\n`);
-    expect(r.status).toBe(0);
+    const r = resolve(`${BEDROCK}${PM_ON}`);
+    expect([r.stderr, r.status]).toEqual(['', 0]);
     expect(r.out).toMatchObject({
       PLATFORM_MODEL_SCHEDULE_ENABLED: 'true',
       PLATFORM_MODEL_SCHEDULE_TIMEZONE: 'America/New_York',
       PLATFORM_MODEL_SCHEDULE_UP: '45 7 * * 1-5',
       PLATFORM_MODEL_SCHEDULE_DOWN: '0 17 * * 1-5',
     });
+  });
+
+  it.each(['PLATFORM_MODEL_SCHEDULE_UP', 'PLATFORM_MODEL_SCHEDULE_DOWN'])('refuses the schedule on without %s (no default window), pointing to the commented example', (k) => {
+    const r = resolve(`${BEDROCK}${PM_ON.replace(new RegExp(`^${k}=.*\\n`, 'm'), '')}`);
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain(`ERROR: ${k} is required while PLATFORM_MODEL_SCHEDULE_ENABLED=true`);
+    expect(r.stderr).toContain('.env.example');
+    expect(r.out).toEqual({});
+  });
+
+  it('refuses the schedule on with neither UP nor DOWN, naming both', () => {
+    const r = resolve(`${BEDROCK}PLATFORM_MODEL_SCHEDULE_ENABLED=true\n`);
+    expect(r.status).not.toBe(0);
+    for (const k of ['PLATFORM_MODEL_SCHEDULE_UP', 'PLATFORM_MODEL_SCHEDULE_DOWN']) expect([k, r.stderr]).toEqual([k, expect.stringContaining(`ERROR: ${k} is required`)]);
+  });
+
+  it('defaults an unset TIMEZONE to America/New_York, as ai-core does', () => {
+    const r = resolve(`${BEDROCK}${PM_ON.replace(/^PLATFORM_MODEL_SCHEDULE_TIMEZONE=.*\n/m, '')}`);
+    expect([r.stderr, r.status]).toEqual(['', 0]);
+    expect(r.out.PLATFORM_MODEL_SCHEDULE_TIMEZONE).toBe('America/New_York');
   });
 
   it('with the schedule off, no window reaches the services and a window value is not read', () => {
@@ -231,7 +265,7 @@ describe('pb_platform_model_env: refusals', () => {
   });
 
   it('a timezone abbreviation', () => {
-    const r = resolve(`${BEDROCK}PLATFORM_MODEL_SCHEDULE_ENABLED=true\nPLATFORM_MODEL_SCHEDULE_TIMEZONE=EST\n`);
+    const r = resolve(`${BEDROCK}${PM_ON.replace(/^PLATFORM_MODEL_SCHEDULE_TIMEZONE=.*$/m, 'PLATFORM_MODEL_SCHEDULE_TIMEZONE=EST')}`);
     expect(r.status).not.toBe(0);
     expect(r.stderr).toMatch(/PLATFORM_MODEL_SCHEDULE_TIMEZONE/);
   });
@@ -257,41 +291,202 @@ describe('every target runs pb_platform_model_env (through pb_check_ai_env or th
     expect(r.stderr).toContain('XAI_API_KEY');
   });
 
-  it.each(['deploy/aws/eks', 'deploy/aws/ec2', 'deploy/local/minikube', 'deploy/local/docker'])('%s/.env.example passes it', (target) => {
+  it.each(['deploy/aws/eks', 'deploy/aws/ec2'])('%s/.env.example passes it as shipped (Pod Identity / the instance role sign Bedrock)', (target) => {
     const t = target.split('/').pop()!;
     const r = resolve(read(`${target}/.env.example`), t);
     expect([target, r.stderr]).toEqual([target, '']);
     expect(r.status).toBe(0);
   });
 
-  it.each(['deploy/aws/eks', 'deploy/aws/ec2'])('%s/.env.example declares the window: quoted crons, an IANA zone, opening before closing', (target) => {
+  it.each(['deploy/local/minikube', 'deploy/local/docker'])('%s/.env.example refuses as shipped with ONE actionable message, and passes once the AWS keys are set', (target) => {
+    const t = target.split('/').pop()!;
     const env = read(`${target}/.env.example`);
-    const raw = (k: string) => env.match(new RegExp(`^${k}=(.*)$`, 'm'))?.[1];
-    const value = (k: string) => { const v = raw(k); return v !== undefined && /^(["']).*\1$/.test(v) ? v.slice(1, -1) : v; };
-    // Uncommented and EMPTY: off (pb_platform_model_env's default).
-    expect(raw('PLATFORM_MODEL_SCHEDULE_ENABLED')).toBe('');
-    const minutes: number[] = [];
-    for (const k of ['PLATFORM_MODEL_SCHEDULE_UP', 'PLATFORM_MODEL_SCHEDULE_DOWN']) {
-      expect([k, value(k)]).toEqual([k, expect.stringMatching(/^\d{1,2} \d{1,2} \* \* \S+$/)]);
-      // QUOTED: setup.sh `source`s the .env, and an unquoted `45 7 * * 1-5` is
-      // an env-prefixed COMMAND (bash runs `7`).
-      expect([k, raw(k)]).toEqual([k, expect.stringMatching(/^(["']).*\1$/)]);
-      const [m, h] = value(k)!.split(' ');
-      minutes.push(Number(h) * 60 + Number(m));
+    const r = resolve(env, t);
+    expect(r.status).not.toBe(0);
+    for (const k of ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_REGION']) expect([k, r.stderr]).toEqual([k, expect.stringContaining(k)]);
+    expect(r.stderr).toContain('or set PLATFORM_MODEL_ENABLED=false to run without the Platform model');
+    expect(r.stderr.trim().split('\n')).toHaveLength(1);
+    const ok = resolve(`${env}\n${AWS_KEYS}`, t);
+    expect([target, ok.stderr]).toEqual([target, '']);
+    expect(ok.status).toBe(0);
+    expect(resolve(env.replace(/^PLATFORM_MODEL_ENABLED=true$/m, 'PLATFORM_MODEL_ENABLED=false'), t).status).toBe(0);
+  });
+
+  it.each(TARGETS)('%s/.env.example keeps the schedule off (24/7), its window a commented example', (target) => {
+    const env = read(`${target}/.env.example`);
+    expect(env).toMatch(/^PLATFORM_MODEL_SCHEDULE_ENABLED=false$/m);
+    // The comment beside it says what false means.
+    const at = env.indexOf('\nPLATFORM_MODEL_SCHEDULE_ENABLED=false\n');
+    expect(env.slice(Math.max(0, at - 1000), at)).toMatch(/false = the Platform model is available 24\/7/);
+    // The window ships commented, as an example for whoever turns it on.
+    for (const k of ['PLATFORM_MODEL_SCHEDULE_TIMEZONE', 'PLATFORM_MODEL_SCHEDULE_UP', 'PLATFORM_MODEL_SCHEDULE_DOWN']) {
+      expect([k, env]).not.toEqual([k, expect.stringMatching(new RegExp(`^${k}=`, 'm'))]);
     }
-    expect(minutes[0]).toBeLessThan(minutes[1]!);
-    // An IANA zone, never an abbreviation: "EST" is a fixed -05:00 offset.
-    const tz = value('PLATFORM_MODEL_SCHEDULE_TIMEZONE')!;
-    expect(tz === 'UTC' || /^[A-Za-z_]+\/[A-Za-z_+-]/.test(tz)).toBe(true);
-    expect(resolve(`${env}PLATFORM_MODEL_SCHEDULE_ENABLED=true\n`, target.split('/').pop()).status).toBe(0);
+    expect(env).toMatch(/^# PLATFORM_MODEL_SCHEDULE_TIMEZONE="America\/New_York"$/m);
+    expect(env).toMatch(/^# PLATFORM_MODEL_SCHEDULE_UP="45 7 \* \* 1-5"$/m);
+    expect(env).toMatch(/^# PLATFORM_MODEL_SCHEDULE_DOWN="0 17 \* \* 1-5"$/m);
+    // Uncommenting the example (and turning the schedule on) is a valid window.
+    const t = target.split('/').pop()!;
+    const on = env.replace(/^PLATFORM_MODEL_SCHEDULE_ENABLED=false$/m, 'PLATFORM_MODEL_SCHEDULE_ENABLED=true')
+      .replace(/^# (PLATFORM_MODEL_SCHEDULE_(TIMEZONE|UP|DOWN)=)/gm, '$1');
+    const r = resolve(`${on}\n${AWS_KEYS}`, t);
+    expect([target, r.stderr]).toEqual([target, '']);
+    expect(r.out.PLATFORM_MODEL_SCHEDULE_ENABLED).toBe('true');
+  });
+
+  it.each(TARGETS)('%s/.env.example ships PLATFORM_MODEL_ENABLED=true', (target) => {
+    const env = read(`${target}/.env.example`);
+    expect(env).toMatch(/^PLATFORM_MODEL_ENABLED=true$/m);
+    expect(env).toMatch(/^AI_MODEL_WEIGHTS='\{"sonnet":3\}'$/m);
+  });
+
+  it.each(['deploy/local/minikube', 'deploy/local/docker'])('%s/.env.example says, beside PLATFORM_MODEL_ENABLED, what it needs and how to run without it', (target) => {
+    const env = read(`${target}/.env.example`);
+    const at = env.indexOf('\nPLATFORM_MODEL_ENABLED=true\n');
+    const before = env.slice(Math.max(0, at - 900), at);
+    for (const k of ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_REGION']) expect([k, before]).toEqual([k, expect.stringContaining(k)]);
+    expect(before).toContain('PLATFORM_MODEL_ENABLED=false to run without the Platform model');
+  });
+
+  it.each(TARGETS)('%s/.env.example: ASK_AGENT_ENABLED=true, on by default and following the Platform model (24/7 by default)', (target) => {
+    const env = read(`${target}/.env.example`);
+    expect(env).toMatch(/^ASK_AGENT_ENABLED=true$/m);
+    const at = env.indexOf('\nASK_AGENT_ENABLED=true\n');
+    const before = env.slice(Math.max(0, at - 1800), at);
+    expect(before).toMatch(/on by default/i);
+    expect(before).toMatch(/24\/7 by default/);
+    // false hides only the question box: ask-agent keeps running for the Bedrock proxy.
+    expect(before.replace(/\n#\s*/g, ' ')).toContain('the ask-agent service still runs, because it also hosts the Bedrock proxy that message and plugin use');
+  });
+});
+
+// ---- Ask's own schedule (ASK_AGENT_SCHEDULE_*): ask-agent only, independent of the Platform model's
+
+const ASK_ON = 'ASK_AGENT_SCHEDULE_ENABLED=true\nASK_AGENT_SCHEDULE_TIMEZONE="America/New_York"\nASK_AGENT_SCHEDULE_UP="0 8 * * 3,5"\nASK_AGENT_SCHEDULE_DOWN="0 17 * * 3,5"\n';
+
+describe('pb_platform_model_env: the Ask schedule (ask-agent\'s own env)', () => {
+  it('is off by default and when empty, and reaches ask-agent\'s env only', () => {
+    for (const env of [BEDROCK, `${BEDROCK}ASK_AGENT_SCHEDULE_ENABLED=\n`, `${BEDROCK}ASK_AGENT_SCHEDULE_ENABLED=false\n`]) {
+      const r = resolve(env);
+      expect([env, r.status, r.stderr]).toEqual([env, 0, '']);
+      expect(r.ask).toEqual({ ASK_AGENT_SCHEDULE_ENABLED: 'false' });
+    }
+  });
+
+  it('turned on hands ask-agent the window, and nothing of it reaches the Platform model\'s, plugin\'s or message\'s env', () => {
+    const r = resolve(`${BEDROCK}${ASK_ON}`);
+    expect([r.status, r.stderr]).toEqual([0, '']);
+    expect(r.ask).toEqual({ ASK_AGENT_SCHEDULE_ENABLED: 'true', ASK_AGENT_SCHEDULE_TIMEZONE: 'America/New_York', ASK_AGENT_SCHEDULE_UP: '0 8 * * 3,5', ASK_AGENT_SCHEDULE_DOWN: '0 17 * * 3,5' });
+    for (const out of [r.out, r.plugin, r.message]) expect(Object.keys(out).filter((k) => k.startsWith('ASK_'))).toEqual([]);
+  });
+
+  it('is independent of the Platform model: allowed with it disabled, and with the Platform model\'s own schedule on', () => {
+    expect(resolve(`${DISABLED}${ASK_ON}`, 'eks').status).toBe(0);
+    const both = resolve(`${BEDROCK}${PM_ON}${ASK_ON}`);
+    expect([both.status, both.out.PLATFORM_MODEL_SCHEDULE_UP, both.ask.ASK_AGENT_SCHEDULE_UP]).toEqual([0, '45 7 * * 1-5', '0 8 * * 3,5']);
+  });
+
+  it('ignores the window while off (24/7)', () => {
+    const r = resolve(`${BEDROCK}ASK_AGENT_SCHEDULE_ENABLED=false\nASK_AGENT_SCHEDULE_UP="garbage"\n`);
+    expect([r.status, r.ask]).toEqual([0, { ASK_AGENT_SCHEDULE_ENABLED: 'false' }]);
+  });
+
+  it.each(['yes', 'TRUE', 'off', '1'])('refuses ASK_AGENT_SCHEDULE_ENABLED=%j', (v) => {
+    const r = resolve(`${BEDROCK}ASK_AGENT_SCHEDULE_ENABLED=${v}\n`);
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain('ASK_AGENT_SCHEDULE_ENABLED');
+  });
+
+  it('defaults ASK_AGENT_SCHEDULE_TIMEZONE to America/New_York while on, as ai-core and PLATFORM_MODEL_SCHEDULE_TIMEZONE do', () => {
+    for (const tz of ['', 'ASK_AGENT_SCHEDULE_TIMEZONE=\n']) {
+      const r = resolve(`${BEDROCK}${ASK_ON.replace(/^ASK_AGENT_SCHEDULE_TIMEZONE=.*\n/m, tz)}`);
+      expect([tz, r.status, r.stderr]).toEqual([tz, 0, '']);
+      expect(r.ask).toEqual({ ASK_AGENT_SCHEDULE_ENABLED: 'true', ASK_AGENT_SCHEDULE_TIMEZONE: 'America/New_York', ASK_AGENT_SCHEDULE_UP: '0 8 * * 3,5', ASK_AGENT_SCHEDULE_DOWN: '0 17 * * 3,5' });
+    }
+  });
+
+  it.each(['ASK_AGENT_SCHEDULE_UP', 'ASK_AGENT_SCHEDULE_DOWN'])('refuses the schedule on without %s (required while on)', (k) => {
+    const r = resolve(`${BEDROCK}${ASK_ON.replace(new RegExp(`^${k}=.*\\n`, 'm'), '')}`);
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain(k);
   });
 
   it.each([
-    ['deploy/aws/eks', 'true'], ['deploy/aws/ec2', 'true'], ['deploy/local/minikube', 'false'], ['deploy/local/docker', 'false'],
-  ])('%s/.env.example ships PLATFORM_MODEL_ENABLED=%s (AWS on, laptops BYOK-only)', (target, v) => {
+    ['an abbreviation', 'ASK_AGENT_SCHEDULE_TIMEZONE', 'EST'],
+    ['a bad UP', 'ASK_AGENT_SCHEDULE_UP', '"8 * * 3,5"'],
+    ['a bad DOWN', 'ASK_AGENT_SCHEDULE_DOWN', '"0 25 * * 3,5"'],
+    ['different days', 'ASK_AGENT_SCHEDULE_DOWN', '"0 17 * * 1-5"'],
+    ['DOWN before UP', 'ASK_AGENT_SCHEDULE_DOWN', '"0 7 * * 3,5"'],
+  ])('refuses %s', (_why, k, v) => {
+    const r = resolve(`${BEDROCK}${ASK_ON.replace(new RegExp(`^${k}=.*$`, 'm'), `${k}=${v}`)}`);
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain(k.startsWith('ASK_AGENT_SCHEDULE_DOWN') && _why === 'different days' ? 'ASK_AGENT_SCHEDULE_UP' : k);
+  });
+
+  it.each(TARGETS)('%s/.env.example ships ASK_AGENT_SCHEDULE_ENABLED=false (24/7) with a commented Wednesday/Friday example that resolves', (target) => {
     const env = read(`${target}/.env.example`);
-    expect(env).toMatch(new RegExp(`^PLATFORM_MODEL_ENABLED=${v}$`, 'm'));
-    expect(env).toMatch(/^AI_MODEL_WEIGHTS='\{"sonnet":3\}'$/m);
+    expect(env).toMatch(/^ASK_AGENT_SCHEDULE_ENABLED=false$/m);
+    expect(env).toMatch(/^# ASK_AGENT_SCHEDULE_TIMEZONE="America\/New_York"$/m);
+    expect(env).toMatch(/^# ASK_AGENT_SCHEDULE_UP="0 8 \* \* 3,5"$/m);
+    expect(env).toMatch(/^# ASK_AGENT_SCHEDULE_DOWN="0 17 \* \* 3,5"$/m);
+    for (const k of ['ASK_AGENT_SCHEDULE_TIMEZONE', 'ASK_AGENT_SCHEDULE_UP', 'ASK_AGENT_SCHEDULE_DOWN']) expect([k, env]).not.toEqual([k, expect.stringMatching(new RegExp(`^${k}=`, 'm'))]);
+    const t = target.split('/').pop()!;
+    const on = env.replace(/^ASK_AGENT_SCHEDULE_ENABLED=false$/m, 'ASK_AGENT_SCHEDULE_ENABLED=true').replace(/^# (ASK_AGENT_SCHEDULE_(TIMEZONE|UP|DOWN)=)/gm, '$1');
+    const r = resolve(`${on}\n${AWS_KEYS}`, t);
+    expect([target, r.stderr]).toEqual([target, '']);
+    expect(r.ask.ASK_AGENT_SCHEDULE_UP).toBe('0 8 * * 3,5');
+  });
+
+  it.each(TARGETS)('%s/.env.example says, beside ASK_AGENT_ENABLED and beside the Platform model schedule, that the two schedules are independent and help topics are always available', (target) => {
+    const env = read(`${target}/.env.example`);
+    for (const key of ['ASK_AGENT_ENABLED=true', 'PLATFORM_MODEL_SCHEDULE_ENABLED=false']) {
+      const at = env.indexOf(`\n${key}\n`);
+      expect([key, at]).not.toEqual([key, -1]);
+      const near = env.slice(Math.max(0, at - 1800), at + 1200);
+      expect([key, near]).toEqual([key, expect.stringMatching(/independent/i)]);
+      expect([key, near]).toEqual([key, expect.stringMatching(/help topics are always available/i)]);
+    }
+  });
+});
+
+describe('ASK_AGENT_SCHEDULE_* reaches ask-agent and nothing else', () => {
+  it('pb_split_app_env keeps it out of the shared app-env', () => {
+    const dir = tmp('ask-split-');
+    writeFileSync(join(dir, 'clean.env'), `${ASK_ON}AWS_REGION=us-east-1\n`);
+    const r = spawnSync('bash', ['-c', `. "${K8S_RES}" >/dev/null 2>&1; pb_split_app_env "${dir}/clean.env" "${dir}/cfg" "${dir}/sec"`], { encoding: 'utf-8' });
+    expect(r.status).toBe(0);
+    const all = readFileSync(join(dir, 'cfg'), 'utf-8') + readFileSync(join(dir, 'sec'), 'utf-8');
+    expect(all).not.toMatch(/ASK_AGENT_SCHEDULE_/);
+    expect(all).toContain('AWS_REGION=us-east-1');
+  });
+
+  it('pb_platform_model_resources builds the ask-agent-schedule-env ConfigMap from the resolver\'s ask-agent output', () => {
+    const src = read('deploy/bin/k8s-resources.sh');
+    expect(src).toMatch(/pb_configmap ask-agent-schedule-env --from-env-file=/);
+  });
+
+  it.each(['deploy/aws/eks', 'deploy/aws/ec2', 'deploy/local/minikube'])('%s: only ask-agent reads ask-agent-schedule-env, last in its envFrom', (target) => {
+    for (const f of readdirSync(join(REPO_ROOT, target, 'k8s')).filter((x) => x.endsWith('.yaml'))) {
+      for (const d of yamlDocs<Doc>(`${target}/k8s/${f}`).filter((x) => x?.kind === 'Deployment')) {
+        for (const c of (d.spec.template.spec.containers ?? []) as Container[]) {
+          const refs = (c.envFrom ?? []).map((e) => e.configMapRef?.name ?? e.secretRef?.name);
+          if (d.metadata.name === 'ask-agent' && c.name === 'ask-agent') expect(refs[refs.length - 1]).toBe('ask-agent-schedule-env');
+          else expect([d.metadata.name, refs]).not.toEqual([d.metadata.name, expect.arrayContaining(['ask-agent-schedule-env'])]);
+        }
+      }
+    }
+  });
+
+  it('docker: only ask-agent is given ASK_AGENT_SCHEDULE_*, from what setup.sh resolved and exported', () => {
+    const compose = parseDocument(read('deploy/local/docker/docker-compose.yml'), { merge: true }).toJSON() as Doc;
+    for (const [name, svc] of Object.entries(compose.services as Record<string, Doc>)) {
+      const keys = Object.keys(svc.environment ?? {}).filter((k) => k.startsWith('ASK_AGENT_SCHEDULE_'));
+      if (name === 'ask-agent') expect(keys.sort()).toEqual(['ASK_AGENT_SCHEDULE_DOWN', 'ASK_AGENT_SCHEDULE_ENABLED', 'ASK_AGENT_SCHEDULE_TIMEZONE', 'ASK_AGENT_SCHEDULE_UP']);
+      else expect([name, keys]).toEqual([name, []]);
+    }
+    const setup = read('deploy/local/docker/bin/setup.sh');
+    expect(setup).toMatch(/pb_platform_model_env "\$DEPLOY_DIR\/\.env" docker "\$PB_PM_ENV" "" "\$PB_PM_MESSAGE_ENV" "\$PB_PM_ASK_ENV"/);
+    expect(setup).toMatch(/^\. "\$PB_PM_ASK_ENV"$/m);
   });
 });
 
@@ -325,7 +520,8 @@ const READERS = [...SERVICES, 'message'] as const;
 /** What a reader's envFrom ends with: the shared platform-model-env, then its own ConfigMap if it has one. */
 const ownEnv = (target: string, svc: string): string[] =>
   svc === 'message' ? ['platform-model-env', 'platform-model-message-env']
-    : target === 'deploy/aws/ec2' && svc === 'plugin' ? ['platform-model-env', 'platform-model-plugin-env'] : ['platform-model-env'];
+    : svc === 'ask-agent' ? ['platform-model-env', 'ask-agent-schedule-env']
+      : target === 'deploy/aws/ec2' && svc === 'plugin' ? ['platform-model-env', 'platform-model-plugin-env'] : ['platform-model-env'];
 
 describe.each(K8S_TARGETS)('%s: platform env reaches pipeline, plugin, ask-agent and message only', (target) => {
   it.each(READERS)('%s reads platform-model-env (then its own, if any) LAST in envFrom, and pins none of it in env', (svc) => {
@@ -694,7 +890,14 @@ describe('the proxy itself has AWS credentials (docker / minikube: the .env keys
       const r = resolve(env, target);
       expect(r.status).not.toBe(0);
       expect(r.stderr).toMatch(/AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY/);
+      // Actionable: names every setting it needs, and the way out.
+      for (const k of ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_REGION']) expect([k, r.stderr]).toEqual([k, expect.stringContaining(k)]);
+      expect(r.stderr).toContain('or set PLATFORM_MODEL_ENABLED=false to run without the Platform model');
     }
+    // A missing region gives the same way out locally.
+    const noRegion = resolve(`PLATFORM_MODEL_ENABLED=true\n${AWS_KEYS}`, target);
+    expect(noRegion.status).not.toBe(0);
+    expect(noRegion.stderr).toContain('or set PLATFORM_MODEL_ENABLED=false to run without the Platform model');
     expect(resolve(LOCAL_BEDROCK, target).status).toBe(0);
   });
 
@@ -877,8 +1080,8 @@ describe('docker compose: the platform anchor', () => {
 // ---- The gate: nothing in deploy says the old names --------------------------
 
 describe('the removed names are gone from every deploy file', () => {
-  it('no deploy file names AI_DEFAULT_PROVIDER, AI_FAILOVER_PROVIDERS, BEDROCK_ENABLED, ASK_SCHEDULE_ or ask-model', () => {
-    const pattern = 'Local model|ask-model|ASK_SCHEDULE_|AI_DEFAULT_PROVIDER|AI_DEFAULT_MODEL|AI_FAILOVER_PROVIDERS|BEDROCK_ENABLED|ASK_MODEL=';
+  it('no deploy file names AI_DEFAULT_PROVIDER, AI_FAILOVER_PROVIDERS, BEDROCK_ENABLED or ask-model (ASK_AGENT_SCHEDULE_* is Ask\'s own schedule now)', () => {
+    const pattern = 'Local model|ask-model|AI_DEFAULT_PROVIDER|AI_DEFAULT_MODEL|AI_FAILOVER_PROVIDERS|BEDROCK_ENABLED|ASK_MODEL=';
     const paths = ['deploy', 'test/deploy-contracts/test', ':!test/deploy-contracts/test/platform-model-contract.test.ts'];
     const r = spawnSync('git', ['grep', '--untracked', '-l', '-i', '-E', pattern, '--', ...paths], { cwd: REPO_ROOT, encoding: 'utf-8' });
     expect(r.stdout.split('\n').filter(Boolean)).toEqual([]);

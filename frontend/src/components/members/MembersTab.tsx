@@ -253,14 +253,15 @@ export default function MembersTab({ view = 'members' }: { view?: 'members' | 't
   };
 
   // Remove member
+  // A refusal shows the server's reason, as deactivation and the other row
+  // actions do.
   const removeMember = useDelete<OrganizationMember>(
     async (m) => {
       if (!orgId) return; // same guard the other handlers use — avoid sending `undefined` as the org id
       await api.removeMemberFromOrganization(orgId, m.id);
-      refreshRoster();
     },
-    undefined,
-    () => list.setError('Failed to remove member'),
+    () => refreshRoster(),
+    (err) => list.setError(formatError(err, 'Failed to remove member')),
   );
 
   const openAddModal = () => setAddModalOpen(true);

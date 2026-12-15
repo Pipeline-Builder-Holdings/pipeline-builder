@@ -188,6 +188,19 @@ export function decideForAccount(facts: AccountFacts, opts?: {
 export const FRUSTRATION_CONFIDENCE_FLOOR = 0.6;
 
 /**
+ * The refusals {@link decideForAccount} reaches BEFORE its model gate (steps
+ * 1–5): final whatever the frustration signal says, so the signal need not be
+ * read for them. Kept beside the gate order it mirrors.
+ */
+export const REFUSED_BEFORE_THE_MODEL: ReadonlySet<SuppressionReason> = new Set<SuppressionReason>([
+  'offers_disabled_instance',
+  'offers_disabled_account',
+  'holdout',
+  'quiet_period',
+  'incomplete_profile',
+]);
+
+/**
  * Persist one decision, idempotently.
  *
  * The unique `(orgId, cycleKey)` index is the per-cycle idempotency key: a
@@ -312,6 +325,9 @@ export function candidatesFor(input: {
       const basket = pressured
         .map((p) => ({ bundleId: input.packIdForDimension?.(p) ?? null, dimension: p }))
         .filter((b): b is { bundleId: string; dimension: string } => b.bundleId !== null)
+        // `quantity` is the number of packs to ADD (the offer's "+1 pack"); the
+        // basket route takes the resulting held quantity, so the client sends
+        // held + quantity, capped at the bundle's max.
         .map((b) => ({ bundleId: b.bundleId, quantity: 1 }));
       out.push({
         offerType: 'compose',
@@ -334,6 +350,7 @@ export function candidatesFor(input: {
         valueCents,
         probability: 0.3,
         rationale: ['sustained_pressure', `pressure:${dimension}`],
+        // `quantity`: packs to ADD, not the resulting held quantity (see above).
         ...(bundleId ? { targetBundles: [{ bundleId, quantity: 1 }] } : {}),
       });
     }

@@ -16,6 +16,8 @@
  * every page is server-rendered (`App.getInitialProps` in `_app.tsx` opts the
  * whole app out of static optimization). A statically prerendered page would be
  * served with the build-time HTML — no nonce — and none of its scripts would run.
+ * For the same reason nonce-stamped HTML is never put in a SHARED cache: the
+ * public directory pages cache it `private` (`public-directory/server.ts`).
  *
  * This is the ONLY policy app documents carry: the gateway's nginx adds its own
  * (strict, script-free) fallback only to responses whose upstream sent none, so

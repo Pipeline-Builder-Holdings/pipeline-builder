@@ -334,6 +334,18 @@ describe('help corpus', () => {
     expect(Object.fromEntries(fromIndex)).toEqual(Object.fromEntries(fromTopics));
   });
 
+  it('a fence indented inside a list item is a code block, not flattened prose', () => {
+    // `1. step\n\n   ```bash\n   cmd\n   ```` — the chunker and the heading
+    // scan treat it as code; the block parser once only knew a fence at column
+    // 0, so the command was folded into a "bash curl …" paragraph.
+    const blocksOf = (id: string) => HELP_TOPICS.find((t) => t.id === id)!.sections.flatMap((s) => s.blocks);
+    const publishing = blocksOf('plugin-publishing');
+    const promote = publishing.find((b) => b.type === 'code' && b.content.startsWith('# list what the setup load kept'));
+    expect(promote).toMatchObject({ type: 'code', language: 'bash' });
+    expect(publishing.some((b) => b.type === 'text' && b.content.includes('list what the setup load kept'))).toBe(false);
+    expect(blocksOf('authentication')).toContainEqual({ type: 'code', content: '_pipeline-builder-verify.acme.com  TXT  "pb-verify=<token>"' });
+  });
+
   it('keys the index the way a citation is looked up', () => {
     // `docs/<source.id>`, where the agent sends the path RELATIVE TO docs/ —
     // so a sub-directory doc keys as `docs/runbooks/x.md`. The pattern allowed

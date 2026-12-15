@@ -315,7 +315,9 @@ export default function OrganizationsPage() {
     <DashboardLayout
       title="Organizations"
       subtitle="Manage organizations and access"
-      titleExtra={<Badge color="red">System Admin</Badge>}
+      // A scope fact, not a role label: `orgs:read` (Support Agent, Console
+      // Administrator…) reaches this page, not only a system admin.
+      titleExtra={<Badge color="red">All organizations</Badge>}
       actions={
         // `POST /organization` is `org_settings:write`; reaching this page is
         // only `orgs:read`, so the read-only job Roles see the action locked.

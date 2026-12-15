@@ -56,6 +56,16 @@ export function MfaPolicySettings({ orgId, readOnly }: { orgId: string; readOnly
   const [draft, setDraft] = useState<Draft | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmingSave, setConfirmingSave] = useState(false);
+  // The settings page stays mounted across an org switch, so a new `orgId`
+  // arrives in place: drop the previous org's draft, error and open
+  // confirmation at once — confirming that would save its draft to this org.
+  const [seededFor, setSeededFor] = useState(orgId);
+  if (seededFor !== orgId) {
+    setSeededFor(orgId);
+    setDraft(null);
+    setError(null);
+    setConfirmingSave(false);
+  }
 
   const read = useFetch(
     async (signal): Promise<OrgMfaPolicy | null> => (await api.getMfaPolicy(orgId, { signal })).data ?? null,

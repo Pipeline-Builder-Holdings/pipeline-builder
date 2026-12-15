@@ -289,7 +289,8 @@ export function ReportDefinitionForm({
             <option value="">None (no AI draft)</option>
             {savedKeys.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
             {aiProvider && !savedKeys.some((p) => p.id === aiProvider) && (
-              <option value={aiProvider}>{`${AI_PROVIDER_NAMES[aiProvider] ?? aiProvider} — no org key`}</option>
+              // "no org key" only once the config says so: loading or unreadable, it is unknown.
+              <option value={aiProvider}>{`${AI_PROVIDER_NAMES[aiProvider] ?? aiProvider}${staleProvider ? ' — no org key' : ''}`}</option>
             )}
           </Select>
         </FormField>

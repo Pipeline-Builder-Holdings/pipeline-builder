@@ -25,7 +25,18 @@ import { sectionElementId } from '@/components/help/section-anchor';
 function topicFromHash(hash: string): { id: string; section?: string } | null {
   const m = /^#topic-([^/]+)(?:\/(.+))?$/.exec(hash);
   if (!m) return null;
-  return { id: decodeURIComponent(m[1]!), ...(m[2] ? { section: decodeURIComponent(m[2]) } : {}) };
+  // A hand-edited or truncated link can carry a broken `%` escape; that names
+  // no topic, and must not throw out of the effect that follows it.
+  try {
+    return { id: decodeURIComponent(m[1]!), ...(m[2] ? { section: decodeURIComponent(m[2]) } : {}) };
+  } catch {
+    return null;
+  }
+}
+
+/** The `q` a router URL carries, '' when it has none. */
+function queryOf(url: string): string {
+  return new URL(url, 'http://local').searchParams.get('q') ?? '';
 }
 
 export default function HelpPage() {
@@ -47,6 +58,9 @@ export default function HelpPage() {
   // not a navigation, and re-seeding from it would clobber keystrokes typed
   // since (the URL lags the box by one `replace`).
   const writtenRef = useRef<string | null>(null);
+  // The `?q=` of this page's `replace` still to complete, so its
+  // routeChangeComplete is not mistaken for a followed link.
+  const echoRef = useRef<string | null>(null);
 
   /** Open (and scroll to) the topic a `#topic-…` hash names; a search would hide it. */
   const followHash = useEffectEvent((hash: string) => {
@@ -65,11 +79,12 @@ export default function HelpPage() {
   useEffect(() => {
     if (!router.isReady) return;
     const q = typeof router.query.q === 'string' ? router.query.q : '';
-    if (q !== writtenRef.current) {
-      writtenRef.current = q;
-      seedRef.current = q || null;
-      setQuery(q);
-    }
+    // The echo of this page's own write is not a navigation: following the
+    // hash again would clear the search the reader is typing.
+    if (q === writtenRef.current) return;
+    writtenRef.current = q;
+    seedRef.current = q || null;
+    setQuery(q);
     followHash(window.location.hash);
   }, [router.isReady, router.query.q]);
 
@@ -82,11 +97,20 @@ export default function HelpPage() {
       const i = url.indexOf('#');
       followHash(i < 0 ? '' : url.slice(i));
     };
+    // The mirror effect's own `replace` keeps the hash and completes as a
+    // route change too; that one is not a link followed.
+    const onRouteChange = (url: string) => {
+      if (echoRef.current !== null && queryOf(url) === echoRef.current) {
+        echoRef.current = null;
+        return;
+      }
+      onNavigate(url);
+    };
     router.events.on('hashChangeComplete', onNavigate);
-    router.events.on('routeChangeComplete', onNavigate);
+    router.events.on('routeChangeComplete', onRouteChange);
     return () => {
       router.events.off('hashChangeComplete', onNavigate);
-      router.events.off('routeChangeComplete', onNavigate);
+      router.events.off('routeChangeComplete', onRouteChange);
     };
   }, [router.events]);
 
@@ -105,6 +129,7 @@ export default function HelpPage() {
     const current = typeof router.query.q === 'string' ? router.query.q : '';
     if (current === q) return;
     writtenRef.current = q;
+    echoRef.current = q;
     const url = { pathname: router.pathname, query: q ? { q } : {}, hash: window.location.hash };
     void router.replace(url, undefined, { shallow: true });
   });

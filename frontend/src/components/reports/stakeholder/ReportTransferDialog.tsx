@@ -114,7 +114,7 @@ export function ReportTransferDialog({
           </Select>
         </FormField>
 
-        {!roster.loading && candidates.length === 0 && (
+        {!roster.loading && !roster.error && candidates.length === 0 && (
           <p className="text-sm text-warning-strong" data-testid="report-transfer-empty">
             This organization has no other active member to transfer it to. Invite someone, or give an
             existing member permission to author reports.

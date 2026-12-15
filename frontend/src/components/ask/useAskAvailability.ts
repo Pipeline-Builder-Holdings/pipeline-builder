@@ -1,10 +1,36 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import api from '@/lib/api';
 import type { AskAvailability } from '@/lib/api/domains/ask';
-import type { AskUiMode } from '@/types';
+
+/** A re-read lands just after the edge, not on it, so the server already sees the new side. */
+const EDGE_SLACK_MS = 250;
+/** An edge already past (a client clock ahead of the server's): retry soon, never in a tight loop. */
+const PAST_EDGE_RETRY_MS = 5_000;
+/** setTimeout overflows past ~24.8 days; a day is far enough ahead to re-plan from. */
+const MAX_EDGE_WAIT_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * How long until the next window edge this answer names — Ask's (or the
+ * Platform model's) `resumesAt` while closed, Ask's `closesAt` while open — or
+ * null when it names none.
+ */
+function msUntilAskEdge(availability: AskAvailability, now: number): number | null {
+  const at = availability.available ? availability.closesAt : availability.resumesAt;
+  const target = at ? Date.parse(at) : NaN;
+  if (!Number.isFinite(target)) return null;
+  const wait = target - now;
+  return wait <= 0 ? PAST_EDGE_RETRY_MS : Math.min(wait + EDGE_SLACK_MS, MAX_EDGE_WAIT_MS);
+}
+
+/** What {@link useAskAvailability} returns. */
+interface AskAvailabilityState {
+  availability: AskAvailability | null;
+  /** Re-read now (e.g. after a turn was refused with `ASK_SCHEDULED_OFF`). */
+  refresh: () => void;
+}
 
 /**
  * Whether the Ask agent can answer right now (`GET /ask-agent/availability`),
@@ -14,16 +40,21 @@ import type { AskUiMode } from '@/types';
  *
  * Two independent reasons to show topics instead of the question box, and the
  * user should not have to discover either by asking a question that fails:
- *   * ASK_UI_MODE=help-topics — this deployment never offers the agent;
- *   * the agent is on but cannot answer on the Platform model — the platform has
- *     no model of its own (`own-key-only`), the model is outside its schedule
- *     window (`scheduled-off`), or the org turned AI off. The first two are
- *     rescued by choosing an AI provider ("Use an AI provider").
+ *   * ASK_AGENT_ENABLED=false — this deployment never offers the agent;
+ *   * the agent is on but cannot answer — Ask itself is outside its own window
+ *     (`ask-scheduled-off`: nothing opens it), the platform has no model of its
+ *     own (`own-key-only`), the Platform model is outside its window
+ *     (`scheduled-off`), or the org turned AI off. Only `own-key-only` and
+ *     `scheduled-off` are rescued by choosing an AI provider ("Use an AI provider").
+ *
+ * While the drawer is open the answer is re-read at the next window edge it
+ * names (see {@link msUntilAskEdge}), so Ask closing (or reopening) mid-session
+ * shows without a reload.
  *
  * The panel swaps to topics only for an empty conversation; once the reader has
  * started, the reason is shown above the conversation instead.
  *
- * The probe is skipped entirely in help-topics mode: nothing would act on the
+ * The probe is skipped entirely while the agent is off: nothing would act on the
  * answer, and the route is gated on an entitlement this surface does not need.
  *
  * FAILS OPEN. A probe that errors (a boot-window 502, a nginx hiccup) leaves
@@ -31,10 +62,14 @@ import type { AskUiMode } from '@/types';
  * if the turn does fail the server's own 503 explains why. The opposite
  * default would let one transient error silently replace the product.
  */
-export function useAskAvailability(askUiMode: AskUiMode): AskAvailability | null {
+export function useAskAvailability(askAgentEnabled: boolean): AskAvailabilityState {
   const [availability, setAvailability] = useState<AskAvailability | null>(null);
+  // Bumped to re-read: at a window edge, or on request.
+  const [generation, setGeneration] = useState(0);
+  const refresh = useCallback(() => setGeneration((g) => g + 1), []);
+
   useEffect(() => {
-    if (askUiMode === 'help-topics') return;
+    if (!askAgentEnabled) return;
     let alive = true;
     // Inside an async IIFE so a SYNCHRONOUS throw is caught too, not just a
     // rejected promise: a client missing this method would otherwise throw
@@ -46,6 +81,17 @@ export function useAskAvailability(askUiMode: AskUiMode): AskAvailability | null
       } catch { /* fail open — see above */ }
     })();
     return () => { alive = false; };
-  }, [askUiMode]);
-  return availability;
+  }, [askAgentEnabled, generation]);
+
+  // While the drawer is open, follow the schedule: re-read just after the next
+  // edge the answer names, so the panel closes (and reopens) on time.
+  useEffect(() => {
+    if (!availability) return;
+    const wait = msUntilAskEdge(availability, Date.now());
+    if (wait === null) return;
+    const timer = setTimeout(refresh, wait);
+    return () => clearTimeout(timer);
+  }, [availability, refresh]);
+
+  return { availability, refresh };
 }

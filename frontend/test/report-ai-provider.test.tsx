@@ -11,7 +11,8 @@
  *  - The definition editor's "AI provider for scheduled drafts" offers the same
  *    providers plus "None (no AI draft)", sends `aiProvider` (string | null), and
  *    warns when the saved provider no longer has an org key.
- *  - The `no_ai_provider` refusal is said in words that point at the fix.
+ *  - Any other refusal shows the server's own message (the manual route names a
+ *    provider, so `no_ai_provider` is a scheduled-run reason only).
  */
 
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
@@ -36,7 +37,7 @@ jest.mock('@/lib/api', () => ({
 }));
 
 import {
-  REPORT_NO_AI_PROVIDER_MESSAGE, REPORT_NO_ORG_KEY_MESSAGE, ReportReview,
+  REPORT_NO_ORG_KEY_MESSAGE, ReportReview,
 } from '../src/components/reports/stakeholder/ReportReview';
 import { ReportDefinitionForm } from '../src/components/reports/stakeholder/ReportDefinitionForm';
 
@@ -97,13 +98,12 @@ describe('ReportReview: the draft provider', () => {
     expect(screen.queryByTestId('draft-summary-ai')).toBeNull();
   });
 
-  it('a `no_ai_provider` refusal says to choose one of the saved keys in the report\'s settings', async () => {
+  it('any other refusal shows the server\'s own message', async () => {
     getOrgAIConfig.mockResolvedValue(orgConfig(ONE_KEY));
-    draftReportSummary.mockResolvedValue({ success: true, data: { drafted: false, reason: 'no_ai_provider', message: 'server words' } });
+    draftReportSummary.mockResolvedValue({ success: true, data: { drafted: false, reason: 'unavailable', message: 'server words' } });
     renderReview();
     fireEvent.click(await screen.findByTestId('draft-summary-ai'));
-    expect(await screen.findByText(REPORT_NO_AI_PROVIDER_MESSAGE)).toBeInTheDocument();
-    expect(REPORT_NO_AI_PROVIDER_MESSAGE).toBe('This report has no AI provider set. Choose one of your organization\'s saved keys in the report\'s settings.');
+    expect(await screen.findByText('server words')).toBeInTheDocument();
   });
 
   it('a `no_org_key` refusal (the key was removed meanwhile) shows the admin message and withdraws the button', async () => {
@@ -162,6 +162,16 @@ describe('ReportDefinitionForm: AI provider for scheduled drafts', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(updateReportDefinition).toHaveBeenCalled());
     expect(updateReportDefinition.mock.calls[0]![1]).not.toHaveProperty('aiProvider');
+  });
+
+  it('an unreadable AI config does not label the saved provider "no org key"', async () => {
+    getOrgAIConfig.mockRejectedValue(new Error('unreadable'));
+    renderForm(definition);
+    const select = await screen.findByLabelText('AI provider for scheduled drafts');
+    await waitFor(() => expect(getOrgAIConfig).toHaveBeenCalled());
+    await waitFor(() => expect(within(select).getByRole('option', { name: 'OpenAI' })).toBeInTheDocument());
+    expect(within(select).queryByRole('option', { name: /no org key/ })).toBeNull();
+    expect(screen.queryByTestId('ai-provider-stale')).toBeNull();
   });
 
   it('warns when the saved provider no longer has an org key, and keeps it until changed', async () => {

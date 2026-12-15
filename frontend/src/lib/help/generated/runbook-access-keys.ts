@@ -166,8 +166,9 @@ export const runbookAccessKeysTopic: HelpTopic = {
           "content": "→ Access keys → Create key**, step-up gated) or from the CLI:"
         },
         {
-          "type": "text",
-          "content": "bash pipeline-manager auth pat --name ci-deploy # or, to export it directly: eval $(pipeline-manager auth pat --name ci --quiet)"
+          "type": "code",
+          "content": "pipeline-manager auth pat --name ci-deploy\n# or, to export it directly:\neval $(pipeline-manager auth pat --name ci --quiet)",
+          "language": "bash"
         },
         {
           "type": "text",

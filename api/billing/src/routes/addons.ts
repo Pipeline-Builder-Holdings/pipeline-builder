@@ -612,6 +612,10 @@ export function createAddonRoutes(): Router {
    * POST /billing/subscriptions/:id/addons/basket — buy several add-ons as ONE
    * change.
    *
+   * Each item's `quantity` is the RESULTING held quantity (it replaces the held
+   * one, as `applyAddon` does), not a number of packs to add; the payment gate
+   * and the provider's proration price only the increase over what is held.
+   *
    * **Atomic because a half-applied basket must not be a reachable state.** A
    * compose offer is sized to the dimensions actually under pressure, so three
    * sequential calls can leave the account having paid for part of an offer

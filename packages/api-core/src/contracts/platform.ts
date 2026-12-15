@@ -408,8 +408,8 @@ export const PLATFORM_INTERNAL = {
     method: 'GET',
     path: '/internal/offers/seat-activity/:orgId',
     callers: ['billing'],
-    auth: 'Service token scoped to the org (billing sends the tenant org with x-org-id).',
-    params: z.object({ orgId: z.string() }),
+    auth: ORG_SCOPED_TOKEN,
+    params: z.object({ orgId: orgIdParam }),
     query: z.object({
       windowDays: z.unknown().optional().transform((v): number => {
         const requested = Number(parseQueryString(v) ?? DEFAULT_WINDOW_DAYS);

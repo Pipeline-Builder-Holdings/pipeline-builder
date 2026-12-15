@@ -110,7 +110,7 @@ export function StackedBarPanel({ queryKey, title, span = 12, groupBy = 'event' 
           );
         })}
       </svg>
-      {/* Legend (deduped across all series — bar colors map per-series index). */}
+      {/* Legend: one entry per series, in the same colour order as the bars. */}
       <div className="flex flex-wrap gap-3 mt-2 text-xs text-fg-muted">
         {series.map((s, i) => (
           <span key={i} className="inline-flex items-center gap-1.5">

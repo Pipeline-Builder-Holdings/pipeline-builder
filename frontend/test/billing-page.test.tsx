@@ -54,6 +54,13 @@ jest.mock('@/components/billing/AddonGrid', () => ({
   __esModule: true,
   AddonGrid: ({ highlightFeature }: { highlightFeature: string | null }) => <p>Add-on grid (highlight: {highlightFeature})</p>,
 }));
+// The offer card reduced to the pricing inputs it is handed.
+jest.mock('@/components/billing/OfferCard', () => ({
+  __esModule: true,
+  OfferCard: ({ interval, heldAddons }: { interval?: string; heldAddons?: Array<{ bundleId: string; quantity: number }> }) => (
+    <p data-testid="offer-card-props">{`interval=${interval}; held=${JSON.stringify(heldAddons ?? null)}`}</p>
+  ),
+}));
 jest.mock('@/components/billing/SubscriptionStatusCard', () => ({
   __esModule: true,
   SubscriptionStatusCard: ({ onCancel }: { onCancel: () => void }) => (
@@ -241,6 +248,21 @@ describe('BillingPage', () => {
     fireEvent.click(annual);
     expect(annual).toHaveAttribute('aria-pressed', 'true');
     expect(monthly).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('prices an offer basket at the SUBSCRIPTION\'s interval, on top of what it holds — not at the Plans toggle', async () => {
+    // The Plans tab's monthly/annual toggle is a what-if for comparing plans; a
+    // basket is charged at the interval the subscription is actually billed on.
+    getSubscription.mockResolvedValue({
+      success: true,
+      data: { subscription: { ...subscription.data.subscription, addons: [{ bundleId: 'b1', quantity: 2 }] } },
+    });
+    mockRouter.query = { tab: 'billing', section: 'plans' };
+    const { rerender } = render(<BillingPage />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Annual/ }));
+    mockRouter.query = { tab: 'billing', section: 'overview' };
+    rerender(<BillingPage />);
+    expect(await screen.findByTestId('offer-card-props')).toHaveTextContent('interval=monthly; held=[{"bundleId":"b1","quantity":2}]');
   });
 
   it('re-reads the current charges after a billing change made on the Overview, so the itemized bill is not stale', async () => {

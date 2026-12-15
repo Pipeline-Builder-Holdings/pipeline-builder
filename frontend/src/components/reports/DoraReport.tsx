@@ -56,20 +56,30 @@ interface DoraReportProps {
   includeDescendants?: boolean;
 }
 
+/** The `YYYY-MM-DD` calendar day `ms` falls on in `tz` (UTC for an unusable zone). */
+function dayIn(ms: number, tz: string): string {
+  const opts: Intl.DateTimeFormatOptions = { year: 'numeric', month: '2-digit', day: '2-digit' };
+  try {
+    return new Intl.DateTimeFormat('en-CA', { ...opts, timeZone: tz }).format(ms);
+  } catch {
+    return new Intl.DateTimeFormat('en-CA', { ...opts, timeZone: 'UTC' }).format(ms);
+  }
+}
+
 /**
  * True when the backend floored the window start later than the user asked for —
- * i.e. `dora.window.from` (the effective start) is a later calendar day than the
- * requested `from`. Signals the report was clipped by the DORA retention horizon.
+ * i.e. `dora.window.from` (the effective start) falls on a later calendar day
+ * than the requested `from`. Signals the report was clipped by the DORA retention
+ * horizon. The day is read in `tz`, the zone the server cut the requested day in
+ * (it sends `from` with the reporting `tz`): a fixed tolerance against UTC
+ * midnight missed a one-day clip east of UTC, where the floor lands under 24h
+ * after it. A floor inside the requested day (hours, not a day) is not a clip.
  */
-function isTruncated(requestedFrom: string | undefined, windowFrom: string): boolean {
-  if (!requestedFrom) return false;
-  // The UTC day, as the server reads the same `from` (a local-midnight parse
-  // shifted it by the viewer's offset and missed a one-day clip west of UTC).
-  const req = new Date(`${requestedFrom}T00:00:00Z`);
-  const eff = new Date(windowFrom);
-  if (Number.isNaN(req.getTime()) || Number.isNaN(eff.getTime())) return false;
-  // Compare at day granularity (a few hours of clock skew isn't a truncation).
-  return eff.getTime() - req.getTime() > 86_400_000;
+function isTruncated(requestedFrom: string | undefined, windowFrom: string, tz = 'UTC'): boolean {
+  if (!requestedFrom || !/^\d{4}-\d{2}-\d{2}$/.test(requestedFrom)) return false;
+  const eff = Date.parse(windowFrom);
+  if (Number.isNaN(eff)) return false;
+  return dayIn(eff, tz) > requestedFrom;
 }
 
 /**
@@ -160,7 +170,7 @@ export function DoraReport({
           {/* Retention truncation: the backend floors the window start at the
               DORA retention horizon, so a wider request silently returns less.
               Surface it + a deep-link to extend history via a pack. */}
-          {isTruncated(requestedFrom, dora.window.from) && (
+          {isTruncated(requestedFrom, dora.window.from, windowTz) && (
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning-border bg-warning-bg px-3 py-2 text-xs text-warning-strong" role="status">
               <span>
                 Showing the last <strong>{windowDays(dora.window)} days</strong> — limited by your DORA retention.

@@ -106,6 +106,21 @@ describe('ExemptionManager', () => {
     expect(pageToast.success).toHaveBeenCalledWith('Exemption requested');
   });
 
+  it('a blank (whitespace-only) reason cannot be submitted, and fields are sent trimmed', async () => {
+    render(<ExemptionManager />);
+    await screen.findByText('trivy-scan');
+    fireEvent.click(screen.getByRole('button', { name: /Request/ }));
+    fireEvent.change(screen.getByLabelText('Rule ID'), { target: { value: ' r9 ' } });
+    fireEvent.change(screen.getByLabelText('Entity ID'), { target: { value: ' pipe-7 ' } });
+    fireEvent.change(screen.getByLabelText('Reason for exemption'), { target: { value: '   ' } });
+    expect(screen.getByRole('button', { name: 'Submit Request' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Reason for exemption'), { target: { value: ' Legacy build ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Submit Request' }));
+    await waitFor(() => expect(createExemption).toHaveBeenCalledWith({
+      ruleId: 'r9', entityType: 'plugin', entityId: 'pipe-7', entityName: undefined, reason: 'Legacy build',
+    }));
+  });
+
   it('a refused request says so', async () => {
     createExemption.mockResolvedValue({ success: false, message: 'Rule not found' });
     render(<ExemptionManager />);

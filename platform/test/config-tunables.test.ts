@@ -119,7 +119,7 @@ describe('config tunables', () => {
 });
 
 describe('mode switches refuse garbage at boot', () => {
-  const KEYS = ['EMAIL_PROVIDER', 'TOKEN_SIGNING_MODE', 'PASSWORD_BREACH_CHECK', 'AUDIT_HEAD_EXPORT_LOCK_MODE', 'ASK_UI_MODE',
+  const KEYS = ['EMAIL_PROVIDER', 'TOKEN_SIGNING_MODE', 'PASSWORD_BREACH_CHECK', 'AUDIT_HEAD_EXPORT_LOCK_MODE', 'ASK_AGENT_ENABLED',
     'EMAIL_ENABLED', 'SMTP_SECURE', 'ADMIN_CONSOLES_ENABLED', 'CORS_CREDENTIALS', 'CORS_ORIGIN'] as const;
   const before = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
   afterEach(() => {
@@ -143,7 +143,8 @@ describe('mode switches refuse garbage at boot', () => {
   it('reads the remaining switches through the shared readers: garbage recorded, valid values honoured', async () => {
     Object.assign(process.env, {
       AUDIT_HEAD_EXPORT_LOCK_MODE: 'worm',
-      ASK_UI_MODE: 'help',
+      // The old mode value is not a boolean, so it is refused like any other.
+      ASK_AGENT_ENABLED: ['help', 'topics'].join('-'),
       EMAIL_ENABLED: 'maybe',
       SMTP_SECURE: 'sometimes',
       ADMIN_CONSOLES_ENABLED: 'nope',
@@ -151,15 +152,15 @@ describe('mode switches refuse garbage at boot', () => {
     });
     resetEnvProblems();
     const { config: bad } = await freshConfig('switch-garbage');
-    expect(bad.askUiMode).toBe('ask-agent');
+    expect(bad.askAgentEnabled).toBe(true);
     expect(bad.email.enabled).toBe(false);
-    for (const k of ['AUDIT_HEAD_EXPORT_LOCK_MODE', 'ASK_UI_MODE', 'EMAIL_ENABLED', 'SMTP_SECURE', 'ADMIN_CONSOLES_ENABLED', 'CORS_CREDENTIALS']) {
+    for (const k of ['AUDIT_HEAD_EXPORT_LOCK_MODE', 'ASK_AGENT_ENABLED', 'EMAIL_ENABLED', 'SMTP_SECURE', 'ADMIN_CONSOLES_ENABLED', 'CORS_CREDENTIALS']) {
       expect(envProblems().has(k)).toBe(true);
     }
 
     Object.assign(process.env, {
       AUDIT_HEAD_EXPORT_LOCK_MODE: 'NONE',
-      ASK_UI_MODE: 'Help-Topics',
+      ASK_AGENT_ENABLED: 'false',
       EMAIL_ENABLED: 'yes',
       SMTP_SECURE: 'on',
       ADMIN_CONSOLES_ENABLED: 'off',
@@ -168,14 +169,49 @@ describe('mode switches refuse garbage at boot', () => {
     });
     resetEnvProblems();
     const { config: ok } = await freshConfig('switch-valid');
-    expect(ok.askUiMode).toBe('help-topics');
+    expect(ok.askAgentEnabled).toBe(false);
     expect(ok.email.enabled).toBe(true);
     expect(ok.email.smtp.secure).toBe(true);
     expect(ok.adminConsolesEnabled).toBe(false);
     expect(ok.cors).toMatchObject({ credentials: false, origin: ['https://a.example', 'https://b.example'] });
-    for (const k of ['AUDIT_HEAD_EXPORT_LOCK_MODE', 'ASK_UI_MODE', 'EMAIL_ENABLED', 'SMTP_SECURE', 'ADMIN_CONSOLES_ENABLED', 'CORS_CREDENTIALS']) {
+    for (const k of ['AUDIT_HEAD_EXPORT_LOCK_MODE', 'ASK_AGENT_ENABLED', 'EMAIL_ENABLED', 'SMTP_SECURE', 'ADMIN_CONSOLES_ENABLED', 'CORS_CREDENTIALS']) {
       expect(envProblems().has(k)).toBe(false);
     }
+  });
+});
+
+// ASK_AGENT_ENABLED is parsed exactly like PLATFORM_MODEL_ENABLED: `true` or
+// `false`, nothing else. An old mode value or a loose boolean spelling is an
+// env problem the boot refuses, not a silent default.
+describe('ASK_AGENT_ENABLED is exactly true or false', () => {
+  const before = process.env.ASK_AGENT_ENABLED;
+  afterEach(() => {
+    if (before === undefined) delete process.env.ASK_AGENT_ENABLED; else process.env.ASK_AGENT_ENABLED = before;
+    resetEnvProblems();
+  });
+
+  it('defaults to true (the Ask agent is offered) when unset', async () => {
+    delete process.env.ASK_AGENT_ENABLED;
+    resetEnvProblems();
+    const { config: fresh } = await freshConfig('ask-agent-unset');
+    expect(fresh.askAgentEnabled).toBe(true);
+    expect(envProblems().has('ASK_AGENT_ENABLED')).toBe(false);
+  });
+
+  it.each(['true', 'false'])('accepts %s', async (raw) => {
+    process.env.ASK_AGENT_ENABLED = raw;
+    resetEnvProblems();
+    const { config: fresh } = await freshConfig(`ask-agent-${raw}`);
+    expect(fresh.askAgentEnabled).toBe(raw === 'true');
+    expect(envProblems().has('ASK_AGENT_ENABLED')).toBe(false);
+  });
+
+  it.each([['help', 'topics'].join('-'), 'ask-agent', 'TRUE', 'False', 'yes', '1', 'off'])('refuses %j at boot as an env problem', async (raw) => {
+    process.env.ASK_AGENT_ENABLED = raw;
+    resetEnvProblems();
+    await freshConfig(`ask-agent-bad-${raw}`);
+    expect(envProblems().get('ASK_AGENT_ENABLED')).toBe(`ASK_AGENT_ENABLED="${raw}" must be exactly true or false`);
+    expect(() => assertEnvValid()).toThrow(`ASK_AGENT_ENABLED="${raw}" must be exactly true or false`);
   });
 });
 

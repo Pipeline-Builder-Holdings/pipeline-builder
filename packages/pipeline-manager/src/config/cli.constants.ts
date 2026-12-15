@@ -91,7 +91,7 @@ export const ENV_VARS = {
   PLATFORM_PASSWORD: 'PLATFORM_PASSWORD',
   /** Plugin upload timeout in ms (positive integer). */
   UPLOAD_TIMEOUT_MS: 'UPLOAD_TIMEOUT_MS',
-  /** `provision` advisor provider / model when `--ai-provider` / `--ai-model` are not given. */
+  /** `provision` advisor provider / model when `--ai-provider` / `--model` are not given. */
   AI_PROVIDER: 'AI_PROVIDER',
   AI_MODEL: 'AI_MODEL',
   /** `synth` pipeline id when `--id` is not given (set on the CodeBuild synth). */

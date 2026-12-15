@@ -70,6 +70,10 @@ export default function PromotionsPage() {
   // Promotion open in the detail drawer — `?id=` so it's deep-linkable.
   const [detailId, setDetailId] = useDetailParam();
   const toast = useToast();
+  // Every viewer holds `billing:operate` (the page gate), but `can()` reports
+  // false for it in a read-only session: the list is a GET that session may
+  // make, while every control that writes — preview reach is a POST — needs `can`.
+  const canWrite = can('billing:operate');
 
   // Feature-off (BILLING_PROMOTIONS_ENABLED=false) surfaces as a 404 on list —
   // render an explainer instead of an unactionable error.
@@ -97,10 +101,10 @@ export default function PromotionsPage() {
         throw err;
       }
     },
-    // The page's own gate is `billing:operate` (the nav entry), so an Account Manager
-    // resolves it. Gating the FETCH on the superadmin flag instead meant the
-    // page rendered and stayed empty for the Role that was created to run it.
-    enabled: isAuthenticated && can('billing:operate'),
+    // The page's own gate is `billing:operate` (the nav entry), so every viewer
+    // may read. Gating the FETCH on `can()` left a read-only session an empty
+    // "No promotions" table.
+    enabled: isAuthenticated,
   });
 
   // ── Create ──────────────────────────────────────────────
@@ -338,11 +342,11 @@ export default function PromotionsPage() {
       render: (p) => (
         <div className="flex items-center justify-end gap-1">
           <Button variant="ghost" size="sm" onClick={() => setDetailId(p.id)} title="Details" aria-label="Details"><Info className="w-4 h-4" /></Button>
-          <Button variant="ghost" size="sm" onClick={() => doPreview(p)} title="Preview reach" aria-label="Preview reach"><Eye className="w-4 h-4" /></Button>
-          <Button variant="ghost" size="sm" onClick={() => openActivate(p)} title="Grant to existing eligible base" aria-label="Grant to existing eligible base"><Zap className="w-4 h-4" /></Button>
+          {canWrite && <Button variant="ghost" size="sm" onClick={() => doPreview(p)} title="Preview reach" aria-label="Preview reach"><Eye className="w-4 h-4" /></Button>}
+          {canWrite && <Button variant="ghost" size="sm" onClick={() => openActivate(p)} title="Grant to existing eligible base" aria-label="Grant to existing eligible base"><Zap className="w-4 h-4" /></Button>}
           <Button variant="ghost" size="sm" onClick={() => doSpend(p)} title="Spend rollup" aria-label="Spend rollup"><BarChart3 className="w-4 h-4" /></Button>
-          <Button variant="ghost" size="sm" onClick={() => openGrant(p)} title="Manual grant" aria-label="Manual grant"><Gift className="w-4 h-4" /></Button>
-          <Button variant="ghost" size="sm" onClick={() => (p.isActive ? setRevokeTarget(p) : reactivate(p))}>{p.isActive ? 'Revoke' : 'Activate'}</Button>
+          {canWrite && <Button variant="ghost" size="sm" onClick={() => openGrant(p)} title="Manual grant" aria-label="Manual grant"><Gift className="w-4 h-4" /></Button>}
+          {canWrite && <Button variant="ghost" size="sm" onClick={() => (p.isActive ? setRevokeTarget(p) : reactivate(p))}>{p.isActive ? 'Revoke' : 'Activate'}</Button>}
         </div>
       ),
     },
@@ -356,7 +360,7 @@ export default function PromotionsPage() {
       title="Promotions"
       subtitle="Rule-driven usage-credit campaigns"
       titleExtra={<Badge color="red">System Admin</Badge>}
-      actions={!notEnabled && (
+      actions={!notEnabled && canWrite && (
         <Button onClick={openCreate}><Plus className="w-4 h-4 mr-1" /> New promotion</Button>
       )}
     >

@@ -201,16 +201,18 @@ export const deployOperationsTopic: HelpTopic = {
           "content": "Make a role the db-backup ServiceAccount can assume, via EKS Pod Identity:"
         },
         {
-          "type": "text",
-          "content": "bash aws eks create-pod-identity-association \\ --cluster-name <cluster> --namespace pipeline-builder \\ --service-account db-backup --role-arn <role>"
+          "type": "code",
+          "content": "aws eks create-pod-identity-association \\\n  --cluster-name <cluster> --namespace pipeline-builder \\\n  --service-account db-backup --role-arn <role>",
+          "language": "bash"
         },
         {
           "type": "text",
           "content": "Or via IRSA, then uncomment the eks.amazonaws.com/role-arn annotation on the ServiceAccount in the manifest. Minimum policy:"
         },
         {
-          "type": "text",
-          "content": "json { \"Version\": \"2012-10-17\", \"Statement\": [ { \"Effect\": \"Allow\", \"Action\": [\"s3:PutObject\", \"s3:AbortMultipartUpload\"], \"Resource\": \"arn:aws:s3:::<backup-bucket>/*\" }, { \"Effect\": \"Allow\", \"Action\": [\"kms:GenerateDataKey\", \"kms:Encrypt\"], \"Resource\": \"<the bucket's KMS key ARN>\" } ] }"
+          "type": "code",
+          "content": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    { \"Effect\": \"Allow\",\n      \"Action\": [\"s3:PutObject\", \"s3:AbortMultipartUpload\"],\n      \"Resource\": \"arn:aws:s3:::<backup-bucket>/*\" },\n    { \"Effect\": \"Allow\",\n      \"Action\": [\"kms:GenerateDataKey\", \"kms:Encrypt\"],\n      \"Resource\": \"<the bucket's KMS key ARN>\" }\n  ]\n}",
+          "language": "json"
         },
         {
           "type": "text",
@@ -235,8 +237,9 @@ export const deployOperationsTopic: HelpTopic = {
           ]
         },
         {
-          "type": "text",
-          "content": "bash kubectl -n pipeline-builder create job --from=cronjob/db-backup db-backup-manual"
+          "type": "code",
+          "content": "kubectl -n pipeline-builder create job --from=cronjob/db-backup db-backup-manual",
+          "language": "bash"
         },
         {
           "type": "text",
@@ -377,8 +380,9 @@ export const deployOperationsTopic: HelpTopic = {
           ]
         },
         {
-          "type": "text",
-          "content": "sql ALTER USER \"$POSTGRES_USER\" WITH PASSWORD '<new>';"
+          "type": "code",
+          "content": "ALTER USER \"$POSTGRES_USER\" WITH PASSWORD '<new>';",
+          "language": "sql"
         },
         {
           "type": "text",
@@ -391,8 +395,9 @@ export const deployOperationsTopic: HelpTopic = {
           ]
         },
         {
-          "type": "text",
-          "content": "sql ALTER ROLE ecosystem_public_reader WITH PASSWORD '<new>'; -- as the superuser"
+          "type": "code",
+          "content": "ALTER ROLE ecosystem_public_reader WITH PASSWORD '<new>';   -- as the superuser",
+          "language": "sql"
         },
         {
           "type": "text",
@@ -1587,8 +1592,9 @@ export const deployOperationsTopic: HelpTopic = {
           ]
         },
         {
-          "type": "text",
-          "content": "bash kubectl -n pipeline-builder patch pvc postgres-data \\ -p '{\"spec\":{\"resources\":{\"requests\":{\"storage\":\"5Gi\"}}}}'"
+          "type": "code",
+          "content": "kubectl -n pipeline-builder patch pvc postgres-data \\\n  -p '{\"spec\":{\"resources\":{\"requests\":{\"storage\":\"5Gi\"}}}}'",
+          "language": "bash"
         },
         {
           "type": "text",

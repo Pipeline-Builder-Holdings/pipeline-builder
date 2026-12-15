@@ -62,6 +62,8 @@ export default function SharedReportPage() {
   useEffect(() => {
     if (!router.isReady) return;
     if (!token) { setState({ kind: 'gone' }); return; }
+    // A different link: the previous one's report must not stand in for it.
+    setState({ kind: 'loading' });
     const controller = new AbortController();
     let cancelled = false;
     void (async () => {

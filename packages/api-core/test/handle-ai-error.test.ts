@@ -17,7 +17,9 @@
 
 import { describe, it, expect, jest } from '@jest/globals';
 import type { Response } from 'express';
-import { AIConfigurationError, AIDisabledError, AIOutputInvalidError, AIProviderRequiredError, PlatformModelScheduledOffError } from '../src/errors/app-errors.js';
+import {
+  AIConfigurationError, AIDisabledError, AIOutputInvalidError, AIProviderRequiredError, AskScheduledOffError, PlatformModelScheduledOffError,
+} from '../src/errors/app-errors.js';
 import { handleAIError } from '../src/helpers/sse-helpers.js';
 import { ErrorCode } from '../src/types/error-codes.js';
 
@@ -230,5 +232,21 @@ describe('handleAIError — the Platform model\'s availability', () => {
     handleAIError(res, err, 'fallback', 'platform');
     expect(res.statusCode).toBe(503);
     expect(res.body.code).toBe('PLATFORM_MODEL_SCHEDULED_OFF');
+  });
+
+  it('ASK_SCHEDULED_OFF is a 503 with its own code and resumesAt, whoever\'s key it is', () => {
+    const err = new AskScheduledOffError('Ask runs 08:00-17:00 EST on Wednesday and Friday, and is off right now; back Wednesday at 08:00', '2026-12-16T13:00:00.000Z');
+    expect(err.name).toBe('AskScheduledOffError');
+    expect(err.statusCode).toBe(503);
+    expect(err.code).toBe(ErrorCode.ASK_SCHEDULED_OFF);
+    expect(err.details).toEqual({ resumesAt: '2026-12-16T13:00:00.000Z' });
+    for (const keySource of ['platform', 'org', 'request', undefined] as const) {
+      const res = mockRes();
+      handleAIError(res, err, 'fallback', keySource);
+      expect(res.statusCode).toBe(503);
+      expect(res.body.code).toBe('ASK_SCHEDULED_OFF');
+      expect(res.body.message).toBe(err.message);
+      expect(res.body.details).toEqual({ resumesAt: '2026-12-16T13:00:00.000Z' });
+    }
   });
 });

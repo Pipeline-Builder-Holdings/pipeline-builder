@@ -125,6 +125,24 @@ suite('organization AI config (real Mongo)', () => {
       await expect(organizationService.readAIProviderKey(orgId, 'amazon-bedrock')).resolves.toEqual({ apiKey: bedrockKey });
     });
 
+    it('refuses a region clear when a key + region landed under it (409), keeping the region', async () => {
+      const realFindOne = m.Organization.findOne.bind(m.Organization);
+      // Read "no key", then a concurrent save stores key + region before the clear lands.
+      const spy = jest.spyOn(m.Organization, 'findOne').mockImplementationOnce((...a: unknown[]) => {
+        const q = realFindOne(...a);
+        const lean = q.lean.bind(q);
+        q.lean = () => lean().then(async (doc: unknown) => {
+          await organizationService.updateAIConfig(orgId, { 'amazon-bedrock': bedrockKey, 'regions': { 'amazon-bedrock': 'eu-west-1' } });
+          return doc;
+        });
+        return q;
+      });
+      await expect(organizationService.updateAIConfig(orgId, { regions: { 'amazon-bedrock': null } })).rejects.toThrow('ORG_AI_CONFIG_CONFLICT');
+      spy.mockRestore();
+      await expect(organizationService.readAIProviderKey(orgId, 'amazon-bedrock'))
+        .resolves.toEqual({ apiKey: bedrockKey, region: 'eu-west-1' });
+    });
+
     it('rotates the encryption of a Bedrock key with a stored region', async () => {
       const { captureOrgSecrets, reencryptOrgSecrets } = await import('../src/services/secret-reencrypt.js');
       await organizationService.updateAIConfig(orgId, { 'amazon-bedrock': bedrockKey, 'regions': { 'amazon-bedrock': 'eu-west-1' } });
@@ -139,6 +157,13 @@ suite('organization AI config (real Mongo)', () => {
       await expect(organizationService.readAIProviderKey(orgId, 'amazon-bedrock'))
         .resolves.toEqual({ apiKey: bedrockKey, region: 'eu-west-1' });
     });
+  });
+
+  it('answers a missing body with the stored view, writing nothing', async () => {
+    await organizationService.updateAIConfig(orgId, { anthropic: 'k'.repeat(24) });
+    const view = await organizationService.updateAIConfig(orgId, undefined);
+    expect(view.providers.anthropic.configured).toBe(true);
+    expect(view.aiEnabled).toBe(true);
   });
 
   it('refuses a soft-deleted org', async () => {

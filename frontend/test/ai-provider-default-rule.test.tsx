@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Plan v4 §4b, the default-selection rule, on the AI pickers:
+ * The default-selection rule, on the AI pickers:
  *
  *  - the Platform model AVAILABLE (`default` non-null): it is preselected;
  *  - the Platform model disabled or outside its window (`default` null): nothing
@@ -81,7 +81,7 @@ beforeEach(() => {
   getAskAvailability.mockResolvedValue({ success: true, data: { available: true } });
 });
 
-describe('useAIProviders: the default (§4b)', () => {
+describe('useAIProviders: the default', () => {
   it('preselects the Platform model while it is available', async () => {
     getOrgAIConfig.mockResolvedValue(orgKeys({ anthropic: { configured: true } }));
     const { result } = renderHook(() => useAIProviders(async () => available as never));
@@ -192,6 +192,48 @@ describe('useAIProviders: window edges while a dialog is open', () => {
     await waitFor(() => expect(fetchServer).toHaveBeenCalledTimes(2), { timeout: 3000 });
     await flush();
     expect(result.current.selectedProvider).toBe('anthropic');
+  });
+});
+
+describe('useAIProviders: a re-read keeps the user\'s choices', () => {
+  const twoModels = { ...platform, models: [...platform.models, { id: 'us.anthropic.claude-sonnet-5-5', name: 'Claude Sonnet 5.5' }] };
+
+  it('a re-read (window focus) keeps the Platform model the user chose', async () => {
+    const w = { state: 'open', message: null, resumesAt: null, closesAt: '2099-01-01T12:00:00.000Z' };
+    const res = { success: true, data: { providers: [twoModels], default: platformDefault(w), window: w } };
+    const fetchServer = jest.fn<AnyFn>().mockResolvedValue(res);
+    const { result } = renderHook(() => useAIProviders(fetchServer as never));
+    await waitFor(() => expect(result.current.selectedModel).toBe('us.anthropic.claude-haiku-5-5'));
+    act(() => { result.current.setSelectedModel('us.anthropic.claude-sonnet-5-5'); });
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    await waitFor(() => expect(fetchServer).toHaveBeenCalledTimes(2));
+    await flush();
+    expect(result.current.selectedProvider).toBe('platform-bedrock');
+    expect(result.current.selectedModel).toBe('us.anthropic.claude-sonnet-5-5');
+  });
+
+  it('a key typed for an org-key provider is not sent once its field is collapsed', async () => {
+    getOrgAIConfig.mockResolvedValue(orgKeys({ openai: { configured: true } }));
+    const { result } = renderHook(() => useAIProviders(async () => disabled as never));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => { result.current.setSelectedProvider('openai'); });
+    act(() => { result.current.setShowKeyOverride(true); });
+    act(() => { result.current.setCustomApiKey('k'.repeat(24)); });
+    expect(result.current.credentials).toEqual({ apiKey: 'k'.repeat(24) });
+    // Collapsed: the picker says "Uses your organization's saved key" — so it must.
+    act(() => { result.current.setShowKeyOverride(false); });
+    expect(result.current.credentials).toEqual({});
+    expect(result.current.ready).toBe(true);
+  });
+
+  it('picking an org-key provider after a key-required one closes the key field', async () => {
+    getOrgAIConfig.mockResolvedValue(orgKeys({ openai: { configured: true } }));
+    const { result } = renderHook(() => useAIProviders(async () => disabled as never));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => { result.current.setSelectedProvider('anthropic'); });
+    expect(result.current.showKeyOverride).toBe(true);
+    act(() => { result.current.setSelectedProvider('openai'); });
+    expect(result.current.showKeyOverride).toBe(false);
   });
 });
 

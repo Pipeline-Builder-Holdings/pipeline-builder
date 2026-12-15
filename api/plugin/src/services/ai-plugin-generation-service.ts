@@ -7,7 +7,6 @@ import {
   asPromptData,
   cachedSystemPrompt,
   getAvailableProviders,
-  getProviderModels,
   outputFailure,
   streamText,
   tokenUsage,
@@ -20,7 +19,7 @@ import { z } from 'zod';
 
 import type { SimilarPlugin } from '../helpers/similar-plugins.js';
 
-export { getAvailableProviders, getProviderModels };
+export { getAvailableProviders };
 
 const logger = createLogger('ai-plugin-generation');
 

@@ -365,8 +365,9 @@ export const pluginPublishingTopic: HelpTopic = {
           ]
         },
         {
-          "type": "text",
-          "content": "bash # list what the setup load kept (system org) curl -s -H \"Authorization: Bearer $TOKEN\" https://$HOST/api/plugins/kept-setup-images | jq '.data.images[] | {id, pluginName, pluginVersion, refusalCode, expiresAt}' # after the fix or the waiver is in place curl -s -X POST -H \"Authorization: Bearer $TOKEN\" https://$HOST/api/plugins/kept-setup-images/$ID/promote"
+          "type": "code",
+          "content": "# list what the setup load kept (system org)\ncurl -s -H \"Authorization: Bearer $TOKEN\" https://$HOST/api/plugins/kept-setup-images | jq '.data.images[] | {id, pluginName, pluginVersion, refusalCode, expiresAt}'\n# after the fix or the waiver is in place\ncurl -s -X POST -H \"Authorization: Bearer $TOKEN\" https://$HOST/api/plugins/kept-setup-images/$ID/promote",
+          "language": "bash"
         },
         {
           "type": "list",

@@ -1052,7 +1052,7 @@ describe('POST /generate/from-url/stream', () => {
     expect(await getAiDraftStore().redeem(done.data.draftId!, { orgId: 'test-org', userId: 'test-user', feature: 'pipeline-generate' })).toBe('ok');
   });
 
-  it('skips done event but sends [DONE] when AI returns null output', async () => {
+  it('an empty final output ends the stream with an error event, settled as a failure — never a success with nothing in it', async () => {
     mockStreamPipelineConfig.mockReturnValue(createMockStreamResult( [{ project: 'app' }],
       null,
     ));
@@ -1062,23 +1062,17 @@ describe('POST /generate/from-url/stream', () => {
     await handler(req, res);
 
     const events = parseSseEvents(res.chunks);
-
-    // Should have analyzing, analyzed, partial events
     expect(events[0]).toEqual({ type: 'analyzing' });
     expect(events[1]).toEqual(expect.objectContaining({ type: 'analyzed' }));
     expect(events[2]).toEqual({ type: 'partial', data: { project: 'app' } });
+    expect(events.find((e: any) => e.type === 'done')).toBeUndefined();
+    expect(events).not.toContain('[DONE]');
+    // The same answer the JSON route gives for an empty output (AIEmptyOutputError).
+    expect(handleAIError).toHaveBeenCalledWith(res, expect.objectContaining({ name: 'AIEmptyOutputError' }), expect.any(String), 'platform');
+    expect(auditRows()).toEqual([expect.objectContaining({ outcome: 'failure', details: expect.objectContaining({ errorCode: 'AIEmptyOutputError' }) })]);
 
-    // Should NOT have a done event
-    const doneEvent = events.find((e: any) => e.type === 'done');
-    expect(doneEvent).toBeUndefined();
-
-    // But should still have [DONE] sentinel
-    expect(events[events.length - 1]).toBe('[DONE]');
-    expect(res.end).toHaveBeenCalled();
-
-    // Quota policy: a COMPLETED stream KEEPS the reserved aiCalls slot even when
-    // finalOutput is empty — the provider round-trip cost was incurred. No refund.
-    // (generate-plugin.ts is aligned to this same policy.)
+    // Quota policy: the request was SENT, so the slot is kept — the provider
+    // round-trip cost was incurred. No refund.
     expect(mockDecrementQuota).not.toHaveBeenCalled();
   });
 

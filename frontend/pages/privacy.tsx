@@ -14,7 +14,7 @@ import Link from 'next/link';
  * scripts, and every email is transactional, sent through Amazon SES.
  */
 
-const EFFECTIVE = 'October 12, 2026';
+const EFFECTIVE = 'December 14, 2026';
 const CONTACT = 'privacy@pipeline-builder.com';
 
 interface Section {
@@ -37,7 +37,7 @@ const SECTIONS: Section[] = [
         'Organization information: the organizations you belong to, your role, and invitations you send or receive.',
         'Content you provide: pipeline definitions, plugins, compliance rules, and other configuration you create in the service.',
         'Operational data: IP addresses, request and audit logs, and pipeline run records, used to operate and secure the service.',
-        'Billing information: if you subscribe through AWS Marketplace, the customer and entitlement identifiers AWS provides. We do not receive or store payment card details.',
+        'Billing information: if you pay by card, Stripe collects the card on its own hosted checkout page and sends us only the subscription and customer identifiers; if you subscribe through AWS Marketplace, the customer and entitlement identifiers AWS provides. We do not receive or store payment card details.',
       ],
     ],
   },
@@ -71,9 +71,9 @@ const SECTIONS: Section[] = [
       'We share information only as needed to run the service:',
       [
         'Amazon Web Services, which hosts the service and delivers our email.',
-        'AWS Marketplace, if you subscribe through it.',
+        'AWS Marketplace, if you subscribe through it, and Stripe, if you pay by card.',
         'Sign-in providers you choose to use, to authenticate you.',
-        'AI providers your organization configures with its own credentials, when you use AI features.',
+        'Amazon Bedrock, which runs the Platform model, and any AI provider your organization configures with its own credentials, when you use AI features.',
         'Authorities, when required by law or to protect the rights and safety of our users.',
       ],
       'Pipelines you build run in your own AWS account, under your control.',

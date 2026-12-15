@@ -10,7 +10,7 @@
  * counter per clock hour:
  *
  *  - **in Redis** when message has Redis (`REDIS_URL` / `REDIS_SENTINELS`, the
- *    same connection its SSE tickets use): one count shared by every replica;
+ *    same settings its SSE tickets use): one count shared by every replica;
  *  - **in-process, per replica** otherwise (a single-replica target), and while
  *    Redis errors: the cap then holds per replica rather than lifting.
  *

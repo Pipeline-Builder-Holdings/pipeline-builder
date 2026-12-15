@@ -17,6 +17,7 @@ import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
 import { triggerBlobDownload } from '@/lib/download';
 import type { ToolchainFixDto } from '@/types/toolchain';
+import { shellOwnsRefusal } from './shell-refusal';
 
 /** Why a candidate was refused, as the operator reads it (`error` codes of a needs_owner toolchain fix). */
 const REFUSAL_TEXT: Record<string, string> = {
@@ -96,22 +97,28 @@ export function ToolchainFixesCard({ allowed, canWrite, onPublished }: {
   }
 
   const decide = async (p: NonNullable<Pending>, token: string) => {
-    try {
+    const done = async () => {
       if (p.action === 'approve') {
-        await api.approveToolchainFix(p.fix.id, {}, token);
         toast.success(`Toolchain release ${p.fix.toRelease} published`);
         await onPublished();
       } else {
-        await api.rejectToolchainFix(p.fix.id, {}, token);
         toast.success(`Toolchain fix ${p.fix.toRelease} rejected`);
       }
+    };
+    try {
+      if (p.action === 'approve') await api.approveToolchainFix(p.fix.id, {}, token);
+      else await api.rejectToolchainFix(p.fix.id, {}, token);
     } catch (err) {
+      // The shell's: a replay that lands is reported and re-read like a direct success.
+      if (shellOwnsRefusal(err, () => { void done().then(() => read.refetch()); })) return;
       if (p.action === 'approve' && isRemediationOperatorOff(err)) setOperatorOff(true);
       else toast.error(formatError(err, p.action === 'approve' ? 'Could not publish the toolchain release' : 'Could not reject the toolchain fix'));
+      return;
     } finally {
       setPending(null);
       await read.refetch();
     }
+    await done();
   };
 
   const download = async (f: ToolchainFixDto) => {

@@ -611,19 +611,16 @@ function OrgIdentitySettings({ onSaved, readOnly = false }: { onSaved: () => Pro
 
 /**
  * Surfaces "this session started X ago" + a link to the sessions panel.
- * Sourced from the current access token's `iat` claim — no backend
- * round trip needed, and the value matches what Security → Sessions shows
- * for the active token.
+ * Sourced from the current access token's `auth_time` claim (the sign-in, which
+ * renewal never resets) — no backend round trip needed. Not `iat`: every
+ * silent refresh re-issues the token, so `iat` is the last refresh.
  */
 function SessionStartedRow() {
   const accessToken = api.getAccessToken();
   if (!accessToken) return null;
-  const decoded = decodeJwt(accessToken);
-  const iat = decoded?.payload && typeof (decoded.payload as { iat?: number }).iat === 'number'
-    ? (decoded.payload as { iat: number }).iat
-    : null;
-  if (iat === null) return null;
-  const issuedAt = iat * 1000;
+  const authTime = decodeJwt(accessToken)?.payload.auth_time;
+  if (typeof authTime !== 'number') return null;
+  const issuedAt = authTime * 1000;
   return (
     <Callout variant="neutral" icon={Clock}>
       Current session started{' '}

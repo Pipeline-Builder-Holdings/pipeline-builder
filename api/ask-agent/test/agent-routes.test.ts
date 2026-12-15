@@ -44,6 +44,9 @@ const stepCountIs = jest.fn((n: number) => n);
 let forcedCallSignal: AbortSignal | undefined;
 /** The Platform model's window (ai-core's own suite covers it). */
 const mockPlatformModelWindow = jest.fn<AnyFn>(() => ({ state: 'always-on', message: null, resumesAt: null, closesAt: null }));
+/** Ask's own window (ai-core `askWindow`). */
+const mockAskWindow = jest.fn<AnyFn>(() => ({ state: 'always-on', message: null, resumesAt: null, closesAt: null }));
+const ASK_CLOSED = { state: 'closed', message: 'Ask runs 08:00-17:00 EST on Wednesday and Friday, and is off right now; back Wednesday at 08:00', resumesAt: '2026-12-16T13:00:00.000Z', closesAt: null };
 const mockAiCallSignal = jest.fn((s?: AbortSignal, _ms?: number) => s ?? new AbortController().signal);
 jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipeline-builder/ai-core', {
   resolveOrgModelSelection: jest.fn(async () => ({ model: { id: 'model' }, provider: 'anthropic', modelId: 'claude-sonnet-5-5', keySource: 'platform' })),
@@ -52,6 +55,7 @@ jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipelin
   aiCallSettings: jest.fn((o: { signal?: AbortSignal; maxOutputTokens?: number; timeoutMs?: number }) => ({ abortSignal: forcedCallSignal ?? o.signal, maxOutputTokens: o.maxOutputTokens, maxRetries: 2 })),
   aiCallSignal: (s?: AbortSignal, ms?: number) => mockAiCallSignal(s, ms),
   platformModelWindow: (...a: unknown[]) => mockPlatformModelWindow(...a),
+  askWindow: (...a: unknown[]) => mockAskWindow(...a),
   // The history rules are ai-core's suite: a pass-through here.
   normalizeHistory: (h?: unknown[]) => h ?? [],
   aiUsageAuditDetails: (sel: { provider: string; modelId: string; keySource: string }, extra: { quotaSlot?: string; promptVersion?: string }) => ({ provider: sel.provider, model: sel.modelId, keySource: sel.keySource, quotaSlot: extra.quotaSlot, promptVersion: extra.promptVersion }),
@@ -167,6 +171,7 @@ beforeEach(() => {
   streamParts = [];
   forcedCallSignal = undefined;
   mockPlatformModelWindow.mockReturnValue({ state: 'always-on', message: null, resumesAt: null, closesAt: null });
+  mockAskWindow.mockReturnValue({ state: 'always-on', message: null, resumesAt: null, closesAt: null });
 });
 
 describe('POST /ask-agent/agent/stream', () => {
@@ -299,6 +304,34 @@ describe('POST /ask-agent/agent/stream', () => {
       expect.objectContaining({ action: 'ask.agent.turn', outcome: 'failure' }),
       'ask-agent',
     );
+  });
+});
+
+describe('POST /ask-agent/agent/stream outside Ask\'s own window', () => {
+  it.each([
+    ['no provider', {}],
+    ['a BYOK key', { provider: 'anthropic', apiKey: 'k'.repeat(24) }],
+  ])('refuses with 503 ASK_SCHEDULED_OFF (%s), before resolving a model, reserving or streaming', async (_label, extra) => {
+    mockAskWindow.mockReturnValue(ASK_CLOSED);
+    const aiCore = await import('@pipeline-builder/ai-core') as unknown as { resolveOrgModelSelection: jest.Mock<AnyFn> };
+    const apiCore = await import('@pipeline-builder/api-core') as unknown as { handleAIError: jest.Mock };
+    const res = mockRes();
+    await handler(mockReq({ query: 'help me', ...extra }), res);
+    expect(aiCore.resolveOrgModelSelection).not.toHaveBeenCalled();
+    expect(mockReserveQuota).not.toHaveBeenCalled();
+    expect(streamText).not.toHaveBeenCalled();
+    expect(apiCore.handleAIError).toHaveBeenCalledWith(
+      res,
+      expect.objectContaining({ statusCode: 503, code: 'ASK_SCHEDULED_OFF', message: ASK_CLOSED.message, details: { resumesAt: ASK_CLOSED.resumesAt } }),
+      expect.any(String),
+      undefined,
+    );
+  });
+
+  it('meters the refusal as outcome="ask_scheduled_off"', async () => {
+    mockAskWindow.mockReturnValue(ASK_CLOSED);
+    await handler(mockReq({ query: 'help me' }), mockRes());
+    expect(mockIncCounter).toHaveBeenCalledWith('ai_requests_total', expect.objectContaining({ route: 'agent', outcome: 'ask_scheduled_off', key_source: 'unresolved' }));
   });
 });
 

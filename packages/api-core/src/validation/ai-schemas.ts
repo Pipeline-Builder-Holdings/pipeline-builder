@@ -93,11 +93,15 @@ export const AIGenerateBodySchema = z.object({
     .min(1, 'A prompt with a natural language description is required')
     .max(MAX_PROMPT_LENGTH, `Prompt must be ${MAX_PROMPT_LENGTH} characters or fewer`),
 
-  /** AI provider identifier (e.g. "anthropic", "openai", "google"). */
-  provider: z.string().min(1, 'A provider is required (e.g., "anthropic", "openai", "google")').max(AI_PROVIDER_MAX),
+  /**
+   * AI provider identifier (e.g. "platform-bedrock", "anthropic"). Absent → the
+   * default rule: the Platform model while it is available, else 409
+   * `AI_PROVIDER_REQUIRED`.
+   */
+  provider: z.string().min(1, 'provider must not be empty').max(AI_PROVIDER_MAX).optional(),
 
-  /** AI model identifier (e.g. "claude-sonnet-5-5", "gpt-5.6-sol"). */
-  model: z.string().min(1, 'A model is required (e.g., "claude-sonnet-5-5", "gpt-5.6-sol")').max(AI_MODEL_MAX),
+  /** AI model identifier (e.g. "claude-sonnet-5-5"); absent → the provider's default. Only with `provider`. */
+  model: z.string().min(1, 'model must not be empty').max(AI_MODEL_MAX).optional(),
 
   /** Optional custom API key to override the server/org key for this request. */
   apiKey: z.string().min(1).max(AI_API_KEY_MAX).optional(),
@@ -252,11 +256,11 @@ export const AIGenerateFromUrlBodySchema = z.object({
   /** Git repository URL (HTTPS, SSH, or git@ format). */
   gitUrl: GitUrlSchema,
 
-  /** AI provider identifier (e.g. "anthropic", "openai", "google"). */
-  provider: z.string().min(1, 'A provider is required').max(AI_PROVIDER_MAX),
+  /** AI provider identifier; absent → the default rule (see {@link AIGenerateBodySchema}). */
+  provider: z.string().min(1, 'provider must not be empty').max(AI_PROVIDER_MAX).optional(),
 
-  /** AI model identifier (e.g. "claude-sonnet-5-5", "gpt-5.6-sol"). */
-  model: z.string().min(1, 'A model is required').max(AI_MODEL_MAX),
+  /** AI model identifier; absent → the provider's default. Only with `provider`. */
+  model: z.string().min(1, 'model must not be empty').max(AI_MODEL_MAX).optional(),
 
   /** Optional custom API key to override the server config. */
   apiKey: z.string().min(1).max(AI_API_KEY_MAX).optional(),

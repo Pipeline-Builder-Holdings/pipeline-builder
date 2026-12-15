@@ -415,8 +415,9 @@ export const runbookPostgresScalingTopic: HelpTopic = {
           "content": "Running:"
         },
         {
-          "type": "text",
-          "content": "bash kubectl exec -n pipeline-builder deploy/postgres -c postgres -- sh -c \\ 'psql -U \"$POSTGRES_USER\" -d postgres -c \"SHOW shared_buffers\" -c \"SHOW effective_cache_size\"'"
+          "type": "code",
+          "content": "kubectl exec -n pipeline-builder deploy/postgres -c postgres -- sh -c \\\n  'psql -U \"$POSTGRES_USER\" -d postgres -c \"SHOW shared_buffers\" -c \"SHOW effective_cache_size\"'",
+          "language": "bash"
         },
         {
           "type": "text",

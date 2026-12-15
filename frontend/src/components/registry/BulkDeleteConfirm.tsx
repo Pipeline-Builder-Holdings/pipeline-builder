@@ -15,9 +15,9 @@ interface BulkDeleteConfirmProps {
   refs: string[];
   onClose: () => void;
   /**
-   * Fires per-deletion as each tag completes so the parent can update the
-   * recent-actions panel + toast incrementally. The final boolean indicates
-   * whether ALL tags succeeded.
+   * Fires per-tag as each one settles so the parent can update the
+   * recent-actions panel + toast incrementally: the digest on success, the
+   * error on failure.
    */
   onProgress: (ref: string, digest?: string, error?: Error) => void;
   /** Fires once after the entire batch finishes (success or with partial failures). */

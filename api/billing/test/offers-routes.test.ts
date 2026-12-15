@@ -117,6 +117,7 @@ jest.unstable_mockModule('../src/models/subscription.js', () => ({
 }));
 
 const { createOfferRoutes } = await import('../src/routes/offers.js');
+const { config: billingConfig } = await import('../src/config.js');
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const router: any = createOfferRoutes();
@@ -257,6 +258,20 @@ describe('the manual trigger', () => {
     mockRunForAccount.mockResolvedValue(null);
     await call(handler('post', '/admin/offers/trigger/:orgId'), { params: { orgId: ' ACCT-1 ' } });
     expect(mockSubFindOne).toHaveBeenCalledWith({ orgId: 'acct-1', status: { $in: ['active', 'trialing', 'past_due'] } });
+  });
+
+  it('answers 503 SERVICE_UNAVAILABLE while offers are switched off, as billing-off does', async () => {
+    // The code is SERVICE_UNAVAILABLE, so the status must be the one it means:
+    // a 409 would read as a conflict the operator could resolve by retrying.
+    const was = billingConfig.offersEnabled;
+    (billingConfig as { offersEnabled: boolean }).offersEnabled = false;
+    try {
+      await call(handler('post', '/admin/offers/trigger/:orgId'), { params: { orgId: 'acct-1' } });
+    } finally {
+      (billingConfig as { offersEnabled: boolean }).offersEnabled = was;
+    }
+    expect(mockSendError).toHaveBeenCalledWith({}, 503, 'Offers are disabled on this deployment', 'SERVICE_UNAVAILABLE');
+    expect(mockRunForAccount).not.toHaveBeenCalled();
   });
 
   it('distinguishes "could not be evaluated" from "refused"', async () => {

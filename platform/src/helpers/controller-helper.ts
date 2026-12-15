@@ -282,7 +282,9 @@ export function requireMemberManagementScope(req: Request, res: Response): Membe
     forbid(req, res, 'active-org', 'Forbidden: an active organization is required');
     return null;
   }
-  return { isSuperAdmin: false, orgId };
+  // api-core's one spelling rule (see {@link isSameOrg}): an older token carrying
+  // a mixed-case 24-hex id still scopes to the org's lowercase id.
+  return { isSuperAdmin: false, orgId: normalizeOrgId(orgId) ?? orgId };
 }
 
 // Effective org access (org → team hierarchy)

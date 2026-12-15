@@ -116,3 +116,34 @@ it('a failed load does not also claim the org has no rules', async () => {
   expect(await screen.findByText(/rules down/)).toBeInTheDocument();
   expect(screen.queryByText(/No compliance rules found/)).not.toBeInTheDocument();
 });
+
+it('a filter change from a later page asks for page 1 only — never the new filter at the old offset', async () => {
+  getComplianceRules.mockResolvedValue({ success: true, data: { rules: [rule], pagination: { total: 60, limit: 25, offset: 0 } } });
+  render(<RuleList />);
+  expect(await screen.findByText('Compliance Rules (60)')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+  await waitFor(() => expect(getComplianceRules).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 25 })));
+
+  fireEvent.change(screen.getByRole('combobox', { name: 'Filter rules by target' }), { target: { value: 'pipeline' } });
+  await waitFor(() => expect(getComplianceRules).toHaveBeenLastCalledWith(expect.objectContaining({ target: 'pipeline', offset: 0 })));
+  const pipelineCalls = getComplianceRules.mock.calls.filter((c) => (c[0] as { target?: string }).target === 'pipeline');
+  expect(pipelineCalls).toHaveLength(1);
+});
+
+it('the Field column follows what the engine evaluates: conditions win over a leftover field', async () => {
+  getComplianceRules.mockResolvedValueOnce({
+    success: true,
+    data: {
+      rules: [
+        { ...rule, id: 'a', name: 'Multi', field: 'name', operator: 'eq', conditions: [{ field: 'a', operator: 'exists' }, { field: 'b', operator: 'exists' }] },
+        { ...rule, id: 'b', name: 'One', conditions: [{ field: 'a', operator: 'exists' }] },
+        { ...rule, id: 'c', name: 'Single', field: 'computeType', operator: 'eq', conditions: [] },
+      ],
+      pagination: { total: 3, limit: 20, offset: 0 },
+    },
+  });
+  render(<RuleList />);
+  expect(await screen.findByText('2 conditions')).toBeInTheDocument();
+  expect(screen.getByText('1 condition')).toBeInTheDocument();
+  expect(screen.getByText('computeType')).toBeInTheDocument();
+});

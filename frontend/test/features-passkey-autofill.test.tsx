@@ -31,7 +31,7 @@ const config = (passkeyAutofill: boolean) => ({
   success: true,
   data: {
     serviceFeatures: {}, supportAlias: 's@x', supportAliases: ['s@x'], deployTarget: 'local', adminConsolesEnabled: true,
-    askUiMode: 'ask-agent', tierPresets: {}, cli: { npmPackage: 'p', npmUrl: 'u' }, passkeyAutofill,
+    askAgentEnabled: true, tierPresets: {}, cli: { npmPackage: 'p', npmUrl: 'u' }, passkeyAutofill,
   },
 });
 

@@ -4,7 +4,7 @@
 /**
  * The single "Platform model" option in the three AI create surfaces (Git URL,
  * From prompt, plugin builder). It stands for the deployment's own model and is
- * the default while available (plan v4 §4b). Per surface:
+ * the default while available. Per surface:
  *  - the draft always goes straight to the service's Platform model
  *    (`platform-bedrock`) — never through the Ask agent, even when the agent
  *    lists the same Platform model;

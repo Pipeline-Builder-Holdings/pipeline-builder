@@ -558,7 +558,7 @@ export const REMOTE_AUDIT_ACTIONS = [
   // One AI generation of a pipeline / plugin draft (`/pipelines/generate*`,
   // `/plugins/generate*`), success or failure (incl. client abort). `details` carry
   // SAFE METADATA ONLY: the route, the prompt LENGTH, the shared AI usage block
-  // (`ai`: the provider and model that ANSWERED after any failover, `fallbackFrom`,
+  // (`ai`: the provider and model that served it,
   // whose key paid — `keySource` request/org/platform — tokens in/out/cached, the
   // prompt version, how the `aiCalls` slot settled) and the reservation's
   // `quota` view — never the prompt, the generated output, or a key.

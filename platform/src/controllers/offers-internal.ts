@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { PLATFORM_INTERNAL, createLogger, sendSuccess, getParam } from '@pipeline-builder/api-core';
+import { PLATFORM_INTERNAL, createLogger, getParam, isServicePrincipal, normalizeOrgId, sendError, sendSuccess } from '@pipeline-builder/api-core';
 import type { Request, Response } from 'express';
 import { expandOrgScope } from '../helpers/org-hierarchy.js';
 import { toOrgId } from '../helpers/org-id.js';
@@ -11,6 +11,9 @@ const logger = createLogger('offers-internal');
 
 /** The window (default 30 days, clamped to 1..365) is parsed by the endpoint's contract. */
 const { offerSeatActivity: SEAT_ACTIVITY } = PLATFORM_INTERNAL;
+
+/** An org id: the 24-hex ObjectId every org is stored under (lowercased first). */
+const ORG_ID = /^[a-f0-9]{24}$/;
 
 /**
  * GET /internal/offers/seat-activity/:orgId — seats held against members who
@@ -31,6 +34,8 @@ const { offerSeatActivity: SEAT_ACTIVITY } = PLATFORM_INTERNAL;
  * one seat. Each person is judged on their memberships across the subtree
  * TOGETHER — their latest `lastActiveAt` and their earliest `createdAt`.
  *
+ * SCOPED: the service token's org claim must equal `:orgId` (403 otherwise).
+ *
  * Three counts, so the caller can tell disengagement from onboarding:
  *   - `activeMembers` — a session inside the window (latest `lastActiveAt >= since`);
  *   - `newMembers` — JOINED the account inside the window (earliest
@@ -41,7 +46,13 @@ const { offerSeatActivity: SEAT_ACTIVITY } = PLATFORM_INTERNAL;
  *     the window and unused throughout it. The three are disjoint.
  */
 export async function getOrgSeatActivity(req: Request, res: Response): Promise<void> {
-  const orgId = getParam(req.params, 'orgId')!;
+  const orgId = normalizeOrgId(getParam(req.params, 'orgId'));
+  if (!orgId || !ORG_ID.test(orgId)) return sendError(res, 400, 'orgId must be an organization id');
+  // SCOPED to the path org, as the contract says: billing mints one token per
+  // tenant org, so a token minted for one org cannot read another's seat activity.
+  if (!isServicePrincipal(req) || normalizeOrgId(req.user?.organizationId) !== orgId) {
+    return sendError(res, 403, 'The service token must be scoped to the organization it asks about');
+  }
   // Never fails: an unreadable window falls back to the default, as it always has.
   const { windowDays } = SEAT_ACTIVITY.query!.parse(req.query ?? {});
   const since = new Date(Date.now() - windowDays * 24 * 60 * 60 * 1000);

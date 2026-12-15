@@ -123,4 +123,11 @@ describe('pageGateRefuses agrees with useAuthGuard', () => {
       isSuperAdmin: false, isOrgAdmin: true, hasPermission: () => true,
     })).toBe('systemAdmin');
   });
+  it('Audit activity is for org admins, as every one of its ops-center panels is', () => {
+    // ops-center marks every audit-store panel `adminOnly`: a member holding
+    // only `observability:read` got the page and then a 403 per panel.
+    const path = '/dashboard/observability/audit-activity';
+    expect(pageGateRefuses(path, { isSuperAdmin: false, isOrgAdmin: false, hasPermission: () => true })).toBe('admin');
+    expect(pageGateRefuses(path, { isSuperAdmin: false, isOrgAdmin: true, hasPermission: () => true })).toBeNull();
+  });
 });

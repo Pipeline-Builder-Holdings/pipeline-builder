@@ -1,6 +1,6 @@
 // GENERATED FROM docs/error-handling.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 42840ffacce45b918e52570b5538eef9312b7260bcee87706c1f8d140005d48e
+// SOURCE-SHA256: 691204d361efb699e23c84cf4b3fbfbe2b3b5591d641fed121db7687c8e0eaaf
 // SPDX-License-Identifier: Apache-2.0
 import { TriangleAlert } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -141,6 +141,11 @@ export const errorHandlingTopic: HelpTopic = {
               "PlatformModelScheduledOffError",
               "503",
               "PLATFORM_MODEL_SCHEDULED_OFF — the request named the Platform model outside its window (details.resumesAt)"
+            ],
+            [
+              "AskScheduledOffError",
+              "503",
+              "ASK_SCHEDULED_OFF — a question reached Ask outside its own schedule window (details.resumesAt), whatever the provider or key"
             ],
             [
               "AppError (base)",
@@ -314,6 +319,11 @@ export const errorHandlingTopic: HelpTopic = {
               "PLATFORM_MODEL_SCHEDULED_OFF",
               "503",
               "The request named the Platform model outside its schedule window (\"The platform model runs 07:45-17:00 EST, Monday to Friday, and is off right now; back at 07:45\"), with details.resumesAt. Nothing is reserved. A BYOK provider is never affected"
+            ],
+            [
+              "ASK_SCHEDULED_OFF",
+              "503",
+              "Ask only (POST /ask-agent, /ask-agent/stream, /ask-agent/agent/stream): the question arrived outside Ask's own schedule window (ASK_AGENT_SCHEDULE_*), for example \"Ask runs 08:00-17:00 EST on Wednesday and Friday, and is off right now; back Wednesday at 08:00\", with details.resumesAt. Refused whatever the provider or key, before anything is reserved or charged. Help topics stay available. Independent of the Platform model's window; pipeline and plugin generation are never affected"
             ],
             [
               "INTERNAL_ERROR (provider 401/403)",

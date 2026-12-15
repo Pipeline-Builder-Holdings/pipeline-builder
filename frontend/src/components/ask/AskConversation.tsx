@@ -26,7 +26,7 @@ interface AskConversationProps {
   sendBlocked: boolean;
   isReadOnly: boolean;
   /**
-   * No provider is chosen (no Platform model default, plan v4 §4b): say so
+   * No provider is chosen (no Platform model default): say so
    * before a turn is sent, with why (the window's message, may be empty). Null
    * when a provider is chosen.
    */

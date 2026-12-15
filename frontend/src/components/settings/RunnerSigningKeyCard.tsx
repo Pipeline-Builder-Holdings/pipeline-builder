@@ -31,7 +31,7 @@ export type KeyWrite =
   | { kind: 'key-revoke'; key: RunnerSigningKeyDto; confirm: string }
   | { kind: 'key-mode'; key: RunnerSigningKeyDto; mode: RunnerKeyMode };
 
-export type KeyWriteKind = KeyWrite['kind'];
+type KeyWriteKind = KeyWrite['kind'];
 
 export function isKeyWrite(p: { kind: string }): p is KeyWrite {
   return p.kind.startsWith('key-');

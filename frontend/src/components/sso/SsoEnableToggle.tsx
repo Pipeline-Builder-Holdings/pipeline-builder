@@ -32,15 +32,22 @@ export function SsoEnableToggle({
   const [error, setError] = useState<string | null>(null);
   const toast = useToast();
 
+  type IdpPatchResult = Awaited<ReturnType<typeof api.patchOwnOrgIdpConfig>>;
+  const applied = (res: IdpPatchResult | undefined) => {
+    if (!res) return;
+    if (res.data?.config) onSaved(res.data.config);
+    showIdpSaveWarnings(res, toast);
+  };
+
   // The switch shows the stored value until the PATCH lands, so it is locked
   // meanwhile: a second click would open another step-up and send it again.
   const write = useMutation({
     fn: (next: boolean, stepUpToken: string) => api.patchOwnOrgIdpConfig(orgId, { enabled: next }, stepUpToken),
     scopeKey: orgId,
-    onSuccess: (res) => {
-      if (res.data?.config) onSaved(res.data.config);
-      showIdpSaveWarnings(res, toast);
-    },
+    onSuccess: (res) => applied(res),
+    // A token that raced its expiry is refused again and the global dialog
+    // replays the PATCH: its config is the switch's new state too.
+    onStepUpResumed: (replay) => applied(replay as IdpPatchResult | undefined),
     onError: (err, _message, next) => setError(formatError(err, next ? 'Could not enable single sign-on' : 'Could not disable single sign-on')),
   });
 

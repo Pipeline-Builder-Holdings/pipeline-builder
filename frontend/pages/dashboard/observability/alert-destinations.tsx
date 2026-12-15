@@ -41,9 +41,9 @@ import { formatError } from '@/lib/constants';
  * Multi-tenant alerting routes Alertmanager webhooks to the platform's
  * alert-relay, which looks up destinations here for the firing alert's
  * `org_id` label and fans out to each one. Operators register their Slack
- * incoming-webhook URLs (or generic HTTPS webhooks, or opt into in-app)
- * here; the platform never logs or returns the raw target back — only a
- * masked `••••XXXX` preview.
+ * incoming-webhook URLs, generic HTTPS webhooks or email recipients here
+ * (in-app is listed but not yet delivered); the platform never logs or
+ * returns a webhook URL back — only a masked `••••XXXX` preview.
  *
  * Viewing destinations requires `observability:read` (Members hold it per the
  * catalog). Managing destinations (add / edit / delete / send-test) is an
@@ -128,7 +128,7 @@ export default function AlertDestinationsPage() {
       render: (d) => (
         <div className="flex items-center gap-2">
           <CopyableId value={d.orgId ?? '(unknown)'} size="sm" />
-          {d.orgId && <Link href={`/dashboard/admin/orgs/${d.orgId}`} className="action-link text-xs">detail</Link>}
+          {d.orgId && <Link href={`/dashboard/admin/orgs/${encodeURIComponent(d.orgId)}`} className="action-link text-xs">detail</Link>}
         </div>
       ),
     },
@@ -184,7 +184,7 @@ export default function AlertDestinationsPage() {
       title="Alert destinations"
       subtitle={viewingAll
         ? 'Cross-tenant view — read-only. Destinations are owned by each org’s admins.'
-        : "Where this org's alerts go: Slack webhooks, generic HTTPS webhooks, or in-app messages."}
+        : "Where this org's alerts go: Slack webhooks, generic HTTPS webhooks, or email."}
       titleExtra={viewingAll ? <Badge color="red">System Admin</Badge> : undefined}
       actions={
         <div className="flex items-center gap-2">

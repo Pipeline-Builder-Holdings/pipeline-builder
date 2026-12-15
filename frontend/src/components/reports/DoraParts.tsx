@@ -47,7 +47,6 @@ export function DoraCountingNote() {
   );
 }
 
-/** Format a DORA reporting window as e.g. "Jun 27 – Jul 27, 2026". Invalid dates → "". */
 /**
  * Scorecard letter-grade → badge palette (shared by ScorecardCard and the
  * org-wide ScorecardTab so the grade colors can't drift between the two views).
@@ -87,7 +86,7 @@ function windowDay(bound: string, isEnd: boolean, opts: Intl.DateTimeFormatOptio
   }
 }
 
-/** `Dec 2 – Dec 8, 2026` for a DORA window; `tz` is the reporting zone its bounds were cut in. */
+/** `Dec 2 – Dec 8, 2026` for a DORA window ('' for invalid bounds); `tz` is the reporting zone its bounds were cut in. */
 export function fmtWindow(window?: { from: string; to: string }, tz?: string): string {
   if (!window) return '';
   const fromStr = windowDay(window.from, false, { month: 'short', day: 'numeric' }, tz);
@@ -138,7 +137,6 @@ interface DoraCardProps {
   tooltip?: string;
 }
 
-/** A single DORA metric card with an optional performance-level badge + tooltip. */
 /** Shared level-badge pill for a DORA metric. Returns null for an unrated level. */
 export function DoraLevelBadge({ level, n }: { level: DoraLevel; n?: number }) {
   const badge = doraLevelBadge(level, n);
@@ -150,6 +148,7 @@ export function DoraLevelBadge({ level, n }: { level: DoraLevel; n?: number }) {
   );
 }
 
+/** A single DORA metric card with an optional performance-level badge + tooltip. */
 export function DoraCard({ label, value, sub, delta, level = null, n, tooltip }: DoraCardProps) {
   // When a tooltip is present the card becomes a focusable group so keyboard
   // and screen-reader users reach the caveat: `tabIndex` lets the shared

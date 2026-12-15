@@ -173,25 +173,6 @@ describe('resumeDefinition', () => {
   });
 });
 
-describe('the entitlement lapse and resume legs', () => {
-  it('pauses every active definition in the org and returns them', async () => {
-    tx.queue([{ id: 'def-1' }, { id: 'def-2' }]);
-    const paused = await store.pauseDefinitionsForOrg(ORG, 'entitlement');
-    expect(paused).toHaveLength(2);
-    const q = tx.of('update')[0];
-    expect(q?.whereSql()).toContain('is_active');
-    expect((q?.arg('set') as Record<string, unknown>).pausedReason).toBe('entitlement');
-  });
-
-  it('finds paused definitions BY REASON, so a resume cannot cross causes', async () => {
-    tx.queue([]);
-    await store.definitionsPausedFor(ORG, 'entitlement');
-    // Scoped to the reason on purpose: re-subscribing must not un-pause a definition
-    // whose OWNER was deactivated, which is a different problem with a different fix.
-    expect(tx.of('select')[0]?.whereSql()).toContain('paused_reason');
-  });
-});
-
 describe('setNextRun', () => {
   it('writes the schedule without claiming anything', async () => {
     tx.queue([]);

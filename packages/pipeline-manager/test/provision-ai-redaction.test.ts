@@ -13,9 +13,10 @@ jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipelin
   generateText,
   resolveModel,
   getProviderModels,
+  Output: { object: (spec: unknown) => spec },
 }));
 
-const { diagnoseFailure, redactForAi } = await import('../src/agent/ai.js');
+const { aiProviderProblem, diagnoseFailure, parseGoal, redactForAi } = await import('../src/agent/ai.js');
 
 describe('redactForAi', () => {
   it('empties the account field of an ARN, keeping its segment count', () => {
@@ -150,8 +151,117 @@ describe('--ai-provider bedrock runs the Platform model on Amazon Bedrock (the d
       expect(printed).toMatch(/platform-bedrock/);
       expect(printed).toMatch(/AWS_REGION/);
       expect(printed).toMatch(/AI_BEDROCK_PROFILES/);
+      // The provision flag is `--model`; there is no `--ai-model`.
+      expect(printed).toMatch(/--model\b/);
+      expect(printed).not.toMatch(/--ai-model/);
     } finally {
       warn.mockRestore();
     }
+  });
+});
+
+describe('the Platform model default outside the US', () => {
+  const saved = { ...process.env };
+  afterAll(() => {
+    process.env = saved;
+  });
+
+  it('keeps Sonnet 5.5 in the region\'s own geography, not the first profile', async () => {
+    for (const k of ['PLATFORM_MODEL_ENABLED', 'AI_BEDROCK_PROFILES', 'AI_PROVIDER', 'AI_MODEL', 'AWS_DEFAULT_REGION', 'CDK_DEFAULT_REGION']) delete process.env[k];
+    process.env.AWS_REGION = 'eu-west-1';
+    generateText.mockReset();
+    generateText.mockResolvedValue({ text: 'cause' } as never);
+    resolveModel.mockReset();
+    resolveModel.mockImplementation((provider: string, id: string) => ({ provider, id }));
+    getProviderModels.mockReset();
+    getProviderModels.mockImplementation(() => [{ id: 'eu.anthropic.claude-haiku-5-5' }, { id: 'eu.anthropic.claude-sonnet-5-5' }]);
+    await diagnoseFailure('CREATE_FAILED', { provider: 'bedrock' });
+    expect(resolveModel).toHaveBeenCalledWith('platform-bedrock', 'eu.anthropic.claude-sonnet-5-5');
+  });
+
+  it('treats an empty PLATFORM_MODEL_ENABLED as unset', async () => {
+    for (const k of ['AI_BEDROCK_PROFILES', 'AI_PROVIDER', 'AI_MODEL']) delete process.env[k];
+    process.env.AWS_REGION = 'eu-west-1';
+    process.env.PLATFORM_MODEL_ENABLED = '';
+    resolveModel.mockReset();
+    let atResolve: string | undefined;
+    resolveModel.mockImplementation((provider: string, id: string) => {
+      atResolve = process.env.PLATFORM_MODEL_ENABLED;
+      return { provider, id };
+    });
+    await diagnoseFailure('CREATE_FAILED', { provider: 'bedrock' });
+    expect(atResolve).toBe('true');
+  });
+
+  it('names PLATFORM_MODEL_ENABLED when the environment turned the Platform model off', async () => {
+    process.env.PLATFORM_MODEL_ENABLED = 'false';
+    resolveModel.mockReset();
+    resolveModel.mockImplementation(() => { throw new Error('AI provider "platform-bedrock" is not configured (disabled).'); });
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      await diagnoseFailure('CREATE_FAILED', { provider: 'bedrock' });
+      const printed = warn.mock.calls.map((c) => String(c[0])).join('\n');
+      expect(printed).toMatch(/PLATFORM_MODEL_ENABLED=false/);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
+describe('a model call that fails says so', () => {
+  const saved = { ...process.env };
+  afterAll(() => {
+    process.env = saved;
+  });
+
+  it('diagnoseFailure warns with the (redacted) reason instead of returning null silently', async () => {
+    process.env.XAI_API_KEY = 'x'.repeat(24);
+    delete process.env.AI_MODEL;
+    resolveModel.mockReset();
+    resolveModel.mockImplementation((provider: string, id: string) => ({ provider, id }));
+    generateText.mockReset();
+    generateText.mockRejectedValue(new Error('AccessDeniedException: arn:aws:iam::123456789012:role/x is not authorized') as never);
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      await expect(diagnoseFailure('CREATE_FAILED', { provider: 'xai' })).resolves.toBeNull();
+      const printed = warn.mock.calls.map((c) => String(c[0])).join('\n');
+      expect(printed).toMatch(/AccessDeniedException/);
+      expect(printed).toMatch(/xai/);
+      expect(printed).not.toMatch(/123456789012/);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('parseGoal warns too', async () => {
+    process.env.GOOGLE_GENERATIVE_AI_API_KEY = 'g'.repeat(24);
+    generateText.mockReset();
+    generateText.mockRejectedValue(new Error('API key not valid') as never);
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      await expect(parseGoal('deploy to eks', { provider: 'google' })).resolves.toBeNull();
+      const printed = warn.mock.calls.map((c) => String(c[0])).join('\n');
+      expect(printed).toMatch(/API key not valid/);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
+describe('aiProviderProblem', () => {
+  it('accepts every key provider and the bedrock alias', () => {
+    for (const p of ['anthropic', 'openai', 'google', 'xai', 'bedrock', 'platform-bedrock', undefined]) {
+      expect(aiProviderProblem({ provider: p })).toBeNull();
+    }
+  });
+
+  it('refuses amazon-bedrock (a customer key the CLI never reads) and points at bedrock', () => {
+    expect(aiProviderProblem({ provider: 'amazon-bedrock' })).toMatch(/--ai-provider bedrock/);
+  });
+
+  it('refuses an unknown provider, listing the supported ones', () => {
+    const problem = aiProviderProblem({ provider: 'antrhopic' });
+    expect(problem).toMatch(/antrhopic/);
+    expect(problem).toMatch(/anthropic\|openai\|google\|xai\|bedrock/);
   });
 });

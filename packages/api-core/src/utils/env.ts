@@ -64,7 +64,7 @@ function recordProblem(name: string, message: string): void {
 
 /**
  * Record a problem no single reader can see — a combination of settings that
- * cannot run together (a platform cloud key beside the Platform model, a schedule
+ * cannot run together (a platform cloud key in a service, a schedule
  * on a disabled model). Same contract as a reader's own record: the first message
  * per name wins, and {@link assertEnvValid} refuses the boot with it. Never put a
  * secret VALUE in `message`; name the variable.

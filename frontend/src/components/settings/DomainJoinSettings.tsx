@@ -92,6 +92,18 @@ export function DomainJoinSettings({ orgId, readOnly = false }: { orgId: string;
   // The share change awaiting its step-up (the domain and the value to set).
   const [pendingShare, setPendingShare] = useState<{ domain: OrgDomainDto; shared: boolean } | null>(null);
 
+  // The settings page stays mounted across an org switch, so a new `orgId`
+  // arrives in place: drop the previous org's typed domain, error and any open
+  // share / remove confirmation — confirming one would act on that org's
+  // domain id under this org.
+  const [seededFor, setSeededFor] = useState(orgId);
+  const orgSwitched = seededFor !== orgId;
+  if (orgSwitched) {
+    setSeededFor(orgId);
+    setNewDomain('');
+    setPendingShare(null);
+  }
+
   // The domains. Join requests are their own paged read (JoinRequestsPanel).
   const read = useFetch(
     async (signal): Promise<{ domains: OrgDomainDto[]; entitled: boolean }> => {
@@ -140,6 +152,11 @@ export function DomainJoinSettings({ orgId, readOnly = false }: { orgId: string;
     (e) => form.setError(formatError(e)),
   );
   const locked = form.loading || del.loading || readOnly;
+  // On an org switch, the previous org's error and open remove confirmation go too.
+  if (orgSwitched) {
+    form.reset();
+    del.close();
+  }
 
   // The anchor wrapper carries `tabIndex={-1}` because `useUrlTab` FOCUSES the
   // fragment's target: a keyboard user following "Verify a domain" then arrives

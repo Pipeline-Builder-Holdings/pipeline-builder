@@ -5,7 +5,7 @@
  * The Ask drawer's HELP-TOPICS surface — the two ways the question box is
  * replaced by the docs, which are deliberately different things:
  *
- *   1. `ASK_UI_MODE=help-topics` — this deployment never offers the agent.
+ *   1. `ASK_AGENT_ENABLED=false` — this deployment never offers the agent.
  *      Nothing is wrong, so there must be NO outage notice: telling someone the
  *      assistant is unavailable, when it was switched off on purpose, produces
  *      a support ticket about a working system.
@@ -31,10 +31,10 @@ import { BookOpen } from 'lucide-react';
 jest.mock('@/hooks/useAuthGuard', () => require('./helpers/pageMocks').authGuardModule());
 
 /** Driven per test; the panel reads it synchronously from `/config`. */
-let askUiMode = 'ask-agent';
+let askAgentEnabled = true;
 jest.mock('@/hooks/useFeatures', () => ({
   __esModule: true,
-  useFeatures: () => ({ askUiMode, isLoaded: true, isEnabled: () => true }),
+  useFeatures: () => ({ askAgentEnabled, isLoaded: true, isEnabled: () => true }),
 }));
 
 const getAskAvailability = jest.fn<AnyFn>();
@@ -71,15 +71,15 @@ import { AskPanel } from '../src/components/ask/AskPanel';
 
 beforeEach(() => {
   jest.clearAllMocks();
-  askUiMode = 'ask-agent';
+  askAgentEnabled = true;
   getAskAvailability.mockResolvedValue({ success: true, data: { available: true } });
   getAskProviders.mockResolvedValue({ success: true, data: { providers: [] } });
   getOrgAIConfig.mockResolvedValue({ success: true, data: {} });
 });
 
-describe('Ask drawer — ASK_UI_MODE=help-topics', () => {
+describe('Ask drawer — ASK_AGENT_ENABLED=false (help topics only)', () => {
   it('shows topics instead of the question box', async () => {
-    askUiMode = 'help-topics';
+    askAgentEnabled = false;
     render(<AskPanel onClose={jest.fn<AnyFn>()} />);
 
     expect(await screen.findByPlaceholderText('Search help topics…')).toBeInTheDocument();
@@ -89,7 +89,7 @@ describe('Ask drawer — ASK_UI_MODE=help-topics', () => {
   });
 
   it('says nothing about an outage, because there is none', async () => {
-    askUiMode = 'help-topics';
+    askAgentEnabled = false;
     render(<AskPanel onClose={jest.fn<AnyFn>()} />);
     await screen.findByPlaceholderText('Search help topics…');
     expect(screen.queryByText(/switched off|unavailable|not responding/i)).not.toBeInTheDocument();
@@ -98,7 +98,7 @@ describe('Ask drawer — ASK_UI_MODE=help-topics', () => {
   it('does not probe availability at all', async () => {
     // Nothing would act on the answer, and the route is gated on an entitlement
     // this surface does not need.
-    askUiMode = 'help-topics';
+    askAgentEnabled = false;
     render(<AskPanel onClose={jest.fn<AnyFn>()} />);
     await screen.findByPlaceholderText('Search help topics…');
     expect(getAskAvailability).not.toHaveBeenCalled();

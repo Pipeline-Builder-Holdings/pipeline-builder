@@ -19,7 +19,7 @@ import {
   PLATFORM_ENV_KEY_VARS, MAX_TIMER_MS,
   bedrockDefaultProfiles, envInt, envParsed, envStr, isUsableTimeZone, readConfigTree, recordEnvProblem,
 } from '@pipeline-builder/api-core';
-import { parsePlatformModelSchedule } from './platform-model-window.js';
+import { parseSchedule } from './schedule-window.js';
 
 /** `true` | `false`, exactly; unset → `def`. */
 function exactBool<T extends boolean | null>(name: string, def: T): boolean | T {
@@ -101,16 +101,43 @@ export const aiCoreConfig: AiCoreConfig = {
     },
     schedule: {
       get enabled() { return exactBool('PLATFORM_MODEL_SCHEDULE_ENABLED', null); },
-      get timeZone() {
-        return envParsed('PLATFORM_MODEL_SCHEDULE_TIMEZONE', 'America/New_York', (raw) => {
-          if (!isUsableTimeZone(raw)) throw new Error('must be an IANA time zone (e.g. America/New_York)');
-          return raw;
-        });
-      },
+      get timeZone() { return timeZoneSetting('PLATFORM_MODEL_SCHEDULE_TIMEZONE'); },
       get up() { return envStr('PLATFORM_MODEL_SCHEDULE_UP', '').trim(); },
       get down() { return envStr('PLATFORM_MODEL_SCHEDULE_DOWN', '').trim(); },
     },
   },
+};
+
+/** An IANA zone setting; default America/New_York. */
+function timeZoneSetting(name: string): string {
+  return envParsed(name, 'America/New_York', (raw) => {
+    if (!isUsableTimeZone(raw)) throw new Error('must be an IANA time zone (e.g. America/New_York)');
+    return raw;
+  });
+}
+
+export interface AskScheduleConfig {
+  /** `ASK_AGENT_SCHEDULE_ENABLED`, exactly true|false; unset = false (Ask available at all times). */
+  readonly enabled: boolean;
+  /** `ASK_AGENT_SCHEDULE_TIMEZONE` (IANA), default America/New_York. */
+  readonly timeZone: string;
+  /** `ASK_AGENT_SCHEDULE_UP`, `M H * * <dow>`. */
+  readonly up: string;
+  /** `ASK_AGENT_SCHEDULE_DOWN`, `M H * * <dow>`. */
+  readonly down: string;
+}
+
+/**
+ * Ask's own schedule (`ASK_AGENT_SCHEDULE_*`), separate from the Platform model's. Only
+ * ask-agent reads it, so it is NOT part of {@link aiCoreConfig}: another service's
+ * {@link readEveryAiCoreSetting} never reads it. ask-agent records its problems
+ * with `recordAskScheduleProblems`.
+ */
+export const askScheduleConfig: AskScheduleConfig = {
+  get enabled() { return exactBool('ASK_AGENT_SCHEDULE_ENABLED', false); },
+  get timeZone() { return timeZoneSetting('ASK_AGENT_SCHEDULE_TIMEZONE'); },
+  get up() { return envStr('ASK_AGENT_SCHEDULE_UP', '').trim(); },
+  get down() { return envStr('ASK_AGENT_SCHEDULE_DOWN', '').trim(); },
 };
 
 /**
@@ -166,7 +193,7 @@ function recordPlatformModelProblems(): void {
       recordEnvProblem('PLATFORM_MODEL_SCHEDULE_ENABLED', 'PLATFORM_MODEL_SCHEDULE_ENABLED must be set (true or false) when PLATFORM_MODEL_ENABLED=true');
     }
   } else if (schedule) {
-    const parsed = parsePlatformModelSchedule(pm.schedule.up, pm.schedule.down);
+    const parsed = parseSchedule(pm.schedule.up, pm.schedule.down, 'PLATFORM_MODEL_SCHEDULE');
     if (!parsed.ok) recordEnvProblem(parsed.setting, parsed.problem);
   }
 }

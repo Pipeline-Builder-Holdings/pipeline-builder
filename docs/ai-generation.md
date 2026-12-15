@@ -54,6 +54,14 @@ Your organization's saved keys are never picked for you, and a failed call is ne
 
 **Ask** runs on the Platform model while it is available. While it is not, the panel opens on the help topics with the reason and a **Use an AI provider** button, which opens the model settings with no provider selected; you can send once a provider and key (and region) are set.
 
+**Ask's own schedule.** An operator can also give Ask a weekly window of its own (`ASK_AGENT_SCHEDULE_*`; see [Environment variables](environment-variables.md#asks-schedule-window-every-target)), independent of the Platform model's, each with its own time zone. For example, the Platform model can run Monday to Friday while Ask runs only on Wednesday and Friday. It is off by default, so Ask is available 24/7.
+
+- **Outside Ask's window, questions are not offered at all**, whatever the provider or key. The panel opens on the help topics with the message, for example "Ask runs 08:00-17:00 EST on Wednesday and Friday, and is off right now; back Wednesday at 08:00", and offers no **Use an AI provider** button. A question sent anyway is refused with `503 ASK_SCHEDULED_OFF` (with `details.resumesAt`), and nothing is reserved or charged.
+- **Help topics are always available.** They call no model, so neither schedule hides them.
+- **Inside Ask's window, the Platform model's window still applies on top.** Ask answers on the Platform model only while that window is open too; otherwise you pick a provider and key as above.
+- **At the window's edges** the open panel re-reads its availability. When Ask closes during a session, Send is blocked and the notice shown; an answer already streaming finishes.
+- **Pipeline and plugin create dialogs and the offers sentiment read are not affected by Ask's schedule.** They follow only the Platform model's.
+
 **Background features** have no picker. Stakeholder-report AI summaries are drafted only on a key your organization saved, for the provider the report names (chosen when drafting by hand, or set as the report's `aiProvider` for scheduled runs), with that provider's catalog default model. They never use the Platform model and never switch to another provider. With no provider set, or its key removed, the lead is asked to write the summary. The offers sentiment read is the platform's own: it sends masked support-ticket text to the Platform model (inside the platform's AWS account or cluster), charges no customer, and only ever holds an offer back. An operator turns it off with `OFFERS_SENTIMENT_ENABLED=false`.
 
 ## Use your own Amazon Bedrock API key

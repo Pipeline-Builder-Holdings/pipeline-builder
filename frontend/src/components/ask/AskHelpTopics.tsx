@@ -13,7 +13,7 @@ import { useHelpSearch } from '@/lib/help/use-help-search';
 export interface AskHelpTopicsProps {
   /**
    * The explanation to show above the topics, already a full sentence. Absent
-   * when the deployment simply runs in `help-topics` mode, where there is no
+   * when the deployment simply runs with ASK_AGENT_ENABLED=false, where there is no
    * outage to explain and a notice would only add noise.
    */
   notice?: string;
@@ -21,7 +21,7 @@ export interface AskHelpTopicsProps {
   temporary?: boolean;
   /**
    * Offered when the Platform model is the only thing missing (own-key-only,
-   * scheduled off, unreachable): opens the agent with the model settings open
+   * scheduled off): opens the agent with the model settings open
    * and no provider preselected, so a reader with their organization's saved key
    * or their own is not stuck on the docs.
    */
@@ -36,7 +36,7 @@ export interface AskHelpTopicsProps {
  * Shown in two situations, which read differently to the user and so are
  * distinguished by `notice`:
  *
- *   1. `ASK_UI_MODE=help-topics` — the deployment never offers the agent. No
+ *   1. `ASK_AGENT_ENABLED=false` — the deployment never offers the agent. No
  *      notice: nothing is wrong, and saying "the assistant is unavailable"
  *      about a deliberate configuration invites a support ticket.
  *   2. The agent is enabled but cannot answer right now on the Platform model —

@@ -8,7 +8,7 @@
  */
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import type { AnyFn } from './helpers/mock-fn';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { pageToast } from './helpers/pageMocks';
 import { ApiError } from '../src/lib/api/errors';
@@ -106,6 +106,23 @@ describe('VulnRescanPanel', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Run now' }));
     fireEvent.click(within(screen.getByTestId('step-up')).getByRole('button', { name: 'Verify step-up' }));
     expect(await screen.findByText(/too soon/)).toBeInTheDocument();
+  });
+
+  it('enables Run now again once the 15-minute limit has passed, without a reload', async () => {
+    // The server names the instant; the card used to keep the button disabled
+    // ("allowed at 09:20") long after 09:20, until someone reloaded the page.
+    jest.useFakeTimers();
+    try {
+      api.getVulnRescanStatus.mockResolvedValue(ok({ ...STATUS, nextRequestAllowedAt: new Date(Date.now() + 10 * 60_000).toISOString() }));
+      render(<VulnRescanPanel can={canAll} />);
+      const run = await screen.findByRole('button', { name: 'Run now' });
+      expect(run).toHaveAttribute('aria-disabled', 'true');
+      expect(run).toHaveAccessibleDescription(/next Run now is allowed/i);
+      await act(async () => { jest.advanceTimersByTime(10 * 60_000 + 1_000); });
+      expect(screen.getByRole('button', { name: 'Run now' })).not.toHaveAttribute('aria-disabled', 'true');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('disables Run now without plugins:moderate, and when the rescan is switched off', async () => {

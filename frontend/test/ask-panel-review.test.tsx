@@ -5,7 +5,7 @@
  * The Ask panel's reliability and accessibility behaviour:
  *
  *  - a late "unavailable" never hides a conversation already on screen (F1);
- *  - the dead ends (own-key-only, scheduled off, unreachable) offer "Use an AI
+ *  - the dead ends (own-key-only, scheduled off) offer "Use an AI
  *    provider" with nothing preselected, and an org with AI off is help-only (F7);
  *  - the composer stays focusable while a turn streams, ignores an IME's
  *    Enter, and failures are announced (F6);
@@ -25,7 +25,7 @@ import { platformAvailable, platformDisabled, platformScheduledOff } from './hel
 jest.mock('@/hooks/useAuthGuard', () => require('./helpers/pageMocks').authGuardModule());
 jest.mock('@/hooks/useFeatures', () => ({
   __esModule: true,
-  useFeatures: () => ({ askUiMode: 'ask-agent', isLoaded: true, isEnabled: () => true }),
+  useFeatures: () => ({ askAgentEnabled: true, isLoaded: true, isEnabled: () => true }),
 }));
 
 const getAskAvailability = jest.fn<AnyFn>();
@@ -75,7 +75,7 @@ const SCHEDULED_OFF = {
   },
 };
 
-/** Render the panel and wait for its AI choice to settle: Send stays disabled until it does (plan v4 §4b). */
+/** Render the panel and wait for its AI choice to settle: Send stays disabled until it does. */
 async function renderReady(ui: Parameters<typeof render>[0]) {
   const view = render(ui);
   await waitFor(() => expect(screen.getByLabelText('Provider')).not.toHaveValue(''));
@@ -335,5 +335,21 @@ describe('F11 — streaming does not re-render settled bubbles', () => {
     await waitFor(() => expect(screen.getAllByText(/t19/).length).toBeGreaterThan(0));
     // A handful at most (the card's own state changes), never one per token.
     expect(proposalDiffCalls.n - before).toBeLessThan(5);
+  });
+});
+
+describe('a turn that fails after drafting', () => {
+  it('keeps the drafted proposal when the stream errors before any text', async () => {
+    askAgentStream.mockImplementation(() => gen([
+      { type: 'proposal', data: { kind: 'pipeline-edit', id: 'p1', current: { pipelineName: 'a' }, proposed: { pipelineName: 'b' }, changedFields: ['pipelineName'] } },
+      { type: 'error', message: 'boom' },
+    ]));
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    type('rename it');
+    fireEvent.click(screen.getByLabelText('Send'));
+    await screen.findByRole('alert');
+    // The draft is reviewable and appliable on its own; dropping its bubble lost it.
+    expect(screen.getByText('Proposed pipeline change')).toBeInTheDocument();
+    expect(screen.getByText('rename it', { selector: 'div' })).toBeInTheDocument();
   });
 });

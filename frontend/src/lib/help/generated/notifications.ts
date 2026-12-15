@@ -111,8 +111,9 @@ export const notificationsTopic: HelpTopic = {
           ]
         },
         {
-          "type": "text",
-          "content": "bash SMOKE_EMAIL_TO=you@example.com bash deploy/bin/post-provision-smoke.sh k8s"
+          "type": "code",
+          "content": "SMOKE_EMAIL_TO=you@example.com bash deploy/bin/post-provision-smoke.sh k8s",
+          "language": "bash"
         },
         {
           "type": "list",

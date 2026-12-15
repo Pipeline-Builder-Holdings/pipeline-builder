@@ -102,7 +102,7 @@ const PIPELINE_EDIT = {
 };
 
 
-/** Render the panel and wait for its AI choice to settle: Send stays disabled until it does (plan v4 §4b). */
+/** Render the panel and wait for its AI choice to settle: Send stays disabled until it does. */
 async function renderReady(ui: Parameters<typeof render>[0]) {
   const view = render(ui);
   await waitFor(() => expect(screen.getByLabelText('Provider')).not.toHaveValue(''));
