@@ -83,3 +83,5 @@ fd48427855381242289395a52da6ab217fc1387e:deploy/local/certs/registry.key:private
 0c06d3e0922c186185a516f03524233128499146:packages/api-core/test/sensitive-patterns.test.ts:curl-auth-header:215
 # Synthetic: maskRepositoryText linear-time test (20,000 bare BEGIN PRIVATE KEY lines, no body) — not a key.
 26dbae3ce540622067c36c0e36e6eb1f3d0cfb67:packages/api-core/test/sensitive-patterns.test.ts:private-key:295
+# Synthetic: SigV4 signing test fixture in an earlier commit (AWS's documented example key, split in two); the fixture is now built in code.
+cb4a6ce6c0fc5c99de3bd28f4896186dc1a6219b:packages/ai-core/test/platform-bedrock-signed-fetch.test.ts:generic-api-key:24
