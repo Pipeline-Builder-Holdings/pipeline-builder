@@ -39,7 +39,7 @@ spec:
       labels:
         app: frontend
         app.kubernetes.io/component: frontend
-        version: "6.14.4"
+        version: "6.14.5"
         track: stable
     spec:
       serviceAccountName: frontend
@@ -62,7 +62,7 @@ spec:
                 topologyKey: kubernetes.io/hostname
       containers:
         - name: frontend
-          image: ghcr.io/mwashburn160/frontend:6.14.4@sha256:52cdec4b4baec50b7735831b7326934c7db3bcaadf56023045fdd517df60cc2a
+          image: ghcr.io/mwashburn160/frontend:6.14.5@sha256:dec4458fd582acd7de483399f16bdd9744e0feb2811eb961f85a9718e4a51778
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000
