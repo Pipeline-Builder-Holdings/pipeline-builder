@@ -38,20 +38,17 @@ export interface AgentToolDeps {
    */
   emailStatus: () => Promise<EmailSwitch>;
   /**
-   * The turn's model selection — the model the tools that generate IN-PROCESS
-   * use, plus who serves it (provider, model id, whose key) for the per-call
-   * settings and the provider/model a delegated generator is asked for.
+   * The turn's model selection — always the Platform model — which the tools
+   * that generate IN-PROCESS use, plus who serves it (provider, model id) for the
+   * per-call settings and the provider/model a delegated generator is asked for.
    */
   selection: () => ResolvedModelSelection;
   /**
    * Out-of-band request values a tool adds to its peer call — never model input,
-   * never logged: the caller's own bring-your-own key (`apiKey`, with
-   * `providerRegion` for an Amazon Bedrock key) and a private-repo token for the
-   * from-repo tools.
+   * never logged: the private-repo token for the from-repo tools. There is no
+   * key here: Ask answers only with the Platform model.
    */
   defaults: {
-    apiKey?: string;
-    providerRegion?: string;
     repoToken?: string;
   };
   /**
@@ -131,11 +128,22 @@ export interface TurnGenerations {
   /** Claim one generation for `tool`; false once the turn's budget is spent. */
   claim(tool: string): boolean;
   /**
-   * A DELEGATED generation answered 2xx, so its peer kept an `aiCalls` slot on
-   * the caller's org. Counted for the turn's `done` event (`slotsCharged`).
+   * A DELEGATED generation's peer kept an `aiCalls` slot on the caller's org
+   * (see {@link DelegatedSettlement}). Counted for the turn's `done` event
+   * (`slotsCharged`) and recorded on its audit row.
    */
-  delegated(tool: string): void;
+  delegated(tool: string, settled: DelegatedSettlement): void;
 }
+
+/**
+ * How a delegated generation ended, among those its peer KEPT the slot for
+ * (the peer reserves before it calls the model, and keeps the unit once the
+ * model was called): `answered` (2xx), `unusable` (502 `AI_OUTPUT_INVALID`: the
+ * model answered, not with a usable draft), `cut-off` (sent, then the call timed
+ * out or the turn ended under it). A refusal the peer answered BEFORE generating
+ * (429, 409, 503, a 400) is not one: nothing was charged.
+ */
+export type DelegatedSettlement = 'answered' | 'unusable' | 'cut-off';
 
 /**
  * The slot an in-process tool generation holds. The tool MUST `settle()` it on

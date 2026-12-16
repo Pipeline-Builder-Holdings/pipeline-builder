@@ -358,9 +358,8 @@ const SSO_CONFIG = {
   allowedEmailDomains: [], issuer: 'https://idp.test', clientId: 'cid',
 };
 const API_DEFAULTS: Record<string, unknown> = {
-  // The Platform model, available: THE default in every AI picker,
-  // so the Ask panel and the AI tabs can send without a pick.
-  getAskProviders: platformAvailable().data,
+  // The Platform model, available: THE default in every AI picker, so the AI
+  // tabs can send without a pick (Ask answers only with it, and has no picker).
   getAIProviders: platformAvailable().data,
   getPluginAIProviders: platformAvailable().data,
   listPipelines: { pipelines: [], pagination: EMPTY_PAGE },
@@ -2276,7 +2275,7 @@ const CONTROLS: Control[] = [
         + 'that can open the dashboard already satisfies it — there is nothing to pre-check.',
     }],
     features: ['ai_generation'],
-    routes: ['ask-agent POST /ask-agent/agent/stream', 'ask-agent GET /ask-agent/providers', 'ask-agent GET /ask-agent/availability'],
+    routes: ['ask-agent POST /ask-agent/agent/stream', 'ask-agent GET /ask-agent/availability'],
     behaviour: {
       renders: 'the UNMOCKED DashboardLayout — the launcher is its chrome, so no page owns it.',
       mount: real('../src/components/ui/DashboardLayout', 'DashboardLayout', { title: 'Ask host', children: null }),
@@ -4024,9 +4023,13 @@ const ROUTE_DISPOSITIONS: Record<string, Disposition> = {
     category: 'machine-only',
     why: 'Service-principal route (callers: pipeline): an org\'s per-org KMS config (key id and wrapped data key, never a plaintext key), read and cached ~60s by the pipeline service so it can decrypt that org\'s runner signing keys when SECRET_ENCRYPTION_PER_ORG_KMS is on. No user token is admitted; operators edit the config through the sysadmin org pages (PUT /admin/orgs/:orgId/kms-config).',
   },
+  'platform GET /internal/ai/switch/:orgId': {
+    category: 'machine-only',
+    why: 'Service-principal route (callers: ask-agent, message, pipeline, plugin, reporting): the org\'s effective AI switch ALONE, `{ aiEnabled }`, read (and cached ~30s) before any AI work. ask-agent and message read only this: they never learn which providers an org holds keys for. No user token is admitted; the dashboard reads the switch through GET /organization/ai-config.',
+  },
   'platform GET /internal/ai/access/:orgId': {
     category: 'machine-only',
-    why: 'Service-principal route (callers: ask-agent, pipeline, plugin, reporting): the org half of every AI call — the org\'s AI switch and the NAMES of the providers it holds its own key for, read (and cached ~30s) before a model is chosen. No user token is admitted; the dashboard reads the same switch and provider status through GET /organization/ai-config.',
+    why: 'Service-principal route (callers: pipeline, plugin, reporting): the org half of an AI call that may use the org\'s own key — the org\'s AI switch and the NAMES of the providers it holds its own key for, read (and cached ~30s) before a model is chosen. No user token is admitted; the dashboard reads the same switch and provider status through GET /organization/ai-config.',
   },
   'platform GET /internal/ai/keys/:orgId/:provider': {
     category: 'machine-only',

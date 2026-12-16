@@ -403,6 +403,15 @@ pb_own_private_keys "$CERT_DIR"/service-keys/*.key
 pb_create_service_key_secrets "$CERT_DIR/service-keys"
 echo "  per-service signing keys done"
 
+# ask-agent's and pipeline's OWN AWS credentials: one hour of each workload role
+# (template.yaml AskAgentAwsRole / PipelineAwsRole), assumed here as the
+# instance role and written to the `<svc>-aws-credentials` Secrets those pods
+# mount. Neither pod can reach IMDS. Before the apply, because the pods will not
+# start without the Secret; pipeline-workload-credentials.timer refreshes it.
+# shellcheck source=workload-credentials.sh
+. "$SCRIPT_DIR/workload-credentials.sh"
+pb_workload_aws_credentials "$ENV_FILE" || exit 1
+
 # -- ConfigMaps ---------------------------------------------------------------
 
 log "Creating ConfigMaps"

@@ -33,17 +33,14 @@ process.env.QUOTA_CHECK_CACHE_TTL_MS = '0';
 process.env.QUOTA_CHECK_DENIED_CACHE_MS = '0';
 process.env.QUOTA_INCREMENT_FLUSH_MS = '0';
 
-// The handler's only dependency: a spy proves whether the route was reached.
-const mockGetAvailableProviders = jest.fn<AnyFn>(() => [{ id: 'anthropic', name: 'Anthropic', models: [] }]);
+// The probe's model reading: a spy proves whether the route was reached.
+const mockAnswerWindow = jest.fn<AnyFn>(() => ({ state: 'platform-model-disabled' }));
 jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipeline-builder/ai-core', {
   // Where ask-agent mounts the Bedrock proxy (app-routes reads it at mount).
   BEDROCK_PROXY_PREFIX: '/internal/bedrock',
-  // Ask's own window: always on here (its behaviour is ai-core's schedule suite).
-  askWindow: jest.fn(() => ({ state: 'always-on', message: null, resumesAt: null, closesAt: null })),
-  // GET /providers reports the Platform model default (none here) and its window.
-  platformDefault: jest.fn(() => null),
-  platformModelWindow: jest.fn(() => ({ state: 'disabled', message: 'm', resumesAt: null, closesAt: null })),
-  getAvailableProviders: mockGetAvailableProviders,
+  // GET /availability reads Ask's window joined with the Platform model's
+  // (ai-core's ask-window suite): no Platform model here.
+  askAnswerWindow: mockAnswerWindow,
   // Read at load by internal-http (the delegated-generation timeout).
   AI_REQUEST_TIMEOUT_MS: 120_000,
 }));
@@ -93,10 +90,10 @@ beforeEach(() => {
   usage.used = 0;
 });
 
-function userToken(): string {
+function userToken(sub = 'user-1'): string {
   return signTestUserToken({
     ...testUserIdentityClaims(),
-    sub: 'user-1',
+    sub,
     role: 'member',
     organizationId: ORG,
     permissions: ['pipelines:read'],
@@ -104,8 +101,8 @@ function userToken(): string {
   }, { key: jwks.primary });
 }
 
-async function getProviders() {
-  const res = await fetch(`${baseUrl}/ask-agent/providers`, { headers: { authorization: `Bearer ${userToken()}` } });
+async function getAvailability(sub?: string) {
+  const res = await fetch(`${baseUrl}/ask-agent/availability`, { headers: { authorization: `Bearer ${userToken(sub)}` } });
   return { status: res.status, json: await res.json() as any };
 }
 
@@ -162,24 +159,26 @@ describe('ask-agent apiCalls quota at runtime', () => {
 });
 
 describe('the panel\'s configuration probe is neither billed nor counted against the org\'s Ask (LLM) limit', () => {
-  it('GET /providers is served to an org at its apiCalls limit, and meters nothing', async () => {
+  it('GET /availability is served to an org at its apiCalls limit, and meters nothing', async () => {
     usage.used = usage.limit;
-    const res = await getProviders();
+    const res = await getAvailability();
     expect(res.status).toBe(200);
-    expect(mockGetAvailableProviders).toHaveBeenCalled();
+    expect(mockAnswerWindow).toHaveBeenCalled();
     await settle();
     expect(meteredUnits()).toBe(0);
   });
 
   it('more probes than ASK_RATE_LIMIT_PER_MIN (30) in a minute are all served, and leave the question budget untouched', async () => {
     const statuses: number[] = [];
-    for (let i = 0; i < 40; i++) statuses.push((await getProviders()).status);
+    // Two members of the org, 20 each: the probe's own cap is per USER (30), the
+    // question limit per ORG (30), so 40 probes would trip the latter if counted.
+    for (let i = 0; i < 40; i++) statuses.push((await getAvailability(i % 2 ? 'user-2' : 'user-3')).status);
     expect(statuses.filter((s) => s !== 200)).toEqual([]);
     // A question afterwards is not refused by the per-org Ask limit.
     const q = await fetch(`${baseUrl}/ask-agent`, {
       method: 'POST',
       headers: { 'authorization': `Bearer ${userToken()}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ query: 'how do I deploy', provider: 'not-a-provider' }),
+      body: JSON.stringify({ query: 'how do I deploy' }),
     });
     expect(q.status).not.toBe(429);
   });

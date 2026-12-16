@@ -6,8 +6,7 @@ import {
   ASK_HOWTO_PROMPT_VERSION,
   aiCallSettings,
   aiUsageAuditDetails,
-  getAvailableProviders, planHowTo, platformDefault, platformModelWindow,
-  resolveOrgModelSelection,
+  planHowTo,
   streamHowTo,
   tokenUsage,
 } from '@pipeline-builder/ai-core';
@@ -17,17 +16,15 @@ import {
   audited,
   clientAbortSignal,
   createLogger,
-  errorMessage,
-  fetchOrgAIAccess,
   handleAIError,
   initSSEStream,
   requireFeature,
-  requireOrgAIEnabled,
   sendBadRequest,
   sendSuccess,
   actorId,
   recordAudit,
   validateBody,
+  ErrorCode,
   type AiQuotaSettlement,
   type QuotaService,
 } from '@pipeline-builder/api-core';
@@ -37,14 +34,21 @@ import { Router, type Request, type Response } from 'express';
 
 import { requireAskAccess } from '../authz.js';
 import { config, SERVICE_NAME } from '../config.js';
-import { AskBodySchema, AskFeedbackSchema, type AskFeedback, type AskFeedbackKind } from '../request-schema.js';
+import { AskFeedbackSchema, AskHowToBodySchema, type AskFeedback, type AskFeedbackKind } from '../request-schema.js';
 import { recordAi, recordAiTokens, recordAskFeedback, recordAskFeedbackReason, recordHelpSearchMiss, recordRetrieval, recordTtft, recordTurnIncomplete, type AiMetricLabels, type TurnIncomplete } from '../services/ai-metrics.js';
 import { askQuestionRateLimit } from '../services/ask-rate-limit.js';
 import { getDocsIndex } from '../services/docs-index.js';
-import { askModelAvailability, assertAskOpen, failureOutcome } from '../services/model-window.js';
+import { askModelAvailability, failureOutcome, resolveAskModel } from '../services/model-window.js';
 import { ASK_MAX_OUTPUT_TOKENS, ASK_TEMPERATURE } from '../services/model.js';
 
 const logger = createLogger('ask-agent');
+
+/**
+ * Ratings and help-search misses one user may report a minute. A reader rates
+ * an answer once and searches a few times; this leaves room for that and
+ * nothing a script could use to skew the feedback metrics.
+ */
+const FEEDBACK_PER_USER_PER_MIN = 30;
 
 /**
  * Fire-and-forget audit of a read-only how-to turn — SAFE METADATA ONLY (query length,
@@ -103,7 +107,7 @@ function usageBlock(served: ResolvedModelSelection | undefined, usage: LanguageM
  */
 export interface AskQuotaDetail {
   type: 'aiCalls';
-  /** `waived`: no unit was reserved (BYOK key, impersonation, weight-0 model) — see `waived`. */
+  /** `waived`: no unit was reserved (impersonation, weight-0 model) — see `waived`. */
   slot: AiQuotaSettlement;
   /** Why no unit was reserved (api-server `AiSlotWaiver`). */
   waived?: AiSlotWaiver;
@@ -126,19 +130,24 @@ export function askQuotaDetail(slot: DetailSlot | undefined, kept: boolean): Ask
 }
 
 /**
- * Whether the org's `aiCalls` for the period are spent, read with the caller's
- * own token. A PREDICTION only: anything but a confirmed, capped, exhausted
- * reading (unlimited, the quota service unreachable, a fail-open sentinel, an
- * error) is `false`, and the turn's own reservation still decides.
+ * How a failed turn is logged: its bounded code and the error's class, never its
+ * message — an AI SDK `RetryError`'s message carries the provider's own text
+ * ("Last error: …"), which can echo the prompt, and this service never records
+ * the question. Exported for the agent route.
  */
-async function aiCallsExhausted(quotaService: QuotaService, orgId: string, authHeader: string | undefined): Promise<boolean> {
-  if (!authHeader) return false;
-  try {
-    const status = await quotaService.check(orgId, 'aiCalls', authHeader);
-    return !status.failOpen && !status.unlimited && !status.allowed;
-  } catch {
-    return false;
-  }
+export function failureLogFields(error: unknown): { code: string; errorClass: string } {
+  return { code: aiErrorCode(error), errorClass: error instanceof Error ? error.constructor.name : typeof error };
+}
+
+/**
+ * The `aiCalls` reservation refused the turn (it answered 429 — or 503 when
+ * quota could not be reached — itself): the code its audit row and metric carry.
+ * Exported for the agent route.
+ */
+export function deniedCode({ reservation }: { reservation: { unavailable?: boolean; code?: string } }): string {
+  // The same code the client was answered with (api-core sendQuotaReserveDenied).
+  if (reservation.code) return reservation.code;
+  return reservation.unavailable ? ErrorCode.SERVICE_UNAVAILABLE : ErrorCode.QUOTA_EXCEEDED;
 }
 
 /** A how-to answer that ended short: cut at the output cap (it takes no agent steps). */
@@ -206,19 +215,19 @@ function sseSink(req: Request, res: Response): HowToSink {
 /**
  * One grounded how-to turn, answered to a JSON or an SSE {@link HowToSink}.
  *
- * The model is resolved BEFORE the reservation: it decides the charge (a BYOK
- * key reserves nothing, a weighted model reserves its weight), and a turn naming
- * no provider while the Platform model is unavailable is a 409 that reserves
+ * The model — the Platform model, the only one Ask answers with — is resolved
+ * BEFORE the reservation: it decides the charge (the model's weight), and a
+ * turn while Ask or the Platform model is unavailable is a 503 that reserves
  * nothing. Resolution also comes before the SSE stream opens, so every refusal
- * (an AI-off org, an unloadable org key, a missing provider, a closed window) is
- * an ordinary HTTP error rather than an SSE frame.
+ * (Ask off, a closed window, no Platform model, an AI-off org) is an ordinary
+ * HTTP error rather than an SSE frame.
  */
 function answerHowTo(quotaService: QuotaService, streamed: boolean) {
   const route = streamed ? 'howto-stream' : 'howto';
   return withRoute(async ({ req, res, ctx, orgId, userId }) => {
-    const parsed = validateBody(req, AskBodySchema);
+    const parsed = validateBody(req, AskHowToBodySchema);
     if (!parsed.ok) return sendBadRequest(res, parsed.error);
-    const { query, provider, model, apiKey, providerRegion, history } = parsed.value;
+    const { query, history } = parsed.value;
     const startedAt = Date.now();
     // The selection that served the turn — what the metrics, the audit row and
     // the failure explanation use.
@@ -227,17 +236,15 @@ function answerHowTo(quotaService: QuotaService, streamed: boolean) {
     let aiSlot: AiCallSlot | undefined;
     const sink = streamed ? sseSink(req, res) : jsonSink(res);
     const reservation: AiCallReservationOptions = { quotaService, orgId, serviceName: SERVICE_NAME, res, logWarn: ctx.log.bind(null, 'WARN'), req, feature: 'ask' };
-    await withAiCallReservation({
+    const result = await withAiCallReservation({
       ...reservation,
-      resolve: async () => {
-        // Outside Ask's own window (or with Ask switched off) no question is
-        // taken: 503, nothing reserved.
-        assertAskOpen();
-        return (served = await resolveOrgModelSelection({ orgId, provider, model, apiKey, region: providerRegion }));
-      },
+      // Refused in the availability probe's precedence (Ask off or no Platform
+      // model, the org's AI switch, the windows), nothing reserved. Otherwise
+      // the Platform model, never an org key.
+      resolve: async () => (served = await resolveAskModel(orgId)),
     }, async (slot, selection) => {
       aiSlot = slot;
-      ctx.log('INFO', 'Ask how-to requested', { streamed, queryLength: query.length, provider, model, waived: slot.waived });
+      ctx.log('INFO', 'Ask how-to requested', { streamed, queryLength: query.length, model: selection.modelId, waived: slot.waived });
       const index = await getDocsIndex();
       const plan = planHowTo({ query, index, history });
       recordRetrieval(route, plan.sources.length);
@@ -301,7 +308,7 @@ function answerHowTo(quotaService: QuotaService, streamed: boolean) {
       slot.reportUsage(tokenUsage(usage));
       sink.close();
     }, (error) => {
-      logger.error('Ask how-to failed', { streamed, requestId: ctx.requestId, error: errorMessage(error) });
+      logger.error('Ask how-to failed', { streamed, requestId: ctx.requestId, ...failureLogFields(error) });
       aiSlot?.refund();
       const kept = aiSlot?.isConsumed() ?? false;
       recordAi(route, metricLabelsOf(served), failureOutcome(error), startedAt, error);
@@ -320,6 +327,20 @@ function answerHowTo(quotaService: QuotaService, streamed: boolean) {
       });
       handleAIError(res, error, 'Failed to answer the question', served?.keySource);
     });
+    if (result.status === 'denied') {
+      // The reservation answered 429/503 itself; the turn is still one row
+      // and one metric sample, like every other refusal.
+      const code = deniedCode(result);
+      recordAi(route, metricLabelsOf(served), 'quota_denied', startedAt, { code });
+      auditAskQuery(userId, orgId, {
+        queryLength: query.length,
+        streamed,
+        outcome: 'failure',
+        quota: askQuotaDetail(undefined, false),
+        ai: usageBlock(served, undefined, false),
+        errorCode: code,
+      });
+    }
   });
 }
 
@@ -349,10 +370,11 @@ const FEEDBACK_RECORDERS = {
  * Read-only "Ask" agent routes: grounded how-to answers over the docs corpus.
  *
  * Gated with `requireFeature('ai_generation')` (the same entitlement as
- * pipeline/plugin AI). Each turn resolves its model FIRST, then reserves its
+ * pipeline/plugin AI). Each turn resolves its model — the Platform model, never
+ * an organization's saved key or one the user types — FIRST, then reserves its
  * `aiCalls` slot (`withAiCallReservation`, via a service-minted auth header — the
  * quota `/increment` endpoint rejects user principals): the model's weight in
- * units, or NOTHING for a BYOK key / impersonation session / weight-0 model. The
+ * units, or NOTHING for an impersonation session / weight-0 model. The
  * slot is CONSUMED the moment the request is sent to the provider (the provider
  * bills what it processed — even if the client then aborts, the call times out or
  * the provider errors) and REFUNDED only on a failure before the send; the turn's
@@ -364,30 +386,19 @@ const FEEDBACK_RECORDERS = {
 export function createAskRoutes(quotaService: QuotaService): Router {
   const router: Router = Router();
 
-  // -- GET /ask-agent/providers  the Platform model, its default and window ------
-  // `default` is null while the Platform model is disabled or outside its window
-  // (the picker then starts empty: an org key is never picked implicitly); `window` carries the reason and the
-  // instants the picker times its edges by.
-  router.get('/providers', requireAskAccess, requireFeature('ai_generation'), withRoute(async ({ res }) => {
-    return sendSuccess(res, 200, { providers: getAvailableProviders(), default: platformDefault(), window: platformModelWindow() });
-  }));
-
   // -- GET /ask-agent/availability  can the assistant answer right now? ------------
   //
   // Asked by the panel BEFORE the user types, so it can open straight into help
   // topics rather than inviting a question that is going to fail.
   //
-  // In precedence order: the deployment turned Ask off (ASK_AGENT_ENABLED=false)
-  // → `disabled-by-deployment` (`requiresProvider: false`); the org switched AI
-  // off → `disabled`; Ask outside its
-  // own window → `ask-scheduled-off` (with `resumesAt`, `requiresProvider:
-  // false`: the panel shows help topics and offers no provider). Then, since a
-  // turn naming NO provider runs on the Platform model, its window
-  // (`askModelAvailability`): disabled → `own-key-only`, outside its window →
-  // `scheduled-off` (with `resumesAt`), both `requiresProvider: true` — the
-  // panel offers "Use an AI provider". An org's saved keys never answer an unnamed turn,
-  // so they do not make the assistant "available" here. An org whose
-  // administrators switched AI off is told so (`reason: 'disabled'`).
+  // In the question routes' own precedence (`askModelAvailability`): the
+  // deployment (ASK_AGENT_ENABLED=false → `disabled-by-deployment`, no Platform
+  // model → `platform-model-disabled`); the org switched AI off → `disabled`;
+  // then Ask's window joined with the Platform model's → `ask-scheduled-off` or
+  // `scheduled-off`, with `resumesAt` the first instant both are open. Open, it
+  // says `closesAt`: the earlier of the two closes. In every case the panel
+  // shows help topics only — an org's saved keys never answer Ask, so they
+  // never make it "available".
   //
   // CONFIGURATION ONLY: a cheap, side-effect free read that never calls a model
   // and reserves no quota.
@@ -402,37 +413,10 @@ export function createAskRoutes(quotaService: QuotaService): Router {
     windowMs: 60_000,
     message: 'Too many Ask availability checks',
   });
-  router.get('/availability', requireAskAccess, requireFeature('ai_generation'), availabilityPerUser, withRoute(async ({ req, res, orgId }) => {
-    // The deployment's own switch outranks everything, the org's included: with
-    // ASK_AGENT_ENABLED=false no question is taken here at all.
-    if (!config.enabled) return sendSuccess(res, 200, askModelAvailability());
-    let aiEnabled = true;
-    let orgProviders: string[] = [];
-    try {
-      ({ aiEnabled, providers: orgProviders } = await fetchOrgAIAccess(orgId));
-    } catch {
-      // Platform could not confirm the org's AI settings. This route only
-      // PREDICTS: a turn that is then refused explains itself.
-    }
-    if (!aiEnabled) {
-      return sendSuccess(res, 200, {
-        available: false,
-        reason: 'disabled',
-        message: 'AI features are turned off for this organization. The help topics below cover the same material.',
-      });
-    }
-    const answer = askModelAvailability();
-    // Nothing a provider or quota could change while Ask's own window is closed.
-    if (!answer.available && !answer.requiresProvider) return sendSuccess(res, 200, answer);
-    const exhausted = await aiCallsExhausted(quotaService, orgId, req.headers.authorization);
-    return sendSuccess(res, 200, {
-      ...answer,
-      // What WOULD work while the Platform model is off: the org's saved-key
-      // providers (ids only), so the panel can offer one in a click.
-      ...(!answer.available && orgProviders.length ? { orgProviders } : {}),
-      // A Platform-model question would 429: said up front instead of after it is asked.
-      ...(exhausted ? { aiCallsExhausted: true } : {}),
-    });
+  router.get('/availability', requireAskAccess, requireFeature('ai_generation'), availabilityPerUser, withRoute(async ({ res, orgId }) => {
+    // Configuration only: no quota read (the panel's own quota read says
+    // whether a question would 429).
+    return sendSuccess(res, 200, await askModelAvailability(orgId));
   }));
 
   // -- POST /ask-agent/feedback  was that answer any good? -------------------------
@@ -457,8 +441,10 @@ export function createAskRoutes(quotaService: QuotaService): Router {
   // about the DOCS corpus, which help serves to everyone — a reader on an
   // ASK_AGENT_ENABLED=false deployment, or an org without the AI entitlement,
   // is exactly whose failed searches this is meant to count, and the gate would drop them
-  // silently. Nothing is bypassed: an answer rating can only follow a turn that
-  // was itself gated, and `requireAskAccess` still applies.
+  // silently. A rating is not tied to a turn (the client holds the transcript),
+  // so it is capped per USER (`ask-feedback`, FEEDBACK_PER_USER_PER_MIN) on top
+  // of apiCalls: one member cannot flood the audit trail or skew
+  // `ask_feedback_total`. `requireAskAccess` still applies.
   //
   // No aiCalls reservation: nothing is generated and no provider is contacted.
   // It is still metered like every route under the `/ask-agent` mount
@@ -468,7 +454,14 @@ export function createAskRoutes(quotaService: QuotaService): Router {
   // Answers with the ordinary success envelope rather than a bare 204 — the
   // browser client parses every 2xx as the envelope and treats an empty body as
   // a malformed response, so a 204 would make every rating throw in the caller.
-  router.post('/feedback', requireAskAccess, audited('ask.feedback'), withRoute(async ({ req, res, orgId, userId }) => {
+  const feedbackPerUser = rateLimitByOrg({
+    name: 'ask-feedback',
+    keyBy: 'user',
+    max: FEEDBACK_PER_USER_PER_MIN,
+    windowMs: 60_000,
+    message: 'Too many Ask feedback reports',
+  });
+  router.post('/feedback', requireAskAccess, feedbackPerUser, audited('ask.feedback'), withRoute(async ({ req, res, orgId, userId }) => {
     const parsed = validateBody(req, AskFeedbackSchema);
     if (!parsed.ok) return sendBadRequest(res, parsed.error);
     const feedback = parsed.value;
@@ -494,8 +487,12 @@ export function createAskRoutes(quotaService: QuotaService): Router {
   // The JSON answer sends nothing until the whole completion is ready: it runs
   // on the AI route deadline, not the server's 25s idle timeout (the stream
   // writes as it goes and keeps its own SSE deadline).
-  router.post('/', requireAskAccess, askQuestionRateLimit(), requireFeature('ai_generation'), requireOrgAIEnabled, extendRequestTimeout(AI_ROUTE_TIMEOUT_MS), audited('ask.query'), answerHowTo(quotaService, false));
-  router.post('/stream', requireAskAccess, askQuestionRateLimit(), requireFeature('ai_generation'), requireOrgAIEnabled, audited('ask.query'), answerHowTo(quotaService, true));
+  // The org's question bucket is drawn only once the entitlement is confirmed,
+  // so a request refused for it spends nothing. The org's AI switch is read in
+  // the turn (`resolveAskModel`), in the availability probe's precedence, and
+  // a refusal there is audited and metered like every other.
+  router.post('/', requireAskAccess, requireFeature('ai_generation'), askQuestionRateLimit(), extendRequestTimeout(AI_ROUTE_TIMEOUT_MS), audited('ask.query'), answerHowTo(quotaService, false));
+  router.post('/stream', requireAskAccess, requireFeature('ai_generation'), askQuestionRateLimit(), audited('ask.query'), answerHowTo(quotaService, true));
 
   return router;
 }

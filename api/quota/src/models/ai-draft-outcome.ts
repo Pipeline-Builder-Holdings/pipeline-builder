@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { AI_DRAFT_FEATURES, AI_DRAFT_OUTCOMES, type AiDraftFeature, type AiDraftOutcome } from '@pipeline-builder/api-core';
+import { AI_DRAFT_FEATURES, AI_DRAFT_ID_TTL_MS, AI_DRAFT_OUTCOMES, type AiDraftFeature, type AiDraftOutcome } from '@pipeline-builder/api-core';
 import mongoose, { Schema } from 'mongoose';
 import { config } from '../config.js';
 
@@ -56,3 +56,30 @@ aiDraftOutcomeBucketSchema.index({ hour: 1 }, { expireAfterSeconds: config.quota
 export const AiDraftOutcomeBucket =
   (mongoose.models.AiDraftOutcomeBucket as mongoose.Model<AiDraftOutcomeBucketDocument>) ||
   mongoose.model<AiDraftOutcomeBucketDocument>('AiDraftOutcomeBucket', aiDraftOutcomeBucketSchema);
+
+/**
+ * One RECEIPT per recorded draft outcome, keyed by its outcome id (ask-agent's
+ * one-way hash of the single-use draft id): what makes a retried forward count
+ * once. ask-agent gives a draft id back when the quota write fails or times
+ * out, and the dashboard sends the outcome again; an earlier attempt that did
+ * land here (late, past ask-agent's timeout) is then found by its receipt.
+ *
+ * Holds the hash and a time, nothing else: no org, no user, no outcome. Kept
+ * for twice a draft id's lifetime (an id can only be redeemed, and so retried,
+ * while it lives), then dropped by TTL. Fresh-install DDL.
+ */
+export interface AiDraftOutcomeReceiptDocument {
+  _id: string;
+  at: Date;
+}
+
+const aiDraftOutcomeReceiptSchema = new Schema<AiDraftOutcomeReceiptDocument>({
+  _id: { type: String, required: true },
+  at: { type: Date, required: true },
+}, { collection: 'ai_draft_outcome_receipts', versionKey: false });
+
+aiDraftOutcomeReceiptSchema.index({ at: 1 }, { expireAfterSeconds: Math.ceil((2 * AI_DRAFT_ID_TTL_MS) / 1000) });
+
+export const AiDraftOutcomeReceipt =
+  (mongoose.models.AiDraftOutcomeReceipt as mongoose.Model<AiDraftOutcomeReceiptDocument>) ||
+  mongoose.model<AiDraftOutcomeReceiptDocument>('AiDraftOutcomeReceipt', aiDraftOutcomeReceiptSchema);

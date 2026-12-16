@@ -142,7 +142,7 @@ function nextFiringAfter(cron: ParsedCron, now: Date, tz: string): Date | null {
 export type EvaluatedSchedule =
   | { kind: 'always-on' }
   | { kind: 'open'; closesAt: Date }
-  | { kind: 'closed'; sentence: string; back: string; zone: string; resumesAt: Date };
+  | { kind: 'closed'; sentence: string; when: string; back: string; zone: string; resumesAt: Date };
 
 /** Where `settings` puts `now`; an unreadable schedule or zone is not a window (a service refuses to start with one). */
 export function evaluateSchedule(settings: ScheduleWindowSettings, now: Date): EvaluatedSchedule {
@@ -172,6 +172,7 @@ export function evaluateSchedule(settings: ScheduleWindowSettings, now: Date): E
     kind: 'closed',
     // "The platform model runs 07:45-17:00 EST and is off right now; back at 07:45"
     sentence: `${settings.subject} runs ${when} and is off right now; back ${back}`,
+    when,
     back,
     zone: timeZoneAbbreviation(resumesAt, tz),
     resumesAt,
@@ -186,4 +187,19 @@ export function scheduleWindow(settings: ScheduleWindowSettings, now: Date = new
     case 'open': return { state: 'open', message: null, resumesAt: null, closesAt: e.closesAt.toISOString() };
     case 'closed': return { state: 'closed', message: e.sentence, resumesAt: e.resumesAt.toISOString(), closesAt: null };
   }
+}
+
+/**
+ * "at 10:00 EST" when `at` falls on `now`'s civil day in the schedule's zone,
+ * else "Friday at 10:00 EST": when a window comes back, for a sentence about an
+ * instant this schedule did not itself compute (Ask's window joined with the
+ * Platform model's, ask-window `askAnswerWindow`).
+ */
+export function backPhrase(settings: ScheduleWindowSettings, at: Date, now: Date): string {
+  const tz = settings.timeZone;
+  const r = civilIn(at, tz);
+  const c = civilIn(now, tz);
+  const clock = asClock(r.hour * 60 + r.minute);
+  const sameDay = r.year === c.year && r.month === c.month && r.day === c.day;
+  return `${sameDay ? `at ${clock}` : `${WEEKDAYS[weekdayOf(r)]} at ${clock}`} ${timeZoneAbbreviation(at, tz)}`;
 }

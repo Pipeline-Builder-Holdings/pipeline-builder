@@ -105,6 +105,15 @@ spec:
           env:
             - name: SERVICE_NAME
               value: "pipeline"
+            # AWS as this pod's OWN role (PipelineAwsRole), never the
+            # instance role: the config file below reads one-hour credentials
+            # that the host writes into pipeline-aws-credentials
+            # (bin/workload-credentials.sh, refreshed every 30 minutes), and the
+            # SDK never asks IMDS (this pod's NetworkPolicy does not reach it).
+            - name: AWS_CONFIG_FILE
+              value: "/var/run/pb-aws/config"
+            - name: AWS_EC2_METADATA_DISABLED
+              value: "true"
             - name: COMPLIANCE_SERVICE_HOST
               value: "compliance"
             - name: COMPLIANCE_SERVICE_PORT
@@ -161,6 +170,9 @@ spec:
             - name: service-key-bundle
               mountPath: /etc/pipeline-builder/service-key-bundle
               readOnly: true
+            - name: aws-credentials
+              mountPath: /var/run/pb-aws
+              readOnly: true
       volumes:
         - name: service-signing-key
           secret:
@@ -169,6 +181,12 @@ spec:
         - name: service-key-bundle
           secret:
             secretName: service-key-bundle
+            defaultMode: 0444
+        # Required, not optional: startup.sh writes it before the apply, and a
+        # pod without it would have no AWS credentials at all.
+        - name: aws-credentials
+          secret:
+            secretName: pipeline-aws-credentials
             defaultMode: 0444
 ---
 # =============================================================================

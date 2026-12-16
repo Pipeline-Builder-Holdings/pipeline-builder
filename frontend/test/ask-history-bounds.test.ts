@@ -41,3 +41,21 @@ describe('boundAskHistory', () => {
     expect(at(out, 3)).toEqual(h[5]);
   });
 });
+
+// The service refuses an empty turn (`content.min(1)`), so one
+// empty assistant turn — a proposal that arrived before the turn failed — made
+// every later question a 400 until Clear.
+describe('boundAskHistory drops empty turns', () => {
+  it('skips a turn whose content is empty or only whitespace', () => {
+    expect(boundAskHistory([{ role: 'user', content: 'q' }, { role: 'assistant', content: '' }])).toEqual([{ role: 'user', content: 'q' }]);
+    expect(boundAskHistory([{ role: 'assistant', content: '  \n' }, { role: 'user', content: 'q2' }])).toEqual([{ role: 'user', content: 'q2' }]);
+  });
+
+  it('an empty turn does not count against the 20-turn bound', () => {
+    const h: AskTurn[] = [];
+    for (let i = 0; i < 20; i++) h.push({ role: 'user', content: `q${i}` }, { role: 'assistant', content: '' });
+    const out = boundAskHistory(h);
+    expect(out).toHaveLength(20);
+    expect(out.every((t) => t.role === 'user')).toBe(true);
+  });
+});

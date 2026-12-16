@@ -1,9 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import {
-  AI_DRAFT_FEATURES, AI_DRAFT_ID_PATTERN, AI_DRAFT_OUTCOMES, AIProviderRegionShape, refineAIProviderRegion,
-} from '@pipeline-builder/api-core';
+import { AI_DRAFT_FEATURES, AI_DRAFT_ID_PATTERN, AI_DRAFT_OUTCOMES, ASK_FEEDBACK_REASONS } from '@pipeline-builder/api-core';
 import { z } from 'zod';
 
 /**
@@ -15,41 +13,58 @@ import { z } from 'zod';
 export const MAX_HISTORY_CHARS = 32_000;
 
 /**
- * Request body shared by the read-only how-to routes (`/ask-agent`, `/ask-agent/stream`) and the
- * tool-calling agent (`/ask-agent/agent/stream`). `history` is the client-held transcript
- * (there is no server-side conversation store); it is bounded to keep the prompt sane.
+ * The question bodies. `history` is the client-held transcript (there is no
+ * server-side conversation store); it is bounded to keep the prompt sane.
+ *
+ * Ask answers ONLY with the Platform model, so a body carries no model choice:
+ * no provider, model, key or key region. Every field a body does not list is
+ * refused on its own name (a 400 `VALIDATION_ERROR` naming it and the fields it
+ * does take), never quietly dropped — at the top level and inside a history
+ * entry alike — so a client that still sends a key learns it was not used.
  */
-export const AskBodySchema = z.object({
+const QUESTION_SHAPE = {
   // Sized to carry a full generation prompt (5000 chars) plus a short instruction.
   query: z.string().trim().min(1, 'query is required').max(6000),
-  // Bounded like every other free-form input: each value reaches provider
-  // resolution (and `apiKey` an outbound request header), so an oversized one
-  // is refused here rather than carried that far.
-  provider: z.string().max(64).optional(),
-  model: z.string().max(256).optional(),
-  // A blank key is a 400, never "no key": that would quietly bill the org's saved key.
-  apiKey: z.string().trim().min(1, 'apiKey must not be blank (omit it to use the organization\'s key)').max(1000).optional(),
-  /**
-   * The AWS region of a BYOK Amazon Bedrock key — required exactly when
-   * `provider === 'amazon-bedrock'` carries an `apiKey` (the generators' own rule,
-   * `refineAIProviderRegion`). Forwarded to the delegated generators with the key.
-   */
-  ...AIProviderRegionShape,
-  /**
-   * Private-repo access token for `propose_pipeline_from_repo`. Handed to that
-   * tool out-of-band (like provider/model) — it is never placed in the model's
-   * context, so the model can neither see nor echo it.
-   */
-  repoToken: z.string().min(1).max(500).optional(),
   history: z
     // min(1): a provider refuses an empty turn, and an empty one carries nothing.
-    .array(z.object({ role: z.enum(['user', 'assistant']), content: z.string().min(1).max(8000) }))
+    // strict: an unknown key in an entry is refused, not stripped (zod reports it on the entry).
+    .array(z.strictObject({ role: z.enum(['user', 'assistant']), content: z.string().min(1).max(8000) }))
     .max(20)
     .refine((h) => h.reduce((n, m) => n + m.content.length, 0) <= MAX_HISTORY_CHARS, `history may total at most ${MAX_HISTORY_CHARS} characters`)
     .optional(),
-}).superRefine((body, ctx) => {
-  refineAIProviderRegion(body, ctx);
-});
+};
+
+/**
+ * A body of exactly `shape`'s fields. The refusal sits ON the unknown field
+ * (`histroy: not accepted …`), which zod's own strict-object issue does not: it
+ * is reported at the body's root.
+ */
+function questionBody<S extends z.ZodRawShape>(shape: S, accepted: string) {
+  const fields: ReadonlySet<string> = new Set(Object.keys(shape));
+  const message = `not accepted: the body takes only ${accepted}`;
+  return z.looseObject(shape).superRefine((body, ctx) => {
+    for (const key of Object.keys(body)) {
+      if (!fields.has(key)) ctx.addIssue({ code: 'custom', path: [key], message });
+    }
+  });
+}
+
+/**
+ * `POST /ask-agent` and `/ask-agent/stream`: read-only how-to answers over the
+ * docs. They read no repository, so they take no `repoToken`.
+ */
+export const AskHowToBodySchema = questionBody(QUESTION_SHAPE, 'query and history');
+
+/** `POST /ask-agent/agent/stream`: the tool-calling agent. */
+export const AskAgentBodySchema = questionBody({
+  ...QUESTION_SHAPE,
+  /**
+   * Private-repo access token for `propose_pipeline_from_repo` and
+   * `propose_plugin_from_repo`. Handed to those tools out-of-band — it is never
+   * placed in the model's context, so the model can neither see nor echo it.
+   */
+  repoToken: z.string().min(1).max(500).optional(),
+}, 'query, history and repoToken');
 
 /**
  * A cited doc id: a path under `docs/` ending `.md`, optionally with a section
@@ -72,13 +87,6 @@ const ASK_FEEDBACK_RATINGS = ['up', 'down'] as const;
 export type AskFeedbackRating = (typeof ASK_FEEDBACK_RATINGS)[number];
 
 /**
- * Why a reader marked an answer "not helpful" — an allowlist, so the reason
- * carries no free text either. `unanswered` = "Didn't answer".
- */
-const ASK_FEEDBACK_REASONS = ['wrong', 'outdated', 'unanswered'] as const;
-export type AskFeedbackReason = (typeof ASK_FEEDBACK_REASONS)[number];
-
-/**
  * `POST /ask-agent/feedback` — a reader rating an answer, or a help search that found
  * nothing.
  *
@@ -91,7 +99,7 @@ export const AskFeedbackSchema = z.object({
   kind: z.enum(ASK_FEEDBACK_KINDS),
   /** Required for `answer`; meaningless for a search miss. */
   rating: z.enum(ASK_FEEDBACK_RATINGS).optional(),
-  /** Required for `answer-reason`. */
+  /** Required for `answer-reason`: an allowlist (api-core ASK_FEEDBACK_REASONS), never free text. */
   reason: z.enum(ASK_FEEDBACK_REASONS).optional(),
   /** Doc ids the rated answer cited. Bounded — an answer cites a handful. */
   sources: z.array(z.string().max(200).regex(ASK_DOC_ID_PATTERN, 'each source must be a doc id (e.g. authentication.md)')).max(20).optional(),

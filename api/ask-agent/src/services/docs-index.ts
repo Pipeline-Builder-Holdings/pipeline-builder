@@ -114,8 +114,16 @@ export async function getDocsIndex(): Promise<GroundingIndex> {
   // Dedupe concurrent first-callers by caching the in-flight promise, not just the result.
   if (building) return building;
   building = (async () => {
-    const files = await loadDocFiles();
-    const index = buildDocsIndexFromFiles(files);
+    let files: DocFile[];
+    let index: GroundingIndex;
+    try {
+      files = await loadDocFiles();
+      index = buildDocsIndexFromFiles(files);
+    } catch (err) {
+      // A failed build is an empty corpus to the alert: publish the 0 it reads.
+      setGauge('ask_docs_index_chunks', {}, 0);
+      throw err;
+    }
     // Published on every build, zero included: an alert on an empty corpus needs the 0.
     setGauge('ask_docs_index_chunks', {}, index.size);
     if (index.size === 0) {

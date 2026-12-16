@@ -1,16 +1,16 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { memo, type Ref } from 'react';
+import { memo, useLayoutEffect, useRef, type Ref } from 'react';
 import { AlertTriangle, Check, Clock, Copy, Sparkles, ThumbsUp, ThumbsDown, X } from 'lucide-react';
 import { useCopyToClipboard } from '@/hooks/useCopyToClipboard';
 import { COPY_FEEDBACK_RESET_MS } from '@/lib/constants';
-import type { AskFeedbackReason } from '@/lib/api/domains/ask';
+import { ASK_FEEDBACK_REASONS, type AskFeedbackReason } from '@pipeline-builder/api-core/ai-catalog';
 import { AIServedBy } from '@/components/ui/AIServedBy';
 import { READ_ONLY_REASON } from '@/components/ui/ReadOnlyNotice';
 import { AskAnswer } from './AskAnswer';
 import { AskSources, sourcesByDoc } from './AskSources';
-import { EXAMPLES, type ChatMessage } from './ask-chat';
+import { EXAMPLES, proposalKey, type ChatMessage } from './ask-chat';
 import type { Proposal } from './proposal';
 import { ProposalCard } from './ProposalCard';
 
@@ -26,31 +26,61 @@ interface AskConversationProps {
    * arrive after the reader has started, or with a restored transcript).
    */
   notice?: { message: string; temporary: boolean } | null;
-  /** Sending is not possible right now (quota, or the model is unavailable and no own key is in use). */
+  /** Sending is not possible right now (quota spent, or the Platform model is unavailable). */
   sendBlocked: boolean;
   isReadOnly: boolean;
-  /**
-   * No provider is chosen (no Platform model default): say so
-   * before a turn is sent, with why (the window's message, may be empty). Null
-   * when a provider is chosen.
-   */
-  noProviderHint: string | null;
   commitAllowed: (p: Proposal) => boolean;
   onSend: (question: string) => void;
   onRate: (index: number, rating: 'up' | 'down', sources: string[]) => void;
   /** The optional reason chosen after a thumbs-down. */
   onReason: (index: number, reason: AskFeedbackReason, sources: string[]) => void;
-  onCommit: (index: number) => void;
-  onDismiss: (index: number) => void;
+  /** Apply draft `k` of message `index`. */
+  onCommit: (index: number, k: number) => void;
+  onDismiss: (index: number, k: number) => void;
   onClose: () => void;
 }
 
-/** The optional reasons offered after a thumbs-down, in display order. */
-const REASONS: ReadonlyArray<{ value: AskFeedbackReason; label: string }> = [
-  { value: 'wrong', label: 'Wrong' },
-  { value: 'outdated', label: 'Outdated' },
-  { value: 'unanswered', label: "Didn't answer" },
-];
+/**
+ * The id of the why-Ask-cannot-answer notice above the conversation; the
+ * composer's question box points `aria-describedby` at it while it is disabled.
+ */
+export const ASK_NOTICE_ID = 'ask-unavailable-notice';
+
+/**
+ * Why Ask cannot answer right now, above a conversation that stays readable.
+ * A status region (announced politely), and focusable: when it appears because
+ * the window closed under the reader, the question box they were typing in is
+ * disabled — which drops focus — so focus moves here instead of to the page.
+ */
+function UnavailableNotice({ message, temporary }: { message: string; temporary: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    const lost = !active || active === document.body || (active instanceof HTMLTextAreaElement && active.disabled);
+    if (lost) ref.current?.focus();
+  }, [message]);
+  return (
+    <div
+      ref={ref}
+      id={ASK_NOTICE_ID}
+      role="status"
+      tabIndex={-1}
+      className="flex items-start gap-2 rounded-lg border border-default bg-surface-muted px-3 py-2 text-sm text-fg-muted focus:outline-none focus:ring-2 focus:ring-brand"
+    >
+      {temporary
+        ? <Clock className="w-4 h-4 mt-0.5 shrink-0 text-warning" aria-hidden="true" />
+        : <Sparkles className="w-4 h-4 mt-0.5 shrink-0 text-fg-subtle" aria-hidden="true" />}
+      <span>{message}</span>
+    </div>
+  );
+}
+
+/** The optional reasons offered after a thumbs-down, shown in the allowlist's order. */
+const REASON_LABELS = {
+  wrong: 'Wrong',
+  outdated: 'Outdated',
+  unanswered: "Didn't answer",
+} as const satisfies Record<AskFeedbackReason, string>;
 
 /** Copies a settled answer's text; says Copied / Failed briefly. */
 function CopyAnswerButton({ text }: { text: string }) {
@@ -76,8 +106,8 @@ interface AskMessageProps {
   commitAllowed: (p: Proposal) => boolean;
   onRate: (index: number, rating: 'up' | 'down', sources: string[]) => void;
   onReason: (index: number, reason: AskFeedbackReason, sources: string[]) => void;
-  onCommit: (index: number) => void;
-  onDismiss: (index: number) => void;
+  onCommit: (index: number, k: number) => void;
+  onDismiss: (index: number, k: number) => void;
   onClose: () => void;
 }
 
@@ -109,7 +139,12 @@ const AskMessage = memo(function AskMessageBubble({ message: m, index: i, isRead
             {m.pending && <span className="inline-block w-2 h-4 ml-0.5 align-text-bottom animate-pulse bg-current opacity-60" />}
           </div>
         )}
-        {m.role === 'assistant' && m.hadProposal && !m.proposal && (
+        {/* What the assistant is doing while a tool runs — a delegated draft can
+            take minutes, and a blank bubble for that long reads as hung. */}
+        {m.role === 'assistant' && m.pending && m.activity && (
+          <p className="mt-1 text-2xs text-fg-muted" data-testid="ask-activity">{m.activity}</p>
+        )}
+        {m.role === 'assistant' && m.hadProposal && !m.proposals?.length && (
           <p className="mt-1 text-2xs text-fg-subtle">
             The draft from this answer isn&apos;t kept after closing Ask — ask again to re-draft it.
           </p>
@@ -157,32 +192,34 @@ const AskMessage = memo(function AskMessageBubble({ message: m, index: i, isRead
             )}
             {m.rated === 'down' && !m.ratedReason && (
               <div role="group" aria-label="What was wrong?" className="flex flex-wrap items-center gap-1">
-                {REASONS.map((r) => (
+                {ASK_FEEDBACK_REASONS.map((reason) => (
                   <button
-                    key={r.value}
+                    key={reason}
                     type="button"
-                    onClick={() => onReason(i, r.value, ratedDocs())}
+                    onClick={() => onReason(i, reason, ratedDocs())}
                     className="px-2 py-0.5 rounded-full border border-default text-2xs text-fg-muted hover:border-brand hover:text-brand transition-colors"
                   >
-                    {r.label}
+                    {REASON_LABELS[reason]}
                   </button>
                 ))}
               </div>
             )}
           </div>
         )}
-        {m.proposal && (
+        {/* One card per draft the answer produced, in the order they arrived. */}
+        {m.proposals?.map((entry, k) => (
           <ProposalCard
-            proposal={m.proposal}
-            status={m.proposalStatus}
-            error={m.proposalError}
+            key={proposalKey(entry.proposal)}
+            proposal={entry.proposal}
+            status={entry.status}
+            error={entry.error}
             commitAllowed={commitAllowed}
             isReadOnly={isReadOnly}
-            onCommit={() => onCommit(i)}
-            onDismiss={() => onDismiss(i)}
+            onCommit={() => onCommit(i, k)}
+            onDismiss={() => onDismiss(i, k)}
             onClose={onClose}
           />
-        )}
+        ))}
       </div>
     </div>
   );
@@ -190,18 +227,11 @@ const AskMessage = memo(function AskMessageBubble({ message: m, index: i, isRead
 
 /** The Ask transcript: the availability notice, example prompts, the bubbles, and the turn's error. */
 export function AskConversation({
-  scrollRef, messages, error, notice, sendBlocked, isReadOnly, noProviderHint, commitAllowed, onSend, onRate, onReason, onCommit, onDismiss, onClose,
+  scrollRef, messages, error, notice, sendBlocked, isReadOnly, commitAllowed, onSend, onRate, onReason, onCommit, onDismiss, onClose,
 }: AskConversationProps) {
   return (
     <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto space-y-4 pr-1">
-      {notice && (
-        <div className="flex items-start gap-2 rounded-lg border border-default bg-surface-muted px-3 py-2 text-sm text-fg-muted">
-          {notice.temporary
-            ? <Clock className="w-4 h-4 mt-0.5 shrink-0 text-warning" aria-hidden="true" />
-            : <Sparkles className="w-4 h-4 mt-0.5 shrink-0 text-fg-subtle" aria-hidden="true" />}
-          <span>{notice.message}</span>
-        </div>
-      )}
+      {notice && <UnavailableNotice message={notice.message} temporary={notice.temporary} />}
 
       {messages.length === 0 && (
         <div className="text-sm text-fg-muted space-y-3">
@@ -247,18 +277,6 @@ export function AskConversation({
         </div>
       )}
 
-      {/* Said BEFORE a turn is sent, not after one fails. `ai.loading` gates it
-          so it does not flash while the provider list is still being fetched. */}
-      {noProviderHint !== null && (
-        <div className="flex items-start gap-2 text-sm text-fg-muted">
-          <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0 text-warning" aria-hidden="true" />
-          <span>
-            {noProviderHint ? `${noProviderHint} ` : ''}
-            Choose an AI provider under <strong>Model and repository access</strong> below — your
-            organization&apos;s saved key is used when it has one; otherwise enter your own.
-          </span>
-        </div>
-      )}
     </div>
   );
 }

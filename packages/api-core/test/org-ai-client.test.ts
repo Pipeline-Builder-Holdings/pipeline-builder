@@ -21,7 +21,7 @@ jest.unstable_mockModule('../src/middleware/service-tokens.js', () => ({
 }));
 
 const {
-  fetchOrgAIAccess, fetchOrgAIKey, assertOrgAIEnabled, requireOrgAIEnabled, resetOrgAICache, _orgAICacheSizesForTests,
+  fetchOrgAIAccess, fetchOrgAIKey, fetchOrgAISwitch, assertOrgAIEnabled, assertOrgAISwitchOn, requireOrgAIEnabled, resetOrgAICache, _orgAICacheSizesForTests,
   _setOrgAIVersionRedisForTests, orgAIVersionKey, publishOrgAIChange,
 } = await import('../src/services/org-ai-client.js');
 
@@ -51,6 +51,29 @@ describe('fetchOrgAIAccess', () => {
   it('assertOrgAIEnabled refuses a switched-off org with AI_DISABLED', async () => {
     mockGet.mockResolvedValue(ok({ aiEnabled: false, providers: [] }));
     await expect(assertOrgAIEnabled('org1')).rejects.toMatchObject({ code: 'AI_DISABLED', statusCode: 403 });
+  });
+});
+
+describe('fetchOrgAISwitch: the switch alone, for callers that never resolve an org key', () => {
+  it('reads /internal/ai/switch with a token scoped to the org, answers the switch only, and caches it', async () => {
+    mockGet.mockResolvedValue(ok({ aiEnabled: true, providers: ['anthropic'] }));
+    expect(await fetchOrgAISwitch('org1')).toBe(true);
+    await fetchOrgAISwitch('org1');
+    expect(mockGet).toHaveBeenCalledTimes(1);
+    expect(mockGet).toHaveBeenCalledWith('/internal/ai/switch/org1', { headers: { Authorization: 'Bearer svc-for-org1' } });
+  });
+
+  it('FAILS (503) when platform cannot answer — never assumes "enabled"', async () => {
+    mockGet.mockResolvedValue({ statusCode: 403, body: {} });
+    await expect(fetchOrgAISwitch('org1')).rejects.toMatchObject({ name: 'AIConfigurationError', statusCode: 503 });
+  });
+
+  it('assertOrgAISwitchOn refuses a switched-off org with AI_DISABLED, and passes an enabled one', async () => {
+    mockGet.mockResolvedValue(ok({ aiEnabled: false }));
+    await expect(assertOrgAISwitchOn('org1')).rejects.toMatchObject({ code: 'AI_DISABLED', statusCode: 403 });
+    resetOrgAICache();
+    mockGet.mockResolvedValue(ok({ aiEnabled: true }));
+    await expect(assertOrgAISwitchOn('org1')).resolves.toBeUndefined();
   });
 });
 
@@ -93,6 +116,8 @@ describe('requireOrgAIEnabled', () => {
     const next = jest.fn();
     await requireOrgAIEnabled({ user: { organizationId: 'org1' } } as never, res() as never, next);
     expect(next).toHaveBeenCalled();
+    // The route guard reads the switch, never the org's provider list.
+    expect(mockGet.mock.calls.map(([path]) => path)).toEqual(['/internal/ai/switch/org1']);
 
     resetOrgAICache();
     mockGet.mockResolvedValue(ok({ aiEnabled: false, providers: [] }));
@@ -130,7 +155,7 @@ describe('cache expiry', () => {
       await fetchOrgAIKey('org1', 'anthropic');
       mockGet.mockResolvedValue(ok({ aiEnabled: true, providers: ['anthropic'] }));
       await fetchOrgAIAccess('org1');
-      expect(_orgAICacheSizesForTests()).toEqual({ access: 1, keys: 1 });
+      expect(_orgAICacheSizesForTests()).toEqual({ access: 1, switches: 0, keys: 1 });
 
       // Past both TTLs, a failed re-read must not leave the old key in memory.
       now += 10 * 60_000;
@@ -141,7 +166,7 @@ describe('cache expiry', () => {
       // A write for another org sweeps every expired entry, not just its own.
       mockGet.mockResolvedValue(ok({ aiEnabled: true, providers: [] }));
       await fetchOrgAIAccess('org2');
-      expect(_orgAICacheSizesForTests()).toEqual({ access: 1, keys: 0 });
+      expect(_orgAICacheSizesForTests()).toEqual({ access: 1, switches: 0, keys: 0 });
     } finally {
       Date.now = realNow;
     }

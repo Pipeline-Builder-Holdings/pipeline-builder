@@ -361,7 +361,7 @@ describe('every target runs pb_platform_model_env (through pb_check_ai_env or th
   });
 });
 
-// ---- Ask's own schedule (ASK_AGENT_SCHEDULE_*): ask-agent only, independent of the Platform model's
+// ---- Ask's own schedule (ASK_AGENT_SCHEDULE_*): ask-agent only; Ask answers only with the Platform model
 
 const ASK_ON = 'ASK_AGENT_SCHEDULE_ENABLED=true\nASK_AGENT_SCHEDULE_TIMEZONE="America/New_York"\nASK_AGENT_SCHEDULE_UP="0 8 * * 3,5"\nASK_AGENT_SCHEDULE_DOWN="0 17 * * 3,5"\n';
 
@@ -381,8 +381,24 @@ describe('pb_platform_model_env: the Ask schedule (ask-agent\'s own env)', () =>
     for (const out of [r.out, r.plugin, r.message]) expect(Object.keys(out).filter((k) => k.startsWith('ASK_'))).toEqual([]);
   });
 
-  it('is independent of the Platform model: allowed with it disabled, and with the Platform model\'s own schedule on', () => {
-    expect(resolve(`${DISABLED}${ASK_ON}`, 'eks').status).toBe(0);
+  it.each(['eks', 'ec2', 'minikube', 'docker'])('%s: refuses the schedule on while the Platform model is disabled (Ask answers only with it)', (t) => {
+    const r = resolve(`${DISABLED}${ASK_ON}`, t);
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain('ASK_AGENT_SCHEDULE_ENABLED=true');
+    expect(r.stderr).toContain('PLATFORM_MODEL_ENABLED');
+  });
+
+  it.each(['eks', 'ec2', 'minikube', 'docker'])('%s: refuses the schedule on while Ask itself is off (ASK_AGENT_ENABLED=false)', (t) => {
+    const r = resolve(`${BEDROCK}ASK_AGENT_ENABLED=false\n${ASK_ON}`, t);
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain('ASK_AGENT_SCHEDULE_ENABLED=true');
+    expect(r.stderr).toContain('ASK_AGENT_ENABLED');
+  });
+
+  it('allows the schedule off with either switched off, and on beside the Platform model\'s own schedule', () => {
+    expect(resolve(`${DISABLED}ASK_AGENT_SCHEDULE_ENABLED=false\n`).status).toBe(0);
+    expect(resolve(`${BEDROCK}ASK_AGENT_ENABLED=false\nASK_AGENT_SCHEDULE_ENABLED=false\n`).status).toBe(0);
+    expect(resolve(`${BEDROCK}ASK_AGENT_ENABLED=true\n${ASK_ON}`).status).toBe(0);
     const both = resolve(`${BEDROCK}${PM_ON}${ASK_ON}`);
     expect([both.status, both.out.PLATFORM_MODEL_SCHEDULE_UP, both.ask.ASK_AGENT_SCHEDULE_UP]).toEqual([0, '45 7 * * 1-5', '0 8 * * 3,5']);
   });
@@ -438,13 +454,13 @@ describe('pb_platform_model_env: the Ask schedule (ask-agent\'s own env)', () =>
     expect(r.ask.ASK_AGENT_SCHEDULE_UP).toBe('0 8 * * 3,5');
   });
 
-  it.each(TARGETS)('%s/.env.example says, beside ASK_AGENT_ENABLED and beside the Platform model schedule, that the two schedules are independent and help topics are always available', (target) => {
+  it.each(TARGETS)('%s/.env.example says, beside ASK_AGENT_ENABLED and beside the Platform model schedule, that Ask answers only with the Platform model and help topics are always available', (target) => {
     const env = read(`${target}/.env.example`);
     for (const key of ['ASK_AGENT_ENABLED=true', 'PLATFORM_MODEL_SCHEDULE_ENABLED=false']) {
       const at = env.indexOf(`\n${key}\n`);
       expect([key, at]).not.toEqual([key, -1]);
       const near = env.slice(Math.max(0, at - 1800), at + 1200);
-      expect([key, near]).toEqual([key, expect.stringMatching(/independent/i)]);
+      expect([key, near]).toEqual([key, expect.stringMatching(/Ask answers\s+(#\s+)?only\s+(#\s+)?with\s+(#\s+)?(the\s+(#\s+)?Platform\s+(#\s+)?model|it)/)]);
       expect([key, near]).toEqual([key, expect.stringMatching(/help topics are always available/i)]);
     }
   });
@@ -566,9 +582,13 @@ describe.each(K8S_TARGETS)('%s: platform env reaches pipeline, plugin, ask-agent
     }
   });
 
-  it('no other workload reads it', () => {
+  it('no other workload reads it (platform reads the PLATFORM_MODEL_ENABLED key alone, below)', () => {
     const readers = deployments(target).filter(({ d }) => /"platform-model-env"/.test(JSON.stringify(d))).map(({ d }) => d.metadata.name).sort();
-    expect(readers).toEqual([...READERS].sort());
+    expect(readers).toEqual([...READERS, 'platform'].sort());
+    // platform: one key by configMapKeyRef, never the whole ConfigMap.
+    const platform = containersOf(deployments(target).find((x) => x.d.metadata.name === 'platform')!.d).find((x) => x.name === 'platform')!;
+    expect((platform.envFrom ?? []).some((e) => e.configMapRef?.name === 'platform-model-env')).toBe(false);
+    expect(JSON.stringify(platform.env ?? []).match(/"platform-model-env"/g)).toHaveLength(1);
   });
 
   it('message alone reads platform-model-message-env; plugin-env is ec2 plugin\'s alone', () => {
@@ -863,16 +883,19 @@ describe('ec2 template: the Bedrock grant, by CloudFormation', () => {
   });
 });
 
-// ---- Network: IMDS on ask-agent only, never plugin ---------------------------
+// ---- Network: IMDS on none of the Platform model's pods ----------------------
 
 const reachesImds = (target: string, app: string) => yamlDocs<Doc>(`${target}/k8s/networkpolicy.yaml`)
   .filter((d) => d.kind === 'NetworkPolicy' && d.spec?.podSelector?.matchLabels?.app === app && (d.spec.policyTypes ?? []).includes('Egress'))
   .flatMap((d) => d.spec.egress ?? [])
   .some((r: Doc) => (r.to ?? []).some((t: Doc) => t.ipBlock?.cidr === '169.254.169.254/32') && (r.ports ?? []).some((p: Doc) => Number(p.port) === 80));
 
-describe('IMDS: the instance role reaches ask-agent on ec2, and never plugin', () => {
-  it('ec2 ask-agent reaches IMDS on :80 (its Platform model calls Bedrock as the instance role)', () => {
-    expect(reachesImds('deploy/aws/ec2', 'ask-agent')).toBe(true);
+describe('IMDS: no Platform-model pod reaches the instance role on ec2', () => {
+  // ask-agent and pipeline call Bedrock as their OWN roles (template.yaml
+  // AskAgentAwsRole / PipelineAwsRole, credentials from workload-credentials.sh):
+  // IMDS would hand them the whole instance role, session-signing key included.
+  it.each(['ask-agent', 'pipeline'])('ec2 %s never does', (app) => {
+    expect(reachesImds('deploy/aws/ec2', app)).toBe(false);
   });
   it.each(['deploy/aws/ec2', 'deploy/local/minikube'])('%s plugin never does (it shares a netns with buildkitd running tenant RUN steps)', (target) => {
     expect(reachesImds(target, 'plugin')).toBe(false);
@@ -904,6 +927,32 @@ describe('the Bedrock proxy URL: message on every target, plugin on ec2', () => 
       expect(r.message.PLATFORM_MODEL_BEDROCK_PROXY_URL).toBeUndefined();
       expect(r.plugin).toEqual({});
     });
+
+  it.each(['eks', 'ec2', 'minikube'])(
+    '%s: derives the URL from ASK_AGENT_SERVICE_HOST / ASK_AGENT_SERVICE_PORT and PB_NAMESPACE, as nginx does', (target) => {
+      const env = target === 'minikube' ? LOCAL_BEDROCK : BEDROCK;
+      const port = resolve(`${env}ASK_AGENT_SERVICE_PORT=3100\n`, target);
+      expect([port.stderr, port.status]).toEqual(['', 0]);
+      expect(port.message.PLATFORM_MODEL_BEDROCK_PROXY_URL).toBe('http://ask-agent.pipeline-builder.svc.cluster.local:3100/internal/bedrock');
+      const host = resolve(`${env}ASK_AGENT_SERVICE_HOST=ask.pb-staging.svc.cluster.local\n`, target);
+      expect(host.message.PLATFORM_MODEL_BEDROCK_PROXY_URL).toBe('http://ask.pb-staging.svc.cluster.local:3000/internal/bedrock');
+      const ns = resolve(env, target, 'PB_NAMESPACE=pb-staging;');
+      expect(ns.message.PLATFORM_MODEL_BEDROCK_PROXY_URL).toBe('http://ask-agent.pb-staging.svc.cluster.local:3000/internal/bedrock');
+      if (target === 'ec2') expect(port.plugin.PLATFORM_MODEL_BEDROCK_PROXY_URL).toBe(port.message.PLATFORM_MODEL_BEDROCK_PROXY_URL);
+    });
+
+  it('refuses an ASK_AGENT_SERVICE_PORT that is not a port, and a host that is not a bare hostname', () => {
+    for (const bad of ['ASK_AGENT_SERVICE_PORT=http', 'ASK_AGENT_SERVICE_PORT=70000', 'ASK_AGENT_SERVICE_HOST="ask;evil"']) {
+      const r = resolve(`${BEDROCK}${bad}\n`, 'eks');
+      expect([bad, r.status]).not.toEqual([bad, 0]);
+      expect(r.stderr).toMatch(/ASK_AGENT_SERVICE_(PORT|HOST)/);
+    }
+  });
+
+  it('docker keeps the compose service address (the host and port are fixed by the compose file)', () => {
+    const r = resolve(`${LOCAL_BEDROCK}ASK_AGENT_SERVICE_PORT=3100\n`, 'docker');
+    expect(r.message.PLATFORM_MODEL_BEDROCK_PROXY_URL).toBe(DOCKER_PROXY);
+  });
 
   it('pb_platform_model_resources builds message\'s ConfigMap on every k8s target and plugin\'s on ec2', () => {
     const fn = read('deploy/bin/k8s-resources.sh');
@@ -1148,5 +1197,46 @@ describe('the removed names are gone from every deploy file', () => {
     expect(s).toMatch(/5\. Platform model/);
     expect(s).toMatch(/exec[^\n]*ask-agent/);
     expect(s).toMatch(/AccessDenied/);
+  });
+});
+
+// ---- platform reads the SAME PLATFORM_MODEL_ENABLED as the model's services ---
+//
+// platform's /config serves `askAgentEnabled = ASK_AGENT_ENABLED &&
+// PLATFORM_MODEL_ENABLED` (config.platformModelEnabled, unset = false). Without
+// the setting on platform the dashboard hides Ask on every target; with a value
+// of its own it could say Ask is on while ask-agent has no Platform model. So
+// platform takes it from the very source pipeline, plugin and ask-agent read.
+
+describe('platform gets the Platform model switch from the same source as pipeline, plugin and ask-agent', () => {
+  const MODEL_SERVICES = ['pipeline', 'plugin', 'ask-agent'] as const;
+
+  it.each(K8S_TARGETS)('%s: platform reads PLATFORM_MODEL_ENABLED from platform-model-env, the ConfigMap the model services load', (target) => {
+    const container = (app: string) => yamlDocs<Doc>(`${target}/k8s/${app}.yaml`).find((d) => d.kind === 'Deployment')!
+      .spec.template.spec.containers.find((c: Doc) => c.name === app);
+    const platform = container('platform');
+    expect((platform.env ?? []).filter((e: Doc) => e.name === 'PLATFORM_MODEL_ENABLED')).toEqual([
+      { name: 'PLATFORM_MODEL_ENABLED', valueFrom: { configMapKeyRef: { name: 'platform-model-env', key: 'PLATFORM_MODEL_ENABLED' } } },
+    ]);
+    for (const app of MODEL_SERVICES) {
+      const c = container(app);
+      expect([app, (c.envFrom ?? []).some((e: Doc) => e.configMapRef?.name === 'platform-model-env')]).toEqual([app, true]);
+      // ...and none overrides it with a literal of its own.
+      expect([app, (c.env ?? []).filter((e: Doc) => e.name === 'PLATFORM_MODEL_ENABLED')]).toEqual([app, []]);
+    }
+  });
+
+  it('the platform-model-env ConfigMap always carries the switch, on and off', () => {
+    expect(resolve(BEDROCK).out.PLATFORM_MODEL_ENABLED).toBe('true');
+    expect(resolve(DISABLED).out.PLATFORM_MODEL_ENABLED).toBe('false');
+  });
+
+  it('docker: platform\'s PLATFORM_MODEL_ENABLED is the x-platform-model-env value pipeline, plugin and ask-agent merge', () => {
+    const compose = parseDocument(read('deploy/local/docker/docker-compose.yml'), { merge: true }).toJSON() as Doc;
+    const anchor = compose['x-platform-model-env'].PLATFORM_MODEL_ENABLED;
+    expect(anchor).toBe('${PLATFORM_MODEL_ENABLED:-false}');
+    for (const app of ['platform', ...MODEL_SERVICES]) {
+      expect([app, compose.services[app].environment.PLATFORM_MODEL_ENABLED]).toEqual([app, anchor]);
+    }
   });
 });

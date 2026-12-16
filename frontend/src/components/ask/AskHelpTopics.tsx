@@ -1,8 +1,8 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState } from 'react';
-import { BookOpen, Clock, KeyRound, Search, Sparkles } from 'lucide-react';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { BookOpen, Clock, Search, Sparkles } from 'lucide-react';
 import Link from 'next/link';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { RetryError } from '@/components/ui/RetryError';
@@ -20,18 +20,6 @@ export interface AskHelpTopicsProps {
   notice?: string;
   /** The reason passes by itself at a window edge (`scheduled-off`, `ask-scheduled-off`): the notice shows a clock. */
   temporary?: boolean;
-  /**
-   * Offered when the Platform model is the only thing missing (own-key-only,
-   * scheduled off): opens the agent with the model settings open
-   * and no provider preselected, so a reader with their organization's saved key
-   * or their own is not stuck on the docs.
-   */
-  onUseProvider?: () => void;
-  /**
-   * The provider the organization has saved a key for (its display name), when
-   * availability named one: the button then offers THAT key by name.
-   */
-  orgProviderName?: string;
   /** Closes the drawer when the reader leaves for the full help page. */
   onClose: () => void;
 }
@@ -42,12 +30,16 @@ export interface AskHelpTopicsProps {
  * Shown in two situations, which read differently to the user and so are
  * distinguished by `notice`:
  *
- *   1. `ASK_AGENT_ENABLED=false` — the deployment never offers the agent. No
+ *   1. `ASK_AGENT_ENABLED=false`, or a deployment with no Platform model (Ask
+ *      answers only with it) — the deployment never offers the agent. No
  *      notice: nothing is wrong, and saying "the assistant is unavailable"
- *      about a deliberate configuration invites a support ticket.
- *   2. The agent is enabled but cannot answer right now on the Platform model —
- *      the platform has no model of its own, the model is outside its schedule
- *      window, or the org turned AI off.
+ *      about a deliberate configuration invites a support ticket. (A question
+ *      refused for it in this session is the one exception: its reason shows.)
+ *   2. The agent is enabled but cannot answer right now. Ask answers only with
+ *      the Platform model — never an organization's saved key or one the user
+ *      types — so the docs are all there is when Ask or the model is outside
+ *      its schedule window, or the org
+ *      turned AI off.
  *      `GET /ask-agent/availability` supplies the sentence, which already states
  *      times in the schedule's timezone and, when the schedule is the cause,
  *      when it returns.
@@ -58,33 +50,36 @@ export interface AskHelpTopicsProps {
  * is only ever reached from the lazily-loaded AskPanel, so neither the corpus
  * nor this file touches the signed-out landing page's chunk.
  */
-export function AskHelpTopics({ notice, temporary, onUseProvider, orgProviderName, onClose }: AskHelpTopicsProps) {
+export function AskHelpTopics({ notice, temporary, onClose }: AskHelpTopicsProps) {
   const [query, setQuery] = useState('');
   // The same corpus load, search and miss reporting the Help page runs — a
   // reader who lands here because the assistant is off is exactly whose unmet
   // searches matter, so the two must count them identically.
   const { groups, results, searching, error, retry } = useHelpSearch(query);
+  // The swap from the question box drops focus to the page: put it on the notice.
+  const noticeRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    if (!active || active === document.body) noticeRef.current?.focus();
+  }, [notice]);
 
   return (
     <div className="flex flex-col min-h-0 flex-1">
+      {/* A status region: announced when the drawer swaps here (a refused first
+          question, a window that closed), and focusable, because the question
+          box that held focus is gone. */}
       {notice && (
-        <div className="mb-3 flex items-start gap-2 rounded-lg border border-default bg-surface-muted px-3 py-2 text-sm text-fg-muted">
+        <div
+          ref={noticeRef}
+          id="ask-help-notice"
+          role="status"
+          tabIndex={-1}
+          className="mb-3 flex items-start gap-2 rounded-lg border border-default bg-surface-muted px-3 py-2 text-sm text-fg-muted focus:outline-none focus:ring-2 focus:ring-brand"
+        >
           {temporary
             ? <Clock className="w-4 h-4 mt-0.5 shrink-0 text-warning" aria-hidden="true" />
             : <Sparkles className="w-4 h-4 mt-0.5 shrink-0 text-fg-subtle" aria-hidden="true" />}
-          <span className="flex-1">
-            {notice}
-            {onUseProvider && (
-              <button
-                type="button"
-                onClick={onUseProvider}
-                className="mt-2 flex items-center gap-1 text-xs font-medium action-link"
-              >
-                <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
-                {orgProviderName ? ` Use your organization's ${orgProviderName} key` : ' Use an AI provider'}
-              </button>
-            )}
-          </span>
+          <span className="flex-1">{notice}</span>
         </div>
       )}
 

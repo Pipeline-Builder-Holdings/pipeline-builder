@@ -1306,7 +1306,7 @@ tests:
               summary: "The Platform model (platform-bedrock) is being throttled"
               description: "15 Platform-model AI calls were refused with a provider 429 in the last 15m, sustained for 10m. On Amazon Bedrock that is this deployment's own quota for the model: request a service-quota increase for the inference profile, or move AI_BEDROCK_PROFILES to a lighter model. Tenants' own keys are not counted."
 
-  # BedrockProxyCallsRefused: a caller whose profile ask-agent does not offer.
+  # BedrockProxyCallsFailing: a caller whose profile ask-agent does not offer.
   - interval: 1m
     input_series:
       - series: 'bedrock_proxy_requests_total{caller="message",operation="converse",status_class="refused"}'
@@ -1315,7 +1315,7 @@ tests:
         values: '0+10x40'
     alert_rule_test:
       - eval_time: 30m
-        alertname: BedrockProxyCallsRefused
+        alertname: BedrockProxyCallsFailing
         exp_alerts:
           - exp_labels:
               severity: warning
@@ -1324,8 +1324,138 @@ tests:
               caller: message
               status_class: refused
             exp_annotations:
-              summary: "Bedrock proxy calls from message are refused (refused)"
-              description: "15 Platform-model calls from message through ask-agent's Bedrock proxy were refused (refused) in the last 15m. `refused`: the caller asks for a profile ask-agent does not offer, so make AI_BEDROCK_PROFILES (and AWS_REGION) the same on both. `4xx`: Bedrock refused the relayed call; the ask-agent log line carries Bedrock's x-amzn-requestid beside the caller's x-request-id."
+              summary: "Bedrock proxy calls from message are failing (refused)"
+              description: "15 Platform-model calls from message through ask-agent's Bedrock proxy failed (refused) in the last 15m. refused: the caller asks for a profile ask-agent does not offer, so make AI_BEDROCK_PROFILES (and AWS_REGION) the same on both. 4xx or 5xx: Bedrock refused or failed the relayed call; the ask-agent log line carries Bedrock's x-amzn-requestid beside the caller's x-request-id. unreachable: ask-agent has no AWS credential or cannot reach Bedrock (the .env keys on docker and minikube, the ask-agent-aws-credentials Secret on ec2, the Pod Identity grant on eks). stream_error: Bedrock's event stream broke mid-answer. capped: the caller is over BEDROCK_PROXY_MAX_IN_FLIGHT_PER_CALLER, which points at a loop in it."
+
+  # BedrockProxyCallsFailing: no AWS credential or Bedrock unreachable (rotated .env keys, a lost credentials Secret) fails every proxied call.
+  - interval: 1m
+    input_series:
+      - series: 'bedrock_proxy_requests_total{caller="message",operation="converse",status_class="unreachable"}'
+        values: '0+1x40'
+      - series: 'bedrock_proxy_requests_total{caller="plugin",operation="converse",status_class="2xx"}'
+        values: '0+10x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: BedrockProxyCallsFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: ai
+              tenancy: platform
+              caller: message
+              status_class: unreachable
+            exp_annotations:
+              summary: "Bedrock proxy calls from message are failing (unreachable)"
+              description: "15 Platform-model calls from message through ask-agent's Bedrock proxy failed (unreachable) in the last 15m. refused: the caller asks for a profile ask-agent does not offer, so make AI_BEDROCK_PROFILES (and AWS_REGION) the same on both. 4xx or 5xx: Bedrock refused or failed the relayed call; the ask-agent log line carries Bedrock's x-amzn-requestid beside the caller's x-request-id. unreachable: ask-agent has no AWS credential or cannot reach Bedrock (the .env keys on docker and minikube, the ask-agent-aws-credentials Secret on ec2, the Pod Identity grant on eks). stream_error: Bedrock's event stream broke mid-answer. capped: the caller is over BEDROCK_PROXY_MAX_IN_FLIGHT_PER_CALLER, which points at a loop in it."
+
+  # BedrockProxyCallsFailing: a converse-stream that breaks after its 200 is a failure, not a 2xx.
+  - interval: 1m
+    input_series:
+      - series: 'bedrock_proxy_requests_total{caller="plugin",operation="converse",status_class="stream_error"}'
+        values: '0+1x40'
+      - series: 'bedrock_proxy_requests_total{caller="plugin",operation="converse",status_class="2xx"}'
+        values: '0+10x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: BedrockProxyCallsFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: ai
+              tenancy: platform
+              caller: plugin
+              status_class: stream_error
+            exp_annotations:
+              summary: "Bedrock proxy calls from plugin are failing (stream_error)"
+              description: "15 Platform-model calls from plugin through ask-agent's Bedrock proxy failed (stream_error) in the last 15m. refused: the caller asks for a profile ask-agent does not offer, so make AI_BEDROCK_PROFILES (and AWS_REGION) the same on both. 4xx or 5xx: Bedrock refused or failed the relayed call; the ask-agent log line carries Bedrock's x-amzn-requestid beside the caller's x-request-id. unreachable: ask-agent has no AWS credential or cannot reach Bedrock (the .env keys on docker and minikube, the ask-agent-aws-credentials Secret on ec2, the Pod Identity grant on eks). stream_error: Bedrock's event stream broke mid-answer. capped: the caller is over BEDROCK_PROXY_MAX_IN_FLIGHT_PER_CALLER, which points at a loop in it."
+
+  # BedrockProxyCallsFailing: a caller over its in-flight cap (a loop in it).
+  - interval: 1m
+    input_series:
+      - series: 'bedrock_proxy_requests_total{caller="message",operation="converse",status_class="capped"}'
+        values: '0+1x40'
+      - series: 'bedrock_proxy_requests_total{caller="plugin",operation="converse",status_class="2xx"}'
+        values: '0+10x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: BedrockProxyCallsFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: ai
+              tenancy: platform
+              caller: message
+              status_class: capped
+            exp_annotations:
+              summary: "Bedrock proxy calls from message are failing (capped)"
+              description: "15 Platform-model calls from message through ask-agent's Bedrock proxy failed (capped) in the last 15m. refused: the caller asks for a profile ask-agent does not offer, so make AI_BEDROCK_PROFILES (and AWS_REGION) the same on both. 4xx or 5xx: Bedrock refused or failed the relayed call; the ask-agent log line carries Bedrock's x-amzn-requestid beside the caller's x-request-id. unreachable: ask-agent has no AWS credential or cannot reach Bedrock (the .env keys on docker and minikube, the ask-agent-aws-credentials Secret on ec2, the Pod Identity grant on eks). stream_error: Bedrock's event stream broke mid-answer. capped: the caller is over BEDROCK_PROXY_MAX_IN_FLIGHT_PER_CALLER, which points at a loop in it."
+
+  # BedrockProxyCallsFailing negative control: the caller leaving (aborted) and
+  # the Platform model's window (scheduled_off) are not failures.
+  - interval: 1m
+    input_series:
+      - series: 'bedrock_proxy_requests_total{caller="message",operation="converse",status_class="aborted"}'
+        values: '0+5x40'
+      - series: 'bedrock_proxy_requests_total{caller="message",operation="converse",status_class="scheduled_off"}'
+        values: '0+5x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: BedrockProxyCallsFailing
+        exp_alerts: []
+
+  # AskDocsIndexEmpty: ask-agent loaded no grounding chunks.
+  - interval: 1m
+    input_series:
+      - series: 'ask_docs_index_chunks{job="kubernetes-pods",app="ask-agent"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: AskDocsIndexEmpty
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: ai
+              tenancy: platform
+            exp_annotations:
+              summary: "Ask's grounding corpus is empty"
+              description: "ask-agent loaded no docs chunks (ask_docs_index_chunks is 0), so every how-to answer is ungrounded. Check ASK_DOCS_DIR (default /app/docs in the image) and that the image build copied docs/; the ask-agent boot log says how many chunks it loaded."
+
+  # AskDocsIndexEmpty negative control: a loaded corpus stays silent.
+  - interval: 1m
+    input_series:
+      - series: 'ask_docs_index_chunks{job="kubernetes-pods",app="ask-agent"}'
+        values: '412x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: AskDocsIndexEmpty
+        exp_alerts: []
+
+  # AiDraftOutcomeForwardFailures: quota refusing or timing out draft-outcome writes.
+  - interval: 1m
+    input_series:
+      - series: 'ai_draft_outcome_forward_failures_total{reason="exception"}'
+        values: '0+1x90'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: AiDraftOutcomeForwardFailures
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: ai
+              tenancy: platform
+            exp_annotations:
+              summary: "AI draft outcomes are failing to reach quota"
+              description: "60 draft outcomes could not be written to quota in the last hour (ai_draft_outcome_forward_failures_total). ask-agent gives each draft id back and answers 503, so an outcome sent again is still counted (once); a sustained rate means quota's POST /quotas/:orgId/increment is failing or slower than ASK_DRAFT_OUTCOME_TIMEOUT_MS, and the AI usage report's acceptance rate lags."
+
+  # AiDraftOutcomeForwardFailures negative control: a few failures an hour stay silent.
+  - interval: 1m
+    input_series:
+      - series: 'ai_draft_outcome_forward_failures_total{reason="non-ok"}'
+        values: '0+0.05x90'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: AiDraftOutcomeForwardFailures
+        exp_alerts: []
 
   # ReportSummaryUngroundedHigh: half the answered report drafts discarded as
   # ungrounded over an hour fires.

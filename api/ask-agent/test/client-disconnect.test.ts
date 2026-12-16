@@ -72,9 +72,8 @@ const streamHowTo = jest.fn((opts: { abortSignal?: AbortSignal }) => {
 });
 jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipeline-builder/ai-core', {
   AI_ROUTE_TIMEOUT_MS: 135_000,
-  // Ask's own window: always on here (its behaviour is ai-core's schedule suite).
-  askWindow: jest.fn(() => ({ state: 'always-on', message: null, resumesAt: null, closesAt: null })),
-  resolveOrgModelSelection: jest.fn(async () => ({ model: { id: 'model' }, provider: 'anthropic', modelId: 'claude-sonnet-5-5', keySource: 'platform' })),
+  // Ask's window joined with the Platform model's: open here (ai-core's ask-window suite).
+  askAnswerWindow: jest.fn(() => ({ state: 'open', closesAt: null })),
   resolveModelSelection: jest.fn(() => ({ model: { id: 'model' }, provider: 'anthropic', modelId: 'claude-sonnet-5-5', keySource: 'platform' })),
   // Per-call helpers, reduced to pass-throughs (their behaviour is ai-core's suite).
   aiCallSettings: (o: { signal?: AbortSignal; maxOutputTokens?: number }) => ({ abortSignal: o.signal, maxOutputTokens: o.maxOutputTokens, maxRetries: 2 }),
@@ -85,7 +84,6 @@ jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipelin
   streamText,
   streamHowTo,
   stepCountIs: (n: number) => n,
-  getAvailableProviders: jest.fn(() => []),
   // The turn's combined signal, as the real helper builds it (client signal OR its deadline).
   aiCallSignal: (s: AbortSignal | undefined, ms: number) => (s ? AbortSignal.any([s, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms)),
   // Prompt planning is ai-core's suite.
@@ -106,8 +104,8 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   requirePermission: () => (_req: unknown, _res: unknown, next: () => void) => next(),
   audited: () => (_req: unknown, _res: unknown, next: () => void) => next(),
   requireFeature: () => (_req: unknown, _res: unknown, next: () => void) => next(),
-  requireOrgAIEnabled: (_req: unknown, _res: unknown, next: () => void) => next(),
-  fetchOrgAIAccess: async () => ({ aiEnabled: true, providers: [] }),
+  fetchOrgAISwitch: async () => true,
+  assertOrgAISwitchOn: async () => undefined,
   sendBadRequest: jest.fn(),
   sendQuotaReserveDenied: jest.fn(),
   sendSuccess: jest.fn(),

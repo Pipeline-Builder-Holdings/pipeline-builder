@@ -285,13 +285,18 @@ x-plan-tier-developer-env: &plan-tier-developer-env
 # organization's own key comes from the request or its saved key). The Platform
 # model is NOT here either: see x-platform-model-env below.
 x-ai-env: &ai-env
-  # Per-call AI policy (ai-core) and the org half of every AI call (api-core's
-  # platform client): blank = the code default.
+  # Per-call AI policy (ai-core) and the org's AI switch (api-core's platform
+  # client): blank = the code default.
   AI_REQUEST_TIMEOUT_MS: ${AI_REQUEST_TIMEOUT_MS:-}
   AI_MAX_OUTPUT_TOKENS: ${AI_MAX_OUTPUT_TOKENS:-}
   AI_MODEL_WEIGHTS: ${AI_MODEL_WEIGHTS:-}
   AI_MAX_RETRIES: ${AI_MAX_RETRIES:-}
   ORG_AI_ACCESS_TTL_MS: ${ORG_AI_ACCESS_TTL_MS:-}
+
+# The decrypted org-key cache: ONLY the services that resolve an org's own key
+# (pipeline, plugin, reporting). ask-agent answers only with the Platform model
+# and message reads the switch alone: neither holds an org key.
+x-ai-key-env: &ai-key-env
   ORG_AI_KEY_TTL_MS: ${ORG_AI_KEY_TTL_MS:-}
 
 # -- The Platform model (deploy/bin/platform-model.sh) --
@@ -410,7 +415,10 @@ services:
       track: stable
     container_name: ask-agent
     restart: always
-    stop_grace_period: 10s
+    # Above ask-agent's own shutdown budget (the longer of SSE_STREAM_TIMEOUT_MS
+    # and AI_ROUTE_TIMEOUT_MS, + 10 s = 310 s by default; raise this with
+    # either): a restart lets live Ask streams and proxied Bedrock calls finish.
+    stop_grace_period: 320s
     environment:
       # Redis (x-redis-env) is how this service learns an impersonation session
       # was ended; without it impersonation tokens are rejected.
@@ -427,8 +435,18 @@ services:
       ASK_AGENT_SCHEDULE_TIMEZONE: ${ASK_AGENT_SCHEDULE_TIMEZONE:-}
       ASK_AGENT_SCHEDULE_UP: ${ASK_AGENT_SCHEDULE_UP:-}
       ASK_AGENT_SCHEDULE_DOWN: ${ASK_AGENT_SCHEDULE_DOWN:-}
+      # ask-agent's own knobs (api/ask-agent/src/config.ts; the Kubernetes
+      # targets get them through app-env): blank = the code default.
+      ASK_RATE_LIMIT_PER_MIN: ${ASK_RATE_LIMIT_PER_MIN:-}
+      ASK_AVAILABILITY_RATE_LIMIT_PER_MIN: ${ASK_AVAILABILITY_RATE_LIMIT_PER_MIN:-}
       ASK_DRAFT_OUTCOME_RATE_LIMIT_PER_MIN: ${ASK_DRAFT_OUTCOME_RATE_LIMIT_PER_MIN:-}
+      ASK_MAX_OUTPUT_TOKENS: ${ASK_MAX_OUTPUT_TOKENS:-}
+      ASK_MAX_TURN_GENERATIONS: ${ASK_MAX_TURN_GENERATIONS:-}
       ASK_AGENT_MAX_STEPS: ${ASK_AGENT_MAX_STEPS:-}
+      ASK_HTTP_TIMEOUT_MS: ${ASK_HTTP_TIMEOUT_MS:-}
+      ASK_HTTP_MAX_RESPONSE_BYTES: ${ASK_HTTP_MAX_RESPONSE_BYTES:-}
+      ASK_DRAFT_OUTCOME_TIMEOUT_MS: ${ASK_DRAFT_OUTCOME_TIMEOUT_MS:-}
+      BEDROCK_PROXY_MAX_IN_FLIGHT_PER_CALLER: ${BEDROCK_PROXY_MAX_IN_FLIGHT_PER_CALLER:-}
     volumes:
       - *service-key-bundle
       - *dev-ca
@@ -1033,6 +1051,10 @@ services:
       # NEXT_PUBLIC_* build arg, because one prebuilt frontend image serves
       # every deploy target.
       ASK_AGENT_ENABLED: ${ASK_AGENT_ENABLED:-true}
+      # The Platform model switch ALONE, the same value x-platform-model-env
+      # gives pipeline, plugin and ask-agent: /config serves askAgentEnabled =
+      # ASK_AGENT_ENABLED && PLATFORM_MODEL_ENABLED (unset = false, Ask hidden).
+      PLATFORM_MODEL_ENABLED: ${PLATFORM_MODEL_ENABLED:-false}
       CLI_NPM_PACKAGE: ${CLI_NPM_PACKAGE:-}
       CLI_NPM_URL: ${CLI_NPM_URL:-}
       SCIM_RATE_LIMIT_MAX: ${SCIM_RATE_LIMIT_MAX:-}
@@ -1178,7 +1200,7 @@ services:
     restart: always
     stop_grace_period: 10s
     environment:
-      <<: [*common-env, *postgres-env, *server-env, *redis-env, *quota-client-env, *ai-env, *platform-model-env, *bedrock-credentials-env, *tunables-env]
+      <<: [*common-env, *postgres-env, *server-env, *redis-env, *quota-client-env, *ai-env, *ai-key-env, *platform-model-env, *bedrock-credentials-env, *tunables-env]
       SERVICE_NAME: plugin
       # Service tunables (blank = code default; see .env.example).
       PLUGIN_BUILD_CONCURRENCY_DEVELOPER: ${PLUGIN_BUILD_CONCURRENCY_DEVELOPER:-}
@@ -1517,7 +1539,7 @@ services:
     restart: always
     stop_grace_period: 10s
     environment:
-      <<: [*common-env, *postgres-env, *server-env, *redis-env, *quota-client-env, *ai-env, *platform-model-env, *bedrock-credentials-env, *tunables-env]
+      <<: [*common-env, *postgres-env, *server-env, *redis-env, *quota-client-env, *ai-env, *ai-key-env, *platform-model-env, *bedrock-credentials-env, *tunables-env]
       SERVICE_NAME: pipeline
       # Service tunables (blank = code default; see .env.example).
       PIPELINE_EXEC_IDEMPOTENCY_WINDOW_SECONDS: ${PIPELINE_EXEC_IDEMPOTENCY_WINDOW_SECONDS:-}
@@ -1675,8 +1697,8 @@ services:
     restart: always
     stop_grace_period: 10s
     environment:
-      # *ai-env: the report summary draft resolves its model through ai-core.
-      <<: [*common-env, *postgres-env, *server-env, *redis-env, *ai-env, *tunables-env]
+      # *ai-env and *ai-key-env: the report summary draft resolves its model (and an org key) through ai-core.
+      <<: [*common-env, *postgres-env, *server-env, *redis-env, *ai-env, *ai-key-env, *tunables-env]
       SERVICE_NAME: reporting
       # Matches the k8s deploys: Chromium shares this container, so V8 must not
       # size its heap as if it were the only tenant. See k8s/reporting.yaml.

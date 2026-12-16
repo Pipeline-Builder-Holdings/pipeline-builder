@@ -71,12 +71,12 @@ function chain(): unknown {
  * feature — "the signal is broken" against "this account is happy".
  */
 const emitCounter = jest.fn<(name: string, labels?: Record<string, string>, value?: number) => void>();
-/** The org's AI switch, read from platform before any support text is touched. */
-const fetchOrgAIAccess = jest.fn(async (_orgId: string) => ({ aiEnabled: true, providers: [] as string[] }));
+/** The org's AI switch ALONE, read from platform before any support text is touched (message never reads the provider list). */
+const fetchOrgAISwitch = jest.fn(async (_orgId: string) => true);
 const actualApiCore = jest.requireActual('@pipeline-builder/api-core') as Record<string, unknown>;
 jest.unstable_mockModule('@pipeline-builder/api-core', () => stubModule('@pipeline-builder/api-core', {
   emitCounter,
-  fetchOrgAIAccess,
+  fetchOrgAISwitch,
   // The real env readers, so config.ts (OFFERS_SENTIMENT_*) reads the environment.
   envInt: actualApiCore.envInt,
   envStr: actualApiCore.envStr,
@@ -471,11 +471,11 @@ describe("an org that switched AI off is never read (the org's aiEnabled switch)
   beforeEach(() => { built.length = 0; selectQueue.length = 0; });
 
   it('aiEnabled=false: no support text is read, no model is asked, counted org_ai_disabled', async () => {
-    fetchOrgAIAccess.mockResolvedValueOnce({ aiEnabled: false, providers: [] });
+    fetchOrgAISwitch.mockResolvedValueOnce(false);
     queueSelect([liveCase()]);
     queueSelect([{ subject: 's', content: 'furious' }]);
     const signal = await frustrationSignalFor('ORG-1');
-    expect(fetchOrgAIAccess).toHaveBeenCalledWith('org-1');
+    expect(fetchOrgAISwitch).toHaveBeenCalledWith('org-1');
     expect(signal).toMatchObject({ degraded: true, frustrated: false, sampled: 0 });
     expect(built).toHaveLength(0);
     expect(resolveModelSelection).not.toHaveBeenCalled();
@@ -483,7 +483,7 @@ describe("an org that switched AI off is never read (the org's aiEnabled switch)
   });
 
   it('an unreadable switch holds closed: degraded, no text read', async () => {
-    fetchOrgAIAccess.mockRejectedValueOnce(new Error('platform down'));
+    fetchOrgAISwitch.mockRejectedValueOnce(new Error('platform down'));
     const signal = await frustrationSignalFor('org-1');
     expect(signal).toMatchObject({ degraded: true, frustrated: false, sampled: 0 });
     expect(built).toHaveLength(0);

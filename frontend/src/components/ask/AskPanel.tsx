@@ -5,23 +5,23 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Sparkles } from 'lucide-react';
 import { SideDrawer } from '@/components/ui/SideDrawer';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
-import { useAIProviders } from '@/hooks/useAIProviders';
 import api from '@/lib/api';
-import type { AskAvailability, AskFeedbackReason, AskSource, AskTurn } from '@/lib/api/domains/ask';
+import { askUnavailableTemporary, type AskFeedbackReason } from '@pipeline-builder/api-core/ai-catalog';
+import type { AskSource, AskTurn } from '@/lib/api/domains/ask';
 import { useFeatures } from '@/hooks/useFeatures';
 import { AskHelpTopics } from './AskHelpTopics';
 import { clearTranscript, getTranscriptEpoch, loadTranscript, saveTranscript } from './transcript-store';
-import { formatAIError, isAskScheduledOffError, streamEventError } from '@/lib/ai-errors';
+import { formatAIError, isAIDisabledError, isAskUnavailableError, streamEventError } from '@/lib/ai-errors';
 import type { AIServedByInfo, AIUsageInfo } from '@/components/ui/AIServedBy';
 import { useAIQuota } from '@/hooks/useAIQuota';
-import { useAiDraftOutcome } from '@/hooks/useAiDraftOutcome';
-import { aiKeySource, aiQuotaBlocked } from '@/lib/ai-quota';
+import { useAiDraftOutcomes } from '@/hooks/useAiDraftOutcome';
+import { aiQuotaBlocked } from '@/lib/ai-quota';
 import { useUnmountedRef } from '../../hooks/useUnmountedRef';
 import type { Proposal } from './proposal';
-import { persistable, settleStopped, type ChatMessage } from './ask-chat';
+import { askHistory, NO_ANSWER, persistable, settleStopped, type ChatMessage } from './ask-chat';
 import { AskComposer } from './AskComposer';
-import { AskConversation } from './AskConversation';
-import { AskModelSettings } from './AskModelSettings';
+import { ASK_NOTICE_ID, AskConversation } from './AskConversation';
+import { AskRepositoryAccess } from './AskRepositoryAccess';
 import { useAskAvailability } from './useAskAvailability';
 import { useProposalActions } from './useProposalActions';
 
@@ -32,25 +32,46 @@ import { useProposalActions } from './useProposalActions';
  * across a drawer close — see transcript-store). The agent itself changes
  * nothing; a drafted proposal is applied only by the reader's own Apply,
  * through the same write routes (and permissions) as the dashboard.
+ *
+ * It answers ONLY with the Platform model: there is no provider, model or key
+ * to choose, and an organization's saved key is never used. When the Platform
+ * model (or Ask itself) cannot answer, the drawer offers help topics only.
  */
-
-type UnavailableReason = Extract<AskAvailability, { available: false }>['reason'];
 
 /**
- * What each why-unavailable reason allows. `temporary`: it passes by itself at
- * a window edge (the notice shows a clock). `rescuable`: an AI provider of the
- * reader's choosing (the organization's saved key or their own) gets around
- * it, because only the Platform model is missing. Not `disabled` (the org
- * turned AI off and the server refuses every key), and not `ask-scheduled-off`
- * or `disabled-by-deployment` (Ask itself is closed, whatever the key).
+ * What the bubble says while a tool runs, by tool name (the `tool-call` event).
+ * A delegated draft can take minutes; a blank bubble for that long reads as hung.
+ * Any other `propose_*` tool drafts a change; any other tool reads.
  */
-const REASONS = {
-  'own-key-only': { temporary: false, rescuable: true },
-  'scheduled-off': { temporary: true, rescuable: true },
-  'ask-scheduled-off': { temporary: true, rescuable: false },
-  'disabled-by-deployment': { temporary: false, rescuable: false },
-  disabled: { temporary: false, rescuable: false },
-} as const satisfies Record<UnavailableReason, { temporary: boolean; rescuable: boolean }>;
+const TOOL_ACTIVITY: Readonly<Record<string, string>> = {
+  propose_pipeline: 'Drafting a pipeline…',
+  propose_pipeline_from_repo: 'Drafting a pipeline…',
+  propose_pipeline_from_template: 'Drafting a pipeline…',
+  propose_plugin: 'Drafting a plugin…',
+  propose_plugin_from_repo: 'Drafting a plugin…',
+  propose_template: 'Drafting a template…',
+  answer_how_to: 'Searching the docs…',
+};
+
+function toolActivity(toolName: string): string {
+  const known = Object.hasOwn(TOOL_ACTIVITY, toolName) ? TOOL_ACTIVITY[toolName] : undefined;
+  return known ?? (toolName.startsWith('propose_') ? 'Drafting a change for you to review…' : 'Looking into it…');
+}
+
+/** What the bubble says when a tool failed (`tool-error`): the turn goes on. */
+const TOOL_FAILED = 'That step failed — the assistant is carrying on without it.';
+
+/** Merge a lookup's sources into the turn's, one per chunk id, first-seen order kept. */
+function mergeSources(prev: readonly AskSource[] | undefined, next: readonly AskSource[]): AskSource[] {
+  const merged = [...(prev ?? [])];
+  const seen = new Set(merged.map((s) => s.id));
+  for (const s of next) {
+    if (seen.has(s.id)) continue;
+    seen.add(s.id);
+    merged.push(s);
+  }
+  return merged;
+}
 
 export function AskPanel({ onClose }: { onClose: () => void }) {
   // Committing a proposal calls the SAME create route the dashboard's own button
@@ -62,10 +83,6 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
   // help topics only. Runtime, because one prebuilt frontend image serves every
   // deploy target.
   const { askAgentEnabled } = useFeatures();
-  // Same hook, same picker as the pipeline and plugin AI tabs: the Platform model
-  // is the ask-agent service's own (`GET /ask-agent/providers`) and the default
-  // while it is available; the BYOK providers follow, with the org's saved keys.
-  const ai = useAIProviders(api.getAskProviders);
   // Forwarded to the agent's repo-analysis tool, never shown to the model, and
   // held only for this panel's lifetime — it is what lets "draft me a pipeline
   // for <private repo>" work at all.
@@ -81,9 +98,6 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // The reader chose "Use an AI provider" from the unavailable notice: show the
-  // agent (with model settings open) even though the Platform model is off.
-  const [byoKey, setByoKey] = useState(false);
   // The turn in flight: aborted by Stop and by closing the panel, so a quiet
   // stream (a slow provider, a git clone) stops at once rather than at its next event.
   const abortRef = useRef<AbortController | null>(null);
@@ -93,23 +107,20 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
   const messagesRef = useRef(messages);
   useEffect(() => { messagesRef.current = messages; }, [messages]);
   // The org's AI calls, read on open and after each turn, so "N left" is said
-  // before a question is sent. A turn on the org's or a pasted key is not
-  // charged, and an exhausted quota only blocks a turn on the platform's key.
+  // before a question is sent. Every turn runs on the Platform model, so an
+  // exhausted quota blocks it.
   const { quota } = useAIQuota(busy);
-  const keySource = aiKeySource(ai);
-  const quotaBlocked = aiQuotaBlocked(quota?.summary, keySource);
+  const quotaBlocked = aiQuotaBlocked(quota?.summary, 'platform');
   const scrollRef = useRef<HTMLDivElement>(null);
   // Set on unmount (panel close) so the in-flight stream loop stops iterating and
   // stops calling setState on a dead component; stopping iteration also aborts the
   // underlying SSE fetch (streamRequest's AbortController runs in its `finally`).
   const cancelledRef = useUnmountedRef();
   // What became of each proposal, for the AI usage report's acceptance rate
-  // (feature `agent`): Apply → accepted, Dismiss → discarded, a newer proposal or
-  // closing the panel with one pending → discarded. The hook tracks ONE draft, so
-  // the message it belongs to is remembered here: applying an older proposal
-  // after a newer one arrived is not credited to the newer one.
-  const draftOutcome = useAiDraftOutcome();
-  const pendingDraftIndex = useRef<number | null>(null);
+  // (feature `agent`): Apply → accepted, Dismiss → discarded, Clear or closing
+  // the panel with drafts still on screen → discarded. Tracked per draft id: a
+  // turn can draft several, and each card stays appliable until it is used.
+  const draftOutcomes = useAiDraftOutcomes();
 
   // Persisted when the panel settles, NOT on every token: `patchLast` fires once
   // per streamed chunk, and serializing the transcript that often would burn the
@@ -137,16 +148,11 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
   // unavailable and replace the assistant with a help page — failing CLOSED,
   // which is the opposite of what the probe promises everywhere else.
   const blocked = availability?.available === false ? availability : null;
-  // A reason this panel does not know (a newer server) is neither: fail safe.
-  const traits = blocked ? REASONS[blocked.reason] as { temporary: boolean; rescuable: boolean } | undefined : undefined;
-  const providerRescuable = traits?.rescuable ?? false;
-  const temporary = traits?.temporary ?? false;
-  // A complete BYOK choice (an org-saved key, or one the reader typed — plus a
-  // region for Amazon Bedrock) is what gets a turn past an unavailable Platform model.
-  const ownProviderReady = ai.ready && ai.currentSource !== 'platform';
-  const unavailable = blocked !== null && !(providerRescuable && ownProviderReady);
-  // Nothing is sent until provider, model and key are complete.
-  const sendBlocked = quotaBlocked || unavailable || !ai.ready;
+  // Whether the reason passes by itself at a window edge (the notice shows a
+  // clock); one this panel does not know (a newer server) shows none.
+  const temporary = blocked ? askUnavailableTemporary(blocked.reason) : false;
+  const unavailable = blocked !== null;
+  const sendBlocked = quotaBlocked || unavailable;
 
   useEffect(() => {
     // Optional-chain the method: jsdom (and some older browsers) don't implement
@@ -166,13 +172,10 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
     const controller = new AbortController();
     abortRef.current = controller;
 
-    // History = completed turns so far (exclude the new question).
-    const history: AskTurn[] = messages
-      .filter((m) => !m.pending)
-      .map((m) => ({ role: m.role, content: m.content }));
+    // History = completed turns so far (exclude the new question), without the
+    // panel's own markers and with each answer's drafts summarized.
+    const history: AskTurn[] = askHistory(messages);
 
-    // Where this turn's assistant message will sit (after the question).
-    const assistantIndex = messages.length + 1;
     setMessages((prev) => [
       ...prev,
       { role: 'user', content: query },
@@ -180,39 +183,46 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
     ]);
     setBusy(true);
 
-    /** Update the last (assistant) message. */
-    const patchLast = (patch: Partial<ChatMessage>) =>
+    /** Update the last (assistant) message from what it holds now. */
+    const patchWith = (make: (last: ChatMessage) => Partial<ChatMessage>) =>
       setMessages((prev) => {
         const next = [...prev];
         const last = next[next.length - 1];
-        if (last && last.role === 'assistant') next[next.length - 1] = { ...last, ...patch };
+        if (last && last.role === 'assistant') next[next.length - 1] = { ...last, ...make(last) };
         return next;
       });
+    /** Update the last (assistant) message. */
+    const patchLast = (patch: Partial<ChatMessage>) => patchWith(() => patch);
 
     try {
       let text = '';
       for await (const ev of api.askAgentStream(query, {
         history,
-        // The choice is complete (`sendBlocked` covers `!ai.ready`): the Platform
-        // model, or a BYOK provider with its org-saved key or the reader's own
-        // (plus its region for Amazon Bedrock). Never a provider nobody picked.
-        provider: ai.selectedProvider,
-        model: ai.selectedModel,
-        ...ai.credentials,
+        // No provider, model or key: the server answers on the Platform model.
         ...(repoToken.trim() ? { repoToken: repoToken.trim() } : {}),
         signal: controller.signal,
       })) {
         // Panel closed or Stop pressed — stop iterating (aborts the fetch).
         if (cancelledRef.current || stoppedRef.current) break;
         if (ev.type === 'sources') {
-          patchLast({ sources: (ev.data as AskSource[]) ?? [] });
+          // One event per docs lookup: a turn that looked twice keeps both.
+          const found = (ev.data as AskSource[]) ?? [];
+          patchWith((last) => ({ sources: mergeSources(last.sources, found), activity: undefined }));
         } else if (ev.type === 'proposal') {
-          patchLast({ proposal: ev.data as Proposal });
-          draftOutcome.offered('agent', ev.data, ev.draftId);
-          pendingDraftIndex.current = assistantIndex;
+          // One event per draft: each is its own card, and its own outcome.
+          const proposal = ev.data as Proposal;
+          patchWith((last) => ({
+            proposals: [...(last.proposals ?? []), { proposal, ...(ev.draftId ? { draftId: ev.draftId } : {}) }],
+            activity: undefined,
+          }));
+          if (!proposal?.error) draftOutcomes.offered('agent', ev.data, ev.draftId);
+        } else if (ev.type === 'tool-call') {
+          patchLast({ activity: toolActivity(String((ev.data as { toolName?: unknown } | undefined)?.toolName ?? '')) });
+        } else if (ev.type === 'tool-error') {
+          patchLast({ activity: TOOL_FAILED });
         } else if (ev.type === 'token') {
           text += String(ev.data ?? '');
-          patchLast({ content: text });
+          patchLast({ content: text, activity: undefined });
         } else if (ev.type === 'done') {
           const done = (ev.data ?? {}) as { servedBy?: AIServedByInfo; usage?: AIUsageInfo; toolUsage?: AIUsageInfo; slotsCharged?: number; incomplete?: ChatMessage['incomplete'] };
           patchLast({ servedBy: done.servedBy, usage: done.usage, toolUsage: done.toolUsage, slotsCharged: done.slotsCharged, incomplete: done.incomplete });
@@ -223,7 +233,7 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
       }
       if (cancelledRef.current) return;
       if (stoppedRef.current) settleLast();
-      else patchLast({ pending: false, content: text || 'No answer was generated.' });
+      else patchLast({ pending: false, activity: undefined, content: text || NO_ANSWER });
     } catch (e) {
       if (cancelledRef.current) return;
       // Stopped by the reader: the abort is not a failure. Keep what streamed.
@@ -232,8 +242,9 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
         return;
       }
       setError(formatAIError(e, 'The assistant failed to respond.'));
-      // Ask closed since the drawer last asked: follow it (help topics, Send blocked).
-      if (isAskScheduledOffError(e)) refreshAvailability();
+      // Ask (or the Platform model) closed since the drawer last asked, or the
+      // org turned AI off: follow it (help topics, Send blocked).
+      if (isAskUnavailableError(e) || isAIDisabledError(e)) refreshAvailability();
       // Nothing streamed: take the question back out of the transcript and put
       // it in the box, so a retry is one keypress. A partially-streamed answer —
       // or a proposal drafted before the failure, which is reviewable and
@@ -242,11 +253,11 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
       setMessages((prev) => {
         const next = [...prev];
         const last = next[next.length - 1];
-        if (last?.pending && !last.content && !last.proposal) {
+        if (last?.pending && !last.content && !last.proposals?.length) {
           next.pop();
           if (next[next.length - 1]?.role === 'user') next.pop();
         } else if (last?.pending) {
-          next[next.length - 1] = { ...last, pending: false };
+          next[next.length - 1] = { ...last, pending: false, activity: undefined };
         }
         return next;
       });
@@ -263,7 +274,7 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
         return last?.pending ? [...prev.slice(0, -1), settleStopped(last)] : prev;
       });
     }
-  }, [busy, sendBlocked, isReadOnly, messages, ai.selectedProvider, ai.selectedModel, ai.credentials, repoToken, cancelledRef, draftOutcome, refreshAvailability]);
+  }, [busy, sendBlocked, isReadOnly, messages, repoToken, cancelledRef, draftOutcomes, refreshAvailability]);
 
   /** Stop the turn in flight, keeping what has streamed so far. */
   const stop = useCallback(() => {
@@ -272,7 +283,7 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
   }, []);
 
   const { commitAllowed, commitProposal, dismissProposal } = useProposalActions({
-    messages, setMessages, can, isReadOnly, draftOutcome, pendingDraftIndex,
+    messages, setMessages, can, isReadOnly, draftOutcomes,
   });
 
   // Rating an answer. Fire-and-forget on purpose: the verdict is recorded
@@ -294,30 +305,23 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
     void api.sendAskFeedback({ kind: 'answer-reason', reason, sources }).catch(() => { /* telemetry only */ });
   }, []);
 
-  // "Use an AI provider": open the agent with the model settings open and NO
-  // provider preselected — the reader chooses one, with its org key or their own.
-  const chooseProvider = () => {
-    setByoKey(true);
-    if (orgProvider) ai.setSelectedProvider(orgProvider.id);
-    else if (ai.currentSource === 'platform') ai.setSelectedProvider('');
-  };
-  // The first provider the org saved a key for (availability names them while
-  // the Platform model is off): offered by name, preselected in one click.
-  const orgProvider = blocked?.orgProviders
-    ?.map((id) => ai.providers.find((p) => p.id === id))
-    .find((p): p is NonNullable<typeof p> => p !== undefined);
-
   // Help topics replace the agent only when there is nothing to lose: an
   // EMPTY conversation with no turn in flight. The probe can answer after the
   // reader has started (or the transcript was restored); swapping then hid the
-  // conversation they were reading. An org with AI off is help-only outright —
-  // the server refuses every turn, the reader's own key included.
-  // "Use an AI provider" counts only while the reason is one a provider gets
-  // around: Ask outside its own window (or turned off) opens for no key. A turn
-  // already streaming when Ask closes is left to finish (only Send is blocked).
-  const helpOnly = !askAgentEnabled || ai.aiDisabled
-    || (blocked !== null && messages.length === 0 && !busy && (!byoKey || !providerRescuable));
-  const disabledByOrg = blocked?.reason === 'disabled' || ai.aiDisabled;
+  // conversation they were reading (the reason is then shown above it, and
+  // Send is blocked). No provider or key opens the question box: Ask answers
+  // only with the Platform model. A turn already streaming when Ask closes is
+  // left to finish (only Send is blocked).
+  //
+  // A deployment with no Platform model is the same as Ask turned off: a
+  // deliberate, permanent configuration, not an outage. Help topics only,
+  // whatever the transcript holds, and no notice — unless a question was just
+  // refused for it, whose reason is then the notice (a silent swap would leave
+  // the reader wondering where their question went).
+  const deploymentOff = !askAgentEnabled || (blocked?.reason === 'platform-model-disabled' && !busy);
+  const helpOnly = deploymentOff || (blocked !== null && messages.length === 0 && !busy);
+  const disabledByOrg = blocked?.reason === 'disabled';
+  const helpNotice = deploymentOff ? (error ?? undefined) : blocked?.message;
 
   // NOT gated on the probe finishing. ASK_AGENT_ENABLED=false is known synchronously
   // (it rides /config, already loaded by the time a drawer can be opened), so
@@ -339,13 +343,7 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
         onClose={onClose}
       >
         <div className="flex flex-col h-full min-h-0">
-          <AskHelpTopics
-            notice={blocked?.message}
-            temporary={temporary}
-            onUseProvider={providerRescuable && !ai.aiDisabled ? chooseProvider : undefined}
-            orgProviderName={orgProvider?.name}
-            onClose={onClose}
-          />
+          <AskHelpTopics notice={helpNotice} temporary={!deploymentOff && temporary} onClose={onClose} />
         </div>
       </SideDrawer>
     );
@@ -386,7 +384,6 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
           notice={blocked ? { message: blocked.message, temporary } : null}
           sendBlocked={sendBlocked}
           isReadOnly={isReadOnly}
-          noProviderHint={!ai.loading && !ai.selectedProvider ? (ai.platformNotice ?? '') : null}
           commitAllowed={commitAllowed}
           onSend={send}
           onRate={rate}
@@ -396,21 +393,21 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
           onClose={onClose}
         />
 
-        <AskModelSettings ai={ai} repoToken={repoToken} onRepoTokenChange={setRepoToken} busy={busy} defaultOpen={byoKey || (!ai.loading && !ai.selectedProvider)} />
+        <AskRepositoryAccess repoToken={repoToken} onRepoTokenChange={setRepoToken} busy={busy} />
 
         <AskComposer
           input={input}
           onInputChange={setInput}
           onSend={send}
           onStop={stop}
-          onClear={() => { draftOutcome.discarded(); pendingDraftIndex.current = null; setMessages([]); setError(null); clearTranscript(); }}
+          onClear={() => { draftOutcomes.discardAll(); setMessages([]); setError(null); clearTranscript(); }}
           hasMessages={messages.length > 0}
           busy={busy}
           sendBlocked={sendBlocked}
           unavailable={unavailable}
+          noticeId={blocked ? ASK_NOTICE_ID : undefined}
           isReadOnly={isReadOnly}
           quota={quota}
-          keySource={keySource}
           onClose={onClose}
         />
       </div>

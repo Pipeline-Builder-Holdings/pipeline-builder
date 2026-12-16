@@ -1876,8 +1876,6 @@
     "servicePrincipal": true,
     "dynamicAuthz": [],
     "internalCallers": [
-      "ask-agent",
-      "message",
       "pipeline",
       "plugin",
       "reporting"
@@ -1899,7 +1897,29 @@
     "servicePrincipal": true,
     "dynamicAuthz": [],
     "internalCallers": [
+      "pipeline",
+      "plugin",
+      "reporting"
+    ],
+    "stepUp": false,
+    "stepUpMethods": [],
+    "minAssurance": 0,
+    "conditionalGates": [],
+    "features": [],
+    "scopes": [],
+    "audit": []
+  },
+  {
+    "method": "GET",
+    "path": "/internal/ai/switch/:orgId",
+    "auth": true,
+    "permissions": [],
+    "systemAdmin": false,
+    "servicePrincipal": true,
+    "dynamicAuthz": [],
+    "internalCallers": [
       "ask-agent",
+      "message",
       "pipeline",
       "plugin",
       "reporting"

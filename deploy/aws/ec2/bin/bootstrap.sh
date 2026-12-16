@@ -394,6 +394,14 @@ case "${PLATFORM_MODEL_ENABLED:-true}" in
     _pb_set_env_value "$DEPLOY_DIR/.env" AI_BEDROCK_PROFILES "" ;;
   *) echo "ERROR: PLATFORM_MODEL_ENABLED='${PLATFORM_MODEL_ENABLED}' from the stack is not true or false" >&2; exit 1 ;;
 esac
+# The workload roles ask-agent and pipeline call AWS as (template.yaml
+# AskAgentAwsRole / PipelineAwsRole), PERSISTED from the stack the same way:
+# bin/workload-credentials.sh reads them from .env on every startup.sh and on
+# every refresh by the timer installed in Phase 13. pb_split_app_env keeps them
+# out of every pod. A stack without them is refused here, at provision time,
+# rather than as pods that never start for want of their credential Secret.
+_pb_set_env_value "$DEPLOY_DIR/.env" ASK_AGENT_AWS_ROLE_ARN "${ASK_AGENT_AWS_ROLE_ARN:?the stack did not pass ASK_AGENT_AWS_ROLE_ARN (template.yaml UserData)}"
+_pb_set_env_value "$DEPLOY_DIR/.env" PIPELINE_AWS_ROLE_ARN "${PIPELINE_AWS_ROLE_ARN:?the stack did not pass PIPELINE_AWS_ROLE_ARN (template.yaml UserData)}"
 # Platform model pre-flight: a pure .env check (pb_platform_model_env,
 # validate-only), run here for the same reason as the alert check above.
 pb_check_ai_env "$DEPLOY_DIR/.env" ec2 || exit 1
@@ -683,6 +691,56 @@ else
   echo "  WARNING: an instance stop will kill the cluster mid-write, and a start"
   echo "           will NOT bring it back without running startup.sh by hand."
 fi
+
+# =============================================================================
+# Phase 13: Workload AWS credentials refresh (systemd timer)
+# =============================================================================
+# ask-agent and pipeline cannot reach IMDS; they read one-hour credentials for
+# their own roles from the `<svc>-aws-credentials` Secrets that
+# bin/workload-credentials.sh writes (startup.sh runs it before every apply).
+# One hour is the most role chaining allows, so this timer re-assumes both roles
+# every 30 minutes: a refresh that fails still leaves the pods half an hour of
+# valid credentials. The script retries STS itself (3 attempts); a run that still
+# fails is restarted every 5 minutes (Restart=on-failure) until one succeeds, so
+# an STS outage costs credentials only if it outlasts that half hour (then Ask
+# fails, AskErrorRatioHigh and BedrockProxyCallsFailing `unreachable` fire, and
+# `journalctl -u pipeline-workload-credentials.service` says why). The pods'
+# SDK re-reads the mounted file as Expiration nears; no restart is needed.
+echo ""
+echo "========================================"
+echo "Phase 13: Install workload credentials timer"
+echo "========================================"
+WORKLOAD_CREDS_SH="${INSTALL_DIR}/deploy/aws/ec2/bin/workload-credentials.sh"
+cat > /etc/systemd/system/pipeline-workload-credentials.service <<CREDSSVC
+[Unit]
+Description=Pipeline Builder: refresh ask-agent and pipeline AWS credentials
+Documentation=file://${WORKLOAD_CREDS_SH}
+After=pipeline-minikube.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/env bash ${INSTALL_DIR}/deploy/aws/ec2/bin/workload-credentials.sh ${DEPLOY_DIR}/.env
+TimeoutStartSec=120
+Restart=on-failure
+RestartSec=5min
+CREDSSVC
+cat > /etc/systemd/system/pipeline-workload-credentials.timer <<CREDSTIMER
+[Unit]
+Description=Refresh ask-agent and pipeline AWS credentials every 30 minutes
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=30min
+Unit=pipeline-workload-credentials.service
+
+[Install]
+WantedBy=timers.target
+CREDSTIMER
+systemctl daemon-reload
+systemctl enable --now pipeline-workload-credentials.timer
+echo "  ENABLED pipeline-workload-credentials.timer (every 30 min)"
+echo "    Verify:  systemctl list-timers pipeline-workload-credentials.timer"
+echo "    Logs:    journalctl -u pipeline-workload-credentials.service"
 
 echo ""
 echo "========================================"

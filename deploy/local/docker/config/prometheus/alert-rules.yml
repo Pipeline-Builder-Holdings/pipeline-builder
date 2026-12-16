@@ -3370,14 +3370,19 @@ groups:
       # The routes the Ask panel serves: `agent` (the tool-using agent) and
       # `howto` / `howto-stream` (grounded how-to answers), from
       # api/ask-agent/src/services/ai-metrics.ts. `outcome` is success | error |
-      # aborted | scheduled_off | ask_scheduled_off. scheduled_off — the Platform
-      # model outside its PLATFORM_MODEL_SCHEDULE_* window — is a supported state,
-      # not a failure: it counts in the denominator, never the numerator.
-      # ask_scheduled_off — a question outside Ask's own ASK_AGENT_SCHEDULE_* window —
-      # is refused before a model is chosen (key_source="unresolved"), so it is
-      # in neither. Platform-model turns
-      # only (key_source="platform"): a tenant's own key failing never pages. The
-      # floor of 3 turns keeps one failed question on a quiet deployment silent.
+      # aborted | scheduled_off | ask_scheduled_off | ask_disabled |
+      # ask_no_platform_model | ai_disabled | quota_denied. scheduled_off — the
+      # Platform model outside its PLATFORM_MODEL_SCHEDULE_* window — and
+      # quota_denied — the turn's aiCalls reservation refused, nothing sent — are
+      # supported states, not failures: they count in the denominator, never the
+      # numerator. ask_scheduled_off (outside Ask's own ASK_AGENT_SCHEDULE_*
+      # window or the Platform model's), ask_disabled (ASK_AGENT_ENABLED=false),
+      # ask_no_platform_model (no Platform model, the only one Ask answers with)
+      # and ai_disabled (the org switched AI off) are refused before a model is
+      # chosen (key_source="unresolved"), so they are in neither: the ratio reads
+      # only turns that reached the Platform model (key_source="platform"), the
+      # one model Ask answers with. The floor of 3 turns keeps one failed
+      # question on a quiet deployment silent.
       - alert: AskErrorRatioHigh
         expr: |
           sum(rate(ai_requests_total{route=~"agent|howto|howto-stream",key_source="platform",outcome="error"}[15m]))
@@ -3395,10 +3400,12 @@ groups:
 
       # p90 Ask latency above 300s, per provider — written as "more than 10% of
       # successful turns took longer than 300s", which IS p90 > 300 and is exact:
-      # ai_generation_duration_seconds uses the default buckets, whose last
-      # finite boundary is 300, so histogram_quantile can never return more than
-      # 300 and a `histogram_quantile(...) > 300` rule could never fire. The
-      # le="300" bucket is pinned by prometheus-contract.test.ts.
+      # ai_generation_duration_seconds has explicit buckets (api-server
+      # metrics.ts) in which 300 is a boundary, followed by 450, 600 and 900 for
+      # a raised SSE_STREAM_TIMEOUT_MS. Reading the le="300" bucket answers the
+      # question directly, with no interpolation between 300 and 450 as
+      # histogram_quantile would do. The le="300" bucket is pinned by
+      # prometheus-contract.test.ts.
       - alert: AskLatencyHigh
         expr: |
           (
@@ -3449,24 +3456,62 @@ groups:
           summary: "The Platform model ({{ $labels.provider }}) is being throttled"
           description: "{{ $value | humanize }} Platform-model AI calls were refused with a provider 429 in the last 15m, sustained for 10m. On Amazon Bedrock that is this deployment's own quota for the model: request a service-quota increase for the inference profile, or move AI_BEDROCK_PROFILES to a lighter model. Tenants' own keys are not counted."
 
-      # ---- The Bedrock proxy refusing or being refused ----
+      # ---- The Bedrock proxy failing its callers ----
       # bedrock_proxy_requests_total{caller,operation,status_class} counts every
-      # call plugin (aws/ec2) and message make through ask-agent's Bedrock proxy.
-      # `refused` is ask-agent refusing a profile it does not offer (the caller's
-      # AI_BEDROCK_PROFILES has drifted from ask-agent's); `4xx` is Bedrock
-      # refusing the relayed call (a 403 grant, a 429 throttle, a 400 the
-      # caller's SDK built). Either way that caller's every Platform-model call
-      # fails, and it surfaces there only as a generic AI error.
-      - alert: BedrockProxyCallsRefused
-        expr: sum by (caller, status_class) (increase(bedrock_proxy_requests_total{status_class=~"4xx|refused"}[15m])) > 3
+      # call plugin (aws/ec2) and message make through ask-agent's Bedrock proxy,
+      # ONCE, when it ends. Every class here is a call its caller saw fail:
+      #   refused       ask-agent does not offer the profile (AI_BEDROCK_PROFILES drift)
+      #   4xx / 5xx     Bedrock refused the relayed call / Bedrock failing
+      #   unreachable   no AWS credential (expired .env keys, a lost ec2
+      #                 credentials Secret, a Pod Identity regression) or no Bedrock
+      #   stream_error  a converse-stream that broke after its 200
+      #   capped        the caller is over BEDROCK_PROXY_MAX_IN_FLIGHT_PER_CALLER
+      # Not here: aborted (the caller left) and scheduled_off (outside the
+      # Platform model's window, by design). message's offers sentiment is capped
+      # per hour (OFFERS_SENTIMENT_MAX_PER_HOUR), so its errors never reach
+      # AIProviderErrorBurst: without this rule a dead proxy is silent.
+      - alert: BedrockProxyCallsFailing
+        expr: sum by (caller, status_class) (increase(bedrock_proxy_requests_total{status_class=~"4xx|5xx|refused|unreachable|stream_error|capped"}[15m])) > 3
         for: 5m
         labels:
           severity: warning
           component: ai
           tenancy: platform
         annotations:
-          summary: "Bedrock proxy calls from {{ $labels.caller }} are refused ({{ $labels.status_class }})"
-          description: "{{ $value | humanize }} Platform-model calls from {{ $labels.caller }} through ask-agent's Bedrock proxy were refused ({{ $labels.status_class }}) in the last 15m. `refused`: the caller asks for a profile ask-agent does not offer, so make AI_BEDROCK_PROFILES (and AWS_REGION) the same on both. `4xx`: Bedrock refused the relayed call; the ask-agent log line carries Bedrock's x-amzn-requestid beside the caller's x-request-id."
+          summary: "Bedrock proxy calls from {{ $labels.caller }} are failing ({{ $labels.status_class }})"
+          description: "{{ $value | humanize }} Platform-model calls from {{ $labels.caller }} through ask-agent's Bedrock proxy failed ({{ $labels.status_class }}) in the last 15m. refused: the caller asks for a profile ask-agent does not offer, so make AI_BEDROCK_PROFILES (and AWS_REGION) the same on both. 4xx or 5xx: Bedrock refused or failed the relayed call; the ask-agent log line carries Bedrock's x-amzn-requestid beside the caller's x-request-id. unreachable: ask-agent has no AWS credential or cannot reach Bedrock (the .env keys on docker and minikube, the ask-agent-aws-credentials Secret on ec2, the Pod Identity grant on eks). stream_error: Bedrock's event stream broke mid-answer. capped: the caller is over BEDROCK_PROXY_MAX_IN_FLIGHT_PER_CALLER, which points at a loop in it."
+
+      # ---- Ask's grounding corpus ----
+      # ask_docs_index_chunks is set once the docs index is built. Zero means a
+      # wrong ASK_DOCS_DIR or an image built without docs/: every how-to answer
+      # is then ungrounded, and only a boot log line said so.
+      - alert: AskDocsIndexEmpty
+        expr: max(ask_docs_index_chunks) == 0
+        for: 10m
+        labels:
+          severity: warning
+          component: ai
+          tenancy: platform
+        annotations:
+          summary: "Ask's grounding corpus is empty"
+          description: "ask-agent loaded no docs chunks (ask_docs_index_chunks is 0), so every how-to answer is ungrounded. Check ASK_DOCS_DIR (default /app/docs in the image) and that the image build copied docs/; the ask-agent boot log says how many chunks it loaded."
+
+      # ---- Draft outcomes that do not reach quota ----
+      # ai_draft_outcome_forward_failures_total{reason} counts ask-agent's
+      # draft-outcome writes to quota that failed (non-ok answer, or an
+      # exception: down, or slower than ASK_DRAFT_OUTCOME_TIMEOUT_MS). Each is
+      # given back and answered 503 so it can be sent again; a sustained rate
+      # means the acceptance rate of GET /quotas/:orgId/ai-usage lags.
+      - alert: AiDraftOutcomeForwardFailures
+        expr: sum(increase(ai_draft_outcome_forward_failures_total[1h])) > 5
+        for: 5m
+        labels:
+          severity: warning
+          component: ai
+          tenancy: platform
+        annotations:
+          summary: "AI draft outcomes are failing to reach quota"
+          description: "{{ $value | humanize }} draft outcomes could not be written to quota in the last hour (ai_draft_outcome_forward_failures_total). ask-agent gives each draft id back and answers 503, so an outcome sent again is still counted (once); a sustained rate means quota's POST /quotas/:orgId/increment is failing or slower than ASK_DRAFT_OUTCOME_TIMEOUT_MS, and the AI usage report's acceptance rate lags."
 
       # ---- Managed toolchain releases ----
       # A toolchain release whose synth / self-mutation actions fail markedly more

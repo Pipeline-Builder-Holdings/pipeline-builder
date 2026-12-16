@@ -15,8 +15,11 @@ describe('generated OpenAPI spec coverage', () => {
   const paths = Object.keys(spec.paths ?? {});
 
   it('covers the Ask assistant service', () => {
-    expect(paths).toContain('/ask-agent/providers');
+    expect(paths).toContain('/ask-agent/availability');
     expect(paths).toContain('/ask-agent/agent/stream');
+    // Every public route ask-agent serves, the two that call no model included.
+    expect(paths).toContain('/ask-agent/feedback');
+    expect(paths).toContain('/ask-agent/draft-outcome');
   });
 
   it('covers the image-registry service', () => {

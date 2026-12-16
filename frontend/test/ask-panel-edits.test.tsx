@@ -27,13 +27,10 @@ import { mockAuthGuard } from './helpers/pageMocks';
 import { AskPanel } from '../src/components/ask/AskPanel';
 import { ApiError } from '../src/lib/api/errors';
 import { at } from './helpers/at';
-import { platformAvailable } from './helpers/aiProviderFixtures';
 
 jest.mock('@/hooks/useAuthGuard', () => require('./helpers/pageMocks').authGuardModule());
 
 const askAgentStream = jest.fn<AnyFn>();
-const getAskProviders = jest.fn<AnyFn>();
-const getOrgAIConfig = jest.fn<AnyFn>();
 const getPipelineById = jest.fn<AnyFn>();
 const updatePipeline = jest.fn<AnyFn>();
 const listPluginInstalls = jest.fn<AnyFn>();
@@ -56,8 +53,6 @@ jest.mock('@/lib/api', () => ({
     // AskPanel probes this on open; `available` keeps the agent body on screen.
     getAskAvailability: async () => ({ success: true, data: { available: true } }),
     askAgentStream: (...a: unknown[]) => askAgentStream(...a),
-    getAskProviders: (...a: unknown[]) => getAskProviders(...a),
-    getOrgAIConfig: (...a: unknown[]) => getOrgAIConfig(...a),
     getPipelineById: (...a: unknown[]) => getPipelineById(...a),
     updatePipeline: (...a: unknown[]) => updatePipeline(...a),
     listPluginInstalls: (...a: unknown[]) => listPluginInstalls(...a),
@@ -102,10 +97,10 @@ const PIPELINE_EDIT = {
 };
 
 
-/** Render the panel and wait for its AI choice to settle: Send stays disabled until it does. */
+/** Render the panel and wait for its question box. */
 async function renderReady(ui: Parameters<typeof render>[0]) {
   const view = render(ui);
-  await waitFor(() => expect(screen.getByLabelText('Provider')).not.toHaveValue(''));
+  await screen.findByLabelText('Ask a question');
   return view;
 }
 
@@ -117,8 +112,6 @@ describe('AskPanel edit proposals', () => {
     // the same proposal card on screen. Each test starts from no history.
     window.sessionStorage.clear();
     mockAuthGuard({ can: () => true });
-    getAskProviders.mockResolvedValue(platformAvailable());
-    getOrgAIConfig.mockResolvedValue({ data: { providers: {} } });
   });
 
   it('renders CURRENT -> PROPOSED for the changed field only', async () => {
@@ -290,8 +283,6 @@ describe('AskPanel org-settings proposals', () => {
     // the same proposal card on screen. Each test starts from no history.
     window.sessionStorage.clear();
     mockAuthGuard({ can: () => true });
-    getAskProviders.mockResolvedValue(platformAvailable());
-    getOrgAIConfig.mockResolvedValue({ data: { providers: {} } });
     getPluginSecurityNotifications.mockResolvedValue({
       success: true,
       data: { preferences: { recipientMode: 'writers', notifyRescan: true, digestMode: 'immediate', webhookUrl: 'https://hook.example/x', hasWebhookSecret: true } },
@@ -403,8 +394,6 @@ describe('AskPanel policy and validation notes', () => {
     // the same proposal card on screen. Each test starts from no history.
     window.sessionStorage.clear();
     mockAuthGuard({ can: () => true });
-    getAskProviders.mockResolvedValue(platformAvailable());
-    getOrgAIConfig.mockResolvedValue({ data: { providers: {} } });
   });
 
   it('says when compliance would BLOCK the draft, and names the rule', async () => {
@@ -566,8 +555,6 @@ describe('AskPanel remediation proposals', () => {
     // the same proposal card on screen. Each test starts from no history.
     window.sessionStorage.clear();
     mockAuthGuard({ can: () => true });
-    getAskProviders.mockResolvedValue(platformAvailable());
-    getOrgAIConfig.mockResolvedValue({ data: { providers: {} } });
   });
 
   it('files an install change into the approval queue rather than applying it', async () => {

@@ -1,6 +1,6 @@
 // GENERATED FROM docs/release-notes.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: f547b5c9cfdc7d9e96d8a3fd87828835dc3d7de799384aa08db0faf17a5b204a
+// SOURCE-SHA256: 68b6dd069992693e7b05b3bd281b326340a3b963a37d55e5c1fd8227d66ce756
 // SPDX-License-Identifier: Apache-2.0
 
 /** One "What's new" item: a dated release-notes entry. */

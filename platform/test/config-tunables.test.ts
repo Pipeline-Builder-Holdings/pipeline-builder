@@ -180,6 +180,38 @@ describe('mode switches refuse garbage at boot', () => {
   });
 });
 
+// The Platform model switch, read so /config can offer Ask only where Ask can
+// answer: exactly true|false like ai-core's own read, unset = false.
+describe('PLATFORM_MODEL_ENABLED is read exactly like ai-core reads it', () => {
+  const before = process.env.PLATFORM_MODEL_ENABLED;
+  afterEach(() => {
+    if (before === undefined) delete process.env.PLATFORM_MODEL_ENABLED; else process.env.PLATFORM_MODEL_ENABLED = before;
+    resetEnvProblems();
+  });
+
+  it('defaults to false when unset', async () => {
+    delete process.env.PLATFORM_MODEL_ENABLED;
+    resetEnvProblems();
+    const { config: fresh } = await freshConfig('platform-model-unset');
+    expect(fresh.platformModelEnabled).toBe(false);
+    expect(envProblems().has('PLATFORM_MODEL_ENABLED')).toBe(false);
+  });
+
+  it.each(['true', 'false'])('accepts %s', async (raw) => {
+    process.env.PLATFORM_MODEL_ENABLED = raw;
+    resetEnvProblems();
+    const { config: fresh } = await freshConfig(`platform-model-${raw}`);
+    expect(fresh.platformModelEnabled).toBe(raw === 'true');
+  });
+
+  it('refuses a loose spelling at boot', async () => {
+    process.env.PLATFORM_MODEL_ENABLED = 'yes';
+    resetEnvProblems();
+    await freshConfig('platform-model-bad');
+    expect(() => assertEnvValid()).toThrow('PLATFORM_MODEL_ENABLED="yes" must be exactly true or false');
+  });
+});
+
 // ASK_AGENT_ENABLED is parsed exactly like PLATFORM_MODEL_ENABLED: `true` or
 // `false`, nothing else. An old mode value or a loose boolean spelling is an
 // env problem the boot refuses, not a silent default.

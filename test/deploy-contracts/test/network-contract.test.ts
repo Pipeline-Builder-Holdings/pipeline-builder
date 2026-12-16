@@ -260,19 +260,20 @@ describe.each(K8S_TARGETS)('network contract — %s', (target) => {
     // resize document) as the INSTANCE role, so it needs IMDS; nowhere else
     // does it hold an AWS grant.
     const opsGranted = target.endsWith('ec2');
-    // The Platform model on Bedrock. On EKS plugin and ask-agent hold the Pod
-    // Identity grant (bedrock-grant.sh, PB_BEDROCK_SAS). On ec2 the INSTANCE role
-    // carries it (template.yaml InstanceRoleBedrockPolicy), so ask-agent gets
-    // IMDS — and plugin NEVER does: it shares a network namespace with buildkitd
-    // running tenant `RUN` steps, so its Platform-model drafts go through
-    // ask-agent there. minikube authenticates Bedrock with .env access keys, so
-    // it opens no credential endpoint.
-    const pluginGranted = target.endsWith('eks');
-    const askGranted = target.endsWith('eks') || target.endsWith('ec2');
-    const granted = ['platform', 'pipeline', ...(billingGranted ? ['billing'] : []), ...(opsGranted ? ['ops-center'] : []),
-      ...(pluginGranted ? ['plugin'] : []), ...(askGranted ? ['ask-agent'] : [])];
+    // The Platform model on Bedrock, and pipeline's secret-encryption
+    // kms:Decrypt. On EKS pipeline, plugin and ask-agent hold Pod Identity
+    // grants (bedrock-grant.sh, PB_BEDROCK_SAS). On ec2 ask-agent and pipeline
+    // call AWS as their OWN roles (template.yaml AskAgentAwsRole /
+    // PipelineAwsRole) from credentials the host writes into a Secret
+    // (bin/workload-credentials.sh), so NEITHER gets IMDS, which would hand them
+    // the whole instance role. Plugin never does on any target: it shares a
+    // network namespace with buildkitd running tenant `RUN` steps. minikube
+    // signs with .env access keys, so it opens no credential endpoint for them.
+    const workloadGranted = target.endsWith('eks');
+    const granted = ['platform', ...(billingGranted ? ['billing'] : []), ...(opsGranted ? ['ops-center'] : []),
+      ...(workloadGranted ? ['pipeline', 'plugin', 'ask-agent'] : [])];
     const denied = ['plugin-quarantine-builder', 'compliance', 'alertmanager', ...(billingGranted ? [] : ['billing']), ...(opsGranted ? [] : ['ops-center']),
-      ...(pluginGranted ? [] : ['plugin']), ...(askGranted ? [] : ['ask-agent'])];
+      ...(workloadGranted ? [] : ['pipeline', 'plugin', 'ask-agent'])];
     for (const app of granted) expect([app, reaches(app)]).toEqual([app, true]);
     for (const app of denied) expect([app, reaches(app)]).toEqual([app, false]);
   });

@@ -80,6 +80,31 @@ function contract(name: string, make: (cfg?: AiDraftStoreConfig) => AiDraftStore
       expect(await store.redeem(id, REF)).toBe('invalid');
     });
 
+    it('release gives a redeemed id back, redeemable once more (an outcome that could not be recorded)', async () => {
+      const store = await build();
+      const id = (await store.issue(REF))!;
+      expect(await store.redeem(id, REF)).toBe('ok');
+      await store.release(id, REF);
+      expect(await store.redeem(id, REF)).toBe('ok');
+      expect(await store.redeem(id, REF)).toBe('used');
+    });
+
+    it('release changes nothing for an unspent, unknown, foreign or expired id', async () => {
+      const store = await build({ ttlMs: 50 });
+      const id = (await store.issue(REF))!;
+      await store.release(id, REF);
+      await store.release('A'.repeat(32), REF);
+      expect(await store.redeem(id, REF)).toBe('ok');
+      await store.release(id, { ...REF, userId: 'user-2' });
+      await store.release(id, { ...REF, feature: 'agent' });
+      expect(await store.redeem(id, REF)).toBe('used');
+      const late = (await store.issue(REF))!;
+      expect(await store.redeem(late, REF)).toBe('ok');
+      await sleep(80);
+      await store.release(late, REF);
+      expect(await store.redeem(late, REF)).toBe('invalid');
+    });
+
     it('issues nothing for a caller with no user', async () => {
       const store = await build();
       expect(await store.issue({ ...REF, userId: '' })).toBeNull();
@@ -107,6 +132,8 @@ describe('Redis AI draft store specifics', () => {
     const store = createRedisAiDraftStore({ set: boom, eval: boom });
     expect(await store.issue(REF)).toBeNull();
     expect(await store.redeem('A'.repeat(32), REF)).toBe('unavailable');
+    // A release that cannot reach Redis never throws: the id just stays spent.
+    await expect(store.release('A'.repeat(32), REF)).resolves.toBeUndefined();
   });
 });
 
@@ -163,9 +190,9 @@ describe('process-wide store', () => {
   });
 
   it('issueAiDraftId never throws: a failing store serves the draft without an id', async () => {
-    _setAiDraftStoreForTests({ crossService: true, issue: async () => { throw new Error('boom'); }, redeem: async () => 'unavailable', stop: () => undefined });
+    _setAiDraftStoreForTests({ crossService: true, issue: async () => { throw new Error('boom'); }, redeem: async () => 'unavailable', release: async () => undefined, stop: () => undefined });
     expect(await issueAiDraftId(REF)).toBeUndefined();
-    _setAiDraftStoreForTests({ crossService: true, issue: async () => null, redeem: async () => 'unavailable', stop: () => undefined });
+    _setAiDraftStoreForTests({ crossService: true, issue: async () => null, redeem: async () => 'unavailable', release: async () => undefined, stop: () => undefined });
     expect(await issueAiDraftId(REF)).toBeUndefined();
   });
 
@@ -207,6 +234,8 @@ redisSuite()('Redis AI draft store (real Redis)', () => {
     expect(await store.redeem(id, { ...ref, feature: 'agent' })).toBe('invalid');
     expect(await store.redeem(id, ref)).toBe('ok');
     expect(await store.redeem(id, ref)).toBe('used');
+    await store.release(id, ref);
+    expect(await store.redeem(id, ref)).toBe('ok');
     const late = (await store.issue(ref))!;
     await sleep(400);
     expect(await store.redeem(late, ref)).toBe('invalid');

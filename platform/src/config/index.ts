@@ -213,6 +213,14 @@ export const config = {
   // falls back to true and is recorded, so the boot refuses it.
   askAgentEnabled: envBoolExact('ASK_AGENT_ENABLED', true),
 
+  // Whether this deployment runs the Platform model (PLATFORM_MODEL_ENABLED,
+  // exactly true|false, unset = false — read as ai-core reads it). Ask answers
+  // ONLY with the Platform model, so /config offers the Ask agent only when both
+  // this and ASK_AGENT_ENABLED are true: a deployment without the Platform model
+  // is help topics only, the same as Ask turned off, rather than a question box
+  // that refuses every question. Not served on its own.
+  platformModelEnabled: envBoolExact('PLATFORM_MODEL_ENABLED', false),
+
   // The CLI the onboarding step tells a new org to install, and where to read
   // about it. Served by the public /config endpoint for the same reason as
   // `deployTarget` and `askAgentEnabled`: the frontend is ONE prebuilt image across

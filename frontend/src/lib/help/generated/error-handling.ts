@@ -1,6 +1,6 @@
 // GENERATED FROM docs/error-handling.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 1902f35b48582d68394b68f6dbfad15a09e77939eb913f225f476fec21c138a8
+// SOURCE-SHA256: acdddea5bb8f2badc08f08ca17ef132a2ef57b0be4d1b5400a1bc740eaeb5e1b
 // SPDX-License-Identifier: Apache-2.0
 import { TriangleAlert } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -145,12 +145,12 @@ export const errorHandlingTopic: HelpTopic = {
             [
               "AskDisabledError",
               "503",
-              "ASK_DISABLED — the deployment turned Ask off (ASK_AGENT_ENABLED=false on ask-agent), whatever the provider or key"
+              "ASK_DISABLED — Ask takes no question on this deployment: it was turned off (ASK_AGENT_ENABLED=false on ask-agent), or there is no Platform model, the only model Ask answers with"
             ],
             [
               "AskScheduledOffError",
               "503",
-              "ASK_SCHEDULED_OFF — a question reached Ask outside its own schedule window (details.resumesAt), whatever the provider or key"
+              "ASK_SCHEDULED_OFF — a question reached Ask outside its own schedule window or the Platform model's (details.resumesAt)"
             ],
             [
               "AppError (base)",
@@ -363,12 +363,12 @@ export const errorHandlingTopic: HelpTopic = {
             [
               "ASK_DISABLED",
               "503",
-              "Ask only (POST /ask-agent, /ask-agent/stream, /ask-agent/agent/stream): the deployment turned Ask off (ASK_AGENT_ENABLED=false). Refused whatever the provider or key, before anything is reserved or charged; nothing brings it back but the operator. Help topics stay available, and the Bedrock proxy is unaffected"
+              "Ask only (POST /ask-agent, /ask-agent/stream, /ask-agent/agent/stream): the deployment turned Ask off (ASK_AGENT_ENABLED=false), or it has no Platform model (PLATFORM_MODEL_ENABLED is not true) — Ask answers only with the Platform model, never an organization's saved key or one the caller sends. Refused before anything is reserved or charged; nothing brings it back but the operator. Help topics stay available, and the Bedrock proxy is unaffected"
             ],
             [
               "ASK_SCHEDULED_OFF",
               "503",
-              "Ask only (POST /ask-agent, /ask-agent/stream, /ask-agent/agent/stream): the question arrived outside Ask's own schedule window (ASK_AGENT_SCHEDULE_*), for example \"Ask runs 08:00-17:00 EST on Wednesday and Friday, and is off right now; back Wednesday at 08:00\", with details.resumesAt. Refused whatever the provider or key, before anything is reserved or charged. Help topics stay available. Independent of the Platform model's window; pipeline and plugin generation are never affected"
+              "Ask only (POST /ask-agent, /ask-agent/stream, /ask-agent/agent/stream): the question arrived outside Ask's own schedule window (ASK_AGENT_SCHEDULE_), for example \"Ask runs 08:00-17:00 EST on Wednesday and Friday, and is off right now; back Wednesday at 08:00\", or outside the Platform model's (PLATFORM_MODEL_SCHEDULE_), with details.resumesAt for whichever reopens. Refused before anything is reserved or charged. Help topics stay available. Ask's own window never affects pipeline and plugin generation"
             ],
             [
               "INTERNAL_ERROR (provider 401/403)",

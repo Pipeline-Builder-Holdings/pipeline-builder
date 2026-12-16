@@ -1431,11 +1431,9 @@ spec:
 # Pipeline External Egress — customers' pipeline runner URLs (signed run
 # requests, *.lambda-url / *.execute-api) and the git-provider APIs pipeline
 # registration calls, over 443 (the regional KMS endpoint too, in a KMS
-# secret-encryption mode); plus
-# IMDS (169.254.169.254:80), where the AWS SDK picks up the instance role
-#   (this target has no per-pod identity) for kms:Decrypt on the
-#   secret-encryption master (SECRET_ENCRYPTION_KMS_KEY_ID /
-#   SECRET_ENCRYPTION_PER_ORG_KMS) that wraps every org's runner signing key.
+# secret-encryption mode, and Amazon Bedrock for the Platform model). NO IMDS:
+# this target has no instance role to reach — AWS calls sign with the keys in
+# .env.
 # The platform calls NO CodePipeline API: runners are the only execution path.
 # =============================================================================
 apiVersion: networking.k8s.io/v1
@@ -1449,12 +1447,6 @@ spec:
   policyTypes:
     - Egress
   egress:
-    - to:
-        - ipBlock:
-            cidr: 169.254.169.254/32 # EC2 instance metadata (instance-role creds)
-      ports:
-        - port: 80
-          protocol: TCP
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
@@ -1471,8 +1463,9 @@ spec:
 
 ---
 # =============================================================================
-# Ask External Egress — hosted AI providers (Anthropic, OpenAI, Google, xAI,
-# Bedrock) over 443. The Platform model's Bedrock calls here
+# Ask External Egress — Amazon Bedrock over 443 (Ask answers only with the
+# Platform model, and the Bedrock proxy relays it for message; no
+# organization's own key is ever used here). The Platform model's Bedrock calls here
 # (PLATFORM_MODEL_ENABLED=true) authenticate with the .env access keys
 # (AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY), so no credential endpoint and no
 # IMDS is opened. Plugin never gets IMDS on any target.

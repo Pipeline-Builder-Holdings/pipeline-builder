@@ -250,11 +250,14 @@ export const PIPELINE_KEYWORDS_MAX = 50;
 export const PIPELINE_KEYWORD_MAX_LENGTH = 64;
 
 /**
- * The create-time checks `POST /pipelines/validate` runs, in the order it runs
- * them — the `stage` each problem or warning in its report names. The pipeline
- * service tags its findings with these and the create modal's Check reads them.
+ * The checks `POST /pipelines/validate` runs, in the order it runs them — the
+ * `stage` each problem or warning in its report names. The pipeline service
+ * tags its findings with these and the create modal's Check reads them.
+ * `access` is the update mode's only: what `PUT /pipelines/:id` would refuse
+ * the caller (a public pipeline without `pipelines:publish`, an Apply election
+ * the org does not allow).
  */
-export const PIPELINE_CHECK_STAGES = ['schema', 'name', 'source', 'operations', 'template', 'contract', 'plugin', 'compliance', 'quota'] as const;
+export const PIPELINE_CHECK_STAGES = ['schema', 'name', 'access', 'source', 'operations', 'template', 'contract', 'plugin', 'compliance', 'quota'] as const;
 export type PipelineCheckStage = (typeof PIPELINE_CHECK_STAGES)[number];
 
 /** One reason a create would be refused (a problem) or might misbehave (a warning), tagged with the check that found it. */

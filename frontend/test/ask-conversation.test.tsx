@@ -26,7 +26,6 @@ function renderConversation(messages: ChatMessage[], overrides: Partial<Paramete
     error: null,
     sendBlocked: false,
     isReadOnly: false,
-    noProviderHint: null,
     commitAllowed: () => true,
     onSend: jest.fn<AnyFn>(),
     onRate: jest.fn<AnyFn>(),
@@ -36,8 +35,8 @@ function renderConversation(messages: ChatMessage[], overrides: Partial<Paramete
     onClose: jest.fn<AnyFn>(),
     ...overrides,
   };
-  render(<AskConversation {...props} />);
-  return props;
+  const view = render(<AskConversation {...props} />);
+  return { ...props, rerender: (next: ChatMessage[]) => view.rerender(<AskConversation {...props} messages={next} />) };
 }
 
 const MARKDOWN = [
@@ -111,11 +110,23 @@ describe('AskConversation — restored drafts', () => {
   });
 });
 
+describe('AskConversation — draft cards', () => {
+  it('keeps each card bound to ITS draft when an earlier sibling is dismissed (a card\'s DOM state never moves to another draft)', () => {
+    const first = { kind: 'pipeline', target: 'first-draft', description: 'first' } as never;
+    const second = { kind: 'pipeline', target: 'second-draft', description: 'second' } as never;
+    const { rerender } = renderConversation([{ role: 'assistant', content: 'drafted two', proposals: [{ proposal: first }, { proposal: second }] }]);
+    const secondCard = screen.getByText('second-draft').closest('div.rounded-xl');
+    expect(secondCard).not.toBeNull();
+    rerender([{ role: 'assistant', content: 'drafted two', proposals: [{ proposal: second }] }]);
+    expect(screen.getByText('second-draft').closest('div.rounded-xl')).toBe(secondCard);
+  });
+});
+
 describe('persistable', () => {
   it('keeps a boolean marker (never the draft) for an answer that had a proposal, and the feedback reason', async () => {
     const { persistable } = await import('../src/components/ask/ask-chat');
     const kept = persistable([
-      { role: 'assistant', content: 'drafted', proposal: { kind: 'pipeline' } as never, proposalStatus: 'created', rated: 'down', ratedReason: 'wrong' },
+      { role: 'assistant', content: 'drafted', proposals: [{ proposal: { kind: 'pipeline' } as never, status: 'created' }], rated: 'down', ratedReason: 'wrong' },
       { role: 'assistant', content: 'plain' },
     ]);
     expect(kept[0]).toEqual({ role: 'assistant', content: 'drafted', sources: undefined, rated: 'down', ratedReason: 'wrong', hadProposal: true });

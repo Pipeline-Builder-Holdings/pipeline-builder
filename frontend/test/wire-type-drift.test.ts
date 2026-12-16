@@ -60,9 +60,6 @@ const REGISTERED: ReadonlyArray<readonly [string, string, string]> = [
   ['ScheduleWindowState', 'frontend/src/lib/ai-constants.ts', 'packages/ai-core/src/schedule-window.ts'],
   // One client-held conversation turn (the Ask request's `history`; ai-core, not importable).
   ['AskTurn', 'frontend/src/lib/api/domains/ask.ts', 'packages/ai-core/src/ask-agent.ts'],
-  // `GET /ask-agent/availability` and its reasons (api/ask-agent, not importable).
-  ['AskAvailability', 'frontend/src/lib/api/domains/ask.ts', 'api/ask-agent/src/services/model-window.ts'],
-  ['AskUnavailableReason', 'frontend/src/lib/api/domains/ask.ts', 'api/ask-agent/src/services/model-window.ts'],
   ['AuditChainBreak', 'frontend/src/types/audit.ts', 'platform/src/helpers/audit-chain.ts'],
   ['BlockedInfo', 'frontend/src/types/plugin-installs.ts', 'api/plugin/src/services/ecosystem/installs-views.ts'],
   ['BuildHealth', 'frontend/src/lib/api/domains/reporting.ts', 'packages/pipeline-data/src/api/reporting/types.ts'],

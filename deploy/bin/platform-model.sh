@@ -20,7 +20,10 @@
 #                                      sentiment, which runs on the Platform model.
 #   OFFERS_SENTIMENT_MAX_PER_HOUR      positive whole number (default 200).
 #   ASK_AGENT_SCHEDULE_ENABLED         true | false | empty (= false): Ask's OWN window,
-#                                      independent of the Platform model's.
+#                                      beside the Platform model's. `true` is refused
+#                                      while Ask is off (ASK_AGENT_ENABLED=false) or the
+#                                      Platform model is disabled: Ask answers only with
+#                                      the Platform model, so it could never answer.
 #   ASK_AGENT_SCHEDULE_TIMEZONE / _UP / _DOWN
 #                                      the same rules as PLATFORM_MODEL_SCHEDULE_*: UP and
 #                                      DOWN required while it is on, TIMEZONE defaults to
@@ -41,9 +44,11 @@ PB_PLATFORM_MODEL_SERVICES="pipeline plugin ask-agent"
 
 # ask-agent's internal Bedrock proxy, for the pods that call the Platform model
 # on Bedrock WITHOUT AWS credentials of their own: message on every target, and
-# plugin on ec2. By the same address as every other in-namespace call: the k8s
-# Service DNS, or the compose service name and port on docker.
-PB_PLATFORM_MODEL_BEDROCK_PROXY_URL="http://ask-agent.pipeline-builder.svc.cluster.local:3000/internal/bedrock"
+# plugin on ec2. On the Kubernetes targets it is ask-agent's address exactly as
+# nginx reaches it (pb_nginx_config): ASK_AGENT_SERVICE_HOST (default the
+# Service DNS in PB_NAMESPACE) and ASK_AGENT_SERVICE_PORT (default 3000), read
+# from the .env (_pb_pm_proxy_url). On docker it is the compose service name and
+# port, which the compose file fixes.
 PB_PLATFORM_MODEL_BEDROCK_PROXY_URL_DOCKER="http://ask-agent:3000/internal/bedrock"
 
 # Env cloud keys: the services never use them — an organization's own key comes
@@ -56,6 +61,27 @@ PB_PLATFORM_MODEL_CLOUD_KEYS="ANTHROPIC_API_KEY OPENAI_API_KEY GOOGLE_GENERATIVE
 _pb_pm_value() {
   grep -E "^$2=" "$1" 2>/dev/null | tail -1 | cut -d= -f2- \
     | sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\1/"
+}
+
+# _pb_pm_proxy_url <env_file> <target> — the Bedrock proxy URL for <target>, or
+# return 1 (with the reason on stderr) for an ASK_AGENT_SERVICE_HOST that is not
+# a bare hostname or an ASK_AGENT_SERVICE_PORT that is not a port: both are
+# written into a URL other pods call, as nginx writes them into its config.
+_pb_pm_proxy_url() {
+  local _host _port
+  if [ "$2" = docker ]; then printf '%s' "$PB_PLATFORM_MODEL_BEDROCK_PROXY_URL_DOCKER"; return 0; fi
+  _host=$(_pb_pm_value "$1" ASK_AGENT_SERVICE_HOST); [ -n "$_host" ] || _host="ask-agent.${PB_NAMESPACE:-pipeline-builder}.svc.cluster.local"
+  _port=$(_pb_pm_value "$1" ASK_AGENT_SERVICE_PORT); [ -n "$_port" ] || _port=3000
+  case "$_host" in
+    ''|*[!a-zA-Z0-9.-]*) echo "ERROR: ASK_AGENT_SERVICE_HOST='$_host' is not a bare hostname" >&2; return 1 ;;
+  esac
+  case "$_port" in
+    ''|*[!0-9]*) echo "ERROR: ASK_AGENT_SERVICE_PORT='$_port' is not a port number" >&2; return 1 ;;
+  esac
+  if [ "$_port" -lt 1 ] || [ "$_port" -gt 65535 ]; then
+    echo "ERROR: ASK_AGENT_SERVICE_PORT='$_port' is outside 1-65535" >&2; return 1
+  fi
+  printf 'http://%s:%s/internal/bedrock' "$_host" "$_port"
 }
 
 # pb_platform_model_default_profiles <region> — Haiku 5.5 then Sonnet 5.5 in
@@ -180,7 +206,7 @@ pb_platform_model_env() {
     _region=$(_pb_pm_value "$_f" AWS_REGION)
     [ -n "$_region" ] || _region=$(_pb_pm_value "$_f" AWS_DEFAULT_REGION)
     # Locally nothing but the .env keys can sign a Bedrock call (on eks that is
-    # Pod Identity, on ec2 the instance role): ask-agent (the Bedrock proxy),
+    # Pod Identity, on ec2 the ask-agent and pipeline workload roles): ask-agent (the Bedrock proxy),
     # pipeline and plugin all sign with them. A fresh .env ships the Platform
     # model on and the keys empty, so this is the first thing a new laptop
     # meets: ONE message naming everything it needs and the way out.
@@ -255,8 +281,11 @@ pb_platform_model_env() {
   fi
 
   # ---- Ask's own schedule (ask-agent only) ----
-  # Independent of the Platform model's: allowed whether or not the Platform
-  # model is on, and help topics stay available outside it (no model).
+  # A window of its own, beside the Platform model's (help topics stay available
+  # outside it). Ask answers only with the Platform model, so the schedule is
+  # refused while Ask can never answer — ASK_AGENT_ENABLED=false, or the Platform
+  # model disabled — exactly as PLATFORM_MODEL_SCHEDULE_ENABLED=true is refused
+  # with the model disabled, and as ask-agent's own start-up refuses it.
   _ask=$(_pb_pm_value "$_f" ASK_AGENT_SCHEDULE_ENABLED)
   case "$_ask" in
     true|false) ;;
@@ -264,6 +293,14 @@ pb_platform_model_env() {
     *) echo "ERROR: ASK_AGENT_SCHEDULE_ENABLED must be exactly 'true', 'false' or empty (= false) (got '$_ask')." >&2
        return 1 ;;
   esac
+  if [ "$_ask" = true ] && [ "$(_pb_pm_value "$_f" ASK_AGENT_ENABLED)" = false ]; then
+    echo "ERROR: ASK_AGENT_SCHEDULE_ENABLED=true but Ask is turned off (ASK_AGENT_ENABLED=false) — there is no assistant to schedule." >&2
+    return 1
+  fi
+  if [ "$_ask" = true ] && [ "$_enabled" = false ]; then
+    echo "ERROR: ASK_AGENT_SCHEDULE_ENABLED=true but the Platform model is disabled (PLATFORM_MODEL_ENABLED=false) — Ask answers only with the Platform model, so it could never answer." >&2
+    return 1
+  fi
   # While on, UP and DOWN are required; TIMEZONE defaults to America/New_York,
   # exactly as ai-core reads it (the same as the Platform model's schedule).
   _ask_tz=""; _ask_up=""; _ask_down=""
@@ -279,6 +316,10 @@ pb_platform_model_env() {
     else
       _pb_pm_window ASK_AGENT_SCHEDULE "$_ask_tz" "$_ask_up" "$_ask_down" '0 8 * * 3,5' '0 17 * * 3,5' || _bad=1
     fi
+  fi
+  # ---- ask-agent's address (the Bedrock proxy) ----
+  if [ "$_enabled" = true ]; then
+    _proxy=$(_pb_pm_proxy_url "$_f" "$_target") || _bad=1
   fi
   [ "$_bad" = 0 ] || return 1
 
@@ -302,7 +343,6 @@ pb_platform_model_env() {
       fi
     } > "$_out" || return 1
   fi
-  if [ "$_target" = docker ]; then _proxy="$PB_PLATFORM_MODEL_BEDROCK_PROXY_URL_DOCKER"; else _proxy="$PB_PLATFORM_MODEL_BEDROCK_PROXY_URL"; fi
   if [ -n "$_plugin_out" ]; then
     {
       if [ "$_target" = ec2 ] && [ "$_enabled" = true ]; then

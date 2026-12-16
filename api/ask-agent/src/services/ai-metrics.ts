@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { AITokenUsage } from '@pipeline-builder/ai-core';
+import type { AskFeedbackReason } from '@pipeline-builder/api-core';
 import { aiRequestCode, incCounter, observe, recordAiRequest, recordAiRequestTokens } from '@pipeline-builder/api-server';
 
-import type { AskFeedbackRating, AskFeedbackReason } from '../request-schema.js';
+import type { AskFeedbackRating } from '../request-schema.js';
 
 /**
  * Who served a turn, as the metrics label it. `provider`/`model` are the RESOLVED
@@ -17,21 +18,26 @@ import type { AskFeedbackRating, AskFeedbackReason } from '../request-schema.js'
 export interface AiMetricLabels {
   provider?: string;
   model?: string;
-  /** Whose key served it (`platform` | `org` | `request`) — the `key_source` label. */
+  /** The `key_source` label: `platform` (Ask answers only with the Platform model), or `unresolved` for a turn refused before a model was chosen. */
   keySource?: string;
 }
 
 /**
- * How a turn ended. `ask_disabled`: the deployment turned Ask off
- * (`ASK_AGENT_ENABLED=false`), refused with 503 `ASK_DISABLED` before anything was
- * resolved. `scheduled_off`: the Platform model is outside its window,
- * refused with 503 `PLATFORM_MODEL_SCHEDULED_OFF`. `ask_scheduled_off`: Ask is
- * outside its own window (`ASK_AGENT_SCHEDULE_*`), refused with 503
- * `ASK_SCHEDULED_OFF` before anything was resolved. All three are deliberate
- * settings, kept apart from `error` so an error-ratio alert does not page every
- * evening.
+ * How a turn ended. Besides `success`, `error` and `aborted`, the deliberate
+ * settings and limits a turn can run into, each kept apart from `error` so an
+ * error-ratio alert does not page every evening:
+ *  - `ask_disabled`: the deployment turned Ask off (`ASK_AGENT_ENABLED=false`),
+ *    503 `ASK_DISABLED` before anything was resolved;
+ *  - `ask_no_platform_model`: the deployment has no Platform model, the only one
+ *    Ask answers with (the same 503 `ASK_DISABLED`);
+ *  - `ai_disabled`: the org's administrators switched AI off (403 `AI_DISABLED`);
+ *  - `ask_scheduled_off`: outside Ask's own window (`ASK_AGENT_SCHEDULE_*`) or the
+ *    Platform model's, 503 `ASK_SCHEDULED_OFF` before anything was resolved;
+ *  - `quota_denied`: the turn's `aiCalls` reservation was refused (429, or 503
+ *    when quota could not be reached) — the model was resolved, nothing was sent.
  */
-export type AiOutcome = 'success' | 'error' | 'aborted' | 'scheduled_off' | 'ask_scheduled_off' | 'ask_disabled';
+export type AiOutcome =
+  | 'success' | 'error' | 'aborted' | 'ask_scheduled_off' | 'ask_disabled' | 'ask_no_platform_model' | 'ai_disabled' | 'quota_denied';
 
 /**
  * Emit AI request metrics for one turn, so on-call can see provider brownouts and
@@ -87,7 +93,7 @@ export function recordAskFeedback(rating: AskFeedbackRating, grounded: boolean):
 
 /**
  * The reason a reader gave after a thumbs-down (`ask_feedback_reason_total`):
- * one bounded label from the request schema's ASK_FEEDBACK_REASONS allowlist. The docs
+ * one bounded label from the api-core ASK_FEEDBACK_REASONS allowlist. The docs
  * involved go to the audit trail, like the vote's.
  */
 export function recordAskFeedbackReason(reason: AskFeedbackReason): void {

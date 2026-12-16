@@ -73,11 +73,6 @@ export const QUOTA_EXEMPT_ROUTES: readonly QuotaExemptRoute[] = [
   },
   {
     method: 'GET',
-    path: /^\/ask-agent\/providers$/,
-    reason: 'The Ask panel\'s provider picker, read every time the drawer opens; configuration only, no model call.',
-  },
-  {
-    method: 'GET',
     path: /^\/ask-agent\/availability$/,
     reason: 'The Ask panel\'s availability probe, read every time the drawer opens; configuration only, no model call (capped per user).',
   },

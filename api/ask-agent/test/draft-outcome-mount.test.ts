@@ -39,10 +39,8 @@ jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipelin
   BEDROCK_PROXY_PREFIX: '/internal/bedrock',
   // Ask's own window: always on here (its behaviour is ai-core's schedule suite).
   askWindow: jest.fn(() => ({ state: 'always-on', message: null, resumesAt: null, closesAt: null })),
-  // GET /providers reports the Platform model default (none here) and its window.
-  platformDefault: jest.fn(() => null),
+  // GET /availability reads the Platform model's window (disabled here).
   platformModelWindow: jest.fn(() => ({ state: 'disabled', message: 'm', resumesAt: null, closesAt: null })),
-  getAvailableProviders: jest.fn<AnyFn>(() => [{ id: 'anthropic', name: 'Anthropic', models: [] }]),
   AI_REQUEST_TIMEOUT_MS: 120_000,
 }));
 
@@ -66,16 +64,35 @@ const quotaService = {
   getTierStrict: jest.fn(async () => 'developer' as const),
 } as unknown as QuotaService & Record<'check' | 'increment' | 'incrementMetered', jest.Mock<AnyFn>>;
 
-/** The org's AI switch as the fake platform reports it (`GET /internal/ai/access/:orgId`). */
+/**
+ * The org's AI switch as the fake platform reports it: ONLY the switch read
+ * (`GET /internal/ai/switch/:orgId`). ask-agent is not a caller of the access
+ * read (the org's saved-key providers), so the fake refuses it as platform does.
+ */
 const aiEnabled = new Map<string, boolean>();
 const platform = http.createServer((req, res) => {
-  const orgId = decodeURIComponent((req.url ?? '').split('/').pop() ?? '');
+  const url = req.url ?? '';
+  // The same fake stands in for quota's draft-outcome write.
+  if (req.method === 'POST' && /^\/quotas\/[^/]+\/increment$/.test(url)) {
+    req.resume();
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ success: true, data: { recorded: true } }));
+    return;
+  }
+  if (!url.startsWith('/internal/ai/switch/')) {
+    res.writeHead(403, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ success: false, message: 'not a caller' }));
+    return;
+  }
+  const orgId = decodeURIComponent(url.split('/').pop() ?? '');
   res.writeHead(200, { 'content-type': 'application/json' });
-  res.end(JSON.stringify({ success: true, data: { aiEnabled: aiEnabled.get(orgId) ?? true, providers: [] } }));
+  res.end(JSON.stringify({ success: true, data: { aiEnabled: aiEnabled.get(orgId) ?? true } }));
 });
 await new Promise<void>((resolve) => platform.listen(0, '127.0.0.1', () => resolve()));
 process.env.PLATFORM_SERVICE_HOST = '127.0.0.1';
 process.env.PLATFORM_SERVICE_PORT = String((platform.address() as { port: number }).port);
+process.env.QUOTA_SERVICE_HOST = '127.0.0.1';
+process.env.QUOTA_SERVICE_PORT = process.env.PLATFORM_SERVICE_PORT;
 process.env.ORG_AI_ACCESS_TTL_MS = '0';
 
 const jwks = installTestJwks();

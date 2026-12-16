@@ -4,7 +4,7 @@
 import Link from 'next/link';
 import { AlertTriangle, Check, Loader2 } from 'lucide-react';
 import { READ_ONLY_REASON } from '@/components/ui/ReadOnlyNotice';
-import type { ChatMessage } from './ask-chat';
+import type { ProposalEntry } from './ask-chat';
 import type { Proposal } from './proposal';
 import { PROPOSAL_META, isDiffProposal, proposalReady, requiredPermissions } from './proposal';
 import { ProposalDetails } from './ProposalDetails';
@@ -14,9 +14,9 @@ import { RepositoryReadNote } from './RepositoryReadNote';
 interface ProposalCardProps {
   /** The draft the agent proposed on this message. */
   proposal: Proposal;
-  /** Its commit state and error, from the message it rides on. */
-  status: ChatMessage['proposalStatus'];
-  error: ChatMessage['proposalError'];
+  /** Its commit state and error. */
+  status: ProposalEntry['status'];
+  error: ProposalEntry['error'];
   /** Whether this viewer may commit a proposal (every permission its route needs, and not read-only). */
   commitAllowed: (p: Proposal) => boolean;
   isReadOnly: boolean;

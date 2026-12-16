@@ -78,21 +78,20 @@ describe('useProposalActions', () => {
   it('a double click commits once', async () => {
     let resolve!: (v: unknown) => void;
     createPipeline.mockReturnValue(new Promise((r) => { resolve = r; }));
-    const messages: ChatMessage[] = [{ role: 'assistant', content: '', proposal: { kind: 'pipeline', props: { project: 'web' } } }];
+    const messages: ChatMessage[] = [{ role: 'assistant', content: '', proposals: [{ proposal: { kind: 'pipeline', props: { project: 'web' } } }] }];
     const setMessages = jest.fn();
     const { result } = renderHook(() => useProposalActions({
       messages,
       setMessages,
       can: () => true,
       isReadOnly: false,
-      draftOutcome: { accepted: jest.fn(), discarded: jest.fn() } as never,
-      pendingDraftIndex: { current: null },
+      draftOutcomes: { accepted: jest.fn(), discarded: jest.fn() } as never,
     }));
     let first!: Promise<void>;
     let second!: Promise<void>;
     act(() => {
-      first = result.current.commitProposal(0);
-      second = result.current.commitProposal(0);
+      first = result.current.commitProposal(0, 0);
+      second = result.current.commitProposal(0, 0);
     });
     await act(async () => { resolve({ success: true }); await first; await second; });
     expect(createPipeline).toHaveBeenCalledTimes(1);

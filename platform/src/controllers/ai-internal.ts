@@ -3,8 +3,13 @@
 
 /**
  * `/internal/ai/*` — the org half of every AI call, for the services that make one
- * (ask-agent, pipeline, plugin, reporting). INTERNAL: their signed service tokens only
- * (`requireInternalService`), and the mesh names the same callers on the Istio targets.
+ * (pipeline, plugin and reporting read all three; ask-agent, which answers only with
+ * the Platform model, and message read the switch only). INTERNAL: their signed
+ * service tokens only (`requireInternalService`), and the mesh names the same callers
+ * on the Istio targets.
+ *
+ *  - `GET /internal/ai/switch/:orgId` — the org's effective AI switch ALONE, so a
+ *    caller that only honours it never learns which providers a tenant holds keys for.
  *
  *  - `GET /internal/ai/access/:orgId` — the org's AI switch and WHICH providers it holds
  *    its own key for. Names only; read on every AI request (cached briefly by the caller).
@@ -48,14 +53,28 @@ import { OrgAIKeyUnreadableError } from '../services/org-errors.js';
  * when it holds none of its own. A key read's audit row is filed against the HOLDER
  * (`affectedOrgId`, `details.sourceOrgId`), whose key it is.
  *
- * METRICS. `platform_org_ai_access_reads_total{result}` and
+ * METRICS. `platform_org_ai_switch_reads_total{result}`, `platform_org_ai_access_reads_total{result}` and
  * `platform_org_ai_key_reads_total{provider,result}`, result `ok | not_found |
  * forbidden` (+ `unreadable` for a key that does not decrypt).
  */
-const { orgAIAccess: ACCESS, orgAIKey: KEY } = PLATFORM_INTERNAL;
+const { orgAIAccess: ACCESS, orgAIKey: KEY, orgAISwitch: SWITCH } = PLATFORM_INTERNAL;
 
+const SWITCH_METRIC = 'platform_org_ai_switch_reads_total';
 const ACCESS_METRIC = 'platform_org_ai_access_reads_total';
 const KEY_METRIC = 'platform_org_ai_key_reads_total';
+
+/** GET /internal/ai/switch/:orgId → `{ aiEnabled }` (the effective switch, nothing else). */
+export const getOrgAISwitch = withController('Org AI switch', async (req, res) => {
+  const orgId = scopedOrg(SWITCH, req, res, () => incCounter(SWITCH_METRIC, { result: 'forbidden' }));
+  if (!orgId) return;
+  const access = await organizationService.getAIAccess(orgId);
+  if (!access) {
+    incCounter(SWITCH_METRIC, { result: 'not_found' });
+    return sendError(res, 404, 'Organization not found');
+  }
+  incCounter(SWITCH_METRIC, { result: 'ok' });
+  sendSuccess(res, 200, { aiEnabled: access.aiEnabled });
+});
 
 /** GET /internal/ai/access/:orgId → `{ aiEnabled, providers }`. */
 export const getOrgAIAccess = withController('Org AI access', async (req, res) => {

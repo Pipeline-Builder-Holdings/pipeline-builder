@@ -38,7 +38,16 @@ jest.unstable_mockModule('../src/services/index.js', () => ({
   },
 }));
 
-const { getOrgAIAccess, getOrgAIKey } = await import('../src/controllers/ai-internal.js');
+// The real gate chain (middleware/auth.ts) around a stub for the signature check:
+// the route test below drives the mounted router, so the contract's callers decide.
+const stubServiceAuth = (_req: unknown, _res: unknown, next: () => void) => { next(); };
+jest.unstable_mockModule('../src/middleware/index.js', async () => {
+  const { requireInternalService } = await import('@pipeline-builder/api-core');
+  return { internalServiceOnly: (callers: readonly string[]) => [stubServiceAuth, requireInternalService({ callers: [...callers] })] };
+});
+
+const { getOrgAIAccess, getOrgAIKey, getOrgAISwitch } = await import('../src/controllers/ai-internal.js');
+const aiRouter = (await import('../src/routes/ai-internal.js')).default as any;
 const { OrgAIKeyUnreadableError } = await import('../src/services/org-errors.js');
 
 function mockRes() {
@@ -48,7 +57,7 @@ function mockRes() {
   return res;
 }
 
-const svc = (orgId = ORG) => ({ principalType: 'service', sub: 'service:ask-agent', organizationId: orgId });
+const svc = (orgId = ORG, service = 'pipeline') => ({ principalType: 'service', sub: `service:${service}`, organizationId: orgId });
 const call = async (fn: unknown, params: Record<string, string>, user: unknown = svc()) => {
   const res = mockRes();
   const req: any = { method: 'GET', originalUrl: '/internal/ai/x', params, user, headers: {} };
@@ -88,6 +97,22 @@ describe('GET /internal/ai/access/:orgId', () => {
     expect((await call(getOrgAIAccess, { orgId: '../x' })).res.statusCode).toBe(400);
     mockAccess.mockResolvedValue(null);
     expect((await call(getOrgAIAccess, { orgId: ORG })).res.statusCode).toBe(404);
+  });
+});
+
+describe('GET /internal/ai/switch/:orgId', () => {
+  it('answers the effective switch ONLY: no provider names', async () => {
+    const { res } = await call(getOrgAISwitch, { orgId: ORG }, svc(ORG, 'ask-agent'));
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data).toEqual({ aiEnabled: true });
+    expect(mockCounter).toHaveBeenCalledWith('platform_org_ai_switch_reads_total', { result: 'ok' });
+  });
+
+  it('refuses a token scoped to another org, 400s a malformed id and 404s an unknown org', async () => {
+    expect((await call(getOrgAISwitch, { orgId: ORG }, svc('bbbbbbbbbbbbbbbbbbbbbbbb'))).res.statusCode).toBe(403);
+    expect((await call(getOrgAISwitch, { orgId: '../x' })).res.statusCode).toBe(400);
+    mockAccess.mockResolvedValue(null);
+    expect((await call(getOrgAISwitch, { orgId: ORG })).res.statusCode).toBe(404);
   });
 });
 
@@ -162,5 +187,37 @@ describe('GET /internal/ai/keys/:orgId/:provider', () => {
     expect(mockAudit).toHaveBeenCalledWith(req, 'authz.denied', expect.objectContaining({
       outcome: 'failure', affectedOrgId: ORG, details: expect.objectContaining({ method: 'GET', required: expect.stringContaining('scoped') }),
     }));
+  });
+});
+
+describe('the mounted /internal/ai router admits its contract callers only', () => {
+  /** Drive the router for GET `url` as `service`, resolving with the captured res. */
+  const route = (url: string, service: string): Promise<any> => {
+    const res = mockRes();
+    const req: any = { method: 'GET', url, originalUrl: `/internal/ai${url}`, params: {}, headers: {}, header: () => undefined, user: svc(ORG, service) };
+    return new Promise((resolve) => {
+      aiRouter(req, res, () => undefined);
+      setImmediate(() => resolve(res));
+    });
+  };
+
+  it('refuses ask-agent the decrypted key: Ask answers only with the platform model', async () => {
+    const res = await route(`/keys/${ORG}/anthropic`, 'ask-agent');
+    expect(res.statusCode).toBe(403);
+    expect(mockKey).not.toHaveBeenCalled();
+  });
+
+  it('answers ask-agent and message the org AI switch ONLY: never which providers a tenant holds keys for', async () => {
+    for (const reader of ['ask-agent', 'message']) {
+      expect([reader, (await route(`/switch/${ORG}`, reader)).statusCode]).toEqual([reader, 200]);
+      expect([reader, (await route(`/access/${ORG}`, reader)).statusCode]).toEqual([reader, 403]);
+    }
+  });
+
+  it('still answers pipeline the switch, the access and the key', async () => {
+    expect((await route(`/switch/${ORG}`, 'pipeline')).statusCode).toBe(200);
+    expect((await route(`/access/${ORG}`, 'pipeline')).statusCode).toBe(200);
+    expect((await route(`/keys/${ORG}/anthropic`, 'pipeline')).statusCode).toBe(200);
+    expect(mockKey).toHaveBeenCalledTimes(1);
   });
 });

@@ -5,8 +5,8 @@
  * The Ask panel's reliability and accessibility behaviour:
  *
  *  - a late "unavailable" never hides a conversation already on screen;
- *  - the dead ends (own-key-only, scheduled off) offer "Use an AI
- *    provider" with nothing preselected, and an org with AI off is help-only;
+ *  - every dead end is help topics only: Ask answers only with the Platform
+ *    model, so no reason offers a provider or key;
  *  - the composer stays focusable while a turn streams, ignores an IME's
  *    Enter, and failures are announced;
  *  - a turn can be stopped, a close mid-turn keeps the transcript, and a failed
@@ -20,7 +20,6 @@ import type { AnyFn } from './helpers/mock-fn';
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { BookOpen } from 'lucide-react';
 import { mockAuthGuard } from './helpers/pageMocks';
-import { platformAvailable, platformDisabled, platformScheduledOff } from './helpers/aiProviderFixtures';
 
 jest.mock('@/hooks/useAuthGuard', () => require('./helpers/pageMocks').authGuardModule());
 jest.mock('@/hooks/useFeatures', () => ({
@@ -29,15 +28,11 @@ jest.mock('@/hooks/useFeatures', () => ({
 }));
 
 const getAskAvailability = jest.fn<AnyFn>();
-const getAskProviders = jest.fn<AnyFn>();
-const getOrgAIConfig = jest.fn<AnyFn>();
 const askAgentStream = jest.fn<AnyFn>();
 jest.mock('@/lib/api', () => ({
   __esModule: true,
   default: {
     getAskAvailability: (...a: unknown[]) => getAskAvailability(...a),
-    getAskProviders: (...a: unknown[]) => getAskProviders(...a),
-    getOrgAIConfig: (...a: unknown[]) => getOrgAIConfig(...a),
     askAgentStream: (...a: unknown[]) => askAgentStream(...a),
     sendAskFeedback: async () => ({ success: true }),
     recordAiDraftOutcome: async () => ({ success: true }),
@@ -75,10 +70,10 @@ const SCHEDULED_OFF = {
   },
 };
 
-/** Render the panel and wait for its AI choice to settle: Send stays disabled until it does. */
+/** Render the panel and wait for its question box. */
 async function renderReady(ui: Parameters<typeof render>[0]) {
   const view = render(ui);
-  await waitFor(() => expect(screen.getByLabelText('Provider')).not.toHaveValue(''));
+  await screen.findByLabelText('Ask a question');
   return view;
 }
 
@@ -110,8 +105,6 @@ beforeEach(() => {
   proposalDiffCalls.n = 0;
   mockAuthGuard({ can: () => true });
   getAskAvailability.mockResolvedValue({ success: true, data: { available: true } });
-  getAskProviders.mockResolvedValue(platformAvailable());
-  getOrgAIConfig.mockResolvedValue({ success: true, data: { providers: {} } });
   askAgentStream.mockImplementation(() => gen([{ type: 'token', data: 'ok' }, { type: 'done' }]));
 });
 
@@ -151,75 +144,19 @@ describe('a late "unavailable" keeps the conversation', () => {
   });
 });
 
-describe('dead ends offer "Use an AI provider"', () => {
-  it('scheduled off: "Use an AI provider" opens the agent with settings open and nothing preselected; sending needs a provider and key', async () => {
-    getAskAvailability.mockResolvedValue(SCHEDULED_OFF);
-    getAskProviders.mockResolvedValue(platformScheduledOff());
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
-    fireEvent.click(await screen.findByRole('button', { name: /use an ai provider/i }));
-
-    // Agent view, with the provider picker already visible (settings expanded) and empty.
-    const provider = await screen.findByLabelText('Provider');
-    expect(provider).toBeVisible();
-    expect(provider).toHaveValue('');
-    expect(screen.getByText(/switched off right now/)).toBeInTheDocument();
-    type('hello');
-    expect(screen.getByLabelText('Send')).toBeDisabled();
-
-    fireEvent.change(provider, { target: { value: 'anthropic' } });
-    expect(screen.getByLabelText('Send')).toBeDisabled();
-    fireEvent.change(await screen.findByLabelText(/API key for Anthropic/), { target: { value: 'k'.repeat(24) } });
-    expect(screen.getByLabelText('Send')).toBeEnabled();
-    fireEvent.click(screen.getByLabelText('Send'));
-    await waitFor(() => expect(askAgentStream).toHaveBeenCalledWith('hello', expect.objectContaining({ apiKey: 'k'.repeat(24), provider: 'anthropic' })));
-  });
-
-  it('offers the button for own-key-only and scheduled-off, never for disabled', async () => {
-    for (const [reason, offered] of [['own-key-only', true], ['scheduled-off', true], ['disabled', false]] as const) {
+describe('dead ends are help topics only', () => {
+  it('no reason offers a provider or key, and none shows the question box', async () => {
+    for (const reason of ['platform-model-disabled', 'scheduled-off', 'ask-scheduled-off', 'disabled', 'disabled-by-deployment'] as const) {
       getAskAvailability.mockResolvedValue({ success: true, data: { available: false, reason, message: `Reason ${reason}.` } });
       const { unmount } = render(<AskPanel onClose={jest.fn<AnyFn>()} />);
-      await screen.findByText(`Reason ${reason}.`);
-      expect(!!screen.queryByRole('button', { name: /use an ai provider/i })).toBe(offered);
+      // No Platform model is a deployment setting, like Ask turned off: no notice.
+      if (reason === 'platform-model-disabled') await screen.findByPlaceholderText('Search help topics…');
+      else await screen.findByText(`Reason ${reason}.`);
+      expect(screen.getByPlaceholderText('Search help topics…')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /use an ai provider|use your organization/i })).not.toBeInTheDocument();
+      expect(screen.queryByLabelText('Ask a question')).not.toBeInTheDocument();
       unmount();
     }
-  });
-
-  it('an org with AI turned off is help-only even when the probe says available', async () => {
-    getOrgAIConfig.mockResolvedValue({ success: true, data: { providers: {}, aiEnabled: false } });
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
-    expect(await screen.findByPlaceholderText('Search help topics…')).toBeInTheDocument();
-    expect(screen.queryByLabelText('Ask a question')).not.toBeInTheDocument();
-  });
-
-  it('a provider-fetch error says so, preselects nothing and blocks sending', async () => {
-    getAskProviders.mockRejectedValue(new Error('502'));
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
-    await screen.findByText(/Could not load the platform model/);
-    expect(screen.getByLabelText('Provider')).toHaveValue('');
-    type('hello');
-    expect(screen.getByLabelText('Send')).toBeDisabled();
-  });
-
-  it('no Platform model: the hint says to choose a provider, and why', async () => {
-    getAskProviders.mockResolvedValue(platformDisabled());
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
-    expect(await screen.findByText(/Choose an AI provider under/)).toHaveTextContent(/no model of its own/);
-  });
-});
-
-describe('the Platform model takes no key', () => {
-  it('never forwards a key typed for another provider', async () => {
-    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
-    fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'anthropic' } });
-    fireEvent.change(screen.getByLabelText(/API key for Anthropic/), { target: { value: 'k'.repeat(24) } });
-    fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'platform-bedrock' } });
-    expect(screen.getByText(/Runs on this platform's own model .* — no key needed/)).toBeInTheDocument();
-    expect(screen.queryByLabelText(/API key for/)).not.toBeInTheDocument();
-    type('hi');
-    fireEvent.click(screen.getByLabelText('Send'));
-    await waitFor(() => expect(askAgentStream).toHaveBeenCalled());
-    expect(askAgentStream.mock.calls[0]![1]).not.toHaveProperty('apiKey');
-    expect(askAgentStream.mock.calls[0]![1]).toMatchObject({ provider: 'platform-bedrock' });
   });
 });
 

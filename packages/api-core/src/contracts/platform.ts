@@ -578,13 +578,36 @@ export const PLATFORM_INTERNAL = {
       canOpenCase: z.boolean(),
     }),
   }),
-  /** The org's AI switch and which providers it holds its OWN key for. 404 for an unknown org. */
+  /**
+   * The org's AI switch ALONE (the effective one: a team is off when an ancestor
+   * turned AI off). For every service that honours the switch, including
+   * ask-agent (Ask answers only with the Platform model) and message (its offers
+   * sentiment read), which need nothing else and so never learn which providers
+   * a tenant holds keys for. 404 for an unknown org.
+   */
+  orgAISwitch: defineInternalEndpoint({
+    id: 'platform.orgAISwitch',
+    service: 'platform',
+    method: 'GET',
+    path: '/internal/ai/switch/:orgId',
+    callers: ['ask-agent', 'message', 'pipeline', 'plugin', 'reporting'],
+    auth: AI_AUTH,
+    params: z.object({
+      orgId: z.string({ error: ORG_ID_MESSAGE }).regex(AI_ORG_ID, ORG_ID_MESSAGE).transform((s) => s.toLowerCase()),
+    }),
+    response: z.object({ aiEnabled: z.boolean() }),
+  }),
+  /**
+   * The org's AI switch and which providers it holds its OWN key for: the
+   * services that resolve an org key (generation, report summaries). 404 for an
+   * unknown org.
+   */
   orgAIAccess: defineInternalEndpoint({
     id: 'platform.orgAIAccess',
     service: 'platform',
     method: 'GET',
     path: '/internal/ai/access/:orgId',
-    callers: ['ask-agent', 'message', 'pipeline', 'plugin', 'reporting'],
+    callers: ['pipeline', 'plugin', 'reporting'],
     auth: AI_AUTH,
     params: z.object({
       orgId: z.string({ error: ORG_ID_MESSAGE }).regex(AI_ORG_ID, ORG_ID_MESSAGE).transform((s) => s.toLowerCase()),
@@ -602,7 +625,7 @@ export const PLATFORM_INTERNAL = {
     service: 'platform',
     method: 'GET',
     path: '/internal/ai/keys/:orgId/:provider',
-    callers: ['ask-agent', 'pipeline', 'plugin', 'reporting'],
+    callers: ['pipeline', 'plugin', 'reporting'],
     auth: AI_AUTH,
     params: z.object({
       orgId: z.string({ error: ORG_ID_MESSAGE }).regex(AI_ORG_ID, ORG_ID_MESSAGE).transform((s) => s.toLowerCase()),

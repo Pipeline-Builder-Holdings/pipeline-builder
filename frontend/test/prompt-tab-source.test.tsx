@@ -59,7 +59,6 @@ beforeEach(() => {
   clearQueryCache();
   mockAuthGuard({ can: () => true });
   apiFn('getAIProviders').mockResolvedValue(platformAvailable([{ id: 'm1', name: 'M1' }]));
-  apiFn('getAskProviders').mockResolvedValue(platformDisabled());
   apiFn('getOrgAIConfig').mockResolvedValue({ success: true, data: { providers: {}, aiEnabled: true } });
   apiFn('getPipelineIdentity').mockResolvedValue({ success: true, data: { organization: 'acme' } });
   apiFn('validatePipeline').mockResolvedValue({ success: true, data: VALID });

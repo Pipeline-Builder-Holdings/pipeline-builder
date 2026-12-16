@@ -122,27 +122,56 @@ export async function checkPipelineDraft(
 ): Promise<PipelineDraftValidation> {
   const p = asRecord(props);
   const project = typeof p.project === 'string' ? p.project : '';
+  return runPipelineCheck(() => deps.pipeline.post('/pipelines/validate', {
+    project,
+    props,
+    // The visibility Apply creates it with (proposal-commit's commitCreate).
+    visibility: 'private',
+    ...(description ? { description } : {}),
+  }), 'Refused by the create check', 'the create check is unavailable');
+}
+
+/**
+ * Run the platform's UPDATE Check on a drafted pipeline edit — what
+ * `PUT /pipelines/:id` runs before it writes (`POST /pipelines/validate?id=`,
+ * which writes nothing): the frozen-identity rule, the contract and template
+ * checks, plugin resolution. `payload` is exactly the body Apply sends (the
+ * proposal's changed fields), so a refusal is on the card before the click.
+ *
+ * Never throws: an unreachable Check is `checked: false`, and the card says so.
+ */
+export async function checkPipelineEdit(
+  deps: Pick<AgentToolDeps, 'pipeline'>,
+  id: string,
+  payload: Record<string, unknown>,
+): Promise<PipelineDraftValidation> {
+  return runPipelineCheck(
+    () => deps.pipeline.post(`/pipelines/validate?id=${encodeURIComponent(id)}`, payload),
+    'Refused by the update check',
+    'the update check is unavailable',
+  );
+}
+
+/** Post one Check and shape its answer: the problems as `{ field?, code?, message }`, capped. */
+async function runPipelineCheck(
+  post: () => Promise<unknown>,
+  fallbackMessage: string,
+  unavailable: string,
+): Promise<PipelineDraftValidation> {
   try {
-    const res = await deps.pipeline.post('/pipelines/validate', {
-      project,
-      props,
-      // The visibility Apply creates it with (proposal-commit's commitCreate).
-      visibility: 'private',
-      ...(description ? { description } : {}),
-    });
-    const data = unwrap<CheckReport>(res) ?? {};
+    const data = unwrap<CheckReport>(await post()) ?? {};
     const errors = asArray(data.problems).slice(0, MAX_FINDINGS).map((raw) => {
       const pr = asRecord(raw);
       const details = asRecord(pr.details);
       return {
         ...(typeof details.field === 'string' ? { field: details.field } : {}),
         ...(typeof details.code === 'string' ? { code: details.code } : {}),
-        message: typeof pr.message === 'string' ? pr.message : 'Refused by the create check',
+        message: typeof pr.message === 'string' ? pr.message : fallbackMessage,
       };
     });
     return { checked: true, valid: data.valid !== false && errors.length === 0, errors };
   } catch (err) {
-    return { checked: false, errors: [], unavailable: err instanceof Error ? err.message : 'the create check is unavailable' };
+    return { checked: false, errors: [], unavailable: err instanceof Error ? err.message : unavailable };
   }
 }
 

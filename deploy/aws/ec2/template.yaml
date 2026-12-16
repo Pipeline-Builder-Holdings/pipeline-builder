@@ -99,16 +99,18 @@ Parameters:
       stack + Istio mesh fits a t3.xlarge (4 vCPU / 16 GiB) instead of requiring
       t3.2xlarge. Pair with InstanceType=t3.xlarge. Default "false" = full stack.
 
-  # The Platform model: the deployment's ONE model, Amazon Bedrock on the
-  # instance role (InstanceRoleBedrockPolicy below). "false" = every AI call
+  # The Platform model: the deployment's ONE model, Amazon Bedrock as the
+  # ask-agent and pipeline workload roles (WorkloadBedrockPolicy below), never
+  # the instance role. "false" = every AI call
   # uses an organization's own key. bootstrap.sh persists the choice to .env.
   PlatformModelEnabled:
     Type: String
     Default: "true"
     AllowedValues: ["true", "false"]
     Description: >
-      The Platform model on Amazon Bedrock. "true" (default) grants the instance
-      role invoke on BedrockProfiles only; "false" leaves AI to each
+      The Platform model on Amazon Bedrock. "true" (default) grants the
+      ask-agent and pipeline workload roles invoke on BedrockProfiles only;
+      "false" leaves AI to each
       organization's own key.
 
   BedrockProfiles:
@@ -1185,20 +1187,89 @@ Resources:
               - kms:GetPublicKey
             Resource: !GetAtt TokenSigningKey.Arn
 
+  # ---------------------------------------------------------------------------
+  # Workload roles: ask-agent and pipeline call AWS as THESE, never as the
+  # instance role. IMDS hands out the WHOLE instance role (kms:Sign on the key
+  # that mints every session, the admin-password secret, SES, SSM), so a
+  # foothold in a pod that can reach it owns the platform. These pods cannot:
+  # their NetworkPolicies do not open 169.254.169.254 and the SDK's IMDS lookup
+  # is off (AWS_EC2_METADATA_DISABLED). Instead the HOST, which holds the
+  # instance role, assumes each role for one hour and writes the credentials
+  # into the pod's `<svc>-aws-credentials` Secret (bin/workload-credentials.sh:
+  # startup.sh before the apply, then the pipeline-workload-credentials.timer
+  # every 30 minutes); the pod's AWS_CONFIG_FILE reads them with
+  # credential_process, and the SDK re-reads them as they near Expiration.
+  # This is the shape eks gets from Pod Identity. Plugin has no role at all: it
+  # shares a network namespace with tenant builds, and its Platform-model
+  # drafts go through ask-agent's Bedrock proxy.
+  #
+  # One hour is the most role chaining allows (an instance-role session
+  # assuming another role), hence MaxSessionDuration 3600.
+  # ---------------------------------------------------------------------------
+  AskAgentAwsRole:
+    Type: AWS::IAM::Role
+    Properties:
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !GetAtt InstanceRole.Arn
+            Action: sts:AssumeRole
+      Tags:
+        - Key: Name
+          Value: "pipeline-builder-ask-agent"
+
+  PipelineAwsRole:
+    Type: AWS::IAM::Role
+    Properties:
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !GetAtt InstanceRole.Arn
+            Action: sts:AssumeRole
+      Tags:
+        - Key: Name
+          Value: "pipeline-builder-pipeline"
+
+  # The host's half: the instance role may assume exactly the two workload
+  # roles. Unconditional — the roles always exist, even when neither holds a
+  # grant (Platform model off, no KMS secret encryption), so the credential
+  # Secrets the pods mount are always written.
+  InstanceRoleAssumeWorkloadRolesPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: pipeline-builder-assume-workload-roles
+      Roles:
+        - !Ref InstanceRole
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AssumeWorkloadRoles
+            Effect: Allow
+            Action: sts:AssumeRole
+            Resource:
+              - !GetAtt AskAgentAwsRole.Arn
+              - !GetAtt PipelineAwsRole.Arn
+
   # The Platform model on Amazon Bedrock (PlatformModelEnabled=true): invoke
   # on exactly the BedrockProfiles inference profiles, and the foundation
   # models behind them ONLY THROUGH those profiles (bedrock:InferenceProfileArn)
   # — in any region, because a geographic profile routes to the model in
   # several. No aws-marketplace permission: enabling a model is a console step.
-  # On this target pipeline and ask-agent reach the instance role through IMDS;
-  # plugin never does (it shares a network namespace with tenant builds).
-  InstanceRoleBedrockPolicy:
+  # Granted to the two workload roles above, NOT to the instance role.
+  WorkloadBedrockPolicy:
     Type: AWS::IAM::Policy
     Condition: PlatformModelOn
     Properties:
       PolicyName: pipeline-builder-bedrock
       Roles:
-        - !Ref InstanceRole
+        - !Ref AskAgentAwsRole
+        - !Ref PipelineAwsRole
       PolicyDocument:
         Version: "2012-10-17"
         Statement:
@@ -1270,6 +1341,9 @@ Resources:
   #
   # TAG EVERY SECRET-ENCRYPTION CMK `pipeline-builder:secret-encryption=true`,
   # or its Decrypt is denied and the service aborts at boot.
+  #
+  # Pipeline unwraps the runner signing keys under this master, and it reaches
+  # AWS only as PipelineAwsRole (no IMDS), so that role carries the grant too.
   InstanceRoleSecretEncryptionKmsPolicy:
     Type: AWS::IAM::Policy
     Condition: SecretEncryptionKmsEnabled
@@ -1277,6 +1351,7 @@ Resources:
       PolicyName: pipeline-builder-secret-encryption-kms
       Roles:
         - !Ref InstanceRole
+        - !Ref PipelineAwsRole
       PolicyDocument:
         Version: "2012-10-17"
         Statement:
@@ -1431,6 +1506,11 @@ Resources:
             # The Platform model — bootstrap.sh persists both into .env.
             export PLATFORM_MODEL_ENABLED="${PlatformModelEnabled}"
             export AI_BEDROCK_PROFILES="${BedrockProfiles}"
+            # The workload roles ask-agent and pipeline call AWS as (no IMDS for
+            # either pod) — bootstrap.sh persists both into .env, where
+            # bin/workload-credentials.sh reads them.
+            export ASK_AGENT_AWS_ROLE_ARN="${AskAgentAwsRole.Arn}"
+            export PIPELINE_AWS_ROLE_ARN="${PipelineAwsRole.Arn}"
             # Boot secrets come from Secrets Manager (see GhcrTokenSecret) — never
             # interpolated here. An ABSENT secret (parameter left empty, so the
             # conditional secret was never created → ResourceNotFoundException)

@@ -114,6 +114,16 @@ spec:
               value: "platform"
             - name: PORT
               value: "3000"
+            # The Platform model switch ALONE, from the same platform-model-env
+            # ConfigMap pipeline, plugin and ask-agent load (app-env never carries
+            # it): /config serves askAgentEnabled = ASK_AGENT_ENABLED &&
+            # PLATFORM_MODEL_ENABLED, so without it the dashboard hides Ask.
+            # platform gets no other Platform-model setting and no Bedrock role.
+            - name: PLATFORM_MODEL_ENABLED
+              valueFrom:
+                configMapKeyRef:
+                  name: platform-model-env
+                  key: PLATFORM_MODEL_ENABLED
           resources:
             limits:
               cpu: "750m"

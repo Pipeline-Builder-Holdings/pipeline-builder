@@ -67,7 +67,7 @@ export function quotaRefusalMessage(code: string | undefined): string {
  * body (see internal-http).
  */
 const AI_OUTPUT_UNUSABLE = 'The AI model\'s answer was not a usable draft: it was cut off, was not valid JSON, or did not match the required format. '
-  + 'Choose a larger or more capable model and try again.';
+  + 'Ask again with a smaller or more specific request.';
 
 /**
  * What a from-repository tool says when its peer refused the REPOSITORY (a 400),
@@ -81,15 +81,15 @@ const AI_OUTPUT_UNUSABLE = 'The AI model\'s answer was not a usable draft: it wa
  */
 const REPOSITORY_REFUSAL_MESSAGES = {
   [ErrorCode.REPOSITORY_NOT_ACCESSIBLE]: 'The repository is private or doesn\'t exist, so it couldn\'t be read. '
-    + 'If it\'s private, add an access token under Private repository token in the Ask panel\'s model settings and ask again, '
+    + 'If it\'s private, add an access token under Repository access → Private repository token in the Ask panel and ask again, '
     + 'or use Create pipeline → Git URL, which can also read it with your organization\'s stored GitHub token.',
   [ErrorCode.REPOSITORY_MOVED]: 'The repository was renamed or moved. Ask again with its current URL.',
   [ErrorCode.VALIDATION_ERROR]: 'The repository URL wasn\'t accepted, or the repository couldn\'t be analyzed. '
     + 'Give the repository\'s https://, ssh:// or git@ URL, without credentials.',
 } as const satisfies Partial<Record<ErrorCode, string>>;
 
-/** A peer's 409 `AI_PROVIDER_REQUIRED`: there is no Platform model to draft on. */
-const PROVIDER_REQUIRED = 'No draft was generated: the platform model is not available right now — choose an AI provider and key in the Ask panel\'s model settings, then ask again.';
+/** A peer's 409 `AI_PROVIDER_REQUIRED`: there is no Platform model to draft on (the only model Ask uses). */
+const PROVIDER_REQUIRED = 'No draft was generated: the platform model is not available right now. The help topics cover the same material.';
 
 /**
  * A peer's 503 `PLATFORM_MODEL_SCHEDULED_OFF`: the window closed mid-turn. The
@@ -99,7 +99,7 @@ const PROVIDER_REQUIRED = 'No draft was generated: the platform model is not ava
 function platformModelOffRefusal(): string {
   const window = platformModelWindow();
   const off = window.state === 'closed' && window.message ? `${window.message}.` : 'The platform model is off right now.';
-  return `${off} No draft was generated — ask again then, or choose an AI provider and key in the Ask panel's model settings.`;
+  return `${off} No draft was generated — ask again then.`;
 }
 
 /**
@@ -108,7 +108,7 @@ function platformModelOffRefusal(): string {
  * lifts it, so say where to add one.
  */
 const REPOSITORY_READ_RATE_LIMITED = 'The Git host\'s limit on anonymous reads is used up for now. '
-  + 'Try again later — or add an access token under Private repository token in the Ask panel\'s model settings, which raises the limit.';
+  + 'Try again later — or add an access token under Repository access → Private repository token in the Ask panel, which raises the limit.';
 
 /** The refusals that read the same on every delegated call: the peer's status and code, and what the model is told. */
 const FIXED_REFUSALS: Readonly<Partial<Record<ErrorCode, { status: number; message: () => string }>>> = {

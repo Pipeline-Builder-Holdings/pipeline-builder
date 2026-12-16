@@ -56,6 +56,13 @@ export interface AiDraftStore {
   issue(ref: AiDraftRef): Promise<string | null>;
   /** Redeem `draftId` for `ref`, exactly once. */
   redeem(draftId: string, ref: AiDraftRef): Promise<AiDraftRedeemResult>;
+  /**
+   * Undo a redeem whose outcome could not be recorded (the quota write
+   * failed): a spent id, still live and bound to `ref`, becomes redeemable
+   * again for the rest of its lifetime. Anything else is left alone. Never
+   * throws: an id that cannot be released just stays spent.
+   */
+  release(draftId: string, ref: AiDraftRef): Promise<void>;
   /** Release timers. */
   stop(): void;
 }
@@ -112,6 +119,11 @@ export function createMemoryAiDraftStore(config: AiDraftStoreConfig = {}): AiDra
       r.spent = true;
       return 'ok';
     },
+    async release(draftId, ref) {
+      if (!redeemable(draftId, ref)) return;
+      const r = records.get(recordKey(draftId, ref));
+      if (r && r.spent && r.feature === ref.feature && Date.now() < r.expiresAt) r.spent = false;
+    },
     stop() { clearInterval(timer); },
   };
 }
@@ -136,6 +148,18 @@ if v == ARGV[1] .. ':spent' then return 'used' end
 if v ~= ARGV[1] then return 'invalid' end
 redis.call('SET', KEYS[1], ARGV[1] .. ':spent', 'KEEPTTL')
 return 'ok'`;
+
+/**
+ * Atomic release: `<feature>:spent` back to `<feature>`, keeping the id's own
+ * TTL; an unspent, unknown or other-feature record is left alone.
+ *
+ * KEYS: record key. ARGV: feature.
+ */
+const RELEASE_DRAFT_SCRIPT = `-- release
+if redis.call('GET', KEYS[1]) == ARGV[1] .. ':spent' then
+  redis.call('SET', KEYS[1], ARGV[1], 'KEEPTTL')
+end
+return 0`;
 
 /**
  * Redis backend — multi-replica and cross-service safe. Fail-closed on redeem
@@ -166,6 +190,14 @@ export function createRedisAiDraftStore(redis: AiDraftRedis, config: AiDraftStor
       } catch (err) {
         logger.warn('AI draft id redeem failed (fail-closed)', { error: errorMessage(err) });
         return 'unavailable';
+      }
+    },
+    async release(draftId, ref) {
+      if (!redeemable(draftId, ref)) return;
+      try {
+        await redis.eval(RELEASE_DRAFT_SCRIPT, 1, recordKey(draftId, ref), ref.feature);
+      } catch (err) {
+        logger.warn('AI draft id release failed (the id stays spent)', { error: errorMessage(err) });
       }
     },
     stop() { /* keys expire on their own TTL */ },

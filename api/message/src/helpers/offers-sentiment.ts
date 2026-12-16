@@ -54,7 +54,7 @@
  */
 
 import { Output, aiCallSettings, generateText, resolveModelSelection } from '@pipeline-builder/ai-core';
-import { createLogger, emitCounter, errorMessage, fetchOrgAIAccess, LIVE_SUPPORT_CASE_STATUSES, SUPPORT_RESPONSE_CLOCK_STATUSES } from '@pipeline-builder/api-core';
+import { createLogger, emitCounter, errorMessage, fetchOrgAISwitch, LIVE_SUPPORT_CASE_STATUSES, SUPPORT_RESPONSE_CLOCK_STATUSES } from '@pipeline-builder/api-core';
 import { incCounter } from '@pipeline-builder/api-server';
 import { runWithTenantContext, schema, withTenantTxRead } from '@pipeline-builder/pipeline-data';
 import { and, desc, eq, gte, inArray, isNull, or } from 'drizzle-orm';
@@ -214,10 +214,10 @@ export async function frustrationSignalFor(
     return noSignal(orgId, 0, true);
   }
   // The org's own switch ("false turns EVERY AI entry point off"), checked
-  // before a single ticket is read. Unknown is not "on".
+  // before a single ticket is read. Unknown is not "on". The switch ALONE:
+  // message never learns which providers a tenant holds keys for.
   try {
-    const access = await fetchOrgAIAccess(orgId);
-    if (!access.aiEnabled) {
+    if (!(await fetchOrgAISwitch(orgId))) {
       countOutcome('org_ai_disabled');
       return noSignal(orgId, 0, true);
     }

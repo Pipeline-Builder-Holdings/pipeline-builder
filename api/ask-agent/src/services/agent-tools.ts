@@ -21,7 +21,7 @@
 
 import { ASK_TOP_K, askSources, buildGroundingContext, tool } from '@pipeline-builder/ai-core';
 import type { ToolSet } from '@pipeline-builder/ai-core';
-import { ASK_PROPOSAL_PERMISSION, orgSettingSpec, type AskProposalKind, type Permission } from '@pipeline-builder/api-core';
+import { aiErrorCode, ASK_PROPOSAL_PERMISSION, orgSettingSpec, type AskProposalKind, type Permission } from '@pipeline-builder/api-core';
 import { z } from 'zod';
 
 import { redactForModel } from './secret-redaction.js';
@@ -96,15 +96,26 @@ function withAppliability(tools: ToolSet, holds: (p: Permission) => boolean): To
 }
 
 /**
+ * The most characters of one tool result the MODEL reads. The result re-enters
+ * the context on every later step of the turn, so without a cap one `aiCalls`
+ * unit could carry millions of input tokens (a large pipeline inspected, then
+ * four more steps) — or overflow the context and fail the turn.
+ */
+export const MODEL_RESULT_MAX_CHARS = 32_000;
+
+/**
  * What the MODEL sees of every tool result: the result with each secret value
- * replaced by a `[REDACTED:<tag>]` placeholder (`redactForModel`).
+ * replaced by a `[REDACTED:<tag>]` placeholder (`redactForModel`), cut to
+ * {@link MODEL_RESULT_MAX_CHARS} with a marker that says how big it was and to
+ * narrow the query.
  *
  * Wrapped once here, for every tool, rather than remembered per tool: an
  * `inspect_pipeline` returns the whole pipeline — env values, a source token —
  * and so do a template read and a drafted edit's before/after. The stream part
- * the Ask panel renders is the UNREDACTED result (`toModelOutput` changes only
- * the model's copy), so a reviewable diff still shows real values, and the edit
- * tools restore the real values behind any placeholder the model hands back.
+ * the Ask panel renders is the UNREDACTED, uncut result (`toModelOutput`
+ * changes only the model's copy), so a reviewable diff still shows real values,
+ * and the edit tools restore the real values behind any placeholder the model
+ * hands back.
  */
 function withModelRedaction(tools: ToolSet): ToolSet {
   const out: ToolSet = {};
@@ -113,9 +124,53 @@ function withModelRedaction(tools: ToolSet): ToolSet {
       ...t,
       toModelOutput: ({ output }: { output: unknown }) => {
         const redacted = redactForModel(output);
+        const text = typeof redacted === 'string' ? redacted : (JSON.stringify(redacted ?? null) ?? 'null');
+        if (text.length > MODEL_RESULT_MAX_CHARS) {
+          return {
+            type: 'text' as const,
+            value: `${text.slice(0, MODEL_RESULT_MAX_CHARS)}\n[TRUNCATED: this result was ${text.length} characters and only the first ${MODEL_RESULT_MAX_CHARS} are shown. `
+              + 'Do not guess at the rest: narrow the query (one pipeline, a shorter window, a filter) and call the tool again.]',
+          };
+        }
         return typeof redacted === 'string'
           ? { type: 'text' as const, value: redacted }
-          : { type: 'json' as const, value: redacted === undefined ? null : JSON.parse(JSON.stringify(redacted)) };
+          : { type: 'json' as const, value: JSON.parse(text) };
+      },
+    } as ToolSet[string];
+  }
+  return out;
+}
+
+/**
+ * A tool's failure as the MODEL reads it. When a tool's `execute` throws, the AI
+ * SDK hands the error's MESSAGE to the model on the next step — and a provider's
+ * error (an in-process draft's) can carry account and request ids or an echo of
+ * the prompt, which the model could repeat. So every tool fails with one fixed
+ * sentence and the bounded code (api-core `aiErrorCode`), the original kept as
+ * `cause` for the route's tool-error telemetry.
+ *
+ * The turn's OWN end (its abort signal fired, an abort or timeout error) passes
+ * through unchanged: the route reads it as the turn ending, and it carries no
+ * provider text.
+ */
+function withSafeFailures(tools: ToolSet, signal: AbortSignal | undefined): ToolSet {
+  const out: ToolSet = {};
+  for (const [name, t] of Object.entries(tools)) {
+    const execute = (t as { execute?: (...a: unknown[]) => Promise<unknown> }).execute;
+    if (typeof execute !== 'function') {
+      out[name] = t;
+      continue;
+    }
+    out[name] = {
+      ...t,
+      execute: async (...args: unknown[]) => {
+        try {
+          return await execute(...args);
+        } catch (err) {
+          const ended = signal?.aborted || (err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError'));
+          if (ended) throw err;
+          throw new Error(`${name} failed (${aiErrorCode(err)}). Tell the user this step failed; do not repeat it in this reply.`, { cause: err });
+        }
       },
     } as ToolSet[string];
   }
@@ -124,7 +179,7 @@ function withModelRedaction(tools: ToolSet): ToolSet {
 
 /** Build the agent's tools. Every tool acts as the calling user (token-forwarded). */
 export function buildAgentTools(deps: AgentToolDeps): ToolSet {
-  return withModelRedaction(withAppliability({
+  return withModelRedaction(withSafeFailures(withAppliability({
     answer_how_to: tool({
       description:
         'Look up platform documentation to answer a how-to or functionality question. '
@@ -149,5 +204,5 @@ export function buildAgentTools(deps: AgentToolDeps): ToolSet {
     ...remediationTools(deps),
     // Org settings, behind the shared allowlist.
     ...orgSettingsTools(deps),
-  }, deps.holdsPermission));
+  }, deps.holdsPermission), deps.abortSignal));
 }

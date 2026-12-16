@@ -56,8 +56,14 @@ const AI_PROVIDER_REQUIRED_CODE = 'AI_PROVIDER_REQUIRED';
 /** The Platform model was named outside its schedule window — 503, `details.resumesAt`. */
 const PLATFORM_MODEL_SCHEDULED_OFF_CODE = 'PLATFORM_MODEL_SCHEDULED_OFF';
 
-/** Ask was used outside its own schedule window (`ASK_AGENT_SCHEDULE_*`) — 503, `details.resumesAt`. */
+/**
+ * Ask was used outside its own schedule window (`ASK_AGENT_SCHEDULE_*`) or the
+ * Platform model's — Ask answers only with the Platform model — 503, `details.resumesAt`.
+ */
 const ASK_SCHEDULED_OFF_CODE = 'ASK_SCHEDULED_OFF';
+
+/** Ask takes no question on this deployment (turned off, or no Platform model) — 503. */
+const ASK_DISABLED_CODE = 'ASK_DISABLED';
 
 /** "<What> is back <local time>.", from `details.resumesAt`; '' without one. */
 function backAt(err: ApiError, what = 'The platform model'): string {
@@ -65,9 +71,13 @@ function backAt(err: ApiError, what = 'The platform model'): string {
   return Number.isFinite(resumesAt) ? ` ${what} is back ${new Date(resumesAt).toLocaleString()}.` : '';
 }
 
-/** True for a turn refused because Ask is outside its own schedule window. */
-export function isAskScheduledOffError(err: unknown): boolean {
-  return err instanceof ApiError && err.code === ASK_SCHEDULED_OFF_CODE;
+/**
+ * True for a turn refused because Ask cannot answer right now — off on this
+ * deployment, no Platform model, or outside Ask's or the Platform model's
+ * window. The panel re-reads availability and turns to help topics.
+ */
+export function isAskUnavailableError(err: unknown): boolean {
+  return err instanceof ApiError && (err.code === ASK_SCHEDULED_OFF_CODE || err.code === ASK_DISABLED_CODE);
 }
 
 /** True for a refusal because this member used up their share of the org's AI calls. */
@@ -135,6 +145,11 @@ export function formatAIError(err: unknown, fallback: string): string {
   if (err instanceof ApiError && err.code === ASK_SCHEDULED_OFF_CODE) {
     const base = err.message || `Ask is off right now.${backAt(err, 'Ask')}`;
     return /[.!?]$/.test(base) ? base : `${base}.`;
+  }
+  // Ask takes no question on this deployment: nothing the reader can do but
+  // read the help topics, so neither a retry nor a provider is suggested.
+  if (err instanceof ApiError && err.code === ASK_DISABLED_CODE) {
+    return err.message || 'The assistant is turned off on this deployment. The help topics cover the same material.';
   }
   if (err instanceof ApiError && err.code === PLATFORM_MODEL_SCHEDULED_OFF_CODE) {
     const base = err.message || `The platform model is off right now.${backAt(err)}`;

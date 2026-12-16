@@ -101,6 +101,15 @@ describe('getDocsIndex', () => {
     expect(setGauge).toHaveBeenLastCalledWith('ask_docs_index_chunks', {}, 1);
   });
 
+  it('publishes zero when the build throws, so the empty-corpus alert still fires', async () => {
+    mkdirSync(join(DIR, 'docs'), { recursive: true });
+    writeFileSync(join(DIR, 'docs', 'deployment.md'), '# Deploy');
+    buildDocsIndexFromFiles.mockImplementationOnce(() => { throw new Error('chunker failed'); });
+    const getDocsIndex = await load();
+    await expect(getDocsIndex()).rejects.toThrow('chunker failed');
+    expect(setGauge).toHaveBeenCalledWith('ask_docs_index_chunks', {}, 0);
+  });
+
   it('links a README to its FOLDER (docs/plugins/), as the docs site serves it', async () => {
     mkdirSync(join(DIR, 'docs', 'plugins'), { recursive: true });
     writeFileSync(join(DIR, 'docs', 'plugins', 'README.md'), '# Plugins');

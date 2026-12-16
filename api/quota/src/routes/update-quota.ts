@@ -209,10 +209,11 @@ export function createUpdateQuotaRoutes(svc: QuotaService = defaultQuotaService)
       if ((req.body as { draftOutcome?: unknown } | undefined)?.draftOutcome !== undefined) {
         const outcome = validateBody(req, DraftOutcomeSchema);
         if (!outcome.ok) return sendBadRequest(res, outcome.error, ErrorCode.VALIDATION_ERROR);
-        const { feature, outcome: what } = outcome.value.draftOutcome;
+        const { feature, outcome: what, outcomeId } = outcome.value.draftOutcome;
         const rootOrgId = await resolveRootOrgId(targetOrgId);
-        await recordDraftOutcome({ orgId: targetOrgId, rootOrgId, feature, outcome: what });
-        ctx.log('COMPLETED', 'Recorded AI draft outcome', { orgId: targetOrgId, feature, outcome: what });
+        // Counted once per outcome id: a retried forward is recorded, not counted again.
+        const counted = await recordDraftOutcome({ orgId: targetOrgId, rootOrgId, feature, outcome: what, outcomeId });
+        ctx.log('COMPLETED', 'Recorded AI draft outcome', { orgId: targetOrgId, feature, outcome: what, counted });
         return sendSuccess(res, 200, { recorded: true }, 'Draft outcome recorded');
       }
 

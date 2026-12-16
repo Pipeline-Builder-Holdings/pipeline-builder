@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import api from '@/lib/api';
-import type { AskAvailability } from '@/lib/api/domains/ask';
+import type { AskAvailability } from '@pipeline-builder/api-core/ai-catalog';
 import { DAY_MS } from '@/lib/relative-time';
 
 /** A re-read lands just after the edge, not on it, so the server already sees the new side. */
@@ -14,9 +14,9 @@ const PAST_EDGE_RETRY_MS = 5_000;
 const MAX_EDGE_WAIT_MS = DAY_MS;
 
 /**
- * How long until the next window edge this answer names — Ask's (or the
- * Platform model's) `resumesAt` while closed, Ask's `closesAt` while open — or
- * null when it names none.
+ * How long until the next window edge this answer names — `resumesAt` while
+ * closed, `closesAt` while open (each already the joint edge of Ask's window
+ * and the Platform model's) — or null when it names none.
  */
 function msUntilAskEdge(availability: AskAvailability, now: number): number | null {
   const at = availability.available ? availability.closesAt : availability.resumesAt;
@@ -29,7 +29,7 @@ function msUntilAskEdge(availability: AskAvailability, now: number): number | nu
 /** What {@link useAskAvailability} returns. */
 interface AskAvailabilityState {
   availability: AskAvailability | null;
-  /** Re-read now (e.g. after a turn was refused with `ASK_SCHEDULED_OFF`). */
+  /** Re-read now (e.g. after a turn was refused with `ASK_SCHEDULED_OFF` or `ASK_DISABLED`). */
   refresh: () => void;
 }
 
@@ -41,12 +41,14 @@ interface AskAvailabilityState {
  *
  * Two independent reasons to show topics instead of the question box, and the
  * user should not have to discover either by asking a question that fails:
- *   * ASK_AGENT_ENABLED=false — this deployment never offers the agent;
+ *   * the deployment never offers the agent — ASK_AGENT_ENABLED=false or no
+ *     Platform model (`/config`'s `askAgentEnabled`, or a probe answering
+ *     `platform-model-disabled`, which the panel treats the same way);
  *   * the agent is on but cannot answer — Ask itself is outside its own window
- *     (`ask-scheduled-off`: nothing opens it), the platform has no model of its
- *     own (`own-key-only`), the Platform model is outside its window
- *     (`scheduled-off`), or the org turned AI off. Only `own-key-only` and
- *     `scheduled-off` are rescued by choosing an AI provider ("Use an AI provider").
+ *     (`ask-scheduled-off`), the Platform model is outside its window
+ *     (`scheduled-off`), or the org turned AI off. Ask answers only with the
+ *     Platform model, so no provider or key gets around any of them: help
+ *     topics are what the drawer offers until the reason passes.
  *
  * While the drawer is open the answer is re-read at the next window edge it
  * names (see {@link msUntilAskEdge}), so Ask closing (or reopening) mid-session

@@ -153,6 +153,12 @@ export const DraftOutcomeSchema = z.object({
   draftOutcome: z.object({
     feature: z.enum(AI_DRAFT_FEATURES),
     outcome: z.enum(AI_DRAFT_OUTCOMES),
+    /**
+     * The outcome's dedup key: ask-agent's one-way hash (sha256, hex) of the
+     * single-use draft id, the same on every attempt to record one draft's
+     * outcome. Never the draft id itself, and never a person.
+     */
+    outcomeId: z.string().regex(/^[0-9a-f]{64}$/),
   }).strict(),
 });
 

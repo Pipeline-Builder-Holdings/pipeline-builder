@@ -9,7 +9,7 @@
 
 import { describe, it, expect } from '@jest/globals';
 import { AI_DRAFT_FEATURES, AI_DRAFT_OUTCOMES } from '@pipeline-builder/api-core';
-import { AskBodySchema, AskDraftOutcomeSchema, AskFeedbackSchema, MAX_HISTORY_CHARS } from '../src/request-schema.js';
+import { AskAgentBodySchema as AskBodySchema, AskDraftOutcomeSchema, AskHowToBodySchema, AskFeedbackSchema, MAX_HISTORY_CHARS } from '../src/request-schema.js';
 
 const msgs = (n: number, len: number) => Array.from({ length: n }, () => ({ role: 'user' as const, content: 'x'.repeat(len) }));
 
@@ -32,19 +32,53 @@ describe('AskBodySchema history entries', () => {
   });
 });
 
-describe('AskBodySchema model selection', () => {
-  it('carries no repository read choice: repoRead, connectionArn, runnerId and region are dropped, repoToken kept', () => {
-    const arn = 'arn:aws:codeconnections:us-east-1:123456789012:connection/abc';
-    const parsed = AskBodySchema.safeParse({ query: 'q', repoToken: 't', repoRead: 'connection', connectionArn: arn, runnerId: '6b0f874f-e396-4e21-a540-4f2529000000', region: 'us-east-1' });
+describe('AskBodySchema takes no model choice: Ask answers only with the Platform model', () => {
+  it('accepts a question with its history and private-repo token', () => {
+    const parsed = AskBodySchema.safeParse({ query: 'q', repoToken: 't', history: [{ role: 'user', content: 'x' }] });
     expect(parsed.success).toBe(true);
-    expect(parsed.data).toEqual({ query: 'q', repoToken: 't' });
+    expect(parsed.data).toEqual({ query: 'q', repoToken: 't', history: [{ role: 'user', content: 'x' }] });
   });
 
-  it('bounds provider, model and apiKey so an oversized value is a 400, not a provider call', () => {
-    expect(AskBodySchema.safeParse({ query: 'q', provider: 'anthropic', model: 'claude-sonnet-5-5', apiKey: 'k'.repeat(200) }).success).toBe(true);
-    expect(AskBodySchema.safeParse({ query: 'q', provider: 'p'.repeat(65) }).success).toBe(false);
-    expect(AskBodySchema.safeParse({ query: 'q', model: 'm'.repeat(257) }).success).toBe(false);
-    expect(AskBodySchema.safeParse({ query: 'q', apiKey: 'k'.repeat(1001) }).success).toBe(false);
+  it.each([
+    ['provider', 'anthropic'],
+    ['model', 'claude-sonnet-5-5'],
+    ['apiKey', 'k'.repeat(24)],
+    ['providerRegion', 'eu-west-1'],
+  ])('refuses %s with an issue on that field, never quietly dropping it', (field, value) => {
+    const r = AskBodySchema.safeParse({ query: 'q', [field]: value });
+    expect(r.success).toBe(false);
+    expect(r.error?.issues[0]?.path).toEqual([field]);
+    expect(r.error?.issues[0]?.message).toBe('not accepted: the body takes only query, history and repoToken');
+  });
+
+  it('refuses any other unknown field the same way (repoRead, region)', () => {
+    expect(AskBodySchema.safeParse({ query: 'q', repoRead: 'connection' }).success).toBe(false);
+    expect(AskBodySchema.safeParse({ query: 'q', region: 'us-east-1' }).success).toBe(false);
+  });
+});
+
+describe('an unknown field is refused on its own name, with the fields the body DOES take', () => {
+  it('a typo is told the accepted fields, not about providers', () => {
+    const r = AskBodySchema.safeParse({ query: 'q', histroy: [] });
+    expect(r.error?.issues).toEqual([expect.objectContaining({ path: ['histroy'], message: 'not accepted: the body takes only query, history and repoToken' })]);
+  });
+
+  it('an unknown field INSIDE a history entry is refused, never stripped', () => {
+    const r = AskBodySchema.safeParse({ query: 'q', history: [{ role: 'user', content: 'x', apiKey: 'k'.repeat(24) }] });
+    expect(r.success).toBe(false);
+    expect(r.error?.issues[0]?.path).toEqual(['history', 0]);
+  });
+});
+
+describe('the how-to routes take no repoToken: they never read a repository', () => {
+  it('refuses repoToken with an issue on that field', () => {
+    const r = AskHowToBodySchema.safeParse({ query: 'q', repoToken: 't' });
+    expect(r.success).toBe(false);
+    expect(r.error?.issues).toEqual([expect.objectContaining({ path: ['repoToken'], message: 'not accepted: the body takes only query and history' })]);
+  });
+
+  it('takes a question and its history', () => {
+    expect(AskHowToBodySchema.safeParse({ query: 'q', history: [{ role: 'assistant', content: 'a' }] }).success).toBe(true);
   });
 });
 
@@ -86,30 +120,4 @@ describe('AskDraftOutcomeSchema', () => {
     expect(AskDraftOutcomeSchema.safeParse({ feature: 'agent', outcome: 'accepted' }).success).toBe(false);
     expect(AskDraftOutcomeSchema.safeParse({ feature: 'agent', outcome: 'accepted', draftId: 'short' }).success).toBe(false);
   });
-});
-
-describe('AskBodySchema providerRegion (BYOK Amazon Bedrock)', () => {
-  const key = `ABSK${'Q'.repeat(32)}`;
-
-  it('requires providerRegion with an Amazon Bedrock key, and accepts it', () => {
-    expect(AskBodySchema.safeParse({ query: 'q', provider: 'amazon-bedrock', apiKey: key }).success).toBe(false);
-    const ok = AskBodySchema.safeParse({ query: 'q', provider: 'amazon-bedrock', apiKey: key, providerRegion: 'eu-west-1' });
-    expect(ok.success).toBe(true);
-    expect(ok.data?.providerRegion).toBe('eu-west-1');
-  });
-
-  it('refuses providerRegion without an apiKey (the org\'s saved key keeps its saved region)', () => {
-    expect(AskBodySchema.safeParse({ query: 'q', provider: 'amazon-bedrock', providerRegion: 'us-east-1' }).success).toBe(false);
-  });
-
-  it('refuses a blank apiKey rather than silently using the org\'s saved key', () => {
-    expect(AskBodySchema.safeParse({ query: 'q', provider: 'openai', apiKey: '' }).success).toBe(false);
-    expect(AskBodySchema.safeParse({ query: 'q', provider: 'openai', apiKey: '  ' }).success).toBe(false);
-  });
-
-  it('refuses providerRegion for any other provider, and a short-term Bedrock key', () => {
-    expect(AskBodySchema.safeParse({ query: 'q', provider: 'anthropic', apiKey: 'k'.repeat(24), providerRegion: 'us-east-1' }).success).toBe(false);
-    expect(AskBodySchema.safeParse({ query: 'q', provider: 'amazon-bedrock', apiKey: `bedrock-api-key-${'x'.repeat(24)}`, providerRegion: 'us-east-1' }).success).toBe(false);
-  });
-
 });
