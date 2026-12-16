@@ -106,6 +106,7 @@ describe('DataTable column toggle', () => {
         columns={[{ id: 'id', header: 'ID', render: (r: { id: string }) => r.id }]}
         isLoading={false}
         emptyState={{ icon: GitBranch, title: 'None', description: 'Nothing here.' }}
+        getRowKey={(r) => r.id}
         showColumnToggle
       />,
     );

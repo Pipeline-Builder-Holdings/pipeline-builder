@@ -103,7 +103,7 @@ export interface InsightDataById {
 }
 
 /** One section's result; `failed` is isolated to its own card. */
-export interface InsightSection<K extends InsightSectionId = InsightSectionId> {
+interface InsightSection<K extends InsightSectionId = InsightSectionId> {
   id: K;
   title: string;
   state: 'ok' | 'failed';

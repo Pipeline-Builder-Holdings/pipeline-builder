@@ -1,10 +1,10 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { createLogger, errorMessage } from '@pipeline-builder/api-core';
+import { createLogger, errorMessage, readSigningSecret, type ChannelTarget } from '@pipeline-builder/api-core';
 import type { AlertChannel, AlertRuleSeverity } from '@pipeline-builder/api-core/wire-vocabulary';
 import { runWithTenantContext, schema, withTenantTx, softDeleteRetentionMs } from '@pipeline-builder/pipeline-data';
-import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, isNull, sql } from 'drizzle-orm';
 
 import { getNotificationChannel, plainTextBody, severityToPriority, subjectLine, type AlertNotification } from './notification-channels.js';
 import { config } from '../config/index.js';
@@ -33,12 +33,22 @@ export class DestinationNotFoundError extends Error {
 export interface TestNotificationResult {
   delivered: boolean;
   error?: string;
+  /** An `email` destination whose address is not confirmed yet: nothing was sent. */
+  unverified?: true;
 }
 
 type OrgAlertDestination = typeof schema.orgAlertDestination.$inferSelect;
 type OrgAlertDestinationInsert = typeof schema.orgAlertDestination.$inferInsert;
 
-export interface DestinationCreate {
+/** The confirmation and signing fields a controller sets alongside a write. */
+export interface DestinationSecrets {
+  verifiedAt?: Date | null;
+  verifyTokenHash?: string | null;
+  verifyExpiresAt?: Date | null;
+  signingSecret?: string | null;
+}
+
+export interface DestinationCreate extends DestinationSecrets {
   channel: AlertChannel;
   target: string;
   label: string;
@@ -46,12 +56,29 @@ export interface DestinationCreate {
   enabled?: boolean;
 }
 
-export interface DestinationUpdate {
+export interface DestinationUpdate extends DestinationSecrets {
   channel?: AlertChannel;
   target?: string;
   label?: string;
   minSeverity?: AlertRuleSeverity;
   enabled?: boolean;
+}
+
+/** An `email` destination that may not be delivered to yet. Other channels need no confirmation. */
+function awaitsVerification(d: Pick<OrgAlertDestination, 'channel' | 'verifiedAt'>): boolean {
+  return d.channel === 'email' && !d.verifiedAt;
+}
+
+/**
+ * The channel target for a delivery: the address/URL, plus the decrypted
+ * signing secret for a `webhook` destination. Throws when a stored secret
+ * cannot be read — the delivery then FAILS rather than go out unsigned to a
+ * receiver that checks signatures.
+ */
+export async function deliveryTarget(d: OrgAlertDestination): Promise<ChannelTarget> {
+  const target: ChannelTarget = { value: d.target, orgId: d.orgId };
+  if (d.channel === 'webhook' && d.signingSecret) target.secret = await readSigningSecret(d.signingSecret, d.orgId);
+  return target;
 }
 
 /**
@@ -91,8 +118,22 @@ function urlOrigin(s: string): string | null {
  *  *which* destination (label / channel / severity) — they just can't read
  *  back the secret URL. Module-level (not a class static) so the single
  *  definition is also the single export the controller imports. */
-export function toApiDestination(d: OrgAlertDestination): Omit<OrgAlertDestination, 'target'> & { target: string; hasTarget: boolean } {
-  return { ...d, target: maskTarget(d.target), hasTarget: !!d.target };
+export type ApiDestination = Omit<OrgAlertDestination, 'target' | 'verifyTokenHash' | 'verifyExpiresAt' | 'signingSecret'> & {
+  target: string;
+  hasTarget: boolean;
+  /** `email` only: `verified`, `pending` (link sent, still valid) or `expired`; null for other channels. */
+  verification: 'verified' | 'pending' | 'expired' | null;
+  /** `webhook` only: whether deliveries are signed. The secret itself is never read back. */
+  hasSigningSecret: boolean;
+};
+
+export function toApiDestination(d: OrgAlertDestination): ApiDestination {
+  const now = new Date();
+  const { verifyTokenHash: _hash, verifyExpiresAt, signingSecret, ...rest } = d;
+  const verification = d.channel !== 'email'
+    ? null
+    : d.verifiedAt ? 'verified' : verifyExpiresAt && verifyExpiresAt > now ? 'pending' : 'expired';
+  return { ...rest, target: maskTarget(d.target), hasTarget: !!d.target, verification, hasSigningSecret: !!signingSecret };
 }
 
 /**
@@ -152,8 +193,10 @@ export class AlertDestinationService {
         isNull(schema.orgAlertDestination.deletedAt),
       )));
 
-    // Severity filter is small enough to do in JS; keeps the SQL simple.
+    // Severity filter is small enough to do in JS; keeps the SQL simple. An
+    // unconfirmed email address receives nothing.
     return rows.filter((r) => {
+      if (awaitsVerification(r)) return false;
       if (severity === 'critical') return true; // critical fires every destination
       return r.minSeverity === 'warning'; // warning only fires warning-tier
     });
@@ -199,6 +242,8 @@ export class AlertDestinationService {
   ): Promise<TestNotificationResult> {
     const dest = await this.findById(orgId, destinationId);
     if (!dest) throw new DestinationNotFoundError(destinationId);
+    // A test is still mail: an unconfirmed address gets none.
+    if (awaitsVerification(dest)) return { delivered: false, unverified: true, error: 'Email address not confirmed yet' };
 
     const channel = getNotificationChannel(dest.channel);
     if (!channel) {
@@ -241,7 +286,7 @@ export class AlertDestinationService {
       // resolved org-scoped above, so nothing else widens.
       const res = await runWithTenantContext(
         { isSuperAdmin: true },
-        () => channel.deliver(msg, { value: dest.target, orgId: dest.orgId }, controller.signal),
+        async () => channel.deliver(msg, await deliveryTarget(dest), controller.signal),
       );
       if (res.ok && !res.skipped) return { delivered: true };
       if (res.skipped) return { delivered: false, error: res.error || 'Delivery skipped' };
@@ -269,6 +314,10 @@ export class AlertDestinationService {
       label: input.label,
       minSeverity: input.minSeverity ?? 'warning',
       enabled: input.enabled ?? true,
+      verifiedAt: input.verifiedAt ?? null,
+      verifyTokenHash: input.verifyTokenHash ?? null,
+      verifyExpiresAt: input.verifyExpiresAt ?? null,
+      signingSecret: input.signingSecret ?? null,
     };
     const created = await withTenantTx(async (tx) => {
       const [c] = await tx.insert(schema.orgAlertDestination).values(row).returning();
@@ -294,6 +343,10 @@ export class AlertDestinationService {
     if (input.label !== undefined) updates.label = input.label;
     if (input.minSeverity !== undefined) updates.minSeverity = input.minSeverity;
     if (input.enabled !== undefined) updates.enabled = input.enabled;
+    if (input.verifiedAt !== undefined) updates.verifiedAt = input.verifiedAt;
+    if (input.verifyTokenHash !== undefined) updates.verifyTokenHash = input.verifyTokenHash;
+    if (input.verifyExpiresAt !== undefined) updates.verifyExpiresAt = input.verifyExpiresAt;
+    if (input.signingSecret !== undefined) updates.signingSecret = input.signingSecret;
 
     return withTenantTx(async (tx) => {
       const [updated] = await tx
@@ -307,6 +360,28 @@ export class AlertDestinationService {
         .returning();
       return updated ?? null;
     });
+  }
+
+  /**
+   * Consume a confirmation token: mark its destination verified and clear the
+   * token (single use). Runs in a privileged context — the confirmer has no
+   * session, and the token, not a tenant, names the row. Null when the hash
+   * matches no live, unexpired token.
+   */
+  async confirmByTokenHash(hash: string, now: Date = new Date()): Promise<OrgAlertDestination | null> {
+    return runWithTenantContext({ isSuperAdmin: true }, () => withTenantTx(async (tx) => {
+      const [row] = await tx
+        .update(schema.orgAlertDestination)
+        .set({ verifiedAt: now, verifyTokenHash: null, verifyExpiresAt: null })
+        .where(and(
+          eq(schema.orgAlertDestination.verifyTokenHash, hash),
+          gt(schema.orgAlertDestination.verifyExpiresAt, now),
+          eq(schema.orgAlertDestination.channel, 'email'),
+          isNull(schema.orgAlertDestination.deletedAt),
+        ))
+        .returning();
+      return row ?? null;
+    }));
   }
 
   async delete(id: string, caller: { orgId: string; userId: string }): Promise<boolean> {

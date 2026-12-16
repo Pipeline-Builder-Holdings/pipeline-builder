@@ -1,16 +1,23 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { createLogger, ErrorCode, errorMessage, getAiDraftStore, getServiceAuthHeader, InternalHttpClient, requireFeature, requireOrgAIEnabled, sendBadRequest, sendError, sendSuccess, validateBody } from '@pipeline-builder/api-core';
+import { createLogger, ErrorCode, errorMessage, getAiDraftStore, getServiceAuthHeader, InternalHttpClient, requireFeature, requireOrgAIEnabled, sendBadRequest, sendError, sendSuccess, validateBody, type AiDraftRedeemResult } from '@pipeline-builder/api-core';
 import { incCounter, rateLimitByOrg, withRoute } from '@pipeline-builder/api-server';
 import { Config } from '@pipeline-builder/pipeline-core';
 import { Router } from 'express';
 
 import { requireAskAccess } from '../authz.js';
-import { config } from '../config.js';
+import { config, SERVICE_NAME } from '../config.js';
 import { AskDraftOutcomeSchema } from '../request-schema.js';
 
 const logger = createLogger('ask-draft-outcome');
+
+/** The answer to a draft id the store would not redeem. */
+const REDEEM_REFUSALS = {
+  used: { status: 409, message: 'This draft\'s outcome was already recorded', code: ErrorCode.CONFLICT },
+  unavailable: { status: 503, message: 'Draft outcomes cannot be verified right now', code: ErrorCode.SERVICE_UNAVAILABLE },
+  invalid: { status: 400, message: 'Unknown or expired draft id', code: ErrorCode.VALIDATION_ERROR },
+} as const satisfies Record<Exclude<AiDraftRedeemResult, 'ok'>, { status: number; message: string; code: ErrorCode }>;
 
 /**
  * Count one draft outcome in the quota service (`POST /quotas/:orgId/increment`
@@ -28,7 +35,7 @@ async function forwardDraftOutcome(orgId: string, feature: string, outcome: stri
       `/quotas/${encodeURIComponent(orgId)}/increment`,
       { quotaType: 'aiCalls', draftOutcome: { feature, outcome } },
       {
-        headers: { 'Authorization': getServiceAuthHeader({ serviceName: 'ask-agent', orgId, role: 'member' }), 'x-org-id': orgId },
+        headers: { 'Authorization': getServiceAuthHeader({ serviceName: SERVICE_NAME, orgId, role: 'member' }), 'x-org-id': orgId },
         maxRetries: 0,
         maxRateLimitRetries: 0,
       },
@@ -88,9 +95,8 @@ export function createDraftOutcomeRoutes(): Router {
     const verdict = await getAiDraftStore().redeem(draftId, { orgId, userId, feature });
     if (verdict !== 'ok') {
       ctx.log('WARN', 'Draft outcome refused', { feature, verdict });
-      if (verdict === 'used') return sendError(res, 409, 'This draft\'s outcome was already recorded', ErrorCode.CONFLICT);
-      if (verdict === 'unavailable') return sendError(res, 503, 'Draft outcomes cannot be verified right now', ErrorCode.SERVICE_UNAVAILABLE);
-      return sendBadRequest(res, 'Unknown or expired draft id');
+      const refusal = REDEEM_REFUSALS[verdict];
+      return sendError(res, refusal.status, refusal.message, refusal.code);
     }
     incCounter('ai_draft_outcomes_total', { feature, outcome });
     const recorded = await forwardDraftOutcome(orgId, feature, outcome);

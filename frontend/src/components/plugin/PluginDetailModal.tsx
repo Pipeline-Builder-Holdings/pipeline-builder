@@ -151,7 +151,7 @@ export function PluginDetailModal({ plugin, showRegistryLink, onClose, publicUrl
             )}
           </div>
         )}
-        {showStorage && <PluginStorageSection name={plugin.name} canWrite={showStorage.canWrite} />}
+        {showStorage && <PluginStorageSection name={plugin.name} orgId={plugin.orgId} canWrite={showStorage.canWrite} />}
         {onDeleteAll && (
           <div className="border-t border-default pt-3">
             <Button variant="danger-outline" size="sm" onClick={onDeleteAll}>Delete plugin (all versions)…</Button>

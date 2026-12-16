@@ -150,6 +150,7 @@ jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@p
 }));
 
 jest.unstable_mockModule('@pipeline-builder/pipeline-core', () => stubModule('@pipeline-builder/pipeline-core', {
+  describeOperationsMetadata: () => ({ errors: [], warnings: [] }),
   Config: { get: () => ({ services: { pluginHost: 'localhost', pluginPort: 0 } }) },
   CoreConstants: {
     SSE_STREAM_TIMEOUT_MS: 1000,
@@ -213,6 +214,8 @@ jest.unstable_mockModule('../src/services/git-analysis-service.js', () => ({
 jest.unstable_mockModule('../src/services/plugin-lookup-service.js', () => ({
   findExistingPluginNames: jest.fn(async () => new Set()),
   findListedNames: jest.fn(async () => new Map()),
+  findPlaceholderPluginNames: jest.fn(async () => new Set()),
+  PLACEHOLDER_PLUGIN_KEYWORD: 'placeholder',
 }));
 // Plugin-contract check — resolves plugins through the DB; stubbed here.
 jest.unstable_mockModule('../src/helpers/plugin-contract-check.js', () => ({

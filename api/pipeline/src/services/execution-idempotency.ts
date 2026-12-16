@@ -46,7 +46,7 @@ const RELEASE_IF_OWNER =
  * free a window a later trigger claimed after ours expired. `null` token = no
  * Redis (nothing to release).
  */
-export interface ExecutionClaim {
+interface ExecutionClaim {
   token: string | null;
 }
 

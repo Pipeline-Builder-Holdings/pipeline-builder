@@ -14,6 +14,7 @@ import {
   audited,
   requirePermission,
   requireAssurance,
+  requireStepUp,
 } from '@pipeline-builder/api-core';
 import { withRoute, incCounter } from '@pipeline-builder/api-server';
 import { type Request, type Response, type Router, type RequestHandler } from 'express';
@@ -69,6 +70,13 @@ async function refuseIfInUse(
 }
 
 /**
+ * How recent (seconds) the sign-in behind a one-manifest DELETE must be: 15 minutes.
+ * Long enough for a bulk delete of many tags in one sitting, short enough that a
+ * session lifted hours ago cannot delete anything.
+ */
+export const MANIFEST_DELETE_MAX_AUTH_AGE_S = 15 * 60;
+
+/**
  * Register the destructive routes (each gated on `registry:purge`):
  *  - DELETE /:name/manifests/:reference (delete one manifest by ref)
  *  - DELETE /:name (prune a whole repo — deletes all tags)
@@ -85,17 +93,31 @@ async function refuseIfInUse(
  * this surface (the plugin service has its own internal yank/gc routes under
  * `/internal`, on the management identity).
  *
+ * And each needs proof that a PERSON is at the keyboard NOW, not just an aal2 session of
+ * any age — a hijacked superadmin session hours old must not be able to wipe a repo:
+ *  - the whole-repo DELETE takes a step-up (`requireStepUp`, the same re-verify
+ *    compliance's purge demands): it is one action with the widest blast radius;
+ *  - the one-manifest DELETE takes a RECENT sign-in instead
+ *    ({@link MANIFEST_DELETE_MAX_AUTH_AGE_S}). A step-up token is single-use, and the
+ *    tag table's bulk delete issues one manifest DELETE per digest in parallel —
+ *    a step-up there would mean one re-verify dialog per tag.
+ *
  * Neither deletes an image any pipeline still references ({@link refuseIfInUse}):
  * a 409 naming the pipelines, whoever asks, with no force flag.
  */
 export function registerDeleteRoutes(router: Router): void {
-  const purge: RequestHandler[] = [
+  const manifestPurge: RequestHandler[] = [
+    requirePermission('registry:purge') as RequestHandler,
+    requireAssurance({ minAssurance: 2, maxAge: MANIFEST_DELETE_MAX_AUTH_AGE_S }) as RequestHandler,
+  ];
+  const repoPurge: RequestHandler[] = [
     requirePermission('registry:purge') as RequestHandler,
     requireAssurance({ minAssurance: 2 }) as RequestHandler,
+    requireStepUp as RequestHandler,
   ];
 
   // DELETE /api/images/:name/manifests/:reference — resolve to digest, then delete.
-  router.delete('/:name/manifests/:reference', ...purge, audited('registry.image.delete'), withRoute(async ({ req, res, ctx, userId }) => {
+  router.delete('/:name/manifests/:reference', ...manifestPurge, audited('registry.image.delete'), withRoute(async ({ req, res, ctx, userId }) => {
     const name = getParam(req.params, 'name');
     const reference = getParam(req.params, 'reference');
     if (!name || !reference) return sendBadRequest(res, 'name and reference are required', ErrorCode.MISSING_REQUIRED_FIELD);
@@ -179,7 +201,7 @@ export function registerDeleteRoutes(router: Router): void {
   // `GET /api/images?nonEmpty=true` so the UI stops showing the emptied repo.
   // (Registered after the `/:name/manifests/:reference` route; `:name` only
   // matches a single URL segment, so the two never collide.)
-  router.delete('/:name', ...purge, audited('registry.image.delete'), withRoute(async ({ req, res, ctx, userId }) => {
+  router.delete('/:name', ...repoPurge, audited('registry.image.delete'), withRoute(async ({ req, res, ctx, userId }) => {
     const name = getParam(req.params, 'name');
     if (!name) return sendBadRequest(res, 'Image name is required', ErrorCode.MISSING_REQUIRED_FIELD);
     if (!canWriteRepo(req.user, name)) return denyRepoNotOwned(req, res, name, 'write');

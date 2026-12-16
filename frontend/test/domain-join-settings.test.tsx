@@ -260,4 +260,21 @@ describe('DomainJoinSettings — share a verified domain with teams', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirm step-up' }));
     expect(await screen.findByText(/root organization can share a domain/i)).toBeInTheDocument();
   });
+
+  it('drops the previous org\'s pending share and error when the org changes in place', async () => {
+    setOrgDomainSharing.mockRejectedValue(new Error('Only the account\'s root organization can share a domain with its teams'));
+    const { rerender } = render(<DomainJoinSettings orgId="org-1" />);
+    fireEvent.click(await screen.findByRole('switch', { name: 'Share acme.com with teams' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm step-up' }));
+    expect(await screen.findByText(/root organization can share a domain/i)).toBeInTheDocument();
+    // Open a fresh confirmation for org-1's domain, then switch org under it.
+    fireEvent.click(screen.getByRole('switch', { name: 'Share acme.com with teams' }));
+    expect(screen.getByTestId('stepup-modal')).toBeInTheDocument();
+    activeOrg = { id: 'org-2' };
+    listOrgDomains.mockResolvedValue({ success: true, data: { domains: [], entitled: true } });
+    rerender(<DomainJoinSettings orgId="org-2" />);
+    // Confirming it would PATCH org-1's domain id under org-2.
+    expect(screen.queryByTestId('stepup-modal')).not.toBeInTheDocument();
+    expect(screen.queryByText(/root organization can share a domain/i)).not.toBeInTheDocument();
+  });
 });

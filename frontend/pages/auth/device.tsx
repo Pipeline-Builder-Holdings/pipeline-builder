@@ -2,13 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useCallback, useEffect, useState } from 'react';
-import Head from 'next/head';
-import Link from 'next/link';
 import { LinkButton } from '@/components/ui/LinkButton';
 import { useRouter } from 'next/router';
-import { ArrowLeft, CheckCircle, MonitorSmartphone, ShieldAlert, Terminal, XCircle } from 'lucide-react';
+import { CheckCircle, MonitorSmartphone, ShieldAlert, Terminal, XCircle } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
-import { Card } from '@/components/ui/Card';
+import { AuthPageShell } from '@/components/auth/AuthPageShell';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import { Input } from '@/components/ui/Input';
 import { LoadingSpinner } from '@/components/ui/Loading';
@@ -119,26 +117,14 @@ export default function DeviceApprovalPage() {
   }, [runDecision]);
 
   const shell = (children: React.ReactNode) => (
-    <>
-      <Head><title>Approve device - Pipeline Builder</title></Head>
-      <div className="min-h-screen px-6 py-10">
-        <div className="max-w-md mx-auto mb-6">
-          <Link href="/dashboard" className="inline-flex items-center gap-1 text-sm text-fg-muted hover:text-fg transition-colors">
-            <ArrowLeft className="w-3.5 h-3.5" /> Dashboard
-          </Link>
-        </div>
-        <div className="page-reveal max-w-md mx-auto">
-          <Card className="p-8">{children}</Card>
-        </div>
-      </div>
-    </>
+    <AuthPageShell title="Approve device" backHref="/dashboard" backLabel="Dashboard" width="md">{children}</AuthPageShell>
   );
 
   if (!authReady) {
     return shell(
       <div className="text-center" role="status" aria-live="polite">
         <LoadingSpinner size="md" className="mx-auto mb-3" label={null} />
-        <p className="font-bold">Checking your session…</p>
+        <AuthPageShell.Heading>Checking your session…</AuthPageShell.Heading>
       </div>,
     );
   }
@@ -147,7 +133,7 @@ export default function DeviceApprovalPage() {
     return shell(
       <div className="text-center">
         <Terminal className="w-10 h-10 text-fg-muted mx-auto mb-3" />
-        <p className="font-bold">Sign in to approve this device</p>
+        <AuthPageShell.Heading>Sign in to approve this device</AuthPageShell.Heading>
         <p className="text-sm text-fg-muted mt-1">
           Approving a terminal sign-in needs your account. You will come straight back here.
         </p>
@@ -160,7 +146,7 @@ export default function DeviceApprovalPage() {
     return shell(
       <div className="text-center" role="status" aria-live="polite">
         <CheckCircle className="w-10 h-10 text-success mx-auto mb-3" />
-        <p className="font-bold">Device approved</p>
+        <AuthPageShell.Heading>Device approved</AuthPageShell.Heading>
         <p className="text-sm text-fg-muted mt-1">
           Return to your terminal — it finishes signing in within a few seconds. The session shows up under
           Security → Sessions, where you can sign it out again.
@@ -175,7 +161,7 @@ export default function DeviceApprovalPage() {
     return shell(
       <div className="text-center" role="status" aria-live="polite">
         <XCircle className="w-10 h-10 text-danger mx-auto mb-3" />
-        <p className="font-bold">Request denied</p>
+        <AuthPageShell.Heading>Request denied</AuthPageShell.Heading>
         <p className="text-sm text-fg-muted mt-1">
           Nothing was signed in. If you did not start this, nobody got access — and you did the right thing.
         </p>
@@ -190,7 +176,7 @@ export default function DeviceApprovalPage() {
       <>
         <div className="text-center">
           <MonitorSmartphone className="w-10 h-10 text-fg-muted mx-auto mb-3" />
-          <p className="font-bold">Enter the code from your device</p>
+          <AuthPageShell.Heading>Enter the code from your device</AuthPageShell.Heading>
           <p className="text-sm text-fg-muted mt-1">
             Your terminal shows an eight-character code while it waits.
           </p>
@@ -233,7 +219,7 @@ export default function DeviceApprovalPage() {
         <>
           <div className="text-center">
             <ShieldAlert className="w-10 h-10 text-warning mx-auto mb-3" />
-            <p className="font-bold">Approve this sign-in?</p>
+            <AuthPageShell.Heading>Approve this sign-in?</AuthPageShell.Heading>
             <p className="text-sm text-fg-muted mt-1">
               A device is asking to sign in as you. Approve it only if you just started this yourself.
             </p>

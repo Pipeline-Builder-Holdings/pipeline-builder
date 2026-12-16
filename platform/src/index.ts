@@ -3,7 +3,7 @@
 
 import crypto from 'crypto';
 import { ANONYMOUS_ACTOR_ID, assertEnvValid, assertJwtIssuerAudienceConfigured, JWKS_PATH, clientVersionGate, auditContextFromRequest, runWithAuditContext, sanitizeCorrelationId, createHealthRouter, createLogger, installCrashHandlers, setCounterEmitter, setGaugeEmitter, mongoSanitize, resolveRedisConnection, errorMessage, retryForever, type Scheduler, sleep } from '@pipeline-builder/api-core';
-import { withTenantContext, readinessGuard, setReady, isReady, mongoHealthCheck, registerSecretRotationGauge, installGracefulShutdown, shutdownDrainDelayMs, withReadinessState, requireMetricsScrapeToken } from '@pipeline-builder/api-server';
+import { REQUEST_TIMEOUT_MS, requestTimeout, withTenantContext, readinessGuard, setReady, isReady, mongoHealthCheck, registerSecretRotationGauge, installGracefulShutdown, shutdownDrainDelayMs, withReadinessState, requireMetricsScrapeToken } from '@pipeline-builder/api-server';
 import { Registry, collectDefaultMetrics, Counter, Histogram } from '@prometheus-io/client';
 import cors from 'cors';
 import express, { type Request, type Response, type NextFunction } from 'express';
@@ -169,6 +169,12 @@ app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 // so a `{"email": {"$ne": null}}` payload can't match any document.
 app.use(mongoSanitize());
 app.use(requestIdMiddleware);
+// The fleet's request deadline (`REQUEST_TIMEOUT_MS`, default 25s), as api-server's
+// `createApp` applies it: platform makes outbound calls on request paths (OIDC
+// discovery, SAML metadata, DNS TXT, KMS, breach checks, SMTP/SES), and a wedged
+// dependency must fail the request fast rather than queue sign-in traffic behind
+// it. The two exports move it with `extendRequestTimeout`.
+app.use(requestTimeout());
 
 // Health + readiness, standardized on the shared router (replacing platform's
 // bespoke /health): GET /health = liveness (200 while the process answers),
@@ -486,6 +492,8 @@ async function startServer(): Promise<void> {
   const server = app.listen(config.app.port, () => {
     logger.info(`Platform microservice listening on port: ${config.app.port}`);
   });
+  // Node's own bound on receiving a request, from the same setting.
+  server.requestTimeout = REQUEST_TIMEOUT_MS;
 
   // Graceful shutdown — api-server's shared routine (the same one startServer
   // uses): re-entry guard, NotReady FIRST (the readiness guard and /ready use

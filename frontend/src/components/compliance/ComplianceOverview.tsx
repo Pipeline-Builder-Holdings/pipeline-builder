@@ -157,6 +157,7 @@ export function ComplianceOverview({ onGoToRules }: OverviewProps) {
   // so it lives here rather than being drilled down from the dashboard shell.
   const {
     entries: audit,
+    loaded: auditLoaded,
     error: auditError,
     filters: { target: auditTarget, result: auditResult, action: auditAction, dateFrom: auditDateFrom, dateTo: auditDateTo },
     setTarget: onTargetChange,
@@ -374,6 +375,8 @@ export function ComplianceOverview({ onGoToRules }: OverviewProps) {
           <ChangesFeed changes={changes} error={changesError} onRetry={() => { setChangesError(null); setChangesAttempt((n) => n + 1); }} />
         ) : auditError ? (
           <RetryError message={auditError} onRetry={onRetryAudit} />
+        ) : !auditLoaded ? (
+          <div className="flex justify-center py-6"><LoadingSpinner label="Loading check results" /></div>
         ) : audit.length === 0 ? (
           <div className="text-center py-6 text-sm text-fg-subtle">
             {filtersActive ? 'No checks match these filters.' : 'No check results recorded yet.'}

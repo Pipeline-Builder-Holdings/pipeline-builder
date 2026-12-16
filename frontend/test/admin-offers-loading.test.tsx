@@ -9,7 +9,7 @@
 
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import type { AnyFn } from './helpers/mock-fn';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { mockAuthGuard } from './helpers/pageMocks';
 
 jest.mock('@/hooks/useAuthGuard', () => require('./helpers/pageMocks').authGuardModule());
@@ -18,11 +18,13 @@ jest.mock('@/components/ui/Toast', () => require('./helpers/pageMocks').toastMod
 jest.mock('@/components/billing/BillingAdminTabs', () => ({ __esModule: true, BillingAdminTabs: () => null }));
 
 const listAdminOffers = jest.fn<AnyFn>();
+const getAdminOfferSummary = jest.fn<AnyFn>();
 const listOfferExclusions = jest.fn<AnyFn>();
 jest.mock('@/lib/api', () => ({
   __esModule: true,
   default: {
     listAdminOffers: (...a: unknown[]) => listAdminOffers(...a),
+    getAdminOfferSummary: (...a: unknown[]) => getAdminOfferSummary(...a),
     listOfferExclusions: (...a: unknown[]) => listOfferExclusions(...a),
   },
 }));
@@ -30,9 +32,9 @@ jest.mock('@/lib/api', () => ({
 import AdminOffersPage from '../pages/dashboard/admin/offers';
 
 const arm = { accounts: 0, sent: 0, conversions: 0, conversionRate: 0 };
-const SUMMARY = {
-  offers: [], total: 0, limit: 50, offset: 0,
-  counts: { byStatus: {}, bySuppressionReason: {}, holdout: 0 },
+const SUMMARY = { offers: [], total: 0, limit: 50, offset: 0 };
+const TOTALS = {
+  counts: { byStatus: {}, bySuppressionReason: {}, holdout: 0, sentWithDegradedSignal: 0 },
   enabled: { billing: true, offers: true },
   lift: { offered: arm, holdout: arm, lift: 0, skuMatch: {}, timeToConversion: {} },
 };
@@ -41,6 +43,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockAuthGuard({ user: { id: 'u1', organizationId: 'system' }, can: () => true });
   listOfferExclusions.mockResolvedValue({ success: true, data: { exclusions: [] } });
+  getAdminOfferSummary.mockResolvedValue({ success: true, data: TOTALS });
 });
 
 describe('admin offers — first read', () => {
@@ -97,5 +100,25 @@ describe('admin offers — do-not-offer list', () => {
     render(<AdminOffersPage />);
     expect(await screen.findByText('org-a')).toBeInTheDocument();
     expect(screen.queryByTestId('exclusions-truncated')).not.toBeInTheDocument();
+  });
+});
+
+describe('admin offers — the totals are read once, the list is filtered', () => {
+  it('shows how many offers went out on a degraded frustration signal', async () => {
+    listAdminOffers.mockResolvedValue({ success: true, data: SUMMARY });
+    getAdminOfferSummary.mockResolvedValue({ success: true, data: { ...TOTALS, counts: { ...TOTALS.counts, sentWithDegradedSignal: 4 } } });
+    render(<AdminOffersPage />);
+    expect(await screen.findByTestId('offers-degraded-signal')).toHaveTextContent('4');
+  });
+
+  it('filtering by account re-reads the list only, not the fleet-wide totals', async () => {
+    listAdminOffers.mockResolvedValue({ success: true, data: SUMMARY });
+    render(<AdminOffersPage />);
+    await screen.findByText('No decisions recorded yet.');
+    expect(getAdminOfferSummary).toHaveBeenCalledTimes(1);
+    fireEvent.change(screen.getByLabelText('Filter decisions by account id'), { target: { value: 'acct-7' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }));
+    await waitFor(() => expect(listAdminOffers).toHaveBeenLastCalledWith(expect.objectContaining({ orgId: 'acct-7' })));
+    expect(getAdminOfferSummary).toHaveBeenCalledTimes(1);
   });
 });

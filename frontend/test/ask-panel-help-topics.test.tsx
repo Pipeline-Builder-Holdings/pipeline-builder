@@ -5,12 +5,12 @@
  * The Ask drawer's HELP-TOPICS surface — the two ways the question box is
  * replaced by the docs, which are deliberately different things:
  *
- *   1. `ASK_UI_MODE=help-topics` — this deployment never offers the agent.
+ *   1. `ASK_AGENT_ENABLED=false` — this deployment never offers the agent.
  *      Nothing is wrong, so there must be NO outage notice: telling someone the
  *      assistant is unavailable, when it was switched off on purpose, produces
  *      a support ticket about a working system.
- *   2. The agent is on but cannot answer — its self-hosted model is scaled to
- *      zero outside its business-hours window, or no provider is configured.
+ *   2. The agent is on but cannot answer — the Platform model is outside its
+ *      schedule window, or the platform has no model of its own (own-key-only).
  *      Here the reason IS shown, because the user would otherwise type a
  *      question and get a failure they cannot act on.
  *
@@ -31,10 +31,10 @@ import { BookOpen } from 'lucide-react';
 jest.mock('@/hooks/useAuthGuard', () => require('./helpers/pageMocks').authGuardModule());
 
 /** Driven per test; the panel reads it synchronously from `/config`. */
-let askUiMode = 'ask-agent';
+let askAgentEnabled = true;
 jest.mock('@/hooks/useFeatures', () => ({
   __esModule: true,
-  useFeatures: () => ({ askUiMode, isLoaded: true, isEnabled: () => true }),
+  useFeatures: () => ({ askAgentEnabled, isLoaded: true, isEnabled: () => true }),
 }));
 
 const getAskAvailability = jest.fn<AnyFn>();
@@ -71,15 +71,15 @@ import { AskPanel } from '../src/components/ask/AskPanel';
 
 beforeEach(() => {
   jest.clearAllMocks();
-  askUiMode = 'ask-agent';
+  askAgentEnabled = true;
   getAskAvailability.mockResolvedValue({ success: true, data: { available: true } });
   getAskProviders.mockResolvedValue({ success: true, data: { providers: [] } });
   getOrgAIConfig.mockResolvedValue({ success: true, data: {} });
 });
 
-describe('Ask drawer — ASK_UI_MODE=help-topics', () => {
+describe('Ask drawer — ASK_AGENT_ENABLED=false (help topics only)', () => {
   it('shows topics instead of the question box', async () => {
-    askUiMode = 'help-topics';
+    askAgentEnabled = false;
     render(<AskPanel onClose={jest.fn<AnyFn>()} />);
 
     expect(await screen.findByPlaceholderText('Search help topics…')).toBeInTheDocument();
@@ -89,7 +89,7 @@ describe('Ask drawer — ASK_UI_MODE=help-topics', () => {
   });
 
   it('says nothing about an outage, because there is none', async () => {
-    askUiMode = 'help-topics';
+    askAgentEnabled = false;
     render(<AskPanel onClose={jest.fn<AnyFn>()} />);
     await screen.findByPlaceholderText('Search help topics…');
     expect(screen.queryByText(/switched off|unavailable|not responding/i)).not.toBeInTheDocument();
@@ -98,7 +98,7 @@ describe('Ask drawer — ASK_UI_MODE=help-topics', () => {
   it('does not probe availability at all', async () => {
     // Nothing would act on the answer, and the route is gated on an entitlement
     // this surface does not need.
-    askUiMode = 'help-topics';
+    askAgentEnabled = false;
     render(<AskPanel onClose={jest.fn<AnyFn>()} />);
     await screen.findByPlaceholderText('Search help topics…');
     expect(getAskAvailability).not.toHaveBeenCalled();
@@ -112,8 +112,8 @@ describe('Ask drawer — the model is scheduled off', () => {
       data: {
         available: false,
         reason: 'scheduled-off',
-        message: "The Ask assistant's self-hosted model runs 07:45-17:00 UTC, Monday to Friday and is switched off right now. It will be available again at 07:45 UTC.",
-        resumesAt: '07:45 UTC',
+        message: "The platform model runs 07:45-17:00 UTC, Monday to Friday and is switched off right now. It will be available again at 07:45 UTC.",
+        resumesAt: '2099-01-02T07:45:00.000Z',
       },
     });
     render(<AskPanel onClose={jest.fn<AnyFn>()} />);
@@ -125,19 +125,34 @@ describe('Ask drawer — the model is scheduled off', () => {
     expect(screen.queryByLabelText('Ask a question')).not.toBeInTheDocument();
   });
 
-  it('falls back with no provider configured, promising no return', async () => {
+  it('own-key-only: falls back with the reason, promising no return, and offers "Use an AI provider"', async () => {
     getAskAvailability.mockResolvedValue({
       success: true,
       data: {
         available: false,
-        reason: 'not-configured',
-        message: 'No AI provider is configured for this deployment, so the assistant cannot answer questions. The help topics below cover the same material.',
+        reason: 'own-key-only',
+        requiresProvider: true,
+        message: 'This platform has no model of its own; use your organization\'s or your own API key.',
       },
     });
     render(<AskPanel onClose={jest.fn<AnyFn>()} />);
 
-    expect(await screen.findByText(/No AI provider is configured/)).toBeInTheDocument();
+    expect(await screen.findByText(/This platform has no model of its own/)).toBeInTheDocument();
     expect(screen.queryByText(/available again at/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Use an AI provider/ })).toBeInTheDocument();
+  });
+
+  it('own-key-only with an org-saved key: offers THAT key by name, and choosing it opens the question box', async () => {
+    getAskAvailability.mockResolvedValue({
+      success: true,
+      data: { available: false, reason: 'own-key-only', requiresProvider: true, message: 'No model of its own.', orgProviders: ['anthropic'] },
+    });
+    getAskProviders.mockResolvedValue({ success: true, data: { providers: [{ id: 'anthropic', name: 'Anthropic', models: [{ id: 'claude-sonnet-5', name: 'Claude Sonnet 5' }] }] } });
+    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+
+    const button = await screen.findByRole('button', { name: /Use your organization's Anthropic key/ });
+    button.click();
+    expect(await screen.findByLabelText('Ask a question')).toBeInTheDocument();
   });
 
   it('locks to topics when the org turned AI off, and says so in the header', async () => {
@@ -156,22 +171,6 @@ describe('Ask drawer — the model is scheduled off', () => {
     expect(screen.queryByLabelText('Ask a question')).not.toBeInTheDocument();
   });
 
-  it('says a misconfigured platform default needs an operator, naming the setting — not "no provider is configured"', async () => {
-    getAskAvailability.mockResolvedValue({
-      success: true,
-      data: {
-        available: false,
-        reason: 'misconfigured',
-        message: 'The assistant cannot answer: The platform\'s default AI model (AI_DEFAULT_MODEL) is not offered by its default provider. An operator must correct AI_DEFAULT_MODEL. The help topics below cover the same material.',
-      },
-    });
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
-
-    expect(await screen.findByText(/An operator must correct AI_DEFAULT_MODEL/)).toBeInTheDocument();
-    expect(screen.getByText(/AI needs an operator's attention · help topics/)).toBeInTheDocument();
-    expect(screen.queryByText(/No AI provider is configured/)).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('Ask a question')).not.toBeInTheDocument();
-  });
 });
 
 describe('Ask drawer — the probe fails open', () => {

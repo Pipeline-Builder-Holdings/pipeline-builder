@@ -6,7 +6,11 @@ import { usePolling } from '@/hooks/usePolling';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
+import { SegmentedFilter } from '@/components/ui/SegmentedFilter';
 import { downloadCsv } from '@/lib/csv-export';
+import { SUCCESS_FAIR_PCT, SUCCESS_GOOD_PCT } from './constants';
+import { pipelineRunsHref } from '@/lib/pipeline-deploys';
+import { DAY_MS } from '@/lib/relative-time';
 
 // ─── Formatting ─────────────────────────────────────────
 
@@ -48,6 +52,15 @@ export function fmtWait(s: number | null): string {
   return `${(s / 86_400).toFixed(1)}d`;
 }
 
+/** A success rate's colour band (see {@link SUCCESS_GOOD_PCT}). */
+export type SuccessBand = 'good' | 'fair' | 'poor';
+
+export function successBand(pct: number): SuccessBand {
+  if (pct >= SUCCESS_GOOD_PCT) return 'good';
+  if (pct >= SUCCESS_FAIR_PCT) return 'fair';
+  return 'poor';
+}
+
 /** A bucket `period` label (`2026-09-14 00:00:00`) without the midnight time part. */
 export const periodLabel = (p: string) => p.replace(/ 00:00:00$/, '');
 
@@ -59,6 +72,19 @@ export function ReportEmpty({ text }: { text: string }) {
 
 export function SectionHeading({ children }: { children: React.ReactNode }) {
   return <h2 className="h3 tracking-tight mb-3">{children}</h2>;
+}
+
+/**
+ * The pipeline a report row belongs to, linking to that pipeline's Runs tab
+ * (the executions page takes no filter params, so the Runs tab is where a
+ * reader finds the failing or flaky runs).
+ */
+export function PipelineLink({ id, name }: { id: string; name: string | null }) {
+  return (
+    <Link href={pipelineRunsHref(id)} className="text-xs text-fg-subtle hover:text-brand hover:underline truncate" title="Open this pipeline's runs">
+      {name || id}
+    </Link>
+  );
 }
 
 interface StackedTimelineBarProps {
@@ -174,7 +200,7 @@ export function DateRangePicker({ from, to, onFromChange, onToChange, maxRangeDa
   // returns less than asked; the truncation banner on the report explains it.
   // Inclusive: the reports API is sent the whole "To" day, so Jan 1 → Jan 31 is 31 days.
   const spanDays =
-    from && to ? Math.round((new Date(to).getTime() - new Date(from).getTime()) / 86_400_000) + 1 : 0;
+    from && to ? Math.round((new Date(to).getTime() - new Date(from).getTime()) / DAY_MS) + 1 : 0;
   const overCap = spanDays > maxRangeDays;
   return (
     <div className="flex items-center gap-2">
@@ -217,11 +243,11 @@ export function DateRangePicker({ from, to, onFromChange, onToChange, maxRangeDa
  * 1,200 calls an hour for reports that move with pipeline runs, not seconds.
  */
 const REFRESH_OPTIONS = [
-  { label: 'Off', value: 0 },
-  { label: '1m', value: 60_000 },
-  { label: '5m', value: 300_000 },
-  { label: '15m', value: 900_000 },
-];
+  { label: 'Off', value: '0' },
+  { label: '1m', value: '60000' },
+  { label: '5m', value: '300000' },
+  { label: '15m', value: '900000' },
+] as const;
 
 interface AutoRefreshProps {
   onRefresh: () => void;
@@ -236,24 +262,15 @@ export function AutoRefresh({ onRefresh, loading }: AutoRefreshProps) {
 
   return (
     <div className="flex items-center gap-2">
-      <div className="flex items-center gap-1 border border-default rounded-lg overflow-hidden">
-        {REFRESH_OPTIONS.map((opt) => (
-          <button
-            key={opt.value}
-            type="button"
-            onClick={() => setInterval_(opt.value)}
-            className={`px-2 py-1 text-xs font-medium transition-colors ${
-              interval === opt.value
-                ? 'bg-brand-solid text-white'
-                : 'text-fg-muted hover:bg-surface-muted'
-            }`}
-          >
-            {opt.label}
-          </button>
-        ))}
-      </div>
+      {/* A named group of pressed/unpressed buttons: the cadence is said, not only coloured. */}
+      <SegmentedFilter
+        ariaLabel="Auto-refresh"
+        options={REFRESH_OPTIONS}
+        value={String(interval)}
+        onChange={(v) => setInterval_(Number(v))}
+      />
       {interval > 0 && (
-        <Timer className="w-3.5 h-3.5 text-brand animate-pulse" />
+        <Timer className="w-3.5 h-3.5 text-brand animate-pulse" aria-hidden="true" />
       )}
       {/* Icon-only, so it carries its own name — a screen reader otherwise
           announces an unnamed button. */}

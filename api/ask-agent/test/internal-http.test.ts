@@ -55,7 +55,7 @@ const {
 } = await import('../src/services/internal-http.js');
 const { DownstreamError } = await import('../src/services/downstream-error.js');
 const { AI_REQUEST_TIMEOUT_MS } = await import('@pipeline-builder/ai-core');
-const { destroySharedHttpAgents } = await import('@pipeline-builder/api-core');
+const { destroySharedHttpAgents, resetCircuitBreakers } = await import('@pipeline-builder/api-core');
 
 const reply = (body: unknown, status = 200): Handler => (_req, res) => {
   res.writeHead(status, { 'Content-Type': 'application/json' });
@@ -161,9 +161,15 @@ describe('internal-http error surface', () => {
   });
 
   it('a 502 carries the peer\'s ErrorCode too (an unusable model answer is AI_OUTPUT_INVALID), never its message', async () => {
-    handler = reply({ success: false, message: 'The answer from the AI model (qwen) was not valid JSON.', code: 'AI_OUTPUT_INVALID' }, 502);
+    handler = reply({ success: false, message: 'The answer from the AI model (claude-haiku-4-5) was not valid JSON.', code: 'AI_OUTPUT_INVALID' }, 502);
     const err = await pipelineClient('Bearer USER').post('/pipelines/generate', {}, { generation: true }).catch((e: unknown) => e);
     expect(err).toMatchObject({ status: 502, code: 'AI_OUTPUT_INVALID', message: 'POST /pipelines/generate -> 502' });
+  });
+
+  it('a 503 carries the peer\'s ErrorCode (the Platform model scheduled off), with its resumesAt instant, never its message', async () => {
+    handler = reply({ success: false, message: 'The platform model runs 07:45-17:00 EST and is off right now; back at 07:45', code: 'PLATFORM_MODEL_SCHEDULED_OFF', details: { resumesAt: '2026-12-15T12:45:00.000Z' } }, 503);
+    const err = await pipelineClient('Bearer USER').post('/pipelines/generate', {}, { generation: true }).catch((e: unknown) => e);
+    expect(err).toMatchObject({ status: 503, code: 'PLATFORM_MODEL_SCHEDULED_OFF', message: 'POST /pipelines/generate -> 503', details: { resumesAt: '2026-12-15T12:45:00.000Z' } });
   });
 
   it('a 400 carries the peer\'s ErrorCode (a private repository is REPOSITORY_NOT_ACCESSIBLE), never its message', async () => {
@@ -173,8 +179,8 @@ describe('internal-http error surface', () => {
   });
 
   it('keeps only the allowlisted structured details of a coded refusal — flags and identifiers, never text', async () => {
-    // The create dialog needs the stored-token offer to ask how to read a private
-    // repository (QA 2026-12-07); nothing a peer wrote as text may ride along.
+    // The card shows the stored-token offer for a private
+    // repository; nothing a peer wrote as text may ride along.
     handler = reply({
       success: false,
       message: 'repo o/secret-name is private',
@@ -275,6 +281,22 @@ describe('internal-http — timeouts and the turn\'s abort signal', () => {
   it('refuses a response body over the cap rather than buffering it', async () => {
     handler = reply({ rows: 'x'.repeat(10_000) });
     await expect(quotaClient('Bearer USER').get('/quotas')).rejects.toThrow('GET /quotas -> response too large');
+  });
+});
+
+describe('internal-http — delegated generations trip their own circuit breaker', () => {
+  afterAll(() => resetCircuitBreakers());
+
+  it('a run of failed generations (a model brownout, one tenant\'s bad key) leaves the peer\'s reads flowing', async () => {
+    resetCircuitBreakers();
+    handler = reply({ code: 'PLATFORM_MODEL_SCHEDULED_OFF', message: 'off' }, 503);
+    const client = pipelineClient('Bearer USER');
+    for (let i = 0; i < 5; i++) {
+      await expect(client.post('/pipelines/generate', { prompt: 'x' }, { generation: true })).rejects.toBeInstanceOf(DownstreamError);
+    }
+    handler = ok;
+    // The read tools share the peer: they must not inherit the generation breaker.
+    await expect(client.get('/pipelines?limit=20')).resolves.toEqual({ ok: true });
   });
 });
 

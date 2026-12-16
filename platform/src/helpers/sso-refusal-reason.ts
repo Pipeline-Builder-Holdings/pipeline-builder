@@ -20,12 +20,14 @@
  * so a label derived from them vanished under test and every refusal reported
  * `error`. Six existing assertions caught it. A label the controller needs must
  * not depend on whether the service module happens to be real, so the catalog
- * is pure data with no imports, and `sso-refusal-reason.test.ts` ties it back to
+ * is pure data (its only import is the label vocabulary), and `sso-refusal-reason.test.ts` ties it back to
  * the two error maps by key instead.
  */
 
+import type { SsoRefusalReason } from '@pipeline-builder/api-core/wire-vocabulary';
+
 /** What an unrecognised or deliberately unlabelled code reports. */
-export const UNLABELLED_REFUSAL_REASON = 'error';
+export const UNLABELLED_REFUSAL_REASON = 'error' satisfies SsoRefusalReason;
 
 /**
  * code -> the label it is recorded under.
@@ -36,7 +38,7 @@ export const UNLABELLED_REFUSAL_REASON = 'error';
  * all before, so an OIDC connection that was merely unconfigured was
  * indistinguishable from a crash while the identical SAML refusal was legible.
  */
-const REASON_BY_CODE: Readonly<Record<string, string>> = Object.freeze({
+const REASON_BY_CODE: Readonly<Record<string, Exclude<SsoRefusalReason, typeof UNLABELLED_REFUSAL_REASON>>> = Object.freeze({
   // Configuration and entitlement — the refusals an admin fixes.
   SAML_NOT_CONFIGURED: 'not_configured',
   OIDC_NOT_CONFIGURED: 'not_configured',
@@ -96,7 +98,7 @@ export const UNLABELLED_BY_DESIGN: readonly string[] = Object.freeze([
  * The label for `code`, or {@link UNLABELLED_REFUSAL_REASON} when there is
  * none.
  */
-export function ssoRefusalReason(code: string | undefined): string {
+export function ssoRefusalReason(code: string | undefined): SsoRefusalReason {
   return code !== undefined && Object.hasOwn(REASON_BY_CODE, code) ? REASON_BY_CODE[code] : UNLABELLED_REFUSAL_REASON;
 }
 

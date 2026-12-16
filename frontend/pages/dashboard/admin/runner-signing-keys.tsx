@@ -45,6 +45,7 @@ import api from '@/lib/api';
 import type { RunnerKeyStatusQuery } from '@/lib/api/domains/pipelines';
 import { MfaRequiredError } from '@/lib/api/errors';
 import { formatError } from '@/lib/constants';
+import { adminOrgHref } from '@/lib/admin-org-href';
 
 const PAGE_SIZE = 50;
 
@@ -115,13 +116,13 @@ export default function RunnerSigningKeysPage() {
     {
       id: 'org',
       header: 'Organization',
-      render: (r) => <Link href={`/dashboard/admin/orgs/${encodeURIComponent(r.orgId)}`} className="action-link">{r.orgName ?? r.orgId}</Link>,
+      render: (r) => <Link href={adminOrgHref(r.orgId)} className="action-link">{r.orgName ?? r.orgId}</Link>,
     },
     {
       id: 'mode',
       header: 'Mode',
       render: (r) => (r.mode === 'inherit'
-        ? <span>Inherits{r.inheritedFrom ? <> from <Link href={`/dashboard/admin/orgs/${encodeURIComponent(r.inheritedFrom.orgId)}`} className="action-link">{r.inheritedFrom.orgName ?? r.inheritedFrom.orgId}</Link></> : null}</span>
+        ? <span>Inherits{r.inheritedFrom ? <> from <Link href={adminOrgHref(r.inheritedFrom.orgId)} className="action-link">{r.inheritedFrom.orgName ?? r.inheritedFrom.orgId}</Link></> : null}</span>
         : <span>Own key</span>),
     },
     {

@@ -258,3 +258,19 @@ describe('describePublishError', () => {
     expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument();
   });
 });
+
+// "The rest keep their current value": a field the live listing has EMPTY stays
+// empty in the preview until the publisher accepts the detected value.
+describe('new version preview — an empty live field', () => {
+  it('previews the listing as it stays, not the unaccepted detected value', async () => {
+    const draft = newVersionDraft();
+    draft.metadata = [{ field: 'summary', value: 'New summary', source: 'spec', current: null, changed: true }];
+    draft.listingUpdateOffer = [{ field: 'summary', value: 'New summary', current: null }];
+    getPublishDraft.mockResolvedValue({ success: true, data: draft });
+    render(<PublishRequestForm pluginId="p1" onSubmitted={onSubmitted} />);
+    await screen.findByTestId('offer-field-summary');
+    expect(within(preview()).queryByText('New summary')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Accept new Summary' }));
+    expect(within(preview()).getByText('New summary')).toBeInTheDocument();
+  });
+});

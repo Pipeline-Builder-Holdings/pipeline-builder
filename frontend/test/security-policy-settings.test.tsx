@@ -83,6 +83,19 @@ describe('PasswordPolicySettings', () => {
     render(<PasswordPolicySettings orgId="org-1" readOnly={false} />);
     expect(await screen.findByText('Acme')).toBeInTheDocument();
   });
+
+  it('closes a confirmation opened for the previous org when the org changes in place', async () => {
+    getPasswordPolicy.mockResolvedValue({ success: true, data: policy() });
+    const { rerender } = render(<PasswordPolicySettings orgId="org-1" readOnly={false} />);
+    fireEvent.change(await screen.findByLabelText('Minimum length (characters)'), { target: { value: '14' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByTestId('stepup-modal')).toBeInTheDocument();
+    rerender(<PasswordPolicySettings orgId="org-2" readOnly={false} />);
+    // Confirming it would save org-1's draft to org-2.
+    expect(screen.queryByTestId('stepup-modal')).not.toBeInTheDocument();
+    expect(await screen.findByLabelText('Minimum length (characters)')).toHaveValue(null);
+    expect(updatePasswordPolicy).not.toHaveBeenCalled();
+  });
 });
 
 describe('AuthenticatorPolicySettings', () => {
@@ -154,6 +167,24 @@ describe('AuthenticatorPolicySettings', () => {
     expect(normalizeAaguidInput(` ${YUBIKEY.toUpperCase()} `)).toBe(YUBIKEY);
     expect(normalizeAaguidInput('00000000-0000-0000-0000-000000000000')).toBeNull();
     expect(normalizeAaguidInput('nope')).toBeNull();
+  });
+
+  it('drops the previous org\'s draft, error and open confirmation when the org changes in place', async () => {
+    getAuthenticatorPolicy.mockResolvedValue({ success: true, data: policy() });
+    const { rerender } = render(<AuthenticatorPolicySettings orgId="org-1" readOnly={false} />);
+    const raw = await screen.findByLabelText('Or add by AAGUID');
+    fireEvent.change(raw, { target: { value: TITAN } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    fireEvent.change(raw, { target: { value: 'not-one' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    expect(screen.getByText(/not an authenticator AAGUID/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByTestId('stepup-modal')).toBeInTheDocument();
+    rerender(<AuthenticatorPolicySettings orgId="org-2" readOnly={false} />);
+    expect(screen.queryByTestId('stepup-modal')).not.toBeInTheDocument();
+    expect(screen.queryByText(/not an authenticator AAGUID/)).not.toBeInTheDocument();
+    expect(await screen.findByLabelText('Or add by AAGUID')).toHaveValue('');
+    expect(screen.queryByText(TITAN)).not.toBeInTheDocument();
   });
 });
 
@@ -320,5 +351,18 @@ describe('SessionPolicySettings', () => {
     render(<SessionPolicySettings orgId="org-1" readOnly={false} />);
     fireEvent.click(await screen.findByRole('button', { name: /retry/i }));
     expect(await screen.findByLabelText('Idle timeout')).toBeInTheDocument();
+  });
+
+  it('does not carry a confirmation opened for the previous org into the next one', async () => {
+    getSessionPolicy.mockResolvedValue({ success: true, data: policy() });
+    const { rerender } = render(<SessionPolicySettings orgId="org-1" readOnly={false} />);
+    fireEvent.change(await screen.findByLabelText('Idle timeout'), { target: { value: '10' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByTestId('stepup-modal')).toBeInTheDocument();
+    rerender(<SessionPolicySettings orgId="org-2" readOnly={false} />);
+    await waitFor(() => expect(getSessionPolicy).toHaveBeenCalledWith('org-2', expect.anything()));
+    // An edit in the new org must not pop a step-up nobody asked for.
+    fireEvent.change(await screen.findByLabelText('Idle timeout'), { target: { value: '5' } });
+    expect(screen.queryByTestId('stepup-modal')).not.toBeInTheDocument();
   });
 });

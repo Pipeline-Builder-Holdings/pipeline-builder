@@ -2,19 +2,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useMemo } from 'react';
-import { Lock } from 'lucide-react';
 import { Card } from '@/components/ui/Card';
-import { LinkButton } from '@/components/ui/LinkButton';
 import { StatCard } from '@/components/ui/StatCard';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
-import { FEATURE_METADATA } from '@/lib/feature-flags';
 import { useFetch } from '@/hooks/useFetch';
 import type {
   CalendarDay, DeploymentCalendarReport, ProductionDeployOutcome, RunnerReliabilityReport,
 } from '@/lib/api/domains/reporting-delivery';
+import { AdvancedReportingUpsell } from '../AdvancedReportingUpsell';
 import { ExportCSVButton, ReportEmpty, SectionCardSkeleton, SectionHeading, StatCardSkeleton, fmtDate, fmtWait, periodLabel } from '../ReportHelpers';
-import { useReportBucketing, type SharedFilters, type TabDataStatus } from '../useReportData';
+import { useBucketedParams, type SharedFilters, type TabDataStatus } from '../useReportData';
+import { DAY_MS } from '@/lib/relative-time';
 
 interface DeliveryTabProps {
   filters: SharedFilters;
@@ -41,40 +40,10 @@ export function calendarDays(days: CalendarDay[]): string[] {
   const sorted = days.map((d) => d.day).sort();
   const out: string[] = [];
   const end = Date.parse(`${sorted[sorted.length - 1]}T00:00:00Z`);
-  for (let t = Date.parse(`${sorted[0]}T00:00:00Z`); t <= end && out.length < 800; t += 86_400_000) {
+  for (let t = Date.parse(`${sorted[0]}T00:00:00Z`); t <= end && out.length < 800; t += DAY_MS) {
     out.push(new Date(t).toISOString().slice(0, 10));
   }
   return out;
-}
-
-/** The locked calendar: same lock, same CTA, same billing highlight as the DORA upsell. */
-function CalendarUpsell() {
-  const meta = FEATURE_METADATA.advanced_reporting;
-  return (
-    <div>
-      <SectionHeading>Deployment calendar and change volume</SectionHeading>
-      <div className="relative overflow-hidden rounded-lg border border-default">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 p-4 blur-[3px] opacity-60 select-none pointer-events-none" aria-hidden="true">
-          {['Deployments', 'Failed at deploy', 'Commits per deploy', 'Production deploys'].map((label) => (
-            <StatCard key={label} variant="detailed" label={label} value="—" />
-          ))}
-        </div>
-        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-surface/70 backdrop-blur-[1px] px-6 py-8 text-center">
-          <span className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-info-bg text-brand">
-            <Lock className="w-5 h-5" aria-hidden="true" />
-          </span>
-          <h4 className="text-base font-semibold text-fg">{meta.label} &mdash; deployment calendar</h4>
-          <p className="max-w-md text-sm text-fg-muted">
-            See deployments per day and environment, commits per deploy, and every production deploy with its
-            outcome. {meta.description}.
-          </p>
-          <LinkButton href="/dashboard/usage?tab=billing&highlight=advanced_reporting" size="sm" className="mt-1">
-            Unlock Advanced Reporting
-          </LinkButton>
-        </div>
-      </div>
-    </div>
-  );
 }
 
 /** Run latency and runner reliability (free). */
@@ -259,17 +228,7 @@ export function CalendarPanel({ loading, data }: { loading: boolean; data: Deplo
  * timezone and week start.
  */
 export function DeliveryTab({ filters, advancedEnabled, onStatus }: DeliveryTabProps) {
-  const bucketing = useReportBucketing();
-  const params = useMemo(() => ({
-    ...(filters.dateFrom ? { from: filters.dateFrom } : {}),
-    ...(filters.dateTo ? { to: filters.dateTo } : {}),
-    ...(filters.includeDescendants ? { includeDescendants: true } : {}),
-    interval: filters.interval,
-    tz: bucketing.tz,
-    ...(bucketing.weekStart ? { weekStart: bucketing.weekStart } : {}),
-  }), [filters.dateFrom, filters.dateTo, filters.includeDescendants, filters.interval, bucketing.tz, bucketing.weekStart]);
-  const key = JSON.stringify(params);
-  const ready = bucketing.ready;
+  const { params, key, ready } = useBucketedParams(filters);
   const calendarActive = advancedEnabled && ready;
 
   const runners = useFetch(
@@ -291,7 +250,16 @@ export function DeliveryTab({ filters, advancedEnabled, onStatus }: DeliveryTabP
   return (
     <div className="space-y-8">
       <RunnerPanel loading={loading} data={runners.data} />
-      {advancedEnabled ? <CalendarPanel loading={loading} data={calendar.data} /> : <CalendarUpsell />}
+      {advancedEnabled ? <CalendarPanel loading={loading} data={calendar.data} /> : (
+        <AdvancedReportingUpsell
+          heading="Deployment calendar and change volume"
+          subject="deployment calendar"
+          labels={['Deployments', 'Failed at deploy', 'Commits per deploy', 'Production deploys']}
+        >
+          See deployments per day and environment, commits per deploy, and every production deploy with its
+          outcome.
+        </AdvancedReportingUpsell>
+      )}
     </div>
   );
 }

@@ -100,6 +100,13 @@ export const reportDefinition = pgTable('report_definitions', {
    * ("we paused deploys Tuesday for the migration").
    */
   autoSend: boolean('auto_send').default(false).notNull(),
+  /**
+   * The AI provider whose saved ORG key drafts a scheduled run's executive summary
+   * (an AI_KEY_PROVIDER_ID, at its catalog default model). Null → no scheduled draft
+   * (`no_ai_provider`, or `no_org_key` when the org has no saved key at all); a
+   * provider whose key was later removed → `no_org_key`, never another provider.
+   */
+  aiProvider: text('ai_provider'),
   isActive: boolean('is_active').default(true).notNull(),
   pausedReason: varchar('paused_reason', { length: 30 }).$type<ReportPauseReason>(),
   nextRunAt: timestamp('next_run_at', { withTimezone: true }),
@@ -146,6 +153,13 @@ export const reportRun = pgTable('report_runs', {
   snapshot: jsonb('snapshot').$type<Record<string, unknown>>(),
   /** AI-generated executive summary, from the snapshot's numbers only. */
   aiDraft: text('ai_draft'),
+  /**
+   * Why the last AI draft attempt (scheduled or manual) produced no draft — the refusal's
+   * reason code and the message the lead reads. Cleared when a draft succeeds. Without it
+   * a scheduled report's refusal lived only in the audit trail, and the lead opening the
+   * review screen saw an empty box with no explanation.
+   */
+  aiDraftRefusal: jsonb('ai_draft_refusal').$type<{ reason: string; message: string }>(),
   /** The lead's own words. The context the data cannot supply. */
   leadNotes: text('lead_notes'),
   // `asks` was DELETED here, and it is the removal most worth explaining, because the idea

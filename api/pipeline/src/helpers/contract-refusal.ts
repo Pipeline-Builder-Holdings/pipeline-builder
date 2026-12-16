@@ -14,7 +14,7 @@ import type { StepContractViolation } from './plugin-contract-check.js';
  * The run-policy refusals: what a security step may not be told to do — run as
  * `warn` / `ignore`, or scan with a threshold weaker than its plugin's floor.
  */
-export const RUN_POLICY_CODES = ['FAILURE_BEHAVIOR_NOT_ALLOWED', 'SCAN_THRESHOLD_BELOW_FLOOR'] as const;
+const RUN_POLICY_CODES = ['FAILURE_BEHAVIOR_NOT_ALLOWED', 'SCAN_THRESHOLD_BELOW_FLOOR'] as const;
 export type RunPolicyCode = typeof RUN_POLICY_CODES[number];
 
 /** Is `v` a run-policy refusal (not an unmet contract or an unresolvable plugin)? */

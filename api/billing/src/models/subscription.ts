@@ -5,6 +5,7 @@ import {
   BILLING_INTERVALS, SUBSCRIPTION_STATUSES, type BillingInterval, type SubscriptionStatus,
 } from '@pipeline-builder/api-core';
 import mongoose, { Schema, Document } from 'mongoose';
+import { MANAGEABLE_SUBSCRIPTION_STATUSES } from './subscription-vocabulary.js';
 import { DISCOUNT_UNITS, type DiscountUnit } from '../helpers/discount-code.js';
 
 // Types
@@ -316,17 +317,15 @@ const subscriptionSchema = new Schema<SubscriptionDocument>(
 // Keyed on orgId alone (not orgId+status) and filtered on the full manageable set,
 // so two concurrent provisions can't both land — e.g. two completed checkouts that
 // both map to `trialing` (or `active`+`trialing`). The loser hits a 11000 duplicate-
-// key error and is canceled as a duplicate, preventing double-billing. An active-only
-// filter on the compound key missed this: two `trialing` rows had distinct keys and
-// never collided. Statuses mirror MANAGEABLE_SUBSCRIPTION_STATUSES (helpers/subscription-status.ts,
-// pinned by test/subscription-status.test.ts);
-// kept inline to avoid a model↔helper import cycle. (`$in` in a partial filter needs Mongo 5.0+; we run 8.x.)
+// key error and is canceled as a duplicate, preventing double-billing. A compound
+// orgId+status key would not: two `trialing` rows would have distinct keys and never
+// collide. (`$in` in a partial filter needs Mongo 5.0+; we run 8.x.)
 subscriptionSchema.index(
   { orgId: 1 },
   {
     name: 'orgId_manageable_unique',
     unique: true,
-    partialFilterExpression: { status: { $in: ['active', 'trialing', 'past_due'] } },
+    partialFilterExpression: { status: { $in: [...MANAGEABLE_SUBSCRIPTION_STATUSES] } },
   },
 );
 
@@ -343,7 +342,7 @@ subscriptionSchema.index(
   {
     unique: true,
     partialFilterExpression: {
-      'status': { $in: ['active', 'trialing', 'past_due'] },
+      'status': { $in: [...MANAGEABLE_SUBSCRIPTION_STATUSES] },
       'metadata.awsLicenseArn': { $exists: true, $type: 'string' },
     },
   },

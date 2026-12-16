@@ -136,7 +136,7 @@ export function ScorecardTab({ enabled, onStatus }: ScorecardTabProps) {
     );
   }
 
-  const grades = ['A', 'B', 'C', 'D', 'F', 'N/A'].filter((g) => (data.gradeDistribution[g] ?? 0) > 0);
+  const grades = Object.keys(GRADE_STYLES).filter((g) => (data.gradeDistribution[g] ?? 0) > 0);
   const page = data.pagination;
   const paged = page.offset > 0 || page.hasMore;
   const first = page.offset + 1;

@@ -33,10 +33,9 @@ export interface RuntimeCheckStep {
   readonly imageDigest: string;
 }
 
-/** Graded verdict, least to most serious. Never a refusal. */
-export type RuntimeCheckVerdict = 'ok' | 'info' | 'warning' | 'error' | 'critical';
-
-export const RUNTIME_CHECK_VERDICTS: readonly RuntimeCheckVerdict[] = ['ok', 'info', 'warning', 'error', 'critical'];
+/** Graded verdicts, least to most serious. Never a refusal. */
+export const RUNTIME_CHECK_VERDICTS = ['ok', 'info', 'warning', 'error', 'critical'] as const;
+export type RuntimeCheckVerdict = (typeof RUNTIME_CHECK_VERDICTS)[number];
 
 /** `POST /api/plugins/runtime-check` answer. */
 export interface RuntimeCheckResult {

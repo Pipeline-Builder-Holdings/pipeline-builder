@@ -41,7 +41,7 @@ describe('handleAIError — no raw message reaches the client', () => {
     ['a string', () => KEY_LIKE],
   ])('a key-like message with no provider status (%s): fixed configuration sentence, raw text only in the log', (_kind, make) => {
     const res = mockRes();
-    handleAIError(res, make(), 'The assistant failed to respond');
+    handleAIError(res, make(), 'The assistant failed to respond', undefined);
     expect(res.statusCode).toBe(500);
     expect(res.body.code).toBe('INTERNAL_ERROR');
     expect(JSON.stringify(res.body)).not.toContain(KEY);
@@ -51,7 +51,7 @@ describe('handleAIError — no raw message reaches the client', () => {
 
   it('the SSE error frame carries the same fixed sentence, never the key', () => {
     const res = mockRes(true);
-    handleAIError(res, new Error(KEY_LIKE), 'fallback');
+    handleAIError(res, new Error(KEY_LIKE), 'fallback', undefined);
     const frame = res.written.join('');
     expect(frame).toContain('"type":"error"');
     expect(frame).toContain('"status":500');
@@ -61,7 +61,7 @@ describe('handleAIError — no raw message reaches the client', () => {
 
   it('an unavailable-model message keeps its 400 class but not its text', () => {
     const res = mockRes();
-    handleAIError(res, new Error(`Model "m" is not available for provider "p" (key ${KEY})`), 'fallback');
+    handleAIError(res, new Error(`Model "m" is not available for provider "p" (key ${KEY})`), 'fallback', undefined);
     expect(res.statusCode).toBe(400);
     expect(res.body.code).toBe('VALIDATION_ERROR');
     expect(JSON.stringify(res.body)).not.toContain(KEY);
@@ -85,7 +85,7 @@ describe('handleAIError — no raw message reaches the client', () => {
       [401, 502, 'INTERNAL_ERROR'],
     ])('maps on the LAST attempt\'s status: provider %i → %i', (providerStatus, status, code) => {
       const res = mockRes();
-      handleAIError(res, retryError(providerError(providerStatus, { 'retry-after': '9' })), 'fallback');
+      handleAIError(res, retryError(providerError(providerStatus, { 'retry-after': '9' })), 'fallback', undefined);
       expect(res.statusCode).toBe(status);
       expect(res.body.code).toBe(code);
       if (status !== 502) expect(res.setHeader).toHaveBeenCalledWith('Retry-After', '9');
@@ -93,7 +93,7 @@ describe('handleAIError — no raw message reaches the client', () => {
 
     it('logs only the error class and status — never the RetryError (or provider) message text', () => {
       const res = mockRes();
-      handleAIError(res, retryError(providerError(503)), 'fallback');
+      handleAIError(res, retryError(providerError(503)), 'fallback', undefined);
       const logged = JSON.stringify(warn.mock.calls);
       expect(logged).toContain('AI_RetryError');
       expect(logged).toContain('503');
@@ -106,7 +106,7 @@ describe('handleAIError — no raw message reaches the client', () => {
       const self = Object.assign(new Error('loop'), { name: 'AI_RetryError', lastError: undefined as unknown });
       self.lastError = self;
       const res = mockRes();
-      handleAIError(res, self, 'The assistant failed to respond');
+      handleAIError(res, self, 'The assistant failed to respond', undefined);
       expect(res.statusCode).toBe(500);
       expect(res.body.message).toBe('The assistant failed to respond');
     });
@@ -114,7 +114,7 @@ describe('handleAIError — no raw message reaches the client', () => {
 
   it('anything else gets the caller fallback, and the raw message is logged', () => {
     const res = mockRes();
-    handleAIError(res, new Error(`upstream said ${KEY}`), 'The assistant failed to respond');
+    handleAIError(res, new Error(`upstream said ${KEY}`), 'The assistant failed to respond', undefined);
     expect(res.body.message).toBe('The assistant failed to respond');
     expect(JSON.stringify(warn.mock.calls)).toContain(KEY);
   });

@@ -27,10 +27,9 @@ import type { InstallChangeRequestView, InstallView } from '@/types/plugin-insta
 import { invalidate } from '@/lib/api-cache';
 
 /**
- * Per-row in-flight decisions. A single `busyId` was cleared by whichever
- * decision finished first, re-enabling a row whose own decision was still out;
- * the ref is the synchronous lock (two clicks in one render both see the state
- * set empty).
+ * Per-row in-flight decisions: each row holds its own lock, so one decision
+ * finishing never re-enables a row whose own decision is still out. The ref is
+ * the synchronous lock (two clicks in one render both see the state set empty).
  */
 function useRowDecisions(onError: (message: string) => void, fallback: string) {
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
@@ -134,10 +133,11 @@ export function ApprovalsTab({ onDecided }: { onDecided?: () => void }) {
         )}
 
         {denying && (
-          <DenyDialog
-            install={denying}
+          <ReasonDialog
+            title={`Deny ${denying.name}?`}
+            confirmLabel="Deny"
             onClose={() => setDenying(null)}
-            onDeny={(reason) => decide(denying, () => api.denyPluginInstall(denying.id as string, reason || undefined), `Denied ${denying.name}`)}
+            onConfirm={(reason) => decide(denying, () => api.denyPluginInstall(denying.id as string, reason || undefined), `Denied ${denying.name}`)}
           />
         )}
       </div>
@@ -228,6 +228,7 @@ function ChangeRequests({ onDecided }: { onDecided?: () => void }) {
   );
 }
 
+/** An optional reason for a deny or reject, sent to the requester. */
 function ReasonDialog({ title, confirmLabel, onConfirm, onClose }: {
   title: string;
   confirmLabel: string;
@@ -255,37 +256,6 @@ function ReasonDialog({ title, confirmLabel, onConfirm, onClose }: {
     >
       <FormField label="Reason (optional)" hint="Sent to the requester.">
         <Textarea aria-label="Reason" value={reason} onChange={(e) => setReason(e.target.value)} rows={3} maxLength={1000} />
-      </FormField>
-    </Modal>
-  );
-}
-
-function DenyDialog({ install, onDeny, onClose }: {
-  install: InstallView;
-  onDeny: (reason: string) => Promise<void>;
-  onClose: () => void;
-}) {
-  const [reason, setReason] = useState('');
-  // The dialog closes once the write settles, whatever its outcome (the
-  // caller reports it); the mutation only holds the in-flight lock.
-  const submit = useMutation({ fn: (r: string) => onDeny(r) });
-  return (
-    <Modal
-      title={`Deny ${install.name}?`}
-      onClose={onClose}
-      dirty={reason.trim().length > 0}
-      footer={(requestClose) => (
-        <ModalFooter
-          onCancel={requestClose}
-          confirmLabel="Deny"
-          confirmVariant="danger"
-          loading={submit.pending}
-          onConfirm={() => { void submit.run(reason.trim()).then(() => onClose()); }}
-        />
-      )}
-    >
-      <FormField label="Reason (optional)" hint="Sent to the requester.">
-        <Textarea aria-label="Reason" value={reason} onChange={(e) => setReason(e.target.value)} rows={3} maxLength={500} />
       </FormField>
     </Modal>
   );

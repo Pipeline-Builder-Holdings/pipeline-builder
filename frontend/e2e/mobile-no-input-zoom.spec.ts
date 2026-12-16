@@ -10,6 +10,7 @@
 
 import { test, expect, type Page } from '@playwright/test';
 import { OWNER, signedInPage } from './support/backend';
+import { platformModelAvailable } from './support/fixtures/ai-providers';
 
 test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
@@ -31,7 +32,7 @@ async function smallFields(page: Page): Promise<string[]> {
 test('no field on the pipelines page or in Create pipeline makes iOS zoom in', async ({ page }) => {
   const api = await signedInPage(page, { ...OWNER, features: ['ai_generation'] });
   api.on('GET /api/pipelines/identity', ok({ organization: 'acme' }));
-  api.on('GET /api/pipelines/providers', ok({ providers: [{ id: 'anthropic', name: 'Anthropic', models: [{ id: 'claude', name: 'Claude' }] }] }));
+  api.on('GET /api/pipelines/providers', ok(platformModelAvailable()));
   api.on('GET /api/organization/ai-config', ok({ aiEnabled: true, providers: { anthropic: { configured: true } } }));
   await page.goto('/dashboard/pipelines');
   await page.getByRole('button', { name: 'Create pipeline' }).first().click();

@@ -20,6 +20,7 @@ import { useDelete } from '@/hooks/useDelete';
 import { useFormState } from '@/hooks/useFormState';
 import { formatError } from '@/lib/constants';
 import type { IdpGroupMappingDto, IdpProtocol, IdpProvider, OrganizationRole } from '@/types';
+import { IDP_PROVIDER_GROUP_CLAIMS } from '@/components/sso/providers';
 import { EmptyState } from '@/components/ui/EmptyState';
 
 /**
@@ -73,7 +74,7 @@ export function SsoGroupMappings({
 
   const configured = protocol === 'saml' || provider !== null;
   const supportsGroups = protocol === 'saml'
-    || (provider !== null && provider !== 'google' && provider !== 'github');
+    || (provider !== null && IDP_PROVIDER_GROUP_CLAIMS[provider]);
 
   const { data: loaded, loading, error: loadError, refetch: load } = useFetch(async () => {
     if (!supportsGroups) return null;

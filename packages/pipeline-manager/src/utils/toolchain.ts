@@ -78,7 +78,7 @@ async function lookupManaged(
       filter: { name },
       ...(releasePin ? { releasePin } : {}),
       ...(context ? { context } : {}),
-    });
+    }, undefined, { idempotent: true });
   } catch (err) {
     const code = serviceErrorCode(err);
     const status = (err as { response?: { status?: unknown } } | undefined)?.response?.status;

@@ -81,4 +81,16 @@ describe('SupportContactSettings', () => {
     expect(screen.getByText('bob')).toBeInTheDocument();
     expect(screen.queryByRole('status', { name: 'Loading' })).not.toBeInTheDocument();
   });
+
+  it('does not carry the previous org\'s refusal into the next org', async () => {
+    listSupportContacts.mockResolvedValue({ success: true, data: contacts(['alice']) });
+    removeSupportContact.mockResolvedValue({ success: false, message: 'That contact owns open cases elsewhere' });
+    const { rerender } = render(<SupportContactSettings orgId="org-1" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove alice as a support contact' }));
+    expect(await screen.findByText('That contact owns open cases elsewhere')).toBeInTheDocument();
+    listSupportContacts.mockResolvedValue({ success: true, data: contacts(['carol']) });
+    rerender(<SupportContactSettings orgId="org-2" />);
+    expect(await screen.findByText('carol')).toBeInTheDocument();
+    expect(screen.queryByText('That contact owns open cases elsewhere')).not.toBeInTheDocument();
+  });
 });

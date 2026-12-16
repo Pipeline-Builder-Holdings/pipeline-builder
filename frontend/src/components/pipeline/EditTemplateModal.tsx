@@ -16,7 +16,7 @@ import { ConcurrencyConflictAlert } from '@/components/ui/ConcurrencyConflictAle
 import { SuccessAlert } from '@/components/ui/SuccessAlert';
 import api from '@/lib/api';
 import { expectedUpdatedAtOf, isConcurrencyConflict } from '@/lib/api/concurrency';
-import { PipelineTemplate, BuilderProps, TemplateVisibility } from '@/types';
+import type { PipelineTemplate, TemplateVisibility } from '@/types';
 import { VisibilitySelect, visibilityHint } from '@/components/ui/VisibilitySelect';
 import FormBuilderTab, { FormBuilderTabRef } from './FormBuilderTab';
 import { JsonPreviewPanel } from './JsonPreviewPanel';
@@ -126,11 +126,6 @@ export default function EditTemplateModal({ template, canPublish, onClose, onSav
     reload();
   };
 
-
-  const resolveProps = (): BuilderProps | null => {
-    return formRef.current?.getProps() ?? null;
-  };
-
   const handlePreview = () => {
     clearError();
     preview.show(formRef.current?.getPropsPreview() ?? null);
@@ -156,7 +151,7 @@ export default function EditTemplateModal({ template, canPublish, onClose, onSav
       return;
     }
 
-    const parsedProps = resolveProps();
+    const parsedProps = formRef.current?.getProps() ?? null;
     if (!parsedProps) return;
 
     // Get description/keywords from form state.

@@ -6,7 +6,7 @@ import { createSharedRateLimitStore } from '@pipeline-builder/api-server';
 import type { Request, RequestHandler } from 'express';
 import rateLimit, { type Store } from 'express-rate-limit';
 import { extractClientIp } from './rate-limit-keys.js';
-import { incCounter } from '../observability/metrics.js';
+import { countBestEffort } from '../observability/count.js';
 
 export interface LimiterOptions {
   /** Bucket namespace in the shared store (`platform:<name>`). Also the
@@ -38,11 +38,7 @@ export const RATE_LIMIT_STORE_ERROR_METRIC = 'rate_limit_store_error_total';
  * request: no registry → nothing to count into.
  */
 function countStoreError(name: string): void {
-  try {
-    incCounter(RATE_LIMIT_STORE_ERROR_METRIC, { limiter: name });
-  } catch {
-    // No registry — nothing to count into.
-  }
+  countBestEffort(RATE_LIMIT_STORE_ERROR_METRIC, { limiter: name });
 }
 
 /**
@@ -101,11 +97,7 @@ function retryAfterSeconds(req: Request, windowMs: number): number {
  * operator script) must still answer 429 rather than throw.
  */
 function countRejection(name: string, req: Request): void {
-  try {
-    incCounter(RATE_LIMIT_REJECTED_METRIC, { limiter: name, route: rejectedRouteLabel(req) });
-  } catch {
-    // No registry — nothing to count into.
-  }
+  countBestEffort(RATE_LIMIT_REJECTED_METRIC, { limiter: name, route: rejectedRouteLabel(req) });
 }
 
 /**

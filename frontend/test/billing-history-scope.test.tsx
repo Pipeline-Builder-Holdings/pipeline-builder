@@ -13,7 +13,7 @@
 
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import type { AnyFn } from './helpers/mock-fn';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import { mockAuthGuard } from './helpers/pageMocks';
 import BillingPage from '../src/components/billing/BillingTab';
 
@@ -57,8 +57,8 @@ const events = { success: true, data: { events: [], total: 0 } };
 async function openEvents(user: { id: string; organizationId: string; isSuperAdmin: boolean; permissions: string[] }) {
   mockUser = user;
   mockAuthGuard({ isSuperAdmin: user.isSuperAdmin, isAdmin: true, user });
+  // The History tab IS the demand: the events load without a second click.
   render(<BillingPage />);
-  fireEvent.click(await screen.findByRole('button', { name: 'View events' }));
 }
 
 describe('Billing history feed scope', () => {
@@ -77,5 +77,26 @@ describe('Billing history feed scope', () => {
     await openEvents({ id: 'u2', organizationId: SYSTEM_ORG, isSuperAdmin: false, permissions: ['subscriptions:read'] });
     await waitFor(() => expect(listBillingEvents).toHaveBeenCalled());
     expect(listOwnBillingEvents).not.toHaveBeenCalled();
+  });
+
+  it('shows each event\'s details: amounts, codes and periods, not only its type', async () => {
+    listOwnBillingEvents.mockResolvedValue({ success: true, data: { total: 3, events: [
+      { id: 'e1', orgId: 'org-1', type: 'credit_applied', details: { discountId: 'WELCOME10', cents: 1250 }, createdAt: '2026-12-01T00:00:00.000Z' },
+      { id: 'e2', orgId: 'org-1', type: 'discount_floor_clamped', details: { discountId: 'd2', periodKey: '2026-12', wantedCents: 5000, grantedCents: 2000 }, createdAt: '2026-12-01T00:00:00.000Z' },
+      { id: 'e3', orgId: 'org-1', type: 'something_new', details: { widget: 'blue' }, createdAt: '2026-12-01T00:00:00.000Z' },
+    ] } });
+    await openEvents({ id: 'u1', organizationId: 'org-1', isSuperAdmin: false, permissions: [] });
+    const row = (await screen.findByText('Credit applied')).closest('tr')!;
+    expect(within(row).getByText(/Amount \$12\.50/)).toBeInTheDocument();
+    expect(within(row).getByText(/Discount WELCOME10/)).toBeInTheDocument();
+    const clamped = screen.getByText(/Discount reduced/).closest('tr')!;
+    expect(within(clamped).getByText(/Granted \$20\.00 of \$50\.00/)).toBeInTheDocument();
+    expect(within(clamped).getByText(/Period 2026-12/)).toBeInTheDocument();
+    expect(screen.getByText(/widget: blue/)).toBeInTheDocument();
+  });
+
+  it('says there is no billing activity yet for an account with none', async () => {
+    await openEvents({ id: 'u1', organizationId: 'org-1', isSuperAdmin: false, permissions: [] });
+    expect(await screen.findByText('No billing activity yet')).toBeInTheDocument();
   });
 });

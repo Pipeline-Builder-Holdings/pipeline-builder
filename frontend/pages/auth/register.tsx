@@ -1,12 +1,12 @@
 import { useState, useEffect } from 'react';
-import Head from 'next/head';
 import Link from 'next/link';
-import { UserPlus, CheckCircle, Check, ArrowLeft, Sparkles, Package, Cloud, Shield, BarChart3, LogIn } from 'lucide-react';
+import { UserPlus, CheckCircle, Check, Sparkles, Package, Cloud, Shield, BarChart3, LogIn } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { useFeatures } from '@/hooks/useFeatures';
 import { useFetch } from '@/hooks/useFetch';
 import { LoadingSpinner } from '@/components/ui/Loading';
 import { Card } from '@/components/ui/Card';
+import { AuthPageShell } from '@/components/auth/AuthPageShell';
 import { Input } from '@/components/ui/Input';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import { Button } from '@/components/ui/Button';
@@ -19,7 +19,7 @@ import { DEFAULT_SITE_URL } from '@/lib/config';
 import { siteUrlServerSideProps, type WithSiteUrl } from '@/lib/site-url';
 import { startOAuthLogin } from '@/lib/oauth-intent';
 import { peekReturnPath } from '@/lib/return-to';
-import { formatError, providerLabel } from '@/lib/constants';
+import { formatError, isEmailShaped, ORG_NAME_MAX_LENGTH, ORG_NAME_MIN_LENGTH, PLATFORM_MIN_PASSWORD_LENGTH, PLATFORM_MIN_USERNAME_LENGTH, providerLabel } from '@/lib/constants';
 
 /** Value/solution panel shown next to the form when there are no plans to pick —
  *  i.e. billing is off (the org gets the `unlimited` default: every feature, no
@@ -60,18 +60,13 @@ function SolutionPanel({ billingOff }: { billingOff: boolean }) {
   );
 }
 
-/** Mirrors the platform's `registerSchema.username` minimum. */
-const USERNAME_MIN = 2;
-/** Mirrors the platform's `registerSchema.organizationName` (min 2, max 100). */
-const ORG_NAME_MIN = 2;
-const ORG_NAME_MAX = 100;
 
 /** The organization-name problem, if any. Blank is fine — the field is optional. */
 function orgNameError(value: string): string {
   const name = value.trim();
   if (!name) return '';
-  if (name.length < ORG_NAME_MIN) return `Organization name must be at least ${ORG_NAME_MIN} characters`;
-  if (name.length > ORG_NAME_MAX) return `Organization name must be at most ${ORG_NAME_MAX} characters`;
+  if (name.length < ORG_NAME_MIN_LENGTH) return `Organization name must be at least ${ORG_NAME_MIN_LENGTH} characters`;
+  if (name.length > ORG_NAME_MAX_LENGTH) return `Organization name must be at most ${ORG_NAME_MAX_LENGTH} characters`;
   return '';
 }
 
@@ -100,9 +95,9 @@ export default function RegisterPage({ siteUrl = DEFAULT_SITE_URL }: Partial<Wit
 
   const validateField = (field: string, value: string) => {
     let err = '';
-    if (field === 'username' && value && value.length < USERNAME_MIN) err = `Min ${USERNAME_MIN} characters`;
-    if (field === 'email' && value && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) err = 'Invalid email';
-    if (field === 'password' && value && value.length < 8) err = 'Min 8 characters';
+    if (field === 'username' && value && value.length < PLATFORM_MIN_USERNAME_LENGTH) err = `Min ${PLATFORM_MIN_USERNAME_LENGTH} characters`;
+    if (field === 'email' && value && !isEmailShaped(value)) err = 'Invalid email';
+    if (field === 'password' && value && value.length < PLATFORM_MIN_PASSWORD_LENGTH) err = `Min ${PLATFORM_MIN_PASSWORD_LENGTH} characters`;
     if (field === 'confirmPassword' && value && password && value !== password) err = 'Passwords do not match';
     if (field === 'organizationName') err = orgNameError(value);
     setFieldErrors(prev => ({ ...prev, [field]: err }));
@@ -141,9 +136,9 @@ export default function RegisterPage({ siteUrl = DEFAULT_SITE_URL }: Partial<Wit
     e.preventDefault();
     setError(null);
     if (!username || !email || !password) { setError('Fill in all required fields'); return; }
-    if (username.length < USERNAME_MIN) { setError(`Username must be at least ${USERNAME_MIN} characters`); return; }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { setError('Enter a valid email'); return; }
-    if (password.length < 8) { setError('Password must be at least 8 characters'); return; }
+    if (username.length < PLATFORM_MIN_USERNAME_LENGTH) { setError(`Username must be at least ${PLATFORM_MIN_USERNAME_LENGTH} characters`); return; }
+    if (!isEmailShaped(email)) { setError('Enter a valid email'); return; }
+    if (password.length < PLATFORM_MIN_PASSWORD_LENGTH) { setError(`Password must be at least ${PLATFORM_MIN_PASSWORD_LENGTH} characters`); return; }
     if (password !== confirmPassword) { setError('Passwords do not match'); return; }
     // The server rejects a 1-character name with a generic validation error;
     // say what is wrong before sending it.
@@ -172,162 +167,156 @@ export default function RegisterPage({ siteUrl = DEFAULT_SITE_URL }: Partial<Wit
 
   if (success) {
     return (
-      <div className="min-h-screen flex items-center justify-center px-6">
-        <Card className="page-reveal p-8 max-w-xs text-center" role="status" aria-live="polite">
-          <CheckCircle className="w-10 h-10 text-success mx-auto mb-3" />
-          <p className="font-bold">Account created!</p>
-          <p className="text-sm text-fg-muted mt-1">Redirecting...</p>
-        </Card>
-      </div>
+      <AuthPageShell title="Create account" cardClassName="p-8 text-center" status centered>
+        <CheckCircle className="w-10 h-10 text-success mx-auto mb-3" />
+        <AuthPageShell.Heading>Account created!</AuthPageShell.Heading>
+        <p className="text-sm text-fg-muted mt-1">Redirecting...</p>
+      </AuthPageShell>
     );
   }
 
   return (
-    <>
-      <Head>
-        <title>Create account - Pipeline Builder</title>
-        <meta name="description" content="Create your Pipeline Builder account — stand up a secure software factory on AWS with signed plugins, policy-as-code compliance and an audit trail from day one. Native AWS CodePipeline, no lock-in." />
-        <meta property="og:title" content="Create your Pipeline Builder account" />
-        <meta property="og:description" content="Software factories on AWS — 118 signed plugins, AI generation, per-org compliance. Deploys as native AWS CodePipeline in your account." />
-        <meta property="og:type" content="website" />
-        <meta property="og:image" content={OG_IMAGE} />
-        <meta property="og:image:width" content="1200" />
-        <meta property="og:image:height" content="630" />
-        <meta property="og:image:type" content="image/png" />
-        <meta property="og:image:alt" content="Pipeline Builder — Software Factories on AWS" />
-        <meta name="twitter:card" content="summary_large_image" />
-        <meta name="twitter:image" content={OG_IMAGE} />
-      </Head>
-      <div className="min-h-screen px-6 py-10">
-        <div className="max-w-4xl mx-auto mb-6">
-          <Link href="/" className="inline-flex items-center gap-1 text-sm text-fg-muted hover:text-fg transition-colors">
-            <ArrowLeft className="w-3.5 h-3.5" /> Back
-          </Link>
-        </div>
+    <AuthPageShell
+      title="Create account"
+      head={(
+        <>
+          <meta name="description" content="Create your Pipeline Builder account — stand up a secure software factory on AWS with signed plugins, policy-as-code compliance and an audit trail from day one. Native AWS CodePipeline, no lock-in." />
+          <meta property="og:title" content="Create your Pipeline Builder account" />
+          <meta property="og:description" content="Software factories on AWS — 118 signed plugins, AI generation, per-org compliance. Deploys as native AWS CodePipeline in your account." />
+          <meta property="og:type" content="website" />
+          <meta property="og:image" content={OG_IMAGE} />
+          <meta property="og:image:width" content="1200" />
+          <meta property="og:image:height" content="630" />
+          <meta property="og:image:type" content="image/png" />
+          <meta property="og:image:alt" content="Pipeline Builder — Software Factories on AWS" />
+          <meta name="twitter:card" content="summary_large_image" />
+          <meta name="twitter:image" content={OG_IMAGE} />
+        </>
+      )}
+      backHref="/"
+      width="4xl"
+      card={false}
+    >
+      <AuthPageShell.Heading className="text-xl text-center mb-1">Create account</AuthPageShell.Heading>
+      <p className="text-sm text-fg-muted text-center mb-6">
+        Have an account? <Link href="/" className="text-link">Sign in</Link>
+      </p>
 
-        <div className="page-reveal max-w-4xl mx-auto">
-          <h1 className="text-xl font-bold text-center mb-1">Create account</h1>
-          <p className="text-sm text-fg-muted text-center mb-6">
-            Have an account? <Link href="/" className="text-link">Sign in</Link>
-          </p>
-
-          <div className="grid grid-cols-1 lg:grid-cols-5 gap-6 items-start">
-            {/* Sign-up form */}
-            <Card className="p-5 lg:col-span-2">
-              {isMarketplace && (
-                <div className="mb-4 rounded-lg border border-default bg-[color:color-mix(in_srgb,var(--pb-brand)_6%,transparent)] p-3 text-sm">
-                  <span className="font-semibold">AWS Marketplace</span>
-                  <p className="text-fg-muted mt-1 leading-relaxed">
-                    Create your account to finish linking your{marketplacePlan ? <> <span className="font-medium text-fg">{marketplacePlan}</span></> : ''} subscription — billing is handled by AWS, so there&apos;s no plan to choose here.
-                  </p>
-                </div>
-              )}
-              <form onSubmit={handleSubmit} className="space-y-3">
-                <ErrorAlert message={error} className="text-sm" />
-
-                <div>
-                  <Input id="reg-username" type="text" autoComplete="username" required className={fieldErrors.username ? 'input-error' : ''} placeholder="Username" aria-label="Username" value={username} onChange={(e) => setUsername(e.target.value)} onBlur={() => validateField('username', username)} disabled={isSubmitting} />
-                  {fieldErrors.username && <p className="form-error mt-1">{fieldErrors.username}</p>}
-                </div>
-                <div>
-                  <Input id="reg-email" type="email" autoComplete="email" required className={fieldErrors.email ? 'input-error' : ''} placeholder="Email" aria-label="Email" value={email} onChange={(e) => setEmail(e.target.value)} onBlur={() => validateField('email', email)} disabled={isSubmitting} />
-                  {fieldErrors.email && <p className="form-error mt-1">{fieldErrors.email}</p>}
-                </div>
-                <div>
-                  <Input id="reg-org" type="text" maxLength={ORG_NAME_MAX} className={fieldErrors.organizationName ? 'input-error' : ''} placeholder="Organization (optional, min 2 chars)" aria-label="Organization name" value={organizationName} onChange={(e) => setOrganizationName(e.target.value)} onBlur={() => validateField('organizationName', organizationName)} disabled={isSubmitting} />
-                  {fieldErrors.organizationName && <p className="form-error mt-1">{fieldErrors.organizationName}</p>}
-                </div>
-                <div>
-                  <Input id="reg-password" type="password" autoComplete="new-password" required className={fieldErrors.password ? 'input-error' : ''} placeholder="Password (min 8 chars)" aria-label="Password" value={password} onChange={(e) => setPassword(e.target.value)} onBlur={() => validateField('password', password)} disabled={isSubmitting} />
-                  {fieldErrors.password && <p className="form-error mt-1">{fieldErrors.password}</p>}
-                </div>
-                <div>
-                  <Input id="reg-confirm" type="password" autoComplete="new-password" required className={fieldErrors.confirmPassword ? 'input-error' : ''} placeholder="Confirm password" aria-label="Confirm password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} onBlur={() => validateField('confirmPassword', confirmPassword)} disabled={isSubmitting} />
-                  {fieldErrors.confirmPassword && <p className="form-error mt-1">{fieldErrors.confirmPassword}</p>}
-                </div>
-
-                {hasPlans && !isMarketplace && (
-                  <p className="text-xs text-fg-muted pt-1">
-                    Selected plan: <span className="font-semibold text-fg">{plans.find((p) => p.id === selectedPlan)?.name ?? 'Developer'}</span>. Change it anytime — start free, no card required.
-                  </p>
-                )}
-
-                <Button type="submit" disabled={isSubmitting} fullWidth className="text-sm mt-1">
-                  {isSubmitting
-                    ? <><LoadingSpinner size="sm" className="mr-2" label={null} /> Creating...</>
-                    : <><UserPlus className="w-4 h-4 mr-1.5" /> Create account</>
-                  }
-                </Button>
-              </form>
-
-              {providers.length > 0 && (
-                <div className="mt-4">
-                  <div className="flex items-center gap-3 mb-3">
-                    <span className="flex-1 h-px bg-[var(--pb-border)]" />
-                    <span className="text-2xs uppercase tracking-wide text-fg-muted">or</span>
-                    <span className="flex-1 h-px bg-[var(--pb-border)]" />
-                  </div>
-                  <div className="space-y-2">
-                    {providers.map((p) => (
-                      <Button
-                        key={p}
-                        type="button"
-                        variant="secondary"
-                        fullWidth
-                        onClick={() => startOAuth(p)}
-                        disabled={isSubmitting || oauthBusy !== null}
-                        className="text-sm"
-                      >
-                        {oauthBusy === p
-                          ? <><LoadingSpinner size="sm" className="mr-2" label={null} /> Redirecting…</>
-                          : <><LogIn className="w-4 h-4 mr-1.5" /> Sign up with {providerLabel(p)}</>}
-                      </Button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </Card>
-
-            {/* Right column: tier comparison + bundles when billing is on,
-                otherwise a solution/value panel so signup isn't a bare form.
-                Marketplace purchasers get the value panel (no plan to choose). */}
-            <div className="lg:col-span-3">
-              {hasPlans && !isMarketplace ? (
-                <>
-                  <div className="text-2xs uppercase tracking-wide text-fg-muted mb-2">Choose your plan</div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {plans.map((plan) => (
-                      <SelectablePlanCard
-                        key={plan.id}
-                        plan={plan}
-                        selected={selectedPlan === plan.id}
-                        popular={plan.tier === 'pro'}
-                        disabled={isSubmitting}
-                        onSelect={() => setSelectedPlan(plan.id)}
-                      />
-                    ))}
-                  </div>
-
-                  <div className="mt-3 rounded-xl border border-default bg-surface-muted p-3">
-                    <div className="flex items-center gap-1.5 text-sm font-semibold mb-1">
-                      <Sparkles className="w-4 h-4 text-brand" strokeWidth={2} /> Scale any plan with add-on packs
-                    </div>
-                    <p className="text-xs text-fg-muted leading-relaxed">
-                      Stackable bundles raise your limits without switching tiers — per-Seat (with volume discounts),
-                      Pipeline&nbsp;(+5), Plugin&nbsp;(+25), API&nbsp;(+100k), AI&nbsp;(+2.5k) &amp; Storage&nbsp;(+10&nbsp;GB) packs
-                      — plus the Scale&nbsp;Bundle, SSO, Audit&nbsp;Log, DORA reporting, and Team&nbsp;Usage&nbsp;Analytics.
-                      Add them anytime from Billing.
-                    </p>
-                  </div>
-                </>
-              ) : (
-                <SolutionPanel billingOff={!billingEnabled} />
-              )}
+      <div className="grid grid-cols-1 lg:grid-cols-5 gap-6 items-start">
+        {/* Sign-up form */}
+        <Card className="p-5 lg:col-span-2">
+          {isMarketplace && (
+            <div className="mb-4 rounded-lg border border-default bg-[color:color-mix(in_srgb,var(--pb-brand)_6%,transparent)] p-3 text-sm">
+              <span className="font-semibold">AWS Marketplace</span>
+              <p className="text-fg-muted mt-1 leading-relaxed">
+                Create your account to finish linking your{marketplacePlan ? <> <span className="font-medium text-fg">{marketplacePlan}</span></> : ''} subscription — billing is handled by AWS, so there&apos;s no plan to choose here.
+              </p>
             </div>
-          </div>
+          )}
+          <form onSubmit={handleSubmit} className="space-y-3">
+            <ErrorAlert message={error} className="text-sm" />
+
+            <div>
+              <Input id="reg-username" type="text" autoComplete="username" required className={fieldErrors.username ? 'input-error' : ''} placeholder="Username" aria-label="Username" value={username} onChange={(e) => setUsername(e.target.value)} onBlur={() => validateField('username', username)} disabled={isSubmitting} />
+              {fieldErrors.username && <p className="form-error mt-1">{fieldErrors.username}</p>}
+            </div>
+            <div>
+              <Input id="reg-email" type="email" autoComplete="email" required className={fieldErrors.email ? 'input-error' : ''} placeholder="Email" aria-label="Email" value={email} onChange={(e) => setEmail(e.target.value)} onBlur={() => validateField('email', email)} disabled={isSubmitting} />
+              {fieldErrors.email && <p className="form-error mt-1">{fieldErrors.email}</p>}
+            </div>
+            <div>
+              <Input id="reg-org" type="text" maxLength={ORG_NAME_MAX_LENGTH} className={fieldErrors.organizationName ? 'input-error' : ''} placeholder="Organization (optional, min 2 chars)" aria-label="Organization name" value={organizationName} onChange={(e) => setOrganizationName(e.target.value)} onBlur={() => validateField('organizationName', organizationName)} disabled={isSubmitting} />
+              {fieldErrors.organizationName && <p className="form-error mt-1">{fieldErrors.organizationName}</p>}
+            </div>
+            <div>
+              <Input id="reg-password" type="password" autoComplete="new-password" required className={fieldErrors.password ? 'input-error' : ''} placeholder={`Password (min ${PLATFORM_MIN_PASSWORD_LENGTH} chars)`} aria-label="Password" value={password} onChange={(e) => setPassword(e.target.value)} onBlur={() => validateField('password', password)} disabled={isSubmitting} />
+              {fieldErrors.password && <p className="form-error mt-1">{fieldErrors.password}</p>}
+            </div>
+            <div>
+              <Input id="reg-confirm" type="password" autoComplete="new-password" required className={fieldErrors.confirmPassword ? 'input-error' : ''} placeholder="Confirm password" aria-label="Confirm password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} onBlur={() => validateField('confirmPassword', confirmPassword)} disabled={isSubmitting} />
+              {fieldErrors.confirmPassword && <p className="form-error mt-1">{fieldErrors.confirmPassword}</p>}
+            </div>
+
+            {hasPlans && !isMarketplace && (
+              <p className="text-xs text-fg-muted pt-1">
+                Selected plan: <span className="font-semibold text-fg">{plans.find((p) => p.id === selectedPlan)?.name ?? 'Developer'}</span>. Change it anytime — start free, no card required.
+              </p>
+            )}
+
+            <Button type="submit" disabled={isSubmitting} fullWidth className="text-sm mt-1">
+              {isSubmitting
+                ? <><LoadingSpinner size="sm" className="mr-2" label={null} /> Creating...</>
+                : <><UserPlus className="w-4 h-4 mr-1.5" /> Create account</>
+              }
+            </Button>
+          </form>
+
+          {providers.length > 0 && (
+            <div className="mt-4">
+              <div className="flex items-center gap-3 mb-3">
+                <span className="flex-1 h-px bg-[var(--pb-border)]" />
+                <span className="text-2xs uppercase tracking-wide text-fg-muted">or</span>
+                <span className="flex-1 h-px bg-[var(--pb-border)]" />
+              </div>
+              <div className="space-y-2">
+                {providers.map((p) => (
+                  <Button
+                    key={p}
+                    type="button"
+                    variant="secondary"
+                    fullWidth
+                    onClick={() => startOAuth(p)}
+                    disabled={isSubmitting || oauthBusy !== null}
+                    className="text-sm"
+                  >
+                    {oauthBusy === p
+                      ? <><LoadingSpinner size="sm" className="mr-2" label={null} /> Redirecting…</>
+                      : <><LogIn className="w-4 h-4 mr-1.5" /> Sign up with {providerLabel(p)}</>}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          )}
+        </Card>
+
+        {/* Right column: tier comparison + bundles when billing is on,
+            otherwise a solution/value panel so signup isn't a bare form.
+            Marketplace purchasers get the value panel (no plan to choose). */}
+        <div className="lg:col-span-3">
+          {hasPlans && !isMarketplace ? (
+            <>
+              <div className="text-2xs uppercase tracking-wide text-fg-muted mb-2">Choose your plan</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {plans.map((plan) => (
+                  <SelectablePlanCard
+                    key={plan.id}
+                    plan={plan}
+                    selected={selectedPlan === plan.id}
+                    popular={plan.tier === 'pro'}
+                    disabled={isSubmitting}
+                    onSelect={() => setSelectedPlan(plan.id)}
+                  />
+                ))}
+              </div>
+
+              <div className="mt-3 rounded-xl border border-default bg-surface-muted p-3">
+                <div className="flex items-center gap-1.5 text-sm font-semibold mb-1">
+                  <Sparkles className="w-4 h-4 text-brand" strokeWidth={2} /> Scale any plan with add-on packs
+                </div>
+                <p className="text-xs text-fg-muted leading-relaxed">
+                  Stackable bundles raise your limits without switching tiers — per-Seat (with volume discounts),
+                  Pipeline&nbsp;(+5), Plugin&nbsp;(+25), API&nbsp;(+100k), AI&nbsp;(+2.5k) &amp; Storage&nbsp;(+10&nbsp;GB) packs
+                  — plus the Scale&nbsp;Bundle, SSO, Audit&nbsp;Log, DORA reporting, and Team&nbsp;Usage&nbsp;Analytics.
+                  Add them anytime from Billing.
+                </p>
+              </div>
+            </>
+          ) : (
+            <SolutionPanel billingOff={!billingEnabled} />
+          )}
         </div>
       </div>
-    </>
+    </AuthPageShell>
   );
 }
 

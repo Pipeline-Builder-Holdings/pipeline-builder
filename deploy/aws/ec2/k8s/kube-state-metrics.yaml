@@ -1,21 +1,13 @@
 # =============================================================================
 # kube-state-metrics — the cluster's own objects, as Prometheus metrics
 # =============================================================================
-# WHY IT IS HERE. Two scheduled jobs in this namespace had no way to report a
-# failure, and both fail in the direction nobody notices:
-#
-#   * `db-backup` (k8s/backup-cronjob.yaml) POSTs to Alertmanager when it
-#     RUNS AND FAILS, which leaves the worse case uncovered — a job that is
-#     suspended, deleted or never scheduled posts nothing, because nothing is
-#     left running to post. Pushgateway + a staleness rule covers that today,
-#     which works but needs the job to have succeeded ONCE to establish a
-#     series to go stale.
-#   * `ask-model-up` (k8s/ask-model-schedule.yaml) cannot self-report at all:
-#     its image is `registry.k8s.io/kubectl`, which is distroless and ships no
-#     shell and no HTTP client, so there is nothing to run a curl from. If the
-#     GPU node cannot be provisioned (no capacity, a vCPU quota) Ask is simply
-#     unavailable for the day and the first signal is a user's question
-#     failing.
+# WHY IT IS HERE. A scheduled job in this namespace had no way to report the
+# failure nobody notices: `db-backup` (k8s/backup-cronjob.yaml) POSTs to
+# Alertmanager when it RUNS AND FAILS, which leaves the worse case uncovered —
+# a job that is suspended, deleted or never scheduled posts nothing, because
+# nothing is left running to post. Pushgateway + a staleness rule covers that
+# today, which works but needs the job to have succeeded ONCE to establish a
+# series to go stale.
 #
 # A CronJob's outcome lives in the API server, not in any pod's /metrics, so
 # the only way to alert on it is to have something translate API objects into

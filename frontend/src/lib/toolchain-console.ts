@@ -11,6 +11,7 @@ import type {
   ToolchainCanaryGate, ToolchainConsoleRelease, ToolchainDefaultHistoryEntry, ToolchainDefaultPreview,
   ToolchainGateThresholds, ToolchainGuard,
 } from '@/types/toolchain';
+import { plural } from './format';
 
 /** The console's route. */
 export const TOOLCHAIN_CONSOLE_HREF = '/dashboard/toolchain';
@@ -18,7 +19,6 @@ export const TOOLCHAIN_CONSOLE_HREF = '/dashboard/toolchain';
 /** Canary-gate defaults (N runs, M orgs, T points), used until the server reports its own. */
 const DEFAULT_GATE_THRESHOLDS: ToolchainGateThresholds = { n: 20, m: 2, t: 5 };
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /**
  * The promotion confirmation sentence: "N pipelines in M orgs follow the platform

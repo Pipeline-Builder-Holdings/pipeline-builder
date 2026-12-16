@@ -26,6 +26,9 @@ export class ApiError extends Error {
  */
 export const MEMBER_INVITATION_REQUIRED = 'MEMBER_INVITATION_REQUIRED';
 
+/** Platform's 404 for a direct member add of an address with no account: the remedy is an invitation. */
+export const USER_NOT_REGISTERED = 'USER_NOT_REGISTERED';
+
 /**
  * A 429 `QUOTA_EXCEEDED`: the org has used up a quota for this period.
  *

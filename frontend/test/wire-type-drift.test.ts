@@ -52,6 +52,17 @@ const REGISTERED: ReadonlyArray<readonly [string, string, string]> = [
   ['AppliedUpgrade', 'frontend/src/lib/api/pipeline-security-types.ts', 'api/pipeline/src/helpers/plugin-upgrades.ts'],
   ['ApproverCount', 'frontend/src/types/ecosystem.ts', 'api/plugin/src/services/ecosystem/platform-reads.ts'],
   ['AskSource', 'frontend/src/lib/api/domains/ask.ts', 'packages/ai-core/src/ask-agent.ts'],
+  // The Platform model's default and schedule window on every `GET …/providers` (ai-core, not importable).
+  ['PlatformDefault', 'frontend/src/lib/ai-constants.ts', 'packages/ai-core/src/provider-registry.ts'],
+  ['PlatformModelWindow', 'frontend/src/lib/ai-constants.ts', 'packages/ai-core/src/platform-model-window.ts'],
+  ['PlatformModelWindowState', 'frontend/src/lib/ai-constants.ts', 'packages/ai-core/src/platform-model-window.ts'],
+  ['ScheduleWindow', 'frontend/src/lib/ai-constants.ts', 'packages/ai-core/src/schedule-window.ts'],
+  ['ScheduleWindowState', 'frontend/src/lib/ai-constants.ts', 'packages/ai-core/src/schedule-window.ts'],
+  // One client-held conversation turn (the Ask request's `history`; ai-core, not importable).
+  ['AskTurn', 'frontend/src/lib/api/domains/ask.ts', 'packages/ai-core/src/ask-agent.ts'],
+  // `GET /ask-agent/availability` and its reasons (api/ask-agent, not importable).
+  ['AskAvailability', 'frontend/src/lib/api/domains/ask.ts', 'api/ask-agent/src/services/model-window.ts'],
+  ['AskUnavailableReason', 'frontend/src/lib/api/domains/ask.ts', 'api/ask-agent/src/services/model-window.ts'],
   ['AuditChainBreak', 'frontend/src/types/audit.ts', 'platform/src/helpers/audit-chain.ts'],
   ['BlockedInfo', 'frontend/src/types/plugin-installs.ts', 'api/plugin/src/services/ecosystem/installs-views.ts'],
   ['BuildHealth', 'frontend/src/lib/api/domains/reporting.ts', 'packages/pipeline-data/src/api/reporting/types.ts'],
@@ -88,6 +99,10 @@ const REGISTERED: ReadonlyArray<readonly [string, string, string]> = [
   ['IncidentListItem', 'frontend/src/lib/api/domains/reporting.ts', 'packages/pipeline-data/src/api/reporting/types.ts'],
   ['IncidentTestResult', 'frontend/src/lib/api/domains/reporting.ts', 'packages/pipeline-data/src/api/reporting/types.ts'],
   ['InvitationDelivery', 'frontend/src/types/organization.ts', 'platform/src/services/invitation-service.ts'],
+  // An invitation's lifecycle states (platform, not importable).
+  ['InvitationStatus', 'frontend/src/types/organization.ts', 'platform/src/constants/vocabulary.ts'],
+  // Keys and the AI switch an org inherits from its ancestors (platform, not importable).
+  ['OrgAIInherited', 'frontend/src/types/organization.ts', 'platform/src/services/organization-ai-config.ts'],
   // A gate-refused setup image kept for promotion (api/plugin, not importable).
   ['KeptSetupImageView', 'frontend/src/lib/api/pipeline-security-types.ts', 'api/plugin/src/services/kept-setup-images.ts'],
   ['OrgIdpConfigDto', 'frontend/src/types/sso.ts', 'platform/src/services/org-idp-service.ts'],

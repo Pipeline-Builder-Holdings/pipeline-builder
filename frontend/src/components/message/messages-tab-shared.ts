@@ -6,23 +6,35 @@ import type { MessageView } from '@/hooks/useMessages';
 /**
  * Inbox tab. Each value is a distinct SERVER endpoint (`/messages`,
  * `/messages/conversations`, `/messages/announcements`) with its own pagination
- * — not a client-side filter over the mixed inbox, which only ever saw the
- * pages already loaded and so under-reported both the list and its count.
+ * — not a client-side filter over the pages already loaded, so both the list
+ * and its count describe everything the server holds.
  */
 export type MessageFilter = MessageView;
 
-export const FILTER_TABS: { key: MessageFilter; label: string }[] = [
-  { key: 'all', label: 'All' },
-  { key: 'conversations', label: 'Conversations' },
-  { key: 'announcements', label: 'Announcements' },
-];
+/**
+ * Per-tab presentation, in tab order: the tab `label`, the plural `noun` for
+ * the heading and empty states, the `messageType` a bulk "remove all matching"
+ * narrows to, and the `emptyDescription` shown when the tab has nothing at all.
+ */
+export const MESSAGE_FILTERS = {
+  all: { label: 'All', noun: 'messages', messageType: undefined, emptyDescription: undefined },
+  conversations: {
+    label: 'Conversations', noun: 'conversations', messageType: 'conversation',
+    emptyDescription: 'No conversations yet — start one with the + button.',
+  },
+  announcements: {
+    label: 'Announcements', noun: 'announcements', messageType: 'announcement',
+    emptyDescription: 'No announcements have been sent to your organization.',
+  },
+} as const satisfies Record<MessageFilter, {
+  label: string;
+  noun: string;
+  messageType: 'conversation' | 'announcement' | undefined;
+  emptyDescription: string | undefined;
+}>;
 
-/** Plural noun for the active tab (heading + empty states). */
-export const FILTER_NOUN: Record<MessageFilter, string> = {
-  all: 'messages',
-  conversations: 'conversations',
-  announcements: 'announcements',
-};
+/** The tab keys, in display order. */
+export const MESSAGE_FILTER_KEYS = Object.keys(MESSAGE_FILTERS) as MessageFilter[];
 
 /**
  * What a confirmed remove-from-inbox acts on: the ticked rows, or EVERY
@@ -39,9 +51,6 @@ export function chunks(ids: string[]): string[][] {
   for (let i = 0; i < ids.length; i += MESSAGE_BULK_MAX_IDS) out.push(ids.slice(i, i + MESSAGE_BULK_MAX_IDS));
   return out;
 }
-
-/** "1 message" / "3 messages". */
-export const plural = (n: number, noun = 'message') => `${n} ${noun}${n === 1 ? '' : 's'}`;
 
 /** Query-string key of the message deep link: `/dashboard/inbox?tab=messages&message=<id>`. */
 export const MESSAGE_QUERY_KEY = 'message';

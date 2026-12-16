@@ -50,26 +50,31 @@ const QUEUE_OPTIONS = [
 const ACTION_COPY: Record<ActionKind, {
   label: string; title: string; details: string; reasonLabel: string; required: boolean;
   tone: 'primary' | 'danger'; done: string; stepUp: boolean;
+  send: (reviewId: string, text: string, stepUpToken?: string) => Promise<unknown>;
 }> = {
   hold: {
     label: 'Hold', title: 'Hold this review?', reasonLabel: 'Reason', required: true, tone: 'primary', done: 'Review held',
     details: 'The review leaves the public page until it is released. Its author sees it as awaiting moderation.',
     stepUp: false,
+    send: (id, text) => api.holdReview(id, text),
   },
   release: {
     label: 'Release', title: 'Release this review?', reasonLabel: 'Note', required: false, tone: 'primary', done: 'Review released',
     details: 'The review is published again and its open reports are resolved.',
     stepUp: false,
+    send: (id, text) => api.releaseReview(id, text || undefined),
   },
   remove: {
     label: 'Remove', title: 'Remove this review?', reasonLabel: 'Reason', required: true, tone: 'danger', done: 'Review removed',
     details: 'The review and its rating are taken down. The author sees the reason and can no longer edit it.',
     stepUp: true,
+    send: (id, text, token) => api.removeReview(id, text, token),
   },
   'remove-reply': {
     label: 'Remove reply', title: 'Remove the publisher reply?', reasonLabel: 'Reason', required: true, tone: 'danger', done: 'Reply removed',
     details: 'The publisher response is taken down; the review itself stays.',
     stepUp: true,
+    send: (id, text, token) => api.removeReviewReply(id, text, token),
   },
 };
 
@@ -103,10 +108,7 @@ export function ReviewModerationPanel({ can }: Props) {
   const run = async (text: string, stepUpToken?: string) => {
     if (!action) return;
     const { kind, review } = action;
-    if (kind === 'hold') await api.holdReview(review.id, text);
-    else if (kind === 'release') await api.releaseReview(review.id, text || undefined);
-    else if (kind === 'remove') await api.removeReview(review.id, text, stepUpToken);
-    else await api.removeReviewReply(review.id, text, stepUpToken);
+    await ACTION_COPY[kind].send(review.id, text, stepUpToken);
     toast.success(ACTION_COPY[kind].done);
     void reviewsQ.refetch();
   };
@@ -114,7 +116,8 @@ export function ReviewModerationPanel({ can }: Props) {
   const actionsFor = (r: ModerationReview): ActionKind[] => {
     const out: ActionKind[] = [];
     if (r.status === 'published') out.push('hold');
-    if (r.status !== 'published' || r.openReportCount > 0) out.push('release');
+    // A removed review can't be released (the server answers 409).
+    if (r.status === 'held' || (r.status === 'published' && r.openReportCount > 0)) out.push('release');
     if (r.status !== 'removed') out.push('remove');
     if (r.reply) out.push('remove-reply');
     return out;
@@ -152,13 +155,8 @@ export function ReviewModerationPanel({ can }: Props) {
               <li key={r.id} className="space-y-2 rounded-lg border border-default p-3" data-testid={`mod-review-${r.id}`}>
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2 text-sm">
-                    {/* EXPLAINED, not hidden. A moderator deciding about a
-                        review on a listing they do not know gains nothing from
-                        a silently absent link — it reads the same as a UI that
-                        never offered one. Checking what the PUBLIC sees is the
-                        relevant context for whether a review stays up, so the
-                        link is here when there is a page and states its reason
-                        when there is not. */}
+                    {/* The public page when there is one, and why not when
+                        there is not (explained, not silently absent). */}
                     {isInPublicDirectory(r.listing, r.listing.publisherSuspended) ? (
                       <Link href={pluginPagePath(r.listing.publisher, r.listing.name)} className="font-mono font-medium text-fg hover:underline">
                         {r.listing.publisher}/{r.listing.name}

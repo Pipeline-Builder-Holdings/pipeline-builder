@@ -17,7 +17,7 @@ import { argReference, bumpPinnedArg, findPinnedArg } from '../dockerfile.js';
 import { baseName, isSafeToken, type SourcePatcher } from './types.js';
 
 /** PEP 503 name normalization. */
-export const normalizePyName = (n: string): string => n.toLowerCase().replace(/[-_.]+/g, '-');
+const normalizePyName = (n: string): string => n.toLowerCase().replace(/[-_.]+/g, '-');
 
 const REQ_FILE = /^(?:requirements|constraints)[^/]*\.(?:txt|in)$/i;
 const REQ_LINE = /^(\s*)([A-Za-z0-9][A-Za-z0-9._-]*)(\[[^\]]*\])?(\s*[^;#]*?)(\s*;[^#]*)?(\s*#.*)?$/;

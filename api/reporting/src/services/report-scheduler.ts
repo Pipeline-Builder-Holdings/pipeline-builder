@@ -51,7 +51,6 @@ import {
   errorMessage,
   leaderLockKey,
   recordAudit,
-  type Permission,
   type Scheduler,
   withTimeout,
 } from '@pipeline-builder/api-core';
@@ -65,6 +64,7 @@ import {
 import { attachExecutiveSummary } from './report-ai-summary.js';
 import { deliverAndRecord, notifyPaused, notifyReadyForReview, notifyRunFailed } from './report-delivery.js';
 import { reportIdentity } from './report-identity.js';
+import { missingOwnerPermission } from './report-owner.js';
 import { composeRun } from './report-runner.js';
 import { nextRunFor, reportSettleHours } from './report-schedule.js';
 import { createRetentionRootResolver } from './reporting-retention.js';
@@ -78,23 +78,6 @@ export function isReportSchedulerEnabled(): boolean {
   return config.scheduler.enabled;
 }
 
-/** The permission a definition's owner must still hold for a run to happen. */
-const REQUIRED_PERMISSION: Permission = 'reports:write';
-/**
- * The extra grant a ROLLUP definition's owner must still hold: reading descendant
- * teams' data is `reports:rollup`, a separate grant from reading your own org's.
- * The on-demand run route re-checks it on every compose; a scheduled run has to as
- * well, or a lead whose rollup grant was withdrawn keeps receiving — and auto-sending
- * — the teams' numbers every period.
- */
-const ROLLUP_PERMISSION: Permission = 'reports:rollup';
-
-/**
- * An AUTO-SEND definition publishes as its owner, so the owner must still hold
- * the permission a manual publish needs. Losing it pauses the definition rather
- * than quietly mailing on the strength of `reports:write` alone.
- */
-const PUBLISH_PERMISSION: Permission = 'reports:publish';
 /** The feature the account must still hold. */
 const REQUIRED_FEATURE = 'stakeholder_reports';
 
@@ -111,7 +94,7 @@ type AuthorityVerdict =
   // The account's REAL feature set travels with the verdict, because the AI draft needs to
   // know whether `ai_generation` is held and the authority read already fetched it — asking
   // platform twice for the same answer would be a second chance to disagree with itself.
-  | { action: 'run'; features: readonly string[] }
+  | { action: 'run'; features: readonly string[]; tier?: string }
   | { action: 'pause'; reason: ReportPauseReason }
   | { action: 'skip' };
 
@@ -122,15 +105,11 @@ async function checkAuthority(definition: ReportDefinition): Promise<AuthorityVe
   // on every error, so this is the one place that decides what closed MEANS here.
   if (!authority) return { action: 'skip' };
   if (!authority.active) return { action: 'pause', reason: 'owner_inactive' };
-  if (!authority.permissions.includes(REQUIRED_PERMISSION)) return { action: 'pause', reason: 'permission_lost' };
-  if (definition.scope.kind === 'rollup' && !authority.permissions.includes(ROLLUP_PERMISSION)) {
-    return { action: 'pause', reason: 'permission_lost' };
-  }
-  if (definition.autoSend && !authority.permissions.includes(PUBLISH_PERMISSION)) {
-    return { action: 'pause', reason: 'permission_lost' };
-  }
+  if (missingOwnerPermission(definition, authority.permissions)) return { action: 'pause', reason: 'permission_lost' };
   if (!authority.features.includes(REQUIRED_FEATURE)) return { action: 'pause', reason: 'entitlement' };
-  return { action: 'run', features: authority.features };
+  // The tier rides along for the same reason: a scheduled AI draft has no request
+  // to read one from, and its token metrics are filed per tier.
+  return { action: 'run', features: authority.features, ...(authority.tier !== undefined ? { tier: authority.tier } : {}) };
 }
 
 /**
@@ -145,7 +124,7 @@ async function checkAuthority(definition: ReportDefinition): Promise<AuthorityVe
 async function runDefinition(
   definition: ReportDefinition,
   now: Date,
-  authorityFeatures: readonly string[],
+  authority: { features: readonly string[]; tier?: string },
   retentionOrgId: string,
   orgIds: string[] | undefined,
   signal: AbortSignal,
@@ -167,7 +146,7 @@ async function runDefinition(
     // A timed-out run stops here and before each side effect below — never after
     // one has begun, so a report is either delivered whole or not at all.
     signal.throwIfAborted();
-    await runPeriod(definition, period, now, features, authorityFeatures, retentionOrgId, orgIds, signal);
+    await runPeriod(definition, period, now, features, authority, retentionOrgId, orgIds, signal);
     // The period is FINISHED (delivered, queued for review, left to whoever made it by
     // hand, or refused and the lead told): only now does `lastRunAt` move past it. The
     // claim does not move it, so a pause verdict or a run cut short part-way leaves
@@ -182,7 +161,7 @@ async function runPeriod(
   period: { label: string },
   now: Date,
   features: string[],
-  authorityFeatures: readonly string[],
+  authority: { features: readonly string[]; tier?: string },
   retentionOrgId: string,
   orgIds: string[] | undefined,
   signal: AbortSignal,
@@ -194,6 +173,7 @@ async function runPeriod(
     ...(orgIds ? { orgIds } : {}),
     retentionOrgId,
     now,
+    trigger: 'schedule',
   });
   signal.throwIfAborted();
   if (!result.ok) {
@@ -248,7 +228,8 @@ async function runPeriod(
     // The draft is attached BEFORE the lead is told, so the review screen they open has
     // something to edit rather than an empty box they have to come back to. Best-effort:
     // `attachExecutiveSummary` never throws, and a report with no draft is still a
-    // report — the reason travels with it.
+    // report — the reason travels with it: stored on the run (`aiDraftRefusal`, shown
+    // on the review screen) and named in the ready-for-review notice below.
     // No request signal here; the run's timeout signal aborts it, and it is still
     // bounded by AI_REQUEST_TIMEOUT_MS.
     // No request either, so the aiCalls unit is attributed explicitly — to the
@@ -257,7 +238,11 @@ async function runPeriod(
     const summary = await attachExecutiveSummary(result.run, {
       snapshot: result.run.snapshot as never,
       orgId: definition.orgId,
-      features: authorityFeatures,
+      features: authority.features,
+      ...(authority.tier !== undefined ? { tier: authority.tier } : {}),
+      // The definition's own saved-key provider; null → `no_ai_provider`, and a key
+      // removed since → `no_org_key`. Never another provider.
+      provider: definition.aiProvider,
       attribution: { principalType: 'user', principalId: definition.ownerId, route: 'schedule:report-summary' },
       signal,
     }, stakeholderReportStore);
@@ -283,7 +268,7 @@ async function runPeriod(
     // The summary attempt is audited above even when the timeout cut it short
     // (the provider call was made); the lead is only told about a run that finished.
     signal.throwIfAborted();
-    await notifyReadyForReview(definition, result.run);
+    await notifyReadyForReview(definition, result.run, summary.ok ? { drafted: true } : { drafted: false, message: summary.message });
   }
 }
 
@@ -335,9 +320,9 @@ async function runOne(
   try {
     // Retention is billing-synced onto the account ROOT only, so a team's report must be
     // bounded by its root's window — the same one the on-demand run route reads off the
-    // caller's token. Read against the team's own row it fell back to the env default, and
-    // a team's monthly report was refused as "past your retention horizon" every period
-    // while the same run composed fine by hand.
+    // caller's token. Read against the team's own row it would fall back to the env
+    // default, refusing a team's monthly report as "past your retention horizon" every
+    // period while the same run composes fine by hand.
     //
     // Resolved BEFORE the claim, because the claim pushes `nextRunAt` out a whole period: a
     // lookup that failed after it left the owed periods waiting until then. (`lastRunAt`,
@@ -406,7 +391,7 @@ async function runOne(
     // going and publish/deliver after the cycle logged it as failed — so runDefinition
     // checks the signal before every side effect.
     await runWithTenantContext({ orgId: definition.orgId, isSuperAdmin: false }, () =>
-      withTimeout((signal) => runDefinition(definition, now, verdict.features, retentionOrgId, orgIds, signal), timeoutMs, `report run ${definition.id}`));
+      withTimeout((signal) => runDefinition(definition, now, verdict, retentionOrgId, orgIds, signal), timeoutMs, `report run ${definition.id}`));
   } catch (err) {
     // The claim already pushed `nextRunAt` out, so a thrown run waits for its next slot
     // rather than being retried at once: a definition that fails every cycle would

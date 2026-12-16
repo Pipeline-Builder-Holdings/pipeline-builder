@@ -50,7 +50,7 @@ function lineOps(a: readonly string[], b: readonly string[]): Op[] {
 const splitLines = (s: string): string[] => (s === '' ? [] : s.replace(/\n$/, '').split('\n'));
 
 /** One file's unified diff (empty string when unchanged). `before` null = a new file. */
-export function fileDiff(path: string, before: string | null, after: string | null, root = ''): string {
+function fileDiff(path: string, before: string | null, after: string | null, root = ''): string {
   if (before === after) return '';
   const a = splitLines(before ?? '');
   const b = splitLines(after ?? '');

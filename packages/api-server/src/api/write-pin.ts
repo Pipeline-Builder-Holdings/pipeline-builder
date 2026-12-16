@@ -52,7 +52,7 @@
  * which is how all four targets ship — never touches Redis on the request path.
  */
 
-import { createEnvRedisClient, createLogger, emitCounter, isReadReplicaConfigured } from '@pipeline-builder/api-core';
+import { createEnvRedisClient, createLogger, emitCounter, errorMessage, isReadReplicaConfigured } from '@pipeline-builder/api-core';
 // TYPE-ONLY, and that is deliberate: a type import is erased at compile time, so
 // it never touches pipeline-data's `stubModule` at runtime. A VALUE import here
 // turned all 91 suites that stub that package into a 500.
@@ -150,7 +150,7 @@ export function createEnvRedisWritePinStore(): WritePinStore {
         // benefit of the replica it is paying for.
         emitCounter('postgres_write_pin_errors_total', { op: 'lookup' });
         logger.warn('Write-pin lookup failed; routing reads to the primary', {
-          error: err instanceof Error ? err.message : String(err),
+          error: errorMessage(err),
         });
         return true; // fail closed
       }
@@ -189,7 +189,7 @@ export function createEnvRedisWritePinStore(): WritePinStore {
         emitCounter('postgres_write_pin_errors_total', { op: 'set' });
         logger.warn('Failed to set the read-after-write pin; a subsequent read may hit a stale replica', {
           orgId,
-          error: err instanceof Error ? err.message : String(err),
+          error: errorMessage(err),
         });
       }
     },

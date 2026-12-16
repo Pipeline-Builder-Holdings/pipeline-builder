@@ -17,7 +17,8 @@ import { PublicLayout, DirectoryHead } from '@/components/public-directory/Publi
 import { PluginIdentity } from '@/components/public-directory/PluginIcon';
 import { RatingSummary, formatCount, formatDay } from '@/components/public-directory/ListingCardView';
 import { useClientAuth } from '@/components/public-directory/PublicHeader';
-import { ClaimListingNotice, COMMUNITY_PUBLISHER } from '@/components/public-directory/ClaimListingNotice';
+import { ClaimListingNotice } from '@/components/public-directory/ClaimListingNotice';
+import { COMMUNITY_PUBLISHER } from '@/lib/plugin-submissions/status';
 import { AdvisoryBanner } from '@/components/public-directory/AdvisoryBanner';
 import { HealthBadge, HealthBreakdownPanel } from '@/components/public-directory/HealthBadge';
 import {
@@ -244,7 +245,7 @@ export const getServerSideProps: GetServerSideProps<PluginPageProps> = async ({ 
   const reviews = tab === 'reviews'
     ? await getListingReviews(publisher, name, { sort: DEFAULT_REVIEW_SORT, limit: REVIEWS_PAGE_SIZE })
     : null;
-  cachePublicly(res);
+  cachePublicly(res, req);
   const nonce = requestNonce(req);
   return {
     props: {

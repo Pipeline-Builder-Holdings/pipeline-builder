@@ -16,9 +16,10 @@ import { apiCoreMock } from './helpers/mock-api-core.js';
 
 const clientGet = jest.fn<(path: string, opts?: unknown) => unknown>();
 const clientPut = jest.fn<(path: string, body: unknown, opts?: unknown) => unknown>();
+const createSafeClient = jest.fn((_opts: { host: string; port: number; timeout?: number }) => ({ get: clientGet, put: clientPut }));
 
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
-  createSafeClient: () => ({ get: clientGet, put: clientPut }),
+  createSafeClient,
   getServiceAuthHeader: () => 'Bearer test-service',
   setCounterEmitter: jest.fn(),
 }));
@@ -42,13 +43,14 @@ jest.unstable_mockModule('../src/config.js', () => ({
   config: {
     quotaService: { host: 'quota', port: 3000 },
     platformService: { host: 'platform', port: 3000 },
+    messageService: { host: 'message', port: 3000 },
   },
 }));
 
-const { fetchOwnMemberCount, fetchOwnQuotaSnapshot, fetchQuotaSnapshot, fetchQuotaTypeUsage, fetchSeatUsage, fetchSupportUsage, getJson, putContractJson, putJson } = await import('../src/helpers/downstream-client.js');
+const { fetchFrustrationSignal, fetchOwnMemberCount, fetchOwnQuotaSnapshot, fetchQuotaSnapshot, fetchQuotaTypeUsage, fetchSeatUsage, fetchSupportUsage, getJson, putContractJson, putJson } = await import('../src/helpers/downstream-client.js');
 const { COMPLIANCE_INTERNAL } = await import('@pipeline-builder/api-core');
 
-beforeEach(() => { clientGet.mockReset(); clientPut.mockReset(); });
+beforeEach(() => { clientGet.mockReset(); clientPut.mockReset(); createSafeClient.mockClear(); });
 
 const TARGET = { host: 'reporting', port: 3000 };
 
@@ -239,5 +241,21 @@ describe('fetchSupportUsage', () => {
     expect(await fetchSupportUsage('org-1', 'Bearer x')).toBeNull();
     clientGet.mockReturnValue(null);
     expect(await fetchSupportUsage('org-1', 'Bearer x')).toBeNull();
+  });
+});
+
+describe('fetchFrustrationSignal', () => {
+  it('waits out a model call rather than the 5s read timeout', async () => {
+    // The signal is a model call in message (up to its 25s request deadline). Cut
+    // at the 5s read timeout, every slow read became "no signal" while message
+    // still made — and paid for — the call.
+    clientGet.mockReturnValue({ statusCode: 200, body: { success: true, statusCode: 200, data: { signal: { orgId: 'org-1', frustrated: false } } } });
+    await fetchFrustrationSignal('org-1', 'Bearer x');
+    expect(createSafeClient).toHaveBeenCalledWith(expect.objectContaining({ host: 'message', timeout: 30_000 }));
+  });
+
+  it('reads any non-2xx as no signal (null), never as contentment', async () => {
+    clientGet.mockReturnValue({ statusCode: 500, body: { success: false } });
+    expect(await fetchFrustrationSignal('org-1', 'Bearer x')).toBeNull();
   });
 });

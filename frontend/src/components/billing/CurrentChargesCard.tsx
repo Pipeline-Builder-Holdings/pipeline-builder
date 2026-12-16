@@ -14,12 +14,8 @@ import type { AddonPriceBreakdown } from '@/types';
 /**
  * What the account is paying right now, itemized.
  *
- * WHY THIS CARD EXISTS. The same breakdown was previously rendered only inside
- * two preview modals — the add-on preview and the discount modal — so every
- * adjustment the product makes was visible for the duration of one dialog and
- * then gone. A customer could see what a CHANGE would cost but never the
- * itemization of their own standing bill, which is the view that answers "why
- * is this the number".
+ * The preview modals show what a CHANGE would cost; this is the itemization of
+ * the standing bill, the view that answers "why is this the number".
  *
  * It matters most for the support size FLOOR, because that is the one
  * adjustment which can appear or grow without the customer touching add-ons at

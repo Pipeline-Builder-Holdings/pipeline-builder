@@ -132,8 +132,7 @@ export async function dispatchImmediate(
   // Returns whether EVERY enabled channel delivered. The digest scheduler marks a
   // batch `sent` only when this is true: a PARTIAL success (e.g. in-app ok but a
   // flaky email path fails) leaves the digest pending so the failed channel's
-  // content isn't permanently lost — earlier this returned "any channel", so one
-  // success flipped the batch to `sent` and dropped the rest. Trade-off: a retry
+  // content isn't permanently lost. Trade-off: a retry
   // re-delivers an already-succeeded channel (a duplicate digest message), which
   // is acceptable versus silently losing a channel. Each `dispatch` is awaited
   // BEFORE the `&&` so every enabled channel is always attempted (no short-circuit

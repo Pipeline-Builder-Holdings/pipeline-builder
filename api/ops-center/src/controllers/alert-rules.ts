@@ -4,14 +4,14 @@
 /**
  * Controllers for per-org alert rule authoring.
  *
- * GET /api/observability/alert-rules  list this org's rules (paginated)
- * GET /api/observability/alert-rules/deleted  this org's restorable tombstones
- * POST /api/observability/alert-rules  create (org-admin)
- * PUT /api/observability/alert-rules/:id  update (org-admin)
- * DELETE /api/observability/alert-rules/:id  delete (org-admin)
- * POST /api/observability/alert-rules/:id/restore  undo a delete (step-up)
- * POST /api/observability/alert-rules/:id/purge  permanent delete (step-up)
- * GET /api/observability/alert-rules/materialized.yml  Prom rule_files YAML (sysadmin / sidecar)
+ * GET /api/observability/alert-rules — list this org's rules (paginated)
+ * GET /api/observability/alert-rules/deleted — this org's restorable tombstones
+ * POST /api/observability/alert-rules — create (org-admin)
+ * PUT /api/observability/alert-rules/:id — update (org-admin)
+ * DELETE /api/observability/alert-rules/:id — delete (org-admin)
+ * POST /api/observability/alert-rules/:id/restore — undo a delete (step-up)
+ * POST /api/observability/alert-rules/:id/purge — permanent delete (step-up)
+ * GET /api/observability/alert-rules/materialized.yml — Prom rule_files YAML (sysadmin / sidecar)
  *
  * The materialized endpoint returns the rendered YAML across all orgs and
  * is what Prometheus (via a config-reloader sidecar or a curl-based cron)
@@ -253,7 +253,7 @@ export const purgeAlertRule = withController('Purge alert rule', async (req, res
 // ---------------------------------------------------------------------------
 
 /**
- * GET /api/observability/alert-rules/materialized.yml  render every enabled
+ * GET /api/observability/alert-rules/materialized.yml — render every enabled
  * rule across all orgs into a Prometheus rule_files YAML document.
  *
  * Access: gated at the route by `requireSystemOrgPermission('platform:read')`

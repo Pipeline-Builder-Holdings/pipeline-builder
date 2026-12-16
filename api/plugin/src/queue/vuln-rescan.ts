@@ -107,6 +107,7 @@ import { backoffMs, coveredSlot, decideRescan, HEARTBEAT_STALE_MS, RESCAN_HEARTB
 import type { RegistryInfo } from '../helpers/registry-auth.js';
 import { matchedWaiversFor, scanFlagFor, waivedFor, type FloorInput } from '../helpers/scan-gates.js';
 import type { PluginImageRef } from '../helpers/supply-chain.js';
+import { HOUR_MS } from '../helpers/time.js';
 import {
   assertVulnDbFresh,
   inspectRunAsRoot,
@@ -140,7 +141,6 @@ export const RESCAN_REQUEST_KEY = 'plugin:vuln-rescan:requested';
 const RESCAN_REQUEST_THROTTLE_KEY = 'plugin:vuln-rescan:request-throttle';
 /** Run now is accepted at most once per this window (fleet-wide). */
 const RESCAN_REQUEST_WINDOW_MS = 15 * 60_000;
-const HOUR_MS = 60 * 60_000;
 
 /** `PLUGIN_RESCAN_ENABLED=false` switches the nightly rescan off (default on). */
 export function isRescanEnabled(): boolean {
@@ -961,7 +961,7 @@ export async function requestRescan(requestedBy: string, deps: RescanTickDeps = 
 }
 
 /** One run as the console shows it. */
-export interface RescanRunDto {
+interface RescanRunDto {
   id: string;
   trigger: VulnRescanTrigger;
   requestedBy: string | null;

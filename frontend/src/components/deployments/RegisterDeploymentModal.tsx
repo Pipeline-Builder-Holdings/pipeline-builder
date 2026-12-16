@@ -236,24 +236,22 @@ export function RegisterDeploymentModal({
         )}
 
         <div>
-          <div>
-            <label className="label" htmlFor={`${uid}-region-optional`}>Region <span className="text-fg-subtle">(optional)</span></label>
-            <Input
-              id={`${uid}-region-optional`}
-              type="text"
-              value={effectiveRegion}
-              onChange={(e) => { setRegion(e.target.value); setRegionTouched(true); }}
-              placeholder="us-east-1"
-              className="text-sm"
-              list={runner && runner.regions.length > 1 ? `${uid}-regions` : undefined}
-              disabled={submitting}
-            />
-            {runner && runner.regions.length > 1 && (
-              <datalist id={`${uid}-regions`}>
-                {runner.regions.map((r) => <option key={r} value={r} />)}
-              </datalist>
-            )}
-          </div>
+          <label className="label" htmlFor={`${uid}-region-optional`}>Region <span className="text-fg-subtle">(optional)</span></label>
+          <Input
+            id={`${uid}-region-optional`}
+            type="text"
+            value={effectiveRegion}
+            onChange={(e) => { setRegion(e.target.value); setRegionTouched(true); }}
+            placeholder="us-east-1"
+            className="text-sm"
+            list={runner && runner.regions.length > 1 ? `${uid}-regions` : undefined}
+            disabled={submitting}
+          />
+          {runner && runner.regions.length > 1 && (
+            <datalist id={`${uid}-regions`}>
+              {runner.regions.map((r) => <option key={r} value={r} />)}
+            </datalist>
+          )}
         </div>
         <p className="text-xs text-fg-muted">
           The stack and CodePipeline names are derived from the pipeline&apos;s project and organization — the names it

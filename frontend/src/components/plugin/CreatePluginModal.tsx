@@ -1,7 +1,10 @@
+// Copyright 2026 Pipeline Builder Contributors
+// SPDX-License-Identifier: Apache-2.0
+
 import { useState, useRef, useEffect, useEffectEvent, useId } from 'react';
 import { useMutation } from '@/hooks/useMutation';
 import { Upload, CheckCircle } from 'lucide-react';
-import { InlineLoading, LoadingSpinner } from '@/components/ui/Loading';
+import { LoadingSpinner } from '@/components/ui/Loading';
 import { formatBytes } from '@/lib/format';
 import { Modal } from '@/components/ui/Modal';
 import { FormField } from '@/components/ui/FormField';
@@ -20,12 +23,21 @@ import api from '@/lib/api';
 import { config } from '@/lib/config';
 import { useBuildStatus } from '@/hooks/useBuildStatus';
 import { BuildFailureMessage } from './BuildFailureMessage';
+import { BuildLog } from './BuildLog';
 import { BuildShapeFields } from './BuildShapeFields';
 import { BuildCostHint, buildCreditsBlocked } from '@/components/ui/BuildCostHint';
 import { useOwnQuota } from '@/hooks/useOwnQuota';
 import type { BuildClass, BuildSize } from '@pipeline-builder/api-core/build-catalog';
 import type { PluginCatalogEdits, Visibility } from '@/types';
 import { useAutoCloseTimer } from '@/hooks/useAutoCloseTimer';
+
+/** The ways to create a plugin, in tab order. */
+const CREATE_TABS: TabBarItem[] = [
+  { id: 'ai', label: 'AI Builder' },
+  { id: 'wizard', label: 'Wizard' },
+  { id: 'upload', label: 'Upload' },
+];
+type CreateTab = 'upload' | 'ai' | 'wizard';
 
 /** Props for the CreatePluginModal component. */
 interface CreatePluginModalProps {
@@ -36,13 +48,13 @@ interface CreatePluginModalProps {
   /** Callback when a plugin is successfully created (upload or AI deploy). */
   onCreated: () => void;
   /** Which tab to open on mount. Defaults to 'ai'. */
-  initialTab?: 'upload' | 'ai' | 'wizard';
+  initialTab?: CreateTab;
 }
 
 /** Tabbed modal for creating plugins via AI generation, a guided form (wizard), or file upload. */
 export default function CreatePluginModal({ canPublish, onClose, onCreated, initialTab = 'ai' }: CreatePluginModalProps) {
   const uid = useId();
-  const [activeTab, setActiveTab] = useState<'upload' | 'ai' | 'wizard'>(initialTab);
+  const [activeTab, setActiveTab] = useState<CreateTab>(initialTab);
   // `ai_generation` is a server gate on the plugin generate routes — pre-gate the
   // AI tab so a non-entitled org sees why, not a 403 mid-generation. Treated as
   // entitled until `/config` resolves so an entitled org never flashes the lock.
@@ -69,14 +81,14 @@ export default function CreatePluginModal({ canPublish, onClose, onCreated, init
   const autoClose = useAutoCloseTimer();
   const fileInputId = useId();
 
-  // SSE build progress — driven by the requestId returned from the 202
-  // upload response. Stays idle when requestId is null.
   // The org's CPU-credit budget, for the pre-submit cost line and the size
   // gate. Re-read when a build settles (`isBuilding` falling), so the number
   // reflects the build that just ran. Fails open to null — a quota read that
   // fails must not lock an upload the server would have accepted.
   const { quota: creditQuota } = useOwnQuota('cpuCredits', requestId !== null);
 
+  // SSE build progress — driven by the requestId returned from the 202
+  // upload response. Stays idle when requestId is null.
   const { status: buildStatus, events, lastEvent } = useBuildStatus(requestId);
   const isBuilding = requestId !== null && buildStatus === 'building';
   const isComplete = buildStatus === 'completed';
@@ -115,6 +127,13 @@ export default function CreatePluginModal({ canPublish, onClose, onCreated, init
   });
   const loading = upload.pending;
   const error = validationError || upload.error;
+
+  /** Drop the picked file and its catalog edits (the input too, so the same file can be picked again). */
+  const clearFile = () => {
+    setFile(null);
+    setCatalogEdits({});
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
 
   const acceptFile = (selected: File | undefined) => {
     if (selected) {
@@ -160,16 +179,12 @@ export default function CreatePluginModal({ canPublish, onClose, onCreated, init
         // Build queued — start listening for SSE events. Clear the
         // file input so the user can't double-submit while building.
         setRequestId(response.data.requestId);
-        setFile(null);
-        setCatalogEdits({});
-        if (fileInputRef.current) fileInputRef.current.value = '';
+        clearFile();
       } else if (response.success) {
         // Synchronous 201: a metadata-only plugin (no image to build) is
         // registered without going through the build queue.
         setSuccess('Plugin uploaded successfully!');
-        setFile(null);
-        setCatalogEdits({});
-        if (fileInputRef.current) fileInputRef.current.value = '';
+        clearFile();
         onCreated();
         // With warnings the modal stays open until closed, so they can be read.
         if (warnings.length === 0) autoClose.schedule(onClose, 2000);
@@ -179,9 +194,7 @@ export default function CreatePluginModal({ canPublish, onClose, onCreated, init
 
   const handleRetry = () => {
     setRequestId(null);
-    setFile(null);
-    setCatalogEdits({});
-    if (fileInputRef.current) fileInputRef.current.value = '';
+    clearFile();
   };
 
   /** Shared reset run when switching tabs — keeps the inactive tab clean. */
@@ -190,34 +203,27 @@ export default function CreatePluginModal({ canPublish, onClose, onCreated, init
     upload.reset();
     setSuccess(null);
     setUploadWarnings([]);
-    setFile(null);
-    setCatalogEdits({});
     setRequestId(null);
-    if (fileInputRef.current) fileInputRef.current.value = '';
+    clearFile();
   };
 
   // A Wizard / AI tab queueing or running a build (it owns that build's SSE
   // subscription, so unmounting it would lose the build's completion).
   const [tabBuilding, setTabBuilding] = useState(false);
 
-  // Disable tab-switching mid-build so the user can't tear down the SSE
-  // subscription while events are still streaming in — on whichever tab.
-  const tabDisabled = isBuilding || tabBuilding;
-
-  const tabItems: TabBarItem[] = [
-    { id: 'ai', label: 'AI Builder' },
-    { id: 'wizard', label: 'Wizard' },
-    { id: 'upload', label: 'Upload' },
-  ];
+  // Disable tab-switching (and every way to close) mid-upload and mid-build so
+  // the user can't tear down the request or the SSE subscription while events
+  // are still streaming in — on whichever tab.
+  const tabDisabled = loading || isBuilding || tabBuilding;
 
   const tabs = (
     <div className="px-6">
-      <TabBar
-        items={tabItems}
+      <TabBar ariaLabel="Ways to create a plugin"
+        items={CREATE_TABS}
         activeId={activeTab}
         // Lock tab-switching mid-build so the SSE subscription isn't torn down.
-        disabledIds={tabDisabled ? ['ai', 'wizard', 'upload'] : undefined}
-        onSelect={(id) => { setActiveTab(id as 'upload' | 'ai' | 'wizard'); resetUploadState(); }}
+        disabledIds={tabDisabled ? CREATE_TABS.map((t) => t.id) : undefined}
+        onSelect={(id) => { setActiveTab(id as CreateTab); resetUploadState(); }}
         className="!mb-0"
       />
     </div>
@@ -226,7 +232,7 @@ export default function CreatePluginModal({ canPublish, onClose, onCreated, init
   const uploadDisabled = loading || isBuilding;
   const uploadFooter = (
     <div className="flex justify-end space-x-3">
-      <Button variant="secondary" onClick={onClose} disabled={isBuilding}>
+      <Button variant="secondary" onClick={onClose} disabled={uploadDisabled}>
         {isComplete ? 'Close' : 'Cancel'}
       </Button>
       {isFailed && (
@@ -262,6 +268,8 @@ export default function CreatePluginModal({ canPublish, onClose, onCreated, init
       onClose={onClose}
       maxWidth="max-w-2xl"
       tall
+      // Escape / the backdrop / the X are refused like Cancel while a build runs.
+      busy={tabDisabled}
       subHeader={tabs}
       footer={activeTab === 'upload' ? uploadFooter : aiFooter}
     >
@@ -282,23 +290,7 @@ export default function CreatePluginModal({ canPublish, onClose, onCreated, init
 
           {/* Build progress log — shown once the upload has been queued
               (requestId set) and SSE events start arriving. */}
-          {requestId && events.length > 0 && (
-            <div className="mb-4 rounded-lg border border-default bg-canvas p-3 max-h-48 overflow-y-auto">
-              <p className="text-xs font-medium text-fg-muted mb-2">Build log</p>
-              {events.map((event, i) => (
-                <div key={i} className={`text-xs font-mono py-0.5 ${
-                  event.type === 'ERROR' ? 'text-danger' :
-                  event.type === 'COMPLETED' ? 'text-success' :
-                  'text-fg-muted'
-                }`}>
-                  {event.message}
-                </div>
-              ))}
-              {isBuilding && (
-                <InlineLoading className="mt-1 text-xs text-brand">Building...</InlineLoading>
-              )}
-            </div>
-          )}
+          {requestId && <BuildLog events={events} building={isBuilding} buildingLabel="Building..." className="mb-4 max-h-48" />}
 
           {/* Upload form (hidden once a build is in flight — the progress
               log above is the active surface in that state). */}
@@ -360,7 +352,6 @@ export default function CreatePluginModal({ canPublish, onClose, onCreated, init
       ) : activeTab === 'wizard' ? (
         <WizardPluginTab
           canPublish={canPublish}
-          disabled={false}
           onCreated={onCreated}
           onClose={onClose}
           onBuildingChange={setTabBuilding}
@@ -381,7 +372,6 @@ export default function CreatePluginModal({ canPublish, onClose, onCreated, init
       ) : (
         <AIPluginBuilderTab
           canPublish={canPublish}
-          disabled={false}
           onCreated={onCreated}
           onClose={onClose}
           onBuildingChange={setTabBuilding}

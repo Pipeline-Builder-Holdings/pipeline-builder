@@ -204,6 +204,21 @@ export interface SamlAttributeMapping {
   groups?: string;
 }
 
+/**
+ * The stable label a refused federated sign-in (or SSO test connection) is
+ * recorded and reported under. SAML and OIDC twins of one refusal share a
+ * label; `error` is the label of an unrecognised code. Platform maps its error
+ * codes onto these (`helpers/sso-refusal-reason.ts`).
+ */
+export const SSO_REFUSAL_REASONS = [
+  'not_configured', 'disabled', 'not_entitled', 'protocol_mismatch', 'incomplete_config', 'provider_unsupported',
+  'invalid_state', 'idp_initiated', 'replay', 'invalid_assertion', 'encryption_required', 'unexpected_encryption',
+  'invalid_id_token', 'token_exchange_failed', 'discovery_failed',
+  'no_email', 'email_domain_not_allowed', 'domain_not_verified', 'account_email_unverified', 'seat_limit', 'not_member',
+  'platform_admin', 'idp_error', 'error',
+] as const;
+export type SsoRefusalReason = (typeof SSO_REFUSAL_REASONS)[number];
+
 /** The coarse grant a permission role gives its members. */
 export const ROLE_GRANTS = ['superadmin', 'admin', 'member'] as const;
 export type RoleGrant = (typeof ROLE_GRANTS)[number];
@@ -227,6 +242,40 @@ export const PUBLISH_REQUEST_KINDS = [
 ] as const;
 export type PublishRequestKind = (typeof PUBLISH_REQUEST_KINDS)[number];
 
+/**
+ * How each publish-request kind is gated, keyed by kind — exhaustive, so a kind
+ * added to `PUBLISH_REQUEST_KINDS` does not compile until it is placed here, and
+ * every kind list (api-core `ecosystem.ts`) is DERIVED from this one table rather than transcribed
+ * (a hand-copied list once left a new kind decidable in the console yet rejected
+ * at the tenant's door).
+ *
+ * - `submit` — the tenant permission that submits it, or `null` when the system
+ *   org opens it on a tenant's behalf (`moderation`, `submission`). An
+ *   `advisory` request carries a security-advisory DRAFT; only the system org
+ *   publishes it (approving the request) or withdraws it.
+ * - `decide` — the system-org permission that decides it.
+ * - `stepUp` — whether the decision requires a step-up (suspend/yank/takedown,
+ *   and every `publishers:verify` decision).
+ */
+export const PUBLISH_REQUEST_KIND_GATES = {
+  new_listing: { submit: 'plugins:publish', decide: 'plugins:moderate', stepUp: false },
+  new_version: { submit: 'plugins:publish', decide: 'plugins:moderate', stepUp: false },
+  listing_update: { submit: 'plugins:publish', decide: 'plugins:moderate', stepUp: false },
+  yank: { submit: 'plugins:publish', decide: 'plugins:moderate', stepUp: true },
+  unpause: { submit: 'plugins:publish', decide: 'plugins:moderate', stepUp: false },
+  transfer: { submit: 'publishers:manage', decide: 'publishers:verify', stepUp: true },
+  claim: { submit: 'publishers:manage', decide: 'publishers:verify', stepUp: true },
+  profile_change: { submit: 'publishers:manage', decide: 'publishers:verify', stepUp: true },
+  advisory: { submit: 'publishers:manage', decide: 'plugins:moderate', stepUp: false },
+  verify: { submit: 'publishers:manage', decide: 'publishers:verify', stepUp: true },
+  moderation: { submit: null, decide: 'plugins:moderate', stepUp: true },
+  submission: { submit: null, decide: 'plugins:moderate', stepUp: false },
+} as const satisfies Record<PublishRequestKind, {
+  submit: 'plugins:publish' | 'publishers:manage' | null;
+  decide: 'plugins:moderate' | 'publishers:verify';
+  stepUp: boolean;
+}>;
+
 export const PUBLISH_REQUEST_STATUSES = ['pending', 'pending_second_approval', 'approved', 'rejected', 'withdrawn'] as const;
 export type PublishRequestStatus = (typeof PUBLISH_REQUEST_STATUSES)[number];
 
@@ -240,6 +289,8 @@ export type PublishRequestLane = (typeof PUBLISH_REQUEST_LANES)[number];
 /** Install version policy: exact, `~`, `^`, or anything non-breaking. */
 export const INSTALL_VERSION_POLICIES = ['pinned', 'patch', 'minor', 'latest'] as const;
 export type InstallVersionPolicy = (typeof INSTALL_VERSION_POLICIES)[number];
+/** The version policy of an install that names none (the `plugin_installs.version_policy` default). */
+export const DEFAULT_INSTALL_VERSION_POLICY = 'minor' satisfies InstallVersionPolicy;
 
 export const INSTALL_STATUSES = ['active', 'pending_approval', 'denied'] as const;
 export type InstallStatus = (typeof INSTALL_STATUSES)[number];
@@ -403,6 +454,12 @@ export const TENANT_TERMINAL_SUPPORT_CASE_STATUSES = ['closed'] as const satisfi
 /** Statuses a case is still LIVE in (not resolved or closed). */
 export const LIVE_SUPPORT_CASE_STATUSES = ['open', 'awaiting_support', 'awaiting_customer'] as const satisfies readonly SupportCaseStatus[];
 
+/**
+ * Statuses in which the first-response clock RUNS: the case is on the support
+ * desk. `awaiting_customer` stops it.
+ */
+export const SUPPORT_RESPONSE_CLOCK_STATUSES = ['open', 'awaiting_support'] as const satisfies readonly SupportCaseStatus[];
+
 // -----------------------------------------------------------------------------
 // Compliance scans, exemptions and checks
 // -----------------------------------------------------------------------------
@@ -479,3 +536,14 @@ export const MIN_DORA_SAMPLE = 5;
  * Neither is a rating: the scorecard leaves both unscored rather than treating them as "low".
  */
 export type DoraLevel = DoraBand | 'insufficient' | null;
+
+/**
+ * Why a stakeholder report run has no AI summary draft (reporting's
+ * `aiDraftRefusal.reason`); each is shown to the lead as-is. `no_org_key`: the
+ * org saved no AI provider key, or none for the named provider; `no_ai_provider`:
+ * a scheduled report with no `aiProvider` set.
+ */
+export const REPORT_SUMMARY_REFUSALS = [
+  'no_feature', 'ai_disabled', 'over_quota', 'quota_unavailable', 'no_facts', 'ungrounded', 'unavailable', 'no_org_key', 'no_ai_provider',
+] as const;
+export type ReportSummaryRefusal = (typeof REPORT_SUMMARY_REFUSALS)[number];

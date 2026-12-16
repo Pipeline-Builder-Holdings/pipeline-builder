@@ -1,6 +1,6 @@
 // GENERATED FROM docs/permissions.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 31b678768652849df7c82316af013f57eb7a0a603da9be25eefa0877044ebee9
+// SOURCE-SHA256: 7e0592a3d3f7a5a95140435e822f4b16b4915114c492b8ad126b3d4eb95124bd
 // SPDX-License-Identifier: Apache-2.0
 import { UserCog } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -19,7 +19,8 @@ export const permissionsTopic: HelpTopic = {
           "type": "text",
           "content": "Access control is permission-based and single-source: a user's effective permissions are the union of the Roles assigned to them."
         }
-      ]
+      ],
+      "anchor": "roles-permissions"
     },
     {
       "id": "highlights",
@@ -40,7 +41,8 @@ export const permissionsTopic: HelpTopic = {
             "Teams do not inherit member authority upward. A parent admin administers its teams; a team member gets nothing over the parent."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -65,7 +67,8 @@ export const permissionsTopic: HelpTopic = {
           "type": "text",
           "content": "Read The model first, then the permission catalog and enforcement."
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "how-it-works",
@@ -82,7 +85,8 @@ export const permissionsTopic: HelpTopic = {
             "Changing a Role takes effect on the next request, and the changes that must invalidate a session bump tokenVersion — see Session invalidation."
           ]
         }
-      ]
+      ],
+      "anchor": "how-it-works"
     },
     {
       "id": "configuration",
@@ -99,7 +103,8 @@ export const permissionsTopic: HelpTopic = {
             "For teams, grant downward authority deliberately: see Teams."
           ]
         }
-      ]
+      ],
+      "anchor": "configuration"
     },
     {
       "id": "the-model",
@@ -155,7 +160,8 @@ export const permissionsTopic: HelpTopic = {
           "type": "text",
           "content": "display and authority only (ownership transfer, seat accounting). It is derived, and it does not grant permissions — those come only from Roles."
         }
-      ]
+      ],
+      "anchor": "the-model"
     },
     {
       "id": "the-visibility-ladder",
@@ -226,7 +232,8 @@ export const permissionsTopic: HelpTopic = {
           "type": "note",
           "content": "Messages are not on the ladder. Their visibility is a bespoke sender/recipient/broadcast predicate plus per-user targeting, so they carry no visibility column at all."
         }
-      ]
+      ],
+      "anchor": "the-visibility-ladder"
     },
     {
       "id": "permission-catalog",
@@ -897,6 +904,15 @@ export const permissionsTopic: HelpTopic = {
           "type": "text",
           "content": "On every request. The gateway runs an auth_request to platform's GET /admin/console-check, which requires the console's own permission, the system org as the active org, and a session that reached AAL2. Requiring the active org makes entering a console a deliberate context switch, so the audit trail never reads as if a datastore-wide session began inside a tenant. A console nginx serves without naming itself falls back to requiring the Super Admin flag."
         }
+      ],
+      "anchor": "permission-catalog",
+      "subAnchors": [
+        "built-in-role-bundles",
+        "role-templates",
+        "ecosystem-manager-system-org-only",
+        "platform-operator-system-org-only",
+        "the-system-org-s-roles",
+        "operator-consoles"
       ]
     },
     {
@@ -993,7 +1009,7 @@ export const permissionsTopic: HelpTopic = {
             ],
             [
               "Service-account create and key issue (service_accounts:manage)",
-              "Members: add, bulk-add, remove, deactivate, activate (members:manage)"
+              "Members: add, bulk-add, remove, deactivate, activate (members:manage); domain join: a join-request decision and a domain's join mode (org_settings:write; the mode change, and deleting a domain, also take a step-up)"
             ],
             [
               "Ownership transfer",
@@ -1089,7 +1105,11 @@ export const permissionsTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Switching organizations does not strand you on a refusal. Permissions are per-org, and the switcher used to re-render the same path under the new org's token — so switching while standing on a gated page turned the page the person was already reading into <AccessDenied>, a refusal produced by their own working click. OrgSwitcher now re-resolves the route against the post-switch identity (pageGateRefuses, the same three requirements in the same order as the guard) and, when it no longer holds, lands on the dashboard with a notice naming the page that did not come along. frontend/test/page-access-refusal.test.ts asserts the helper and the guard agree for every declared page, so the two cannot drift."
+          "content": "The gate also carries the nav item's deployment and org rules. A systemOrgOnly page (runner fleet, runner signing keys, cascade outbox, toolchain, ecosystem) is refused outside the system organization, superadmins included, with \"Only available in the system organization\", because every route behind it refuses there too. A page that needs the billing service is refused once the billing probe reports it off. The Ecosystem console's \"either ecosystem permission\" rule is its page gate as well."
+        },
+        {
+          "type": "text",
+          "content": "Switching organizations does not strand you on a refusal. Permissions are per-org, and the switcher used to re-render the same path under the new org's token — so switching while standing on a gated page turned the page the person was already reading into <AccessDenied>, a refusal produced by their own working click. OrgSwitcher now re-resolves the route against the post-switch identity (pageGateRefuses, the same requirements in the same order as the guard) and, when it no longer holds, lands on the dashboard with a notice naming the page that did not come along. frontend/test/page-access-refusal.test.ts asserts the helper and the guard agree for every declared page, so the two cannot drift."
         },
         {
           "type": "text",
@@ -1115,6 +1135,13 @@ export const permissionsTopic: HelpTopic = {
           "type": "text",
           "content": "Accounts are not org-scoped. A user account can belong to many organizations, so members:manage covers a member's role in your organization and removing them from it — not the account itself. Changing a user's username, email or password, and deleting an account, are platform-admin actions (PUT/DELETE /users/:id, both behind step-up on an aal: 2 session). Resetting a member's second factors is an org action, but a two-person one: an owner/admin requests it and a different owner/admin (or a sysadmin) approves it — see Recovery when every factor is lost. An org admin who needs someone locked out removes or deactivates the membership."
         }
+      ],
+      "anchor": "enforcement",
+      "subAnchors": [
+        "assurance-tiers",
+        "route-coverage",
+        "ui-read-gates-deep-links",
+        "entitlements-vs-permissions-in-the-ui"
       ]
     },
     {
@@ -1125,7 +1152,8 @@ export const permissionsTopic: HelpTopic = {
           "type": "text",
           "content": "Access tokens are short-lived (15 min, JWT_EXPIRES_IN) and carry a version: the sum of the user's tokenVersion and claimsVersion. A privilege change (Role edit or assignment, permission change, membership, tier or feature change) bumps claimsVersion, which stales every outstanding access token and costs the person only a silent refresh; a hard revocation (sign-out-everywhere, a password change or reset, an MFA factor reset, a superadmin grant/revoke) bumps tokenVersion, which also kills every refresh token and session. Platform publishes the new version to a Redis-backed revocation store (authrev:tv:<userId>), and requireAuth on every service rejects a token whose version is behind (fail-open if Redis is unavailable — auth then degrades to natural token expiry, never a lockout). See Session validity."
         }
-      ]
+      ],
+      "anchor": "session-invalidation"
     },
     {
       "id": "impersonation-view-as-user",
@@ -1415,6 +1443,10 @@ export const permissionsTopic: HelpTopic = {
           "type": "text",
           "content": "No one — including a sysadmin — can approve their own request."
         }
+      ],
+      "anchor": "impersonation-view-as-user",
+      "subAnchors": [
+        "administrator-access-policy"
       ]
     },
     {
@@ -1736,6 +1768,14 @@ export const permissionsTopic: HelpTopic = {
           "type": "text",
           "content": "Issuing the key is the privileged act, and that is permission-gated: service_accounts:manage + step-up, on the ordinary key-mint route above. The UI for it sits on Settings → Organization → Integrations → Single sign-on, gated on the same permission. See SCIM 2.0 provisioning for the seat, verified-domain, session-revocation and post-downgrade rules."
         }
+      ],
+      "anchor": "managing-roles-via-the-api",
+      "subAnchors": [
+        "idp-group-role-mappings",
+        "invitations",
+        "service-accounts",
+        "automation-service-accounts",
+        "scim-api-scim-v2-a-capability-scope-not-a-permission"
       ]
     },
     {
@@ -1811,6 +1851,10 @@ export const permissionsTopic: HelpTopic = {
           "type": "text",
           "content": "Switching organizations is different. Switching your active organization follows your own memberships: you can switch to any organization you are an active member of, including a separate one. A parent admin may also switch into one of its own teams without being a member, but only while holding team_access:open; without it you administer and view the team from the parent instead."
         }
+      ],
+      "anchor": "teams",
+      "subAnchors": [
+        "cross-organization-reach"
       ]
     },
     {
@@ -1826,7 +1870,8 @@ export const permissionsTopic: HelpTopic = {
             "API Reference — route-level permission requirements"
           ]
         }
-      ]
+      ],
+      "anchor": "related"
     }
   ],
   "sourceDoc": "docs/permissions.md"

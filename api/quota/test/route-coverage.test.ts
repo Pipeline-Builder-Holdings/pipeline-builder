@@ -41,7 +41,7 @@ const EXCEPTIONS: RouteCoverageException[] = [
     method: 'POST',
     path: '/quotas/:orgId/increment',
     waive: 'all',
-    reason: 'Internal S2S counter reserve (#14): `requireInternalCaller` admits only a named internal service — no user token, not even a superadmin\'s — and a usage-counter tick carries no audit value; the ACTION that consumed the quota is audited by its own service.',
+    reason: 'Internal S2S counter reserve: `requireInternalCaller` admits only a named internal service — no user token, not even a superadmin\'s — and a usage-counter tick carries no audit value; the ACTION that consumed the quota is audited by its own service.',
   },
   {
     method: 'POST',
@@ -52,7 +52,7 @@ const EXCEPTIONS: RouteCoverageException[] = [
 ];
 
 /**
- * The INTERNAL routes this service exposes (#14) and the services allowed to
+ * The INTERNAL routes this service exposes and the services allowed to
  * call them — the same list `deploy/*​/k8s/istio-internal-routes.yaml` names, and
  * the ONE place it is written down. `findInternalRouteViolations` checks it
  * against the code in both directions, so a new internal route, or a widened
@@ -77,6 +77,9 @@ const INTERNAL_ROUTES: InternalRouteDeclaration[] = (() => {
     // from. Billing only: the offers
     // scheduler runs there until Phase 5 extracts it.
     { method: 'GET', path: '/quotas/internal/:orgId/profile', callers: ['billing'] },
+    // An offer email's one-click unsubscribe: switches the account's offers off.
+    // Billing only, and it can only turn offers OFF.
+    { method: 'POST', path: '/quotas/internal/:orgId/offers-opt-out', callers: ['billing'] },
     // platform's durable cascade outbox: drop a purged org's quota document (idempotent).
     { method: 'POST', path: '/quotas/internal/orgs/:orgId/purge', callers: ['platform'] },
   ];
@@ -98,6 +101,12 @@ const QUOTA_EXCEPTIONS: QuotaCoverageException[] = [
     path: '/quotas/:orgId/notice-settings',
     waive: 'all',
     reason: 'The root\'s opt-out for the 80%/100% threshold notices — it must stay reachable when the budget is spent (that is exactly when the notices fire), and the quota service meters nothing (see the GET entry).',
+  },
+  {
+    method: 'POST',
+    path: '/quotas/:orgId/notice-webhook-secret',
+    waive: 'all',
+    reason: 'Rotates the threshold webhook\'s signing secret, a settings write like the PUT above: it must stay reachable when the budget is spent, and the quota service meters nothing.',
   },
 ];
 

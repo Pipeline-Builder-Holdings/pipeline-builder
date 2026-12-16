@@ -83,8 +83,10 @@ export function DeployedPipelinesPanel({ canWrite = false }: { canWrite?: boolea
     try {
       const res = await api.listPipelineRegistry({ limit: REGISTRY_PAGE, offset: rows.length });
       if (res.success && res.data) {
-        const seen = new Set(rows.map((r) => r.id));
-        setRows((prev) => [...prev, ...res.data.registry.filter((r) => !seen.has(r.id))]);
+        setRows((prev) => {
+          const seen = new Set(prev.map((r) => r.id));
+          return [...prev, ...res.data.registry.filter((r) => !seen.has(r.id))];
+        });
         setTotal(res.data.pagination?.total ?? total);
       } else {
         setActionError('Failed to load more of the registry');
@@ -96,8 +98,7 @@ export function DeployedPipelinesPanel({ canWrite = false }: { canWrite?: boolea
     }
   };
 
-  // Load once when the panel first opens — single code path via fetchRegistry
-  // (was a duplicated inline fetch that could drift from the callback).
+  // Load once when the panel first opens.
   useEffect(() => {
     if (open && !loaded) void fetchRegistry();
   }, [open, loaded, fetchRegistry]);
@@ -150,11 +151,8 @@ export function DeployedPipelinesPanel({ canWrite = false }: { canWrite?: boolea
           </>
         }
       >
-        {/* Body migrated to <ResourceList> — owns skeleton/empty/error/refresh
-            so this panel can stay focused on the registry-specific row layout
-            and remove-confirm flow. Refresh button + count live in the
-            Disclosure summary above; we hide ResourceList's header entirely
-            (no filter, no refresh) to preserve the existing UX. */}
+        {/* ResourceList owns skeleton/empty/error; the refresh button and count
+            live in the Disclosure summary above, so its own refresh is hidden. */}
         <ErrorAlert message={actionError} onDismiss={() => setActionError(null)} className="mb-2" />
         <ResourceList<RegistryRow>
           variant="inline"

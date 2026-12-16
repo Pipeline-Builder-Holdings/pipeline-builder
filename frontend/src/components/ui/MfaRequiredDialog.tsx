@@ -20,8 +20,6 @@ interface Props {
   onClose: () => void;
 }
 
-const ENROL_HREF = PASSKEY_ENROLMENT_HREF;
-
 /**
  * What the app shows when a route refuses the SESSION for not being MFA-grade
  * — the counterpart to `StepUpModal`, for the refusal that a step-up
@@ -90,7 +88,7 @@ export function MfaRequiredDialog({ code, message, onClose }: Props) {
               type="button"
               variant={needsEnrolment ? 'primary' : 'secondary'}
               className="inline-flex items-center gap-2"
-              onClick={() => { onClose(); void router.push(ENROL_HREF); }}
+              onClick={() => { onClose(); void router.push(PASSKEY_ENROLMENT_HREF); }}
             >
               {(factors?.hasTotp && !factors.passkeyCount) ? <Smartphone className="w-4 h-4" /> : <KeyRound className="w-4 h-4" />}
               {needsEnrolment ? 'Set up two-factor' : 'Manage factors'}

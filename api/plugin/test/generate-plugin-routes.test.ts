@@ -34,10 +34,14 @@ const mockRecordAudit = jest.fn<AnyFn>();
 /** What `resolveOrgModelSelection` picked for the org. */
 const SELECTION = { model: { id: 'model' }, provider: 'anthropic', modelId: 'claude-sonnet-5', keySource: 'platform' };
 const mockResolveOrgModelSelection = jest.fn<AnyFn>(async () => SELECTION);
+const mockGetAvailableProviders = jest.fn<AnyFn>(() => []);
+const mockPlatformDefault = jest.fn<AnyFn>(() => null);
+const mockPlatformModelWindow = jest.fn<AnyFn>(() => ({ state: 'disabled', message: 'm', resumesAt: null, closesAt: null }));
 jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipeline-builder/ai-core', {
   AI_ROUTE_TIMEOUT_MS: 135_000,
   resolveOrgModelSelection: (...a: unknown[]) => mockResolveOrgModelSelection(...a),
-  runWithFailover: async (selection: unknown, attempt: (s: unknown) => Promise<unknown>) => ({ value: await attempt(selection), selection, failedOver: [] }),
+  platformDefault: () => mockPlatformDefault(),
+  platformModelWindow: () => mockPlatformModelWindow(),
   aiUsageAuditDetails: (sel: any, extra: any) => ({ provider: sel.provider, model: sel.modelId, keySource: sel.keySource, quotaSlot: extra.quotaSlot, promptVersion: extra.promptVersion, tokens: extra.usage }),
 }));
 
@@ -47,17 +51,11 @@ const SERVED_BY = { provider: 'anthropic', model: 'claude-sonnet-5' };
 const generated = (over: Record<string, unknown> = {}) => ({
   config: { name: 'x' }, dockerfile: 'FROM node', dockerfileViolations: [], usage: USAGE, servedBy: SERVED_BY, promptVersion: 'plugin-generate@test', ...over,
 });
-/**
- * A streamed generation: `partials` (each reports the provider's response, as
- * the real service's onChunk does), then `final` — or a mid-stream `error`.
- */
+/** A streamed generation: `partials`, then `final` — or a mid-stream `error`. */
 function streamed(final: Record<string, unknown> | null, opts: { partials?: unknown[]; error?: Error } = {}) {
-  return (_request: unknown, call: { onProviderResponse?: () => void }) => ({
+  return () => ({
     partialOutputStream: (async function* () {
-      for (const p of opts.partials ?? []) {
-        call.onProviderResponse?.();
-        yield p;
-      }
+      for (const p of opts.partials ?? []) yield p;
       if (opts.error) throw opts.error;
     })(),
     final: Promise.resolve(final ? { config: { name: final.name }, dockerfile: final.dockerfile, dockerfileViolations: mockDockerfileViolations(String(final.dockerfile)) } : undefined),
@@ -75,7 +73,7 @@ const mockDockerfileViolations = (dockerfile: string) =>
 jest.unstable_mockModule('../src/services/ai-plugin-generation-service.js', () => ({
   AIEmptyOutputError: MockAIEmptyOutputError,
   dockerfileViolations: mockDockerfileViolations,
-  getAvailableProviders: jest.fn(() => []),
+  getAvailableProviders: () => mockGetAvailableProviders(),
   generatePluginConfig: mockGeneratePluginConfig,
   streamPluginConfig: mockStreamPluginConfig,
   PLUGIN_PROMPT_VERSION: 'plugin-generate@test',
@@ -119,7 +117,10 @@ const mockExtendRequestTimeout = (ms: number) => {
   deadlineLayers.push({ ms, handle });
   return handle;
 };
-jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', {
+// The shared settle (api-server `AiGenerationRun`) is the REAL one; its metrics go through the stubbed incCounter/observe.
+jest.unstable_mockModule('@pipeline-builder/api-server', async () => stubModule('@pipeline-builder/api-server', {
+  AiGenerationRun: (await import('@pipeline-builder/api-server/lib/api/ai-generation-run.js')).AiGenerationRun,
+  createAiRequestMetrics: (await import('@pipeline-builder/api-server/lib/api/ai-request-metrics.js')).createAiRequestMetrics,
   extendRequestTimeout: mockExtendRequestTimeout,
   withAiCallReservation: (...a: any[]) => realWithAiCallReservation(...a),
   incCounter: () => undefined,
@@ -137,6 +138,8 @@ jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipe
 
 jest.unstable_mockModule('@pipeline-builder/pipeline-core', () => stubModule('@pipeline-builder/pipeline-core', {
   CoreConstants: { SSE_STREAM_TIMEOUT_MS: 300000 },
+  // api-server's metrics module (loaded by the REAL AiGenerationRun) reads its service name.
+  Config: { getAny: () => ({ serviceName: 'plugin' }) },
 }));
 
 ({ withAiCallReservation: realWithAiCallReservation } = await import('@pipeline-builder/api-server/lib/api/ai-call-reservation.js'));
@@ -148,7 +151,7 @@ const { createGeneratePluginRoutes } = await import('../src/routes/generate-plug
   const { _setAiDraftStoreForTests, createMemoryAiDraftStore } = await import('@pipeline-builder/api-core');
   _setAiDraftStoreForTests({ ...createMemoryAiDraftStore(), crossService: true });
 }
-const { initSSEStream } = await import('@pipeline-builder/api-core');
+const { initSSEStream, handleAIError, validateBody } = await import('@pipeline-builder/api-core');
 
 // -- Helpers ------------------------------------------------------------------
 
@@ -239,7 +242,7 @@ describe('POST /generate — quota reserve auth', () => {
     expect(mockResolveOrgModelSelection).toHaveBeenCalledWith(expect.objectContaining({ orgId: 'org-1', provider: 'anthropic', model: 'claude' }));
     expect(mockGeneratePluginConfig).toHaveBeenCalledWith(
       expect.objectContaining({ prompt: 'make a linter', orgId: 'org-1' }),
-      expect.objectContaining({ selection: SELECTION, signal: expect.any(AbortSignal), onProviderResponse: expect.any(Function) }),
+      expect.objectContaining({ selection: SELECTION, signal: expect.any(AbortSignal) }),
     );
     expect(res.json.mock.calls[0][0].data).toEqual(expect.objectContaining({ usage: USAGE, servedBy: SERVED_BY, promptVersion: 'plugin-generate@test' }));
     expect(auditRows()).toEqual([expect.objectContaining({
@@ -257,8 +260,7 @@ describe('POST /generate — quota reserve auth', () => {
   });
 
   it('keeps the slot when the provider responded before the call failed', async () => {
-    mockGeneratePluginConfig.mockImplementation(async (_r: unknown, call: { onProviderResponse: () => void }) => {
-      call.onProviderResponse();
+    mockGeneratePluginConfig.mockImplementation(async () => {
       throw new Error('stream reset mid-body');
     });
 
@@ -321,10 +323,14 @@ describe('POST /generate/stream — quota reserve auth', () => {
     const res = mockRes();
     await handler(mockReq(), res);
 
-    // No `type:'done'` event, but the stream still terminates cleanly with [DONE].
+    // No draft: the stream ends in the error event (as the JSON route answers),
+    // never a bare [DONE], and the run settles as a failure — the slot still kept.
     expect(mockDecrementQuota).not.toHaveBeenCalled();
-    expect(res.write).toHaveBeenCalledWith('data: [DONE]\n\n');
-    expect(res.end).toHaveBeenCalled();
+    expect(res.write).not.toHaveBeenCalledWith('data: [DONE]\n\n');
+    expect(handleAIError).toHaveBeenLastCalledWith(res, expect.any(MockAIEmptyOutputError), expect.any(String), 'platform');
+    const row = auditRows().at(-1);
+    expect(row.outcome).toBe('failure');
+    expect(row.details.quota.slot).toBe('kept');
   });
 
   // Keep-on-provider-contact: once a partial has streamed the provider was
@@ -465,8 +471,49 @@ describe('POST /generate — BYOK spends no aiCalls unit', () => {
   });
 });
 
+describe('Platform model selection on the plugin routes', () => {
+  beforeEach(() => { jest.clearAllMocks(); });
+
+  it('GET /providers answers the providers, the Platform model default and its window', async () => {
+    const window = { state: 'open', message: null, resumesAt: null, closesAt: '2026-12-14T22:00:00.000Z' };
+    const def = { provider: 'platform-bedrock', model: 'us.anthropic.claude-haiku-5-5', backend: 'bedrock', window };
+    mockGetAvailableProviders.mockReturnValueOnce([{ id: 'platform-bedrock', name: 'Platform model (Amazon Bedrock)', models: [] }]);
+    mockPlatformDefault.mockReturnValueOnce(def);
+    mockPlatformModelWindow.mockReturnValueOnce(window);
+    const res = mockRes();
+    await getHandler('get', '/providers')(mockReq(), res);
+    expect(res.json).toHaveBeenCalledWith({ success: true, data: { providers: [{ id: 'platform-bedrock', name: 'Platform model (Amazon Bedrock)', models: [] }], default: def, window } });
+  });
+
+  it.each(['/generate', '/generate/stream'])('%s forwards the body\'s providerRegion to model selection', async (path) => {
+    (validateBody as jest.Mock<AnyFn>).mockReturnValueOnce({ ok: true, value: { prompt: 'make a linter', provider: 'amazon-bedrock', apiKey: 'k', providerRegion: 'eu-west-1' } });
+    mockGeneratePluginConfig.mockResolvedValue(generated());
+    mockStreamPluginConfig.mockImplementation(streamed({ name: 'x', dockerfile: 'FROM node' }));
+    await getHandler('post', path)(mockReq(), mockRes());
+    expect(mockResolveOrgModelSelection).toHaveBeenCalledWith(expect.objectContaining({ provider: 'amazon-bedrock', apiKey: 'k', region: 'eu-west-1' }));
+  });
+
+  it('audits a provider refusal behind the SDK\'s spent retries by the provider\'s status', async () => {
+    const lastError = Object.assign(new Error('Too many requests'), { statusCode: 429 });
+    mockGeneratePluginConfig.mockRejectedValueOnce(Object.assign(new Error('Failed after 3 attempts'), { name: 'AI_RetryError', lastError }));
+    await getHandler('post', '/generate')(mockReq(), mockRes());
+    expect(auditRows().at(-1).details.errorCode).toBe('provider_429');
+  });
+
+  it.each(['/generate', '/generate/stream'])('%s hands handleAIError whose key failed, undefined before resolution', async (path) => {
+    mockGeneratePluginConfig.mockRejectedValueOnce(Object.assign(new Error('forbidden'), { statusCode: 403 }));
+    mockStreamPluginConfig.mockImplementationOnce(() => { throw Object.assign(new Error('forbidden'), { statusCode: 403 }); });
+    await getHandler('post', path)(mockReq(), mockRes());
+    expect(handleAIError).toHaveBeenLastCalledWith(expect.anything(), expect.any(Error), expect.any(String), 'platform');
+
+    mockResolveOrgModelSelection.mockRejectedValueOnce(Object.assign(new Error('choose an AI provider and key'), { code: 'AI_PROVIDER_REQUIRED', statusCode: 409 }));
+    await getHandler('post', path)(mockReq(), mockRes());
+    expect(handleAIError).toHaveBeenLastCalledWith(expect.anything(), expect.any(Error), expect.any(String), undefined);
+  });
+});
+
 // POST /generate answers once the whole model call is done; the server-wide 25s
-// deadline would answer 503 while a self-hosted model is still working.
+// deadline would answer 503 while a slower model is still working.
 describe('AI route deadline', () => {
   const layerFor = (path: string) => (router as any).stack.find((l: any) => l.route?.path === path && l.route?.methods.post);
 
@@ -475,5 +522,60 @@ describe('AI route deadline', () => {
     expect(deadlineLayers.find((d) => generate.includes(d.handle))?.ms).toBe(135_000);
     const stream = layerFor('/generate/stream').route.stack.map((l: any) => l.handle);
     expect(deadlineLayers.some((d) => stream.includes(d.handle))).toBe(false);
+  });
+});
+
+describe('PIPE-4/13/18: body schema, the violation count on the stream row, usage on a failed settle', () => {
+  const flush = () => new Promise((r) => setImmediate(r));
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockGetServiceAuthHeader.mockReturnValue(SERVICE_TOKEN);
+    mockReserveQuota.mockResolvedValue({ exceeded: false, quota: { type: 'aiCalls', limit: 100, used: 1, remaining: 99, resetAt: '2026-08-01T00:00:00Z' } });
+    mockFindSimilarPlugins.mockResolvedValue(SIMILAR);
+    (initSSEStream as jest.Mock<AnyFn>).mockImplementation(sseFor(false) as AnyFn);
+  });
+
+  it('both routes validate with the plugin body schema, which refuses a pipeline-only previousConfig', async () => {
+    const { AIGeneratePluginBodySchema } = await import('@pipeline-builder/api-core');
+    mockGeneratePluginConfig.mockResolvedValue(generated());
+    mockStreamPluginConfig.mockImplementation(streamed({ dockerfile: 'FROM node\nUSER 1000:1000', name: 'x' }));
+    await getHandler('post', '/generate')(mockReq(), mockRes());
+    await getHandler('post', '/generate/stream')(mockReq(), mockRes());
+    expect((validateBody as jest.Mock<AnyFn>).mock.calls.map((c) => c[1])).toEqual([AIGeneratePluginBodySchema, AIGeneratePluginBodySchema]);
+    expect(AIGeneratePluginBodySchema.safeParse({ prompt: 'make a linter', previousConfig: { stages: [] } }).success).toBe(false);
+  });
+
+  it('a completed stream records how many Dockerfile rules its answer broke, as the JSON route does', async () => {
+    mockStreamPluginConfig.mockImplementation(streamed({ dockerfile: 'FROM node', name: 'x' }));
+    await getHandler('post', '/generate/stream')(mockReq(), mockRes());
+    expect(auditRows().at(-1)).toEqual(expect.objectContaining({ outcome: 'success', details: expect.objectContaining({ dockerfileViolations: 1 }) }));
+  });
+
+  it('an answer the provider produced but that failed parsing still reports the tokens it spent', async () => {
+    const invalid = Object.assign(new Error('cut off at the output cap'), { code: 'AI_OUTPUT_INVALID' });
+    mockGeneratePluginConfig.mockImplementation(async (_req: unknown, call: { onUsage?: (u: Promise<unknown>) => void }) => {
+      call.onUsage?.(Promise.resolve(USAGE));
+      throw invalid;
+    });
+    await getHandler('post', '/generate')(mockReq(), mockRes());
+    await flush();
+    const row = auditRows().at(-1);
+    expect(row.outcome).toBe('failure');
+    expect(row.details.ai.tokens).toEqual(USAGE);
+  });
+
+  it('a stream the client abandoned after the send reports the tokens the provider counted', async () => {
+    (initSSEStream as jest.Mock<AnyFn>).mockImplementation(sseFor(true) as AnyFn);
+    mockStreamPluginConfig.mockImplementation((_req: unknown, call: { onUsage?: (u: Promise<unknown>) => void }) => {
+      const s = streamed({ dockerfile: 'FROM node', name: 'x' })();
+      call.onUsage?.(s.usage);
+      return s;
+    });
+    await getHandler('post', '/generate/stream')(mockReq(), mockRes());
+    await flush();
+    const row = auditRows().at(-1);
+    expect(row.details.aborted).toBe(true);
+    expect(row.details.ai.tokens).toEqual(USAGE);
   });
 });

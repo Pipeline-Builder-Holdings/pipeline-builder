@@ -5,9 +5,7 @@ import type { ReactNode } from 'react';
  *
  * Every status map in the app resolves to one of these — the `src/lib/*` maps
  * (ecosystem, advisories, plugin-reviews, plugin-submissions, compliance) and
- * the per-surface ones alike. Before this it was re-declared verbatim in five
- * files and bypassed by raw Tailwind pairs in a sixth, and the drift was
- * user-visible: `pending` was blue on one page and yellow on another.
+ * the per-surface ones alike, so a status reads the same colour on every page.
  *
  * Conventions, so a new status picks itself: `green` = done/healthy,
  * `red` = failed/blocked, `yellow` = waiting on someone, `blue` = informational,

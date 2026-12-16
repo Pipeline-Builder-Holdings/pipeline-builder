@@ -20,11 +20,13 @@ jest.mock('@/components/ui/Toast', () => require('./helpers/pageMocks').toastMod
 
 const getOrganizationRoles = jest.fn<AnyFn>();
 const removeRoleMember = jest.fn<AnyFn>();
+const updateRole = jest.fn<AnyFn>();
 jest.mock('@/lib/api', () => ({
   __esModule: true,
   default: {
     getOrganizationRoles: (...a: unknown[]) => getOrganizationRoles(...a),
     removeRoleMember: (...a: unknown[]) => removeRoleMember(...a),
+    updateRole: (...a: unknown[]) => updateRole(...a),
   },
 }));
 
@@ -33,7 +35,7 @@ const role = (i: number) => ({
   members: [{ id: `u${i}`, username: `user${i}`, email: `user${i}@x.io` }],
 });
 
-function serve(total: number, pageRoles = [role(1), role(2)]) {
+function serve(total: number, pageRoles: Array<ReturnType<typeof role> & { description?: string }> = [role(1), role(2)]) {
   getOrganizationRoles.mockImplementation(async (_org: string, page: { limit: number; offset: number }) => ({
     success: true,
     data: { roles: pageRoles, pagination: { total, offset: page.offset, limit: page.limit, hasMore: page.offset + page.limit < total } },
@@ -116,5 +118,16 @@ describe('RolesPage', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Remove' })).not.toBeInTheDocument());
     expect(removeRoleMember).toHaveBeenCalledTimes(1);
     expect(removeRoleMember).toHaveBeenCalledWith('org-1', 'r1', 'u1');
+  });
+
+  it('clearing a Role description on edit sends an empty string, which clears it (undefined would keep the old one)', async () => {
+    serve(2, [{ ...role(1), description: 'Old purpose' }]);
+    updateRole.mockResolvedValue({ success: true });
+    render(<RolesPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Role 1' }));
+    fireEvent.change(await screen.findByDisplayValue('Old purpose'), { target: { value: '   ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(updateRole).toHaveBeenCalledTimes(1));
+    expect(updateRole).toHaveBeenCalledWith('org-1', 'r1', { name: 'Role 1', description: '', permissions: [] });
   });
 });

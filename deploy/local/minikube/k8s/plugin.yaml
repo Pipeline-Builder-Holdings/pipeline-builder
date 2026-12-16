@@ -188,6 +188,10 @@ spec:
             # Credentials (DB_PASSWORD, MONGODB_URI, API keys, …) split out of app-env.
             - secretRef:
                 name: app-secrets
+            # The Platform model's settings (deploy/bin/platform-model.sh), for
+            # pipeline, plugin and ask-agent ONLY. LAST, so it wins over app-env.
+            - configMapRef:
+                name: platform-model-env
           env:
             - name: SERVICE_NAME
               value: "plugin"

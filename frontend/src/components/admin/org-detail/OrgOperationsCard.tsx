@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useRouter } from 'next/router';
 import { Download, FileDown, Trash2 } from 'lucide-react';
 import api from '@/lib/api';
@@ -19,6 +19,44 @@ import { formatError } from '@/lib/constants';
 import { triggerBlobDownload } from '@/lib/download';
 import type { OrganizationDetail } from '@/lib/api/domains/organizations-lifecycle';
 
+/** A step-up-gated operation of this card. */
+type OrgOp = 'delete' | 'yaml' | 'export';
+
+/** Each operation's step-up dialog: the question, the action line and what it costs. */
+const OP_DIALOG: Record<OrgOp, { title: (name: string) => string; action: (name: string) => string; details: (name: string) => ReactNode }> = {
+  delete: {
+    title: (name) => `Delete ${name}?`,
+    action: (name) => `Delete organization ${name}`,
+    details: (name) => (
+      <p>
+        <strong className="text-fg">{name}</strong> and its members, pipelines, plugins and settings stop being
+        reachable. It is soft-deleted and restorable from the organizations list until its retention window ends,
+        then purged permanently. Export its data first if you need a copy.
+      </p>
+    ),
+  },
+  export: {
+    title: (name) => `Export ${name}'s data?`,
+    action: (name) => `Export all data for ${name}`,
+    details: (name) => (
+      <p>
+        The file holds every row the platform keeps for <strong className="text-fg">{name}</strong> — members,
+        settings, pipelines and audit events. Store it somewhere safe.
+      </p>
+    ),
+  },
+  yaml: {
+    title: (name) => `Download ${name}'s namespace YAML?`,
+    action: (name) => `Download k8s namespace YAML for ${name}`,
+    details: (name) => (
+      <p>
+        The manifest pins <strong className="text-fg">{name}</strong>&apos;s namespace labels and
+        service-account tokens — treat the file as a credential.
+      </p>
+    ),
+  },
+};
+
 /**
  * Scaffolding + destructive operations for one org: the k8s namespace manifest
  * (step-up — it pins service-account tokens and namespace labels), the GDPR
@@ -28,17 +66,14 @@ import type { OrganizationDetail } from '@/lib/api/domains/organizations-lifecyc
  */
 export function OrgOperationsCard({ org }: { org: OrganizationDetail }) {
   // `orgs:manage`, which is NOT what gets you this page — that is `orgs:read`,
-  // split out of `platform:read` so the read-only job Roles could find an org by
-  // name. Four of the five (Platform Observer, Console Administrator, Support
-  // Agent, Platform Operator) hold the read and not the manage, and this card
-  // offered every one of them a Delete that answered 403. `can` rather than
-  // `hasPermission` so a read-only impersonation is refused too.
+  // which four of the five read-only job Roles (Platform Observer, Console
+  // Administrator, Support Agent, Platform Operator) hold without the manage.
+  // `can` rather than `hasPermission` so a read-only impersonation is refused too.
   const { can, isSuperAdmin } = useAuthGuard();
   const mayManage = can('orgs:manage');
-  // The other two have their own gates. The export of ANOTHER org passes
-  // platform's `canManageOrgScope` only for a Super Admin; the namespace YAML is
-  // system org + `platform:read`. Offered to anyone else, each took a step-up
-  // factor and then answered 403.
+  // The other two have their own gates, checked before the step-up is spent: the
+  // export of ANOTHER org passes platform's `canManageOrgScope` only for a Super
+  // Admin; the namespace YAML is system org + `platform:read`.
   const mayExport = isSuperAdmin;
   const mayYaml = can('platform:read');
   // A root with live teams cannot be deleted — the backend refuses (400) so the
@@ -52,7 +87,7 @@ export function OrgOperationsCard({ org }: { org: OrganizationDetail }) {
   const [error, setError] = useState<string | null>(null);
   // All three operations are step-up gated, so each is ONE dialog that states
   // what it costs and takes the factor — no confirm modal in front of it.
-  const [pendingOp, setPendingOp] = useState<'delete' | 'yaml' | 'export' | null>(null);
+  const [pendingOp, setPendingOp] = useState<OrgOp | null>(null);
 
   // GDPR portability dump. The endpoint streams raw JSON (not an ApiResponse
   // envelope); the client method returns the body text, saved here as a file.
@@ -160,27 +195,9 @@ export function OrgOperationsCard({ org }: { org: OrganizationDetail }) {
           a second modal for the same click. */}
       {pendingOp && (
         <StepUpModal
-          title={pendingOp === 'delete' ? `Delete ${org.name}?`
-            : pendingOp === 'export' ? `Export ${org.name}'s data?` : `Download ${org.name}'s namespace YAML?`}
-          action={pendingOp === 'delete' ? `Delete organization ${org.name}`
-            : pendingOp === 'export' ? `Export all data for ${org.name}` : `Download k8s namespace YAML for ${org.name}`}
-          details={pendingOp === 'delete' ? (
-            <p>
-              <strong className="text-fg">{org.name}</strong> and its members, pipelines, plugins and settings stop being
-              reachable. It is soft-deleted and restorable from the organizations list until its retention window ends,
-              then purged permanently. Export its data first if you need a copy.
-            </p>
-          ) : pendingOp === 'export' ? (
-            <p>
-              The file holds every row the platform keeps for <strong className="text-fg">{org.name}</strong> — members,
-              settings, pipelines and audit events. Store it somewhere safe.
-            </p>
-          ) : (
-            <p>
-              The manifest pins <strong className="text-fg">{org.name}</strong>&apos;s namespace labels and
-              service-account tokens — treat the file as a credential.
-            </p>
-          )}
+          title={OP_DIALOG[pendingOp].title(org.name)}
+          action={OP_DIALOG[pendingOp].action(org.name)}
+          details={OP_DIALOG[pendingOp].details(org.name)}
           onConfirmed={onStepUpConfirmed}
           onClose={() => setPendingOp(null)}
         />

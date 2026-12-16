@@ -321,6 +321,13 @@ different fix:
 | `no-context` | A caller outside `runWithTenantContext` | A wiring bug. The primary path's `RLS_CONTEXT_MODE` guard will name the call site |
 | `may-have-written` | This request wrote, or its org wrote inside the pin TTL | Correct behaviour. If it dominates, `DB_READ_WRITE_PIN_TTL_SECONDS` is too long for the traffic |
 
+**What is routed.** Every CrudService list read (`find`, `findFirst`,
+`findPaginated`, `count`, `findDeleted`) and every report read (the shared
+`report()` helper, DORA, flaky stages, last deploy, plugin runtime, analytics,
+delivery, security) goes through the read path and never marks the request as
+having written, so a plain `GET` does not set the org's write pin. `findById`
+stays on the primary on purpose: it is the read half of update / delete.
+
 **`postgres_replica_lag_seconds` has no series at all** has TWO causes, and they
 need opposite responses:
 

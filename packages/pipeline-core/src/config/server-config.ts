@@ -70,7 +70,7 @@ export function loadServerConfig(): ServerConfig {
  * `Origin` header — `scheme://host[:port]`, lower-case host, no default port, no
  * path — so each value is stored in exactly that form. A `PLATFORM_BASE_URL`
  * served under a path (`https://app.example.com/platform/`) or with an explicit
- * default port used to allow an origin no browser sends, failing every
+ * default port would otherwise allow an origin no browser sends, failing every
  * credentialed request. An explicit `CORS_ORIGIN` entry must already BE an
  * http(s) origin (a trailing `/` is fine; a path, query or other scheme throws),
  * as platform's own `CORS_ORIGIN` parse requires; `*` passes through for

@@ -45,6 +45,7 @@ let mockAal: 1 | 2 = 1;
 jest.mock('@/hooks/useSessionAssurance', () => ({ __esModule: true, useSessionAssurance: () => mockAal }));
 
 import CreatePipelineModal from '@/components/pipeline/CreatePipelineModal';
+import { platformAvailable, platformDisabled } from './helpers/aiProviderFixtures';
 
 const ARN = 'arn:aws:codeconnections:us-east-1:123456789012:connection/0a1b2c3d-aaaa-bbbb-cccc-111122223333';
 const GENERATED = {
@@ -88,8 +89,8 @@ beforeEach(() => {
   clearQueryCache();
   mockAal = 1;
   mockAuthGuard({ can: () => true });
-  apiFn('getAIProviders').mockResolvedValue({ success: true, data: { providers: [{ id: 'anthropic', name: 'Anthropic', models: [{ id: 'm1', name: 'M1' }] }], default: { provider: 'anthropic', model: 'm1', available: true, configured: false } } });
-  apiFn('getAskProviders').mockResolvedValue({ success: true, data: { providers: [] } });
+  apiFn('getAIProviders').mockResolvedValue(platformAvailable([{ id: 'm1', name: 'M1' }]));
+  apiFn('getAskProviders').mockResolvedValue(platformDisabled());
   apiFn('getOrgAIConfig').mockResolvedValue({ success: true, data: { providers: {}, aiEnabled: true } });
   apiFn('getPipelineIdentity').mockResolvedValue({ success: true, data: { organization: 'acme' } });
   apiFn('validatePipeline').mockResolvedValue({ success: true, data: VALID });
@@ -151,7 +152,7 @@ describe('the Git URL review', () => {
     fireEvent.change(screen.getByLabelText(/Source connection/), { target: { value: ARN } });
     fireEvent.click(screen.getByRole('button', { name: 'Regenerate with these' }));
     await waitFor(() => expect(apiFn('streamPipelineFromUrl')).toHaveBeenCalledTimes(2));
-    expect(at(apiFn('streamPipelineFromUrl').mock.calls, 1)).toEqual(['https://github.com/acme/web', 'anthropic', 'm1', expect.objectContaining({
+    expect(at(apiFn('streamPipelineFromUrl').mock.calls, 1)).toEqual(['https://github.com/acme/web', 'platform-bedrock', 'm1', expect.objectContaining({
       branch: 'main', subdirectory: 'services/api', runOnPush: true, connectionArn: ARN,
     })]);
   });
@@ -400,7 +401,7 @@ describe('Edit JSON and Refine', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Refine' }));
     await waitFor(() => expect(apiFn('streamPipelineFromPrompt')).toHaveBeenCalledTimes(1));
     const [prompt, provider, model, opts] = at(apiFn('streamPipelineFromPrompt').mock.calls, 0) as [string, string, string, { previousConfig: Record<string, unknown> }];
-    expect([prompt, provider, model]).toEqual(['drop the test stage', 'anthropic', 'm1']);
+    expect([prompt, provider, model]).toEqual(['drop the test stage', 'platform-bedrock', 'm1']);
     expect(opts.previousConfig).toMatchObject({ project: 'web', synth: { source: { options: { connectionArn: ARN } } } });
     await waitFor(() => expect(screen.getByRole('button', { name: 'Create only' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: 'Create only' }));

@@ -39,6 +39,12 @@ const EXCEPTIONS: RouteCoverageException[] = [
     waive: 'audit',
     reason: 'An AI-draft outcome counter (accepted / edited / discarded) for the AI usage report. It must never be attributable to a person, and every audit row carries its actor — so it is counted per org and feature in the quota service\'s draft-outcome buckets instead. It changes no tenant state.',
   },
+  {
+    method: 'POST',
+    path: '/internal/bedrock/model/:modelId/:operation',
+    waive: 'audit',
+    reason: 'The Bedrock proxy relays one Platform model call for plugin (aws/ec2) or message (offers sentiment), its only callers. It changes no state; what it serves is accounted where it runs — plugin\'s GenerationRun audits its generation — and every call is counted on the caller\'s ai_requests_total.',
+  },
 ];
 
 /**
@@ -105,9 +111,7 @@ describe('ask-agent route coverage', () => {
   // tenant-scoped token, so this is the second half of an AND: the claim-only
   // org check costs nothing per request and does not depend on confinement
   // being applied correctly at every minting site.
-  //
-  // This assertion used to run in only two services, which is exactly how the
-  // platform-operations permissions arrived without it. No exception list.
+  // No exception list.
   it('guards every system-org-only route to the system org with aal2', () => {
     expect(findSystemOrgGuardViolations(table)).toEqual([]);
   });

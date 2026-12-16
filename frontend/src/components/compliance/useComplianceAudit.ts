@@ -8,6 +8,7 @@ import { localDayEndIso, localDayStartIso } from '@/lib/local-day';
 import type { PaginationState } from '@/components/ui/Pagination';
 import { usePagination } from '@/hooks/usePagination';
 import type { ComplianceAuditEntry } from '@/types/compliance';
+import { useResetOnChange } from '@/hooks/useResetOnChange';
 
 interface ComplianceAuditFilters {
   target: string;
@@ -21,6 +22,9 @@ interface ComplianceAuditFilters {
 
 export interface UseComplianceAuditResult {
   entries: ComplianceAuditEntry[];
+  /** False until the first read settles — until then `entries` is no claim
+   *  that the log is empty. */
+  loaded: boolean;
   /** A failed fetch surfaces here so the caller can show a retry banner. */
   error: string | null;
   filters: ComplianceAuditFilters;
@@ -48,6 +52,7 @@ export interface UseComplianceAuditResult {
 export function useComplianceAudit(): UseComplianceAuditResult {
   const [entries, setEntries] = useState<ComplianceAuditEntry[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
 
   const [target, setTarget] = useState('');
   const [result, setResult] = useState('');
@@ -64,11 +69,7 @@ export function useComplianceAudit(): UseComplianceAuditResult {
   // request. (Resetting in an effect would first fetch the new filters at the
   // stale offset, which is what the ref choreography here used to work around.)
   const filterKey = [target, result, action, dateFrom, dateTo].join('\u0000');
-  const [shownFilterKey, setShownFilterKey] = useState(filterKey);
-  if (shownFilterKey !== filterKey) {
-    setShownFilterKey(filterKey);
-    reset();
-  }
+  useResetOnChange(filterKey, reset);
 
   // Monotonic guard: driven by five filters + pagination + retry, an older
   // in-flight response could otherwise resolve last and overwrite the current
@@ -95,8 +96,11 @@ export function useComplianceAudit(): UseComplianceAuditResult {
         } else {
           setError(res.message || 'Failed to load audit log');
         }
+        setLoaded(true);
       } catch (err) {
-        if (genRef.current === gen) setError(formatError(err, 'Failed to load audit log'));
+        if (genRef.current !== gen) return;
+        setError(formatError(err, 'Failed to load audit log'));
+        setLoaded(true);
       }
     })();
     // Invalidate the in-flight read on unmount too, so a late answer can't
@@ -108,6 +112,7 @@ export function useComplianceAudit(): UseComplianceAuditResult {
 
   return {
     entries,
+    loaded,
     error,
     filters: { target, result, action, dateFrom, dateTo },
     setTarget,

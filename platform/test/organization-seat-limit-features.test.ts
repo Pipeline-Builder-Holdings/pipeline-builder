@@ -47,6 +47,7 @@ jest.unstable_mockModule('../src/services/index.js', () => ({
   },
   orgHierarchyService: {},
   changedAiProviderFields: () => [],
+  changedAiProviderRegions: () => ({}),
 }));
 
 jest.unstable_mockModule('../src/services/org-cascade-service.js', () => ({

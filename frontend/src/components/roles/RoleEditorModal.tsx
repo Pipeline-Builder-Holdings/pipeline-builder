@@ -1,11 +1,8 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// The NARROW entry point, not the barrel. `@pipeline-builder/api-core` pulls in
-// `utils/ssrf.js`, which imports `dns/promises`, `http`, `https` and `net` — so
-// the barrel cannot be bundled for the browser, and `next build` fails with
-// "Module not found: Can't resolve 'dns/promises'" while jest, which runs in
-// Node, passes. Every other frontend consumer of the catalog uses this path.
+// The narrow entry point, not the barrel: the api-core barrel imports Node-only
+// modules (`dns/promises`, `http`, `net`) and cannot be bundled for the browser.
 import { ORG_ASSIGNABLE_CATEGORIES, ROLE_TEMPLATES } from '@pipeline-builder/api-core/permissions';
 import { Modal } from '@/components/ui/Modal';
 import { ModalFooter } from '@/components/ui/ModalFooter';
@@ -42,11 +39,7 @@ interface Props {
 
 /**
  * Create / edit a custom Role: name, description, and the permission picker.
- *
- * Extracted from the Roles page (now `src/components/roles/RolesTab.tsx`), where it was 82 lines of inline
- * JSX at the bottom of a 570-line page — below the list, the handlers and the
- * delete modal, so the page's shape was hidden by its biggest leaf. The page
- * still owns the form state; this renders it.
+ * The Roles tab owns the form state; this renders it.
  *
  * The picker lists `ORG_ASSIGNABLE_CATEGORIES`, which is the catalog MINUS the
  * superadmin-only and system-org-only permissions — a custom Role may never
@@ -83,12 +76,9 @@ export function RoleEditorModal({
       }
     >
       <div className="space-y-4">
-        {/* START FROM A JOB, not from 37 checkboxes.
-            An org seeds Member (15 permissions), Team Lead's template (17) and
-            Admin (everything), so promoting anyone past "author and read" used to
-            mean selecting from the full catalog by hand — and the safe-looking
-            shortcut was to grant Admin. These are the jobs, pre-selected; the
-            result is an ordinary custom Role the org owns and can edit. */}
+        {/* Start from a job, not from the full catalog: each template is a
+            pre-selected job; the result is an ordinary custom Role the org owns
+            and can edit. */}
         {!editingName && onApplyTemplate && (
           <div className="rounded-lg border border-default bg-surface-muted p-2.5">
             <p className="text-2xs font-semibold uppercase tracking-wide text-fg-muted">Start from a job</p>

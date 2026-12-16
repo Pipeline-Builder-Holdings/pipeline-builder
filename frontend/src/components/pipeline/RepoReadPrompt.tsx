@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useId } from 'react';
-import type { SourceOptionsUnavailableReason } from '@pipeline-builder/api-core/pipeline-runners';
 import { SOURCE_CONNECTION_PROVIDERS, type SourceConnectionDto } from '@pipeline-builder/api-core/pipeline-source';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
-import { storedTokenOffered, type RepoReadBlock } from '@/hooks/internal/useRepoAnalysis';
+import type { RepoReadBlock } from '@/hooks/internal/useRepoAnalysis';
+import { storedTokenOffered, storedTokenUnavailable, type StoredTokenChoice } from './stored-token';
 
 /** How Generate from Git reads a repository it couldn't read anonymously. */
 export type RepoReadMode = 'stored_token' | 'connection' | 'token' | 'skip';
@@ -15,29 +15,6 @@ export type RepoReadMode = 'stored_token' | 'connection' | 'token' | 'skip';
 export interface ConnectionReadProblem {
   message: string;
 }
-
-/**
- * Whether the org's stored GitHub token can read the repository — the
- * REPOSITORY_NOT_ACCESSIBLE answer's `details.storedToken` (github.com only):
- * a pipeline runner can read with it, or why none can.
- */
-export interface StoredTokenChoice {
-  available: boolean;
-  reason?: string;
-}
-
-/**
- * Why the stored GitHub token can't read the repository (the server's
- * `details.storedToken.reason`).
- * (`runner_choice_required` keeps the choice: see `chooseRunnerCopy`.)
- */
-const STORED_TOKEN_UNAVAILABLE_COPY: Readonly<Record<Exclude<SourceOptionsUnavailableReason, 'runner_choice_required'> | 'token_missing', string>> = {
-  no_runner: 'No account connector can read with the stored GitHub token yet.',
-  runner_unreachable: "The account connector that reads with the stored GitHub token can't be reached right now.",
-  team_deploys_not_shared: "The account connector that holds the stored GitHub token isn't shared with your team.",
-  rate_limited: 'Too many connector lookups right now — paste a token, or try again in a minute.',
-  token_missing: 'No GitHub token is stored for your organization yet.',
-};
 
 /** The question, by why it is asked. */
 const LEGEND: Readonly<Record<RepoReadBlock['kind'], string>> = {
@@ -124,9 +101,7 @@ export function RepoReadPrompt({
       : 'Several account connectors can read it — choose one under "Deploy with", then Generate again. "Deploy with" lists them once there is a draft: generate without inspecting first if there is none yet.')
     : null;
   // Why the stored token isn't a choice (only where it would have been one).
-  const unavailable = storedToken && !storedTokenOffered(storedToken) && storedToken.reason
-    ? STORED_TOKEN_UNAVAILABLE_COPY[storedToken.reason as keyof typeof STORED_TOKEN_UNAVAILABLE_COPY] ?? null
-    : null;
+  const unavailable = storedTokenUnavailable(storedToken);
   const radio = (value: RepoReadMode, label: string) => (
     <label className="flex items-center gap-2 text-sm">
       <input type="radio" name={name} value={value} checked={mode === value} onChange={() => onModeChange(value)} disabled={disabled} />

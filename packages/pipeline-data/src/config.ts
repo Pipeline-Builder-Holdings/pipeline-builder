@@ -105,6 +105,14 @@ export interface PipelineDataConfig {
     readonly rlsContextMode: RlsContextMode;
     /** Per-statement timeout inside every tenant transaction, ms; `0` disables, a negative value throws (`DB_STATEMENT_TIMEOUT_MS`). */
     readonly statementTimeoutMs: number;
+    /**
+     * `idle_in_transaction_session_timeout` inside every tenant transaction, ms; `0` disables, a negative
+     * value throws (`DB_IDLE_IN_TX_TIMEOUT_MS`). Ends a transaction left open while its handler awaits
+     * something that is not SQL, so it cannot hold a pooled connection and its locks indefinitely.
+     */
+    readonly idleInTransactionTimeoutMs: number;
+    /** `lock_timeout` inside every tenant transaction, ms; `0` disables, a negative value throws (`DB_LOCK_TIMEOUT_MS`). */
+    readonly lockTimeoutMs: number;
   };
   /** The anonymous public plugin directory's view-only pool. Read per access. */
   readonly publicReader: {
@@ -183,6 +191,8 @@ export const pipelineDataConfig: PipelineDataConfig = {
     // throws naming the variable (read at boot by readEveryPipelineDataSetting,
     // so it refuses the start).
     get statementTimeoutMs() { return envIntStrict('DB_STATEMENT_TIMEOUT_MS', 30_000, { min: 0, max: MAX_TIMER_MS }); },
+    get idleInTransactionTimeoutMs() { return envIntStrict('DB_IDLE_IN_TX_TIMEOUT_MS', 60_000, { min: 0, max: MAX_TIMER_MS }); },
+    get lockTimeoutMs() { return envIntStrict('DB_LOCK_TIMEOUT_MS', 10_000, { min: 0, max: MAX_TIMER_MS }); },
   },
   publicReader: {
     get password() { return process.env.ECOSYSTEM_PUBLIC_READER_PASSWORD ?? ''; },

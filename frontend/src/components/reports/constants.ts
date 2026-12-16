@@ -15,3 +15,7 @@ export const CFR_ELEVATED_PCT = 30;
 /** Sparkline bar-height floors (% of track) so tiny/zero buckets stay visible. */
 export const SPARKLINE_MIN_BAR_PCT = 6;
 export const SPARKLINE_ZERO_BAR_PCT = 2;
+
+/** Success-rate (%) bands the pipeline reports colour by: at or above GOOD is green, at or above FAIR amber, below red. */
+export const SUCCESS_GOOD_PCT = 90;
+export const SUCCESS_FAIR_PCT = 70;

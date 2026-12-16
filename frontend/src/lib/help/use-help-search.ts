@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { loadHelpGroups, type HelpTopicGroup } from '.';
 import { searchHelp, type HelpSearchResult } from './search';
 import { useHelpSearchMiss } from './use-search-miss';
@@ -15,8 +15,14 @@ export interface HelpSearch {
   results: HelpSearchResult[];
   /** Whether to show results instead of the category browse. */
   searching: boolean;
-  /** False while the corpus is still loading. */
-  ready: boolean;
+  /**
+   * The corpus failed to load (a chunk import rejected — deploy skew, a flaky
+   * network, a 502). Callers render a Retry instead of skeletons, which would
+   * otherwise spin forever. Null while loading and once loaded.
+   */
+  error: Error | null;
+  /** Load the corpus again after {@link error}. */
+  retry: () => void;
 }
 
 /**
@@ -39,20 +45,35 @@ export interface HelpSearch {
  */
 export function useHelpSearch(query: string): HelpSearch {
   const [groups, setGroups] = useState<HelpTopicGroup[] | null>(null);
+  const [error, setError] = useState<Error | null>(null);
+  // Bumped by `retry` to re-run the load effect. `loadHelpGroups` drops its
+  // memo on a rejection, so the re-run really fetches again.
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let alive = true;
-    void loadHelpGroups().then((g) => { if (alive) setGroups(g); });
+    loadHelpGroups().then(
+      (g) => { if (alive) setGroups(g); },
+      (err: unknown) => { if (alive) setError(err instanceof Error ? err : new Error(String(err))); },
+    );
     return () => { alive = false; };
+  }, [attempt]);
+
+  const retry = useCallback(() => {
+    setError(null);
+    setAttempt((n) => n + 1);
   }, []);
 
   const topics = useMemo(() => (groups ?? []).flatMap((g) => g.topics), [groups]);
-  const results = useMemo(() => searchHelp(topics, query), [topics, query]);
+  // Searched on the DEFERRED query: the corpus is megabytes, and ranking it on
+  // the urgent render made every keystroke wait for the search to finish.
+  const deferredQuery = useDeferredValue(query);
+  const results = useMemo(() => searchHelp(topics, deferredQuery), [topics, deferredQuery]);
   const ready = groups !== null;
 
   // Gated on `ready`: while the corpus is still arriving every query matches
   // nothing, and reporting that would blame the docs for a slow network.
-  useHelpSearchMiss(query, results.length, ready);
+  useHelpSearchMiss(deferredQuery, results.length, ready);
 
-  return { groups, topics, results, searching: query.trim().length > 0, ready };
+  return { groups, topics, results, searching: query.trim().length > 0, error, retry };
 }

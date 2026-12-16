@@ -206,6 +206,11 @@ export enum ErrorCode {
   /** A request with the same Idempotency-Key is still being processed. Retry
    *  shortly: the original's answer is then replayed. Never a business conflict. */
   IDEMPOTENCY_IN_PROGRESS = 'IDEMPOTENCY_IN_PROGRESS',
+  /** An AI request named no provider while the Platform model is unavailable
+   *  (disabled, or outside its schedule window): there is no default, and an org's
+   *  saved keys are never picked implicitly. Choose a provider (and key). When the
+   *  model is merely scheduled off, `details.resumesAt` is when it is back (ISO). */
+  AI_PROVIDER_REQUIRED = 'AI_PROVIDER_REQUIRED',
   /** A plugin image's cosign signature (or its signed SBOM attestation) did
    *  not verify against the platform's plugin-signing key — the registry
    *  content no longer matches what the platform built and signed. */
@@ -360,14 +365,61 @@ export enum ErrorCode {
   // Bad gateway (502)
   /** The AI model answered, but its answer is not a usable structured result: it
    *  was cut off at the output limit, was not valid JSON, or did not match the
-   *  requested format — or the prompt cannot fit the model's context window.
+   *  requested format, or was empty.
    *  `details.reason`: `truncated` \| `invalid-json` \| `schema-mismatch` \|
-   *  `no-output` \| `context-overflow`. */
+   *  `no-output`. */
   AI_OUTPUT_INVALID = 'AI_OUTPUT_INVALID',
 
   // Service unavailable (503)
   SERVICE_UNAVAILABLE = 'SERVICE_UNAVAILABLE',
+  /** A request named the Platform model outside its schedule window. Comes back by
+   *  itself at `details.resumesAt` (ISO); a BYOK provider still works meanwhile. */
+  PLATFORM_MODEL_SCHEDULED_OFF = 'PLATFORM_MODEL_SCHEDULED_OFF',
+  /** Ask was asked a question outside its own schedule window (`ASK_AGENT_SCHEDULE_*`),
+   *  whatever the provider or key. Comes back by itself at `details.resumesAt` (ISO);
+   *  help topics stay available meanwhile. */
+  ASK_SCHEDULED_OFF = 'ASK_SCHEDULED_OFF',
   COMPLIANCE_SERVICE_UNAVAILABLE = 'COMPLIANCE_SERVICE_UNAVAILABLE',
+  /** This deployment turned Ask off (`ASK_AGENT_ENABLED=false` on ask-agent): no
+   *  question is taken, whatever the provider or key. Help topics stay. */
+  ASK_DISABLED = 'ASK_DISABLED',
+  /** An AI-generated plugin deploy (`POST /plugins/deploy-generated`) whose
+   *  Dockerfile or commands break the catalog's plugin rules (422).
+   *  `details.violations` lists them. Nothing is reserved or built. */
+  PLUGIN_LINT_FAILED = 'PLUGIN_LINT_FAILED',
+  /** A runner deploy of a pipeline whose steps reference plugins that don't
+   *  resolve for the org, or that the org may not use (409). `details.unresolved`
+   *  and `details.refusals` name the steps. Nothing is queued. */
+  PIPELINE_PLUGINS_UNRESOLVED = 'PIPELINE_PLUGINS_UNRESOLVED',
+  /** A plugin build cancel for a job that already finished, failed or was
+   *  cancelled (409). `details.state` is the job's state. */
+  PLUGIN_BUILD_NOT_CANCELLABLE = 'PLUGIN_BUILD_NOT_CANCELLABLE',
+  /** A plugin build stopped because its org cancelled it (`POST /plugins/queue/:jobId/cancel`
+   *  on a running build). Terminal: the slot is refunded and the build is not retried. */
+  PLUGIN_BUILD_CANCELLED = 'PLUGIN_BUILD_CANCELLED',
+  /** An org AI key test (`POST /organization/ai-config/test`): the provider refused
+   *  the key, or the key cannot use the requested model (422). */
+  AI_KEY_INVALID = 'AI_KEY_INVALID',
+  /** An org AI key test could not reach the provider, or it throttled / failed (502). */
+  AI_PROVIDER_UNAVAILABLE = 'AI_PROVIDER_UNAVAILABLE',
+  /** A team tried to turn AI on while an ancestor org has it off (409). */
+  ORG_AI_DISABLED_BY_PARENT = 'ORG_AI_DISABLED_BY_PARENT',
+  /** An org's saved AI provider key could not be decrypted (a revoked or disabled
+   *  per-org KMS key, a corrupt blob); re-save it (409). */
+  ORG_AI_KEY_UNREADABLE = 'ORG_AI_KEY_UNREADABLE',
+  /** An AI provider key with whitespace or control characters, or too short (400). */
+  ORG_AI_KEY_INVALID = 'ORG_AI_KEY_INVALID',
+  /** An Idempotency-Key was reused with a DIFFERENT request body on the same
+   *  endpoint (422). The original's answer is not replayed and the mutation is
+   *  not run again: send a new key for a new request. */
+  IDEMPOTENCY_KEY_REUSED = 'IDEMPOTENCY_KEY_REUSED',
+  /** A pipeline's operations metadata (schedule, notification topic, KMS key, retention, variables) would fail its deploy. */
+  PIPELINE_OPERATIONS_INVALID = 'PIPELINE_OPERATIONS_INVALID',
+  /** A pipeline has more stages, or a stage more steps, than CodePipeline allows. */
+  PIPELINE_LIMIT_EXCEEDED = 'PIPELINE_LIMIT_EXCEEDED',
+  /** A bare plugin-build job id that names a visible job in several tier queues (409);
+   *  `details.tiers` lists them — retry with `?tier=`. */
+  AMBIGUOUS_JOB_ID = 'AMBIGUOUS_JOB_ID',
 }
 
 /**
@@ -434,6 +486,7 @@ export const ErrorCodeStatus: Record<ErrorCode, number> = {
   [ErrorCode.STEP_EXEMPTION_HUMAN_REQUIRED]: 403,
   [ErrorCode.STEP_EXEMPTION_STALE]: 409,
   [ErrorCode.TOOLCHAIN_NO_DEFAULT]: 409,
+  [ErrorCode.AI_PROVIDER_REQUIRED]: 409,
   [ErrorCode.TOOLCHAIN_DEFAULT_REQUIRED]: 409,
   [ErrorCode.TOOLCHAIN_DEFAULT_NOT_DEPRECATABLE]: 409,
   [ErrorCode.TOOLCHAIN_DEFAULT_CHANGED]: 409,
@@ -507,7 +560,23 @@ export const ErrorCodeStatus: Record<ErrorCode, number> = {
   [ErrorCode.NOT_IMPLEMENTED]: 501,
   [ErrorCode.AI_OUTPUT_INVALID]: 502,
   [ErrorCode.SERVICE_UNAVAILABLE]: 503,
+  [ErrorCode.PLATFORM_MODEL_SCHEDULED_OFF]: 503,
+  [ErrorCode.ASK_SCHEDULED_OFF]: 503,
   [ErrorCode.COMPLIANCE_SERVICE_UNAVAILABLE]: 503,
+  [ErrorCode.ASK_DISABLED]: 503,
+  [ErrorCode.PLUGIN_LINT_FAILED]: 422,
+  [ErrorCode.PIPELINE_PLUGINS_UNRESOLVED]: 409,
+  [ErrorCode.PLUGIN_BUILD_NOT_CANCELLABLE]: 409,
+  [ErrorCode.PLUGIN_BUILD_CANCELLED]: 409,
+  [ErrorCode.AI_KEY_INVALID]: 422,
+  [ErrorCode.AI_PROVIDER_UNAVAILABLE]: 502,
+  [ErrorCode.ORG_AI_DISABLED_BY_PARENT]: 409,
+  [ErrorCode.ORG_AI_KEY_UNREADABLE]: 409,
+  [ErrorCode.ORG_AI_KEY_INVALID]: 400,
+  [ErrorCode.IDEMPOTENCY_KEY_REUSED]: 422,
+  [ErrorCode.PIPELINE_OPERATIONS_INVALID]: 400,
+  [ErrorCode.PIPELINE_LIMIT_EXCEEDED]: 400,
+  [ErrorCode.AMBIGUOUS_JOB_ID]: 409,
 };
 
 /**

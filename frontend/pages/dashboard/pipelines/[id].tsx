@@ -227,7 +227,7 @@ function PipelineDetail({ id }: { id: string }) {
 
       {pipeline && (
         <>
-        <TabBar items={[...DETAIL_TABS]} activeId={activeTab} onSelect={(tabId) => changeTab(tabId as DetailTab)} className="mb-4" />
+        <TabBar ariaLabel="Pipeline sections" items={[...DETAIL_TABS]} activeId={activeTab} onSelect={(tabId) => changeTab(tabId as DetailTab)} className="mb-4" />
 
         {activeTab === 'overview' && (
           <PipelineOverviewTab

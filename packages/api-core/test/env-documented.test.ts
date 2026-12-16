@@ -67,7 +67,7 @@ function walk(dir: string, out: string[] = []): string[] {
 /** `envInt('NAME'` / `envBool("NAME"` / `envStr('NAME'` — literal names only.
  *  A computed name (`PLAN_TIER_${tier}_PLUGINS`) can't be checked statically;
  *  those families are documented as a pattern instead. */
-const READER = /\benv(?:Int|Bool|Str|Float|List|OneOf)(?:Strict)?\(\s*['"]([A-Z][A-Z0-9_]*)['"]/g;
+const READER = /\benv(?:Int|Bool|Str|Float|List|OneOf)(?:Strict|Exact)?\(\s*['"]([A-Z][A-Z0-9_]*)['"]/g;
 
 function collectEnvVars(): Map<string, string[]> {
   const found = new Map<string, string[]>();
@@ -163,11 +163,9 @@ function withoutComments(text: string): string {
  * and no deployment writes them into `.env`.
  */
 const SET_BY_RUNTIME = new Set([
-  // The AWS SDK credential/region chain, read to detect whether a keyless
-  // provider can authenticate (see ai-core's provider registry).
-  'AWS_ACCESS_KEY_ID', 'AWS_DEFAULT_REGION', 'AWS_PROFILE',
-  'AWS_CONTAINER_CREDENTIALS_FULL_URI', 'AWS_CONTAINER_CREDENTIALS_RELATIVE_URI',
-  'AWS_WEB_IDENTITY_TOKEN_FILE',
+  // The AWS SDK's region fallback, read for the Platform model on Bedrock
+  // (ai-core config) when AWS_REGION is unset.
+  'AWS_DEFAULT_REGION',
   // Set by the Lambda runtime; read to detect that we are inside one.
   'AWS_LAMBDA_FUNCTION_NAME',
   // Set by the container runtime (the pod name in Kubernetes); read only to

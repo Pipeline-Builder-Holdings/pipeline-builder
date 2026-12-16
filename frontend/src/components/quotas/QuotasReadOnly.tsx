@@ -4,31 +4,30 @@
 import Link from 'next/link';
 import { AlertTriangle } from 'lucide-react';
 import { TabbedLayout as DashboardLayout } from '@/components/ui/TabbedPage';
-import { Card } from '@/components/ui/Card';
 import { RetryError } from '@/components/ui/RetryError';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
-import type { OrgQuotaResponse, QuotaType } from '@/types';
+import { DISPLAYED_QUOTA_TYPES, type OrgQuotaResponse, type QuotaType } from '@/types';
 import { QUOTA_TYPE_LABEL } from '@/lib/quota-pressure';
 import { FilterSelect } from '@/components/ui/FilterSelect';
 import { formatQuotaValue } from '@/lib/quota-helpers';
 import { QUOTA_WARNING_THRESHOLD } from '@/lib/constants';
-import { getTierMeta } from '@/lib/tiers';
-import { QuotaCard } from './QuotaCard';
-import { CurrentTierPanel } from './CurrentTierPanel';
+import { QuotaCard, QuotaCardSkeletons } from './QuotaCard';
+import { CurrentTierPanel, TierPill } from './CurrentTierPanel';
 import { QuotaNoticeSettingsCard } from './QuotaNoticeSettingsCard';
 import { QuotaUsageBreakdown } from './QuotaUsageBreakdown';
 import { AiUsagePanel } from './AiUsagePanel';
-import { AT_RISK_THRESHOLDS, QUOTA_KEYS, TIER_PRESETS, POOLING_TITLE, poolingExplanation } from './constants';
+import { AT_RISK_THRESHOLDS, TIER_PRESETS, POOLING_TITLE, poolingExplanation } from './constants';
 import { BuildCapacityCard } from './BuildCapacityCard';
 import { CrossoverCard } from './CrossoverCard';
 import { useSalesContext } from '@/hooks/useSalesContext';
 import { StorageReclaimCard } from './StorageReclaimCard';
 import { RemediationCapCard } from './RemediationCapCard';
+import { USAGE_BILLING_HREF } from '@/lib/tabbed-pages';
 
 /** One at-risk quota dimension for the caller's own org (from `getOrgAtRisk`). */
 export interface AtRiskDimension {
   /** The FULL backend `QuotaType`: the at-risk scan iterates every dimension,
-   *  not just the four the cards below display. */
+   *  not just the ones the cards below display (`DISPLAYED_QUOTA_TYPES`). */
   type: QuotaType;
   used: number;
   limit: number;
@@ -80,24 +79,20 @@ export function QuotasReadOnly({
   setAtRiskThreshold?: (threshold: number) => void;
 }) {
   const tier = orgData?.tier || 'developer';
-  // What a limit costs (F2) and whether the account's spend already argues for a
-  // tier move (F3). Both INFORMATION rather than solicitation, and both fail
+  // What a limit costs and whether the account's spend already argues for a
+  // tier move. Both INFORMATION rather than solicitation, and both fail
   // open: a page about running out must render whether or not billing answers.
   const { bundles, interval, crossover, crossoverCurrency } = useSalesContext();
-  const tierPreset = TIER_PRESETS[tier];
   return (
     <DashboardLayout
       title="Quotas"
       subtitle="Usage limits and consumption"
-      titleExtra={orgData ? (
-        <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium ${getTierMeta(tier).pillClass}`}>
-          <span className={`w-1.5 h-1.5 rounded-full ${tierPreset.color}`} />
-          {tierPreset.label}
-        </span>
-      ) : undefined}
+      titleExtra={orgData ? <TierPill tier={tier} preset={TIER_PRESETS[tier]} /> : undefined}
     >
       <div className="page-section max-w-4xl">
-        {(atRisk.length > 0 || atRiskThreshold >= 100) && (
+        {/* Once the admin picks a cut-off the callout stays, even when nothing
+            matches — the picker inside it is the only way to change it back. */}
+        {(atRisk.length > 0 || atRiskThreshold !== QUOTA_WARNING_THRESHOLD) && (
           <div className="mb-6 rounded-lg border border-warning-border bg-warning-bg p-4">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
               <h2 className="text-sm font-semibold text-warning-strong inline-flex items-center gap-1.5">
@@ -120,7 +115,9 @@ export function QuotasReadOnly({
               )}
             </div>
             {atRisk.length === 0 && (
-              <p className="text-sm text-warning-strong">Nothing is used up yet.</p>
+              <p className="text-sm text-warning-strong">
+                {atRiskThreshold >= 100 ? 'Nothing is used up yet.' : `Nothing is at ${atRiskThreshold}% or more.`}
+              </p>
             )}
             <ul className="space-y-1 text-sm text-warning-strong">
               {atRisk.map((d) => (
@@ -135,7 +132,7 @@ export function QuotasReadOnly({
             </ul>
             {!activeOrgIsTeam && canManageBilling && (
               <p className="mt-3 text-sm text-warning-strong">
-                <Link href="/dashboard/usage?tab=billing" className="action-link font-medium">Upgrade your plan</Link>{' '}
+                <Link href={USAGE_BILLING_HREF} className="action-link font-medium">Upgrade your plan</Link>{' '}
                 to raise these limits before you hit them.
               </p>
             )}
@@ -166,23 +163,14 @@ export function QuotasReadOnly({
         )}
         {!loading && orgData && <CurrentTierPanel tier={tier} />}
         {loading ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {[0, 1, 2, 3, 4].map((i) => (
-              <Card key={i}>
-                <div className="h-4 skeleton w-1/2 mb-4" />
-                <div className="h-8 skeleton w-1/3 mb-3" />
-                <div className="h-1.5 skeleton rounded-full mb-3" />
-                <div className="h-3 skeleton w-2/3" />
-              </Card>
-            ))}
-          </div>
+          <QuotaCardSkeletons />
         ) : orgData ? (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {/* `filter` first: the server sends every QuotaType, but this is the
                 page an organization opens when something is already wrong, so a
                 dimension missing from the response must drop its card rather
                 than throw and blank the whole page. */}
-            {QUOTA_KEYS.filter((key) => orgData.quotas[key]).map((key) => (
+            {DISPLAYED_QUOTA_TYPES.filter((key) => orgData.quotas[key]).map((key) => (
               <QuotaCard
                 key={key}
                 quotaKey={key}
@@ -197,9 +185,6 @@ export function QuotasReadOnly({
             ))}
           </div>
         ) : null}
-        {/* The other half of warning somebody: storage is the one quota a tenant
-            could not free, so the page that now shows the limit also shows what
-            can be reclaimed. Renders nothing for an org with no plugin images. */}
         {/* The crossover sits ABOVE the capacity cards: it is about the whole
             account's bill rather than one dimension, and it is the one thing on
             this page that can make every limit on it larger at once. */}
@@ -207,6 +192,10 @@ export function QuotasReadOnly({
 
         {!loading && orgData ? (
           <div className="mt-4 grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {/* The other half of warning somebody: storage is the one quota a
+                tenant could not free, so the page that shows the limit also shows
+                what can be reclaimed. Renders nothing for an org with no plugin
+                images. */}
             <StorageReclaimCard />
             {/* The other half of "why is my build waiting?": the credits card
                 above says what is left to spend, this says how much can run at
@@ -234,7 +223,7 @@ export function QuotasReadOnly({
           // The viewer can act on billing: point them at the upgrade path, not a sysadmin.
           <p className="text-sm text-fg-muted text-center mt-6">
             Need more capacity?{' '}
-            <Link href="/dashboard/usage?tab=billing" className="action-link font-medium">Upgrade your plan</Link>{' '}
+            <Link href={USAGE_BILLING_HREF} className="action-link font-medium">Upgrade your plan</Link>{' '}
             to raise these limits.
           </p>
         ) : (

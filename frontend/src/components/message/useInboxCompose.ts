@@ -8,6 +8,9 @@ import api from '@/lib/api';
 import type { Message } from '@/types';
 import type { MemberOption } from './RecipientPicker';
 
+/** How many recent conversation partners the compose picker suggests. */
+const RECENT_RECIPIENTS_MAX = 6;
+
 /**
  * What the composer needs from the inbox: recent recipients, the send handler,
  * member / org-directory search, the account's reachable orgs (fetched only
@@ -37,7 +40,7 @@ export function useInboxCompose({ messages, currentOrgId, resolveOrgName, sendMe
       if (key === currentOrgId || seen.has(key)) continue;
       seen.add(key);
       out.push({ value: otherId, label: otherName || resolveOrgName(otherId) || otherId });
-      if (out.length >= 6) break;
+      if (out.length >= RECENT_RECIPIENTS_MAX) break;
     }
     return out;
   }, [messages, currentOrgId, resolveOrgName]);

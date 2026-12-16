@@ -62,6 +62,7 @@ import { decodeJwt, formatTimestamp, isExpired, expiresIn } from '@/lib/jwt';
 import { redactString, redactDetails } from '@/lib/redact';
 import { SECURITY_HASH_TABS, SECURITY_TABS, SECURITY_TAB_IDS, type SecurityTab } from '@/lib/security-links';
 import { isEnrolmentPendingSession } from '@/lib/enrolment-session';
+import { PLATFORM_MIN_PASSWORD_LENGTH } from '@/lib/constants';
 import { DataTable, type Column } from '@/components/ui/DataTable';
 
 /** An anchored section: `#passkeys` and friends land (and focus) here. */
@@ -130,7 +131,7 @@ export default function SecurityPage() {
             the only page it can use.
           </Callout>
         ) : (
-          <TabBar items={[...tabs]} activeId={activeTab} onSelect={(id) => changeTab(id as SecurityTab)} />
+          <TabBar ariaLabel="Security sections" items={[...tabs]} activeId={activeTab} onSelect={(id) => changeTab(id as SecurityTab)} />
         )}
         {/* Everything here is a write the backend's read-only guard rejects
             during impersonation, on every tab — including the org's service
@@ -212,10 +213,10 @@ function PasswordSection({ readOnly, username, onSignedOut }: { readOnly: boolea
   // orgs, not the platform floor — otherwise a 14-character org policy would
   // fail every 8-character attempt only after the step-up.
   const policy = useFetch<number>(
-    async (signal) => (await api.getOwnPasswordPolicy({ signal })).data?.minLength ?? PLATFORM_MIN_PASSWORD,
+    async (signal) => (await api.getOwnPasswordPolicy({ signal })).data?.minLength ?? PLATFORM_MIN_PASSWORD_LENGTH,
     [],
   );
-  const minLength = policy.data ?? PLATFORM_MIN_PASSWORD;
+  const minLength = policy.data ?? PLATFORM_MIN_PASSWORD_LENGTH;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -301,9 +302,6 @@ function PasswordSection({ readOnly, username, onSignedOut }: { readOnly: boolea
     </>
   );
 }
-
-/** The platform's own floor, used until (or if) the effective policy loads. */
-const PLATFORM_MIN_PASSWORD = 8;
 
 /** Lifetime presets for a machine token, in days (the API caps it at 365). */
 const TOKEN_LIFETIME_DAYS = [1, 7, 30, 90, 180, MAX_CREDENTIAL_DAYS] as const;

@@ -5,7 +5,6 @@ import { useBillingEnabled } from './useBillingEnabled';
 import { hasPermission, isSystemAdmin } from '@/lib/auth-helpers';
 import api from '@/lib/api/session-client';
 import { DEFAULT_CLI_NPM_PACKAGE, DEFAULT_CLI_NPM_URL, DEFAULT_SUPPORT_ALIAS } from '@/lib/constants';
-import type { AskUiMode } from '@/types';
 
 /** Shape of the features context value. */
 interface FeaturesContextType {
@@ -41,14 +40,15 @@ interface FeaturesContextType {
   /** Effective per-tier quota limits from `/config` (reflecting `PLAN_TIER_*`
    *  env overrides), or undefined until/unless the server reports them. */
   tierPresets: ServerTierPresets | undefined;
-  /** Which assistant surface this deployment offers (`ASK_UI_MODE`):
-   *  `ask-agent` (default) or `help-topics`. Runtime value from `/config`,
-   *  because one prebuilt frontend image serves every deploy target.
+  /** Whether this deployment offers the Ask agent (`ASK_AGENT_ENABLED`,
+   *  default true) or help topics only (false: no question box, no model
+   *  calls). Runtime value from `/config`, because one prebuilt frontend image
+   *  serves every deploy target.
    *
-   *  Distinct from the SCHEDULE fallback: with `ask-agent` set, the panel
-   *  still shows help topics when `GET /ask-agent/availability` reports the model
-   *  scaled to zero or no provider configured. */
-  askUiMode: AskUiMode;
+   *  Distinct from the SCHEDULE fallback: while it is true, the panel still
+   *  shows help topics when `GET /ask-agent/availability` reports Ask or the
+   *  Platform model outside its window, or no Platform model at all. */
+  askAgentEnabled: boolean;
   /** CLI package the onboarding step installs (CLI_NPM_PACKAGE), and where to
    *  read about it (CLI_NPM_URL). Runtime, not build-time: one prebuilt image
    *  serves every deployment. */
@@ -78,7 +78,7 @@ const FeaturesContext = createContext<FeaturesContextType>({
   deployTarget: 'local',
   adminConsolesEnabled: true,
   tierPresets: undefined,
-  askUiMode: 'ask-agent',
+  askAgentEnabled: true,
   cliNpmPackage: DEFAULT_CLI_NPM_PACKAGE,
   cliNpmUrl: DEFAULT_CLI_NPM_URL,
   passkeyAutofill: true,
@@ -103,7 +103,7 @@ export function FeaturesProvider({ children }: { children: ReactNode }) {
   const [deployTarget, setDeployTarget] = useState('local');
   const [adminConsolesEnabled, setAdminConsolesEnabled] = useState(true);
   const [tierPresets, setTierPresets] = useState<ServerTierPresets | undefined>(undefined);
-  const [askUiMode, setAskUiMode] = useState<AskUiMode>('ask-agent');
+  const [askAgentEnabled, setAskAgentEnabled] = useState(true);
   const [cliNpmPackage, setCliNpmPackage] = useState(DEFAULT_CLI_NPM_PACKAGE);
   const [cliNpmUrl, setCliNpmUrl] = useState(DEFAULT_CLI_NPM_URL);
   const [passkeyAutofill, setPasskeyAutofill] = useState<boolean | undefined>(undefined);
@@ -129,7 +129,7 @@ export function FeaturesProvider({ children }: { children: ReactNode }) {
           // package is configured, so both always arrive.
           setCliNpmPackage(res.data.cli.npmPackage);
           setCliNpmUrl(res.data.cli.npmUrl);
-          setAskUiMode(res.data.askUiMode);
+          setAskAgentEnabled(res.data.askAgentEnabled);
           setPasskeyAutofill(res.data.passkeyAutofill);
           setIsLoaded(true);
         } else {
@@ -200,12 +200,12 @@ export function FeaturesProvider({ children }: { children: ReactNode }) {
       deployTarget,
       adminConsolesEnabled,
       tierPresets,
-      askUiMode,
+      askAgentEnabled,
       cliNpmPackage,
       cliNpmUrl,
       passkeyAutofill,
     };
-  }, [serviceFeatures, user, isLoaded, billingEnabled, supportAlias, supportAliases, deployTarget, adminConsolesEnabled, tierPresets, askUiMode, cliNpmPackage, cliNpmUrl, passkeyAutofill]);
+  }, [serviceFeatures, user, isLoaded, billingEnabled, supportAlias, supportAliases, deployTarget, adminConsolesEnabled, tierPresets, askAgentEnabled, cliNpmPackage, cliNpmUrl, passkeyAutofill]);
 
   return (
     <FeaturesContext.Provider value={value}>

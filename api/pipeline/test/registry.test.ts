@@ -119,7 +119,13 @@ const { createRegistryRoutes } = await import('../src/routes/registry.js');
 const { pipelineRegistryService } = await import('../src/services/pipeline-registry-service.js');
 const { setRunnerDepsForTesting } = await import('../src/runners/deps.js');
 // The Deployment card's runner links: none linked (the runner store is not under test here).
-setRunnerDepsForTesting({ store: { runnerLinks: async () => new Map() } as never });
+/** The registration probe's per-org limiter: allows unless a case says otherwise. */
+let probeAllowed = true;
+const probeHits: string[] = [];
+setRunnerDepsForTesting({
+  store: { runnerLinks: async () => new Map() } as never,
+  limiter: { hit: async (key: string) => { probeHits.push(key); return probeAllowed; }, refund: async () => undefined },
+});
 
 describe('POST /pipelines/registry', () => {
   let router: any;
@@ -212,6 +218,13 @@ describe('POST /pipelines/registry', () => {
     const handler = getHandler();
     const res = { status: jest.fn<AnyFn>().mockReturnThis(), json: jest.fn<AnyFn>() };
     await handler({ body: { pipelineId: '11111111-1111-4111-8111-111111111111', pipelineName: 'acme-pipeline', [field]: value } }, res);
+    expect(sendBadRequest).toHaveBeenCalled();
+    expect(mockInsert).not.toHaveBeenCalled();
+  });
+
+  it('rejects a region that is not an AWS region name (free text such as "prod") with a 400', async () => {
+    const res = { status: jest.fn<AnyFn>().mockReturnThis(), json: jest.fn<AnyFn>() };
+    await getHandler()({ body: { pipelineId: '11111111-1111-4111-8111-111111111111', pipelineName: 'acme-pipeline', region: 'prod' } }, res);
     expect(sendBadRequest).toHaveBeenCalled();
     expect(mockInsert).not.toHaveBeenCalled();
   });
@@ -432,6 +445,32 @@ describe('POST /pipelines/registry', () => {
         outcome: 'failure',
         details: expect.objectContaining({ trigger: 'registration', runnerId: RUNNER, runnerLabel: 'default' }),
       }));
+    });
+
+    it('a probe over the per-org limit is skipped (runnerLink null, nothing marked) and the registration still lands', async () => {
+      const writes: unknown[] = [];
+      setRunnerDepsForTesting({
+        store: {
+          runnerLinks: async () => new Map(),
+          listRunners,
+          getRegistryLink: async () => ({ runnerId: null, linkStatus: 'unlinked', linkDetail: null }),
+          writeRunnerLink: async (_p: string, _o: string, w: unknown) => { writes.push(w); return true; },
+        } as never,
+        hierarchy: { ancestors: async () => [], names: async () => ({}) } as never,
+        runnersAvailable: async () => ({ available: true }),
+      });
+      probeAllowed = false;
+      probeHits.length = 0;
+      try {
+        const res = { status: jest.fn<AnyFn>().mockReturnThis(), json: jest.fn<AnyFn>() };
+        await getHandler()({ orgId: 'acme', body: { pipelineId: '11111111-1111-4111-8111-111111111111', pipelineName: 'acme-pipeline' } }, res);
+        expect(mockInsert).toHaveBeenCalled();
+        expect(sendSuccess).toHaveBeenCalledWith(res, 200, expect.objectContaining({ runnerLink: null }));
+        expect(writes).toEqual([]);
+        expect(probeHits).toEqual(['runner-link-probe:acme']);
+      } finally {
+        probeAllowed = true;
+      }
     });
 
     it('refuses a runner the org cannot use with a 400, before any DB work', async () => {

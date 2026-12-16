@@ -45,6 +45,10 @@ export function InstallPolicyDialog({
     return res.data?.versions ?? [];
   }, [publisher, name]);
   const selectable = (versions.data ?? []).filter((v) => !v.yanked && !v.paused);
+  // The install's current baseline may not be selectable (yanked, paused, or
+  // the list not loaded yet). It is still the value a save sends, so it gets
+  // an option of its own rather than the select showing "Latest stable".
+  const currentUnlisted = version !== '' && !selectable.some((v) => v.version === version);
 
   const save = useMutation({
     fn: () => onSubmit({ versionPolicy: policy, ...(version ? { version } : {}) }),
@@ -84,6 +88,7 @@ export function InstallPolicyDialog({
         <FormField label="Baseline version" hint="The version the policy's range starts from.">
           <Select aria-label="Baseline version" value={version} onChange={(e) => setVersion(e.target.value)} disabled={versions.loading && !versions.data}>
             <option value="">Latest stable version</option>
+            {currentUnlisted && <option value={version}>{version} (current)</option>}
             {selectable.map((v) => (
               <option key={v.version} value={v.version}>
                 {v.version}{v.breaking ? ' (breaking)' : ''}{v.deprecated ? ' (deprecated)' : ''}

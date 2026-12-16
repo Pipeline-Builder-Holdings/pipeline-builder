@@ -152,3 +152,84 @@ describe('cancel — step-up replay', () => {
     expect(result.current.confirmCancel).toBe(false);
   });
 });
+
+describe('add-on preview — a stale price never lands on a newer change', () => {
+  it('an earlier preview that answers late does not replace the price of the change now staged', async () => {
+    const first = deferred();
+    const second = deferred();
+    previewAddon.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const { result } = renderHook(() => useAddonChange(SUB, jest.fn<() => void>()));
+    let a!: Promise<unknown>;
+    let b!: Promise<unknown>;
+    act(() => { a = result.current.requestAddonChange('b1', 'Seat Pack', 2); });
+    // The buyer backs out and stages a different change before the first price arrives.
+    act(() => { result.current.cancelAddonChange(); });
+    act(() => { b = result.current.requestAddonChange('b2', 'Storage Pack', 5); });
+    await act(async () => { second.resolve({ success: true, data: { tag: 'storage x5' } }); await b; });
+    await act(async () => { first.resolve({ success: true, data: { tag: 'seats x2' } }); await a; });
+    expect(result.current.pendingAddon).toEqual({ bundleId: 'b2', name: 'Storage Pack', quantity: 5 });
+    expect(result.current.addonPreview).toEqual({ tag: 'storage x5' });
+    expect(result.current.previewLoading).toBe(false);
+  });
+
+  it('an earlier preview that FAILS late does not close the change now staged', async () => {
+    const first = deferred();
+    let rejectFirst!: (e: unknown) => void;
+    const failing = new Promise((_r, rej) => { rejectFirst = rej; });
+    previewAddon.mockReturnValueOnce(failing).mockReturnValueOnce(first.promise);
+    const { result } = renderHook(() => useAddonChange(SUB, jest.fn<() => void>()));
+    let a!: Promise<unknown>;
+    let b!: Promise<unknown>;
+    act(() => { a = result.current.requestAddonChange('b1', 'Seat Pack', 2); });
+    act(() => { result.current.cancelAddonChange(); });
+    act(() => { b = result.current.requestAddonChange('b2', 'Storage Pack', 5); });
+    await act(async () => { rejectFirst(new Error('boom')); await a; });
+    // Still waiting on its own price: the stale failure must not clear it or end its spinner.
+    expect(result.current.pendingAddon).toEqual({ bundleId: 'b2', name: 'Storage Pack', quantity: 5 });
+    expect(result.current.previewLoading).toBe(true);
+    await act(async () => { first.resolve({ success: true, data: { tag: 'storage x5' } }); await b; });
+    expect(result.current.addonPreview).toEqual({ tag: 'storage x5' });
+  });
+
+  it('closing the modal mid-preview frees the add-on controls at once, and the late price is dropped', async () => {
+    const first = deferred();
+    previewAddon.mockReturnValueOnce(first.promise);
+    const { result } = renderHook(() => useAddonChange(SUB, jest.fn<() => void>()));
+    let a!: Promise<unknown>;
+    act(() => { a = result.current.requestAddonChange('b1', 'Seat Pack', 2); });
+    expect(result.current.previewLoading).toBe(true);
+    act(() => { result.current.closeAddonChange(); });
+    expect(result.current.previewLoading).toBe(false);
+    await act(async () => { first.resolve({ success: true, data: { tag: 'seats x2' } }); await a; });
+    expect(result.current.addonPreview).toBeNull();
+    expect(result.current.previewLoading).toBe(false);
+  });
+
+  it('a preview answered without a price is an error, not an endless "Calculating"', async () => {
+    previewAddon.mockResolvedValue({ success: true, data: null });
+    const { result } = renderHook(() => useAddonChange(SUB, jest.fn<() => void>()));
+    await act(async () => { await result.current.requestAddonChange('b1', 'Seat Pack', 2); });
+    expect(result.current.pendingAddon).toBeNull();
+    expect(result.current.previewLoading).toBe(false);
+  });
+});
+
+describe('interval-only switch', () => {
+  it('says the BILLING changed, not the plan, when the same plan is re-chosen at the other interval', async () => {
+    const { pageToast } = jest.requireActual<typeof import('./helpers/pageMocks')>('./helpers/pageMocks');
+    changeSubscription.mockResolvedValue({ success: true });
+    const monthlyPro = { id: 's1', planId: 'pro', interval: 'monthly', addons: [] } as unknown as Subscription;
+    const { result } = renderHook(() => useBillingActions({
+      subscription: monthlyPro,
+      plans: [{ id: 'pro', prices: { monthly: 10, annual: 100 } }] as never,
+      bundles: [],
+      billingInterval: 'annual',
+      billingProvider: 'stripe',
+      onReload: jest.fn(),
+      changeTab: jest.fn(),
+    }));
+    await act(async () => { await result.current.doSubscribe('pro'); });
+    expect(changeSubscription).toHaveBeenCalledWith('s1', { planId: 'pro', interval: 'annual' });
+    expect(pageToast.success).toHaveBeenCalledWith('Switched to annual billing');
+  });
+});

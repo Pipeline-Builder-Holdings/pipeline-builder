@@ -5,10 +5,9 @@
  * Keep the Ask transcript across a drawer close.
  *
  * The panel is mounted as `{askOpen && <AskPanel/>}`, so closing it UNMOUNTS
- * the component and `useState` took the whole conversation with it. Clicking
- * outside the drawer is enough to lose a long answer, and there was no way to
- * read an answer while navigating the dashboard it describes — which is most of
- * what the answers are about.
+ * the component, and `useState` alone would lose the conversation: a click
+ * outside the drawer would drop a long answer, and an answer could not be read
+ * while navigating the dashboard it describes.
  *
  * `sessionStorage`, deliberately, not `localStorage`: a transcript is a working
  * context for the tab the reader is in, not something to resurrect weeks later
@@ -25,8 +24,8 @@ const KEY = 'pb.ask.transcript.v1';
 /**
  * Cap on the stored JSON.
  *
- * A transcript carrying drafted plugins (config + Dockerfile) grows quickly,
- * and `sessionStorage` throws `QuotaExceededError` when it is full — which, in
+ * A long conversation (answers, their cited sources) grows quickly, and
+ * `sessionStorage` throws `QuotaExceededError` when it is full — which, in
  * a shared try/catch, would silently stop persisting ANYTHING from then on.
  * Dropping the oldest turns keeps the recent conversation, which is the part
  * worth keeping.

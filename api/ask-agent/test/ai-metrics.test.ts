@@ -20,16 +20,18 @@
 
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { stubModule } from '@pipeline-builder/api-core/testing';
+import { aiRequestMetricsOver } from './helpers/ai-request-metrics.js';
 
 const incCounter = jest.fn<(name: string, labels?: Record<string, string>, value?: number) => void>();
 const observe = jest.fn<(name: string, labels: Record<string, string>, value: number) => void>();
 jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', {
+  ...aiRequestMetricsOver({ incCounter: (...a: [string, Record<string, string>, number?]) => incCounter(...a), observe: (...a: [string, Record<string, string>, number]) => observe(...a) }),
   incCounter,
   observe,
   setGauge: jest.fn(),
 }));
 
-const { recordAi, recordAiTokens, recordAskFeedback, recordHelpSearchMiss } = await import('../src/services/ai-metrics.js');
+const { recordAi, recordAiTokens, recordAskFeedback, recordHelpSearchMiss, recordRetrieval, recordTtft } = await import('../src/services/ai-metrics.js');
 
 /** The labels a metric was emitted with, by series kind. */
 const emitted = (name: string) => incCounter.mock.calls.filter((c) => c[0] === name);
@@ -133,7 +135,49 @@ describe('recordAi', () => {
     // failures that never got as far as choosing a model.
     recordAi('ask', {}, 'error', Date.now());
     expect(emitted('ai_requests_total')[0]?.[1]).toEqual({
-      route: 'ask', provider: 'unresolved', model: 'unresolved', outcome: 'error',
+      route: 'ask', provider: 'unresolved', model: 'unresolved', outcome: 'error', key_source: 'unresolved', code: 'unknown',
     });
+  });
+
+  it('labels whose key served the turn (key_source), so operator alerts can watch the Platform model only', () => {
+    recordAi('agent', { provider: 'platform-bedrock', model: 'us.anthropic.claude-haiku-5-5', keySource: 'platform' }, 'error', Date.now());
+    recordAi('agent', { provider: 'anthropic', model: 'claude', keySource: 'org' }, 'error', Date.now());
+    expect(emitted('ai_requests_total').map((c) => c[1]?.key_source)).toEqual(['platform', 'org']);
+  });
+});
+
+describe('the code label', () => {
+  it('is none for a turn that did not fail, else the bounded code of its error (never its message)', () => {
+    recordAi('agent', {}, 'success', Date.now());
+    recordAi('agent', {}, 'aborted', Date.now());
+    recordAi('agent', {}, 'error', Date.now(), Object.assign(new Error('Too many tokens, slow down: org-123'), { statusCode: 429 }));
+    recordAi('agent', {}, 'error', Date.now(), Object.assign(new Error('t'), { name: 'TimeoutError' }));
+    expect(emitted('ai_requests_total').map((c) => c[1]?.code)).toEqual(['none', 'none', 'RATE_LIMIT_EXCEEDED', 'TIMEOUT']);
+    expect(JSON.stringify(emitted('ai_requests_total'))).not.toContain('org-123');
+  });
+});
+
+describe('the Ask reliability metrics', () => {
+  it('ai_requests_total carries outcome="scheduled_off" for a scheduled outage (not "error")', () => {
+    recordAi('howto', { provider: 'platform-bedrock', model: 'us.anthropic.claude-haiku-4-5' }, 'scheduled_off', Date.now());
+    expect(emitted('ai_requests_total')[0]![1]).toEqual({ route: 'howto', provider: 'platform-bedrock', model: 'us.anthropic.claude-haiku-4-5', outcome: 'scheduled_off', key_source: 'unresolved', code: 'unknown' });
+    expect(observe).not.toHaveBeenCalled();
+  });
+
+
+  it('ask_retrieval_hits{route} histogram, and ask_retrieval_empty_total{route} when nothing matched', () => {
+    recordRetrieval('howto', 3);
+    expect(observe).toHaveBeenCalledWith('ask_retrieval_hits', { route: 'howto' }, 3);
+    expect(emitted('ask_retrieval_empty_total')).toHaveLength(0);
+    recordRetrieval('agent', 0);
+    expect(observe).toHaveBeenCalledWith('ask_retrieval_hits', { route: 'agent' }, 0);
+    expect(emitted('ask_retrieval_empty_total')).toEqual([['ask_retrieval_empty_total', { route: 'agent' }]]);
+  });
+
+  it('ai_ttft_seconds{route,provider,model}', () => {
+    recordTtft('howto-stream', { provider: 'anthropic', model: 'm' }, Date.now() - 1500);
+    const [name, labels, value] = observe.mock.calls[0]!;
+    expect([name, labels]).toEqual(['ai_ttft_seconds', { route: 'howto-stream', provider: 'anthropic', model: 'm' }]);
+    expect(value).toBeGreaterThanOrEqual(1.4);
   });
 });

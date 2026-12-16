@@ -19,7 +19,8 @@ export const runbookAccessKeysTopic: HelpTopic = {
           "type": "text",
           "content": "Issuing the personal keys people need, and provisioning the four machine credentials an AWS deployment runs on."
         }
-      ]
+      ],
+      "anchor": "access-keys-and-machine-credentials"
     },
     {
       "id": "highlights",
@@ -37,7 +38,8 @@ export const runbookAccessKeysTopic: HelpTopic = {
             "audit tokens is the check that matters — it lists every stored credential, its expiry, and whether it is a key at all."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -51,7 +53,8 @@ export const runbookAccessKeysTopic: HelpTopic = {
           "type": "text",
           "content": "For why an opaque key is the only shape in which revocation actually works, see Authentication → Access keys. The key is a secret the server never had, so it can only be issued, never derived."
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "how-it-works",
@@ -68,7 +71,8 @@ export const runbookAccessKeysTopic: HelpTopic = {
             "Rotation is the same command again — issue, store, redeploy the consumer."
           ]
         }
-      ]
+      ],
+      "anchor": "how-it-works"
     },
     {
       "id": "configuration",
@@ -88,7 +92,8 @@ export const runbookAccessKeysTopic: HelpTopic = {
             "Repeat per organization. These secrets are org-scoped; onboarding another org means provisioning its keys too."
           ]
         }
-      ]
+      ],
+      "anchor": "configuration"
     },
     {
       "id": "what-holds-a-key",
@@ -143,7 +148,8 @@ export const runbookAccessKeysTopic: HelpTopic = {
           "type": "text",
           "content": "The AWS secret schema is { username, password, platformUrl, … }, and password is the canonical field every consumer reads. Its value is an opaque pb_sa_… key."
         }
-      ]
+      ],
+      "anchor": "what-holds-a-key"
     },
     {
       "id": "issuing-personal-keys",
@@ -160,8 +166,9 @@ export const runbookAccessKeysTopic: HelpTopic = {
           "content": "→ Access keys → Create key**, step-up gated) or from the CLI:"
         },
         {
-          "type": "text",
-          "content": "bash pipeline-manager auth pat --name ci-deploy # or, to export it directly: eval $(pipeline-manager auth pat --name ci --quiet)"
+          "type": "code",
+          "content": "pipeline-manager auth pat --name ci-deploy\n# or, to export it directly:\neval $(pipeline-manager auth pat --name ci --quiet)",
+          "language": "bash"
         },
         {
           "type": "text",
@@ -199,7 +206,8 @@ export const runbookAccessKeysTopic: HelpTopic = {
           "type": "text",
           "content": "the part with an ordering that matters, so do it from there rather than from memory."
         }
-      ]
+      ],
+      "anchor": "issuing-personal-keys"
     },
     {
       "id": "machine-credentials-the-service-accounts",
@@ -267,7 +275,7 @@ export const runbookAccessKeysTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "export PLATFORM_BASE_URL=https://<your-platform>\nexport PLATFORM_PASSWORD='…'          # the operator's own password\nexport AWS_REGION=<region>\n\npipeline-manager infra store-token\n\npipeline-manager infra store-token --scope registry:push\n\npipeline-manager infra store-token --scope pipeline_registry:write\n\npipeline-manager infra store-token --scope reporting:ingest\n\npipeline-manager infra setup-account",
+          "content": "export PLATFORM_BASE_URL=https://<your-platform>\nexport PLATFORM_PASSWORD='…'          # the operator's own password\nexport AWS_REGION=<region>\n\n# 1. The org's automation credential (synth/deploy, plugin lookup)\npipeline-manager infra store-token\n\n# 2. The CI registry credential CodeBuild presents as Basic auth. REQUIRED:\n#    synth wires `.../registry-push` into every build image unconditionally.\npipeline-manager infra store-token --scope registry:push\n\n# 3. The pipeline-registration credential (pipeline deploy --store-tokens)\npipeline-manager infra store-token --scope pipeline_registry:write\n\n# 4. The event-ingestion credential the Lambda reads\npipeline-manager infra store-token --scope reporting:ingest\n\n# 5. Install/update the account connector (events Lambda + daily key renewal).\n#    With reporting on, it refuses until the reporting-ingest secret exists.\npipeline-manager infra setup-account",
           "language": "bash"
         },
         {
@@ -300,7 +308,7 @@ export const runbookAccessKeysTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "pipeline-manager audit tokens --region <region>",
+          "content": "# Every stored credential, its expiry, and whether it is a key at all.\npipeline-manager audit tokens --region <region>",
           "language": "bash"
         },
         {
@@ -350,6 +358,13 @@ export const runbookAccessKeysTopic: HelpTopic = {
             ]
           ]
         }
+      ],
+      "anchor": "machine-credentials-the-service-accounts",
+      "subAnchors": [
+        "provisioning-per-aws-account",
+        "what-the-account-connector-s-key-renewal-does",
+        "verifying",
+        "why-none-of-these-is-a-person"
       ]
     },
     {
@@ -386,7 +401,8 @@ export const runbookAccessKeysTopic: HelpTopic = {
           "type": "text",
           "content": "— after a week those are almost always a duplicate issued while someone was getting their setup working. Revoke them."
         }
-      ]
+      ],
+      "anchor": "after-provisioning"
     },
     {
       "id": "see-also",
@@ -401,7 +417,8 @@ export const runbookAccessKeysTopic: HelpTopic = {
             "Secret Rotation — the overlap-window pattern the other secrets rotate with (access keys deliberately have none: a key is revoked, not overlapped). Once the credentials above are provisioned, the steady-state procedure for them is Secret Rotation → Service-account keys."
           ]
         }
-      ]
+      ],
+      "anchor": "see-also"
     }
   ],
   "sourceDoc": "docs/runbooks/access-key-cutover.md"

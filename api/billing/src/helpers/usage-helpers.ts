@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { getServiceAuthHeader, type BillingInterval, type PlanTier } from '@pipeline-builder/api-core';
+import { priceForInterval } from './combo-pricing.js';
 import { fetchQuotaSnapshot, fetchSeatUsage, type QuotaSnapshot } from './downstream-client.js';
 import { BILLING_CURRENCY } from '../config/currency.js';
 import { tunables } from '../config/tunables.js';
@@ -132,7 +133,7 @@ export function buildUsageRollup(
     planName: plan.name,
     tier: plan.tier,
     interval: subscription.interval,
-    priceCents: subscription.interval === 'annual' ? plan.prices.annual : plan.prices.monthly,
+    priceCents: priceForInterval(plan.prices, subscription.interval),
   } : null;
 
   // Usage rows — keyed by QuotaType. We iterate over the quota snapshot's

@@ -19,7 +19,8 @@ export const onboardingTopic: HelpTopic = {
           "type": "text",
           "content": "The end-to-end path from a freshly deployed platform to a working organization with your first pipeline. Each step links to the deep reference."
         }
-      ]
+      ],
+      "anchor": "onboarding-a-new-organization"
     },
     {
       "id": "highlights",
@@ -37,7 +38,8 @@ export const onboardingTopic: HelpTopic = {
             "Each GitHub-source sample needs the org's pipeline-builder/<orgId>/github-token secret (store it with pipeline-manager infra store-github-token --region <region>); the deploy checks it is there before CloudFormation runs. Repositories under several GitHub owners (fine-grained tokens are per owner) can add one per owner with --owner <github-owner> (pipeline-builder/<orgId>/github-token/<owner>); the deploy uses the owner's secret when it exists, else the default, and an owner secret added later takes effect on the next deploy."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -51,7 +53,8 @@ export const onboardingTopic: HelpTopic = {
           "type": "text",
           "content": "If the platform isn't deployed yet, start here — infra provision is the recommended installer and covers most of the setup below in one command. If you deployed by hand, or you are onboarding an additional organization onto a running platform, the numbered steps are the manual path."
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "how-it-works",
@@ -85,7 +88,8 @@ export const onboardingTopic: HelpTopic = {
           "type": "text",
           "content": "Either way the sequence is the same: an admin identity exists, an organization is created under it, members and roles are granted, a credential is issued for automation, the AWS-side event path is wired, and then the first pipeline is built."
         }
-      ]
+      ],
+      "anchor": "how-it-works"
     },
     {
       "id": "the-recommended-path-infra-provision",
@@ -97,7 +101,7 @@ export const onboardingTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "pipeline-manager infra provision --target docker \\\n  --admin-email admin@acme.com --admin-password 's3cret!' --with-all\n\npipeline-manager infra provision --target eks --region us-east-1 \\\n  --domain pipeline.example.com --hosted-zone-id Z123 \\\n  --admin-email admin@acme.com --admin-password 's3cret!' --with-all --with-events",
+          "content": "# Local / Minikube — deploy + register system admin + load plugins/compliance/samples\npipeline-manager infra provision --target docker \\\n  --admin-email admin@acme.com --admin-password 's3cret!' --with-all\n\n# AWS (EC2/EKS) — same, plus the event-reporting bundle (store-token + setup-account)\npipeline-manager infra provision --target eks --region us-east-1 \\\n  --domain pipeline.example.com --hosted-zone-id Z123 \\\n  --admin-email admin@acme.com --admin-password 's3cret!' --with-all --with-events",
           "language": "bash"
         },
         {
@@ -146,7 +150,8 @@ export const onboardingTopic: HelpTopic = {
           "type": "text",
           "content": "After provisioning, skip straight to Step 2 — Create your organization. Steps 1, 5, and 6 below are the manual equivalents — for when you deployed the platform by hand (raw bin/setup.sh + init-platform.sh) or are onboarding an additional organization."
         }
-      ]
+      ],
+      "anchor": "the-recommended-path-infra-provision"
     },
     {
       "id": "configuration-at-a-glance",
@@ -215,7 +220,8 @@ export const onboardingTopic: HelpTopic = {
           "type": "text",
           "content": "Steps 5–6 apply to the AWS targets (EC2/EKS), where pipelines run on CodePipeline and stream execution events back for analytics. Local/Minikube can skip them."
         }
-      ]
+      ],
+      "anchor": "configuration-at-a-glance"
     },
     {
       "id": "step-1-register-the-initial-system-admin-manual-installs-only",
@@ -231,7 +237,7 @@ export const onboardingTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "./deploy/bin/init-platform.sh docker\n\nPLATFORM_IDENTIFIER=admin@acme.com PLATFORM_PASSWORD='s3cret!' \\\n  ./deploy/bin/init-platform.sh minikube",
+          "content": "# Local / Minikube\n./deploy/bin/init-platform.sh docker\n\n# Set REAL admin credentials first on any shared/production target\nPLATFORM_IDENTIFIER=admin@acme.com PLATFORM_PASSWORD='s3cret!' \\\n  ./deploy/bin/init-platform.sh minikube",
           "language": "bash"
         },
         {
@@ -244,7 +250,7 @@ export const onboardingTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "pipeline-manager auth login --url https://platform.example.com",
+          "content": "# Prints a short code and opens your browser to approve it. The session is\n# stored in ~/.pipeline-manager/credentials.json, so later commands just work.\npipeline-manager auth login --url https://platform.example.com",
           "language": "bash"
         },
         {
@@ -255,7 +261,8 @@ export const onboardingTopic: HelpTopic = {
           "type": "text",
           "content": "See Authentication & SSO to add social login or enterprise SSO."
         }
-      ]
+      ],
+      "anchor": "step-1-register-the-initial-system-admin-manual-installs-only"
     },
     {
       "id": "step-2-create-your-organization",
@@ -286,7 +293,8 @@ export const onboardingTopic: HelpTopic = {
           "type": "text",
           "content": "Nested teams (an org under a parent) are created from the Members page's Teams tab → Create Team. See Org → Team Hierarchy."
         }
-      ]
+      ],
+      "anchor": "step-2-create-your-organization"
     },
     {
       "id": "step-3-invite-members-assign-roles",
@@ -300,7 +308,8 @@ export const onboardingTopic: HelpTopic = {
           "type": "text",
           "content": "See Roles & Permissions for the full model and the permission catalog, and Feature Tiers for what each tier/seat count unlocks."
         }
-      ]
+      ],
+      "anchor": "step-3-invite-members-assign-roles"
     },
     {
       "id": "step-4-create-an-access-key",
@@ -323,7 +332,8 @@ export const onboardingTopic: HelpTopic = {
           "type": "text",
           "content": "The key is opaque — it carries nothing you can read, and each service trades it at platform for a 5-minute token. That is what makes revoking it (avatar menu → Security → Access keys) take effect everywhere within five minutes, and what keeps the page's \"last used\" accurate. Rotate before expiry; the page flags a key expiring within 14 days, and one that has never been used."
         }
-      ]
+      ],
+      "anchor": "step-4-create-an-access-key"
     },
     {
       "id": "step-5-store-the-service-account-keys-aws-targets",
@@ -343,7 +353,7 @@ export const onboardingTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "export PLATFORM_BASE_URL=https://pipeline.example.com\npipeline-manager auth login      # or export an access key as PLATFORM_TOKEN\n\npipeline-manager infra store-token --expires-days 30 --region us-east-1\npipeline-manager infra store-token --scope registry:push --region us-east-1\npipeline-manager infra store-token --scope pipeline_registry:write --region us-east-1\npipeline-manager infra store-token --scope reporting:ingest --region us-east-1",
+          "content": "export PLATFORM_BASE_URL=https://pipeline.example.com\npipeline-manager auth login      # or export an access key as PLATFORM_TOKEN\n# Issuing a key is step-up gated. In a terminal, store-token asks you to approve in\n# the browser (passkey, SSO, Google/GitHub or password); in CI, export\n# PLATFORM_PASSWORD. --step-up totp prompts for an authenticator code instead.\n\npipeline-manager infra store-token --expires-days 30 --region us-east-1\npipeline-manager infra store-token --scope registry:push --region us-east-1\npipeline-manager infra store-token --scope pipeline_registry:write --region us-east-1\npipeline-manager infra store-token --scope reporting:ingest --region us-east-1",
           "language": "bash"
         },
         {
@@ -379,7 +389,8 @@ export const onboardingTopic: HelpTopic = {
           "type": "note",
           "content": "After a fresh deploy, re-run store-token before publishing plugins/pipelines — a fresh install has no service accounts yet, and image pulls will 401."
         }
-      ]
+      ],
+      "anchor": "step-5-store-the-service-account-keys-aws-targets"
     },
     {
       "id": "step-6-set-up-event-reporting-aws-targets",
@@ -414,7 +425,8 @@ export const onboardingTopic: HelpTopic = {
           "type": "text",
           "content": "Full detail: Deploy EventBridge Reporting Infrastructure · DORA Metrics."
         }
-      ]
+      ],
+      "anchor": "step-6-set-up-event-reporting-aws-targets"
     },
     {
       "id": "step-6b-install-an-account-connector-before-your-first-run",
@@ -453,7 +465,8 @@ export const onboardingTopic: HelpTopic = {
           "type": "note",
           "content": "Connectors are available to every org; there is no feature to request and nothing for the platform operator to configure."
         }
-      ]
+      ],
+      "anchor": "step-6b-install-an-account-connector-before-your-first-run"
     },
     {
       "id": "step-7-create-your-first-pipeline",
@@ -485,7 +498,8 @@ export const onboardingTopic: HelpTopic = {
           "type": "text",
           "content": "If you provisioned with --with-all, the language Samples are already loaded as a starting point — remember each GitHub-source sample needs the org's pipeline-builder/<orgId>/github-token secret (pipeline-manager infra store-github-token --region <region>; sample prerequisites)."
         }
-      ]
+      ],
+      "anchor": "step-7-create-your-first-pipeline"
     },
     {
       "id": "verify",
@@ -501,7 +515,8 @@ export const onboardingTopic: HelpTopic = {
             "Events flowing (AWS) — after a pipeline runs, the Reports page shows executions, and the connector's reporting line on the Account connectors page shows a recent last event with 0 failed."
           ]
         }
-      ]
+      ],
+      "anchor": "verify"
     },
     {
       "id": "next-steps",
@@ -516,7 +531,8 @@ export const onboardingTopic: HelpTopic = {
             "Operate it: Deploy Operations runbook."
           ]
         }
-      ]
+      ],
+      "anchor": "next-steps"
     }
   ],
   "sourceDoc": "docs/onboarding.md"

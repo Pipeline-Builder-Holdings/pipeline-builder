@@ -14,7 +14,8 @@ import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import type { AnyFn } from './helpers/mock-fn';
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { mockAuthGuard, pageToast } from './helpers/pageMocks';
-import BillingPage from '../src/components/billing/BillingTab';
+import BillingPage, { annualSavingLabel } from '../src/components/billing/BillingTab';
+import type { Plan } from '../src/types';
 
 jest.mock('@/hooks/useAuthGuard', () => require('./helpers/pageMocks').authGuardModule());
 jest.mock('@/components/ui/DashboardLayout', () => require('./helpers/pageMocks').dashboardLayoutModule());
@@ -53,6 +54,13 @@ jest.mock('@/components/billing/PlanChangeModal', () => ({
 jest.mock('@/components/billing/AddonGrid', () => ({
   __esModule: true,
   AddonGrid: ({ highlightFeature }: { highlightFeature: string | null }) => <p>Add-on grid (highlight: {highlightFeature})</p>,
+}));
+// The offer card reduced to the pricing inputs it is handed.
+jest.mock('@/components/billing/OfferCard', () => ({
+  __esModule: true,
+  OfferCard: ({ interval, heldAddons }: { interval?: string; heldAddons?: Array<{ bundleId: string; quantity: number }> }) => (
+    <p data-testid="offer-card-props">{`interval=${interval}; held=${JSON.stringify(heldAddons ?? null)}`}</p>
+  ),
 }));
 jest.mock('@/components/billing/SubscriptionStatusCard', () => ({
   __esModule: true,
@@ -231,6 +239,52 @@ describe('BillingPage', () => {
     expect(await screen.findByText(/Add-on grid/)).toBeInTheDocument();
   });
 
+  it('shows a loading state, not "No add-ons", while the add-on catalog loads', async () => {
+    mockRouter.query = { tab: 'billing', section: 'addons' };
+    getBundles.mockReturnValue(new Promise(() => {}));
+    render(<BillingPage />);
+    expect(await screen.findByText(/Loading add-ons/)).toBeInTheDocument();
+    expect(screen.queryByText(/No add-ons are available/)).not.toBeInTheDocument();
+  });
+
+  it('holds the usage card\'s place while usage loads', async () => {
+    getBillingUsage.mockReturnValue(new Promise(() => {}));
+    render(<BillingPage />);
+    expect(await screen.findByText(/Loading usage/)).toBeInTheDocument();
+  });
+
+  it('with no subscription, says the org is on the free tier and leads to Plans', async () => {
+    getSubscription.mockResolvedValue({ success: true, data: { subscription: null } });
+    render(<BillingPage />);
+    expect(await screen.findByText(/You're on the free Developer tier/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Choose a plan' }));
+    expect(await screen.findByRole('button', { name: 'Choose Pro' })).toBeInTheDocument();
+  });
+
+  it('with no subscription and no billing:manage, points at an admin instead', async () => {
+    mockAuthGuard({ isAdmin: false, user: { id: 'u1', organizationId: 'org-1' }, can: () => false });
+    getSubscription.mockResolvedValue({ success: true, data: { subscription: null } });
+    render(<BillingPage />);
+    expect(await screen.findByText(/You're on the free Developer tier/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Choose a plan' })).not.toBeInTheDocument();
+    expect(screen.getByText(/Contact an organization admin to choose a plan/)).toBeInTheDocument();
+  });
+
+  it('computes the annual saving from the plan catalog', async () => {
+    mockRouter.query = { tab: 'billing', section: 'plans' };
+    render(<BillingPage />);
+    // Pro: 10/month or 100/year → 1 - 100/120 = 16.7%, rounded down.
+    expect(await screen.findByRole('button', { name: /^Annual/ })).toHaveTextContent('Save 16%');
+  });
+
+  it('says "up to" when plans save different amounts annually, and no badge when none saves', () => {
+    const plan = (monthly: number, annual: number) => ({ id: `p${monthly}-${annual}`, name: 'P', description: '', tier: 'pro', prices: { monthly, annual }, currency: 'usd', features: [], isDefault: false, sortOrder: 0 }) as Plan;
+    expect(annualSavingLabel([plan(10, 100), plan(10, 90)])).toBe('Save up to 25%');
+    expect(annualSavingLabel([plan(10, 100), plan(0, 0)])).toBe('Save 16%');
+    expect(annualSavingLabel([plan(10, 120)])).toBeNull();
+    expect(annualSavingLabel([])).toBeNull();
+  });
+
   it('exposes which billing interval is selected to assistive tech', async () => {
     mockRouter.query = { tab: 'billing', section: 'plans' };
     render(<BillingPage />);
@@ -241,6 +295,21 @@ describe('BillingPage', () => {
     fireEvent.click(annual);
     expect(annual).toHaveAttribute('aria-pressed', 'true');
     expect(monthly).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('prices an offer basket at the SUBSCRIPTION\'s interval, on top of what it holds — not at the Plans toggle', async () => {
+    // The Plans tab's monthly/annual toggle is a what-if for comparing plans; a
+    // basket is charged at the interval the subscription is actually billed on.
+    getSubscription.mockResolvedValue({
+      success: true,
+      data: { subscription: { ...subscription.data.subscription, addons: [{ bundleId: 'b1', quantity: 2 }] } },
+    });
+    mockRouter.query = { tab: 'billing', section: 'plans' };
+    const { rerender } = render(<BillingPage />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Annual/ }));
+    mockRouter.query = { tab: 'billing', section: 'overview' };
+    rerender(<BillingPage />);
+    expect(await screen.findByTestId('offer-card-props')).toHaveTextContent('interval=monthly; held=[{"bundleId":"b1","quantity":2}]');
   });
 
   it('re-reads the current charges after a billing change made on the Overview, so the itemized bill is not stale', async () => {

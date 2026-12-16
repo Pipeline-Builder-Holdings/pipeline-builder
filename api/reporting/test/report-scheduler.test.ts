@@ -802,4 +802,29 @@ describe('the scheduled AI summary draft', () => {
     expect(opts.orgId).toBe('acme');
     expect(opts.attribution).toEqual({ principalType: 'user', principalId: 'user-lead', route: 'schedule:report-summary' });
   });
+  it.each([['openai'], [null]])('drafts on the definition\'s own aiProvider (%s), never one picked for it', async (aiProvider) => {
+    store.dueDefinitions.mockResolvedValue([definition({ autoSend: false, aiProvider })]);
+    await cycle();
+    expect((mockAttachSummary.mock.calls[0]?.[1] as { provider: unknown }).provider).toBe(aiProvider);
+  });
+
+  it('passes the owner\'s account tier from the authority read, for the token metrics', async () => {
+    mockAuthority.mockResolvedValue({ active: true, permissions: ['reports:write'], features: ['stakeholder_reports'], tier: 'pro' });
+    store.dueDefinitions.mockResolvedValue([definition({ autoSend: false })]);
+    await cycle();
+    expect((mockAttachSummary.mock.calls[0]?.[1] as { tier?: string }).tier).toBe('pro');
+  });
+
+  it('tells the lead in the ready-for-review notice whether a draft is attached, or why not', async () => {
+    store.dueDefinitions.mockResolvedValue([definition({ autoSend: false })]);
+    mockAttachSummary.mockResolvedValueOnce({ ok: false, reason: 'over_quota', message: 'Over quota.' });
+    await cycle();
+    expect(mockReadyForReview.mock.calls[0]?.[2]).toEqual({ drafted: false, message: 'Over quota.' });
+
+    jest.clearAllMocks();
+    store.dueDefinitions.mockResolvedValue([definition({ autoSend: false })]);
+    mockAttachSummary.mockResolvedValueOnce({ ok: true, draft: 'd' });
+    await cycle();
+    expect(mockReadyForReview.mock.calls[0]?.[2]).toEqual({ drafted: true });
+  });
 });

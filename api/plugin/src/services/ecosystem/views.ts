@@ -42,7 +42,7 @@ export function publisherView(p: Publisher) {
   };
 }
 
-export function versionView(v: PluginListingVersion) {
+function versionView(v: PluginListingVersion) {
   return {
     id: v.id,
     version: v.version,
@@ -104,7 +104,6 @@ export function listingView(
     } : {}),
   };
 }
-export type ListingView = ReturnType<typeof listingView>;
 
 /** A request payload as the API returns it: a claim's claimant email hash stays server-side. */
 function publicPayload(payload: Record<string, unknown> | null | undefined): Record<string, unknown> {
@@ -154,7 +153,6 @@ export function requestView(
     executionError: executionErrorOf(r),
   };
 }
-export type RequestView = ReturnType<typeof requestView>;
 
 /** A queue row for the Ecosystem console: the request plus SLA and decision rules for THIS caller. */
 export function queueItemView(

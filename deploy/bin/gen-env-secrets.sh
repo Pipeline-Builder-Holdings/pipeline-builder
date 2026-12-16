@@ -38,6 +38,10 @@
 # gitignored and not tracked. This function only rewrites .env placeholders — it does not
 # manage the keyfile.
 
+# The Platform model resolver behind pb_check_ai_env.
+# shellcheck source=platform-model.sh
+. "$(dirname "${BASH_SOURCE[0]}")/platform-model.sh"
+
 # pb_sync_env_keys <env_file> <example_file>
 #
 # Append keys that exist in .env.example but not yet in an EXISTING .env, then
@@ -464,53 +468,15 @@ _pb_send_slack_test() {
   esac
 }
 
-# pb_check_ai_env <env_file> <eks|ec2>
+# pb_check_ai_env <env_file> <eks|ec2|minikube|docker>
 #
-# Pre-flight for the AI provider settings on the AWS targets. Refuses (returns 1)
-# what .env cannot safely say there:
-#
-#   * AI_DEFAULT_PROVIDER / AI_DEFAULT_MODEL in .env. The aws manifests pin both
-#     on pipeline, plugin and ask-agent, and a container `env:` entry beats the
-#     app-env `envFrom`, so a .env value never reaches the three services it is
-#     meant for — while it DOES reach message and reporting (ai-core there too),
-#     which have no Bedrock route: `amazon-bedrock` would fail every one of their
-#     AI calls. The default is set in k8s/{pipeline,plugin,ask-agent}.yaml.
-#   * (ec2) BEDROCK_ENABLED / AI_BEDROCK_PROFILES. The EC2 instance role has NO
-#     Bedrock grant, so opting in only offers a provider whose every call fails
-#     with AccessDenied.
-#   * (eks) BEDROCK_ENABLED. setup.sh phase 5 grants Bedrock only for the
-#     profiles in AI_BEDROCK_PROFILES; BEDROCK_ENABLED would offer the whole
-#     catalog on roles that may call none of it.
+# Pre-flight for the AI settings: pb_platform_model_env (deploy/bin/
+# platform-model.sh) in validate-only form, in a subshell so nothing is
+# exported. Refuses (returns 1) a Platform model setting that is not exactly
+# one of its values, a Bedrock setting while the model is off, an unreadable schedule, and an
+# env cloud key (ANTHROPIC_API_KEY and the like), which the services never use.
 pb_check_ai_env() {
-  local env_file="$1" target="$2" key val bad=0
-  for key in AI_DEFAULT_PROVIDER AI_DEFAULT_MODEL; do
-    val=$(_pb_env_file_value "$env_file" "$key")
-    if [ -n "$val" ]; then
-      echo "ERROR: $key is set in .env ($key=$val) — set it in k8s/{pipeline,plugin,ask-agent}.yaml, not here." >&2
-      echo "       Those manifests pin it (container env beats app-env), and .env also reaches message/reporting, which have no Bedrock route." >&2
-      bad=1
-    fi
-  done
-  val=$(_pb_env_file_value "$env_file" BEDROCK_ENABLED | tr '[:upper:]' '[:lower:]')
-  case "$val" in
-    ''|false|0|no|off) ;;
-    *)
-      if [ "$target" = ec2 ]; then
-        echo "ERROR: BEDROCK_ENABLED=$val in .env, but the EC2 target has no Bedrock grant — every Bedrock call would fail with AccessDenied." >&2
-      else
-        echo "ERROR: BEDROCK_ENABLED=$val in .env — on EKS list the granted profiles in AI_BEDROCK_PROFILES instead (setup.sh phase 5 grants exactly those)." >&2
-      fi
-      bad=1 ;;
-  esac
-  if [ "$target" = ec2 ]; then
-    val=$(_pb_env_file_value "$env_file" AI_BEDROCK_PROFILES)
-    if [ -n "$val" ]; then
-      echo "ERROR: AI_BEDROCK_PROFILES is set in .env, but the EC2 target has no Bedrock grant — every Bedrock call would fail with AccessDenied." >&2
-      echo "       Bedrock with a scoped grant is an EKS feature (deploy/aws/eks setup.sh phase 5)." >&2
-      bad=1
-    fi
-  fi
-  return "$bad"
+  ( pb_platform_model_env "$1" "$2" ) >/dev/null
 }
 
 pb_gen_env_secrets() {

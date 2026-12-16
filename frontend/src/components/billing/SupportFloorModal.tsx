@@ -96,8 +96,6 @@ export function SupportFloorModal({ subscription, onClose, onSaved }: Props) {
     setPending({ floorCents: null });
   };
 
-  const clearing = pending?.floorCents === null;
-
   return (
     <>
       {!pending && (
@@ -155,10 +153,10 @@ export function SupportFloorModal({ subscription, onClose, onSaved }: Props) {
 
       {pending && (
         <StepUpModal
-          title={clearing ? 'Clear the support floor?' : 'Set the support floor?'}
-          action={clearing
+          title={pending.floorCents === null ? 'Clear the support floor?' : 'Set the support floor?'}
+          action={pending.floorCents === null
             ? `Clear the negotiated support floor for ${subscription.orgId}`
-            : `Set the support floor for ${subscription.orgId} to ${formatCents((pending as { floorCents: number }).floorCents, currency)} a month at ${(pending as { seats: number }).seats.toLocaleString('en-US')} seats`}
+            : `Set the support floor for ${subscription.orgId} to ${formatCents(pending.floorCents, currency)} a month at ${pending.seats.toLocaleString('en-US')} seats`}
           details={<p>This sets what the account pays for support.</p>}
           onConfirmed={async (stepUpToken) => { await save.run(pending, stepUpToken); }}
           onClose={() => setPending(null)}

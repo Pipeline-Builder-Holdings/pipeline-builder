@@ -5,9 +5,13 @@ import { useEffect, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
 import { ModalFooter } from '@/components/ui/ModalFooter';
-import { formatPrice } from './helpers';
+import { Skeleton } from '@/components/ui/Skeleton';
+import { formatPrice, intervalUnit } from './helpers';
 import api from '@/lib/api';
 import type { Plan, BillingInterval, PlanChangePreview } from '@/types';
+
+/** How long Confirm waits for the preview before failing open to the list price. */
+const PREVIEW_WAIT_MS = 3000;
 
 interface PlanChangeModalProps {
   /** The plan the user is switching to. */
@@ -17,6 +21,8 @@ interface PlanChangeModalProps {
   interval: BillingInterval;
   /** True when the target sits below the current plan — warrants a caps/features warning. */
   isDowngrade: boolean;
+  /** The target IS the current plan: only the billing interval changes. */
+  cadenceOnly?: boolean;
   loading: boolean;
   onConfirm: () => void;
   onClose: () => void;
@@ -25,10 +31,8 @@ interface PlanChangeModalProps {
 /**
  * Confirmation dialog shown before switching an existing subscription's plan.
  *
- * It PRICES the change rather than quoting the list price, which it did not do
- * before: an account that accepted a 50%-off
- * offer opened this modal and saw the full figure, so every discounted offer in
- * the product was a promise the checkout contradicted.
+ * It PRICES the change rather than quoting the list price, so an account that
+ * accepted a 50%-off offer sees the discounted figure the checkout charges.
  *
  * The figure comes from `GET /billing/plan-preview`, not from arithmetic here.
  * The discount stack — interval, volume curve, combos, coupon, and the
@@ -38,23 +42,33 @@ interface PlanChangeModalProps {
  * FAILS OPEN to the list price: a preview that cannot be read still lets the
  * change be confirmed, because blocking an upgrade on an unreachable price
  * endpoint is worse than quoting the undiscounted figure. The discount line is
- * simply absent, which is the state this modal was always in.
+ * simply absent.
+ *
+ * While the preview loads, the price is a placeholder and Confirm is held — for
+ * up to {@link PREVIEW_WAIT_MS}, then it fails open as above — so a discounted
+ * account never sees the list price, then a different number, and never
+ * confirms in between.
  */
 export function PlanChangeModal({
   targetPlan,
   currentPlanName,
   interval,
   isDowngrade,
+  cadenceOnly = false,
   loading,
   onConfirm,
   onClose,
 }: PlanChangeModalProps) {
-  const price = interval === 'annual' ? targetPlan.prices.annual : targetPlan.prices.monthly;
+  const price = targetPlan.prices[interval];
   const [preview, setPreview] = useState<PlanChangePreview | null>(null);
+  const [previewState, setPreviewState] = useState<'loading' | 'ready' | 'failed'>('loading');
 
   useEffect(() => {
     let cancelled = false;
     setPreview(null);
+    setPreviewState('loading');
+    // Fail open once the wait is up; a preview landing later still replaces the price.
+    const timer = setTimeout(() => { if (!cancelled) setPreviewState((s) => (s === 'loading' ? 'failed' : s)); }, PREVIEW_WAIT_MS);
     void (async () => {
       try {
         const res = await api.getPlanPreview(targetPlan.tier, interval);
@@ -62,33 +76,55 @@ export function PlanChangeModal({
         // The server prices at the interval asked for; a preview that still
         // names another one would be a wrong number under this modal's labels,
         // so fail open to the list price instead.
-        if (!cancelled) setPreview(next && next.interval === interval ? next : null);
-      } catch { /* fail open to the list price — see above */ }
+        if (!cancelled) {
+          setPreview(next && next.interval === interval ? next : null);
+          setPreviewState('ready');
+        }
+      } catch {
+        // fail open to the list price — see above
+        if (!cancelled) setPreviewState('failed');
+      }
     })();
-    return () => { cancelled = true; };
+    return () => { cancelled = true; clearTimeout(timer); };
   }, [targetPlan.tier, interval]);
+  const pricing = previewState === 'loading';
 
-  const per = interval === 'annual' ? 'year' : 'month';
+  const per = intervalUnit(interval).long;
   const discounted = preview !== null && preview.discountCents > 0;
   return (
     <Modal
-      title={`Switch to ${targetPlan.name}?`}
+      title={cadenceOnly ? `Switch to ${interval} billing?` : `Switch to ${targetPlan.name}?`}
       onClose={onClose}
       footer={
         <ModalFooter
           onCancel={onClose}
           onConfirm={onConfirm}
-          confirmLabel={isDowngrade ? 'Downgrade plan' : 'Switch plan'}
+          confirmLabel={cadenceOnly ? 'Switch billing' : isDowngrade ? 'Downgrade plan' : 'Switch plan'}
           confirmVariant={isDowngrade ? 'danger' : 'primary'}
+          confirmDisabled={pricing}
           loading={loading}
         />
       }
     >
       <div className="space-y-4">
         <p className="text-sm text-fg">
-          You&apos;re changing your plan from <strong>{currentPlanName}</strong> to{' '}
-          <strong>{targetPlan.name}</strong>
-          {discounted ? (
+          {cadenceOnly ? (
+            <>You&apos;re moving your <strong>{currentPlanName}</strong> plan to {interval} billing</>
+          ) : (
+            <>
+              You&apos;re changing your plan from <strong>{currentPlanName}</strong> to{' '}
+              <strong>{targetPlan.name}</strong>
+            </>
+          )}
+          {pricing ? (
+            <>
+              {' '}at{' '}
+              <span data-testid="plan-change-price-loading" role="status" aria-label="Pricing the change">
+                <Skeleton className="inline-block h-4 w-20 align-middle" />
+              </span>
+              .
+            </>
+          ) : discounted ? (
             <>
               {' '}at{' '}
               <strong className="tabular-nums">{formatPrice(preview.netPlanCents, preview.currency)}</strong> per {per}{' '}

@@ -100,6 +100,14 @@ export interface ScopeContext {
   parentPublicPlugins?: ReadonlySet<string>;
 }
 
+const PULL: readonly string[] = ['pull'];
+const PULL_PUSH: readonly string[] = ['pull', 'push'];
+
+/** The requested actions that `allowed` grants, in the order they were asked. */
+function grant(requested: RequestedScope, allowed: readonly string[]): string[] {
+  return requested.actions.filter((a) => allowed.includes(a));
+}
+
 /**
  * Authorize a single requested scope for the given identity. Returns the
  * subset of actions that are granted (may be empty, in which case the spec
@@ -140,10 +148,10 @@ export function authorizeScope(identity: Identity, requested: RequestedScope, ct
   // Dockerfile's `FROM` reaches (`library/*`, `system/*`), nothing else.
   if (identity.type === 'quarantine') {
     if (requested.name === `${QUARANTINE_PREFIX}${identity.submissionId}`) {
-      return requested.actions.filter((a) => a === 'pull' || a === 'push');
+      return grant(requested, PULL_PUSH);
     }
     if (inLibraryNamespace(requested.name) || inSystemNamespace(requested.name)) {
-      return requested.actions.filter((a) => a === 'pull');
+      return grant(requested, PULL);
     }
     return [];
   }
@@ -155,7 +163,7 @@ export function authorizeScope(identity: Identity, requested: RequestedScope, ct
   // into (or read the bookkeeping of) the public namespace — writes there are
   // the management identity's alone (handled above), via the internal routes.
   if (inPublicNamespace(requested.name)) {
-    return requested.actions.filter((a) => a === 'pull');
+    return grant(requested, PULL);
   }
   if (inRegistryMetaNamespace(requested.name)) {
     return [];
@@ -165,7 +173,7 @@ export function authorizeScope(identity: Identity, requested: RequestedScope, ct
   // reaches it. The build's push rides the quarantine credential above.
   if (inQuarantineNamespace(requested.name)) {
     if (identity.serviceName !== QUARANTINE_SERVICE_PRINCIPAL) return [];
-    return requested.actions.filter((a) => a === 'pull');
+    return grant(requested, PULL);
   }
 
   // SUPER-admins (a platform sysadmin's PERSON token — never a service token,
@@ -179,7 +187,7 @@ export function authorizeScope(identity: Identity, requested: RequestedScope, ct
   // overwrite system/library base images. Org admins still get pull+push on
   // their OWN `org-{orgId}/*` via the namespace rule below.
   if (identity.isSuperAdmin) {
-    return requested.actions.filter((a) => ['pull', 'push'].includes(a));
+    return grant(requested, PULL_PUSH);
   }
 
   // The system org OWNS the `system/*` namespace — the un-prefixed analog of
@@ -192,13 +200,12 @@ export function authorizeScope(identity: Identity, requested: RequestedScope, ct
   // push isn't downgraded. NOT a cross-org grant: a tenant token carries its real
   // orgId, so it never matches here and still only owns its own `org-{id}/*`.
   if (identity.orgId === SYSTEM_ORG_ID && inSystemNamespace(requested.name)) {
-    const allowed = identity.canWritePlugins ? ['pull', 'push'] : ['pull'];
-    return requested.actions.filter((a) => allowed.includes(a));
+    return grant(requested, identity.canWritePlugins ? PULL_PUSH : PULL);
   }
 
   // Anyone authenticated can pull system images
   if (inSystemNamespace(requested.name)) {
-    return requested.actions.filter((a) => a === 'pull');
+    return grant(requested, PULL);
   }
 
   // Same for library/* — base images that plugin Dockerfiles depend on
@@ -207,8 +214,7 @@ export function authorizeScope(identity: Identity, requested: RequestedScope, ct
   // an explicit `plugins:write` (auth-resolver `mayPushBaseImages`), and ONLY
   // into `library/*` — it gets no other namespace beyond the pulls above.
   if (inLibraryNamespace(requested.name)) {
-    const allowed = identity.mayPushBaseImages === true ? ['pull', 'push'] : ['pull'];
-    return requested.actions.filter((a) => allowed.includes(a));
+    return grant(requested, identity.mayPushBaseImages === true ? PULL_PUSH : PULL);
   }
 
   // Org-prefixed repo: the matching org can always pull; PUSH additionally requires
@@ -216,8 +222,7 @@ export function authorizeScope(identity: Identity, requested: RequestedScope, ct
   // `docker push` and overwrite an existing plugin image, poisoning pipelines that
   // resolve it. `plugins:write` gates the plugin *record*; this gates the raw image.
   if (requested.name.startsWith(orgPrefix)) {
-    const allowed = identity.canWritePlugins ? ['pull', 'push'] : ['pull'];
-    return requested.actions.filter((a) => allowed.includes(a));
+    return grant(requested, identity.canWritePlugins ? PULL_PUSH : PULL);
   }
 
   // A TEAM resolves its direct parent org's `public` plugins (api/plugin
@@ -231,7 +236,7 @@ export function authorizeScope(identity: Identity, requested: RequestedScope, ct
   if (parentPrefix && requested.name.startsWith(parentPrefix)) {
     const name = requested.name.slice(parentPrefix.length);
     if (!ctx.parentPublicPlugins?.has(name)) return [];
-    return requested.actions.filter((a) => a === 'pull');
+    return grant(requested, PULL);
   }
 
   return [];
@@ -248,8 +253,10 @@ export function authorizeScope(identity: Identity, requested: RequestedScope, ct
  * fails fast at startup instead of silently shipping a malformed x5c that the registry
  * rejects on every token. Computed once at startup.
  */
+const CERTIFICATE_BLOCKS = /-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g;
+
 function certsToX5c(pem: string): string[] {
-  const blocks = pem.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g);
+  const blocks = pem.match(CERTIFICATE_BLOCKS);
   if (!blocks?.length) {
     throw new Error(
       'REGISTRY_TOKEN_CERTIFICATE must be an x509 certificate PEM (no CERTIFICATE block found) — '
@@ -273,7 +280,7 @@ const x5c = certsToX5c(config.tokenSigning.certificatePem);
  * that.
  */
 function assertSigningKeyMatchesLeaf(): void {
-  const leaf = config.tokenSigning.certificatePem.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/)?.[0];
+  const leaf = config.tokenSigning.certificatePem.match(CERTIFICATE_BLOCKS)?.[0];
   if (!leaf) return; // certsToX5c already threw for a cert-less PEM.
   // createPublicKey reads a certificate PEM as well as a private key, so one
   // SPKI comparison covers both sides.

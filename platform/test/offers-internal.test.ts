@@ -18,10 +18,13 @@ import { apiCoreMock } from './helpers/mock-api-core.js';
 const ORG = 'aaaaaaaaaaaaaaaaaaaaaaaa';
 const SCOPE = [ORG, 'team-1'];
 const mockAggregate = jest.fn<(pipeline: Array<Record<string, any>>) => Promise<unknown[]>>();
+const mockAudit = jest.fn();
 
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   sendSuccess: (res: any, status: number, data: unknown) => res.status(status).json({ success: true, data }),
+  sendError: (res: any, status: number, message: string) => res.status(status).json({ success: false, message }),
 }));
+jest.unstable_mockModule('../src/helpers/audit.js', () => ({ audit: (...a: unknown[]) => mockAudit(...a) }));
 jest.unstable_mockModule('../src/helpers/org-hierarchy.js', () => ({ expandOrgScope: async () => SCOPE }));
 jest.unstable_mockModule('../src/helpers/org-id.js', () => ({ toOrgId: (v: string) => v }));
 jest.unstable_mockModule('../src/models/user-organization.js', () => ({
@@ -29,6 +32,9 @@ jest.unstable_mockModule('../src/models/user-organization.js', () => ({
 }));
 
 const { getOrgSeatActivity } = await import('../src/controllers/offers-internal.js');
+
+/** The billing service's token, scoped to `org` (billing mints one per tenant org). */
+const billing = (org: string = ORG) => ({ principalType: 'service', sub: 'service:billing', organizationId: org });
 
 function mockRes() {
   const res: any = { statusCode: 0, body: undefined };
@@ -50,7 +56,7 @@ beforeEach(() => {
 describe('GET /internal/offers/seat-activity/:orgId', () => {
   it('reports held, active and new members, validating through the contract', async () => {
     const res = mockRes();
-    await getOrgSeatActivity({ params: { orgId: ORG }, query: { windowDays: '30' } } as any, res);
+    await getOrgSeatActivity({ params: { orgId: ORG }, query: { windowDays: '30' }, user: billing() } as any, res);
     expect(res.statusCode).toBe(200);
     expect(res.body.data).toEqual({
       seatActivity: { orgId: ORG, windowDays: 30, seatsHeld: 10, activeMembers: 6, newMembers: 3 },
@@ -60,7 +66,7 @@ describe('GET /internal/offers/seat-activity/:orgId', () => {
 
   it('groups by PERSON across the subtree, then counts new = joined in the window and not active in it', async () => {
     const before = Date.now();
-    await getOrgSeatActivity({ params: { orgId: ORG }, query: { windowDays: '7' } } as any, mockRes());
+    await getOrgSeatActivity({ params: { orgId: ORG }, query: { windowDays: '7' }, user: billing() } as any, mockRes());
     const [pipeline] = mockAggregate.mock.calls[0];
 
     expect(pipeline[0]).toEqual({ $match: { organizationId: { $in: SCOPE }, isActive: true } });
@@ -76,8 +82,35 @@ describe('GET /internal/offers/seat-activity/:orgId', () => {
   it('reports zeros for an account with no active members (the aggregation yields no row)', async () => {
     mockAggregate.mockResolvedValue([]);
     const res = mockRes();
-    await getOrgSeatActivity({ params: { orgId: ORG }, query: {} } as any, res);
+    await getOrgSeatActivity({ params: { orgId: ORG }, query: {}, user: billing() } as any, res);
     expect(res.body.data.seatActivity).toMatchObject({ seatsHeld: 0, activeMembers: 0, newMembers: 0 });
+  });
+
+  it('403s a token scoped to another org, a token with no org, and a non-service caller — without reading', async () => {
+    const other = 'bbbbbbbbbbbbbbbbbbbbbbbb';
+    for (const user of [billing(other), { principalType: 'service', sub: 'service:billing' }, { principalType: 'user', sub: 'u1', organizationId: ORG }]) {
+      const res = mockRes();
+      await getOrgSeatActivity({ params: { orgId: ORG }, query: {}, user } as any, res);
+      expect(res.statusCode).toBe(403);
+    }
+    expect(mockAggregate).not.toHaveBeenCalled();
+    // Each refusal is on the authz.denied trail (the shared internal-scope check).
+    expect(mockAudit).toHaveBeenCalledTimes(3);
+    expect(mockAudit).toHaveBeenCalledWith(expect.anything(), 'authz.denied', expect.objectContaining({ outcome: 'failure', affectedOrgId: ORG }));
+  });
+
+  it('400s an org id that is not an ObjectId', async () => {
+    const res = mockRes();
+    await getOrgSeatActivity({ params: { orgId: 'not-an-org' }, query: {}, user: billing('not-an-org') } as any, res);
+    expect(res.statusCode).toBe(400);
+    expect(mockAggregate).not.toHaveBeenCalled();
+  });
+
+  it('matches the path org case-insensitively and answers with it lowercased', async () => {
+    const res = mockRes();
+    await getOrgSeatActivity({ params: { orgId: ORG.toUpperCase() }, query: {}, user: billing() } as any, res);
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data.seatActivity.orgId).toBe(ORG);
   });
 
   it('requires newMembers in the contract', () => {

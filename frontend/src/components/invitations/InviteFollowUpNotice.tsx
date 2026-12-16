@@ -5,12 +5,18 @@ import Link from 'next/link';
 import { ShieldAlert } from 'lucide-react';
 import { useFetch } from '@/hooks/useFetch';
 import api from '@/lib/api';
+import type { OrgRole } from '@pipeline-builder/api-core/wire-vocabulary';
 import type { OrgMfaPolicy } from '@/types';
+import { formatDate } from '@/lib/format';
+import { ROLES_HREF } from '@/lib/tabbed-pages';
+
+/** The coarse roles an invitation can carry (ownership only moves by transfer). */
+export type InviteRole = Exclude<OrgRole, 'owner'>;
 
 /** What each coarse invitation role actually grants on acceptance. Mirrors
  *  api-core's `ROLE_PERMISSIONS` seed bundles — the built-in Role the new
  *  member is placed on. */
-const ROLE_SUMMARY: Record<'admin' | 'member', { grants: string; withholds: string }> = {
+const ROLE_SUMMARY: Record<InviteRole, { grants: string; withholds: string }> = {
   member: {
     grants: 'read and write on pipelines, templates and plugins, plus read access to compliance, dashboards, reports, billing and quotas',
     withholds: 'managing members, roles, invitations, billing or org settings — and no publish rights on any catalog',
@@ -26,7 +32,7 @@ interface InviteFollowUpNoticeProps {
   /** Org the invitations are sent for — used to read the effective MFA policy. */
   orgId: string | undefined;
   /** The coarse role currently selected in the send form. */
-  role: 'admin' | 'member';
+  role: InviteRole;
   /** Whether the org parents at least one team (drives the team wording). */
   hasTeams: boolean;
   /** How many Roles the invitation will grant on acceptance. */
@@ -38,14 +44,9 @@ interface InviteFollowUpNoticeProps {
 }
 
 /**
- * The honest half of the invite form.
- *
- * ONE OF ITS TWO CLAIMS STOPPED BEING TRUE. It used to say an invitation cannot
- * carry a Role, which was the point of the notice — the sender had to go and
- * assign one afterwards. Invitations take `roleIds` now (see
- * `InviteRolePicker`), so that line is gone when Roles are chosen and softened
- * to a prompt when they are not: "no Roles selected" is a real condition worth
- * naming, but it is no longer a limitation of the invitation.
+ * What the invitation grants on acceptance, and what still happens by hand.
+ * With Roles chosen (see `InviteRolePicker`) they are applied on acceptance;
+ * with none, the notice says so and points at Roles.
  *
  * What remains genuinely post-acceptance:
  *
@@ -88,7 +89,7 @@ export function InviteFollowUpNotice({ orgId, role, hasTeams, rolesChosen, canRe
         {rolesChosen === 0 && (
           <li>
             No roles selected, so they start with the coarse {role} permissions only. Fine-grained
-            permissions come from <Link href="/dashboard/members?tab=roles" className="action-link">Roles</Link> — pick
+            permissions come from <Link href={ROLES_HREF} className="action-link">Roles</Link> — pick
             them above to have them applied on acceptance, or grant them later from Members → Manage roles.
           </li>
         )}
@@ -105,7 +106,7 @@ export function InviteFollowUpNotice({ orgId, role, hasTeams, rolesChosen, canRe
             This organization requires two-factor authentication
             {mfa.data?.inheritedFromName ? <> (inherited from {mfa.data.inheritedFromName})</> : null}
             , so the invitee must enrol a second factor at first sign-in
-            {mfa.data?.graceUntil ? <> — enrolment is due by {new Date(mfa.data.graceUntil).toLocaleDateString()}</> : null}
+            {mfa.data?.graceUntil ? <> — enrolment is due by {formatDate(mfa.data.graceUntil)}</> : null}
             . Tell them to have an authenticator app or passkey ready, or they&apos;ll be blocked at the door.
           </span>
         </p>

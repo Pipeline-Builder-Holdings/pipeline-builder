@@ -27,6 +27,7 @@ import { mockAuthGuard } from './helpers/pageMocks';
 import { AskPanel } from '../src/components/ask/AskPanel';
 import { ApiError } from '../src/lib/api/errors';
 import { at } from './helpers/at';
+import { platformAvailable } from './helpers/aiProviderFixtures';
 
 jest.mock('@/hooks/useAuthGuard', () => require('./helpers/pageMocks').authGuardModule());
 
@@ -100,6 +101,14 @@ const PIPELINE_EDIT = {
   commit: { service: 'pipeline', method: 'PUT', path: '/pipelines/:id', permission: 'pipelines:write' },
 };
 
+
+/** Render the panel and wait for its AI choice to settle: Send stays disabled until it does. */
+async function renderReady(ui: Parameters<typeof render>[0]) {
+  const view = render(ui);
+  await waitFor(() => expect(screen.getByLabelText('Provider')).not.toHaveValue(''));
+  return view;
+}
+
 describe('AskPanel edit proposals', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -108,13 +117,13 @@ describe('AskPanel edit proposals', () => {
     // the same proposal card on screen. Each test starts from no history.
     window.sessionStorage.clear();
     mockAuthGuard({ can: () => true });
-    getAskProviders.mockResolvedValue({ data: { providers: [] } });
+    getAskProviders.mockResolvedValue(platformAvailable());
     getOrgAIConfig.mockResolvedValue({ data: { providers: {} } });
   });
 
   it('renders CURRENT -> PROPOSED for the changed field only', async () => {
     propose(PIPELINE_EDIT);
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     ask('rename web-ci');
 
     await waitFor(() => expect(screen.getByText('Proposed pipeline change')).toBeInTheDocument());
@@ -135,7 +144,7 @@ describe('AskPanel edit proposals', () => {
     getPipelineById.mockResolvedValue({ success: true, data: { pipeline: { pipelineName: 'web-ci', description: 'builds the web app' } } });
     updatePipeline.mockResolvedValue({ success: true, data: { pipeline: { id: 'p1' } } });
 
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     ask('rename web-ci');
 
     await waitFor(() => expect(screen.getByRole('button', { name: /Apply change/i })).toBeEnabled());
@@ -155,7 +164,7 @@ describe('AskPanel edit proposals', () => {
     // Someone renamed it between the draft and the click.
     getPipelineById.mockResolvedValue({ success: true, data: { pipeline: { pipelineName: 'renamed-by-someone-else' } } });
 
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     ask('rename web-ci');
 
     await waitFor(() => expect(screen.getByRole('button', { name: /Apply change/i })).toBeEnabled());
@@ -164,6 +173,8 @@ describe('AskPanel edit proposals', () => {
     const stale = await screen.findByTestId('ask-stale');
     expect(stale).toHaveTextContent(/changed after the draft was reviewed \(pipelineName\)/i);
     expect(stale).toHaveTextContent(/nothing was applied/i);
+    // Announced after Apply, like the error branch.
+    expect(stale).toHaveAttribute('role', 'status');
     // Refused, not clobbered.
     expect(updatePipeline).not.toHaveBeenCalled();
   });
@@ -173,7 +184,7 @@ describe('AskPanel edit proposals', () => {
     getPipelineById.mockResolvedValue({ success: true, data: { pipeline: { pipelineName: 'web-ci', description: 'builds the web app' } } });
     updatePipeline.mockResolvedValue({ success: true, data: { pipeline: { id: 'p1' } } });
 
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     ask('rename web-ci');
 
     await waitFor(() => expect(screen.getByRole('button', { name: /Apply change/i })).toBeEnabled());
@@ -195,7 +206,7 @@ describe('AskPanel edit proposals', () => {
     // … but something else moved, and the update route refuses the stale token.
     updatePipeline.mockRejectedValue(new ApiError('The record was modified by someone else.', 412, 'PRECONDITION_FAILED'));
 
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     ask('rename web-ci');
 
     await waitFor(() => expect(screen.getByRole('button', { name: /Apply change/i })).toBeEnabled());
@@ -213,7 +224,7 @@ describe('AskPanel edit proposals', () => {
     getPipelineById.mockResolvedValue({ success: true, data: { pipeline: { pipelineName: 'web-ci', description: 'builds the web app' } } });
     updatePipeline.mockResolvedValue({ success: true, data: { pipeline: { id: 'p1' } } });
 
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     ask('rename web-ci');
 
     await waitFor(() => expect(screen.getByRole('button', { name: /Apply change/i })).toBeEnabled());
@@ -226,7 +237,7 @@ describe('AskPanel edit proposals', () => {
     mockAuthGuard({ can: (p: string) => p !== 'pipelines:write' });
     propose(PIPELINE_EDIT);
 
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     ask('rename web-ci');
 
     await waitFor(() => expect(screen.getByText('Proposed pipeline change')).toBeInTheDocument());
@@ -279,7 +290,7 @@ describe('AskPanel org-settings proposals', () => {
     // the same proposal card on screen. Each test starts from no history.
     window.sessionStorage.clear();
     mockAuthGuard({ can: () => true });
-    getAskProviders.mockResolvedValue({ data: { providers: [] } });
+    getAskProviders.mockResolvedValue(platformAvailable());
     getOrgAIConfig.mockResolvedValue({ data: { providers: {} } });
     getPluginSecurityNotifications.mockResolvedValue({
       success: true,
@@ -297,7 +308,7 @@ describe('AskPanel org-settings proposals', () => {
 
   it('shows only real changes, names them from the shared allowlist, and hides secrets', async () => {
     propose(ORG_SETTINGS);
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     ask('quieten the rescan notices');
 
     await waitFor(() => expect(screen.getByText('Proposed organization setting')).toBeInTheDocument());
@@ -314,7 +325,7 @@ describe('AskPanel org-settings proposals', () => {
 
   it('sends one request per surface, with only the reviewed fields', async () => {
     propose(ORG_SETTINGS);
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     ask('quieten the rescan notices');
 
     await waitFor(() => expect(screen.getByRole('button', { name: /Apply setting/i })).toBeEnabled());
@@ -336,7 +347,7 @@ describe('AskPanel org-settings proposals', () => {
       data: { preferences: { recipientMode: 'writers', notifyRescan: false, digestMode: 'immediate', webhookUrl: null, hasWebhookSecret: false } },
     });
 
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     ask('quieten the rescan notices');
 
     await waitFor(() => expect(screen.getByRole('button', { name: /Apply setting/i })).toBeEnabled());
@@ -351,7 +362,7 @@ describe('AskPanel org-settings proposals', () => {
     propose(ORG_SETTINGS);
     updateComplianceNotificationPreference.mockRejectedValue(new Error('403 forbidden'));
 
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     ask('quieten the rescan notices');
 
     await waitFor(() => expect(screen.getByRole('button', { name: /Apply setting/i })).toBeEnabled());
@@ -368,7 +379,7 @@ describe('AskPanel org-settings proposals', () => {
     // Holds org_settings:write but not compliance:write — the change spans both.
     mockAuthGuard({ can: (p: string) => p === 'org_settings:write' });
     propose(ORG_SETTINGS);
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     ask('quieten the rescan notices');
 
     await waitFor(() => expect(screen.getByText('Proposed organization setting')).toBeInTheDocument());
@@ -392,7 +403,7 @@ describe('AskPanel policy and validation notes', () => {
     // the same proposal card on screen. Each test starts from no history.
     window.sessionStorage.clear();
     mockAuthGuard({ can: () => true });
-    getAskProviders.mockResolvedValue({ data: { providers: [] } });
+    getAskProviders.mockResolvedValue(platformAvailable());
     getOrgAIConfig.mockResolvedValue({ data: { providers: {} } });
   });
 
@@ -408,7 +419,7 @@ describe('AskPanel policy and validation notes', () => {
         warnings: [],
       },
     });
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     ask('ship straight to prod');
 
     const findings = await screen.findByTestId('ask-compliance-findings');
@@ -429,7 +440,7 @@ describe('AskPanel policy and validation notes', () => {
         rulesEvaluated: 9, rulesSkipped: 3,
       },
     });
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     ask('ship it');
 
     const ok = await screen.findByTestId('ask-compliance-ok');
@@ -443,7 +454,7 @@ describe('AskPanel policy and validation notes', () => {
       props: { project: 'proj', organization: 'org' },
       compliance: { checked: true, compliant: true, blocked: false, violations: [], warnings: [], rulesEvaluated: 9, rulesSkipped: 0 },
     });
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     ask('ship it');
 
     const ok = await screen.findByTestId('ask-compliance-ok');
@@ -457,7 +468,7 @@ describe('AskPanel policy and validation notes', () => {
       props: { project: 'proj', organization: 'org' },
       compliance: { checked: false, compliant: false, blocked: false, violations: [], warnings: [], unavailable: 'the compliance service did not answer' },
     });
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     ask('draft me something');
 
     expect(await screen.findByTestId('ask-compliance-unchecked'))
@@ -477,7 +488,7 @@ describe('AskPanel policy and validation notes', () => {
         errors: [{ field: 'synth.source.options.connectionArn', code: 'PIPELINE_SOURCE_INVALID', message: 'Choose a source connection.' }],
       },
     });
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     ask('Create a pipeline for https://github.com/neubig/starter-repo');
 
     const note = await screen.findByTestId('ask-validation');
@@ -496,7 +507,7 @@ describe('AskPanel policy and validation notes', () => {
       props: { project: 'proj', organization: 'org' },
       validation: { checked: false, errors: [], unavailable: 'POST /pipelines/validate -> 503' },
     });
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     ask('draft me something');
 
     expect(await screen.findByTestId('ask-validation-unchecked'))
@@ -514,7 +525,7 @@ describe('AskPanel policy and validation notes', () => {
         undeclaredVars: ['REGION'],
       },
     });
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     ask('a reusable node template');
 
     const note = await screen.findByTestId('ask-validation');
@@ -555,7 +566,7 @@ describe('AskPanel remediation proposals', () => {
     // the same proposal card on screen. Each test starts from no history.
     window.sessionStorage.clear();
     mockAuthGuard({ can: () => true });
-    getAskProviders.mockResolvedValue({ data: { providers: [] } });
+    getAskProviders.mockResolvedValue(platformAvailable());
     getOrgAIConfig.mockResolvedValue({ data: { providers: {} } });
   });
 
@@ -564,7 +575,7 @@ describe('AskPanel remediation proposals', () => {
     listPluginInstalls.mockResolvedValue({ success: true, data: { installs: [{ id: 'i1', pinnedVersion: '1.0.0', versionPolicy: 'pinned' }] } });
     requestInstallChange.mockResolvedValue({ success: true, data: { changeRequest: {} } });
 
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     ask('upgrade the scanner to clear that CVE');
 
     // The button and the card say REQUEST, not apply: an approver decides.
@@ -586,7 +597,7 @@ describe('AskPanel remediation proposals', () => {
     propose(INSTALL_CHANGE);
     listPluginInstalls.mockResolvedValue({ success: true, data: { installs: [{ id: 'i1', pinnedVersion: '1.2.0', versionPolicy: 'pinned' }] } });
 
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     ask('upgrade the scanner');
 
     await waitFor(() => expect(screen.getByRole('button', { name: /Request change/i })).toBeEnabled());
@@ -600,7 +611,7 @@ describe('AskPanel remediation proposals', () => {
     propose(EXEMPTION);
     createExemption.mockResolvedValue({ success: true, data: { exemption: { id: 'e1' } } });
 
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     ask('we cannot fix that root container yet');
 
     await waitFor(() => expect(screen.getByRole('button', { name: /Request exemption/i })).toBeEnabled());
@@ -624,7 +635,7 @@ describe('AskPanel remediation proposals', () => {
     // proposal card in such a session — an operator with earlier history who
     // starts viewing an account read-only.
     propose(EXEMPTION);
-    const { rerender } = render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    const { rerender } = await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     ask('request an exemption');
     await waitFor(() => expect(screen.getByText('Proposed compliance exemption')).toBeInTheDocument());
 
@@ -648,7 +659,7 @@ describe('AskPanel remediation proposals', () => {
     // POST /ask-agent/agent/stream and `requireAuth` refuses every non-GET under a
     // read-only impersonation token — documentation lookups included.
     mockAuthGuard({ can: () => true, isReadOnly: true });
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
 
     expect(screen.getByRole('button', { name: /^send$/i })).toBeDisabled();
     expect(screen.getByLabelText(/ask a question/i)).toBeDisabled();
@@ -658,7 +669,7 @@ describe('AskPanel remediation proposals', () => {
     // The example buttons call send() directly, bypassing the disabled composer;
     // they were gated on quota alone, so a click still fired a turn that 403s.
     mockAuthGuard({ can: () => true, isReadOnly: true });
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
 
     const example = screen.getByRole('button', { name: /generate a pipeline from a Git URL/i });
     expect(example).toBeDisabled();

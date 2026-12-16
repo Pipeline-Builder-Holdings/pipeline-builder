@@ -19,6 +19,11 @@ export type BuildLineSink = (line: string, stream: 'stdout' | 'stderr') => void;
 export interface BuildStreamOptions {
   /** Optional live sink for masked build log lines (owner-bound SSE stream). */
   onLine?: BuildLineSink;
+  /**
+   * Aborted when the build is cancelled (queue/build-cancel.ts): the running
+   * process is killed and the call rejects with a `cancelled` BuildProcessError.
+   */
+  signal?: AbortSignal;
 }
 
 export interface RunOptions extends BuildStreamOptions {
@@ -32,7 +37,7 @@ export interface RunOptions extends BuildStreamOptions {
 }
 
 /** Last-N masked build lines retained for a bounded failure summary. */
-export const BUILD_LOG_TAIL_LINES = 25;
+const BUILD_LOG_TAIL_LINES = 25;
 /** Hard cap per streamed/summarized line so a pathological line can't bloat SSE. */
 const BUILD_LOG_MAX_LINE_CHARS = 2000;
 /**
@@ -54,12 +59,15 @@ export class BuildProcessError extends Error {
   readonly tail: string[];
   readonly exitCode: number | null;
   readonly timedOut: boolean;
-  constructor(message: string, opts: { tail: string[]; exitCode: number | null; timedOut: boolean }) {
+  /** Killed because the build was cancelled, not because it failed. */
+  readonly cancelled: boolean;
+  constructor(message: string, opts: { tail: string[]; exitCode: number | null; timedOut: boolean; cancelled?: boolean }) {
     super(message);
     this.name = 'BuildProcessError';
     this.tail = opts.tail;
     this.exitCode = opts.exitCode;
     this.timedOut = opts.timedOut;
+    this.cancelled = opts.cancelled ?? false;
   }
 }
 
@@ -99,6 +107,10 @@ export function run(binary: string, args: string[], timeoutMs: number, env?: Nod
     });
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, timeoutMs);
+    let cancelled = false;
+    const onCancel = (): void => { cancelled = true; child.kill('SIGKILL'); };
+    if (opts?.signal?.aborted) onCancel();
+    else opts?.signal?.addEventListener('abort', onCancel, { once: true });
 
     // Bounded ring buffer of the last N MASKED lines — the failure summary the
     // worker surfaces on the user's SSE stream instead of a generic message.
@@ -142,14 +154,16 @@ export function run(binary: string, args: string[], timeoutMs: number, env?: Nod
 
     child.on('close', (code) => {
       clearTimeout(timer);
+      opts?.signal?.removeEventListener('abort', onCancel);
       for (const stream of ['stdout', 'stderr'] as const) {
         if (buffers[stream]) emit(maskSecrets(buffers[stream]), stream);
       }
-      if (timedOut) reject(new BuildProcessError(`${binary} timed out after ${timeoutMs}ms`, { tail: [...tail], exitCode: code, timedOut: true }));
+      if (cancelled) reject(new BuildProcessError(`${binary} cancelled`, { tail: [...tail], exitCode: code, timedOut: false, cancelled: true }));
+      else if (timedOut) reject(new BuildProcessError(`${binary} timed out after ${timeoutMs}ms`, { tail: [...tail], exitCode: code, timedOut: true }));
       else if (captureOverflow) reject(new BuildProcessError(`${binary} output exceeded ${MAX_CAPTURED_STDOUT_BYTES} bytes`, { tail: [...tail], exitCode: code, timedOut: false }));
       else if (code !== 0) reject(new BuildProcessError(`${binary} failed with exit code ${code}`, { tail: [...tail], exitCode: code, timedOut: false }));
       else resolve(Buffer.concat(captured).toString('utf-8'));
     });
-    child.on('error', (err) => { clearTimeout(timer); reject(err); });
+    child.on('error', (err) => { clearTimeout(timer); opts?.signal?.removeEventListener('abort', onCancel); reject(err); });
   });
 }

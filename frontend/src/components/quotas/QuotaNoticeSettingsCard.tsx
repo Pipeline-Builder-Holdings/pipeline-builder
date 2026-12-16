@@ -6,9 +6,14 @@ import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Switch } from '@/components/ui/Switch';
+import { SecretReveal } from '@/components/ui/SecretReveal';
 import { useFetch } from '@/hooks/useFetch';
 import { useMutation } from '@/hooks/useMutation';
 import api from '@/lib/api';
+import { formatDate } from '@/lib/format';
+
+/** Billing's default `OFFERS_QUIET_PERIOD_DAYS`, shown until the offer state loads. */
+const DEFAULT_QUIET_PERIOD_DAYS = 45;
 
 /**
  * The account's expansion-OFFERS switch, on the card that already owns this
@@ -54,7 +59,7 @@ function OffersRow({
           <h4 className="text-xs font-semibold uppercase tracking-wider text-fg-subtle">Upgrade suggestions</h4>
           <p className="text-xs text-fg-muted mt-1">
             When your usage is close to a limit, we may suggest the pack or plan that covers it — with the
-            price, on this same channel. At most one suggestion every {state?.quietPeriodDays ?? 45} days.
+            price, on this same channel. At most one suggestion every {state?.quietPeriodDays ?? DEFAULT_QUIET_PERIOD_DAYS} days.
           </p>
           {!noticesEnabled && (
             <p className="text-xs text-fg-muted mt-1">
@@ -66,7 +71,7 @@ function OffersRow({
           )}
           {offersEnabled && noticesEnabled && !instanceOff && quietUntil && (
             <p className="text-xs text-fg-muted mt-1" data-testid="offers-quiet-until">
-              Next suggestion no earlier than {quietUntil.toLocaleDateString()}.
+              Next suggestion no earlier than {formatDate(quietUntil)}.
             </p>
           )}
         </div>
@@ -103,6 +108,8 @@ export function QuotaNoticeSettingsCard({ orgId }: { orgId: string }) {
   const [webhookUrl, setWebhookUrl] = useState('');
   const [memberPct, setMemberPct] = useState('');
   const [tokenBudget, setTokenBudget] = useState('');
+  // The webhook signing secret, shown ONCE after it is minted or rotated.
+  const [signingSecret, setSigningSecret] = useState<string | null>(null);
 
   useEffect(() => { setWebhookUrl(settings?.webhookUrl ?? ''); }, [settings?.webhookUrl]);
   useEffect(() => { setMemberPct(settings?.aiCallsPerMemberPct != null ? String(settings.aiCallsPerMemberPct) : ''); }, [settings?.aiCallsPerMemberPct]);
@@ -120,11 +127,24 @@ export function QuotaNoticeSettingsCard({ orgId }: { orgId: string }) {
     fn: (data: { enabled?: boolean; offersEnabled?: boolean; webhookUrl?: string | null; aiCallsPerMemberPct?: number | null; aiTokenBudget?: number | null }) =>
       api.updateQuotaNoticeSettings(orgId, data),
     scopeKey: orgId,
-    onSuccess: async () => { await settingsQ.refetch(); },
+    onSuccess: async (res) => {
+      if (res.data?.webhookSigningSecret) setSigningSecret(res.data.webhookSigningSecret);
+      await settingsQ.refetch();
+    },
     errorFallback: 'Could not save quota settings',
     toast: { success: 'Quota settings saved', error: true },
   });
-  const saving = saveM.pending;
+  const rotateM = useMutation({
+    fn: () => api.rotateQuotaWebhookSecret(orgId),
+    scopeKey: orgId,
+    onSuccess: async (res) => {
+      if (res.data?.webhookSigningSecret) setSigningSecret(res.data.webhookSigningSecret);
+      await settingsQ.refetch();
+    },
+    errorFallback: 'Could not rotate the signing secret',
+    toast: { error: true },
+  });
+  const saving = saveM.pending || rotateM.pending;
   const save = saveM.run;
 
   if (!settings) return null;
@@ -175,6 +195,27 @@ export function QuotaNoticeSettingsCard({ orgId }: { orgId: string }) {
             Save
           </Button>
         </div>
+        {settings.webhookUrl && (
+          <div className="mt-2 flex items-center justify-between gap-2 text-xs text-fg-muted">
+            <span>
+              {settings.webhookSigned
+                ? 'Signed: every event carries X-PB-Timestamp and X-PB-Signature (sha256 HMAC of “timestamp.body”).'
+                : 'Not signed.'}
+            </span>
+            <Button variant="ghost" size="xs" disabled={saving} onClick={() => void rotateM.run()}>
+              Rotate signing secret
+            </Button>
+          </div>
+        )}
+        {signingSecret && (
+          <SecretReveal
+            className="mt-3"
+            label="Webhook signing secret"
+            filename="quota-webhook-signing-secret.txt"
+            value={signingSecret}
+            onDone={() => setSigningSecret(null)}
+          />
+        )}
       </div>
       <div className="mt-6 border-t border-default pt-4">
         <h4 className="text-xs font-semibold uppercase tracking-wider text-fg-subtle">AI controls (optional)</h4>

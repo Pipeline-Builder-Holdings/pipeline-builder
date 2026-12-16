@@ -114,9 +114,7 @@ export function MfaEnrolmentNudge() {
       aria-label="Protect your account"
       className="border-b border-info-border bg-info-bg px-4 py-2.5 text-info-strong sm:px-6 lg:px-8"
     >
-      {/* Message above actions on a phone, side by side from `sm` up: one
-          wrapping row squeezed the sentence into a narrow column beside three
-          actions at 390px. */}
+      {/* Message above actions on a phone, side by side from `sm` up. */}
       <div className="flex flex-col gap-2 text-sm sm:flex-row sm:items-center sm:gap-3">
         <div data-nudge-part="message" className="flex min-w-0 flex-1 items-start gap-3 sm:items-center">
           <ShieldPlus className="mt-0.5 h-4 w-4 shrink-0 sm:mt-0" aria-hidden />

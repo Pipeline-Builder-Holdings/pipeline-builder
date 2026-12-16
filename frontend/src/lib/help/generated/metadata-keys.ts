@@ -1,6 +1,6 @@
 // GENERATED FROM docs/metadata-keys.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 546e0710ea49e23999518c4e402a990427f35877b1c88027e57e548a791c616d
+// SOURCE-SHA256: c70971544faafc2a9c02945a6aab77143876399cab717235d3cea488ef0f8e18
 // SPDX-License-Identifier: Apache-2.0
 import { KeyRound } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -19,7 +19,8 @@ export const metadataKeysTopic: HelpTopic = {
           "type": "text",
           "content": "Strongly-typed configuration keys for customizing CodePipeline and CodeBuild resources at synth time. Import from @pipeline-builder/pipeline-core."
         }
-      ]
+      ],
+      "anchor": "metadata-keys"
     },
     {
       "id": "highlights",
@@ -37,7 +38,8 @@ export const metadataKeysTopic: HelpTopic = {
             "The merged pipeline metadata is also the {{ metadata.* }} template scope, and the scope a plugin's requiredMetadata contract is checked against — at pipeline create and again at synth."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -51,7 +53,8 @@ export const metadataKeysTopic: HelpTopic = {
           "type": "text",
           "content": "It is for authors building pipelines who need to override defaults — compute, VPC networking, IAM roles, security groups, notifications, operations and encryption — at the pipeline or step scope. Keys are grouped by the construct they target."
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "how-it-works",
@@ -123,6 +126,10 @@ export const metadataKeysTopic: HelpTopic = {
           "type": "text",
           "content": "There is no stage-level metadata: a stage groups steps (stageName, steps, optional environment), and each step carries its own. The merged pipeline metadata is also the {{ metadata.* }} template scope, and the scope a plugin's requiredMetadata contract is checked against at pipeline create and at synth."
         }
+      ],
+      "anchor": "how-it-works",
+      "subAnchors": [
+        "scope-levels"
       ]
     },
     {
@@ -166,6 +173,10 @@ export const metadataKeysTopic: HelpTopic = {
           "type": "text",
           "content": "See Samples for more complete examples, including VPC-isolated builds, cross-account deployments and custom IAM role configurations."
         }
+      ],
+      "anchor": "configuration",
+      "subAnchors": [
+        "a-worked-example"
       ]
     },
     {
@@ -176,7 +187,8 @@ export const metadataKeysTopic: HelpTopic = {
           "type": "text",
           "content": "Each group below states which of the three consumption mechanisms applies."
         }
-      ]
+      ],
+      "anchor": "the-key-catalog"
     },
     {
       "id": "codepipeline-configuration",
@@ -291,7 +303,8 @@ export const metadataKeysTopic: HelpTopic = {
           "type": "note",
           "content": "Note: PIPELINE_NAME cannot rename the pipeline. A value that differs from the pipeline's own name (pipelineName, or the derived <organization>-<project>-pipeline) is refused at synth; set the pipeline's name instead."
         }
-      ]
+      ],
+      "anchor": "codepipeline-configuration"
     },
     {
       "id": "codebuild-step-configuration",
@@ -378,7 +391,8 @@ export const metadataKeysTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "codebuild-step-configuration"
     },
     {
       "id": "shell-step-configuration",
@@ -425,7 +439,8 @@ export const metadataKeysTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "shell-step-configuration"
     },
     {
       "id": "build-environment",
@@ -476,7 +491,8 @@ export const metadataKeysTopic: HelpTopic = {
           "type": "text",
           "content": "BUILD_IMAGE (and a buildImage inside aws:cdk:pipelines:codebuildstep:buildenvironment) is refused at synth: metadata can only name an unpinned tag, and every CodeBuild image is pinned by its signed digest. Publish the image as a plugin instead."
         }
-      ]
+      ],
+      "anchor": "build-environment"
     },
     {
       "id": "network-configuration",
@@ -539,7 +555,8 @@ export const metadataKeysTopic: HelpTopic = {
           "type": "note",
           "content": "Note: VPC builds require a NAT Gateway or VPC endpoints for pulling dependencies and reporting status back to CodePipeline."
         }
-      ]
+      ],
+      "anchor": "network-configuration"
     },
     {
       "id": "iam-role-configuration",
@@ -574,7 +591,8 @@ export const metadataKeysTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "iam-role-configuration"
     },
     {
       "id": "security-group-configuration",
@@ -613,7 +631,8 @@ export const metadataKeysTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "security-group-configuration"
     },
     {
       "id": "notification-configuration",
@@ -634,16 +653,17 @@ export const metadataKeysTopic: HelpTopic = {
             [
               "NOTIFICATION_TOPIC_ARN",
               "aws:cdk:notifications:topic:arn",
-              "SNS topic to notify on pipeline events"
+              "SNS topic to notify on pipeline events. Must be an SNS topic ARN"
             ],
             [
               "NOTIFICATION_EVENTS",
               "aws:cdk:notifications:events",
-              "Comma list: FAILED, SUCCEEDED, STARTED, CANCELED, SUPERSEDED"
+              "Comma list: FAILED, SUCCEEDED, STARTED, CANCELED, SUPERSEDED (default FAILED,SUCCEEDED). Any other name is skipped and reported as a warning by create and validate"
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "notification-configuration"
     },
     {
       "id": "pipeline-operations",
@@ -664,22 +684,22 @@ export const metadataKeysTopic: HelpTopic = {
             [
               "ENABLE_EXECUTION_EVENTS",
               "aws:cdk:operations:executionevents",
-              "Forwards pipeline execution state changes to the notification SNS topic (EventBridge rule). Requires NOTIFICATION_TOPIC_ARN."
+              "Forwards every pipeline execution state change to the notification SNS topic (EventBridge rule). Requires NOTIFICATION_TOPIC_ARN. When on, it replaces the NOTIFICATION_EVENTS notification rule, which would otherwise send each failed and succeeded execution twice."
             ],
             [
               "ENABLE_METRICS",
               "aws:cdk:operations:metrics",
-              "Creates a CloudWatch alarm on FailedPipelineExecutionCount."
+              "Creates a CloudWatch alarm on FailedPipelineExecutionCount. Its action notifies NOTIFICATION_TOPIC_ARN; without a topic it only changes state in the console, and create, validate and synth warn so."
             ],
             [
               "ARTIFACT_RETENTION_DAYS",
               "aws:cdk:operations:artifactretentiondays",
-              "Adds an S3 lifecycle expiration rule to a custom artifact bucket."
+              "Adds an S3 lifecycle expiration rule to a custom artifact bucket. A whole number of days, at least 1."
             ],
             [
               "PIPELINE_VARIABLES",
               "aws:cdk:operations:variables",
-              "Declares CodePipeline V2 pipeline-level variables. JSON array ([{\"name\":\"ENV\",\"default\":\"prod\",\"description\":\"...\"}]) or compact name=default comma list."
+              "Declares CodePipeline V2 pipeline-level variables. JSON array ([{\"name\":\"ENV\",\"default\":\"prod\",\"description\":\"...\"}]) or compact name=default comma list. At most 50; each name 1-128 of A-Z a-z 0-9 @ - _, no duplicates."
             ],
             [
               "RUNTIME_VULN_CHECK",
@@ -688,7 +708,8 @@ export const metadataKeysTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "pipeline-operations"
     },
     {
       "id": "encryption",
@@ -709,15 +730,20 @@ export const metadataKeysTopic: HelpTopic = {
             [
               "KMS_KEY_ARN",
               "aws:cdk:encryption:kmskeyarn",
-              "Attaches a customer-managed KMS key to a custom artifact bucket (BucketEncryption.KMS)."
+              "Attaches a customer-managed KMS key to a custom artifact bucket (BucketEncryption.KMS). A KMS key or alias ARN."
             ]
           ]
         },
         {
           "type": "note",
+          "content": "Checked before deploy: create, update and bulk writes refuse an operations or encryption value the deploy would fail on, and a schedule that is not a valid rate(...) or six-field AWS cron(...), with 400 PIPELINE_OPERATIONS_INVALID (POST /pipelines/validate reports each as an operations problem). A {{ … }} value is checked at synth, after it resolves."
+        },
+        {
+          "type": "note",
           "content": "Note: ARTIFACT_RETENTION_DAYS and/or KMS_KEY_ARN cause PipelineBuilder to create a dedicated artifact bucket (enforceSSL, public access blocked, RemovalPolicy.DESTROY + autoDeleteObjects) and pass it as CodePipelineProps.artifactBucket. With neither key set, CDK auto-creates the default artifact bucket."
         }
-      ]
+      ],
+      "anchor": "encryption"
     },
     {
       "id": "related",
@@ -733,7 +759,8 @@ export const metadataKeysTopic: HelpTopic = {
             "API Reference"
           ]
         }
-      ]
+      ],
+      "anchor": "related"
     }
   ],
   "sourceDoc": "docs/metadata-keys.md"

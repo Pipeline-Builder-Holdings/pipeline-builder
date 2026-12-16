@@ -45,8 +45,8 @@ export interface ServiceTarget {
   port: number;
 }
 
-function clientFor(service: ServiceTarget): ReturnType<typeof createSafeClient> {
-  return createSafeClient({ host: service.host, port: service.port, timeout: getBillingTimeout() });
+function clientFor(service: ServiceTarget, timeoutMs: number = getBillingTimeout()): ReturnType<typeof createSafeClient> {
+  return createSafeClient({ host: service.host, port: service.port, timeout: timeoutMs });
 }
 
 function tenantHeaders(orgId: string, auth: string): Record<string, string> {
@@ -85,10 +85,11 @@ export async function getContractJson<C extends InternalEndpointContract>(
   orgId: string,
   auth: string,
   query?: Record<string, QueryValue>,
+  timeoutMs?: number,
 ): Promise<ContractResponse<C> | null> {
   const path = contract.path;
   try {
-    const result = await callInternal(clientFor(service), contract, {
+    const result = await callInternal(clientFor(service, timeoutMs), contract, {
       params: { orgId }, ...(query ? { query } : {}), options: { headers: tenantHeaders(orgId, auth) },
     });
     if (result.ok) return result.data;
@@ -253,6 +254,14 @@ export async function fetchUsageProfile(orgId: string, auth: string): Promise<Us
   return data?.profile ?? null;
 }
 
+/**
+ * Switch the account's expansion offers OFF (`POST /quotas/internal/:orgId/offers-opt-out`),
+ * on an offer email's verified one-click unsubscribe. True when quota confirmed it.
+ */
+export async function optOutOfOffers(orgId: string, auth: string): Promise<boolean> {
+  return (await getContractJson(config.quotaService, QUOTA_INTERNAL.offersOptOut, orgId, auth)) !== null;
+}
+
 /** Seats held against members who actually used them, over a window. */
 export interface SeatActivityRead {
   orgId: string;
@@ -275,6 +284,14 @@ export async function fetchSeatActivity(
   const data = await getContractJson(config.platformService, PLATFORM_INTERNAL.offerSeatActivity, orgId, auth, { windowDays });
   return data?.seatActivity ?? null;
 }
+
+/**
+ * How long the frustration read may take. The answer is a MODEL call in message,
+ * bounded by message's own request deadline (`REQUEST_TIMEOUT_MS`, 25s), so the
+ * 5s read timeout would turn every slow reading into "no signal" while message
+ * still made, and paid for, the call. The cycle is background work; it can wait.
+ */
+const FRUSTRATION_READ_TIMEOUT_MS = 30_000;
 
 /** The derived frustration signal, as the message service answers it. */
 export interface FrustrationSignalRead {
@@ -303,7 +320,7 @@ export interface FrustrationSignalRead {
  * offer — which must never happen.
  */
 export async function fetchFrustrationSignal(orgId: string, auth: string): Promise<FrustrationSignalRead | null> {
-  const data = await getContractJson(config.messageService, MESSAGE_INTERNAL.offersFrustration, orgId, auth);
+  const data = await getContractJson(config.messageService, MESSAGE_INTERNAL.offersFrustration, orgId, auth, undefined, FRUSTRATION_READ_TIMEOUT_MS);
   return data?.signal ?? null;
 }
 

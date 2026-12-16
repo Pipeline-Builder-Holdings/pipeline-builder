@@ -72,6 +72,12 @@ const EXCEPTIONS: RouteCoverageException[] = [
   },
   {
     method: 'POST',
+    path: '/observability/alert-destinations/verify',
+    waive: 'permission',
+    reason: 'Confirms an email alert destination from the emailed link. The address\'s owner may have no account, so no permission can apply: a single-use 256-bit token, stored hashed with a 24-hour expiry, is the authorization and names exactly one row. Audited (alert.destination.verify) for the destination\'s org.',
+  },
+  {
+    method: 'POST',
     path: '/observability/oncall-webhook',
     waive: 'all',
     reason: 'On-call paging leg: machine-to-machine, authorized by the same per-instance bearer token as the relay (helpers/alertmanager-auth.ts), so there is no user identity to gate a permission on. It persists NOTHING — it forwards a matched alert to PagerDuty Events v2 and returns counts. Its constraints are elsewhere: it pages only for `severity: critical` AND `component: support`, re-checked in the handler rather than trusted from Alertmanager routing so a misrouted or replayed payload cannot page; it is OFF unless ONCALL_ENABLED, where a disabled client accepts and drops so the always-present Alertmanager route accumulates no notification failures; and it sends IDS AND LABELS ONLY, never tenant case content, because the on-call permission is system-org scoped and grants no tenant access. Not audited: the audit trail is for actor-attributed actions, and every outcome here is counted on oncall_pages_total{action,outcome} plus a structured log, which is what makes a failed page alertable.',

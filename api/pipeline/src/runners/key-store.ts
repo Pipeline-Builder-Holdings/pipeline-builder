@@ -32,7 +32,7 @@ import { and, eq, inArray, isNotNull, lte, ne, sql } from 'drizzle-orm';
 export type KeyRow = PipelineRunnerSigningKeyRow;
 export type KeyInsert = PipelineRunnerSigningKeyInsert;
 export type KeySettingsRow = PipelineRunnerKeySettingsRow;
-export type KeySettingsPatch = Partial<Omit<PipelineRunnerKeySettingsInsert, 'orgId' | 'runnerKeyVersion' | 'updatedAt'>>;
+type KeySettingsPatch = Partial<Omit<PipelineRunnerKeySettingsInsert, 'orgId' | 'runnerKeyVersion' | 'updatedAt'>>;
 export type PauseRow = PipelineRunnerPlatformSettingsRow;
 
 /** The writes one transaction may make. `lock*` reads hold the rows until COMMIT. */

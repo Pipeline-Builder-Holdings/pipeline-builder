@@ -183,7 +183,7 @@ export async function readRepoContents(opts: {
 }
 
 /** At most this many project subdirectories are reported (and listed to find them). */
-export const MAX_PROJECT_DIRECTORIES = 8;
+const MAX_PROJECT_DIRECTORIES = 8;
 
 /** Top-level directories that never hold the application (docs, tooling, site assets). */
 const NON_PROJECT_DIRS: ReadonlySet<string> = new Set([

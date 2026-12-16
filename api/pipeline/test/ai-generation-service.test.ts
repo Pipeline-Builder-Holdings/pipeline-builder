@@ -222,7 +222,7 @@ describe('AI plugin selection lifecycle', () => {
       listing: { name: 'odd-image', keywords: [], category: 'infrastructure', summary: 'x' },
       resolved: { version: '1.0.0', deprecatedAt: null, specSnapshot: { pluginType: 'BuildImage' } },
     }]);
-    const plugins = await getFilteredPlugins('org-1', { prompt: '' });
+    const { plugins } = await getFilteredPlugins('org-1', { prompt: '' });
     const { sql, params } = new PgDialect().sqlToQuery(aiPluginTx.where.mock.calls[0]![0] as never);
     expect(sql).toMatch(/"plugins"\."plugin_type" <> \$\d+/);
     expect(params).toContain('BuildImage');
@@ -246,7 +246,7 @@ describe('AI plugin selection includes installed listings', () => {
       state('acme', 'lint', { resolved: { version: '2.0.0', deprecatedAt: null, specSnapshot: { description: 'Lints' } } }),
       state('acme', 'old', { resolved: { version: '1.0.0', deprecatedAt: new Date(), specSnapshot: {} } }),
     ]);
-    const plugins = await getFilteredPlugins('org-1', { prompt: '' });
+    const { plugins } = await getFilteredPlugins('org-1', { prompt: '' });
     expect(plugins.map((p) => [p.publisher ?? null, p.name])).toEqual([[null, 'trivy'], [null, 'semgrep'], ['pipeline-builder', 'trivy'], ['acme', 'lint']]);
     expect(plugins[1]).toMatchObject({ version: '1.2.0', computeType: 'MEDIUM', commands: ['run'], env: { A: '1' }, metadata: {}, description: 'semgrep summary' });
     expect(plugins[3]).toMatchObject({ pluginType: 'CodeBuildStep', computeType: 'SMALL', description: 'Lints' });
@@ -265,7 +265,7 @@ describe('AI plugin selection by the prompt\'s technology terms', () => {
       row('mongo-backup', ['mongodb'], 'database'),
       row('cdk-synth', [], 'build'),
     ]);
-    const plugins = await getFilteredPlugins('org-1', { prompt: 'Build a pipeline for my Go service, synthesized with CDK' });
+    const { plugins } = await getFilteredPlugins('org-1', { prompt: 'Build a pipeline for my Go service, synthesized with CDK' });
     expect(plugins.map((p) => p.name)).toEqual(['go-build', 'cdk-synth']);
   });
 });
@@ -308,7 +308,7 @@ describe('AI plugin ranking by trust and health', () => {
       { listingId: 'id-scan-o', ratingBayes: 4.456, ratingCount: 9, healthScore: 91.6 },
       { listingId: 'id-scan-c', ratingBayes: null, ratingCount: 0, healthScore: 55 },
     ]);
-    const plugins = await getFilteredPlugins('org-1', { prompt: '' });
+    const { plugins } = await getFilteredPlugins('org-1', { prompt: '' });
     // Official: the scored listing ahead of the unscored catalog row. Paused and unmaintained Verified
     // listings are both winding down, so (no health) they keep catalog order.
     expect(plugins.map((p) => p.name)).toEqual(['mine', 'scan-o', 'fmt', 'scan-v', 'scan-v2', 'scan-c']);
@@ -368,7 +368,7 @@ describe('AI plugin selection by scan state', () => {
       listing('clean-listed', { imageDigest: DIGEST, scannedAt: fresh }),
     ]);
     aiPluginTx.where.mockResolvedValueOnce([]);
-    const plugins = await getFilteredPlugins('org-1', { prompt: '' });
+    const { plugins } = await getFilteredPlugins('org-1', { prompt: '' });
     expect(plugins.map((p) => p.name)).toEqual(['clean-own', 'imageless-own', 'clean-listed', 'unscanned-own', 'stale-listed']);
     expect(plugins.find((p) => p.name === 'unscanned-own')).toMatchObject({ scan: 'unscanned' });
     expect(plugins.find((p) => p.name === 'stale-listed')).toMatchObject({ scan: 'stale' });
@@ -427,11 +427,9 @@ describe('ai-generation-service', () => {
   // getAvailableProviders
 
   describe('getAvailableProviders', () => {
-    it('returns providers with configured env vars', () => {
-      process.env.ANTHROPIC_API_KEY = 'test-key';
-      const providers = getAvailableProviders();
-      expect(providers.length).toBeGreaterThanOrEqual(1);
-      expect(providers.find((p) => p.id === 'anthropic')).toBeDefined();
+    it('never registers an env-key provider: a service serves only the Platform model and BYOK keys', () => {
+      process.env.ANTHROPIC_API_KEY = 'x'.repeat(24);
+      expect(getAvailableProviders().find((p) => p.id === 'anthropic')).toBeUndefined();
     });
   });
 
@@ -551,26 +549,24 @@ describe('ai-generation-service', () => {
     it('returns who served it, the token usage and the prompt version', async () => {
       streamReturning(mockAIOutput);
 
-      const result = await generatePipelineConfig(baseRequest, { selection: { ...SELECTION, fallbackFrom: 'openai' } });
+      const result = await generatePipelineConfig(baseRequest, { selection: SELECTION });
 
-      expect(result.servedBy).toEqual({ provider: 'anthropic', model: 'claude-sonnet-5', fallbackFrom: 'openai' });
+      expect(result.servedBy).toEqual({ provider: 'anthropic', model: 'claude-sonnet-5' });
       expect(result.usage).toEqual({ inputTokens: 120, outputTokens: 40, cachedInputTokens: 100, totalTokens: 160 });
       expect(result.promptVersion).toBe(PIPELINE_PROMPT_VERSION);
     });
 
-    it('applies the shared per-call policy and reports the provider\'s first response', async () => {
+    it('applies the shared per-call policy', async () => {
       streamReturning(mockAIOutput);
-      const onProviderResponse = jest.fn();
       const controller = new AbortController();
 
-      await generatePipelineConfig(baseRequest, { selection: { ...SELECTION, provider: 'openai', modelId: 'gpt-5.6-sol' }, signal: controller.signal, onProviderResponse });
+      await generatePipelineConfig(baseRequest, { selection: { ...SELECTION, provider: 'openai', modelId: 'gpt-5.6-sol' }, signal: controller.signal });
 
       const call = mockStreamText.mock.calls[0][0];
       expect(call.abortSignal).toBeInstanceOf(AbortSignal);
       expect(call.maxOutputTokens).toBeGreaterThan(0);
       expect(call.maxRetries).toBeGreaterThanOrEqual(0);
       expect(call.temperature).toBe(0.2);
-      expect(onProviderResponse).toHaveBeenCalledTimes(1);
       // A client disconnect aborts the provider call.
       controller.abort();
       expect(call.abortSignal.aborted).toBe(true);
@@ -664,103 +660,6 @@ describe('ai-generation-service', () => {
         const failure: any = await generatePipelineConfig(baseRequest, CALL).catch((e) => e);
         expect(failure.code).toBe('AI_OUTPUT_INVALID');
         expect(failure.reason).toBe('no-output');
-      });
-    });
-
-    describe('a small context window (OPENAI_COMPATIBLE_CONTEXT_TOKENS)', () => {
-      const LOCAL = { selection: { model: { id: 'm' } as never, provider: 'openai-compatible', modelId: 'qwen2.5:7b-instruct-ctx8k', keySource: 'platform' as const } };
-      const manyPlugins = Array.from({ length: 200 }, (_, i) => ({
-        ...baseRequest.plugins[0]!,
-        name: `plugin-${i}`,
-        description: `A plugin with a long description that a small model's window cannot hold two hundred times over ${'x'.repeat(200)}`,
-      }));
-
-      it('offers the best-ranked plugins that fit, and says so', async () => {
-        process.env.OPENAI_COMPATIBLE_CONTEXT_TOKENS = '8192';
-        streamReturning({ project: 'p', organization: 'o', synth: { source: { type: 'github', options: { repo: 'a/b' } }, plugin: { name: 'cdk-synth' } } });
-
-        const result = await generatePipelineConfig({ ...baseRequest, plugins: manyPlugins }, LOCAL);
-
-        const system = systemText(mockStreamText.mock.calls[0][0]);
-        expect(system).toContain('"plugin-0"');
-        expect(system).not.toContain('"plugin-199"');
-        // The whole prompt, at 3.5 chars per token, leaves room for the answer.
-        expect(system.length + String(mockStreamText.mock.calls[0][0].prompt).length).toBeLessThan((8192 - 2048) * 3.5);
-        expect(result.validationWarnings?.join('\n')).toMatch(/of 200 available plugins.*8192-token context window/);
-      });
-
-      it('PIPELINE_GENERATE_ANSWER_RESERVE_TOKENS sizes the answer reserve (a 32k window keeping 8192)', async () => {
-        process.env.OPENAI_COMPATIBLE_CONTEXT_TOKENS = '32768';
-        process.env.PIPELINE_GENERATE_ANSWER_RESERVE_TOKENS = '8192';
-        try {
-          streamReturning({ project: 'p', organization: 'o', synth: { source: { type: 'github', options: { repo: 'a/b' } }, plugin: { name: 'cdk-synth' } } });
-          const many = Array.from({ length: 1200 }, (_, i) => ({ ...manyPlugins[0]!, name: `plugin-${i}` }));
-
-          await generatePipelineConfig({ ...baseRequest, plugins: many }, LOCAL);
-
-          const system = systemText(mockStreamText.mock.calls[0][0]);
-          expect(system.length + String(mockStreamText.mock.calls[0][0].prompt).length).toBeLessThan((32768 - 8192) * 3.5);
-        } finally {
-          delete process.env.PIPELINE_GENERATE_ANSWER_RESERVE_TOKENS;
-        }
-      });
-
-      it('keeps 4096 tokens for the answer in a 16k window (room for a multi-stage pipeline)', async () => {
-        process.env.OPENAI_COMPATIBLE_CONTEXT_TOKENS = '16384';
-        streamReturning({ project: 'p', organization: 'o', synth: { source: { type: 'github', options: { repo: 'a/b' } }, plugin: { name: 'cdk-synth' } } });
-        const many = Array.from({ length: 400 }, (_, i) => ({ ...manyPlugins[0]!, name: `plugin-${i}` }));
-
-        await generatePipelineConfig({ ...baseRequest, plugins: many }, LOCAL);
-
-        const system = systemText(mockStreamText.mock.calls[0][0]);
-        expect(system.length + String(mockStreamText.mock.calls[0][0].prompt).length).toBeLessThan((16384 - 4096) * 3.5);
-      });
-
-      it('shortens the repository part of the prompt through fitPrompt before dropping plugins', async () => {
-        process.env.OPENAI_COMPATIBLE_CONTEXT_TOKENS = '8192';
-        streamReturning({ project: 'p', organization: 'o', synth: { source: { type: 'github', options: { repo: 'a/b' } }, plugin: { name: 'cdk-synth' } } });
-        const fitPrompt = jest.fn((max: number) => 'short prompt'.slice(0, max));
-
-        await generatePipelineConfig({ ...baseRequest, prompt: 'p'.repeat(60_000), fitPrompt }, LOCAL);
-
-        expect(fitPrompt).toHaveBeenCalledWith(expect.any(Number));
-        expect(mockStreamText.mock.calls[0][0].prompt).toBe('short prompt');
-      });
-
-      it('refuses BEFORE calling the model when the request cannot fit at all', async () => {
-        process.env.OPENAI_COMPATIBLE_CONTEXT_TOKENS = '2048';
-        const failure: any = await generatePipelineConfig({ ...baseRequest, prompt: 'p'.repeat(60_000) }, LOCAL).catch((e) => e);
-        expect(mockStreamText).not.toHaveBeenCalled();
-        expect(failure.reason).toBe('context-overflow');
-        expect(failure.message).toMatch(/context window \(2048 tokens\)/);
-      });
-
-      it('leaves the prompt alone when no window is declared, or for a hosted provider', async () => {
-        streamReturning({ project: 'p', organization: 'o', synth: { source: { type: 'github', options: { repo: 'a/b' } }, plugin: { name: 'cdk-synth' } } });
-        await generatePipelineConfig({ ...baseRequest, plugins: manyPlugins }, LOCAL);
-        expect(systemText(mockStreamText.mock.calls[0][0])).toContain('"plugin-199"');
-
-        process.env.OPENAI_COMPATIBLE_CONTEXT_TOKENS = '8192';
-        await generatePipelineConfig({ ...baseRequest, plugins: manyPlugins }, CALL);
-        expect(systemText(mockStreamText.mock.calls[1][0])).toContain('"plugin-199"');
-      });
-
-      it('blames the window when the provider reports a prompt that filled it', async () => {
-        process.env.OPENAI_COMPATIBLE_CONTEXT_TOKENS = '8192';
-        mockStreamText.mockImplementation((args: any) => {
-          async function* partials() { args.onChunk?.({ chunk: { type: 'text-delta', delta: '{' } }); yield {}; }
-          const output = Promise.reject(new NoObjectGeneratedError({
-            message: 'No object generated: response did not match schema.',
-            cause: new TypeValidationError({ cause: [] }),
-            text: '{}',
-            finishReason: 'stop',
-            usage: { inputTokens: 8100, outputTokens: 20 },
-          }));
-          output.catch(() => undefined);
-          return { partialOutputStream: partials(), output, totalUsage: Promise.resolve({}) };
-        });
-        const failure: any = await generatePipelineConfig(baseRequest, LOCAL).catch((e) => e);
-        expect(failure.reason).toBe('context-overflow');
       });
     });
 
@@ -1040,5 +939,82 @@ describe('ai-generation-service', () => {
       const result = streamPipelineConfig(baseRequest, CALL);
       await expect(result.final).resolves.toBeUndefined();
     });
+  });
+});
+
+describe('the prompt\'s plugin catalog is bounded (PIPE-1)', () => {
+  const row = (name: string, version: string, over: Record<string, unknown> = {}) => ({
+    orgId: 'org-1',
+    name,
+    version,
+    pluginType: 'CodeBuildStep',
+    computeType: 'SMALL',
+    keywords: [],
+    category: 'language',
+    metadata: {},
+    env: {},
+    commands: [],
+    installCommands: [],
+    description: `${name} ${version}`,
+    isDefault: false,
+    createdAt: new Date('2026-01-01'),
+    ...over,
+  });
+
+  it('offers ONE entry per plugin: the default version, else the newest', async () => {
+    aiPluginTx.where.mockResolvedValueOnce([
+      row('node-build', '1.0.0', { createdAt: new Date('2026-01-01') }),
+      row('node-build', '1.1.0', { createdAt: new Date('2026-02-01'), isDefault: true }),
+      row('node-build', '1.2.0', { createdAt: new Date('2026-03-01') }),
+      row('node-build', '1.3.0', { createdAt: new Date('2026-04-01') }),
+      row('node-build', '1.4.0', { createdAt: new Date('2026-05-01') }),
+      row('go-build', '1.0.0', { createdAt: new Date('2026-01-01') }),
+      row('go-build', '2.0.0', { createdAt: new Date('2026-06-01') }),
+    ]);
+    const { plugins } = await getFilteredPlugins('org-1', { prompt: '' });
+    expect(plugins.map((p) => [p.name, p.version])).toEqual([['node-build', '1.1.0'], ['go-build', '2.0.0']]);
+
+    streamReturning({ project: 'p', organization: 'o', synth: { source: { type: 'github', options: { repo: 'a/b' } }, plugin: { name: 'cdk-synth' } } });
+    await generatePipelineConfig({ prompt: 'x', plugins, orgId: 'org-1' }, CALL);
+    const system = systemText(mockStreamText.mock.calls.at(-1)![0]);
+    expect(system.match(/^- "node-build"/gm)).toHaveLength(1);
+  });
+
+  it('offers one entry per listing publisher/name', async () => {
+    const listing = (version: string) => ({
+      publisher: { handle: 'acme', tier: 'verified' },
+      listing: { name: 'lint', keywords: [], category: 'quality', summary: 'Lints' },
+      resolved: { version, deprecatedAt: null, specSnapshot: { pluginType: 'CodeBuildStep' } },
+    });
+    mockResolvableListings.mockResolvedValueOnce([listing('2.0.0'), listing('1.0.0')]);
+    const { plugins } = await getFilteredPlugins('org-1', { prompt: '' });
+    expect(plugins.filter((p) => p.name === 'lint').map((p) => p.version)).toEqual(['2.0.0']);
+  });
+
+  it('renders at most the cap and counts the rest', async () => {
+    const { buildPluginList } = await import('../src/services/ai-generation-service.js');
+    const many = Array.from({ length: 500 }, (_, i) => ({ ...row(`plugin-${i}`, '1.0.0'), tier: 'own' as const, lifecycle: 'active' as const }));
+    const list = buildPluginList(many as never, { maxPlugins: 80, maxChars: 1_000_000 });
+    expect(list.match(/^- "plugin-/gm)).toHaveLength(80);
+    expect(list).toMatch(/\(420 more plugins not shown\)$/);
+  });
+
+  it('stops at the character budget', async () => {
+    const { buildPluginList } = await import('../src/services/ai-generation-service.js');
+    const many = Array.from({ length: 50 }, (_, i) => ({ ...row(`plugin-${i}`, '1.0.0'), description: 'd'.repeat(250), tier: 'own' as const }));
+    const list = buildPluginList(many as never, { maxPlugins: 80, maxChars: 3_000 });
+    expect(list.length).toBeLessThan(3_200);
+    expect(list).toMatch(/more plugins not shown\)$/);
+  });
+
+  it('the default limits come from PIPELINE_AI_MAX_PROMPT_PLUGINS', async () => {
+    process.env.PIPELINE_AI_MAX_PROMPT_PLUGINS = '3';
+    try {
+      const { buildPluginList } = await import('../src/services/ai-generation-service.js');
+      const many = Array.from({ length: 5 }, (_, i) => ({ ...row(`plugin-${i}`, '1.0.0'), tier: 'own' as const }));
+      expect(buildPluginList(many as never).match(/^- "plugin-/gm)).toHaveLength(3);
+    } finally {
+      delete process.env.PIPELINE_AI_MAX_PROMPT_PLUGINS;
+    }
   });
 });

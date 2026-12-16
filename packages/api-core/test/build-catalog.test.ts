@@ -20,7 +20,6 @@ import {
   BUILD_SIZE_CATALOG,
   BUILD_TIER_CONCURRENCY,
   BUILD_TIER_LADDER,
-  buildClassLabel,
   buildConcurrencyEnvVar,
   buildWorkerConcurrencyFor,
   buildSizeEnvSuffix,
@@ -61,7 +60,6 @@ describe('the ids and their labels', () => {
     // degrade rather than crash a build or a page.
     expect(buildSizeMultiplier('99x')).toBe(1);
     expect(buildSizeLabel('99x')).toBe('99x');
-    expect(buildClassLabel('nonsense')).toBe('nonsense');
     expect(defaultClassForSize('99x')).toBe('standard');
     expect(buildSizeEnvSuffix('99x')).toBe('1X');
   });

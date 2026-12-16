@@ -30,9 +30,9 @@ import { StatPanel } from '@/components/observability/StatPanel';
 import { TablePanel } from '@/components/observability/TablePanel';
 import { RangePicker } from '@/components/observability/RangePicker';
 import { canEditDashboard } from '@/components/observability/dashboard-access';
-import { PANEL_SPAN_CLASS } from '@/components/observability/Panel';
+import { asPanelSpan, PANEL_SPAN_CLASS, type PanelSpan } from '@/components/observability/Panel';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
-import type { RangeKey , DashboardWithPanels, DashboardPanel } from '@/types/observability';
+import type { RangeKey, DashboardWithPanels, DashboardPanel, PanelVizKind } from '@/types/observability';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
 import { useElementWidth } from '@/hooks/useElementWidth';
@@ -42,7 +42,7 @@ import { useElementWidth } from '@/hooks/useElementWidth';
 // fall back to span-derived defaults inside DashboardLayoutGrid.buildLayout.
 const DashboardLayoutGrid = dynamic(() => import('@/components/observability/DashboardLayoutGrid'), { ssr: false });
 
-const FORMATTERS: Record<string, (v: number) => string> = {
+const FORMATTERS: Readonly<Partial<Record<string, (v: number) => string>>> = {
   percent: (v) => `${(v * 100).toFixed(1)}%`,
   seconds: (v) => (v < 60 ? `${v.toFixed(1)}s` : `${(v / 60).toFixed(1)}m`),
 };
@@ -50,12 +50,6 @@ const FORMATTERS: Record<string, (v: number) => string> = {
 function parseRange(raw: unknown): RangeKey {
   if (raw === '1h' || raw === '6h' || raw === '24h') return raw;
   return '1h';
-}
-
-/** Type-narrow the catalog `span` field — DB stores it as integer (1..12), but the panel components only accept the renderable subset. */
-function asSpan(n: number): 3 | 4 | 6 | 8 | 9 | 12 {
-  const valid = [3, 4, 6, 8, 9, 12] as const;
-  return (valid.find(v => v === n) ?? 6);
 }
 
 /** URL-param filters that log-mode TablePanels forward to the audit-trail query.
@@ -121,49 +115,58 @@ function PanelRenderer({ panel, urlFilters }: { panel: DashboardPanel; urlFilter
   // One panel's crash (a malformed series, an unexpected shape) costs that panel,
   // not the dashboard: the card keeps the panel's grid span and names it.
   return (
-    <ErrorBoundary boundary="chart" compact label={panel.title} className={`${PANEL_SPAN_CLASS[asSpan(panel.span)]} h-full`}>
+    <ErrorBoundary boundary="chart" compact label={panel.title} className={`${PANEL_SPAN_CLASS[asPanelSpan(panel.span)]} h-full`}>
       <PanelViz panel={panel} urlFilters={urlFilters} />
     </ErrorBoundary>
   );
 }
 
+interface PanelVizProps {
+  panel: DashboardPanel;
+  urlFilters: LogUrlFilters;
+  span: PanelSpan;
+  format: ((v: number) => string) | undefined;
+  groupBy: string | undefined;
+}
+
+/** The viz component for each `vizKind`. */
+const PANEL_VIZ = {
+  stat: ({ panel, span, format }) => <StatPanel title={panel.title} queryKey={panel.queryKey} span={span} format={format} />,
+  table: ({ panel, span, groupBy, urlFilters }) => {
+    // Heuristic to pick logs vs topk for the table panel without a
+    // dedicated DB field: catalog keys ending in `_recent_*` are logs;
+    // everything else is treated as a topk aggregate.
+    const isLogsMode = isLogsPanel(panel);
+    return (
+      <TablePanel
+        title={panel.title}
+        queryKey={panel.queryKey}
+        span={span}
+        mode={isLogsMode ? 'logs' : 'topk'}
+        topkLabel={groupBy}
+        // forward URL filters to log-mode panels only.
+        // The audit-activity deep-link helper uses these to pre-filter
+        // a recent-events log query to a single event / actor.
+        logOpts={isLogsMode && (urlFilters.event || urlFilters.actor || urlFilters.requestId)
+          ? { ...urlFilters, limit: 50 }
+          : undefined}
+      />
+    );
+  },
+  'stacked-bar': ({ panel, span, groupBy }) => <StackedBarPanel title={panel.title} queryKey={panel.queryKey} span={span} groupBy={groupBy} />,
+  line: ({ panel, span, groupBy, format }) => <LinePanel title={panel.title} queryKey={panel.queryKey} span={span} groupBy={groupBy} format={format} />,
+} satisfies Record<PanelVizKind, (props: PanelVizProps) => React.JSX.Element>;
+
 /** The viz component for a panel's `vizKind`. */
 function PanelViz({ panel, urlFilters }: { panel: DashboardPanel; urlFilters: LogUrlFilters }) {
-  const span = asSpan(panel.span);
-  const format = panel.format ? FORMATTERS[panel.format]: undefined;
-  const groupBy = panel.groupBy ?? undefined;
-
-  switch (panel.vizKind) {
-    case 'stat':
-      return <StatPanel title={panel.title} queryKey={panel.queryKey} span={span} format={format} />;
-    case 'table':
-      // Heuristic to pick logs vs topk for the table panel without a
-      // dedicated DB field: catalog keys ending in `_recent_*` are logs;
-      // everything else is treated as a topk aggregate.
-      {
-        const isLogsMode = isLogsPanel(panel);
-        return (
-          <TablePanel
-            title={panel.title}
-            queryKey={panel.queryKey}
-            span={span}
-            mode={isLogsMode ? 'logs' : 'topk'}
-            topkLabel={groupBy}
-            // forward URL filters to log-mode panels only.
-            // The audit-activity deep-link helper uses these to pre-filter
-            // a recent-events log query to a single event / actor.
-            logOpts={isLogsMode && (urlFilters.event || urlFilters.actor || urlFilters.requestId)
-              ? { ...urlFilters, limit: 50 }
-              : undefined}
-          />
-        );
-      }
-    case 'stacked-bar':
-      return <StackedBarPanel title={panel.title} queryKey={panel.queryKey} span={span} groupBy={groupBy} />;
-    case 'line':
-    default:
-      return <LinePanel title={panel.title} queryKey={panel.queryKey} span={span} groupBy={groupBy} format={format} />;
-  }
+  const render = Object.hasOwn(PANEL_VIZ, panel.vizKind) ? PANEL_VIZ[panel.vizKind as PanelVizKind] : PANEL_VIZ.line;
+  return render({
+    panel,
+    urlFilters,
+    span: asPanelSpan(panel.span),
+    format: panel.format ? FORMATTERS[panel.format] : undefined,
+    groupBy: panel.groupBy ?? undefined,
+  });
 }
 
 /** Page-level "monitoring backend unavailable" banner, driven by the aggregate
@@ -190,7 +193,7 @@ function ObservabilityDegradedBanner() {
  * The 5 default dashboards seeded under `org_id='system'` (Platform Overview,
  * Plugin Builds, Queue Health, Registry Activity, Audit Activity) render
  * through this page too; `/dashboard/observability/audit-activity` resolves
- * the seeded Audit activity dashboard's generated id and redirects here.
+ * the seeded Audit Activity dashboard's generated id and redirects here.
  */
 export default function DashboardPage() {
   const { accessDenied, isReady, isAuthenticated, user, can, isReadOnly } = useAuthGuard();

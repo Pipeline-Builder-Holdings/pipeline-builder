@@ -171,9 +171,9 @@ describe('authorizeOrg', () => {
   // (including the authz.denied audit) in authorize-org-audit.test.ts.
 });
 
-// The INTERNAL-route gate on POST /quotas/:orgId/increment and /decrement (#14).
+// The INTERNAL-route gate on POST /quotas/:orgId/increment and /decrement.
 // authorizeOrg() alone admits any same-org member, so this gate is what keeps a
-// member from self-serving their own usage counters — and since #14 it keeps a
+// member from self-serving their own usage counters, and it keeps a
 // SYSTEM ADMIN out too: moving a tenant's counters is not a human's action.
 
 describe('requireInternalCaller', () => {

@@ -1,6 +1,6 @@
 // GENERATED FROM docs/error-handling.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: d8af78c09228e2e5278179ebdc4ce2beb9d973af67fa60a1b826526ec137cafb
+// SOURCE-SHA256: 1902f35b48582d68394b68f6dbfad15a09e77939eb913f225f476fec21c138a8
 // SPDX-License-Identifier: Apache-2.0
 import { TriangleAlert } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -19,7 +19,8 @@ export const errorHandlingTopic: HelpTopic = {
           "type": "text",
           "content": "How a failure inside the codebase becomes an HTTP response: throw a typed AppError."
         }
-      ]
+      ],
+      "anchor": "error-handling"
     },
     {
       "id": "highlights",
@@ -35,7 +36,8 @@ export const errorHandlingTopic: HelpTopic = {
             "The plugin ecosystem adds narrow codes so a client can react without parsing prose, with the specifics in details."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -49,7 +51,8 @@ export const errorHandlingTopic: HelpTopic = {
           "type": "text",
           "content": "This is for anyone writing service or route code in this repo. If you are instead consuming the API and want to know what a given code means, the code tables below — pipeline naming, pipeline source and repository, AI generation, plugin ecosystem, authentication, general, template, submission, plugin security fix, billing and account connector — and Plugin Installing are the reference you want."
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "how-it-works",
@@ -127,7 +130,27 @@ export const errorHandlingTopic: HelpTopic = {
             [
               "AIConfigurationError",
               "503 (default)",
-              "SERVICE_UNAVAILABLE (default) — an AI request can't be served as asked (the org's own provider key won't load, nothing is configured); thrown instead of falling back to the platform key"
+              "SERVICE_UNAVAILABLE (default) — an AI request can't be served as asked (the org's own provider key won't load, nothing is configured); it never falls back to another key or provider"
+            ],
+            [
+              "AIProviderRequiredError",
+              "409",
+              "AI_PROVIDER_REQUIRED — the request named no provider while the Platform model is disabled or outside its window (details.resumesAt when scheduled off)"
+            ],
+            [
+              "PlatformModelScheduledOffError",
+              "503",
+              "PLATFORM_MODEL_SCHEDULED_OFF — the request named the Platform model outside its window (details.resumesAt)"
+            ],
+            [
+              "AskDisabledError",
+              "503",
+              "ASK_DISABLED — the deployment turned Ask off (ASK_AGENT_ENABLED=false on ask-agent), whatever the provider or key"
+            ],
+            [
+              "AskScheduledOffError",
+              "503",
+              "ASK_SCHEDULED_OFF — a question reached Ask outside its own schedule window (details.resumesAt), whatever the provider or key"
             ],
             [
               "AppError (base)",
@@ -145,6 +168,10 @@ export const errorHandlingTopic: HelpTopic = {
           "content": "import { NotFoundError, ConflictError } from '@pipeline-builder/api-core';\n\nconst plan = await Plan.findById(id);\nif (!plan) throw new NotFoundError('Plan not found');         // → 404 NOT_FOUND\nif (existing) throw new ConflictError('Alias already taken');  // → 409 CONFLICT",
           "language": "ts"
         }
+      ],
+      "anchor": "how-it-works",
+      "subAnchors": [
+        "the-typed-classes"
       ]
     },
     {
@@ -161,7 +188,8 @@ export const errorHandlingTopic: HelpTopic = {
             "Attach machine-readable specifics to details when the caller needs to act on them (which gates failed, which findings blocked a build) rather than burying them in the message."
           ]
         }
-      ]
+      ],
+      "anchor": "applying-the-convention"
     },
     {
       "id": "pipeline-naming-codes",
@@ -217,7 +245,8 @@ export const errorHandlingTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "pipeline-naming-codes"
     },
     {
       "id": "pipeline-source-and-repository-codes",
@@ -239,6 +268,16 @@ export const errorHandlingTopic: HelpTopic = {
               "PIPELINE_SOURCE_INVALID",
               "400",
               "A create, update or bulk write whose props.synth.source cannot deploy: missing, an unknown type, missing the option its type needs (repo, bucketName, repositoryName), an unknown trigger, or a codestar source without a valid AWS CodeConnections connectionArn (arn:aws:codeconnections:<region>:<account>:connection/<id>, or the legacy codestar-connections form). details.field names the path. POST /pipelines/validate reports it as a source-stage problem next to the other problems"
+            ],
+            [
+              "PIPELINE_OPERATIONS_INVALID",
+              "400",
+              "A create, update or bulk write whose operations metadata would fail the deploy or be silently ignored: an invalid schedule (rate(...), or a six-field AWS cron(...) with ? in day-of-month or day-of-week), a malformed aws:cdk:encryption:kmskeyarn or aws:cdk:notifications:topic:arn, an aws:cdk:operations:artifactretentiondays that is not a whole number of at least 1, or aws:cdk:operations:variables that is malformed JSON, has an invalid or duplicate name, or declares more than 50 variables. details.errors lists each one (key, message). A {{ … }} value is checked at synth instead, which fails with the same code. POST /pipelines/validate reports it as an operations-stage problem; an unknown notification event name is an operations warning"
+            ],
+            [
+              "PIPELINE_LIMIT_EXCEEDED",
+              "400",
+              "A pipeline has more than 45 stages, or a stage more than 50 steps (CodePipeline allows 50 of each, and the builder adds its own Source, Build, UpdatePipeline and Assets stages). Synth checks the built pipeline too, asset actions included, and fails with the same code naming the stage"
             ],
             [
               "REPOSITORY_NOT_ACCESSIBLE",
@@ -267,7 +306,8 @@ export const errorHandlingTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "pipeline-source-and-repository-codes"
     },
     {
       "id": "ai-generation-codes",
@@ -286,13 +326,69 @@ export const errorHandlingTopic: HelpTopic = {
           ],
           "rows": [
             [
+              "AI_PROVIDER_REQUIRED",
+              "409",
+              "The request named no provider while the Platform model is unavailable: disabled (\"This platform has no model of its own — choose an AI provider and key.\") or outside its schedule window (\"The platform model is off right now (back at 07:45 EST) — choose an AI provider and key.\", with details.resumesAt). Nothing is reserved. Name a provider; its key is your organization's saved one or the apiKey you send. An organization's saved key is never picked implicitly"
+            ],
+            [
+              "PLATFORM_MODEL_SCHEDULED_OFF",
+              "503",
+              "The request named the Platform model outside its schedule window (\"The platform model runs 07:45-17:00 EST, Monday to Friday, and is off right now; back at 07:45\"), with details.resumesAt. Nothing is reserved. A BYOK provider is never affected"
+            ],
+            [
+              "AI_KEY_INVALID",
+              "422",
+              "POST /organization/ai-config/test: the provider refused the key, or the key cannot use the requested model"
+            ],
+            [
+              "AI_PROVIDER_UNAVAILABLE",
+              "502",
+              "POST /organization/ai-config/test: the provider could not be reached in 8s, throttled the key (429) or failed (5xx)"
+            ],
+            [
+              "ORG_AI_KEY_INVALID",
+              "400",
+              "PUT /organization/ai-config and POST /organization/ai-config/test: a key with whitespace or a control character, or under 20 characters (Amazon Bedrock keys have their own ABSK… rule)"
+            ],
+            [
+              "ORG_AI_DISABLED_BY_PARENT",
+              "409",
+              "PUT /organization/ai-config { aiEnabled: true } on a team whose parent organization has AI off"
+            ],
+            [
+              "ORG_AI_KEY_UNREADABLE",
+              "409",
+              "The organization's saved key no longer decrypts (a revoked or disabled per-org KMS key, a corrupt value): an admin must re-save it. Answered by platform's internal key read and the key test"
+            ],
+            [
+              "ASK_DISABLED",
+              "503",
+              "Ask only (POST /ask-agent, /ask-agent/stream, /ask-agent/agent/stream): the deployment turned Ask off (ASK_AGENT_ENABLED=false). Refused whatever the provider or key, before anything is reserved or charged; nothing brings it back but the operator. Help topics stay available, and the Bedrock proxy is unaffected"
+            ],
+            [
+              "ASK_SCHEDULED_OFF",
+              "503",
+              "Ask only (POST /ask-agent, /ask-agent/stream, /ask-agent/agent/stream): the question arrived outside Ask's own schedule window (ASK_AGENT_SCHEDULE_*), for example \"Ask runs 08:00-17:00 EST on Wednesday and Friday, and is off right now; back Wednesday at 08:00\", with details.resumesAt. Refused whatever the provider or key, before anything is reserved or charged. Help topics stay available. Independent of the Platform model's window; pipeline and plugin generation are never affected"
+            ],
+            [
+              "INTERNAL_ERROR (provider 401/403)",
+              "502",
+              "The provider refused the credential. On your own or your organization's key: \"The AI provider rejected the API key used for this request. Check the key in Settings, or the one you supplied.\" On the Platform model: \"The platform model's access is not configured; an operator must check its Bedrock grant.\" — an operator problem, not yours"
+            ],
+            [
               "AI_OUTPUT_INVALID",
               "502",
-              "The model answered, but not with a usable pipeline or plugin. details.reason says why, and the message says what to do: truncated (the answer was cut off at the output limit), invalid-json (it was not valid JSON), schema-mismatch (it did not match the pipeline or plugin format), no-output (the model returned nothing), context-overflow (the request was larger than the self-hosted model's context window, OPENAI_COMPATIBLE_CONTEXT_TOKENS). The invalid-json and schema-mismatch messages name the model and suggest a larger or more capable one. The service log line carries the request id, provider, model, finish reason, output length, token counts and, for a schema mismatch, the failing paths and issue codes; it never carries the model's text, the prompt or any value. An Ask draft that a generator refused this way is declined with the same advice"
+              "The model answered, but not with a usable pipeline or plugin. details.reason says why, and the message says what to do: truncated (the answer was cut off at the output limit), invalid-json (it was not valid JSON), schema-mismatch (it did not match the pipeline or plugin format), no-output (the model returned nothing). The invalid-json and schema-mismatch messages name the model and suggest a larger or more capable one. The service log line carries the request id, provider, model, finish reason, output length, token counts and, for a schema mismatch, the failing paths and issue codes; it never carries the model's text, the prompt or any value. An Ask draft that a generator refused this way is declined with the same advice"
+            ],
+            [
+              "PLUGIN_LINT_FAILED",
+              "422",
+              "POST /plugins/deploy-generated: the (possibly edited) Dockerfile or the commands break the catalog's plugin rules — a final stage running as root, a download piped into a shell, a tool downloaded at run time. details.violations lists each one. Checked before the idempotency key, the quota and the build, so nothing is reserved or built; fix the Dockerfile and deploy again"
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "ai-generation-codes"
     },
     {
       "id": "plugin-ecosystem-codes",
@@ -755,6 +851,17 @@ export const errorHandlingTopic: HelpTopic = {
             ]
           ]
         }
+      ],
+      "anchor": "plugin-ecosystem-codes",
+      "subAnchors": [
+        "publisher-and-publishing",
+        "verified-publisher-eligibility",
+        "governance-and-moderation",
+        "consuming-a-listing",
+        "vulnerability-gates",
+        "managed-toolchain",
+        "how-pipeline-create-reports-install-failures",
+        "failure-behavior-of-security-steps"
       ]
     },
     {
@@ -865,7 +972,8 @@ export const errorHandlingTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "authentication-and-session-codes"
     },
     {
       "id": "general-codes",
@@ -895,6 +1003,11 @@ export const errorHandlingTopic: HelpTopic = {
               "A request with the same Idempotency-Key is still running. Retry shortly: once it finishes, a retry gets its answer"
             ],
             [
+              "IDEMPOTENCY_KEY_REUSED",
+              "422",
+              "The Idempotency-Key was already used on this endpoint with a different request body. Nothing runs and nothing is replayed: send a new key for a new request"
+            ],
+            [
               "RATE_LIMIT_EXCEEDED",
               "429",
               "A platform rate limiter (the per-IP limiter, or a per-org / per-user limiter such as Ask's) refused the request, or an AI provider is rate limiting. Unlike QUOTA_EXCEEDED, waiting a moment helps"
@@ -908,6 +1021,26 @@ export const errorHandlingTopic: HelpTopic = {
               "COMPLIANCE_VIOLATION",
               "403",
               "A pipeline or plugin write broke one of your organization's blocking compliance rules. See Compliance"
+            ],
+            [
+              "PIPELINE_PLUGINS_UNRESOLVED",
+              "409",
+              "A runner deploy (POST /pipelines/:id/deploys) of a pipeline whose steps name plugins that no longer resolve for the org (details.unresolved: step, plugin, version) or that the org may not use (details.refusals, with what is missing). Nothing is queued and no runner job is spent. Fix the steps, or upload the plugins, and deploy again"
+            ],
+            [
+              "AMBIGUOUS_JOB_ID",
+              "409",
+              "A bare plugin-build job id names a visible job in several tier queues (job ids are minted per tier queue). details.tiers lists them; repeat the request with ?tier="
+            ],
+            [
+              "PLUGIN_BUILD_NOT_CANCELLABLE",
+              "409",
+              "POST /plugins/queue/:jobId/cancel on a build that already finished, failed or was removed. details.state is the job's state"
+            ],
+            [
+              "PLUGIN_BUILD_CANCELLED",
+              "409",
+              "The failure code of a running build its org cancelled: it ends on the build stream and in plugin.build.failed (details.errorCode). Terminal — its plugin slot is returned and it is never retried; a pushed image is removed again"
             ],
             [
               "COMPLIANCE_SERVICE_UNAVAILABLE",
@@ -931,7 +1064,8 @@ export const errorHandlingTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "general-codes"
     },
     {
       "id": "template-codes",
@@ -941,7 +1075,8 @@ export const errorHandlingTopic: HelpTopic = {
           "type": "text",
           "content": "Synth-time template errors, raised when a pipeline config or plugin spec with {{ … }} templates is uploaded or synthesized: TEMPLATE_PARSE_ERROR, TEMPLATE_UNKNOWN_PATH, TEMPLATE_CYCLE, TEMPLATE_TYPE_MISMATCH, TEMPLATE_SECRETS_RESERVED, TEMPLATE_CONTRACT_VIOLATION, TEMPLATE_SIZE_EXCEEDED and TEMPLATE_VALIDATION_FAILED, all 400. Each is explained in Template Syntax → Error catalog."
         }
-      ]
+      ],
+      "anchor": "template-codes"
     },
     {
       "id": "anonymous-submission-codes",
@@ -967,7 +1102,8 @@ export const errorHandlingTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "anonymous-submission-codes"
     },
     {
       "id": "plugin-security-fix-codes",
@@ -1008,7 +1144,8 @@ export const errorHandlingTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "plugin-security-fix-codes"
     },
     {
       "id": "billing-codes",
@@ -1054,7 +1191,8 @@ export const errorHandlingTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "billing-codes"
     },
     {
       "id": "account-connector-codes",
@@ -1152,7 +1290,8 @@ export const errorHandlingTopic: HelpTopic = {
           "type": "text",
           "content": "A connector's own answers (recorded on the run request as its errorCode): SIGNATURE_INVALID (401); RUNNER_REFUSED, RUNNER_PERMISSION_DENIED, DEPLOY_NOT_ENABLED, SOURCE_REGION_NOT_ALLOWED (403); PIPELINE_NOT_FOUND, DEPLOY_BUILD_NOT_FOUND, SOURCE_CONNECTION_NOT_FOUND, INSPECT_BUILD_NOT_FOUND (404); AMBIGUOUS_PIPELINE, PIPELINE_NOT_TAGGED, PIPELINE_IDENTITY_MISMATCH, PIPELINE_ALREADY_DEPLOYED, SOURCE_CONNECTION_NOT_AVAILABLE, SOURCE_CONNECTION_WRONG_ACCOUNT, SOURCE_CONNECTION_WRONG_REGION, SOURCE_CONNECTION_WRONG_PROVIDER, GITHUB_TOKEN_MISSING, INSPECT_REGION_UNSUPPORTED, INSPECT_BUSY (409); RUNNER_ERROR (500). To the self-upgrade actions (recorded on the upgrade as its errorCode): UPGRADE_NOT_ENABLED (403), UPGRADE_BUILD_NOT_FOUND (404), UPGRADE_IN_PROGRESS, UPGRADE_VERSION_REFUSED (409). Only NOT_YET_VISIBLE, DUPLICATE and DEPLOY_BUSY (409) are retried. The platform also records RUNNER_IDENTITY_MISMATCH, RUN_REQUEST_EXPIRED, NO_MATCH and RUNNER_NOT_ELIGIBLE on a request, and UPGRADE_TIMED_OUT and UPGRADE_VERSION_NOT_REPORTED on an upgrade, by itself; they are never an HTTP answer. The upgrade job's own result codes (UPGRADE_INTEGRITY_FAILED, UPGRADE_PROVENANCE_FAILED, UPGRADE_JOB_ERROR, …) are a separate catalog, RUNNER_UPGRADE_ERRORS, never an HTTP answer either: see Result codes."
         }
-      ]
+      ],
+      "anchor": "account-connector-codes"
     },
     {
       "id": "related",
@@ -1166,7 +1305,8 @@ export const errorHandlingTopic: HelpTopic = {
             "Plugin Publishing — the publisher and Verified flows"
           ]
         }
-      ]
+      ],
+      "anchor": "related"
     }
   ],
   "sourceDoc": "docs/error-handling.md"

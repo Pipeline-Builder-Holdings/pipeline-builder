@@ -838,6 +838,30 @@ spec:
         - operation:
             ports: ["3000"]
 ---
+# message -> ask-agent: the Bedrock proxy (POST /internal/bedrock) message uses
+# for offers sentiment on the Platform model; message holds no AWS credentials.
+# L4 here (ztunnel cannot match a path, and ask-agent is not behind pb-waypoint);
+# the route admits only internal service tokens in the application. Unions with
+# ask-agent-allow.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: ask-agent-allow-message
+  namespace: pipeline-builder
+spec:
+  selector:
+    matchLabels:
+      app: ask-agent
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/pipeline-builder/sa/message
+      to:
+        - operation:
+            ports: ["3000"]
+---
 # ask-agent -> quota (aiCalls reservation). Unions with quota-allow.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy

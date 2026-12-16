@@ -4,6 +4,7 @@
 import Link from 'next/link';
 import { Wrench } from 'lucide-react';
 import { SectionCard } from '@/components/ui/SectionCard';
+import { MESSAGES_HREF } from '@/lib/tabbed-pages';
 
 /**
  * Publisher → Fix requests. When nightly CVE remediation finds fixable findings
@@ -27,7 +28,7 @@ export function PublisherFixRequestsPanel() {
         new-version request.
       </p>
       <p className="mt-2 text-sm">
-        <Link href="/dashboard/inbox?tab=messages" className="text-brand underline">Open your notices</Link>
+        <Link href={MESSAGES_HREF} className="text-brand underline">Open your notices</Link>
       </p>
     </SectionCard>
   );

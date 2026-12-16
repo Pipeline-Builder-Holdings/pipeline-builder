@@ -19,7 +19,8 @@ export const developerPortalTopic: HelpTopic = {
           "type": "text",
           "content": "Pipeline Builder is a self-service internal developer platform. Beyond creating pipelines, it gives developers a catalog of what they own, golden-path templates to start from, and a per-pipeline maturity scorecard."
         }
-      ]
+      ],
+      "anchor": "developer-portal"
     },
     {
       "id": "highlights",
@@ -36,7 +37,8 @@ export const developerPortalTopic: HelpTopic = {
             "Watch for shadowing. An own-org plugin with the same name as an Official listing wins for unqualified references; the UI flags it in three places."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -71,7 +73,8 @@ export const developerPortalTopic: HelpTopic = {
           "type": "text",
           "content": "Written for developers and platform teams using the dashboard. Template syntax is covered in Template Syntax; the metric definitions behind the scorecard are in DORA Metrics."
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "how-it-works",
@@ -87,7 +90,8 @@ export const developerPortalTopic: HelpTopic = {
             "A scorecard blends three existing signals. The pipeline is dry-run against the org's compliance rules (pass ratio, a warning counting as half a violation), its trailing-30-day DORA bands are mapped Elite→Low to points, and its open security findings cost points. They are weighted 40/40/20 (50/50 without a security signal) into one 0–100 score and an A–F grade."
           ]
         }
-      ]
+      ],
+      "anchor": "how-it-works"
     },
     {
       "id": "configuration",
@@ -103,7 +107,8 @@ export const developerPortalTopic: HelpTopic = {
             "Audit for shadowing before rolling out the ecosystem catalog: GET /api/plugins/shadowing lists every own-org plugin name that shadows a listing."
           ]
         }
-      ]
+      ],
+      "anchor": "configuration"
     },
     {
       "id": "catalog-ownership-and-metadata",
@@ -192,6 +197,12 @@ export const developerPortalTopic: HelpTopic = {
           "type": "text",
           "content": "Shadowing warning. An own-org plugin with the same name as an Official listing wins for unqualified references (plugin: { name: trivy }). The Plugins page flags that plugin, the pipeline editor flags each step that uses it, and lookup warns PLUGIN_SHADOWS_LISTING. GET /api/plugins/shadowing lists every shadowed name. Add publisher: pipeline-builder to a step to use the listing instead."
         }
+      ],
+      "anchor": "catalog-ownership-and-metadata",
+      "subAnchors": [
+        "my-services",
+        "cross-resource-search",
+        "plugin-catalog-listings-and-installs"
       ]
     },
     {
@@ -271,6 +282,11 @@ export const developerPortalTopic: HelpTopic = {
             ]
           ]
         }
+      ],
+      "anchor": "golden-path-templates",
+      "subAnchors": [
+        "instantiate-flow",
+        "api"
       ]
     },
     {
@@ -350,7 +366,8 @@ export const developerPortalTopic: HelpTopic = {
           "content": "{\n  \"scorecard\": {\n    \"pipelineId\": \"…\",\n    \"score\": 85,\n    \"grade\": \"B\",\n    \"compliance\": { \"score\": 90, \"rulesEvaluated\": 10, \"violations\": 1, \"warnings\": 0 },\n    \"dora\": { \"score\": 80, \"basis\": \"deploy\", \"deploymentFrequency\": \"high\", \"changeFailureRate\": \"high\",\n              \"meanTimeToRestore\": \"insufficient\", \"leadTime\": \"high\",\n              \"samples\": { \"deploymentFrequency\": 12, \"changeFailureRate\": 13, \"meanTimeToRestore\": 2, \"leadTime\": 11 } },\n    \"security\": { \"score\": 85, \"exposures\": { \"count\": 1, \"critical\": 1, \"high\": 0, \"kev\": 0 }, \"artifact\": null },\n    \"computedAt\": \"…\"\n  }\n}",
           "language": "json"
         }
-      ]
+      ],
+      "anchor": "maturity-scorecards"
     },
     {
       "id": "related",
@@ -365,7 +382,8 @@ export const developerPortalTopic: HelpTopic = {
             "Permissions — templates:write, templates:publish"
           ]
         }
-      ]
+      ],
+      "anchor": "related"
     }
   ],
   "sourceDoc": "docs/developer-portal.md"

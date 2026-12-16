@@ -16,6 +16,14 @@ export type ContentBlock =
 export interface HelpSection {
   id: string;
   title: string;
+  /**
+   * The anchor the Ask chunker (ai-core `chunkMarkdown`) gives this section's
+   * heading — a citation links `#topic-<topic>/<anchor>`. Written by
+   * `generate-help`, which runs the chunker itself; never recomputed here.
+   */
+  anchor: string;
+  /** Anchors of the chunks inside this section (its `###` headings), so their citations land here too. */
+  subAnchors?: string[];
   blocks: ContentBlock[];
 }
 
@@ -28,9 +36,8 @@ export interface HelpTopic {
   sections: HelpSection[];
   /**
    * The `docs/*.md` file this topic is GENERATED from (single source of truth —
-   * docs are what the Ask agent grounds on). Present on generated topics; absent
-   * on the few hand-authored, docs-less topics (e.g. getting-started). Regenerate
+   * docs are what the Ask agent grounds on). Every topic has one. Regenerate
    * with `npm run generate:help` (frontend).
    */
-  sourceDoc?: string;
+  sourceDoc: string;
 }

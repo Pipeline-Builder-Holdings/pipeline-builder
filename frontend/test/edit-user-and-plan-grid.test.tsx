@@ -159,6 +159,22 @@ describe('PlanGrid', () => {
     expect(screen.getAllByRole('button', { name: 'Switch to this plan' })).toHaveLength(2);
   });
 
+  it('offers the current plan at the OTHER interval as a billing switch, not a dead "Current Plan"', () => {
+    // The route changes the interval alone; the grid used to disable the
+    // current plan whatever the toggle showed, so a monthly subscriber could
+    // read the annual price and had no way to take it.
+    const onSubscribe = jest.fn<AnyFn>();
+    const monthlyPro = { planId: 'pro', interval: 'monthly' } as never;
+    const { rerender } = render(<PlanGrid plans={plans as never} subscription={monthlyPro} billingInterval="annual" actionLoading={false} canChangePlan onSubscribe={onSubscribe} />);
+    const switchBilling = screen.getByRole('button', { name: 'Switch to annual billing' });
+    expect(switchBilling).toBeEnabled();
+    fireEvent.click(switchBilling);
+    expect(onSubscribe).toHaveBeenCalledWith('pro');
+    // At its own interval it stays the current plan.
+    rerender(<PlanGrid plans={plans as never} subscription={monthlyPro} billingInterval="monthly" actionLoading={false} canChangePlan onSubscribe={onSubscribe} />);
+    expect(screen.getByRole('button', { name: 'Current Plan' })).toBeDisabled();
+  });
+
   it('disables every CTA without permission, while a change is in flight, and for Marketplace billing', () => {
     const { rerender } = render(<PlanGrid plans={plans as never} subscription={sub('pro')} billingInterval="monthly" actionLoading={false} canChangePlan={false} onSubscribe={jest.fn()} />);
     for (const b of screen.getAllByRole('button')) expect(b).toBeDisabled();

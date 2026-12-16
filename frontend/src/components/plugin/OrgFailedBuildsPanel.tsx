@@ -6,6 +6,7 @@ import { AlertTriangle, XCircle } from 'lucide-react';
 import { FailedJobsTable } from '@/components/build-queue/FailedJobsTable';
 import { toServerPage } from '@/components/build-queue/server-page';
 import { failedJobKey, type DlqJob, type FailedJob } from '@/components/build-queue/types';
+import { ActiveBuildsSection } from '@/components/plugin/ActiveBuildsSection';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { RetryError } from '@/components/ui/RetryError';
 import { SectionCard } from '@/components/ui/SectionCard';
@@ -15,18 +16,26 @@ import api from '@/lib/api';
 import { ApiError } from '@/lib/api/errors';
 import { formatError } from '@/lib/constants';
 
-type Target = { kind: 'retry' | 'replay' | 'dismiss'; job: FailedJob };
+type TargetKind = 'retry' | 'replay' | 'dismiss';
+type Target = { kind: TargetKind; job: FailedJob };
+
+/** Each action's confirm dialog and failure wording. */
+const TARGET_COPY: Record<TargetKind, { title: string; confirm: string; failed: string }> = {
+  retry: { title: 'Retry failed build?', confirm: 'Retry build', failed: 'Failed to retry build' },
+  dismiss: { title: 'Dismiss failed build?', confirm: 'Dismiss', failed: 'Failed to dismiss build' },
+  replay: { title: 'Replay dead-lettered build?', confirm: 'Replay', failed: 'Failed to replay build' },
+};
 
 /**
  * Why a retry / replay was refused, in the org's terms. A 404 is a job that is
  * no longer there (retried by someone else, aged out) — the server answers the
  * same for another org's job, so the list is simply stale.
  */
-function actionError(err: unknown, kind: Target['kind']): string {
+function actionError(err: unknown, kind: TargetKind): string {
   if (err instanceof ApiError && err.statusCode === 404) {
     return 'That build is no longer in the queue — the list has been refreshed.';
   }
-  return formatError(err, kind === 'retry' ? 'Failed to retry build' : kind === 'dismiss' ? 'Failed to dismiss build' : 'Failed to replay build');
+  return formatError(err, TARGET_COPY[kind].failed);
 }
 
 /**
@@ -104,6 +113,8 @@ export function OrgFailedBuildsPanel({ seesEveryOrg = false }: {
 
   return (
     <div className="space-y-6" data-testid="org-failed-builds">
+      <ActiveBuildsSection seesEveryOrg={seesEveryOrg} />
+
       <SectionCard
         icon={XCircle}
         title="Failed builds"
@@ -154,8 +165,8 @@ export function OrgFailedBuildsPanel({ seesEveryOrg = false }: {
 
       {target && (
         <ConfirmDialog
-          title={target.kind === 'retry' ? 'Retry failed build?' : target.kind === 'dismiss' ? 'Dismiss failed build?' : 'Replay dead-lettered build?'}
-          confirmLabel={target.kind === 'retry' ? 'Retry build' : target.kind === 'dismiss' ? 'Dismiss' : 'Replay'}
+          title={TARGET_COPY[target.kind].title}
+          confirmLabel={TARGET_COPY[target.kind].confirm}
           loading={pendingIds.has(failedJobKey(target.job))}
           onConfirm={async () => { await run(target); setTarget(null); }}
           onCancel={() => setTarget(null)}

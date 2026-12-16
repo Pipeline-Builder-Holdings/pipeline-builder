@@ -61,6 +61,11 @@ BEGIN
     ELSE
         EXECUTE format('CREATE ROLE %I WITH LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD %L', app_user, app_password);
     END IF;
+    -- Baseline for sessions that never open a tenant transaction: one left
+    -- idle-in-transaction is ended instead of pinning a pooled connection and its
+    -- locks. Tenant transactions set a tighter per-transaction value
+    -- (DB_IDLE_IN_TX_TIMEOUT_MS, with lock_timeout from DB_LOCK_TIMEOUT_MS).
+    EXECUTE format('ALTER ROLE %I SET idle_in_transaction_session_timeout = %L', app_user, '120s');
 END $$;
 SELECT set_config('pb.app_password', '', false) AS pb_app_password_cleared \gset
 
@@ -982,12 +987,22 @@ CREATE TABLE IF NOT EXISTS org_alert_destinations (    id UUID PRIMARY KEY DEFAU
                     CHECK (min_severity IN ('warning', 'critical')),
     enabled BOOLEAN NOT NULL DEFAULT true,
 
+    -- Email targets: confirmed address (null = receives only its confirmation
+    -- mail), and the pending single-use confirmation token's sha256 + expiry.
+    verified_at TIMESTAMPTZ,
+    verify_token_hash VARCHAR(64),
+    verify_expires_at TIMESTAMPTZ,
+    -- Webhook targets: HMAC signing secret, encrypted (api-core EncryptedBlob JSON).
+    signing_secret TEXT,
+
     deleted_at TIMESTAMPTZ,
     deleted_by TEXT
 );
 
 CREATE INDEX IF NOT EXISTS org_alert_destination_org_idx
     ON org_alert_destinations(org_id, enabled) WHERE deleted_at IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS org_alert_destination_verify_token_idx
+    ON org_alert_destinations(verify_token_hash) WHERE verify_token_hash IS NOT NULL;
 
 DROP TRIGGER IF EXISTS update_org_alert_destinations_modtime ON org_alert_destinations;
 CREATE TRIGGER update_org_alert_destinations_modtime
@@ -1378,6 +1393,7 @@ CREATE TABLE IF NOT EXISTS ingest_health (
     org_id VARCHAR(255) PRIMARY KEY,
     last_event_at TIMESTAMPTZ,
     forwarded BIGINT,
+    refused BIGINT,
     dropped BIGINT,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -1487,14 +1503,10 @@ CREATE INDEX IF NOT EXISTS message_channel_idx
 CREATE INDEX IF NOT EXISTS message_created_at_idx
     ON messages(created_at);
 
-CREATE INDEX IF NOT EXISTS message_active_idx
-    ON messages(is_active);
-
-CREATE INDEX IF NOT EXISTS message_read_by_idx
-    ON messages USING GIN (read_by);
-
-CREATE INDEX IF NOT EXISTS message_hidden_by_idx
-    ON messages USING GIN (hidden_by);
+-- No index on is_active alone (the composites below lead with the org /
+-- recipient), and none on read_by / hidden_by: every read-state predicate is a
+-- NEGATED key test ("unread", "not hidden") no index serves, so a GIN index
+-- there would only add write cost to every mark-read / hide.
 
 CREATE INDEX IF NOT EXISTS message_recipient_active_created_idx
     ON messages(recipient_org_id, is_active, created_at);
@@ -2093,6 +2105,8 @@ CREATE TABLE IF NOT EXISTS report_definitions (
     scope JSONB NOT NULL,
     recipients JSONB NOT NULL DEFAULT '[]',
     auto_send BOOLEAN NOT NULL DEFAULT false,
+    -- The saved org-key provider a scheduled run's AI draft uses; NULL = no draft.
+    ai_provider TEXT NULL,
     is_active BOOLEAN NOT NULL DEFAULT true,
     paused_reason VARCHAR(30),
     next_run_at TIMESTAMPTZ,
@@ -2141,6 +2155,9 @@ CREATE TABLE IF NOT EXISTS report_runs (
     status VARCHAR(20) NOT NULL DEFAULT 'drafting',
     snapshot JSONB,
     ai_draft TEXT,
+    -- Why the last AI draft attempt produced no draft ({reason, message}), cleared by a
+    -- successful draft, so the review screen can say why its box is empty.
+    ai_draft_refusal JSONB,
     lead_notes TEXT,
     -- The ASKS: what the lead needs a decision on, from whom, by when. Separate
     -- from lead_notes because they are the only part of a report with a recipient
@@ -3097,6 +3114,10 @@ CREATE INDEX IF NOT EXISTS ecosystem_notification_due_idx
     ON ecosystem_notification_queue(deliver_after) WHERE delivered_at IS NULL;
 CREATE INDEX IF NOT EXISTS ecosystem_notification_digest_idx
     ON ecosystem_notification_queue(digest_key) WHERE delivered_at IS NULL;
+-- The retention prune's scan: delivered rows by age (plugin maintenance pass,
+-- ECOSYSTEM_NOTIFICATION_RETENTION_DAYS).
+CREATE INDEX IF NOT EXISTS ecosystem_notification_delivered_idx
+    ON ecosystem_notification_queue(delivered_at) WHERE delivered_at IS NOT NULL;
 
 -- The superseded-version retention pass's record of each system-org plugin
 -- version it is retiring (plugin service only). No org_id: system-org catalogue

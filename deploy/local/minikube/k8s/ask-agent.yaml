@@ -81,14 +81,17 @@ spec:
             # Credentials (DB_PASSWORD, MONGODB_URI, API keys, …) split out of app-env.
             - secretRef:
                 name: app-secrets
+            # The Platform model's settings (deploy/bin/platform-model.sh), for
+            # pipeline, plugin and ask-agent ONLY. LAST, so it wins over app-env.
+            - configMapRef:
+                name: platform-model-env
+            # Ask's own schedule (ASK_AGENT_SCHEDULE_*), ask-agent ONLY and independent of
+            # the Platform model's. LAST.
+            - configMapRef:
+                name: ask-agent-schedule-env
           env:
             - name: SERVICE_NAME
               value: "ask-agent"
-            # Self-hosted model (deploy/*/k8s/ask-model.yaml, opt-in) — uncomment to route:
-            # - name: OPENAI_COMPATIBLE_BASE_URL
-            #   value: "http://ask-model:11434/v1"
-            # - name: OPENAI_COMPATIBLE_MODELS
-            #   value: "qwen2.5:1.5b-instruct-ctx16k|Qwen 2.5 1.5B Instruct"
           resources:
             limits:
               cpu: "350m"

@@ -29,21 +29,21 @@ import type { BuildRequest, BuildResult, BuildType } from './docker-build.js';
 import type { PluginConfig } from './plugin-helpers.js';
 import { validateSafePath } from './safe-path.js';
 
-export interface BuildValidateCtx {
+interface BuildValidateCtx {
   extractDir: string;
   config: PluginConfig;
   pluginSpec: PluginSpec;
   isApprovalStep: boolean;
 }
 
-export interface ResolvedDockerfile {
+interface ResolvedDockerfile {
   /** Validated Dockerfile path relative to extractDir ('' when none). */
   dockerfile: string;
   /** Raw Dockerfile content (for DB storage), or null when none. */
   dockerfileContent: string | null;
 }
 
-export interface BuildDeps {
+interface BuildDeps {
   /**
    * Resolve the buildkit address for this build. LAZY on purpose — only build_image
    * awaits it, so prebuilt (a crane push) never pays for the tier/quota-service lookup.
@@ -60,6 +60,8 @@ export interface BuildDeps {
    * stream by the worker so the user sees build progress, not just a final status.
    */
   onLine?: BuildLineSink;
+  /** Aborted when the build is cancelled: kills the build / push process in flight. */
+  signal?: AbortSignal;
 }
 
 interface BaseBuildStrategy {
@@ -74,13 +76,13 @@ interface BaseBuildStrategy {
 }
 
 /** A build type that produces + pushes a container image. */
-export interface ImageBuildStrategy extends BaseBuildStrategy {
+interface ImageBuildStrategy extends BaseBuildStrategy {
   readonly producesImage: true;
   produceImage(req: BuildRequest, deps: BuildDeps): Promise<BuildResult>;
 }
 
 /** A build type that produces no image (metadata_only). */
-export interface NoImageBuildStrategy extends BaseBuildStrategy {
+interface NoImageBuildStrategy extends BaseBuildStrategy {
   readonly producesImage: false;
 }
 
@@ -130,7 +132,7 @@ const buildImageStrategy: ImageBuildStrategy = {
   },
   async produceImage(req, deps) {
     const buildkitAddr = await deps.getBuildkitAddr();
-    return buildAndPush(req, { buildkitAddr, buildSize: deps.buildSize, onLine: deps.onLine });
+    return buildAndPush(req, { buildkitAddr, buildSize: deps.buildSize, onLine: deps.onLine, signal: deps.signal });
   },
 };
 
@@ -149,7 +151,7 @@ const prebuiltStrategy: ImageBuildStrategy = {
     if (!existsSync(tarPath)) {
       throw new Error('Prebuilt plugin is missing image.tar in ZIP archive');
     }
-    return loadAndPush(tarPath, req.name, req.version, req.registry, req.orgId, { onLine: deps.onLine });
+    return loadAndPush(tarPath, req.name, req.version, req.registry, req.orgId, { onLine: deps.onLine, signal: deps.signal });
   },
 };
 

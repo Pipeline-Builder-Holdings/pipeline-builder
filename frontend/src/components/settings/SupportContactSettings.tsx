@@ -21,6 +21,7 @@ import { responseTargetLabel } from '@/components/message/MessageList';
 import { FEATURE_METADATA, SUPPORT_FEATURE_FLAGS, type SupportFeatureFlag } from '@pipeline-builder/api-core/feature-flags';
 import type { SupportContactDto, SupportContactsDto } from '@/lib/api/domains/organizations-settings';
 import type { OrganizationMember } from '@/types';
+import { useResetOnChange } from '@/hooks/useResetOnChange';
 
 /** Whether a level off the wire is a support level — asking api-core's list
  *  rather than casting a `string` to `SupportFeatureFlag`, which would assert
@@ -58,6 +59,13 @@ export function SupportContactSettings({ orgId, readOnly = false }: { orgId: str
   const [pick, setPick] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState('');
+  // The settings page stays mounted across an org switch, so a new `orgId`
+  // arrives in place: drop the previous org's pick (a member of THAT org) and
+  // refusal rather than offer them as this org's.
+  useResetOnChange(orgId, () => {
+    setPick('');
+    setError('');
+  });
 
   // Contacts + the account allowance, and the roster to nominate from. Read
   // together because the picker is unusable without both: it has to exclude

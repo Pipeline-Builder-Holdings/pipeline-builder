@@ -4,7 +4,7 @@
 import { sendSuccess, sendBadRequest, ErrorCode, validateBody, errorMessage, verifyServicePrincipal, audited, AWS_REGION_PATTERN, CODEPIPELINE_NAME_MAX_LENGTH, CODEPIPELINE_NAME_PATTERN } from '@pipeline-builder/api-core';
 import { withRoute, incCounter, resetGauge, setGauge, type SSEManager } from '@pipeline-builder/api-server';
 import { CoreConstants } from '@pipeline-builder/pipeline-core';
-import { runWithTenantContext, reportingService, type EventSource, type IngestCaller, type IngestMetric } from '@pipeline-builder/pipeline-data';
+import { PIPELINE_EVENT_TYPES, runWithTenantContext, reportingService, type EventSource, type IngestCaller, type IngestMetric } from '@pipeline-builder/pipeline-data';
 import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { countIngestRejection, ingestKeyId, recordIngestBatch, recordIngestRejection } from '../helpers/ingest-audit.js';
@@ -21,9 +21,8 @@ import { registerFirstEventPipelines, type FirstEventCandidate } from '../servic
  * shape-coupled to these strings.
  *
  * `RESUMED` is what CodePipeline sends when a failed stage is retried: the SAME
- * execution re-opens after its terminal FAILED. Refusing it failed the whole
- * forwarded batch (400) and dropped the one signal that the failure was not
- * final. It is non-terminal; the execution reports read the retried outcome via
+ * execution re-opens after its terminal FAILED. Refusing it would fail the whole
+ * forwarded batch (400) and drop the one signal that the failure was not final. It is non-terminal; the execution reports read the retried outcome via
  * `notOvertaken` (packages/pipeline-data/src/api/reporting/sql-helpers.ts).
  */
 const AWS_STATUSES = ['SUCCEEDED', 'FAILED', 'CANCELED', 'IN_PROGRESS', 'STARTED', 'RESUMED', 'STOPPED', 'STOPPING', 'SUPERSEDED', 'ABANDONED'] as const;
@@ -44,7 +43,7 @@ const baseIngestFields = {
   // bound is loose on purpose — a malformed name is dropped from the
   // registration offer (see firstEventCandidates), never a 400 for the batch.
   pipelineName: z.string().max(255).optional(),
-  eventType: z.enum(['PIPELINE', 'STAGE', 'ACTION', 'BUILD']),
+  eventType: z.enum(PIPELINE_EVENT_TYPES),
   // The columns' own bounds (VARCHAR(255)): past them the INSERT failed as a 500
   // the forwarder retries forever, rather than a 400 it can dead-letter.
   executionId: z.string().max(255).optional(),

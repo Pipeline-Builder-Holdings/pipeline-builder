@@ -27,6 +27,9 @@ const CONSENT_REQUIRED = {
   code: 'MEMBER_INVITATION_REQUIRED',
 };
 
+/** Adding or reactivating a member past the plan's seats. */
+const SEAT_LIMIT = { status: 403, message: 'Seat limit reached for this plan — upgrade the plan or remove a member' };
+
 /** Ending a membership takes away every Role the person holds in the org, so it
  *  answers the same refusals as removing them from a Role. */
 const STRIP_ROLE_REFUSALS = {
@@ -127,7 +130,7 @@ export const addMemberToOrganization = withController('Add member', async (req, 
   // route out.
   [OM_USER_NOT_FOUND]: { status: 404, message: 'No account exists for that address yet', code: ErrorCode.USER_NOT_REGISTERED },
   [OM_ALREADY_MEMBER]: { status: 400, message: 'User is already a member of this organization' },
-  [OM_SEAT_LIMIT]: { status: 403, message: 'Seat limit reached for this plan — upgrade the plan or remove a member' },
+  [OM_SEAT_LIMIT]: SEAT_LIMIT,
   [RL_ASSIGN_EXCEEDS_CEILING]: { status: 403, message: 'You cannot add an admin: that grants permissions you do not hold yourself' },
   [OM_CONSENT_REQUIRED]: CONSENT_REQUIRED,
 });
@@ -191,7 +194,7 @@ export const bulkAddMemberToTeams = withController('Bulk add member to teams', a
 }, {
   [OM_USER_NOT_FOUND]: { status: 404, message: 'User not found' },
   [OM_TARGETS_OUT_OF_SCOPE]: { status: 403, message: 'One or more teams are outside your manageable organizations' },
-  [OM_SEAT_LIMIT]: { status: 403, message: 'Seat limit reached for this plan — upgrade the plan or remove a member' },
+  [OM_SEAT_LIMIT]: SEAT_LIMIT,
   [RL_ASSIGN_EXCEEDS_CEILING]: { status: 403, message: 'You cannot add an admin: that grants permissions you do not hold yourself' },
   [OM_CONSENT_REQUIRED]: CONSENT_REQUIRED,
 });
@@ -332,5 +335,5 @@ export const activateMember = withController('Activate member', async (req, res)
   [RL_REQUIRES_SUPERADMIN]: { status: 403, message: 'Only a platform superadmin can reactivate a member of a superadmin role' },
   [RL_SYSTEM_ORG_ROLE_REQUIRES_SUPERADMIN]: { status: 403, message: 'Only a platform superadmin can reactivate a member of an ecosystem-management role' },
   [RL_ASSIGN_EXCEEDS_CEILING]: { status: 403, message: 'You cannot reactivate this member: they hold a role granting permissions you do not hold yourself' },
-  [OM_SEAT_LIMIT]: { status: 403, message: 'Seat limit reached for this plan — upgrade the plan or remove a member' },
+  [OM_SEAT_LIMIT]: SEAT_LIMIT,
 });

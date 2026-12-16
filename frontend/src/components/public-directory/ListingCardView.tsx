@@ -20,7 +20,9 @@ export function formatDay(iso: string | null | undefined): string {
 
 /** Compact install count: 1234 → "1.2k". */
 export function formatCount(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  // Thresholds sit where the ROUNDED value reaches the next unit, so 999,960
+  // reads "1M" rather than "1000k".
+  if (n >= 999_950) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, '')}k`;
   return String(n);
 }

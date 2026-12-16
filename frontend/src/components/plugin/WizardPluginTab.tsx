@@ -1,6 +1,9 @@
+// Copyright 2026 Pipeline Builder Contributors
+// SPDX-License-Identifier: Apache-2.0
+
 import { useState, useEffect, useEffectEvent, useRef, useCallback } from 'react';
 import { Rocket, Save, CheckCircle } from 'lucide-react';
-import { InlineLoading, LoadingSpinner } from '@/components/ui/Loading';
+import { LoadingSpinner } from '@/components/ui/Loading';
 import { FormField } from '@/components/ui/FormField';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
@@ -19,6 +22,7 @@ import { SuccessAlert } from '@/components/ui/SuccessAlert';
 import { InfoAlert } from '@/components/ui/InfoAlert';
 import { useBuildStatus } from '@/hooks/useBuildStatus';
 import { BuildFailureMessage } from './BuildFailureMessage';
+import { BuildLog } from './BuildLog';
 import api from '@/lib/api';
 import { isConcurrencyConflict } from '@/lib/api/concurrency';
 import { listAllPlugins } from '@/lib/list-all';
@@ -37,8 +41,6 @@ import { isManagedToolchainVersion } from './plugin-lifecycle';
 interface WizardPluginTabProps {
   /** `plugins:publish` — required for the `public` rung of the visibility ladder. */
   canPublish: boolean;
-  /** Whether the tab inputs should be disabled. */
-  disabled?: boolean;
   /** Callback when a plugin is successfully created or updated. */
   onCreated: () => void;
   /** Callback to close the parent modal. */
@@ -49,6 +51,9 @@ interface WizardPluginTabProps {
 }
 
 type Mode = 'create' | 'edit';
+
+/** The mode toggle's buttons, in order. */
+const MODE_LABELS: Record<Mode, string> = { create: 'Create new', edit: 'Edit existing' };
 
 // Build-image plugin types the create path supports (it builds a Docker image
 // from the supplied Dockerfile). ManualApprovalStep needs no build → use Upload.
@@ -74,6 +79,11 @@ const DEFAULT_DOCKERFILE = [
 /** Split a textarea into trimmed, non-empty lines (one command per line). */
 function toLines(s: string): string[] {
   return s.split('\n').map((l) => l.trim()).filter(Boolean);
+}
+
+/** Split a comma-separated keyword list into trimmed, non-empty keywords. */
+function toKeywords(s: string): string[] {
+  return s.split(',').map((k) => k.trim()).filter(Boolean);
 }
 
 /** Parse `KEY=VALUE` lines into a record; ignores blank / malformed lines. */
@@ -102,7 +112,7 @@ function envToText(env?: Record<string, string>): string {
  *    version, and Dockerfile aren't editable without a rebuild).
  * The no-AI, no-offline-ZIP path.
  */
-export default function WizardPluginTab({ canPublish, disabled, onCreated, onClose, onBuildingChange }: WizardPluginTabProps) {
+export default function WizardPluginTab({ canPublish, onCreated, onClose, onBuildingChange }: WizardPluginTabProps) {
   const [mode, setMode] = useState<Mode>('create');
   const { user } = useAuth();
 
@@ -158,13 +168,14 @@ export default function WizardPluginTab({ canPublish, disabled, onCreated, onClo
   const createM = useMutation({
     fn: () => {
       const env = parseEnv(envText);
+      const kw = toKeywords(keywords);
       return api.deployGeneratedPlugin({
         name: name.trim(),
         description: description.trim() || undefined,
         version: version.trim(),
         pluginType,
         computeType,
-        keywords: keywords.trim() ? keywords.split(',').map((k) => k.trim()).filter(Boolean) : undefined,
+        keywords: kw.length ? kw : undefined,
         primaryOutputDirectory: primaryOutputDirectory.trim() || undefined,
         installCommands: toLines(installCommands),
         commands: toLines(commands),
@@ -196,7 +207,7 @@ export default function WizardPluginTab({ canPublish, disabled, onCreated, onClo
       const response = await api.updatePlugin(id, {
         // Cleared is `null`: an omitted field is "leave it", so the old text stayed.
         description: description.trim() || null,
-        keywords: keywords.trim() ? keywords.split(',').map((k) => k.trim()).filter(Boolean) : [],
+        keywords: toKeywords(keywords),
         visibility: access,
         isActive,
         isDefault,
@@ -382,21 +393,7 @@ export default function WizardPluginTab({ canPublish, disabled, onCreated, onClo
           // The form keeps what was entered: fix it and queue the build again.
           <Button variant="secondary" onClick={() => setRequestId(null)}>Back to the form</Button>
         )}
-        {events.length > 0 && (
-          <div className="rounded-lg border border-default bg-canvas p-3 max-h-64 overflow-y-auto">
-            <p className="text-xs font-medium text-fg-muted mb-2">Build log</p>
-            {events.map((event, i) => (
-              <div key={i} className={`text-xs font-mono py-0.5 ${
-                event.type === 'ERROR' ? 'text-danger' :
-                event.type === 'COMPLETED' ? 'text-success' :
-                'text-fg-muted'
-              }`}>{event.message}</div>
-            ))}
-            {isBuilding && (
-              <InlineLoading className="mt-1 text-xs text-brand">Building Docker image...</InlineLoading>
-            )}
-          </div>
-        )}
+        <BuildLog events={events} building={isBuilding} buildingLabel="Building Docker image..." className="max-h-64" />
       </div>
     );
   }
@@ -407,7 +404,7 @@ export default function WizardPluginTab({ canPublish, disabled, onCreated, onClo
     <div className="space-y-4">
       {/* Mode toggle */}
       <div className="inline-flex rounded-lg border border-default p-0.5 bg-surface-muted">
-        {(['create', 'edit'] as Mode[]).map((m) => (
+        {(Object.keys(MODE_LABELS) as Mode[]).map((m) => (
           <button
             key={m}
             type="button"
@@ -418,7 +415,7 @@ export default function WizardPluginTab({ canPublish, disabled, onCreated, onClo
               mode === m ? 'bg-white dark:bg-gray-700 text-fg shadow-sm' : 'text-fg-muted hover:text-fg'
             }`}
           >
-            {m === 'create' ? 'Create new' : 'Edit existing'}
+            {MODE_LABELS[m]}
           </button>
         ))}
       </div>
@@ -459,27 +456,27 @@ export default function WizardPluginTab({ canPublish, disabled, onCreated, onClo
           )}
           <div className="grid grid-cols-2 gap-4">
             <FormField label="Name" hint={editing ? 'not editable' : 'lowercase, digits, hyphens'}>
-              <Input value={name} onChange={(e) => { setName(e.target.value); setError(null); }} placeholder="my-linter" disabled={disabled || isWorking || editing} />
+              <Input value={name} onChange={(e) => { setName(e.target.value); setError(null); }} placeholder="my-linter" disabled={isWorking || editing} />
             </FormField>
             <FormField label="Version" hint={editing ? 'not editable' : undefined}>
-              <Input value={version} onChange={(e) => setVersion(e.target.value)} placeholder="1.0.0" disabled={disabled || isWorking || editing} />
+              <Input value={version} onChange={(e) => setVersion(e.target.value)} placeholder="1.0.0" disabled={isWorking || editing} />
             </FormField>
           </div>
 
           <FormField label="Description">
-            <Input value={description} onChange={(e) => setDescription(e.target.value)} maxLength={PLUGIN_DESCRIPTION_MAX} placeholder="What this plugin does" disabled={disabled || isWorking} />
+            <Input value={description} onChange={(e) => setDescription(e.target.value)} maxLength={PLUGIN_DESCRIPTION_MAX} placeholder="What this plugin does" disabled={isWorking} />
           </FormField>
 
           <div className="grid grid-cols-2 gap-4">
             <FormField label="Plugin type">
-              <Select value={pluginType} onChange={(e) => setPluginType(e.target.value)} disabled={disabled || isWorking || editing}>
+              <Select value={pluginType} onChange={(e) => setPluginType(e.target.value)} disabled={isWorking || editing}>
                 {PLUGIN_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
                 {/* Preserve an existing plugin's type even if it isn't a build type we create. */}
                 {editing && !PLUGIN_TYPES.includes(pluginType as BuildablePluginType) && <option value={pluginType}>{pluginType}</option>}
               </Select>
             </FormField>
             <FormField label="Compute type">
-              <Select value={computeType} onChange={(e) => setComputeType(e.target.value)} disabled={disabled || isWorking || editing}>
+              <Select value={computeType} onChange={(e) => setComputeType(e.target.value)} disabled={isWorking || editing}>
                 {PLUGIN_COMPUTE_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
               </Select>
             </FormField>
@@ -487,29 +484,29 @@ export default function WizardPluginTab({ canPublish, disabled, onCreated, onClo
 
           <div className="grid grid-cols-2 gap-4">
             <FormField label="Keywords" hint="comma-separated (optional)">
-              <Input value={keywords} onChange={(e) => setKeywords(e.target.value)} placeholder="quality, lint" disabled={disabled || isWorking} />
+              <Input value={keywords} onChange={(e) => setKeywords(e.target.value)} placeholder="quality, lint" disabled={isWorking} />
             </FormField>
             <FormField label="Primary output directory" hint="optional">
-              <Input value={primaryOutputDirectory} onChange={(e) => setPrimaryOutputDirectory(e.target.value)} placeholder="dist" disabled={disabled || isWorking || editing} />
+              <Input value={primaryOutputDirectory} onChange={(e) => setPrimaryOutputDirectory(e.target.value)} placeholder="dist" disabled={isWorking || editing} />
             </FormField>
           </div>
 
           <FormField label="Install commands" hint="one per line, run before the build (optional)">
-            <Textarea className="font-mono text-xs" rows={2} value={installCommands} onChange={(e) => setInstallCommands(e.target.value)} placeholder={'npm ci'} disabled={disabled || isWorking || editing} />
+            <Textarea className="font-mono text-xs" rows={2} value={installCommands} onChange={(e) => setInstallCommands(e.target.value)} placeholder={'npm ci'} disabled={isWorking || editing} />
           </FormField>
 
           <FormField label="Run commands" hint="one per line, required">
-            <Textarea className="font-mono text-xs" rows={3} value={commands} onChange={(e) => { setCommands(e.target.value); setError(null); }} placeholder={'npm run build'} disabled={disabled || isWorking || editing} />
+            <Textarea className="font-mono text-xs" rows={3} value={commands} onChange={(e) => { setCommands(e.target.value); setError(null); }} placeholder={'npm run build'} disabled={isWorking || editing} />
           </FormField>
 
           <FormField label="Environment" hint="KEY=VALUE, one per line (optional)">
-            <Textarea className="font-mono text-xs" rows={2} value={envText} onChange={(e) => setEnvText(e.target.value)} placeholder={'NODE_ENV=production'} disabled={disabled || isWorking || editing} />
+            <Textarea className="font-mono text-xs" rows={2} value={envText} onChange={(e) => setEnvText(e.target.value)} placeholder={'NODE_ENV=production'} disabled={isWorking || editing} />
           </FormField>
 
           {/* Dockerfile — create only (editing it would need a rebuild). */}
           {!editing && (
             <FormField label="Dockerfile" hint="defines the container image the commands run in">
-              <Textarea className="font-mono text-xs" rows={8} value={dockerfile} onChange={(e) => { setDockerfile(e.target.value); setError(null); }} disabled={disabled || isWorking} />
+              <Textarea className="font-mono text-xs" rows={8} value={dockerfile} onChange={(e) => { setDockerfile(e.target.value); setError(null); }} disabled={isWorking} />
             </FormField>
           )}
 
@@ -558,11 +555,11 @@ export default function WizardPluginTab({ canPublish, disabled, onCreated, onClo
             </FormField>
 
             {editing ? (
-              <Button onClick={handleSave} disabled={disabled || isWorking || !selectedId}>
+              <Button onClick={handleSave} disabled={isWorking || !selectedId}>
                 {saving ? <><LoadingSpinner size="sm" className="mr-2" label={null} />Saving…</> : <><Save className="w-4 h-4 mr-2" />Save changes</>}
               </Button>
             ) : (
-              <Button onClick={handleCreate} disabled={disabled || isWorking || buildCreditsBlocked(creditQuota?.summary)}>
+              <Button onClick={handleCreate} disabled={isWorking || buildCreditsBlocked(creditQuota?.summary)}>
                 {saving ? <><LoadingSpinner size="sm" className="mr-2" label={null} />Queueing build…</> : <><Rocket className="w-4 h-4 mr-2" />Create plugin</>}
               </Button>
             )}

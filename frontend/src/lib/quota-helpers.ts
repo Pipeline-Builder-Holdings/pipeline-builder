@@ -4,6 +4,7 @@
 import { formatBytes, fmtNum } from '@/lib/format';
 import { quotaRender } from '@pipeline-builder/api-core/quota-catalog';
 import { QUOTA_CRITICAL_THRESHOLD, QUOTA_WARNING_THRESHOLD } from './constants';
+import { DAY_MS } from './relative-time';
 
 /**
  * Usage as a whole percentage, capped at 100. 100 means AT OR OVER the limit
@@ -23,7 +24,7 @@ export function pct(used: number, limit: number): number {
 export function daysUntil(iso: string): string {
   const ms = new Date(iso).getTime();
   if (!Number.isFinite(ms)) return '—';
-  const d = Math.ceil((ms - Date.now()) / 864e5);
+  const d = Math.ceil((ms - Date.now()) / DAY_MS);
   if (d <= 0) return 'Today';
   if (d === 1) return 'Tomorrow';
   return `${d}d`;

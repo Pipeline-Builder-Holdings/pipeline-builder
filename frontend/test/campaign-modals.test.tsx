@@ -190,3 +190,15 @@ describe('EditCampaignModal', () => {
     expect(updateCampaign).not.toHaveBeenCalled();
   });
 });
+
+describe('EditCampaignModal — read-only session', () => {
+  it('shows the detail but disables Save and the fields, and never writes', async () => {
+    render(<EditCampaignModal campaign={campaign()} readOnly onClose={jest.fn<AnyFn>()} onSaved={jest.fn<AnyFn>()} />);
+    expect(await screen.findByTestId('campaign-codes')).toHaveTextContent('4 live of 5');
+    const save = screen.getByRole('button', { name: 'Save changes' });
+    expect(save).toBeDisabled();
+    expect(screen.getByLabelText('Name')).toBeDisabled();
+    fireEvent.click(save);
+    expect(updateCampaign).not.toHaveBeenCalled();
+  });
+});

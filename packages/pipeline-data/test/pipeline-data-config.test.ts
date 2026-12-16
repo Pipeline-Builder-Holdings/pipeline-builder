@@ -10,7 +10,7 @@
 import { jest, describe, it, expect, afterEach } from '@jest/globals';
 
 const KEYS = ['DORA_INCIDENT_WINDOW_HOURS', 'MANAGED_TOOLCHAIN_PARENT_CACHE_TTL_MS', 'MANAGED_TOOLCHAIN_PARENT_CACHE_MAX',
-  'MANAGED_TOOLCHAIN_PARENT_TIMEOUT_MS', 'AWS_LAMBDA_FUNCTION_NAME', 'DB_PASSWORD', 'NODE_ENV', 'DB_STATEMENT_TIMEOUT_MS', 'RLS_CONTEXT_MODE', 'DB_HOST', 'DB_PORT',
+  'MANAGED_TOOLCHAIN_PARENT_TIMEOUT_MS', 'AWS_LAMBDA_FUNCTION_NAME', 'DB_PASSWORD', 'NODE_ENV', 'DB_STATEMENT_TIMEOUT_MS', 'DB_IDLE_IN_TX_TIMEOUT_MS', 'DB_LOCK_TIMEOUT_MS', 'RLS_CONTEXT_MODE', 'DB_HOST', 'DB_PORT',
   'SOFT_DELETE_PURGE_INTERVAL_HOURS', 'REPORTING_ROLLUP_BATCH_DAYS'];
 const saved = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
 afterEach(() => {
@@ -93,6 +93,19 @@ describe('pipelineDataConfig', () => {
     expect(() => cfg.database.statementTimeoutMs).toThrow('Invalid environment variable DB_STATEMENT_TIMEOUT_MS="-1" is outside the allowed range 0..2147483647');
     process.env.DB_STATEMENT_TIMEOUT_MS = '30s';
     expect(() => cfg.database.statementTimeoutMs).toThrow('Invalid environment variable DB_STATEMENT_TIMEOUT_MS="30s" is not an integer');
+
+    delete process.env.DB_IDLE_IN_TX_TIMEOUT_MS;
+    delete process.env.DB_LOCK_TIMEOUT_MS;
+    expect(cfg.database.idleInTransactionTimeoutMs).toBe(60_000);
+    expect(cfg.database.lockTimeoutMs).toBe(10_000);
+    process.env.DB_IDLE_IN_TX_TIMEOUT_MS = '0';
+    process.env.DB_LOCK_TIMEOUT_MS = '0';
+    expect(cfg.database.idleInTransactionTimeoutMs).toBe(0);
+    expect(cfg.database.lockTimeoutMs).toBe(0);
+    process.env.DB_IDLE_IN_TX_TIMEOUT_MS = '-5';
+    expect(() => cfg.database.idleInTransactionTimeoutMs).toThrow('Invalid environment variable DB_IDLE_IN_TX_TIMEOUT_MS="-5" is outside the allowed range 0..2147483647');
+    process.env.DB_LOCK_TIMEOUT_MS = '10s';
+    expect(() => cfg.database.lockTimeoutMs).toThrow('Invalid environment variable DB_LOCK_TIMEOUT_MS="10s" is not an integer');
   });
 
   it('readEveryPipelineDataSetting reads every knob, so a bad value of one read per call refuses the boot', async () => {

@@ -9,6 +9,7 @@ import type { Proposal } from './proposal';
 import { PROPOSAL_META, isDiffProposal, proposalReady, requiredPermissions } from './proposal';
 import { ProposalDetails } from './ProposalDetails';
 import { ProposalNotes } from './ProposalNotes';
+import { RepositoryReadNote } from './RepositoryReadNote';
 
 interface ProposalCardProps {
   /** The draft the agent proposed on this message. */
@@ -56,6 +57,7 @@ export function ProposalCard({ proposal, status, error, commitAllowed, isReadOnl
       {proposal.error && (
         <p className="mt-1 text-xs text-warning-strong">{proposal.error}</p>
       )}
+      <RepositoryReadNote p={proposal} />
       {/* The org's own policy verdict, and whether the create route
           would refuse the draft — above the fold, not behind a summary. */}
       <ProposalNotes p={proposal} />
@@ -65,6 +67,18 @@ export function ProposalCard({ proposal, status, error, commitAllowed, isReadOnl
       {proposal.refusedFields && proposal.refusedFields.length > 0 && (
         <p className="mt-1 text-2xs text-warning-strong" data-testid="ask-tool-refused">
           Not proposable, and left out of this draft: {proposal.refusedFields.join(', ')}.
+        </p>
+      )}
+      {/* A redacted secret's placeholder restored at a DIFFERENT path: applying
+          copies the stored secret to that field. Not refused (moving a secret
+          can be the point), but never something to apply without noticing. */}
+      {proposal.relocatedSecrets && proposal.relocatedSecrets.length > 0 && (
+        <p className="mt-1 flex items-start gap-1 text-2xs text-warning-strong" data-testid="ask-relocated-secrets">
+          <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
+          <span>
+            A stored secret would be copied to a new place: {proposal.relocatedSecrets.join(', ')}.
+            Apply only if you meant to move it there.
+          </span>
         </p>
       )}
       {/* Drafted but not appliable: a value outside the setting's
@@ -134,8 +148,8 @@ export function ProposalCard({ proposal, status, error, commitAllowed, isReadOnl
           reviewed, so the approved diff is no longer the diff that
           would be applied — and nothing was written. */}
       {status === 'stale' && (
-        <p className="mt-1 flex items-start gap-1 text-xs text-warning-strong" data-testid="ask-stale">
-          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+        <p role="status" className="mt-1 flex items-start gap-1 text-xs text-warning-strong" data-testid="ask-stale">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>{error}</span>
         </p>
       )}

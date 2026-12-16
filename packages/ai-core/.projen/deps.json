@@ -79,11 +79,6 @@
       "type": "runtime"
     },
     {
-      "name": "@ai-sdk/openai-compatible",
-      "version": "3.0.98",
-      "type": "runtime"
-    },
-    {
       "name": "@ai-sdk/openai",
       "version": "4.0.127",
       "type": "runtime"
@@ -101,6 +96,16 @@
     {
       "name": "@pipeline-builder/api-core",
       "version": "workspace:*",
+      "type": "runtime"
+    },
+    {
+      "name": "@smithy/core",
+      "version": "3.41.1",
+      "type": "runtime"
+    },
+    {
+      "name": "@smithy/signature-v4",
+      "version": "5.7.5",
       "type": "runtime"
     },
     {

@@ -26,7 +26,7 @@
  *    use" need different fixes (buy a level / free a slot), and an admin who
  *    cannot tell them apart buys the wrong thing. They must not collapse into
  *    one 403.
- *  - REVOKE IS NOT BLOCKED on the contact's open cases (scope C4) — refusing to
+ *  - REVOKE IS NOT BLOCKED on the contact's open cases — refusing to
  *    remove a departed employee because they still own cases would be worse
  *    than handing the cases on — so the cases come back in the response and the
  *    count is audited.

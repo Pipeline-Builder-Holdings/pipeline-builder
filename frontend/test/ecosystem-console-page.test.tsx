@@ -98,24 +98,37 @@ const openManagers = async () => {
 };
 
 describe('Ecosystem console — governance boundary', () => {
+  // The refusals come from the guard: the nav entry's `systemOrgOnly` and
+  // "either ecosystem permission" are the page gate (auth-guard-page-gates and
+  // page-access-refusal test the derivation). The page renders that refusal
+  // and reads nothing.
   it('refuses outside the system org, even with the permission', () => {
-    mockAuthGuard({ user: { id: 'u1', organizationId: 'tenant-org', permissions: ['plugins:moderate'] } });
+    mockAuthGuard({
+      isReady: false, user: { id: 'u1', organizationId: 'tenant-org', permissions: ['plugins:moderate'] },
+      accessDenied: { kind: 'systemOrg', pathname: '/dashboard/admin/ecosystem' },
+    });
     render(<EcosystemConsolePage />);
-    expect(screen.getByText(/not available/i)).toBeInTheDocument();
+    expect(screen.getByTestId('access-denied')).toHaveTextContent('Only available in the system organization');
     expect(screen.queryByRole('tab')).not.toBeInTheDocument();
     expect(getOrganizationRoles).not.toHaveBeenCalled();
   });
 
   it('refuses a superadmin who has switched into a tenant org', () => {
-    mockAuthGuard({ user: { id: 'u1', organizationId: 'tenant-org', isSuperAdmin: true }, isSuperAdmin: true });
+    mockAuthGuard({
+      isReady: false, user: { id: 'u1', organizationId: 'tenant-org', isSuperAdmin: true }, isSuperAdmin: true,
+      accessDenied: { kind: 'systemOrg', pathname: '/dashboard/admin/ecosystem' },
+    });
     render(<EcosystemConsolePage />);
-    expect(screen.getByText(/not available/i)).toBeInTheDocument();
+    expect(screen.getByTestId('access-denied')).toBeInTheDocument();
   });
 
   it('refuses a system-org member without either ecosystem permission', () => {
-    mockAuthGuard({ user: { ...systemUser, permissions: ['plugins:read'] } });
+    mockAuthGuard({
+      isReady: false, user: { ...systemUser, permissions: ['plugins:read'] },
+      accessDenied: { kind: 'permission', permission: 'plugins:moderate or publishers:verify', pathname: '/dashboard/admin/ecosystem' },
+    });
     render(<EcosystemConsolePage />);
-    expect(screen.getByText(/not available/i)).toBeInTheDocument();
+    expect(screen.getByTestId('access-denied')).toHaveTextContent('plugins:moderate or publishers:verify');
   });
 
   it('opens for publishers:verify alone', async () => {

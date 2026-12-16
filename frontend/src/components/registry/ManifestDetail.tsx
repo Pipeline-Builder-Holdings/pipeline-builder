@@ -116,7 +116,7 @@ export function ManifestDetail({
       </div>
 
       {kind.kind !== 'unknown' && (
-        <TabBar className="!mb-0 px-3" items={TABS} activeId={effectiveTab} onSelect={(id) => setTab(id as Tab)} />
+        <TabBar className="!mb-0 px-3" items={TABS} activeId={effectiveTab} onSelect={(id) => setTab(id as Tab)} ariaLabel="Manifest views" />
       )}
 
       <div className="flex-1 overflow-auto">

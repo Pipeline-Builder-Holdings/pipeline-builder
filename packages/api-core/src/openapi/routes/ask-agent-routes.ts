@@ -17,7 +17,7 @@ export function registerAskAgentRoutes(): void {
     method: 'get',
     path: '/ask-agent/providers',
     summary: 'List configured AI providers',
-    description: 'The AI providers/models available to the Ask assistant (from server env — cloud keys, Bedrock on an opted-in AWS role, and/or the OpenAI-compatible local endpoint), and `default`: `{ provider, model, available, configured }`, the EFFECTIVE default a request naming no provider is served by — the operator\'s AI_DEFAULT_PROVIDER / AI_DEFAULT_MODEL (`configured: true`), else the first configured provider (`configured: false`) — with whether it can serve now; null only when no provider is configured. A client that picks a provider must follow `default`.',
+    description: 'The Platform model available to the Ask assistant (`platform-bedrock`), and `default`: `{ provider, model, window }` — the Platform model when it can serve right now, else null (disabled, outside its schedule window, or not configured), in which case a request must name a provider and key (409 `AI_PROVIDER_REQUIRED` otherwise) — and `window`: `{ state, message, resumesAt, closesAt }` with `state` one of `disabled` | `always-on` | `open` | `closed`, `resumesAt` (closed) and `closesAt` (open) ISO instants a picker times its edges by. A client must follow `default` and never pick an org key implicitly.',
     tags,
     security: auth,
     responses: { 200: { description: 'Configured providers' }, 403: { description: 'ai_generation feature required' } },

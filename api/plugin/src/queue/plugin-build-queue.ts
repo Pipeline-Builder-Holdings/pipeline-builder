@@ -21,6 +21,7 @@ import type { Job, ConnectionOptions } from 'bullmq';
 import { and, eq } from 'drizzle-orm';
 
 import { blobGcHoldUntil } from './blob-gc-hold.js';
+import { BuildCancelledError, watchBuildCancel } from './build-cancel.js';
 import { buildTrigger, chargeBuildCredits } from './build-credits.js';
 import { classifyFailure, isFinalAttempt, recordBuildEvent } from './build-failures.js';
 import { withReplicaBuildSlot, maxBuildsPerReplica, buildBorrowMax } from './build-gate.js';
@@ -432,6 +433,10 @@ export function startWorker(sseManager: SSEManager, quotaService: QuotaService):
       // The TTL on the slot counter is a crash-recovery window, so a build that
       // outlives it has to keep its own slot alive (see startOrgSlotHeartbeat).
       const stopSlotHeartbeat = startOrgSlotHeartbeat(orgId, slotJobId, buildClass);
+      // The org can cancel this build while it runs (POST /plugins/queue/:jobId/cancel):
+      // the watch kills the build process in flight, and each check below ends
+      // the build terminally (slot refunded, never retried).
+      const cancelWatch = watchBuildCancel(getConnectionForTier(tier), job.queueName, String(job.id ?? job.name));
       try {
         if (job.timestamp) {
           // Labelled by tier: unlabelled, this could not answer which tier waits
@@ -458,6 +463,7 @@ export function startWorker(sseManager: SSEManager, quotaService: QuotaService):
         // uploader was here; else download+extract the staged ZIP from S3). Only
         // needed when the build produces an image — metadata-only jobs never
         // enqueue, so this is on the image path regardless.
+        await cancelWatch.check();
         if (await ensureLocalBuildContext(buildRequest)) {
           await recordRehydratedContext(job, buildRequest.contextDir);
         }
@@ -487,7 +493,12 @@ export function startWorker(sseManager: SSEManager, quotaService: QuotaService):
             // sees live build output. Best-effort — a send failure never fails the
             // build (the sink is already try/guarded inside the process runner).
             onLine: (line, stream) => { sseManager.send(requestId, 'MESSAGE', line, { stream, log: true }); },
-          }));
+            signal: cancelWatch.signal,
+          })).catch((err: unknown) => {
+            // The process was killed for a cancel: say so, not "buildctl failed".
+            if (cancelWatch.signal.aborted) throw new BuildCancelledError(String(job.id ?? job.name));
+            throw err;
+          });
           fullImage = result.fullImage;
           image = { imageDigest: result.digest, imageSource: result.imageSource };
           sseManager.send(requestId, 'INFO', 'Image pushed and signed', { fullImage, digest: result.digest });
@@ -588,6 +599,20 @@ export function startWorker(sseManager: SSEManager, quotaService: QuotaService):
           const blocked = await complianceRefusal(orgId, pluginRecord, image.imageDigest, facts);
           if (blocked) await refuse(blocked);
         }
+
+        // A cancel that landed during the push or the scan stops the build
+        // before a version is stored; its pushed image is removed again.
+        await cancelWatch.check().catch(async (err: unknown) => {
+          if (image) {
+            await discardRefusedImage(orgId, pluginRecord.name, image.imageDigest, buildRequest.registry, ErrorCode.PLUGIN_BUILD_CANCELLED, {
+              pluginVersion: pluginRecord.version,
+              ...(job.id && { jobId: job.id }),
+              ...(requestId && { requestId }),
+              ...(userId && { userId }),
+            });
+          }
+          throw err;
+        });
 
         // The success tail — store the version, the skipped-scan record, the
         // publish request — is services/version-persist.ts, shared with the
@@ -700,6 +725,7 @@ export function startWorker(sseManager: SSEManager, quotaService: QuotaService):
         return { pluginId: result.id, fullImage };
       } finally {
         stopSlotHeartbeat();
+        cancelWatch.stop();
         // NEVER let the slot release decide the job's outcome. A rejection here
         // (a Redis blip) replaced the processor's return value, so a build that
         // had already published its image was reported FAILED and retried from

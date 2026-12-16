@@ -133,7 +133,7 @@ export function complianceApi(core: ApiCore) {
     },
 
     /** Get compliance audit log */
-    getComplianceAuditLog: async (params?: { target?: string; result?: string; scanId?: string; dateFrom?: string; dateTo?: string; limit?: number; offset?: number }, opts?: { signal?: AbortSignal }) => {
+    getComplianceAuditLog: async (params?: { target?: string; result?: string; action?: string; scanId?: string; dateFrom?: string; dateTo?: string; limit?: number; offset?: number }, opts?: { signal?: AbortSignal }) => {
       return core.request<ApiResponse<{ entries: ComplianceAuditEntry[]; pagination?: { total: number; limit: number; offset: number; hasMore: boolean } }>>(`/api/compliance/audit${buildQuery(params)}`, { signal: opts?.signal });
     },
 
@@ -155,7 +155,6 @@ export function complianceApi(core: ApiCore) {
       });
     },
 
-    /** Update a compliance policy */
     /** Update a compliance policy. `expectedUpdatedAt` (the `updatedAt` the edit
      *  was based on) makes it a conditional write: 412 PRECONDITION_FAILED when
      *  the policy changed since. Absent: last write wins. */
@@ -378,7 +377,6 @@ export function complianceApi(core: ApiCore) {
       return core.request<ApiResponse<{ scan: ComplianceScan }>>(`/api/compliance/scans/${encodeURIComponent(id)}`, { signal: opts?.signal });
     },
 
-    /** Trigger a compliance scan */
     /**
      * Start an org-wide scan of `target`. `dryRun` evaluates every entity against
      * the current rules WITHOUT blocking or notifying (recorded as

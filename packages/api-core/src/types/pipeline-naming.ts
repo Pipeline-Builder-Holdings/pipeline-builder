@@ -117,12 +117,6 @@ export function pipelineIdentityIsLossy(project: string, organization: string): 
   return !(CLEAN_NAME_PATTERN.test(project) && CLEAN_NAME_PATTERN.test(organization));
 }
 
-/** The length of the CodePipeline name `defaultPipelineName(organization, project)` derives. */
-export function derivedPipelineNameLength(organization: string, project: string): number {
-  return organization.length + 1 + project.length + PIPELINE_SUFFIX.length
-    + (pipelineIdentityIsLossy(project, organization) ? IDENTITY_HASH_SUFFIX_LENGTH : 0);
-}
-
 /**
  * The longest project `organization` admits, for a project of `project`'s
  * kind (a clean one derives without the hash, so it may be 9 characters longer).
@@ -232,6 +226,22 @@ function trimDashes(value: string): string {
   return value.slice(start, end);
 }
 
+/** CodePipeline's own caps: stages per pipeline, and actions per stage. */
+export const CODEPIPELINE_MAX_STAGES = 50;
+export const CODEPIPELINE_MAX_ACTIONS_PER_STAGE = 50;
+/**
+ * The stages PipelineBuilder always adds around a pipeline's own (CDK Pipelines'
+ * Source, Build, UpdatePipeline and Assets), plus one for the further Assets
+ * stage CDK opens once the first holds 50 publishing actions.
+ */
+export const PIPELINE_BUILDER_STAGES = 5;
+/** The actions PipelineBuilder may add to each of a pipeline's stages (the runtime vulnerability check). */
+export const PIPELINE_BUILDER_ACTIONS_PER_STAGE = 1;
+/** Stages a pipeline's props may declare (`props.stages`). */
+export const PIPELINE_MAX_STAGES = CODEPIPELINE_MAX_STAGES - PIPELINE_BUILDER_STAGES;
+/** Steps one stage may declare (`props.stages[].steps`). */
+export const PIPELINE_MAX_STEPS_PER_STAGE = CODEPIPELINE_MAX_ACTIONS_PER_STAGE - PIPELINE_BUILDER_ACTIONS_PER_STAGE;
+
 /** Longest pipeline description (a template's bound too: it instantiates into one). */
 export const PIPELINE_DESCRIPTION_MAX = 2000;
 /** Most keywords on a pipeline. */
@@ -239,26 +249,12 @@ export const PIPELINE_KEYWORDS_MAX = 50;
 /** Longest pipeline keyword. */
 export const PIPELINE_KEYWORD_MAX_LENGTH = 64;
 
-/** Why `description` cannot be a pipeline's description, or null. */
-export function pipelineDescriptionError(description: string): string | null {
-  return description.length > PIPELINE_DESCRIPTION_MAX
-    ? `Description must be at most ${PIPELINE_DESCRIPTION_MAX} characters (it is ${description.length}).`
-    : null;
-}
-
-/** Why `keywords` cannot be a pipeline's keywords, or null. */
-export function pipelineKeywordsError(keywords: readonly string[]): string | null {
-  if (keywords.length > PIPELINE_KEYWORDS_MAX) return `At most ${PIPELINE_KEYWORDS_MAX} keywords (there are ${keywords.length}).`;
-  const long = keywords.find((k) => k.length > PIPELINE_KEYWORD_MAX_LENGTH);
-  return long !== undefined ? `Each keyword must be at most ${PIPELINE_KEYWORD_MAX_LENGTH} characters ("${long.slice(0, 20)}…" is ${long.length}).` : null;
-}
-
 /**
  * The create-time checks `POST /pipelines/validate` runs, in the order it runs
  * them — the `stage` each problem or warning in its report names. The pipeline
  * service tags its findings with these and the create modal's Check reads them.
  */
-export const PIPELINE_CHECK_STAGES = ['schema', 'name', 'source', 'template', 'contract', 'plugin', 'compliance', 'quota'] as const;
+export const PIPELINE_CHECK_STAGES = ['schema', 'name', 'source', 'operations', 'template', 'contract', 'plugin', 'compliance', 'quota'] as const;
 export type PipelineCheckStage = (typeof PIPELINE_CHECK_STAGES)[number];
 
 /** One reason a create would be refused (a problem) or might misbehave (a warning), tagged with the check that found it. */

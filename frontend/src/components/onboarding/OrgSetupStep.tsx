@@ -63,8 +63,8 @@ export function OrgSetupStep({
   secondaryAction,
 }: OrgSetupStepProps) {
   // CLI_NPM_PACKAGE / CLI_NPM_URL, served at runtime by /config (see
-  // platform `config.cli`) and falling back to the public npm package. They are
-  // NOT module constants any more: a deployment that republishes the CLI under
+  // platform `config.cli`) and falling back to the public npm package. Not
+  // module constants: a deployment that republishes the CLI under
   // its own name needs the install command and the link to follow, and the
   // frontend is one prebuilt image so a build-time inline could not do that.
   const features = useFeatures();

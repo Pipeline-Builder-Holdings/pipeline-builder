@@ -7,8 +7,14 @@
  * banner shown when a plugin lacks a default version.
  */
 
-import { describe, it, expect } from '@jest/globals';
-import { render, screen } from '@testing-library/react';
+import { describe, it, expect, jest } from '@jest/globals';
+import { fireEvent, render, screen } from '@testing-library/react';
+
+type AnyFn = (...args: unknown[]) => unknown;
+const downloadCsv = jest.fn<AnyFn>();
+jest.mock('@/lib/csv-export', () => ({
+  downloadCsv: (...a: unknown[]) => downloadCsv(...a),
+}));
 import { PluginVersions } from '../src/components/reports/PluginVersions';
 import type { PluginVersion } from '../src/components/reports/types';
 
@@ -50,5 +56,14 @@ describe('PluginVersions (isolation)', () => {
     const managed: PluginVersion = { name: 'pipeline-bootstrap', version_count: 1, latest_version: '1.0.0', has_default: false, managed: true };
     render(<PluginVersions loading={false} pluginVersions={[stale, managed]} />);
     expect(screen.getByText(/1 plugin without a default version/)).toBeInTheDocument();
+  });
+
+  it('exports whether each plugin is managed, so a managed plugin without a default does not read as stale in the CSV', () => {
+    const managed: PluginVersion = { name: 'cdk-synth', version_count: 1, latest_version: '1.1.16', has_default: false, managed: true };
+    render(<PluginVersions loading={false} pluginVersions={[withDefault, managed]} />);
+    fireEvent.click(screen.getByTitle('Export to CSV'));
+    const [rows, columns] = downloadCsv.mock.calls[0] as [Array<Record<string, unknown>>, string[]];
+    expect(columns).toContain('managed');
+    expect(rows.find((r) => r.name === 'cdk-synth')).toMatchObject({ has_default: false, managed: true });
   });
 });

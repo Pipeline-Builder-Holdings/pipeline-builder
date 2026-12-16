@@ -106,6 +106,21 @@ describe('ExemptionManager', () => {
     expect(pageToast.success).toHaveBeenCalledWith('Exemption requested');
   });
 
+  it('a blank (whitespace-only) reason cannot be submitted, and fields are sent trimmed', async () => {
+    render(<ExemptionManager />);
+    await screen.findByText('trivy-scan');
+    fireEvent.click(screen.getByRole('button', { name: /Request/ }));
+    fireEvent.change(screen.getByLabelText('Rule ID'), { target: { value: ' r9 ' } });
+    fireEvent.change(screen.getByLabelText('Entity ID'), { target: { value: ' pipe-7 ' } });
+    fireEvent.change(screen.getByLabelText('Reason for exemption'), { target: { value: '   ' } });
+    expect(screen.getByRole('button', { name: 'Submit Request' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Reason for exemption'), { target: { value: ' Legacy build ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Submit Request' }));
+    await waitFor(() => expect(createExemption).toHaveBeenCalledWith({
+      ruleId: 'r9', entityType: 'plugin', entityId: 'pipe-7', entityName: undefined, reason: 'Legacy build',
+    }));
+  });
+
   it('a refused request says so', async () => {
     createExemption.mockResolvedValue({ success: false, message: 'Rule not found' });
     render(<ExemptionManager />);
@@ -116,6 +131,25 @@ describe('ExemptionManager', () => {
     fireEvent.change(screen.getByLabelText('Reason for exemption'), { target: { value: 'y' } });
     fireEvent.click(screen.getByRole('button', { name: 'Submit Request' }));
     await waitFor(() => expect(pageToast.error).toHaveBeenCalledWith('Rule not found'));
+  });
+
+  // The entity-type select had no accessible name, and a whitespace-only
+  // rejection reason was filed as the reason.
+  it('labels the entity-type select, and a blank rejection reason is sent as none', async () => {
+    render(<ExemptionManager />);
+    await screen.findByText('trivy-scan');
+    fireEvent.click(screen.getByRole('button', { name: /Request/ }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Entity type' }), { target: { value: 'pipeline' } });
+    fireEvent.change(screen.getByLabelText('Rule ID'), { target: { value: 'r9' } });
+    fireEvent.change(screen.getByLabelText('Entity ID'), { target: { value: 'pipe-7' } });
+    fireEvent.change(screen.getByLabelText('Reason for exemption'), { target: { value: 'Legacy build' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Submit Request' }));
+    await waitFor(() => expect(createExemption).toHaveBeenCalledWith(expect.objectContaining({ entityType: 'pipeline' })));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Reject' }));
+    fireEvent.change(screen.getByPlaceholderText('Reason for rejection (optional)'), { target: { value: '   ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Reject' }));
+    await waitFor(() => expect(reviewExemption).toHaveBeenCalledWith('ex1', 'rejected', undefined));
   });
 
   it('approves, and rejects with a reason', async () => {

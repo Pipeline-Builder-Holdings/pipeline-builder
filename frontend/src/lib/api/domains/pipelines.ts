@@ -11,6 +11,7 @@ import type {
 import type { PipelineRemediationElection } from '@pipeline-builder/api-core/plugin-scan';
 import type { SourceOptionsDto } from '@pipeline-builder/api-core/pipeline-source';
 import type { ApiCore } from '../core';
+import type { AIProvidersResponseData } from '@/lib/ai-constants';
 import type { PipelineCheckBody, PipelineValidationReport } from '@/types/pipeline-validation';
 import type { PipelineRemediationUpgrades, PipelineRemediationUpgradeView } from '@/types/plugin-remediation';
 import type {
@@ -39,6 +40,8 @@ function scorecardHistoryParams(query: ScorecardHistoryQuery): URLSearchParams {
 /** What a from-URL generation reads and sets beyond the URL (see `/pipelines/generate/from-url/stream`). */
 interface FromUrlStreamOptions {
   apiKey?: string;
+  /** The AWS region of a BYOK Amazon Bedrock `apiKey` (required with one; never otherwise). */
+  providerRegion?: string;
   repoToken?: string;
   /** The branch to read and track (absent: the URL's, else the default branch). */
   branch?: string;
@@ -86,16 +89,6 @@ export interface BulkCreateResult {
   errors: Array<{ index: number; error: string; code?: string; details?: Record<string, unknown> }>;
 }
 
-/** A deployed-pipeline registry row (ARN→pipelineId mapping written at deploy
- *  time). No AWS account id / ARN is ever returned by the server. */
-/**
- * Whether a pipeline has a deploy registration. `registered: false` is why a
- * pipeline's reports are empty: event ingest resolves every event through the
- * registry. `hasEvents` separates the two unregistered states: false — never
- * deployed (the normal state right after create); true — it has reported
- * before, so it was deployed and its registration has since gone. A deployed
- * pipeline registers itself on its first pipeline event.
- */
 /** The CodePipeline and stack names a deployment carries. */
 interface DeployedNames { pipelineName: string; stackName: string }
 
@@ -106,6 +99,14 @@ interface DeployedNames { pipelineName: string; stackName: string }
  */
 export interface RegistryIdentityMismatch { expected: DeployedNames; actual: DeployedNames }
 
+/**
+ * Whether a pipeline has a deploy registration. `registered: false` is why a
+ * pipeline's reports are empty: event ingest resolves every event through the
+ * registry. `hasEvents` separates the two unregistered states: false — never
+ * deployed (the normal state right after create); true — it has reported
+ * before, so it was deployed and its registration has since gone. A deployed
+ * pipeline registers itself on its first pipeline event.
+ */
 export interface PipelineRegistrationStatus {
   registered: boolean;
   /** The registration's recorded names differ from the pipeline's (null: they match, or not registered). */
@@ -573,7 +574,6 @@ export function pipelinesApi(core: ApiCore) {
     // deploys it into the runner's AWS account and registers it.
     // ============================================
 
-    /** Every eligible runner, each deployable or not (with its reason), and the pipeline's active deploy (`pipelines:write`). */
     /** `GET /pipelines/deploy-targets` — the runners that could deploy a pipeline NOT CREATED YET (by the name it will get). */
     getNewPipelineDeployTargets: async (q: { project: string; pipelineName?: string }, opts?: { signal?: AbortSignal }) => {
       const params = new URLSearchParams({ project: q.project });
@@ -605,6 +605,7 @@ export function pipelinesApi(core: ApiCore) {
       );
     },
 
+    /** Every eligible runner, each deployable or not (with its reason), and the pipeline's active deploy (`pipelines:write`). */
     getDeployTargets: async (pipelineId: string, opts?: { signal?: AbortSignal }) => {
       return core.request<ApiResponse<DeployTargetsDto>>(
         `/api/pipelines/${encodeURIComponent(pipelineId)}/deploy-targets`,
@@ -977,7 +978,7 @@ export function pipelinesApi(core: ApiCore) {
     },
 
     getAIProviders: async () => {
-      return core.request<ApiResponse<{ providers: Array<{ id: string; name: string; models: Array<{ id: string; name: string }> }> }>>('/api/pipelines/providers');
+      return core.request<ApiResponse<AIProvidersResponseData>>('/api/pipelines/providers');
     },
 
     /**
@@ -987,10 +988,11 @@ export function pipelinesApi(core: ApiCore) {
      * lacks, PROPOSED — the stream creates nothing; see {@link createMissingPlugins}.
      */
     streamPipelineFromUrl: async function*(gitUrl: string, provider: string, model: string, opts: FromUrlStreamOptions = {}) {
-      const { apiKey, repoToken, branch, subdirectory, runOnPush, connectionArn, repoRead, runnerId, region, signal } = opts;
+      const { apiKey, providerRegion, repoToken, branch, subdirectory, runOnPush, connectionArn, repoRead, runnerId, region, signal } = opts;
       yield* core.streamRequest('/api/pipelines/generate/from-url/stream', {
         gitUrl, provider, model,
         ...(apiKey ? { apiKey } : {}),
+        ...(providerRegion ? { providerRegion } : {}),
         ...(repoToken ? { repoToken } : {}),
         // The branch / directory the analysis reads (absent: the URL's, else the default branch / root).
         ...(branch ? { branch } : {}),
@@ -1022,10 +1024,12 @@ export function pipelinesApi(core: ApiCore) {
      * Yields partial → done events (no repo-analysis / auto-plugin phases —
      * those are exclusive to the from-URL flow).
      */
-    streamPipelineFromPrompt: async function*(prompt: string, provider: string, model: string, opts: { apiKey?: string; previousConfig?: BuilderProps; signal?: AbortSignal } = {}) {
+    streamPipelineFromPrompt: async function*(prompt: string, provider: string, model: string, opts: { apiKey?: string; providerRegion?: string; previousConfig?: BuilderProps; signal?: AbortSignal } = {}) {
       yield* core.streamRequest('/api/pipelines/generate/stream', {
         prompt, provider, model,
         ...(opts.apiKey ? { apiKey: opts.apiKey } : {}),
+        // The BYOK Amazon Bedrock key's region (`providerRegion`, not the runner's `region`).
+        ...(opts.providerRegion ? { providerRegion: opts.providerRegion } : {}),
         // A refinement: the model modifies this config rather than starting over.
         ...(opts.previousConfig ? { previousConfig: opts.previousConfig } : {}),
       }, { signal: opts.signal });

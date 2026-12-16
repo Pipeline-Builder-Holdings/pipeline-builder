@@ -116,7 +116,7 @@ export default function CategoryPage({ siteUrl, category, query, results }: Cate
   );
 }
 
-export const getServerSideProps: GetServerSideProps<CategoryPageProps> = async ({ params, query: raw, res }) => {
+export const getServerSideProps: GetServerSideProps<CategoryPageProps> = async ({ params, query: raw, req, res }) => {
   const category = params?.category;
   if (!isPluginCategory(category)) return { notFound: true };
   const query = parseDirectoryQuery(raw);
@@ -130,6 +130,6 @@ export const getServerSideProps: GetServerSideProps<CategoryPageProps> = async (
     markUnavailable(res);
     return { props: { siteUrl, category, query, results: null } };
   }
-  cachePublicly(res);
+  cachePublicly(res, req);
   return { props: { siteUrl, category, query, results: results.data } };
 };

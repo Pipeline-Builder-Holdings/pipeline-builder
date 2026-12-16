@@ -2,32 +2,30 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { BuildHealth } from '@/lib/api/domains/reporting';
-import { ReportEmpty, SectionHeading, SectionCardSkeleton } from './ReportHelpers';
+import { ReportEmpty, SectionHeading, SectionCardSkeleton, successBand, type SuccessBand } from './ReportHelpers';
 import { Card } from '@/components/ui/Card';
 import { formatDuration } from '@/lib/format';
 
 interface BuildHealthPanelProps {
   loading: boolean;
   buildHealth: BuildHealth | null;
-  /** Whether a single pipeline is scoped (build health is per-pipeline). */
-  pipelineSelected: boolean;
 }
 
-/** Success-rate pill color band: green ≥90%, amber ≥70%, red below. */
-function rateClass(pct: number): string {
-  if (pct >= 90) return 'bg-success-bg text-success';
-  if (pct >= 70) return 'bg-warning-bg text-warning';
-  return 'bg-danger-bg text-danger';
-}
+/** Success-rate pill colour per band. */
+const RATE_CLASS: Record<SuccessBand, string> = {
+  good: 'bg-success-bg text-success',
+  fair: 'bg-warning-bg text-warning',
+  poor: 'bg-danger-bg text-danger',
+};
 
 /**
  * Build Health — a standard (every-tier) per-pipeline stage breakdown rendered
  * NEXT TO the DORA panel. For the scoped pipeline it shows each stage's run count,
  * per-stage success rate, and duration percentiles (p50/p90/p99), plus totals.
- * Keyed by the DORA pipeline scope; shows a hint to pick a pipeline when none is
- * scoped. Theme-aware, reuses the shared Card + report helpers.
+ * Keyed by the DORA pipeline scope: the DORA tab mounts it only once a pipeline
+ * is scoped.
  */
-export function BuildHealthPanel({ loading, buildHealth, pipelineSelected }: BuildHealthPanelProps) {
+export function BuildHealthPanel({ loading, buildHealth }: BuildHealthPanelProps) {
   if (loading && buildHealth === null) return <SectionCardSkeleton lines={5} />;
 
   return (
@@ -40,9 +38,7 @@ export function BuildHealthPanel({ loading, buildHealth, pipelineSelected }: Bui
           </span>
         )}
       </div>
-      {!pipelineSelected ? (
-        <ReportEmpty text="Select a pipeline to see its per-stage build health (success rate + timing percentiles)." />
-      ) : !buildHealth || buildHealth.stages.length === 0 ? (
+      {!buildHealth || buildHealth.stages.length === 0 ? (
         <ReportEmpty text="No stage activity for this pipeline in the window." />
       ) : (
         <div className="overflow-x-auto">
@@ -68,7 +64,7 @@ export function BuildHealthPanel({ loading, buildHealth, pipelineSelected }: Bui
                     )}
                   </td>
                   <td className="py-2 pr-3 text-right">
-                    <span className={`inline-flex items-center rounded px-1.5 py-0.5 text-2xs font-medium tabular-nums ${rateClass(s.successRate)}`}>
+                    <span className={`inline-flex items-center rounded px-1.5 py-0.5 text-2xs font-medium tabular-nums ${RATE_CLASS[successBand(s.successRate)]}`}>
                       {s.successRate}%
                     </span>
                   </td>

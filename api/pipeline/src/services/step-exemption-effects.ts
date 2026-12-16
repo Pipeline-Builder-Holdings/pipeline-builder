@@ -48,9 +48,9 @@ import {
 } from '@pipeline-builder/api-core';
 import { runWithTenantContext, type PipelineStepExemption } from '@pipeline-builder/pipeline-data';
 import { stepExemptionStore } from './step-exemption-store.js';
+import { HOUR_MS } from '../helpers/time.js';
 
 const logger = createLogger('step-exemptions');
-const HOUR_MS = 60 * 60 * 1000;
 
 // -- platform's seat counts (the sole-member rule) ---------------------------------
 
@@ -148,7 +148,7 @@ export const stepExemptionMetrics = {
 // -- the active read ---------------------------------------------------------------
 
 /** An approved, unexpired exemption as synth applies it. */
-export function activeView(row: PipelineStepExemption): ActiveStepExemption {
+function activeView(row: PipelineStepExemption): ActiveStepExemption {
   return {
     id: row.id,
     stepKey: row.stepKey,

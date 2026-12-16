@@ -14,7 +14,7 @@ import { runRetentionPass } from './retire.js';
 /** The ordering rules: a version kept by one of these is INSIDE the newest N. */
 const ORDERING_RULES = new Set(['newest_in_major', 'implicit_install', 'within_keep', 'prerelease_ahead_of_stable']);
 
-export interface PluginMeasurement {
+interface PluginMeasurement {
   name: string;
   listed: boolean;
   versions: number;

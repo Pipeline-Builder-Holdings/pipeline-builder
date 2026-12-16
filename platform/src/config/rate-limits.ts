@@ -67,4 +67,8 @@ export const AUTH_RATE_LIMITS = {
   /** Org domain verification per user: each call makes an outbound DNS TXT
    *  lookup, so tighter than the general limiter. */
   domainVerify: { windowMs: MINUTE_MS, max: 10 },
+
+  /** AI key test per ORG (`POST /organization/ai-config/test`): each call makes
+   *  one outbound provider call, so a page of tests is fine and a loop is not. */
+  aiKeyTest: { windowMs: MINUTE_MS, max: 10 },
 } as const;

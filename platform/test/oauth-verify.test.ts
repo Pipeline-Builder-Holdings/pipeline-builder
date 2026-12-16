@@ -486,7 +486,7 @@ describe('handleCallback (OAUTH_ERROR_MAP wiring)', () => {
     expect(mockIncCounter).toHaveBeenCalledWith('platform_logins_total');
   });
 
-  it('C1: rejects a social login when the email domain is SSO-enforced (no bypass)', async () => {
+  it('rejects a social login when the email domain is SSO-enforced (no bypass)', async () => {
     const state = await mintState('google');
     global.fetch = jest.fn<AnyFn>()
       .mockResolvedValueOnce(okJson({ access_token: 'tok' }))

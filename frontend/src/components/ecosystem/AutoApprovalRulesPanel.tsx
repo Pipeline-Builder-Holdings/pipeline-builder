@@ -34,17 +34,18 @@ interface Props {
   currentUserId: string;
 }
 
-const KIND_OPTIONS = [
-  { value: 'new_version', label: 'New versions' },
-  { value: 'listing_update', label: 'Listing updates' },
-] as const;
-// The two option lists above are deliberately CURATED subsets of their unions — a
+type RuleKind = AutoRuleConditions['requestKinds'][number];
+const KIND_LABELS = {
+  new_version: 'New versions',
+  listing_update: 'Listing updates',
+} as const satisfies Record<RuleKind, string>;
+const KIND_OPTIONS = (Object.keys(KIND_LABELS) as RuleKind[]).map((value) => ({ value, label: KIND_LABELS[value] }));
+// The kind and bump lists are deliberately CURATED subsets of their unions — a
 // rule fires on a new version or a listing update, not on a transfer or a claim.
 // The TIER list is not: it reuses the app's one publisher-tier catalog
 // (`@/lib/plugin-installs`), whose labels are `Record<PublisherTier, string>` and
-// therefore exhaustive. This panel used to keep its own three-entry array, so
-// `unverified` — which `AutoRuleConditionsSchema` accepts and `evaluateAutoRule`
-// compares against — was not offerable here at all.
+// therefore exhaustive (`unverified` included, which `AutoRuleConditionsSchema`
+// accepts).
 const TIER_OPTIONS: ReadonlyArray<{ value: PublisherTier; label: string }> =
   PUBLISHER_TIERS.map((value) => ({ value, label: PUBLISHER_TIER_LABELS[value] }));
 const BUMP_OPTIONS = [
@@ -55,7 +56,7 @@ const BUMP_OPTIONS = [
 /** One line per condition, for the rule list and the confirmation. */
 function describeConditions(c: AutoRuleConditions): string[] {
   const out = [
-    `Kinds: ${c.requestKinds.map((k) => (k === 'new_version' ? 'new versions' : 'listing updates')).join(', ') || 'none'}`,
+    `Kinds: ${c.requestKinds.map((k) => KIND_LABELS[k].toLowerCase()).join(', ') || 'none'}`,
     `Publisher tiers: ${c.publisherTiers.join(', ') || 'none'}`,
     `Version bumps: ${c.bumps.join(', ') || 'none'}`,
   ];

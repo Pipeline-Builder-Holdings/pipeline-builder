@@ -23,13 +23,21 @@ import type { AccessDenial } from '@/hooks/useAuthGuard';
  * invites the "click around until something loads" loop this exists to end.
  */
 export function AccessDenied({ denial }: { denial: AccessDenial }) {
-  const requirement = denial.kind === 'systemAdmin'
-    ? 'system administrator access'
-    : 'organization admin or owner access';
+  const requirement = {
+    systemAdmin: 'system administrator access',
+    systemOrg: 'the system organization: it is only available there',
+    admin: 'organization admin or owner access',
+    permission: '',
+    billingDisabled: 'the billing service, which is not enabled in this deployment',
+  }[denial.kind];
 
-  const remedy = denial.kind === 'systemAdmin'
-    ? 'This is a Pipeline Builder operator surface. If you need it, ask an operator — an org role can\'t grant it.'
-    : 'Ask an owner or admin of your organization to grant it, then reload this page.';
+  const remedy = {
+    systemAdmin: 'This is a Pipeline Builder operator surface. If you need it, ask an operator — an org role can\'t grant it.',
+    systemOrg: 'Only available in the system organization. If you are an operator, switch to it with the organization switcher.',
+    admin: 'Ask an owner or admin of your organization to grant it, then reload this page.',
+    permission: 'Ask an owner or admin of your organization to grant it, then reload this page.',
+    billingDisabled: 'An operator turns billing on for the whole deployment; no role or plan changes this.',
+  }[denial.kind];
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-canvas px-4">

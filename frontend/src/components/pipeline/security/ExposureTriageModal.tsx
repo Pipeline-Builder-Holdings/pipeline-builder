@@ -15,17 +15,12 @@ import { useMutation } from '@/hooks/useMutation';
 import type { ExposureTriageBody, PipelineExposureView } from '@/lib/api/pipeline-security-types';
 import { RISK_ACCEPTANCE_MAX_DAYS, acceptanceWindow, triageBody, triageProblem } from '@/lib/pipeline-security';
 
-const TITLES: Record<ExposureTriageBody['action'], string> = {
-  accept: 'Accept the risk',
-  false_positive: 'Mark as a false positive',
-  reopen: 'Reopen the exposure',
-};
-
-const CONFIRM: Record<ExposureTriageBody['action'], string> = {
-  accept: 'Accept risk',
-  false_positive: 'Mark false positive',
-  reopen: 'Reopen',
-};
+/** Each triage action's dialog title, confirm button and success toast. */
+const ACTION_COPY = {
+  accept: { title: 'Accept the risk', confirm: 'Accept risk', done: 'Risk accepted for this pipeline' },
+  false_positive: { title: 'Mark as a false positive', confirm: 'Mark false positive', done: 'Marked as a false positive' },
+  reopen: { title: 'Reopen the exposure', confirm: 'Reopen', done: 'Exposure reopened' },
+} as const satisfies Record<ExposureTriageBody['action'], { title: string; confirm: string; done: string }>;
 
 /**
  * Triage one exposure for this pipeline. Accepting needs a reason and a date at
@@ -60,7 +55,7 @@ export function ExposureTriageModal({ pipelineId, exposure, action, needsKev, on
     scopeKey: `${pipelineId}:${exposure.id}`,
     errorFallback: 'Triage failed',
     onSuccess: () => {
-      toast.success(action === 'accept' ? 'Risk accepted for this pipeline' : action === 'false_positive' ? 'Marked as a false positive' : 'Exposure reopened');
+      toast.success(ACTION_COPY[action].done);
       onDone();
     },
   });
@@ -74,14 +69,14 @@ export function ExposureTriageModal({ pipelineId, exposure, action, needsKev, on
 
   return (
     <Modal
-      title={TITLES[action]}
+      title={ACTION_COPY[action].title}
       onClose={() => { if (!busy) onClose(); }}
       maxWidth="max-w-lg"
       footer={(
         <ModalFooter
           onCancel={onClose}
           onConfirm={() => void submit()}
-          confirmLabel={CONFIRM[action]}
+          confirmLabel={ACTION_COPY[action].confirm}
           loading={busy}
           confirmDisabled={!!problem}
         />

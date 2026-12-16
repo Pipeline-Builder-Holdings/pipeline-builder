@@ -29,7 +29,7 @@
 
 import { z } from 'zod';
 import { defineInternalEndpoint } from './define.js';
-import { AI_KEY_PROVIDER_IDS } from '../types/ai-catalog.js';
+import { isAIKeyProviderId } from '../types/ai-catalog.js';
 import { parseEcosystemNotifyRequest, type EcosystemNotifyRequest } from '../types/ecosystem-notifications.js';
 import { parseQueryString } from '../utils/params.js';
 
@@ -93,6 +93,9 @@ export function isSingleEmailAddress(value: string): boolean {
   return SINGLE_EMAIL_ADDRESS_PATTERN.test(value);
 }
 
+/** A link platform puts in a mail: an absolute http(s) URL of at most 2048 characters. */
+const httpUrl = () => z.string().max(2048).url().refine((u) => /^https?:\/\//.test(u), 'must be an http(s) URL');
+
 const singleEmailAddress = () => z.string().max(320).regex(SINGLE_EMAIL_ADDRESS_PATTERN, 'must be a single email address');
 
 /** Tenant leg (`compliance`, `reporting`): email an org's users. */
@@ -118,6 +121,12 @@ export const notifyOfferEmailSchema = z.object({
   orgId: required(),
   subject: required(),
   text: required(),
+  /**
+   * The one-click unsubscribe endpoint (RFC 8058) for this mail, minted by
+   * billing. Platform sets `List-Unsubscribe` / `List-Unsubscribe-Post` from
+   * it. Absent when billing has no public URL to point at.
+   */
+  unsubscribeUrl: httpUrl().optional(),
 });
 
 /**
@@ -131,6 +140,20 @@ export const notifyAlertEmailSchema = z.object({
   subject: required(),
   text: required(),
 });
+
+/**
+ * Alert-destination VERIFICATION leg (`ops-center` only): one confirmation
+ * mail to the address an org admin just configured as an `email` alert
+ * destination. Platform writes the subject and text itself, so this leg can
+ * carry nothing but a link: an unverified address can never be sent alert
+ * content, nor any text the caller chose.
+ */
+export const notifyAlertVerifyEmailSchema = z.object({
+  alertVerify: z.literal(true),
+  orgId: required(),
+  to: singleEmailAddress(),
+  verifyUrl: httpUrl(),
+}).strict();
 
 /** Report recipients per send — the ceiling on a compromised reporting token. */
 export const REPORT_EMAIL_MAX_RECIPIENTS = 50;
@@ -147,22 +170,26 @@ export const notifyReportEmailSchema = z.object({
   })).min(1, 'is required').max(REPORT_EMAIL_MAX_RECIPIENTS),
 });
 
-/** Which relay leg a notify-email body is for. */
-export type NotifyEmailLeg = 'report' | 'quota' | 'offer' | 'alert' | 'ecosystem' | 'tenant';
-
 /**
- * The relay leg a body is for, decided by its keys exactly as the relay
- * dispatches: `reportRecipients`, then `quotaNotice`, then `offerNotice`, then
- * `alertEmail`, then an ecosystem notice's `recipients` RULES; anything else is
- * the tenant leg.
+ * The keyed relay legs, in the relay's dispatch order: a body is for the first
+ * leg whose marker key it carries (`recipients` is an ecosystem notice's RULES).
  */
+const KEYED_NOTIFY_EMAIL_LEGS = [
+  ['reportRecipients', 'report'],
+  ['quotaNotice', 'quota'],
+  ['offerNotice', 'offer'],
+  ['alertEmail', 'alert'],
+  ['alertVerify', 'alertVerify'],
+  ['recipients', 'ecosystem'],
+] as const;
+
+/** Which relay leg a notify-email body is for: a keyed leg, else `tenant`. */
+export type NotifyEmailLeg = (typeof KEYED_NOTIFY_EMAIL_LEGS)[number][1] | 'tenant';
+
+/** The relay leg a body is for, decided by its keys exactly as the relay dispatches ({@link KEYED_NOTIFY_EMAIL_LEGS}). */
 export function notifyEmailLegOf(raw: unknown): NotifyEmailLeg {
   if (raw && typeof raw === 'object') {
-    if ('reportRecipients' in raw) return 'report';
-    if ('quotaNotice' in raw) return 'quota';
-    if ('offerNotice' in raw) return 'offer';
-    if ('alertEmail' in raw) return 'alert';
-    if ('recipients' in raw) return 'ecosystem';
+    for (const [marker, leg] of KEYED_NOTIFY_EMAIL_LEGS) if (marker in raw) return leg;
   }
   return 'tenant';
 }
@@ -174,7 +201,18 @@ export type NotifyEmailBody =
   | z.output<typeof notifyOfferEmailSchema>
   | z.output<typeof notifyReportEmailSchema>
   | z.output<typeof notifyAlertEmailSchema>
+  | z.output<typeof notifyAlertVerifyEmailSchema>
   | EcosystemNotifyRequest;
+
+/** Each schema-validated leg's body schema (the ecosystem leg has its own parser). */
+const NOTIFY_EMAIL_LEG_SCHEMAS = {
+  report: notifyReportEmailSchema,
+  quota: notifyQuotaEmailSchema,
+  offer: notifyOfferEmailSchema,
+  alert: notifyAlertEmailSchema,
+  alertVerify: notifyAlertVerifyEmailSchema,
+  tenant: notifyEmailSchema,
+} satisfies Record<Exclude<NotifyEmailLeg, 'ecosystem'>, z.ZodType>;
 
 /** Any leg's body, validated by the leg its keys select (the relay's own dispatch). */
 const NotifyEmailBodySchema = z.unknown().transform((raw, ctx): NotifyEmailBody => {
@@ -187,12 +225,7 @@ const NotifyEmailBodySchema = z.unknown().transform((raw, ctx): NotifyEmailBody 
     }
     return parsed;
   }
-  const schema = leg === 'report' ? notifyReportEmailSchema
-    : leg === 'quota' ? notifyQuotaEmailSchema
-      : leg === 'offer' ? notifyOfferEmailSchema
-        : leg === 'alert' ? notifyAlertEmailSchema
-          : notifyEmailSchema;
-  const result = schema.safeParse(raw);
+  const result = NOTIFY_EMAIL_LEG_SCHEMAS[leg].safeParse(raw);
   if (!result.success) {
     for (const issue of result.error.issues) ctx.addIssue({ code: 'custom', message: issue.message, path: issue.path });
     return z.NEVER;
@@ -214,6 +247,8 @@ const NotifyEmailResponse = z.object({
   inApp: z.number().optional().catch(undefined),
   emailed: z.number().optional().catch(undefined),
   suppressed: z.number().optional().catch(undefined),
+  /** alertVerify leg: the address is an active member's, so nothing was sent and it counts as verified. */
+  member: z.boolean().optional().catch(undefined),
 });
 
 // ---------------------------------------------------------------------------
@@ -300,7 +335,6 @@ const postureCount = z.unknown().optional().transform((v): number => {
 // ---------------------------------------------------------------------------
 
 const AI_ORG_ID = /^(?:[a-f0-9]{24}|system)$/i;
-const AI_PROVIDERS = new Set(AI_KEY_PROVIDER_IDS);
 const AI_AUTH = ORG_SCOPED_TOKEN;
 
 // ---------------------------------------------------------------------------
@@ -408,8 +442,8 @@ export const PLATFORM_INTERNAL = {
     method: 'GET',
     path: '/internal/offers/seat-activity/:orgId',
     callers: ['billing'],
-    auth: 'Service token scoped to the org (billing sends the tenant org with x-org-id).',
-    params: z.object({ orgId: z.string() }),
+    auth: ORG_SCOPED_TOKEN,
+    params: z.object({ orgId: orgIdParam }),
     query: z.object({
       windowDays: z.unknown().optional().transform((v): number => {
         const requested = Number(parseQueryString(v) ?? DEFAULT_WINDOW_DAYS);
@@ -550,7 +584,7 @@ export const PLATFORM_INTERNAL = {
     service: 'platform',
     method: 'GET',
     path: '/internal/ai/access/:orgId',
-    callers: ['ask-agent', 'pipeline', 'plugin', 'reporting'],
+    callers: ['ask-agent', 'message', 'pipeline', 'plugin', 'reporting'],
     auth: AI_AUTH,
     params: z.object({
       orgId: z.string({ error: ORG_ID_MESSAGE }).regex(AI_ORG_ID, ORG_ID_MESSAGE).transform((s) => s.toLowerCase()),
@@ -559,7 +593,9 @@ export const PLATFORM_INTERNAL = {
   }),
   /**
    * The DECRYPTED org key for one provider (audited on platform, never logged).
-   * 400 for a provider that is not key-based — checked AFTER the org scope (403).
+   * 400 for a provider that is not a BYOK catalog provider — checked AFTER the
+   * org scope (403). `region` is the org's saved region for Amazon Bedrock
+   * (`aiProviderRegions`, plaintext beside the key), absent for every other provider.
    */
   orgAIKey: defineInternalEndpoint({
     id: 'platform.orgAIKey',
@@ -570,9 +606,14 @@ export const PLATFORM_INTERNAL = {
     auth: AI_AUTH,
     params: z.object({
       orgId: z.string({ error: ORG_ID_MESSAGE }).regex(AI_ORG_ID, ORG_ID_MESSAGE).transform((s) => s.toLowerCase()),
-      provider: z.string().refine((p) => AI_PROVIDERS.has(p), 'provider must be a key-based AI provider'),
+      provider: z.string().refine(isAIKeyProviderId, 'provider must be a key-based AI provider'),
     }),
-    response: z.object({ provider: z.string().optional(), apiKey: z.string().min(1) }),
+    response: z.object({
+      provider: z.string().optional(),
+      apiKey: z.string().min(1),
+      // Validated where it is used: the BYOK Bedrock factory refuses a region the catalog does not offer.
+      region: z.string().optional(),
+    }),
   }),
   /**
    * An org's per-org KMS config (`Organization.kmsConfig`) — what the pipeline

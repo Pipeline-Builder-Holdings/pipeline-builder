@@ -137,4 +137,3 @@ export async function publisherInsights(caller: Caller, now: Date = new Date()) 
     }),
   };
 }
-export type PublisherInsights = Awaited<ReturnType<typeof publisherInsights>>;

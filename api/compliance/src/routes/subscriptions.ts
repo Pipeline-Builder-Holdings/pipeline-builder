@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
+  clientAbortSignal,
   sendSuccess,
   sendPaginatedNested,
   sendBadRequest,
@@ -23,7 +24,7 @@ import {
   RULE_TARGETS,
   type RuleTarget,
 } from '@pipeline-builder/api-core';
-import { withRoute } from '@pipeline-builder/api-server';
+import { rateLimitByOrg, withRoute } from '@pipeline-builder/api-server';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { config } from '../config.js';
@@ -202,6 +203,27 @@ export function createAutoSubscribeRoutes(): Router {
  */
 export function createSubscriptionRoutes(): Router {
   const router = Router();
+
+  // Per-org buckets for the two rule previews that EVALUATE (see each route).
+  const previewImpactLimiter = rateLimitByOrg({
+    name: 'compliance-preview-impact',
+    max: 10,
+    windowMs: 60_000,
+    message: 'Too many rule impact previews — wait a minute and try again.',
+  });
+  const dryRunLimiter = rateLimitByOrg({
+    name: 'compliance-preview-dry-run',
+    max: 60,
+    windowMs: 60_000,
+    message: 'Too many rule dry runs — wait a minute and try again.',
+  });
+  // Only the `sampleAttributes` dry run evaluates (derived facts, plugin lookups); a
+  // plain rule read is a catalog lookup and stays outside the bucket.
+  const previewDryRunLimiter = (req: Request, res: Response, next: NextFunction): void => {
+    const body = req.body as { sampleAttributes?: unknown } | undefined;
+    if (body?.sampleAttributes === undefined) return next();
+    void dryRunLimiter(req, res, next);
+  };
 
   // GET / — list this org's active subscriptions with rule details
   router.get('/', requireComplianceRead, withRoute(async ({ req, res, ctx, orgId }) => {
@@ -421,7 +443,12 @@ export function createSubscriptionRoutes(): Router {
   // Distinct from POST /preview, which evaluates against caller-supplied
   // sample attributes — that's "what if X looked like this," whereas this is
   // "what would happen to my existing X."
-  router.post('/preview/impact', requireComplianceRead, withRoute(async ({ req, res, ctx, orgId }) => {
+  //
+  // The most expensive read a MEMBER can make here — up to the entity cap of full rows,
+  // each evaluated with a plugin resolution per pipeline step — so it carries its own
+  // per-org bucket: a loop on it must not saturate the compliance database and the plugin
+  // service for every tenant behind the global per-IP limiter alone.
+  router.post('/preview/impact', requireComplianceRead, previewImpactLimiter, withRoute(async ({ req, res, ctx, orgId }) => {
     const validation = validateBody(req, SubscribeSchema); // shape: { ruleId: uuid }
     if (!validation.ok) return sendBadRequest(res, validation.error, ErrorCode.VALIDATION_ERROR);
 
@@ -456,9 +483,17 @@ export function createSubscriptionRoutes(): Router {
     let fieldAbsent = 0;
     const samples: Array<{ entityType: string; entityId: string; entityName: string | null; messages: string[] }> = [];
 
+    // A caller who navigated away stops the work between batches: nobody is waiting for
+    // the answer, and every remaining batch is plugin resolutions spent for nothing.
+    const aborted = clientAbortSignal(res);
+
     // Evaluated exactly as enforcement does (derived fields included), a few at
     // a time: a pipeline's step facts cost a plugin resolution per step.
     for (let i = 0; i < entities.length; i += concurrency) {
+      if (aborted.aborted) {
+        ctx.log('COMPLETED', 'Rule impact preview abandoned: the client disconnected', { ruleId: rule.id, evaluated: i });
+        return;
+      }
       const batch = entities.slice(i, i + concurrency);
       const evaluated = await Promise.all(batch.map((entity) => evaluateEntity({
         target, rules: [evaluable], attributes: entity.raw, orgId, parentOrgId, storedPlugin: true,
@@ -496,7 +531,7 @@ export function createSubscriptionRoutes(): Router {
 
   // POST /preview — the rule itself, or (with `sampleAttributes`) a dry run of it
   // against caller-supplied attributes.
-  router.post('/preview', requireComplianceRead, withRoute(async ({ req, res, ctx, orgId }) => {
+  router.post('/preview', requireComplianceRead, previewDryRunLimiter, withRoute(async ({ req, res, ctx, orgId }) => {
     const validation = validateBody(req, PreviewSchema);
     if (!validation.ok) {
       return sendBadRequest(res, validation.error, ErrorCode.VALIDATION_ERROR);

@@ -52,8 +52,8 @@ interface UseBillingActionsOptions {
  *
  * They share one `actionLoading` signal and one post-mutation reload, which is
  * why they move together. Each write is a `useMutation`, so a double click
- * reaches the provider once — these are purchases, and two clicks in one frame
- * used to start two subscriptions or two Checkout sessions.
+ * reaches the provider once — these are purchases, so two clicks in one frame
+ * must not start two subscriptions or two Checkout sessions.
  */
 export function useBillingActions({
   subscription, plans, bundles, billingInterval, billingProvider, onReload, changeTab,
@@ -108,9 +108,9 @@ export function useBillingActions({
     finishAddonIntent();
   });
 
-  // A proposed plan switch, held while the user confirms. Unlike add-ons there's
-  // no proration-preview endpoint, so this is a plain confirm (with a downgrade
-  // warning). A brand-new subscription skips the modal — nothing to change yet.
+  // A proposed plan switch, held while the user confirms in PlanChangeModal,
+  // which prices it via `GET /billing/plan-preview` (with a downgrade warning).
+  // A brand-new subscription skips the modal — nothing to change yet.
   const [pendingPlan, setPendingPlan] = useState<Plan | null>(null);
 
   const subscribe = useMutation({
@@ -118,7 +118,8 @@ export function useBillingActions({
       if (subscription) {
         const res = await api.changeSubscription(subscription.id, { planId, interval: billingInterval });
         if (res.success) {
-          toast.success('Plan changed successfully');
+          // Same plan: the grid offered it as an interval-only switch.
+          toast.success(planId === subscription.planId ? `Switched to ${billingInterval} billing` : 'Plan changed successfully');
           setPendingPlan(null);
           reloadAll();
           finishAddonIntent();

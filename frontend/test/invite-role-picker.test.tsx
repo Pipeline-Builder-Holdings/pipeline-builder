@@ -80,6 +80,17 @@ describe('InviteRolePicker', () => {
     expect(screen.queryByTestId('invite-role-picker')).not.toBeInTheDocument();
   });
 
+  // The roles route pages ONLY when a `limit` is named (the management page);
+  // a picker that named one silently dropped every Role past it.
+  it('offers every Role, however many the org has', async () => {
+    const all = Array.from({ length: 101 }, (_, i) => role({ id: `r${i}`, name: `Role ${i}` }));
+    getOrganizationRoles.mockImplementation(async (_org: unknown, params?: { limit?: number }) => (
+      { data: { roles: params?.limit === undefined ? all : all.slice(0, params.limit) } }
+    ));
+    render(<InviteRolePicker orgId="o1" value={[]} onChange={() => {}} />);
+    expect(await screen.findByLabelText('Grant the Role 100 role on acceptance')).toBeInTheDocument();
+  });
+
   it('renders nothing with no org, and reads nothing', () => {
     render(<InviteRolePicker orgId={undefined} value={[]} onChange={() => {}} />);
     expect(screen.queryByTestId('invite-role-picker')).not.toBeInTheDocument();

@@ -14,7 +14,7 @@ import { SuccessAlert } from '@/components/ui/SuccessAlert';
 import api from '@/lib/api';
 import { expectedUpdatedAtOf, isConcurrencyConflict } from '@/lib/api/concurrency';
 import type { PipelineSummary } from '@/lib/api/domains/pipelines';
-import { BuilderProps, Visibility } from '@/types';
+import type { Visibility } from '@/types';
 import type { PipelineWithRegistration } from './detail/pipeline-detail-model';
 import FormBuilderTab, { FormBuilderTabRef } from './FormBuilderTab';
 import { JsonPreviewPanel } from './JsonPreviewPanel';
@@ -153,10 +153,6 @@ export default function EditPipelineModal({ pipeline, canPublish, onClose, onSav
   const p = fullPipeline;
   const loadingRecord = fetching || !p;
 
-  const resolveProps = (): BuilderProps | null => {
-    return formRef.current?.getProps() ?? null;
-  };
-
   const handlePreview = () => {
     clearError();
     preview.show(formRef.current?.getPropsPreview() ?? null);
@@ -168,7 +164,7 @@ export default function EditPipelineModal({ pipeline, canPublish, onClose, onSav
     setSuccess(null);
     setPluginWarnings([]);
 
-    const parsedProps = resolveProps();
+    const parsedProps = formRef.current?.getProps() ?? null;
     if (!parsedProps) return;
 
     // Get description/keywords from form state

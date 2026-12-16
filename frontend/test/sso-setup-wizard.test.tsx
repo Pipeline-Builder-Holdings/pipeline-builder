@@ -28,6 +28,8 @@ import { SsoRequiredToggle, ssoRequiredBlocker } from '../src/components/sso/Sso
 import { SsoEnableToggle } from '../src/components/sso/SsoEnableToggle';
 import type { OrgIdpConfigDto } from '../src/types';
 import { at } from './helpers/at';
+import { ApiError, StepUpRequiredError } from '../src/lib/api/errors';
+import { VerifiedDomainPicker } from '../src/components/sso/VerifiedDomainPicker';
 
 const toastWarning = jest.fn<AnyFn>();
 jest.mock('@/components/ui/Toast', () => require('./helpers/pageMocks').toastModule(() => ({ success: jest.fn<AnyFn>(), error: jest.fn<AnyFn>(), warning: toastWarning, info: jest.fn<AnyFn>() })));
@@ -450,6 +452,63 @@ describe('SsoConnectionFlow — the one shape for an org AND a team', () => {
     // A step already behind the current one shows a tick instead of its number.
     fireEvent.click(screen.getByRole('button', { name: /Service-provider values/ }));
     await waitFor(() => expect(api.getOwnOrgIdpSpInfo).toHaveBeenCalledWith('team-7', expect.anything()));
+    await settled();
+  });
+});
+
+describe('VerifiedDomainPicker — a failed domain list', () => {
+  it('a 403 (no org-settings permission) shows the current list read-only', async () => {
+    api.listOrgDomains.mockRejectedValue(new ApiError('Forbidden', 403));
+    render(<VerifiedDomainPicker orgId="org-1" value={['acme.com']} onChange={() => undefined} />);
+    expect(await screen.findByText(/needs the organization-settings permission/)).toBeInTheDocument();
+  });
+
+  it('any other failure is reported with a retry, never blamed on a missing permission', async () => {
+    api.listOrgDomains.mockRejectedValueOnce(new ApiError('Service unavailable', 503));
+    render(<VerifiedDomainPicker orgId="org-1" value={[]} onChange={() => undefined} />);
+    const retry = await screen.findByRole('button', { name: /retry/i });
+    expect(screen.queryByText(/needs the organization-settings permission/)).not.toBeInTheDocument();
+    fireEvent.click(retry);
+    expect(await screen.findByRole('checkbox', { name: 'acme.com' })).toBeInTheDocument();
+  });
+});
+
+// A step-up token that raced its expiry is refused again; the global dialog
+// replays the PATCH. The replay's config must reach the page, or the switch and
+// the wizard sit on the old value while the server has the new one.
+describe('a save the step-up dialog replays', () => {
+  const replayed = (patch: Partial<OrgIdpConfigDto>) => {
+    const err = new StepUpRequiredError('Confirm it is you', 'STEP_UP_REQUIRED');
+    err.attachResume(Promise.resolve({ success: true, data: { config: { ...SAML, ...patch } } }));
+    return err;
+  };
+
+  it('the enable toggle hands the replayed config back', async () => {
+    api.patchOwnOrgIdpConfig.mockRejectedValue(replayed({ enabled: true }));
+    const onSaved = jest.fn<AnyFn>();
+    render(<SsoEnableToggle orgId="org-1" config={SAML} readOnly={false} onSaved={onSaved} />);
+    fireEvent.click(screen.getByRole('switch', { name: /Enable single sign-on/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Verify' }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ enabled: true })));
+  });
+
+  it('the "SSO required" toggle hands the replayed config back', async () => {
+    api.patchOwnOrgIdpConfig.mockRejectedValue(replayed({ ssoRequired: true }));
+    const onSaved = jest.fn<AnyFn>();
+    render(<SsoRequiredToggle orgId="org-1" config={{ ...SAML, enabled: true, lastTest: { at: 'x', ok: true, protocol: 'saml' } }} readOnly={false} onSaved={onSaved} />);
+    fireEvent.click(screen.getByRole('switch', { name: /Require single sign-on/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Verify' }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ ssoRequired: true })));
+  });
+
+  it('the domains step saves the replayed config and moves on to the test', async () => {
+    api.patchOwnOrgIdpConfig.mockRejectedValue(replayed({ allowedEmailDomains: ['acme.com'] }));
+    render(<Harness initial={SAML} />);
+    fireEvent.click(screen.getByRole('button', { name: /4\s*Domains/ }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'acme.com' }));
+    fireEvent.click(screen.getByRole('button', { name: /Save and continue/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Verify' }));
+    expect(await screen.findByRole('button', { name: /^Test connection$/ })).toBeInTheDocument();
     await settled();
   });
 });

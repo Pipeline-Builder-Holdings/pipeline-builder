@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { Inbox, Trash2, Upload } from 'lucide-react';
 import { Badge } from '@/components/ui/Badge';
@@ -24,6 +24,45 @@ function FailureCell({ error }: { error?: string }) {
       {info.code && <Badge color="red" className="mb-1">{info.title}</Badge>}
       <span className="line-clamp-2">{error}</span>
     </span>
+  );
+}
+
+/** A page-local filter chip; `activeClassName` is its pressed colouring. */
+function FilterChip({ pressed, onClick, activeClassName = 'border-info-border bg-info-bg text-info-strong', className = '', children }: {
+  pressed: boolean;
+  onClick: () => void;
+  activeClassName?: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={pressed}
+      className={`px-3 py-1.5 text-xs font-medium rounded-full border transition-colors ${className} ${
+        pressed ? activeClassName : 'border-default text-fg-muted hover:bg-surface-muted'
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+/** The way forward for a build that cannot be retried: upload the plugin again (`?create=upload`, filtered by `?q=`). */
+function UploadLink({ job, title, children }: { job: FailedJob; title: string; children: ReactNode }) {
+  return (
+    <Link
+      href={{
+        pathname: '/dashboard/plugins',
+        query: { create: 'upload', ...(job.pluginName ? { q: job.pluginName } : {}) },
+      }}
+      className="inline-flex items-center gap-1 text-xs text-info underline hover:no-underline"
+      title={title}
+    >
+      <Upload className="h-3 w-3" aria-hidden="true" />
+      {children}
+    </Link>
   );
 }
 
@@ -175,28 +214,13 @@ export function FailedJobsTable({
         cellClassName: 'text-right whitespace-nowrap',
         locked: true,
         render: (job) => (<div className="inline-flex items-center justify-end gap-2">{job.contextAvailable === false ? (
-          // Explicitly false only: an absent value (an older listing shape)
-          // must not take the action away. Both the failed and the DLQ views send it.
-          //
-          // A LINK, not a label. This used to be a `<span>` whose only explanation
-          // lived in a `title` tooltip, sitting in the Actions column and phrased as an
-          // instruction — so it read as a button, clicking it selected the text, and the
-          // reason was invisible on touch. Retrying really is impossible here (the
-          // terminal failure path deleted the build context, so a re-enqueued job dies
-          // in ensureLocalBuildContext), which is exactly why the row has to carry the
-          // way FORWARD rather than a dead end. `?create=upload` opens the upload tab and
-          // `?q=` filters the list to this plugin.
-          <Link
-            href={{
-              pathname: '/dashboard/plugins',
-              query: { create: 'upload', ...(job.pluginName ? { q: job.pluginName } : {}) },
-            }}
-            className="inline-flex items-center gap-1 text-xs text-info underline hover:no-underline"
-            title="The build context was released when this build failed, so it cannot be retried. Upload the plugin again to rebuild it."
-          >
-            <Upload className="h-3 w-3" aria-hidden="true" />
+          // Explicitly false only: an absent value must not take the action away.
+          // Retrying is impossible here (the terminal failure path deleted the build
+          // context, so a re-enqueued job dies in ensureLocalBuildContext), so the row
+          // carries a visible way FORWARD rather than a dead end.
+          <UploadLink job={job} title="The build context was released when this build failed, so it cannot be retried. Upload the plugin again to rebuild it.">
             Re-upload to rebuild
-          </Link>
+          </UploadLink>
         ) : buildFailureInfo({ message: job.error ?? '' }).code === 'PLUGIN_VULN_GATE' ? (
           // Retrying a vuln-gate refusal cannot work, and offering the button
           // invites a pointless action that looks like it might. The gate is a
@@ -209,17 +233,9 @@ export function FailedJobsTable({
           //
           // Same treatment as the released-context case above: a way FORWARD
           // rather than a disabled control with the reason hidden in a tooltip.
-          <Link
-            href={{
-              pathname: '/dashboard/plugins',
-              query: { create: 'upload', ...(job.pluginName ? { q: job.pluginName } : {}) },
-            }}
-            className="inline-flex items-center gap-1 text-xs text-info underline hover:no-underline"
-            title="The image was refused by the vulnerability gate, so rebuilding it unchanged would be refused again. Upgrade the packages the failure names, then upload the plugin to rebuild it."
-          >
-            <Upload className="h-3 w-3" aria-hidden="true" />
+          <UploadLink job={job} title="The image was refused by the vulnerability gate, so rebuilding it unchanged would be refused again. Upgrade the packages the failure names, then upload the plugin to rebuild it.">
             Upload a patched build
-          </Link>
+          </UploadLink>
         ) : (
           <Button
             variant="secondary"
@@ -263,49 +279,25 @@ export function FailedJobsTable({
           aria-label="Filter this page by plugin name"
         />
         {hasRemediation && (
-          <button
-            type="button"
-            onClick={() => setRemediationOnly((v) => !v)}
-            aria-pressed={remediationOnly}
-            className={`px-3 py-1.5 text-xs font-medium rounded-full border transition-colors ${
-              remediationOnly
-                ? 'border-info-border bg-info-bg text-info-strong'
-                : 'border-default text-fg-muted hover:bg-surface-muted'
-            }`}
-          >
+          <FilterChip pressed={remediationOnly} onClick={() => setRemediationOnly((v) => !v)}>
             Remediation builds
-          </button>
+          </FilterChip>
         )}
         {showCategory && categories.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setCategoryFilter(null)}
-              aria-pressed={activeCategory === null}
-              className={`px-3 py-1.5 text-xs font-medium rounded-full border transition-colors ${
-                activeCategory === null
-                  ? 'border-info-border bg-info-bg text-info-strong'
-                  : 'border-default text-fg-muted hover:bg-surface-muted'
-              }`}
-            >
+            <FilterChip pressed={activeCategory === null} onClick={() => setCategoryFilter(null)}>
               All
-            </button>
+            </FilterChip>
             {categories.map((cat) => (
-              <button
+              <FilterChip
                 key={cat}
-                type="button"
+                pressed={activeCategory === cat}
                 onClick={() => setCategoryFilter(activeCategory === cat ? null : cat)}
-                aria-pressed={activeCategory === cat}
-                className={`px-3 py-1.5 text-xs font-medium rounded-full border capitalize transition-colors ${
-                  activeCategory === cat
-                    ? cat === 'permanent'
-                      ? 'border-danger-border bg-danger-bg text-danger'
-                      : 'border-warning-border bg-warning-bg text-warning'
-                    : 'border-default text-fg-muted hover:bg-surface-muted'
-                }`}
+                className="capitalize"
+                activeClassName={cat === 'permanent' ? 'border-danger-border bg-danger-bg text-danger' : 'border-warning-border bg-warning-bg text-warning'}
               >
                 {cat}
-              </button>
+              </FilterChip>
             ))}
           </div>
         )}

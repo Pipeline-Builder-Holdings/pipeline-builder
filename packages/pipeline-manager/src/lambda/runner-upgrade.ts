@@ -29,11 +29,12 @@
  *     dropped) — never a log, message or ARN.
  */
 
-import { BatchGetBuildsCommand, ListBuildsForProjectCommand, StartBuildCommand } from '@aws-sdk/client-codebuild';
+import { StartBuildCommand } from '@aws-sdk/client-codebuild';
 import {
   deployBuildState, isNewerStableVersion, isRunnerUpgradeResultCode, RUNNER_UPGRADE_STAGES, UPGRADE_JOB_ENV, upgradeProjectName,
   type DeployBuildState, type RunClaims, type RunnerUpgradeResultCode, type RunnerUpgradeStage, type RunnerUpgradeStatusReply, type UPGRADE_JOB_OVERRIDE_ENV,
 } from '@pipeline-builder/api-core/pipeline-runners';
+import { envOf, errName, exportedOf, projectBuild, provisioningFailed, recentBuilds, type JobBuild } from './codebuild-job.js';
 import type { Sender } from './pipeline-tag.js';
 
 /** The upgrade half of the runner's configuration (from the stack; `enabled: false` = EnableSelfUpgrade off). */
@@ -66,31 +67,6 @@ export interface UpgradeContext {
   codebuild: Sender;
 }
 
-interface Build {
-  id?: string;
-  projectName?: string;
-  buildStatus?: string;
-  environment?: { environmentVariables?: Array<{ name?: string; value?: string }> };
-  exportedEnvironmentVariables?: Array<{ name?: string; value?: string }>;
-  phases?: Array<{ phaseType?: string; phaseStatus?: string }>;
-}
-
-const errName = (err: unknown): string => String((err as { name?: string })?.name ?? '');
-const envOf = (b: Build, name: string): string | undefined => b.environment?.environmentVariables?.find((v) => v.name === name)?.value;
-const exportedOf = (b: Build, name: string): string | undefined => b.exportedEnvironmentVariables?.find((v) => v.name === name)?.value;
-
-/**
- * The project's newest builds, any state. One page (100, newest first) covers
- * every build a live request can have started: ConcurrentBuildLimit is 1 and a
- * request lives 10 minutes.
- */
-async function recentBuilds(ctx: UpgradeContext, projectName: string): Promise<Build[]> {
-  const listed = await ctx.codebuild.send(new ListBuildsForProjectCommand({ projectName, sortOrder: 'DESCENDING' })) as { ids?: string[] };
-  const ids = (listed.ids ?? []).slice(0, 100);
-  if (ids.length === 0) return [];
-  const got = await ctx.codebuild.send(new BatchGetBuildsCommand({ ids })) as { builds?: Build[] };
-  return got.builds ?? [];
-}
 
 /** upgrade: start (or find) the upgrade build for this request. */
 async function startUpgrade(ctx: UpgradeContext, claims: RunClaims): Promise<UpgradeAnswer> {
@@ -102,7 +78,7 @@ async function startUpgrade(ctx: UpgradeContext, claims: RunClaims): Promise<Upg
 
   // This request's own build, in ANY state: a redelivery (the other container,
   // after CodeBuild's idempotency window) must return it, not start another.
-  const builds = await recentBuilds(ctx, cfg.projectName);
+  const builds = await recentBuilds(ctx.codebuild, cfg.projectName);
   const own = builds.find((b) => b.id && envOf(b, UPGRADE_JOB_ENV.requestId) === claims.jti);
   if (own?.id) return { outcome: 'upgrading', buildId: own.id };
   if (builds.some((b) => deployBuildState(b.buildStatus) === 'in_progress')) return { refuse: 'UPGRADE_IN_PROGRESS' };
@@ -131,29 +107,26 @@ async function startUpgrade(ctx: UpgradeContext, claims: RunClaims): Promise<Upg
 }
 
 /** The claimed build, only when it is this runner's upgrade project's build of the claimed request. */
-async function ownBuild(ctx: UpgradeContext, claims: RunClaims): Promise<Build | UpgradeAnswer> {
+async function ownBuild(ctx: UpgradeContext, claims: RunClaims): Promise<JobBuild | UpgradeAnswer> {
   const cfg = ctx.config;
   if (!cfg.enabled) return { refuse: 'UPGRADE_NOT_ENABLED' };
   const { requestId, buildId } = claims.upgradeStatus!;
-  // A build id is `<project>:<uuid>`: another project's is refused before any call.
-  if (!buildId.startsWith(`${cfg.projectName}:`)) return { refuse: 'RUNNER_REFUSED' };
-  const got = await ctx.codebuild.send(new BatchGetBuildsCommand({ ids: [buildId] })) as { builds?: Build[] };
-  const b = (got.builds ?? []).find((x) => x.id === buildId);
-  if (!b) return { refuse: 'UPGRADE_BUILD_NOT_FOUND' };
-  if (b.projectName !== cfg.projectName) return { refuse: 'RUNNER_REFUSED' };
+  const b = await projectBuild(ctx.codebuild, cfg.projectName, buildId);
+  if (b === 'not-found') return { refuse: 'UPGRADE_BUILD_NOT_FOUND' };
+  if (b === 'refused') return { refuse: 'RUNNER_REFUSED' };
   if (envOf(b, UPGRADE_JOB_ENV.requestId) !== requestId) return { refuse: 'RUNNER_REFUSED' };
   return b;
 }
-const isAnswer = (v: Build | UpgradeAnswer): v is UpgradeAnswer => 'refuse' in v || 'outcome' in v;
+const isAnswer = (v: JobBuild | UpgradeAnswer): v is UpgradeAnswer => 'refuse' in v || 'outcome' in v;
 
 /** The job's exported stage / result, only when inside the fixed vocabularies. */
-function reported(b: Build, state: DeployBuildState): { stage: RunnerUpgradeStage | null; resultCode: RunnerUpgradeResultCode | null } {
+function reported(b: JobBuild, state: DeployBuildState): { stage: RunnerUpgradeStage | null; resultCode: RunnerUpgradeResultCode | null } {
   const rawStage = exportedOf(b, UPGRADE_JOB_ENV.stage);
   const rawResult = exportedOf(b, UPGRADE_JOB_ENV.result);
   let stage: RunnerUpgradeStage | null = (RUNNER_UPGRADE_STAGES as readonly string[]).includes(rawStage ?? '') ? rawStage as RunnerUpgradeStage : null;
   let resultCode: RunnerUpgradeResultCode | null = isRunnerUpgradeResultCode(rawResult) ? rawResult : null;
   // The job never ran: the build failed bringing up its managed image (or its network).
-  if (state === 'failed' && !resultCode && b.phases?.some((p) => p.phaseType === 'PROVISIONING' && p.phaseStatus === 'FAILED')) {
+  if (state === 'failed' && !resultCode && provisioningFailed(b)) {
     resultCode = 'UPGRADE_REGISTRY_UNREACHABLE';
     stage = stage ?? 'starting';
   }

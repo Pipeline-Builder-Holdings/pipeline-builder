@@ -18,7 +18,7 @@ const BAD: Array<[string, string]> = [
   ['RUNNER_DEPLOY_STATUS_POLL_SECONDS', '30.5'], // a runner tunable
   ['RUNNER_REQUEST_RETENTION_DAYS', '7.9'], // a runner setting
   ['SOFT_DELETE_PURGE_INTERVAL_HOURS', 'six'], // pipeline-data
-  ['OPENAI_COMPATIBLE_CONTEXT_TOKENS', '32k'], // ai-core
+  ['PLATFORM_MODEL_SCHEDULE_TIMEZONE', 'Mars/Olympus'], // ai-core
 ];
 
 afterEach(() => { for (const [name] of BAD) delete process.env[name]; resetEnvProblems(); });

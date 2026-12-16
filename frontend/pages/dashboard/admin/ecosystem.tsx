@@ -6,28 +6,25 @@
  *
  * Exists ONLY in the system org, for its Ecosystem Managers (`plugins:moderate`
  * / `publishers:verify`) and superadmins. The nav hides the entry everywhere
- * else (`NavItem.systemOrgOnly`), but hiding a link is not a gate, so the page
- * applies the same rule itself (`canSeeEcosystemConsole`) and renders a plain
- * "not available" state to anyone else. It's declared OPEN in page-access (its
- * nav item carries no single-permission gate) because the refusal here is not an
- * RBAC denial a tenant could fix by being granted something.
+ * else (`NavItem.systemOrgOnly`), but hiding a link is not a gate: the nav
+ * item's `systemOrgOnly` and `requiredAnyPermission` are also the page gate
+ * (`page-access.ts`), so anyone else gets `<AccessDenied>` naming what is
+ * missing, and the org switcher leaves this page on a switch into a tenant.
  *
  * Every ecosystem-management route requires an MFA-grade session (aal2), so a
  * single-factor session sees an enrol / sign-in-again prompt instead.
  */
 
 import dynamic from 'next/dynamic';
-import { Store } from 'lucide-react';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
 import { useSessionAssurance } from '@/hooks/useSessionAssurance';
 import { useGroupedUrlTab } from '@/hooks/useGroupedUrlTab';
 import { LoadingPage, PanelLoading } from '@/components/ui/Loading';
 import { DashboardLayout } from '@/components/ui/DashboardLayout';
-import { EmptyState } from '@/components/ui/EmptyState';
+import { AccessDenied } from '@/components/ui/AccessDenied';
 import { GroupedTabs, type GroupedTabItem } from '@/components/ui/GroupedTabs';
 import { EcosystemMfaPrompt } from '@/components/ecosystem/EcosystemMfaPrompt';
 import { PublishQueuePanel } from '@/components/ecosystem/PublishQueuePanel';
-import { canSeeEcosystemConsole } from '@/lib/ecosystem-access';
 import { hasPermission } from '@/lib/auth-helpers';
 import { ECOSYSTEM_TABS, type EcosystemSection, type EcosystemTab } from '@/lib/page-tabs/ecosystem';
 
@@ -80,7 +77,7 @@ const TAB_LABELS: Record<EcosystemTab, string> = {
 const TAB_PREFIX = 'ecosystem';
 
 export default function EcosystemConsolePage() {
-  const { isReady, user, isSuperAdmin, isReadOnly, can } = useAuthGuard();
+  const { accessDenied, isReady, user, isSuperAdmin, isReadOnly, can } = useAuthGuard();
   const aal = useSessionAssurance(user);
   // VISIBILITY uses the held permissions, not `can()`: the ecosystem
   // permissions are write-class, so `can()` is false during a read-only
@@ -95,12 +92,11 @@ export default function EcosystemConsolePage() {
   // naming a tab the viewer can't see lands on the first one they can.
   const { tab, section, select } = useGroupedUrlTab(ECOSYSTEM_TABS, { tabs: visibleTabs, sections: visibleSections });
 
+  // The page gate (nav: `systemOrgOnly`, any of the two ecosystem Roles'
+  // permissions) refuses a tenant org and a viewer holding neither, so the
+  // console below only ever renders for someone it is for.
+  if (accessDenied) return <AccessDenied denial={accessDenied} />;
   if (!isReady || !user) return <LoadingPage />;
-
-  // The held-permission reading the tabs use, handed to the panels for their
-  // READ affordances (`can` is false for these during a read-only
-  // impersonation, which may still GET).
-  const allowed = canSeeEcosystemConsole(user, holds);
   const items: GroupedTabItem<EcosystemTab, EcosystemSection>[] = visibleTabs.map((t) => ({
     id: t,
     label: TAB_LABELS[t],
@@ -111,13 +107,7 @@ export default function EcosystemConsolePage() {
 
   return (
     <DashboardLayout title="Ecosystem" subtitle="Plugin ecosystem governance for the system organization">
-      {!allowed ? (
-        <EmptyState
-          icon={Store}
-          title="Not available"
-          description="The Ecosystem console is only available in the system organization, to Ecosystem Managers and superadmins."
-        />
-      ) : aal === null ? (
+      {aal === null ? (
         <LoadingPage />
       ) : aal < 2 ? (
         <EcosystemMfaPrompt user={user} />

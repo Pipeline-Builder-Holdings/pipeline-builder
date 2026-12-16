@@ -47,6 +47,29 @@ export function decodeCatalogCursor(cursor: string): string | null {
 }
 
 /**
+ * Upstream `_catalog` pages one listing request may read to fill a page of
+ * `limit` visible repositories. Bounded so a caller who can read almost nothing in
+ * a huge shared catalog cannot turn one request into a whole-catalog walk; past it
+ * the response is short, with a `next` to keep going.
+ */
+export const CATALOG_FILL_MAX_PAGES = 5;
+
+/** The repositories among `repos` with at least one real (non-cosign) tag. */
+async function withVisibleTags(repos: string[]): Promise<Set<string>> {
+  const withTags = new Set<string>();
+  await runConcurrent(repos, COPY_PARALLEL_BLOBS, async (repo) => {
+    try {
+      const { tags } = await listTags(repo);
+      if ((tags ?? []).some((tag) => !isCosignCompanionTag(tag))) withTags.add(repo);
+    } catch (err) {
+      // A repo that 404s on tags/list mid-list is treated as empty (skip).
+      if (!isNotFound(err)) throw err;
+    }
+  });
+  return withTags;
+}
+
+/**
  * Register the read-only listing/fetch routes (each gated on `registry:read`):
  *  - GET / (list repositories)
  *  - GET /:name/tags (list tags)
@@ -67,7 +90,7 @@ export function registerListRoutes(router: Router): void {
   // (v2/v3 don't remove empty repo dirs over HTTP), so pruned/empty repos keep
   // showing as hollow shells. This flag hides them. It costs one `tags/list`
   // call per repo on the page (bounded concurrency), so it's opt-in — the UI
-  // requests it; the default listing stays a single `_catalog` call.
+  // requests it; the default listing reads `_catalog` alone.
   router.get('/', ...read, withRoute(async ({ req, res, ctx }) => {
     const { limit } = parsePaginationParams(req.query as Record<string, unknown>);
     let last: string | undefined;
@@ -78,32 +101,48 @@ export function registerListRoutes(router: Router): void {
     }
     const nonEmpty = req.query.nonEmpty === 'true' || req.query.nonEmpty === '1';
 
-    const result = await listRepositories({ n: limit, last });
-    // Per-repo org-ownership filter (independent of the registry:read perm):
-    // a non-superadmin caller only sees repos its org owns plus the shared
-    // system/library base namespaces — so the catalog can't leak another
-    // tenant's repo names even if registry:read is later wired to an org role.
-    let repositories = result.repositories.filter((r) => canReadRepo(req.user, r));
+    // FILLED, not filtered after the fact: `_catalog` is paged by the registry over
+    // EVERY tenant's repositories, and the per-org filter (plus `nonEmpty`) runs after.
+    // Answering from one upstream page returned short — often EMPTY — pages with a
+    // `next`, which the UI reads as "no images". So upstream pages are read until
+    // `limit` visible repositories are collected or the catalog ends, bounded at
+    // CATALOG_FILL_MAX_PAGES upstream reads per request.
+    const repositories: string[] = [];
+    let cursor = last;
+    let next: string | undefined;
+    for (let pages = 0; pages < CATALOG_FILL_MAX_PAGES; pages++) {
+      const page = await listRepositories({ n: limit, last: cursor });
+      // Per-repo org-ownership filter (independent of the registry:read perm):
+      // a non-superadmin caller only sees repos its org owns plus the shared
+      // system/library base namespaces — so the catalog can't leak another
+      // tenant's repo names even if registry:read is later wired to an org role.
+      const readable = page.repositories.filter((r) => canReadRepo(req.user, r));
+      const visible = nonEmpty ? await withVisibleTags(readable) : new Set(readable);
 
-    if (nonEmpty && repositories.length > 0) {
-      const withTags = new Set<string>();
-      await runConcurrent(repositories, COPY_PARALLEL_BLOBS, async (repo) => {
-        try {
-          const { tags } = await listTags(repo);
-          if ((tags ?? []).some((tag) => !isCosignCompanionTag(tag))) withTags.add(repo);
-        } catch (err) {
-          // A repo that 404s on tags/list mid-list is treated as empty (skip).
-          if (!isNotFound(err)) throw err;
-        }
-      });
-      repositories = repositories.filter((r) => withTags.has(r)); // preserve order
+      // The page in registry order; stop at `limit`, and resume AFTER the last
+      // upstream entry used — the rest of this page is read again next time.
+      let stoppedAt: string | undefined;
+      for (const repo of page.repositories) {
+        if (repositories.length >= limit) break;
+        stoppedAt = repo;
+        if (visible.has(repo)) repositories.push(repo);
+      }
+      const consumedPage = stoppedAt === page.repositories[page.repositories.length - 1];
+      if (repositories.length >= limit) {
+        // More exists when this page had entries left or the registry has another page.
+        next = !consumedPage ? stoppedAt : page.next;
+        break;
+      }
+      if (!page.next) { next = undefined; break; }
+      cursor = page.next;
+      next = page.next; // the cap may end the loop here
     }
 
     ctx.log('COMPLETED', 'Listed repositories', { count: repositories.length, nonEmpty });
 
     return sendSuccess(res, 200, {
       repositories,
-      ...(result.next && { next: encodeCatalogCursor(result.next) }),
+      ...(next && { next: encodeCatalogCursor(next) }),
     });
   }));
 

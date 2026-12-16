@@ -60,7 +60,7 @@ const definition = (id: string, name: string) => ({
 });
 const run = (id: string, definitionId: string, periodLabel: string) => ({
   id, definitionId, periodLabel, periodStart: '', periodEnd: '', version: 1, status: 'draft',
-  leadNotes: null, aiDraft: null, failureReason: null, publishedAt: null, publishedBy: null, supersededBy: null, createdAt: '',
+  leadNotes: null, aiDraft: null, aiDraftRefusal: null, failureReason: null, publishedAt: null, publishedBy: null, supersededBy: null, createdAt: '',
 });
 
 const renderTab = () => render(

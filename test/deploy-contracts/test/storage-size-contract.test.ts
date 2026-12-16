@@ -23,13 +23,10 @@
  *     a PVC requesting more than its PV offers stays Pending forever and the
  *     workload never starts, with the PVC's own description being the only
  *     place that says so.
- *   - THE EXCEPTIONS GOING UNDOCUMENTED. ask-model is deliberately NOT 1Gi
- *     locally: it holds a pulled ollama model, ~1-5GB for the quantized
- *     qwen2.5:1.5b-instruct this target runs, so the uniform figure would be a
- *     volume the model does not fit in. Likewise on eks, where the 32B model's
- *     ~20GB of blobs leave the uniform 20Gi no headroom. That is a real exception and it is
- *     listed below with its reason; what this guards is a FOURTH value
- *     appearing with no reason recorded anywhere.
+ *   - THE EXCEPTIONS GOING UNDOCUMENTED. eks's rustfs claims are deliberately
+ *     NOT the uniform 20Gi (see EXCEPTIONS for why). That is a real exception
+ *     and it is listed below with its reason; what this guards is another
+ *     value appearing with no reason recorded anywhere.
  *   - AN EMPTY SWEEP PASSING. If the walker stops finding volumes — a key
  *     renamed, a file moved — every assertion above becomes vacuously true.
  *     The counts below fail instead.
@@ -58,10 +55,6 @@ const EXPECTED: Record<string, string> = {
  * decision; a new value NOT here is a bug.
  */
 const EXCEPTIONS: Record<string, { size: string; why: string }> = {
-  'deploy/local/minikube:ask-model':
-    { size: '8Gi', why: 'holds the pulled ollama model (~1-5GB); the uniform 1Gi would not fit it' },
-  'deploy/aws/eks:ask-model':
-    { size: '50Gi', why: 'holds the pulled Qwen 2.5 32B (~20GB of blobs) plus room for one model change, which pulls the new blobs before the old are removed' },
   'deploy/aws/eks:rustfs':
     { size: '30Gi', why: 'pvc-autoexpand grew all four claims to 30Gi in ~4 days of catalog builds (2026-11-25); volumeClaimTemplates is immutable, so the template must match the live claims' },
 };
@@ -248,13 +241,13 @@ describe('deploy/aws/ec2 — DataVolume sizing', () => {
 
   it('counts the commitment the way the template says it does', () => {
     // Guards the arithmetic in the template's own Description going stale.
-    // 180 = nine 20 GiB hostPath claims: postgres, mongodb, prometheus,
-    // grafana, alertmanager, pgadmin, ask-model, and TWO for the Postgres read
+    // 160 = eight 20 GiB hostPath claims: postgres, mongodb, prometheus,
+    // grafana, alertmanager, pgadmin, and TWO for the Postgres read
     // replica — one per ordinal its KEDA autoscaler may reach. A standby holds
     // a FULL copy of the database, not a subset. Both PVs exist because
     // automation must not be able to scale into a Pending pod; hostPath
     // capacity is nominal, so an unused ordinal costs nothing in practice.
-    expect(claimedGiB()).toBe(180);
+    expect(claimedGiB()).toBe(160);
     expect(nodeDiskGiB()).toBe(80);
   });
 

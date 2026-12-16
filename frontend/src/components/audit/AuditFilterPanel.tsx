@@ -3,12 +3,19 @@
 
 import { Select } from '@/components/ui/Select';
 import { FilterInput } from '@/components/ui/FilterInput';
+import type { AuditLogEvent } from '@/types/audit';
 
 /** Target types `GET /audit` scopes on. */
 const TARGET_TYPES = [
   'pipeline', 'plugin', 'user', 'organization', 'role',
   'invitation', 'policy', 'rule', 'dashboard',
 ] as const;
+
+/** Outcomes `GET /audit` filters on, with their option labels. */
+const OUTCOME_LABELS = {
+  success: 'Success',
+  failure: 'Failure',
+} as const satisfies Record<NonNullable<AuditLogEvent['outcome']>, string>;
 
 interface AuditFilterPanelProps {
   /** Current filter values, keyed as the audit page's `FILTER_FIELDS` (`action`
@@ -24,9 +31,8 @@ interface AuditFilterPanelProps {
 }
 
 /**
- * The audit log's advanced filter grid. Lived inline on the page as a 12-field
- * block that repeated `setX(...); setOffset(0)` per field; the offset reset now
- * belongs to `useListPage`, so each field is a single `onChange` call.
+ * The audit log's advanced filter grid. Each field is a single `onChange` call;
+ * the pagination reset belongs to `useListPage`.
  */
 export function AuditFilterPanel({ filters, onChange, isSuperAdmin }: AuditFilterPanelProps) {
   const text = (key: string, placeholder: string, label: string) => (
@@ -50,8 +56,9 @@ export function AuditFilterPanel({ filters, onChange, isSuperAdmin }: AuditFilte
         className="filter-input"
       >
         <option value="">All outcomes</option>
-        <option value="success">Success</option>
-        <option value="failure">Failure</option>
+        {Object.entries(OUTCOME_LABELS).map(([value, label]) => (
+          <option key={value} value={value}>{label}</option>
+        ))}
       </Select>
       {text('impersonatorId', 'Impersonator user id', 'Filter by impersonator user id')}
       {text('targetId', 'Target id', 'Filter by target id')}

@@ -26,7 +26,7 @@ import { rateLimitByOrg, withRoute } from '@pipeline-builder/api-server';
 import { Router, type Request, type RequestHandler } from 'express';
 import { z } from 'zod';
 
-import { parentOrgIdOf } from '../helpers/plugin-helpers.js';
+import { isForce, parentOrgIdOf } from '../helpers/plugin-helpers.js';
 import { startDeleteJob, readDeleteJob } from '../services/plugin-delete-jobs.js';
 import { previewDeleteByName, purgeByName, restoreByName, type NameActionCaller } from '../services/plugin-name-actions.js';
 import { isPluginName } from '../services/tidy/settings.js';
@@ -35,10 +35,6 @@ import { isPluginName } from '../services/tidy/settings.js';
 const NameSchema = z.string().refine(isPluginName);
 const BatchIdSchema = z.string().uuid();
 const JobIdSchema = z.string().uuid();
-
-function isForce(req: Request): boolean {
-  return String(req.query.force ?? '').toLowerCase() === 'true';
-}
 
 function callerOf(req: Request, orgId: string, userId: string, log: (level: 'WARN', message: string, data?: unknown) => void): NameActionCaller {
   return {

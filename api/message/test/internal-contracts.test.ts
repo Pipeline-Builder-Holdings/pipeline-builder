@@ -40,6 +40,10 @@ const SAMPLES: Record<keyof typeof MESSAGE_INTERNAL, ContractSample> = {
       signal: { orgId: 'org-1', windowDays: 30, sampled: 4, frustrated: false, confidence: 0.2, degraded: false, promptVersion: 'v1' },
     },
   },
+  recallNotifications: {
+    body: { recipientOrgId: 'org-1', ids: ['3f2b8c1e-6d4a-4b7e-9c1f-2a5d8e7b0c34'] },
+    response: { recalled: 1 },
+  },
 };
 
 let table: RouteTableEntry[];

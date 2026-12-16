@@ -66,6 +66,24 @@ export function identityChangedError(): ApiError {
   );
 }
 
+/** The longest `Retry-After` (seconds) a GET's 503 is retried automatically through. */
+const MAX_AUTO_RETRY_WAIT_S = 5;
+
+/**
+ * Wait `ms`, or reject at once with the signal's abort reason (an `AbortError`)
+ * when the caller gives up first: an unmounted reader must not keep a timer and
+ * then start a second request nobody is waiting for.
+ */
+function abortableSleep(ms: number, signal?: AbortSignal | null): Promise<void> {
+  const aborted = () => signal?.reason ?? new DOMException('Aborted', 'AbortError');
+  if (signal?.aborted) return Promise.reject(aborted());
+  return new Promise((resolve, reject) => {
+    const onAbort = () => { clearTimeout(timer); reject(aborted()); };
+    const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 /**
  * The request layer of the api client: one request/response contract for
  * every call — auth headers, timeout and cancellation, the 401 refresh-and-
@@ -282,8 +300,18 @@ export class RequestClient extends ImpersonatingClient {
     // Retry on 503 (server overloaded / request timeout) — up to 2 retries with
     // backoff. Only for idempotent methods: PATCH is non-idempotent (e.g. a tier
     // or role mutation), so auto-retrying its 503 could apply the change twice.
-    if (statusCode === 503 && _retryCount < 2 && !isMutatingMethod(options.method)) {
-      await new Promise(r => setTimeout(r, 1000 * (_retryCount + 1)));
+    //
+    // Not when the server said the wait is long: a `Retry-After` over
+    // MAX_AUTO_RETRY_WAIT_S (a busy provider asking for 30 s) or a
+    // `details.resumesAt` (a scheduled-off window) will not clear in a few
+    // seconds, so the error goes straight to the caller with its `retryAfter`
+    // set instead of making the person wait out two doomed retries. A shorter
+    // `Retry-After` is honoured: the wait is the longer of it and the backoff.
+    const retryAfterS = statusCode === 503 ? parseRetryAfterSeconds(response.headers.get('Retry-After')) : undefined;
+    const scheduledOff = !!(data.details && typeof data.details === 'object' && 'resumesAt' in data.details);
+    if (statusCode === 503 && _retryCount < 2 && !isMutatingMethod(options.method)
+      && !scheduledOff && (retryAfterS === undefined || retryAfterS <= MAX_AUTO_RETRY_WAIT_S)) {
+      await abortableSleep(Math.max(1000 * (_retryCount + 1), (retryAfterS ?? 0) * 1000), options.signal);
       return this.send(endpoint, options, read, _retryCount + 1, _refreshed);
     }
 

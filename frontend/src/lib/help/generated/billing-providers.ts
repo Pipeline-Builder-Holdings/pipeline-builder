@@ -19,7 +19,8 @@ export const billingProvidersTopic: HelpTopic = {
           "type": "text",
           "content": "Setup walkthroughs for the two real billing providers."
         }
-      ]
+      ],
+      "anchor": "billing-providers-stripe-aws-marketplace"
     },
     {
       "id": "highlights",
@@ -38,7 +39,8 @@ export const billingProvidersTopic: HelpTopic = {
             "Billing must be on (BILLING_ENABLED=true, the default) for any provider to serve plans."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -81,7 +83,8 @@ export const billingProvidersTopic: HelpTopic = {
           "type": "note",
           "content": "One provider per deployment. BILLING_PROVIDER is global. Pick the one that matches how the deployment is sold."
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "how-it-works",
@@ -135,6 +138,10 @@ export const billingProvidersTopic: HelpTopic = {
             "No overage billing — the invoice is the price you agreed. Every cap is a hard refusal at the limit rather than a meter that keeps counting and bills the excess, so a busy period cannot produce a surprise invoice and the monthly figure is the one on the plan card. An account that reaches a ceiling adds the capacity it needs (a pack, a bundle or a tier step) as a deliberate, priced choice. Metered billing remains open as a product decision rather than a missing foundation: BatchMeterUsage on the Marketplace path, usage records on the Stripe path, and the quota service's per-period counters are all already in place."
           ]
         }
+      ],
+      "anchor": "how-it-works",
+      "subAnchors": [
+        "what-the-provider-owns-and-what-this-app-deliberately-does-not"
       ]
     },
     {
@@ -156,7 +163,8 @@ export const billingProvidersTopic: HelpTopic = {
           "type": "text",
           "content": "Both sections end with their own environment-variable table, and the Endpoints reference lists the routes involved."
         }
-      ]
+      ],
+      "anchor": "configuration"
     },
     {
       "id": "paid-signups",
@@ -239,7 +247,8 @@ export const billingProvidersTopic: HelpTopic = {
           "type": "text",
           "content": "For these, platform logs that it skipped them and clears any marker without calling billing. Platform reads the same BILLING_PROVIDER variable as billing and will not start with a value it does not know."
         }
-      ]
+      ],
+      "anchor": "paid-signups"
     },
     {
       "id": "stripe",
@@ -686,7 +695,7 @@ export const billingProvidersTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "stripe login\nstripe listen --forward-to https://localhost:8443/api/billing/stripe/webhook\nstripe trigger customer.subscription.created\nstripe trigger invoice.payment_succeeded",
+          "content": "stripe login\n# Forward live test events to your local gateway and print a whsec_ to use as STRIPE_WEBHOOK_SECRET:\nstripe listen --forward-to https://localhost:8443/api/billing/stripe/webhook\n# In another shell, simulate the lifecycle:\nstripe trigger customer.subscription.created\nstripe trigger invoice.payment_succeeded",
           "language": "bash"
         },
         {
@@ -777,13 +786,30 @@ export const billingProvidersTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "BILLING_ENABLED=true\nBILLING_PROVIDER=stripe\n\nSTRIPE_SECRET_KEY=sk_test_REPLACE\nSTRIPE_WEBHOOK_SECRET=whsec_REPLACE\nSTRIPE_WEBHOOK_ENDPOINT_ID=\nBILLING_CURRENCY=usd\nBILLING_AUTOMATIC_TAX=false\n\nSTRIPE_PRICE_MAP='{\"pro_monthly\":\"price_REPLACE\",\"pro_annual\":\"price_REPLACE\",\"team_monthly\":\"price_REPLACE\",\"team_annual\":\"price_REPLACE\",\"business_monthly\":\"price_REPLACE\",\"business_annual\":\"price_REPLACE\",\"enterprise_monthly\":\"price_REPLACE\",\"enterprise_annual\":\"price_REPLACE\",\"seat_monthly\":\"price_REPLACE\",\"seat_annual\":\"price_REPLACE\",\"pipeline_pack_monthly\":\"price_REPLACE\",\"pipeline_pack_annual\":\"price_REPLACE\",\"plugin_pack_monthly\":\"price_REPLACE\",\"plugin_pack_annual\":\"price_REPLACE\",\"cpu_credits_pack_monthly\":\"price_REPLACE\",\"cpu_credits_pack_annual\":\"price_REPLACE\",\"api_pack_monthly\":\"price_REPLACE\",\"api_pack_annual\":\"price_REPLACE\",\"automation_pack_monthly\":\"price_REPLACE\",\"automation_pack_annual\":\"price_REPLACE\",\"ai_pack_monthly\":\"price_REPLACE\",\"ai_pack_annual\":\"price_REPLACE\",\"storage_pack_monthly\":\"price_REPLACE\",\"storage_pack_annual\":\"price_REPLACE\",\"retention_pack_monthly\":\"price_REPLACE\",\"retention_pack_annual\":\"price_REPLACE\",\"dora_history_pack_monthly\":\"price_REPLACE\",\"dora_history_pack_annual\":\"price_REPLACE\",\"advanced_reporting_monthly\":\"price_REPLACE\",\"advanced_reporting_annual\":\"price_REPLACE\",\"team_usage_analytics_monthly\":\"price_REPLACE\",\"team_usage_analytics_annual\":\"price_REPLACE\",\"compliance_standard_monthly\":\"price_REPLACE\",\"compliance_standard_annual\":\"price_REPLACE\",\"compliance_advanced_monthly\":\"price_REPLACE\",\"compliance_advanced_annual\":\"price_REPLACE\",\"stakeholder_reports_monthly\":\"price_REPLACE\",\"stakeholder_reports_annual\":\"price_REPLACE\",\"support_standard_monthly\":\"price_REPLACE\",\"support_standard_annual\":\"price_REPLACE\",\"support_priority_monthly\":\"price_REPLACE\",\"support_priority_annual\":\"price_REPLACE\",\"support_premium_monthly\":\"price_REPLACE\",\"support_premium_annual\":\"price_REPLACE\"}'\n\nBILLING_DISCOUNTS_ENABLED=true\nBILLING_DISCOUNT_MAX_PERCENT=50\nBILLING_DISCOUNT_MAX_CENTS=2000000\nBILLING_PROMOTIONS_ENABLED=true\nPAYMENT_GRACE_PERIOD_DAYS=7\nRENEWAL_REMINDER_DAYS=7",
+          "content": "BILLING_ENABLED=true\nBILLING_PROVIDER=stripe\n\n# From the Stripe dashboard (Developers → API keys, and the webhook endpoint).\nSTRIPE_SECRET_KEY=sk_test_REPLACE\nSTRIPE_WEBHOOK_SECRET=whsec_REPLACE\n# Optional: the endpoint (we_…) whose events billing keeps complete. Empty = the\n# endpoint at PLATFORM_BASE_URL/api/billing/stripe/webhook.\nSTRIPE_WEBHOOK_ENDPOINT_ID=\n# Must match the Stripe account's currency.\nBILLING_CURRENCY=usd\nBILLING_AUTOMATIC_TAX=false\n\n# 4 paid plans + 18 priced add-ons, monthly and annual = the 44 keys the validator wants.\n# A missing key means that plan cannot be subscribed, or that add-on is granted\n# and never charged.\nSTRIPE_PRICE_MAP='{\"pro_monthly\":\"price_REPLACE\",\"pro_annual\":\"price_REPLACE\",\"team_monthly\":\"price_REPLACE\",\"team_annual\":\"price_REPLACE\",\"business_monthly\":\"price_REPLACE\",\"business_annual\":\"price_REPLACE\",\"enterprise_monthly\":\"price_REPLACE\",\"enterprise_annual\":\"price_REPLACE\",\"seat_monthly\":\"price_REPLACE\",\"seat_annual\":\"price_REPLACE\",\"pipeline_pack_monthly\":\"price_REPLACE\",\"pipeline_pack_annual\":\"price_REPLACE\",\"plugin_pack_monthly\":\"price_REPLACE\",\"plugin_pack_annual\":\"price_REPLACE\",\"cpu_credits_pack_monthly\":\"price_REPLACE\",\"cpu_credits_pack_annual\":\"price_REPLACE\",\"api_pack_monthly\":\"price_REPLACE\",\"api_pack_annual\":\"price_REPLACE\",\"automation_pack_monthly\":\"price_REPLACE\",\"automation_pack_annual\":\"price_REPLACE\",\"ai_pack_monthly\":\"price_REPLACE\",\"ai_pack_annual\":\"price_REPLACE\",\"storage_pack_monthly\":\"price_REPLACE\",\"storage_pack_annual\":\"price_REPLACE\",\"retention_pack_monthly\":\"price_REPLACE\",\"retention_pack_annual\":\"price_REPLACE\",\"dora_history_pack_monthly\":\"price_REPLACE\",\"dora_history_pack_annual\":\"price_REPLACE\",\"advanced_reporting_monthly\":\"price_REPLACE\",\"advanced_reporting_annual\":\"price_REPLACE\",\"team_usage_analytics_monthly\":\"price_REPLACE\",\"team_usage_analytics_annual\":\"price_REPLACE\",\"compliance_standard_monthly\":\"price_REPLACE\",\"compliance_standard_annual\":\"price_REPLACE\",\"compliance_advanced_monthly\":\"price_REPLACE\",\"compliance_advanced_annual\":\"price_REPLACE\",\"stakeholder_reports_monthly\":\"price_REPLACE\",\"stakeholder_reports_annual\":\"price_REPLACE\",\"support_standard_monthly\":\"price_REPLACE\",\"support_standard_annual\":\"price_REPLACE\",\"support_priority_monthly\":\"price_REPLACE\",\"support_priority_annual\":\"price_REPLACE\",\"support_premium_monthly\":\"price_REPLACE\",\"support_premium_annual\":\"price_REPLACE\"}'\n\n# Discounts, promotions and lifecycle timing — code defaults, safe to omit.\nBILLING_DISCOUNTS_ENABLED=true\nBILLING_DISCOUNT_MAX_PERCENT=50\nBILLING_DISCOUNT_MAX_CENTS=2000000\nBILLING_PROMOTIONS_ENABLED=true\nPAYMENT_GRACE_PERIOD_DAYS=7\nRENEWAL_REMINDER_DAYS=7",
           "language": "bash"
         },
         {
           "type": "text",
           "content": "Stripe subscription statuses are mapped to internal statuses by a fixed table in the app (no env var); notably unpaid ⇒ canceled (Stripe sets unpaid only after the grace period), and unknown statuses fall back to incomplete."
         }
+      ],
+      "anchor": "stripe",
+      "subAnchors": [
+        "what-you-need",
+        "step-1-select-the-provider",
+        "step-2-add-your-stripe-secret-key",
+        "step-3-create-products-prices-in-stripe-then-map-them",
+        "plan-prices-from-the-five-tiers",
+        "add-on-prices-from-the-existing-bundles",
+        "complete-example-all-paid-plans-every-add-on",
+        "combination-discounts-and-volume-tiers-do-not-create-stripe-prices-for-these",
+        "step-4-register-the-webhook",
+        "step-5-test-locally-with-the-stripe-cli",
+        "step-6-go-live",
+        "how-the-platform-implements-this",
+        "stripe-environment-variables",
+        "the-whole-stripe-block-ready-to-paste"
       ]
     },
     {
@@ -856,8 +882,8 @@ export const billingProvidersTopic: HelpTopic = {
           ]
         },
         {
-          "type": "text",
-          "content": "POST /billing/marketplace/resolve Body: { \"token\": \"<x-amzn-marketplace-token>\" } → { registrationRef, planName } | { alreadyRegistered: true }"
+          "type": "code",
+          "content": "POST /billing/marketplace/resolve   Body: { \"token\": \"<x-amzn-marketplace-token>\" }\n→ { registrationRef, planName }  |  { alreadyRegistered: true }"
         },
         {
           "type": "list",
@@ -867,7 +893,11 @@ export const billingProvidersTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "The customer key is the license ARN. AWS Concurrent Agreements let one buyer account hold several agreements for the same product, each with its own license, so ResolveCustomer returns a LicenseArn (and no CustomerIdentifier) and the subscription stores it as metadata.awsLicenseArn. Entitlements are read with the LICENSE_ARN filter, and usage is metered with LicenseArn + CustomerAWSAccountId and no ProductCode, as AWS requires. The buyer's account id is read from the license's entitlement at metering time and never stored. A license ARN embeds AWS License Manager's account, not the buyer's.  POST /billing/marketplace/claim Body: { \"registrationRef\": \"<ref>\" }"
+          "content": "The customer key is the license ARN. AWS Concurrent Agreements let one buyer account hold several agreements for the same product, each with its own license, so ResolveCustomer returns a LicenseArn (and no CustomerIdentifier) and the subscription stores it as metadata.awsLicenseArn. Entitlements are read with the LICENSE_ARN filter, and usage is metered with LicenseArn + CustomerAWSAccountId and no ProductCode, as AWS requires. The buyer's account id is read from the license's entitlement at metering time and never stored. A license ARN embeds AWS License Manager's account, not the buyer's."
+        },
+        {
+          "type": "code",
+          "content": "POST /billing/marketplace/claim   Body: { \"registrationRef\": \"<ref>\" }"
         },
         {
           "type": "text",
@@ -924,7 +954,7 @@ export const billingProvidersTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "REGION=us-east-1; NAME=pipeline-builder-marketplace-events; CODE=<product-code>\nTOPIC=$(aws sns create-topic --region $REGION --name $NAME --query TopicArn --output text)\nRULE=$(aws events put-rule --region $REGION --name $NAME --query RuleArn --output text \\\n  --event-pattern \"{\\\"source\\\":[\\\"aws.agreement-marketplace\\\"],\\\"detail-type\\\":[\\\"License Updated - Manufacturer\\\",\\\"License Deprovisioned - Manufacturer\\\"],\\\"detail\\\":{\\\"product\\\":{\\\"code\\\":[\\\"$CODE\\\"]}}}\")\naws sns set-topic-attributes --region $REGION --topic-arn $TOPIC --attribute-name Policy --attribute-value \\\n  \"{\\\"Version\\\":\\\"2012-10-17\\\",\\\"Statement\\\":[{\\\"Effect\\\":\\\"Allow\\\",\\\"Principal\\\":{\\\"Service\\\":\\\"events.amazonaws.com\\\"},\\\"Action\\\":\\\"sns:Publish\\\",\\\"Resource\\\":\\\"$TOPIC\\\",\\\"Condition\\\":{\\\"ArnEquals\\\":{\\\"aws:SourceArn\\\":\\\"$RULE\\\"}}}]}\"\naws events put-targets --region $REGION --rule $NAME --targets \"Id=billing-sns,Arn=$TOPIC\"\naws sns subscribe --region $REGION --topic-arn $TOPIC --protocol https \\\n  --notification-endpoint https://<your-public-host>/api/billing/marketplace/sns",
+          "content": "REGION=us-east-1; NAME=pipeline-builder-marketplace-events; CODE=<product-code>\nTOPIC=$(aws sns create-topic --region $REGION --name $NAME --query TopicArn --output text)\nRULE=$(aws events put-rule --region $REGION --name $NAME --query RuleArn --output text \\\n  --event-pattern \"{\\\"source\\\":[\\\"aws.agreement-marketplace\\\"],\\\"detail-type\\\":[\\\"License Updated - Manufacturer\\\",\\\"License Deprovisioned - Manufacturer\\\"],\\\"detail\\\":{\\\"product\\\":{\\\"code\\\":[\\\"$CODE\\\"]}}}\")\naws sns set-topic-attributes --region $REGION --topic-arn $TOPIC --attribute-name Policy --attribute-value \\\n  \"{\\\"Version\\\":\\\"2012-10-17\\\",\\\"Statement\\\":[{\\\"Effect\\\":\\\"Allow\\\",\\\"Principal\\\":{\\\"Service\\\":\\\"events.amazonaws.com\\\"},\\\"Action\\\":\\\"sns:Publish\\\",\\\"Resource\\\":\\\"$TOPIC\\\",\\\"Condition\\\":{\\\"ArnEquals\\\":{\\\"aws:SourceArn\\\":\\\"$RULE\\\"}}}]}\"\naws events put-targets --region $REGION --rule $NAME --targets \"Id=billing-sns,Arn=$TOPIC\"\n# Set AWS_MARKETPLACE_EVENTS_TOPIC_ARN=$TOPIC in .env and deploy, then subscribe the webhook:\naws sns subscribe --region $REGION --topic-arn $TOPIC --protocol https \\\n  --notification-endpoint https://<your-public-host>/api/billing/marketplace/sns",
           "language": "bash"
         },
         {
@@ -1040,7 +1070,7 @@ export const billingProvidersTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "AWS_MARKETPLACE_DIMENSION_MAP='{\"pro\":\"pro\",\"team\":\"team\",\"business\":\"business\",\"enterprise\":\"enterprise\"}'",
+          "content": "# Identity naming → this line is optional (it's the default):\nAWS_MARKETPLACE_DIMENSION_MAP='{\"pro\":\"pro\",\"team\":\"team\",\"business\":\"business\",\"enterprise\":\"enterprise\"}'",
           "language": "bash"
         },
         {
@@ -1312,9 +1342,25 @@ export const billingProvidersTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "BILLING_ENABLED=true\nBILLING_PROVIDER=aws-marketplace\n\nAWS_MARKETPLACE_PRODUCT_CODE=REPLACE\nAWS_MARKETPLACE_REGION=us-east-1\nAWS_MARKETPLACE_EVENTS_TOPIC_ARN=\n\nAWS_MARKETPLACE_DIMENSION_MAP='{\"pro\":\"pro\",\"team\":\"team\",\"business\":\"business\",\"enterprise\":\"enterprise\"}'\n\nAWS_MARKETPLACE_BUNDLE_DIMENSION_MAP='{\"seat\":\"Seat\",\"pipeline_pack\":\"PipelinePack\",\"plugin_pack\":\"PluginPack\",\"cpu_credits_pack\":\"CpuCreditsPack\",\"api_pack\":\"ApiPack\",\"automation_pack\":\"AutomationPack\",\"ai_pack\":\"AiPack\",\"storage_pack\":\"StoragePack\",\"listing_pack\":\"ListingPack\",\"retention_pack\":\"RetentionPack\",\"dora_history_pack\":\"DoraHistoryPack\",\"advanced_reporting\":\"AdvancedReporting\",\"team_usage_analytics\":\"TeamUsageAnalytics\",\"compliance_standard\":\"ComplianceStandard\",\"compliance_advanced\":\"ComplianceAdvanced\",\"stakeholder_reports\":\"StakeholderReports\",\"support_standard\":\"SupportStandard\",\"support_priority\":\"SupportPriority\",\"support_premium\":\"SupportPremium\"}'\n\nAWS_MARKETPLACE_DIMENSION_PRICE_MAP='{\"Seat\":4999,\"PipelinePack\":2999,\"PluginPack\":1199,\"CpuCreditsPack\":249,\"ApiPack\":1199,\"AutomationPack\":1199,\"AiPack\":1199,\"StoragePack\":1999,\"ListingPack\":0,\"RetentionPack\":1500,\"DoraHistoryPack\":3000,\"AdvancedReporting\":3000,\"TeamUsageAnalytics\":3000,\"ComplianceStandard\":2999,\"ComplianceAdvanced\":9999,\"StakeholderReports\":3000,\"SupportStandard\":1999,\"SupportPriority\":4999,\"SupportPremium\":9999}'\n\nBILLING_METERING_ENABLED=false\nBILLING_METERING_INTERVAL_MS=3600000\nBILLING_METERING_DRAWDOWN_DRYRUN=true\n\nBILLING_DISCOUNTS_ENABLED=true\nBILLING_PROMOTIONS_ENABLED=true\nPAYMENT_GRACE_PERIOD_DAYS=7\nRENEWAL_REMINDER_DAYS=7",
+          "content": "BILLING_ENABLED=true\nBILLING_PROVIDER=aws-marketplace\n\nAWS_MARKETPLACE_PRODUCT_CODE=REPLACE\nAWS_MARKETPLACE_REGION=us-east-1\n# The license-events topic (Step 4). Leave blank on EKS: setup.sh sets it.\nAWS_MARKETPLACE_EVENTS_TOPIC_ARN=\n\n# Tier dimensions. `developer` is the free fallback and needs none.\nAWS_MARKETPLACE_DIMENSION_MAP='{\"pro\":\"pro\",\"team\":\"team\",\"business\":\"business\",\"enterprise\":\"enterprise\"}'\n\n# All 19 add-ons. An add-on missing here is granted and NEVER metered.\nAWS_MARKETPLACE_BUNDLE_DIMENSION_MAP='{\"seat\":\"Seat\",\"pipeline_pack\":\"PipelinePack\",\"plugin_pack\":\"PluginPack\",\"cpu_credits_pack\":\"CpuCreditsPack\",\"api_pack\":\"ApiPack\",\"automation_pack\":\"AutomationPack\",\"ai_pack\":\"AiPack\",\"storage_pack\":\"StoragePack\",\"listing_pack\":\"ListingPack\",\"retention_pack\":\"RetentionPack\",\"dora_history_pack\":\"DoraHistoryPack\",\"advanced_reporting\":\"AdvancedReporting\",\"team_usage_analytics\":\"TeamUsageAnalytics\",\"compliance_standard\":\"ComplianceStandard\",\"compliance_advanced\":\"ComplianceAdvanced\",\"stakeholder_reports\":\"StakeholderReports\",\"support_standard\":\"SupportStandard\",\"support_priority\":\"SupportPriority\",\"support_premium\":\"SupportPremium\"}'\n\n# Cents per metered unit. An unpriced dimension cannot be valued, so its usage is\n# reported in full and the customer's credit is never applied.\nAWS_MARKETPLACE_DIMENSION_PRICE_MAP='{\"Seat\":4999,\"PipelinePack\":2999,\"PluginPack\":1199,\"CpuCreditsPack\":249,\"ApiPack\":1199,\"AutomationPack\":1199,\"AiPack\":1199,\"StoragePack\":1999,\"ListingPack\":0,\"RetentionPack\":1500,\"DoraHistoryPack\":3000,\"AdvancedReporting\":3000,\"TeamUsageAnalytics\":3000,\"ComplianceStandard\":2999,\"ComplianceAdvanced\":9999,\"StakeholderReports\":3000,\"SupportStandard\":1999,\"SupportPriority\":4999,\"SupportPremium\":9999}'\n\n# Metering is off until you turn it on; start in dry-run and watch a cycle or two.\nBILLING_METERING_ENABLED=false\nBILLING_METERING_INTERVAL_MS=3600000\nBILLING_METERING_DRAWDOWN_DRYRUN=true\n\n# Discounts, promotions and lifecycle timing — code defaults, safe to omit.\nBILLING_DISCOUNTS_ENABLED=true\nBILLING_PROMOTIONS_ENABLED=true\nPAYMENT_GRACE_PERIOD_DAYS=7\nRENEWAL_REMINDER_DAYS=7",
           "language": "bash"
         }
+      ],
+      "anchor": "aws-marketplace",
+      "subAnchors": [
+        "what-you-need-1",
+        "step-1-create-the-saas-listing-dimensions",
+        "step-2-select-the-provider-product",
+        "step-3-point-the-fulfillment-registration-url-at-the-app",
+        "step-4-wire-the-license-events",
+        "step-5-grant-iam-permissions-automated-nothing-to-do",
+        "step-6-map-dimensions",
+        "tier-dimensions-from-the-four-paid-plans",
+        "add-on-dimensions-from-the-existing-bundles",
+        "step-7-enable-metering-validate-in-dry-run-first",
+        "step-8-verify",
+        "aws-marketplace-environment-variables",
+        "the-whole-aws-marketplace-block-ready-to-paste"
       ]
     },
     {
@@ -1370,7 +1416,8 @@ export const billingProvidersTopic: HelpTopic = {
           "type": "text",
           "content": "The frontend fulfillment page lives at /marketplace/register (set this as the AWS Fulfillment URL)."
         }
-      ]
+      ],
+      "anchor": "endpoints-reference"
     },
     {
       "id": "related",
@@ -1384,7 +1431,8 @@ export const billingProvidersTopic: HelpTopic = {
             "Billing Discounts — usage credits; Stripe in-app vs. Marketplace withholding"
           ]
         }
-      ]
+      ],
+      "anchor": "related"
     }
   ],
   "sourceDoc": "docs/billing-providers.md"

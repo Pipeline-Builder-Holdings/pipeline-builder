@@ -46,7 +46,7 @@ jest.mock('@/components/admin/StepUpModal', () => ({
   },
 }));
 
-import { MfaRequiredError } from '@/lib/api/errors';
+import { MfaRequiredError, StepUpRequiredError } from '@/lib/api/errors';
 import { MfaResetPanel } from '../src/components/members/MfaResetPanel';
 import { RequestMfaResetModal } from '../src/components/members/RequestMfaResetModal';
 import { DirectMfaResetModal } from '../src/components/users/DirectMfaResetModal';
@@ -219,6 +219,20 @@ describe('DirectMfaResetModal (sysadmin)', () => {
 
     expect(resetUserMfa).toHaveBeenCalledWith('u9', { reason: 'Sole admin; verified via ticket 1234' }, 'step-up-token');
     expect(onDone).toHaveBeenCalled();
+  });
+
+  it('a reset the step-up dialog replays closes the modal once it lands', async () => {
+    const err = new StepUpRequiredError('Confirm it is you', 'STEP_UP_REQUIRED');
+    err.attachResume(Promise.resolve({ success: true, message: 'Reset', data: {} }));
+    resetUserMfa.mockRejectedValue(err);
+    const onDone = jest.fn<AnyFn>();
+    const onClose = jest.fn<AnyFn>();
+    render(<DirectMfaResetModal target={{ id: 'u9', email: 'solo@example.com' }} onClose={onClose} onDone={onDone} />);
+    fireEvent.change(screen.getByLabelText(/reason for the reset/i), { target: { value: 'Sole admin; verified via ticket 1234' } });
+    fireEvent.click(screen.getByRole('button', { name: /reset two-factor/i }));
+    await act(async () => { fireEvent.click(screen.getByTestId('stepup-modal')); });
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+    expect(onClose).toHaveBeenCalled();
   });
 
   it('steers toward the two-person reset', () => {

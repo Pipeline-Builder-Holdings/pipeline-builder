@@ -20,6 +20,18 @@ import { validateBody, addRoleMemberSchema, createRoleSchema, updateRoleSchema }
 
 const logger = createLogger('organization-roles-controller');
 
+/** A role's name or permissions refused, as creating and updating it answer. */
+const ROLE_DEFINITION_REFUSALS = {
+  [RL_NAME_TAKEN]: { status: 409, message: 'A role with this name already exists' },
+  [RL_INVALID_PERMISSION]: { status: 400, message: 'One or more permissions are not recognized' },
+  [RL_PERMISSION_NOT_ASSIGNABLE]: { status: 400, message: 'One or more permissions cannot be granted through a custom role' },
+  [RL_PERMISSION_EXCEEDS_CEILING]: { status: 403, message: 'You cannot grant a permission you do not hold yourself' },
+};
+
+/** Changing who holds a privileged role, as adding and removing a member answer. */
+const SUPERADMIN_ROLE_MEMBERS = { status: 403, message: 'Only a platform superadmin can manage members of a superadmin role' };
+const ECOSYSTEM_ROLE_MEMBERS = { status: 403, message: 'Only a platform superadmin can manage members of an ecosystem-management role' };
+
 /**
  * The actor's permission ceiling for authoring a custom Role: their resolved
  * fine-grained permissions (the JWT `permissions` claim for the active org) plus
@@ -79,10 +91,7 @@ export const createOrganizationRole = withController('Create role', async (req, 
   });
   sendSuccess(res, 201, { role }, 'Role created');
 }, {
-  [RL_NAME_TAKEN]: { status: 409, message: 'A role with this name already exists' },
-  [RL_INVALID_PERMISSION]: { status: 400, message: 'One or more permissions are not recognized' },
-  [RL_PERMISSION_NOT_ASSIGNABLE]: { status: 400, message: 'One or more permissions cannot be granted through a custom role' },
-  [RL_PERMISSION_EXCEEDS_CEILING]: { status: 403, message: 'You cannot grant a permission you do not hold yourself' },
+  ...ROLE_DEFINITION_REFUSALS,
 });
 
 /** PUT /organization/:id/roles/:roleId — update a custom Role's name/description/permissions. */
@@ -127,10 +136,7 @@ export const updateOrganizationRole = withController('Update role', async (req, 
 }, {
   [RL_ROLE_NOT_FOUND]: { status: 404, message: 'Role not found' },
   [RL_SYSTEM_IMMUTABLE]: { status: 400, message: 'Built-in roles cannot be modified' },
-  [RL_NAME_TAKEN]: { status: 409, message: 'A role with this name already exists' },
-  [RL_INVALID_PERMISSION]: { status: 400, message: 'One or more permissions are not recognized' },
-  [RL_PERMISSION_NOT_ASSIGNABLE]: { status: 400, message: 'One or more permissions cannot be granted through a custom role' },
-  [RL_PERMISSION_EXCEEDS_CEILING]: { status: 403, message: 'You cannot grant a permission you do not hold yourself' },
+  ...ROLE_DEFINITION_REFUSALS,
   [RL_ASSIGN_EXCEEDS_CEILING]: { status: 403, message: 'You cannot modify a role granting permissions you do not hold yourself' },
 });
 
@@ -187,9 +193,9 @@ export const addRoleMember = withController('Add role member', async (req, res) 
   [RL_ROLE_NOT_FOUND]: { status: 404, message: 'Role not found' },
   [RL_USER_NOT_FOUND]: { status: 404, message: 'User not found' },
   [RL_NOT_ORG_MEMBER]: { status: 400, message: 'User must be a member of the organization before joining a role' },
-  [RL_REQUIRES_SUPERADMIN]: { status: 403, message: 'Only a platform superadmin can manage members of a superadmin role' },
+  [RL_REQUIRES_SUPERADMIN]: SUPERADMIN_ROLE_MEMBERS,
   [RL_ASSIGN_EXCEEDS_CEILING]: { status: 403, message: 'You cannot assign a role granting permissions you do not hold yourself' },
-  [RL_SYSTEM_ORG_ROLE_REQUIRES_SUPERADMIN]: { status: 403, message: 'Only a platform superadmin can manage members of an ecosystem-management role' },
+  [RL_SYSTEM_ORG_ROLE_REQUIRES_SUPERADMIN]: ECOSYSTEM_ROLE_MEMBERS,
   [RL_SYSTEM_ORG_ROLE_OUTSIDE_SYSTEM_ORG]: { status: 400, message: 'An ecosystem-management role can only be held in the system organization' },
 });
 
@@ -224,9 +230,9 @@ export const removeRoleMember = withController('Remove role member', async (req,
   sendSuccess(res, 200, undefined, 'Member removed from role');
 }, {
   [RL_ROLE_NOT_FOUND]: { status: 404, message: 'Role not found' },
-  [RL_REQUIRES_SUPERADMIN]: { status: 403, message: 'Only a platform superadmin can manage members of a superadmin role' },
+  [RL_REQUIRES_SUPERADMIN]: SUPERADMIN_ROLE_MEMBERS,
   [RL_ASSIGN_EXCEEDS_CEILING]: { status: 403, message: 'You cannot change membership of a role granting permissions you do not hold yourself' },
-  [RL_SYSTEM_ORG_ROLE_REQUIRES_SUPERADMIN]: { status: 403, message: 'Only a platform superadmin can manage members of an ecosystem-management role' },
+  [RL_SYSTEM_ORG_ROLE_REQUIRES_SUPERADMIN]: ECOSYSTEM_ROLE_MEMBERS,
   [RL_CANNOT_REMOVE_SELF]: { status: 400, message: 'You cannot remove yourself from this role — it grants your own admin access. Have another admin do it, or assign a replacement first.' },
   [RL_CANNOT_REMOVE_OWNER_ADMIN]: { status: 400, message: 'The organization owner cannot be removed from the Admin role. Transfer ownership first.' },
   [RL_LAST_PRIVILEGED_MEMBER]: { status: 400, message: 'Cannot remove the last member of this role — the organization would be left with no one in this role. Add another member first.' },

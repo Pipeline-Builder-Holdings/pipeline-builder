@@ -40,7 +40,7 @@ import { toOrgId } from '../helpers/org-id.js';
 import { Organization, UserTotp } from '../models/index.js';
 import OrgIdpConfig from '../models/org-idp-config.js';
 import SamlSpKey from '../models/saml-sp-key.js';
-import { unwrapEncrypted, wrapEncrypted } from '../utils/secret-blob.js';
+import { secretOpens, unwrapEncrypted, wrapEncrypted } from '../utils/secret-blob.js';
 
 const logger = createLogger('secret-reencrypt');
 
@@ -112,11 +112,7 @@ export async function captureOrgSecrets(orgId: string): Promise<CapturedSecrets>
 export async function findUnreadableOrgSecrets(orgId: string): Promise<string[]> {
   const unreadable: string[] = [];
   const opens = async (raw: string, field: string): Promise<void> => {
-    try {
-      await unwrapEncrypted(raw, orgId, field);
-    } catch {
-      unreadable.push(field);
-    }
+    if (!(await secretOpens(raw, orgId, field))) unreadable.push(field);
   };
 
   const org = await Organization.findById(toOrgId(orgId)).select('aiProviderKeys').lean();

@@ -63,7 +63,7 @@ const rowOf = async (text: string) => (await screen.findByText(text)).closest('t
 
 describe('Cascade outbox (operators)', () => {
   it('reads with platform:read, from the Platform nav, system org only', () => {
-    expect(resolvePageGate('/dashboard/admin/cascade')).toEqual({ permission: 'platform:read' });
+    expect(resolvePageGate('/dashboard/admin/cascade')).toEqual({ permission: 'platform:read', systemOrgOnly: true });
     const item = NAV_SECTIONS.flatMap((s) => s.items).find((i) => i.href === '/dashboard/admin/cascade');
     expect(item).toMatchObject({ title: 'Cascade outbox', requiredPermission: 'platform:read', systemOrgOnly: true });
   });

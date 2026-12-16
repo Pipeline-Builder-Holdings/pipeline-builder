@@ -39,7 +39,7 @@ import type { OnBehalfSubject } from '@pipeline-builder/api-core';
 import { Config } from '@pipeline-builder/pipeline-core';
 
 import { DownstreamError, type DownstreamErrorDetails } from './downstream-error.js';
-import { config } from '../config.js';
+import { config, SERVICE_NAME } from '../config.js';
 
 const logger = createLogger('ask-internal-http');
 
@@ -51,7 +51,12 @@ export interface CallOptions {
    * the ordinary {@link HTTP_TIMEOUT_MS}.
    */
   generation?: boolean;
+  /** An explicit per-call timeout (ms), overriding the one `generation` picks (a turn with less time left than that). */
+  timeoutMs?: number;
 }
+
+/** The circuit-breaker route class of a delegated generation (api-core `circuitBreakerKey`). */
+const GENERATION_BREAKER_CLASS = 'ai-generation';
 
 /** Minimal service client that forwards the caller's Authorization header. */
 export interface ServiceClient {
@@ -83,7 +88,7 @@ export const GENERATION_TIMEOUT_MS = Math.max(HTTP_TIMEOUT_MS, AI_REQUEST_TIMEOU
 const MAX_RESPONSE_BYTES = config.http.maxResponseBytes;
 
 /** The statuses whose ErrorCode a tool may act on (never the body's text). */
-const CODE_BEARING_STATUSES: ReadonlySet<number> = new Set([400, 409, 429, 502]);
+const CODE_BEARING_STATUSES: ReadonlySet<number> = new Set([400, 409, 429, 502, 503]);
 
 /** The peer's `code` from an error body, when it is a plain upper-snake identifier. */
 function errorCodeOf(body: unknown): string | undefined {
@@ -95,9 +100,13 @@ function errorCodeOf(body: unknown): string | undefined {
 /** A short snake_case identifier (a refusal reason), never free text. */
 const IDENTIFIER = /^[a-z][a-z0-9_]{0,63}$/;
 
+/** A short, parseable time (a rate limit's `resetAt`, a window's `resumesAt`), never free text. */
+const isIsoTime = (v: unknown): v is string => typeof v === 'string' && v.length <= 40 && !Number.isNaN(Date.parse(v));
+
 /**
  * The allowlisted STRUCTURED details of a peer's error: the stored-token offer
- * (`{ available, reason }`), a refusal `reason` and a rate limit's `resetAt` —
+ * (`{ available, reason }`), a refusal `reason`, a rate limit's `resetAt` and the
+ * Platform model's `resumesAt` —
  * each a boolean, a short identifier or an ISO time, so nothing a peer wrote as
  * text (a message, a stack, SQL, an id) is ever carried. Undefined when none.
  */
@@ -111,7 +120,8 @@ function errorDetailsOf(body: unknown): DownstreamErrorDetails | undefined {
     out.storedToken = { available: st.available, ...(typeof st.reason === 'string' && IDENTIFIER.test(st.reason) ? { reason: st.reason } : {}) };
   }
   if (typeof raw.reason === 'string' && IDENTIFIER.test(raw.reason)) out.reason = raw.reason;
-  if (typeof raw.resetAt === 'string' && !Number.isNaN(Date.parse(raw.resetAt)) && raw.resetAt.length <= 40) out.resetAt = raw.resetAt;
+  if (isIsoTime(raw.resetAt)) out.resetAt = raw.resetAt;
+  if (isIsoTime(raw.resumesAt)) out.resumesAt = raw.resumesAt;
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
@@ -150,7 +160,12 @@ function makeClient(host: string, port: number, authHeader: string, onBehalf?: O
       // The marker is minted per call (it expires in 120 s; a turn can run longer).
       headers: { Authorization: authHeader, ...(onBehalf ? onBehalfHeaders(onBehalf) : {}) },
       ...(requestId ? { requestId } : {}),
-      timeout: opts.generation ? GENERATION_TIMEOUT_MS : HTTP_TIMEOUT_MS,
+      timeout: opts.timeoutMs ?? (opts.generation ? GENERATION_TIMEOUT_MS : HTTP_TIMEOUT_MS),
+      // A delegated generation's failures (an unusable answer, the Platform
+      // model's window closing, one tenant's broken key, a provider brownout)
+      // trip their OWN breaker on the peer, never the default one every read tool
+      // shares: five failed drafts must not take list/inspect down for everyone.
+      ...(opts.generation ? { breakerClass: GENERATION_BREAKER_CLASS } : {}),
       // No automatic retries: every call already sits inside a model turn with its
       // own budget, a GET retried twice at 30 s would triple a hung peer's cost,
       // and a 429 is a quota REFUSAL the tool must report (with its code), not a
@@ -172,11 +187,12 @@ function makeClient(host: string, port: number, authHeader: string, onBehalf?: O
       // Status only — never the downstream body. The error text reaches the
       // model as a tool result (and can surface to the user); an internal
       // service's error body can carry stack traces, SQL, internal ids or
-      // another request's details. Only the `code` of a 400, 409, 429 or 502 is
+      // another request's details. Only the `code` of a 400, 409, 429, 502 or 503 is
       // read (a plain identifier), so a tool can say WHICH limit refused it (see
       // `quotaRefusalMessage`), that the model's answer was unusable
-      // (`AI_OUTPUT_INVALID`), or that a repository couldn't be read
-      // (`REPOSITORY_NOT_ACCESSIBLE`).
+      // (`AI_OUTPUT_INVALID`), that a repository couldn't be read
+      // (`REPOSITORY_NOT_ACCESSIBLE`), or that the Platform model is scheduled off
+      // (`PLATFORM_MODEL_SCHEDULED_OFF`) or absent (`AI_PROVIDER_REQUIRED`).
       const code = CODE_BEARING_STATUSES.has(res.statusCode) ? errorCodeOf(res.body) : undefined;
       // A code-bearing refusal also keeps its allowlisted structured details (flags
       // and identifiers only — see errorDetailsOf), e.g. the stored-token offer.
@@ -191,17 +207,39 @@ function makeClient(host: string, port: number, authHeader: string, onBehalf?: O
   };
 }
 
-/** Client for the pipeline service (`/pipelines/*`), forwarding the user token. */
-export function pipelineClient(authHeader: string, onBehalf?: OnBehalfSubject, signal?: AbortSignal): ServiceClient {
-  const { pipelineHost, pipelinePort } = Config.get('server').services;
-  return makeClient(pipelineHost, pipelinePort, authHeader, onBehalf, signal);
+/** A peer's address. */
+interface Endpoint { host: string; port: number }
+
+/**
+ * Where each peer is reached: the typed `server.services` config, or, for
+ * ops-center (which that config does not carry), api-core's `serviceEndpoint`.
+ * Read per client, so a test's config is honoured.
+ */
+const PEERS = {
+  pipeline: () => { const s = Config.get('server').services; return { host: s.pipelineHost, port: s.pipelinePort }; },
+  plugin: () => { const s = Config.get('server').services; return { host: s.pluginHost, port: s.pluginPort }; },
+  platform: () => { const s = Config.get('server').services; return { host: s.platformHost, port: s.platformPort }; },
+  opsCenter: () => serviceEndpoint('ops-center'),
+  compliance: () => { const s = Config.get('server').services; return { host: s.complianceHost, port: s.compliancePort }; },
+  reporting: () => { const s = Config.get('server').services; return { host: s.reportingHost, port: s.reportingPort }; },
+  quota: () => { const s = Config.get('server').services; return { host: s.quotaHost, port: s.quotaPort }; },
+} satisfies Record<string, () => Endpoint>;
+
+type PeerClientFactory = (authHeader: string, onBehalf?: OnBehalfSubject, signal?: AbortSignal) => ServiceClient;
+
+/** A factory of clients for `peer` that forward the caller's token. */
+function peerClient(peer: keyof typeof PEERS): PeerClientFactory {
+  return (authHeader, onBehalf, signal) => {
+    const { host, port } = PEERS[peer]();
+    return makeClient(host, port, authHeader, onBehalf, signal);
+  };
 }
 
+/** Client for the pipeline service (`/pipelines/*`), forwarding the user token. */
+export const pipelineClient = peerClient('pipeline');
+
 /** Client for the plugin service (`/plugins/*`), forwarding the user token. */
-export function pluginClient(authHeader: string, onBehalf?: OnBehalfSubject, signal?: AbortSignal): ServiceClient {
-  const { pluginHost, pluginPort } = Config.get('server').services;
-  return makeClient(pluginHost, pluginPort, authHeader, onBehalf, signal);
-}
+export const pluginClient = peerClient('plugin');
 
 /**
  * Client for the platform service, forwarding the user token.
@@ -214,38 +252,23 @@ export function pluginClient(authHeader: string, onBehalf?: OnBehalfSubject, sig
  * goes through {@link readInstanceEmailStatus}, on ask-agent's own service identity —
  * see the reasoning there.
  */
-export function platformClient(authHeader: string, onBehalf?: OnBehalfSubject, signal?: AbortSignal): ServiceClient {
-  const { platformHost, platformPort } = Config.get('server').services;
-  return makeClient(platformHost, platformPort, authHeader, onBehalf, signal);
-}
+export const platformClient = peerClient('platform');
 
 /**
  * Client for the ops-center service (`/observability/*` — alert destinations,
- * rules, dashboards), forwarding the user token. That surface was split out of
- * platform; asking platform for it answers 404 on every call.
+ * rules, dashboards), forwarding the user token. Platform does not serve that
+ * surface: asking it answers 404 on every call.
  */
-export function opsCenterClient(authHeader: string, onBehalf?: OnBehalfSubject, signal?: AbortSignal): ServiceClient {
-  const { host, port } = serviceEndpoint('ops-center');
-  return makeClient(host, port, authHeader, onBehalf, signal);
-}
+export const opsCenterClient = peerClient('opsCenter');
 
 /** Client for the compliance service (`/compliance/*`), forwarding the user token. */
-export function complianceClient(authHeader: string, onBehalf?: OnBehalfSubject, signal?: AbortSignal): ServiceClient {
-  const { complianceHost, compliancePort } = Config.get('server').services;
-  return makeClient(complianceHost, compliancePort, authHeader, onBehalf, signal);
-}
+export const complianceClient = peerClient('compliance');
 
 /** Client for the reporting service (`/reports/*`), forwarding the user token. */
-export function reportingClient(authHeader: string, onBehalf?: OnBehalfSubject, signal?: AbortSignal): ServiceClient {
-  const { reportingHost, reportingPort } = Config.get('server').services;
-  return makeClient(reportingHost, reportingPort, authHeader, onBehalf, signal);
-}
+export const reportingClient = peerClient('reporting');
 
 /** Client for the quota service (`/quotas`), forwarding the user token. */
-export function quotaClient(authHeader: string, onBehalf?: OnBehalfSubject, signal?: AbortSignal): ServiceClient {
-  const { quotaHost, quotaPort } = Config.get('server').services;
-  return makeClient(quotaHost, quotaPort, authHeader, onBehalf, signal);
-}
+export const quotaClient = peerClient('quota');
 
 /**
  * How the instance-wide outbound-email switch reads. Three states, not a
@@ -280,13 +303,8 @@ export type EmailSwitch = 'enabled' | 'disabled' | 'unknown';
  * `unknown`, which the diagnosis reports AS unknown rather than as disabled.
  */
 export async function readInstanceEmailStatus(): Promise<EmailSwitch> {
-  const { platformHost, platformPort } = Config.get('server').services;
   try {
-    const client = makeClient(
-      platformHost,
-      platformPort,
-      getServiceAuthHeader({ serviceName: 'ask-agent', orgId: SYSTEM_ORG_ID, role: 'member' }),
-    );
+    const client = peerClient('platform')(getServiceAuthHeader({ serviceName: SERVICE_NAME, orgId: SYSTEM_ORG_ID, role: 'member' }));
     // Through ask-agent's own client (no retries, the per-call timeout, status → throw),
     // with the path and the reply's shape from the endpoint's contract.
     const status = PLATFORM_INTERNAL.notifyEmailStatus;

@@ -25,11 +25,9 @@ interface SecretActionsProps {
  * The three things every one-time secret needs: copy it, save it as a file, and
  * say you've saved it.
  *
- * The recovery-codes sheet had all three; the access-key / service-account-key /
- * machine-token / SCIM-key / webhook-token reveals had only Copy — so the one
- * credential a person could not recover was also the one the UI let them scroll
- * past. One component now backs both, which is also the only way the two stay
- * consistent as either changes.
+ * One component backs the recovery-codes sheet and every one-time credential
+ * reveal (access key, service-account key, machine token, SCIM key, webhook
+ * token), so a secret that cannot be recovered can always be saved.
  *
  * The download is a client-side blob: the secret never takes a second trip to
  * the server to be turned into a file, and the object URL is revoked when the

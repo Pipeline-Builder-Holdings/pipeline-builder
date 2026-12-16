@@ -123,7 +123,7 @@ export function useSignInFlow() {
   const [leavingForSso, setLeavingForSso] = useState(false);
   // One answer per domain per page load — typing an address must not spend the
   // pre-auth rate-limit budget a keystroke at a time. A failed lookup caches
-  // `false`: discovery is a hint, and the password path still refuses a covered
+  // `'none'`: discovery is a hint, and the password path still refuses a covered
   // account with SSO_REQUIRED, which surfaces the same SSO action.
   const ssoByDomain = useRef(new Map<string, 'required' | 'offered' | 'none'>());
   // The lookup still out per domain: the blur and the debounce both fire for one
@@ -133,8 +133,8 @@ export function useSignInFlow() {
   // after the person has typed on is discarded rather than applied.
   const identifierRef = useRef(identifier);
   identifierRef.current = identifier;
-  // Enabled SSO/OAuth providers. Fail-soft: an empty list (none configured, or
-  // the endpoint 404s) renders no extra UI — password login is unchanged.
+  // The social provider whose hand-off is under way (its button says
+  // "Redirecting…" and the other sign-in buttons wait).
   const [oauthBusy, setOauthBusy] = useState<string | null>(null);
   // Passkeys. WebAuthn support gates the explicit button; CONDITIONAL-UI support
   // is a separate, narrower question (Safari and Firefox had WebAuthn for years
@@ -155,7 +155,8 @@ export function useSignInFlow() {
   const signInReasonMinutes = router.query.minutes;
   const sessionExpired = router.query.expired === '1' && signInReason === null;
 
-  // Fail-soft: no answer means no social buttons, never a broken sign-in form.
+  // Enabled social providers. Fail-soft: an empty list (none configured, or the
+  // endpoint 404s) renders no social buttons, never a broken sign-in form.
   const oauthProviders = useFetch<string[]>(
     async (signal) => (await api.listOAuthProviders({ signal })).data?.providers ?? [],
     [],
@@ -301,9 +302,17 @@ export function useSignInFlow() {
   }, [armAutofill]);
 
   // A page restored from the back/forward cache comes back with its autofill
-  // request ended (and its challenge stale): arm a new one.
+  // request ended (and its challenge stale): arm a new one. It also comes back
+  // with the SSO / social hand-off the person just pressed Back on still
+  // "Redirecting…" — which disables every other sign-in button — so that
+  // in-flight state is dropped.
   useEffect(() => {
-    const onPageShow = (e: PageTransitionEvent) => { if (e.persisted) rearmAutofill(); };
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (!e.persisted) return;
+      setLeavingForSso(false);
+      setOauthBusy(null);
+      rearmAutofill();
+    };
     window.addEventListener('pageshow', onPageShow);
     return () => window.removeEventListener('pageshow', onPageShow);
   }, [rearmAutofill]);
@@ -464,11 +473,8 @@ export function useSignInFlow() {
   // offer it next to the password form.
   const ssoOffered = !ssoRequired && ssoDomain !== null && ssoAccount === null;
   // A refused attempt names the provider ("Continue with Okta"); discovery
-  // deliberately doesn't, and a SAML config has no provider name at all — both
-  // fall back to the plain phrase rather than inventing one.
-  const ssoProviderName = ssoAccount?.provider && !['saml', 'generic-oidc'].includes(ssoAccount.provider)
-    ? providerLabel(ssoAccount.provider)
-    : 'single sign-on';
+  // deliberately doesn't, and a SAML or generic OIDC config reads as the plain phrase.
+  const ssoProviderName = ssoAccount?.provider ? providerLabel(ssoAccount.provider) : 'single sign-on';
 
   // Start the OAuth dance: fetch the provider authorize URL (backend mints the
   // CSRF state), stash a "login" intent under that state so the callback page

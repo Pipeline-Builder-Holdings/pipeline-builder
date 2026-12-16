@@ -1,3 +1,6 @@
+// Copyright 2026 Pipeline Builder Contributors
+// SPDX-License-Identifier: Apache-2.0
+
 import { useEffect, useState } from 'react';
 import { Receipt, Users } from 'lucide-react';
 import api from '@/lib/api';
@@ -80,10 +83,15 @@ export function BillingDashboard() {
 
   // Invoices page through the server (the range can hold years of periods).
   // A failed page is an error, not "no invoices for this range".
+  // Read only once the section can show: a brand-new account renders nothing.
+  const invoicesEnabled = hasHistory || (overview?.summary?.invoiceCount ?? 0) > 0;
   const { data: invoicePageData, error: invoicesError, refetch: refetchInvoices } = useFetch(async (signal) => {
     const res = await api.listBillingInvoices({ ...range, offset: invoicePage.offset, limit: invoicePage.limit }, { signal });
     return { invoices: res?.data?.invoices ?? [], total: res?.data?.pagination?.total ?? 0 };
-  }, [from, to, invoicePage.offset, invoicePage.limit], { keepPreviousData: true });
+  }, [from, to, invoicePage.offset, invoicePage.limit], {
+    keepPreviousData: true,
+    enabled: invoicesEnabled,
+  });
   const invoices: BillingInvoiceRow[] = invoicePageData?.invoices ?? [];
   const invoiceTotal = invoicePageData?.total ?? 0;
 
@@ -226,7 +234,10 @@ export function BillingDashboard() {
         <DataTable
           data={invoices}
           columns={INVOICE_COLUMNS}
-          isLoading={false}
+          // No page yet (and no failure) is loading — including the render in
+          // which the read is enabled but has not started, so "No invoices"
+          // never flashes before the first page.
+          isLoading={invoicesEnabled && !invoicePageData && !invoicesError}
           animated={false}
           getRowKey={(r) => `${r.periodStart}|${r.periodEnd}|${r.currency}|${r.status}`}
           emptyState={{ icon: Receipt, title: 'No invoices', description: 'No invoices in the selected range.' }}

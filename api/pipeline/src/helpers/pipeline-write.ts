@@ -29,7 +29,7 @@ import {
   toolchainReleasePin,
   withProposalProvenance,
 } from '@pipeline-builder/api-core';
-import { deployedPipelineNames, replaceNonAlphanumeric, resolvePipelineProps } from '@pipeline-builder/pipeline-core';
+import { deployedPipelineNames, describeOperationsMetadata, replaceNonAlphanumeric, resolvePipelineProps } from '@pipeline-builder/pipeline-core';
 import type { Request } from 'express';
 import type { z } from 'zod';
 import { contractRefusalCode } from './contract-refusal.js';
@@ -89,7 +89,7 @@ export async function validatePipelineWrite(
   parentOrgId: string | undefined,
   pipelineId?: string,
   stored?: { props?: unknown } | null,
-  opts: { checkSource?: boolean } = {},
+  opts: { checkSource?: boolean; checkOperations?: boolean } = {},
 ): Promise<PipelineWriteCheck> {
   try {
     validatePipelineTemplates(body);
@@ -98,6 +98,12 @@ export async function validatePipelineWrite(
   }
 
   if (body.props === undefined) return { rejection: null, pluginWarnings: [], unresolvedPlugins: [] };
+  // Operations metadata a deploy would fail on (or silently ignore): refused
+  // before any plugin or toolchain read. `/validate` reports it itself.
+  if (opts.checkOperations !== false) {
+    const operations = pipelineOperationsRefusal(body.props);
+    if (operations) return { rejection: operations };
+  }
   // The stored row matters only when the new props pin a release (did it change?).
   const storedProps = stored !== undefined || !toolchainReleasePin(body.props)
     ? stored?.props
@@ -121,6 +127,18 @@ export async function validatePipelineWrite(
     if (source) return { rejection: source };
   }
   return { rejection: null, pluginWarnings: warnings, unresolvedPlugins: unresolved };
+}
+
+/**
+ * 400 PIPELINE_OPERATIONS_INVALID when the props' operations metadata (schedule,
+ * notification topic, KMS key, artifact retention, variables) would fail the
+ * deploy (pipeline-core `describeOperationsMetadata`), else null.
+ */
+function pipelineOperationsRefusal(props: unknown): PipelineWriteRejection | null {
+  const { errors } = describeOperationsMetadata((props ?? {}) as Parameters<typeof describeOperationsMetadata>[0]);
+  return errors.length > 0
+    ? { status: 400, code: ErrorCode.PIPELINE_OPERATIONS_INVALID, message: errors.map((e) => e.message).join('; '), details: { errors } }
+    : null;
 }
 
 /** 400 PIPELINE_SOURCE_INVALID when `props.synth.source` cannot deploy (api-core `pipelineSourceProblem`), else null. */

@@ -39,7 +39,7 @@ const KIND_LABEL: Record<string, string> = {
 };
 
 /** A human label for a request kind. */
-export function kindLabel(kind: string): string {
+function kindLabel(kind: string): string {
   return KIND_LABEL[kind] ?? kind;
 }
 

@@ -4,20 +4,12 @@
 import { cappedBackoffMs } from './internal/pollRead';
 import { useEffect, useState } from 'react';
 import api from '@/lib/api/session-client';
+import type { BillingProvider } from '@pipeline-builder/api-core';
 
-/**
- * Whether the billing SERVICE is enabled in this deployment (`BILLING_ENABLED`),
- * as reported by the always-available `/api/billing/config` probe. This is
- * deployment config, not a per-user feature — so it's fetched ONCE and cached at
- * the module level for the session (shared across every `useBillingEnabled`
- * caller). Used to auto-hide the Billing nav when billing is off, rather than
- * showing a link that dead-ends at a 503.
- *
- * Defaults to `false` until known (and on any error), so the nav never flashes a
- * dead link before the probe resolves.
- */
-/** The payment providers the deployment can run. */
-export type BillingProvider = 'stripe' | 'aws-marketplace' | 'stub';
+export type { BillingProvider };
+
+/** Every payment provider the deployment can run (api-core's `BILLING_PROVIDERS`), for narrowing the probe's answer. */
+const KNOWN_PROVIDERS = { stripe: true, 'aws-marketplace': true, stub: true } as const satisfies Record<BillingProvider, true>;
 
 let cached: boolean | undefined;
 let cachedProvider: BillingProvider | undefined;
@@ -32,7 +24,7 @@ async function fetchBillingEnabled(): Promise<boolean> {
   const res = await api.getBillingConfig();
   // Cache the provider from the same probe so `useBillingProvider` needn't refetch.
   const p = res.data?.provider;
-  if (p === 'stripe' || p === 'aws-marketplace' || p === 'stub') cachedProvider = p;
+  if (p && Object.hasOwn(KNOWN_PROVIDERS, p)) cachedProvider = p as BillingProvider;
   return res.data?.enabled === true;
 }
 
@@ -98,6 +90,17 @@ function subscribeBillingEnabled(onState: (v: boolean | undefined) => void): () 
   return () => { active = false; if (timer) clearTimeout(timer); };
 }
 
+/**
+ * Whether the billing SERVICE is enabled in this deployment (`BILLING_ENABLED`),
+ * as reported by the always-available `/api/billing/config` probe. This is
+ * deployment config, not a per-user feature — so it's fetched ONCE and cached at
+ * the module level for the session (shared across every `useBillingEnabled`
+ * caller). Used to auto-hide the Billing nav when billing is off, rather than
+ * showing a link that dead-ends at a 503.
+ *
+ * Defaults to `false` until known (and on any error), so the nav never flashes a
+ * dead link before the probe resolves.
+ */
 export function useBillingEnabled(): boolean {
   const [enabled, setEnabled] = useState<boolean>(cached ?? false);
   // Collapse unknown→false: right for hide/show (don't flash a link before the

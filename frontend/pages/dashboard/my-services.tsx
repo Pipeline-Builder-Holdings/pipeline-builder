@@ -50,6 +50,20 @@ const PLUGIN_FIELDS = ['id', 'name', 'version', 'category', 'lifecycle', 'update
 type OwnedPipeline = Pick<Pipeline, typeof PIPELINE_FIELDS[number]>;
 type OwnedPlugin = Pick<Plugin, typeof PLUGIN_FIELDS[number]>;
 
+/** One owned-list page's query: the owner, the page window, the full total, the sparse fieldset, and the active sort and lifecycle. */
+function ownedListQuery(ownerId: string, params: Record<string, string> & { limit: string; offset: string }, fields: readonly string[]): Record<string, string> {
+  return {
+    ownerId,
+    limit: params.limit,
+    offset: params.offset,
+    includeTotal: 'true',
+    fields: fields.join(','),
+    ...(params.sortBy && { sortBy: params.sortBy }),
+    ...(params.sortOrder && { sortOrder: params.sortOrder }),
+    ...(params.lifecycle && { lifecycle: params.lifecycle }),
+  };
+}
+
 const TABS = ['pipelines', 'plugins'] as const;
 type Tab = typeof TABS[number];
 
@@ -84,17 +98,7 @@ export default function MyServicesPage() {
     fields: [{ key: 'lifecycle', type: 'select', defaultValue: '' }],
     initialSort: { sortBy: 'updatedAt', sortOrder: 'desc' },
     fetcher: async (params, signal) => {
-      const p: Record<string, string> = {
-        ownerId: ownerId as string,
-        limit: params.limit,
-        offset: params.offset,
-        includeTotal: 'true',
-        fields: PIPELINE_FIELDS.join(','),
-      };
-      if (params.sortBy) p.sortBy = params.sortBy;
-      if (params.sortOrder) p.sortOrder = params.sortOrder;
-      if (params.lifecycle) p.lifecycle = params.lifecycle;
-      const res = await api.listPipelines(p, { signal });
+      const res = await api.listPipelines(ownedListQuery(ownerId as string, params, PIPELINE_FIELDS), { signal });
       return { items: res.data?.pipelines || [], pagination: res.data?.pagination };
     },
     enabled,
@@ -104,17 +108,7 @@ export default function MyServicesPage() {
     fields: [{ key: 'lifecycle', type: 'select', defaultValue: '' }],
     initialSort: { sortBy: 'updatedAt', sortOrder: 'desc' },
     fetcher: async (params, signal) => {
-      const p: Record<string, string> = {
-        ownerId: ownerId as string,
-        limit: params.limit,
-        offset: params.offset,
-        includeTotal: 'true',
-        fields: PLUGIN_FIELDS.join(','),
-      };
-      if (params.sortBy) p.sortBy = params.sortBy;
-      if (params.sortOrder) p.sortOrder = params.sortOrder;
-      if (params.lifecycle) p.lifecycle = params.lifecycle;
-      const res = await api.listPlugins(p, { signal });
+      const res = await api.listPlugins(ownedListQuery(ownerId as string, params, PLUGIN_FIELDS), { signal });
       return { items: res.data?.plugins || [], pagination: res.data?.pagination };
     },
     enabled,
@@ -226,7 +220,7 @@ export default function MyServicesPage() {
       }
     >
       <div className="page-section">
-        <TabBar items={tabItems} activeId={tab} onSelect={(id) => setTab(id as Tab)} />
+        <TabBar ariaLabel="Service types" items={tabItems} activeId={tab} onSelect={(id) => setTab(id as Tab)} />
 
         {tab === 'pipelines' ? (
           <ResourceList<OwnedPipeline>

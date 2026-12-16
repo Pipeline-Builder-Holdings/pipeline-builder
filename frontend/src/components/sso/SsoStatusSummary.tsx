@@ -7,15 +7,17 @@ import { Button } from '@/components/ui/Button';
 import { SectionCard } from '@/components/ui/SectionCard';
 import { formatDateTime } from '@/lib/format';
 import type { OrgIdpConfigDto, SsoTestReport } from '@/types';
+import { IDP_PROTOCOL_LABEL, IDP_PROVIDER_LABEL } from './providers';
 import { SsoEnableToggle } from './SsoEnableToggle';
 import { SsoRequiredToggle } from './SsoRequiredToggle';
-import { SsoTestConnection } from './SsoTestConnection';
+import { SsoTestConnection, withTestReport } from './SsoTestConnection';
 import { resumeStep, type WizardStep } from './SsoSetupWizard';
 
 /** The one-line name of what the org is connected to. */
 function connectionLabel(config: OrgIdpConfigDto): string {
   if (config.protocol === 'saml') return config.samlEntityId ?? 'SAML identity provider';
-  return config.provider === 'cognito' ? 'AWS Cognito' : config.provider === 'google' ? 'Google' : (config.discoveryUrl ?? 'OpenID Connect provider');
+  if (config.provider === 'cognito' || config.provider === 'google') return IDP_PROVIDER_LABEL[config.provider];
+  return config.discoveryUrl ?? 'OpenID Connect provider';
 }
 
 /**
@@ -43,9 +45,7 @@ export function SsoStatusSummary({
   const setupComplete = config.enabled && !!config.lastTest?.ok;
 
   const onReport = (report: SsoTestReport) => {
-    if (report.recorded) {
-      onSaved({ ...config, lastTest: { at: report.testedAt, ok: report.ok, protocol: report.protocol, ...(report.reason ? { reason: report.reason } : {}) } });
-    }
+    if (report.recorded) onSaved(withTestReport(config, report));
   };
 
   return (
@@ -67,7 +67,7 @@ export function SsoStatusSummary({
       <div className="space-y-5">
         <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-2 text-sm" data-testid="sso-summary">
           <dt className="text-fg-muted">Protocol</dt>
-          <dd>{config.protocol === 'saml' ? 'SAML 2.0' : 'OpenID Connect'}</dd>
+          <dd>{IDP_PROTOCOL_LABEL[config.protocol]}</dd>
           <dt className="text-fg-muted">Identity provider</dt>
           <dd className="font-mono text-xs break-all">{connectionLabel(config)}</dd>
           <dt className="text-fg-muted">Status</dt>

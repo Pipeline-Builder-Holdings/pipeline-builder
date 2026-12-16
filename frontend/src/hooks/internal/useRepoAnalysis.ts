@@ -7,15 +7,14 @@ import { useAIProviders } from '@/hooks/useAIProviders';
 import { useAiStreamGeneration } from '@/hooks/useAiStreamGeneration';
 import { useMutation } from '@/hooks/useMutation';
 import api from '@/lib/api';
-import { routesViaAskAgent } from '@/lib/ai-constants';
-import { streamAgentDraft } from '@/lib/ask-agent-draft';
-import { browseUrl } from '@/lib/pipeline-source-draft';
 import { refineStream } from '@/lib/refine-draft';
+import type { StreamEvent } from '@/lib/api/client/stream';
 import { repositoryLocation, type GitProvider, type RepoVisibility, type SourceConnectionDto } from '@pipeline-builder/api-core/pipeline-source';
 import { gitUrlInputProblem, normalizeGitUrlInput } from '@/lib/git-url-input';
 import { lookupGitUrl, usableConnections } from '@/lib/source-options';
 import { useUnmountedRef } from '../useUnmountedRef';
-import type { ConnectionReadProblem, RepoReadMode, StoredTokenChoice } from '@/components/pipeline/RepoReadPrompt';
+import type { ConnectionReadProblem, RepoReadMode } from '@/components/pipeline/RepoReadPrompt';
+import { storedTokenOffered, type StoredTokenChoice } from '@/components/pipeline/stored-token';
 import { useGeneratedDraft, type DraftSnapshot, type GeneratedDraftResult } from './useGeneratedDraft';
 
 /** Analysis data returned by the backend analyzing event. */
@@ -109,11 +108,6 @@ function defaultReadMode(opts: { storedTokenAvailable: boolean; connections: num
   return opts.block === 'not_inspected' ? 'skip' : 'token';
 }
 
-/** Whether the stored token is a choice: a runner can read with it, or several can and one must be named. */
-export function storedTokenOffered(choice: StoredTokenChoice | null | undefined): boolean {
-  return !!choice && (choice.available || choice.reason === 'runner_choice_required');
-}
-
 /** Error code the from-URL stream answers a private or missing repository with. */
 const REPOSITORY_NOT_ACCESSIBLE = 'REPOSITORY_NOT_ACCESSIBLE';
 /** The Git host's limit on repository reads is used up (a token raises it). */
@@ -167,9 +161,7 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
   const [target, setTarget] = useState<RepoTargetChoice>({ branch: '', subdirectory: '', runOnPush: true, connectionArn: '' });
   const updateTarget = useCallback((patch: Partial<RepoTargetChoice>) => setTarget((t) => ({ ...t, ...patch })), []);
 
-  // The Git URL form checks the Ask agent's model is answering before making it
-  // the default; when it is not, the local provider is selected instead.
-  const ai = useAIProviders(() => api.getAIProviders(), { askAgent: true });
+  const ai = useAIProviders(() => api.getAIProviders());
   const { generating, error, preview: previewJson, setError, setPreview: setPreviewJson, incomplete, failed, cancel, generate } = useAiStreamGeneration();
   const draft = useGeneratedDraft(setPreviewJson);
   const { reset: resetDraft, onPartial, accept, snapshot: snapshotDraft, restore: restoreDraft } = draft;
@@ -215,12 +207,9 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
   // anything is sent (the field says why). A known host typed without its scheme is completed.
   const urlProblem = gitUrlInputProblem(gitUrl);
   const requestUrl = normalizeGitUrlInput(gitUrl);
-  const viaAgent = routesViaAskAgent(ai.selectedProvider);
   // The read the person can actually make: a choice no longer offered (the stored
   // token after it couldn't read, a connection when the account has none) falls
-  // back to pasting a token — never a choice the prompt doesn't show. Every read
-  // is offered on both routes: the Ask agent's repository tool hands the choice to
-  // the same generator the direct route calls.
+  // back to pasting a token — never a choice the prompt doesn't show.
   const fallbackMode: RepoReadMode = readBlock?.kind === 'not_inspected' ? 'skip' : 'token';
   const effectiveReadMode: RepoReadMode = (readMode === 'stored_token' && !storedTokenOffered(storedToken))
     || (readMode === 'connection' && !(readConnections && readConnections.length > 0))
@@ -260,6 +249,16 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
     setReadModeState(defaultReadMode({ storedTokenAvailable: !!storedToken?.available, connections: readConnections.length, block: askingKind }));
   }, [askingKind, readConnections, storedToken]);
 
+  /** The stream's plugin check, sent after `done` by generation and refinement alike. */
+  const onPluginCheckEvent = useCallback((event: StreamEvent) => {
+    if (event.type === 'checking-plugins') {
+      setCheckingPlugins(true);
+    } else if (event.type === 'missing-plugins') {
+      setCheckingPlugins(false);
+      if (event.data) setMissingPlugins(event.data as MissingPluginProposal);
+    }
+  }, []);
+
   const runGenerate = useCallback(async (choice?: RepoTargetChoice) => {
     if (!gitUrl.trim()) {
       setError('Please enter a Git repository URL.');
@@ -269,8 +268,8 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
       setError(urlProblem);
       return;
     }
-    if (!ai.selectedProvider || !ai.selectedModel) {
-      setError('Please select a provider and model.');
+    if (!ai.ready) {
+      setError(ai.missing ?? 'Choose an AI provider and model.');
       return;
     }
 
@@ -289,7 +288,6 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
     setDraftGitUrl(requestUrl);
     if (!choice) setTarget((t) => ({ ...t, branch: '', subdirectory: '' }));
 
-    const keyToUse = ai.customApiKey.trim() || undefined;
     // After REPOSITORY_NOT_ACCESSIBLE the person's choice decides how it is read:
     // the stored token or no read at all (never with a pasted token), or the token they paste.
     const repoRead = repoNotAccessible && effectiveReadMode !== 'token' ? effectiveReadMode : undefined;
@@ -305,30 +303,16 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
     setInspectState(null);
 
     await generate<GeneratedDraftResult>({
-      // Via the Ask agent the repo is analyzed by its propose_pipeline_from_repo
-      // tool (the adapter re-emits the analysis as `analyzed`); it drafts only.
-      // Its tool forwards only the URL, so a chosen branch / directory rides in
-      // the browse URL the pipeline service parses back out.
-      // Neither path creates plugins: the direct one PROPOSES the missing ones.
-      stream: (signal) => (viaAgent
-        ? streamAgentDraft('pipeline-from-repo', choice ? browseUrl(requestUrl, choice.branch, choice.subdirectory) : requestUrl, ai.selectedModel, {
-          repoToken: tokenToUse,
-          // The person's read choice rides out-of-band to the agent's repository
-          // tool, which hands it to the same generator as the direct route.
-          ...(repoRead ? { repoRead } : {}),
-          ...(arn ? { connectionArn: arn } : {}),
-          ...via,
-          signal,
-        })
-        : api.streamPipelineFromUrl(requestUrl, ai.selectedProvider, ai.selectedModel, {
-          apiKey: keyToUse,
-          repoToken: tokenToUse,
-          ...(choice ? { branch: choice.branch.trim() || undefined, subdirectory: choice.subdirectory.trim(), runOnPush: choice.runOnPush } : {}),
-          ...(arn ? { connectionArn: arn } : {}),
-          ...(repoRead ? { repoRead } : {}),
-          ...via,
-          signal,
-        })),
+      // It creates no plugins: it PROPOSES the missing ones.
+      stream: (signal) => api.streamPipelineFromUrl(requestUrl, ai.selectedProvider, ai.selectedModel, {
+        ...ai.credentials,
+        repoToken: tokenToUse,
+        ...(choice ? { branch: choice.branch.trim() || undefined, subdirectory: choice.subdirectory.trim(), runOnPush: choice.runOnPush } : {}),
+        ...(arn ? { connectionArn: arn } : {}),
+        ...(repoRead ? { repoRead } : {}),
+        ...via,
+        signal,
+      }),
       cancelledRef,
       onPartial,
       onDone: (data) => { produced = true; accept(data, 'generate'); },
@@ -369,20 +353,15 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
               setAnalysis(a);
               // It was read (or deliberately not): the "how should it be read?" question is answered —
               // except a self-hosted server read from its URL alone, which a connection can still read.
-              const selfHostedUnread = a.inspected === false && a.provider === 'unknown' && repoRead !== 'skip' && !viaAgent;
+              const selfHostedUnread = a.inspected === false && a.provider === 'unknown' && repoRead !== 'skip';
               setReadBlock(selfHostedUnread ? { kind: 'not_inspected' } : null);
               if (selfHostedUnread) readModeTouchedRef.current = false;
               // The review starts from what was analyzed.
               setTarget((t) => ({ ...t, branch: a.branch ?? a.defaultBranch ?? '', subdirectory: a.subdirectory ?? '' }));
             }
             break;
-          case 'checking-plugins':
-            setCheckingPlugins(true);
-            break;
-          case 'missing-plugins':
-            setCheckingPlugins(false);
-            if (event.data) setMissingPlugins(event.data as MissingPluginProposal);
-            break;
+          default:
+            onPluginCheckEvent(event);
         }
       },
       onSettled: () => {
@@ -398,31 +377,33 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
         setKeptPrevious(true);
       },
     });
-  }, [gitUrl, requestUrl, analysis, draftGitUrl, missingPlugins, pluginStatus, target, snapshotDraft, restoreDraft, urlProblem, repoToken, repoNotAccessible, effectiveReadMode, readConnectionArn, viaAgent, deployTarget, ai.selectedProvider, ai.selectedModel, ai.customApiKey, generate, setError, resetDraft, onPartial, accept, cancelledRef]);
+  }, [gitUrl, requestUrl, analysis, draftGitUrl, missingPlugins, pluginStatus, target, snapshotDraft, restoreDraft, urlProblem, repoToken, repoNotAccessible, effectiveReadMode, readConnectionArn, deployTarget, ai.ready, ai.missing, ai.selectedProvider, ai.selectedModel, ai.credentials, generate, setError, resetDraft, onPartial, accept, cancelledRef, onPluginCheckEvent]);
 
   /**
    * Refine the draft: the instruction plus the current draft as
    * `previousConfig` (see `refineStream`). The review's source choices are
    * kept — they are re-applied to whatever comes back.
    */
-  const { selectedProvider, selectedModel, customApiKey } = ai;
+  const { selectedProvider, selectedModel, credentials, ready: aiReady } = ai;
   const refine = useCallback(async (instruction: string, current: BuilderProps) => {
-    if (!instruction.trim() || !selectedProvider || !selectedModel) return;
+    if (!instruction.trim() || !aiReady) return;
     // The draft before it: put back when the refinement produces nothing, and what Undo refinement restores.
     const before = snapshotDraft();
     let produced = false;
     setKeptPrevious(false);
     await generate<GeneratedDraftResult>({
-      stream: (signal) => refineStream({ selectedProvider, selectedModel, customApiKey }, instruction.trim(), current, signal),
+      stream: (signal) => refineStream({ selectedProvider, selectedModel, credentials }, instruction.trim(), current, signal),
       cancelledRef,
-      onDone: (data) => { produced = true; accept(data, 'refine'); setBeforeRefine(before); },
+      // The refined draft's own plugin check follows `done`: the previous draft's proposal goes first.
+      onDone: (data) => { produced = true; setMissingPlugins(null); setPluginStatus(null); accept(data, 'refine'); setBeforeRefine(before); },
+      onEvent: onPluginCheckEvent,
       onSettled: () => {
         if (produced || !before) return;
         restoreDraft(before);
         setKeptPrevious(true);
       },
     });
-  }, [selectedProvider, selectedModel, customApiKey, generate, cancelledRef, accept, snapshotDraft, restoreDraft]);
+  }, [selectedProvider, selectedModel, credentials, aiReady, generate, cancelledRef, accept, snapshotDraft, restoreDraft, onPluginCheckEvent]);
 
   /** Put back the draft as it was before the last refinement. */
   const undoRefine = useCallback(() => {
@@ -457,8 +438,9 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
   }, [setError, runCreatePlugins]);
 
   // Auto-generate when initialUrl + autoGenerate are set. Fires exactly once,
-  // when both provider and model are non-empty AND providers have finished
-  // loading. `autoGenAttemptedRef` — not a trimmed dependency list — is what
+  // when the AI choice is complete (the Platform model preselected —
+  // with no default nothing is preselected and it never starts by itself) AND
+  // providers have finished loading. `autoGenAttemptedRef` — not a trimmed dependency list — is what
   // makes it once-only, so the effect can depend on everything it reads: the
   // guard flips before the first call and short-circuits every later run.
   const autoGenAttemptedRef = useRef(false);
@@ -466,8 +448,7 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
     if (
       autoGenerate &&
       initialUrl &&
-      ai.selectedProvider &&
-      ai.selectedModel &&
+      ai.ready &&
       !ai.loading &&
       autoGenerateAllowed &&
       !autoGenAttemptedRef.current
@@ -475,7 +456,7 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
       autoGenAttemptedRef.current = true;
       void runGenerate();
     }
-  }, [autoGenerate, autoGenerateAllowed, initialUrl, ai.loading, ai.selectedProvider, ai.selectedModel, runGenerate]);
+  }, [autoGenerate, autoGenerateAllowed, initialUrl, ai.loading, ai.ready, runGenerate]);
 
   return {
     gitUrl, setGitUrl: changeGitUrl,

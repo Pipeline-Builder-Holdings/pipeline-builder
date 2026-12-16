@@ -29,7 +29,8 @@ const listPage = {
   handlePageChange: jest.fn<AnyFn>(),
   handlePageSizeChange: jest.fn<AnyFn>(),
 };
-jest.mock('@/hooks/useListPage', () => ({ __esModule: true, useListPage: () => listPage }));
+let listOptions: { enabled?: boolean } = {};
+jest.mock('@/hooks/useListPage', () => ({ __esModule: true, useListPage: (o: { enabled?: boolean }) => { listOptions = o; return listPage; } }));
 
 const endCampaign = jest.fn<AnyFn>();
 jest.mock('@/lib/api', () => ({
@@ -65,5 +66,16 @@ describe('CampaignsPage — ending a campaign', () => {
     fireEvent.click(screen.getByRole('button', { name: /^(end campaign|delete)$/i }));
     await waitFor(() => expect(listPage.setError).toHaveBeenCalledWith('campaign is locked'));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+});
+
+describe('CampaignsPage — a read-only session', () => {
+  it('still lists campaigns but offers no create or end (the backend refuses every write)', () => {
+    mockAuthGuard({ isReadOnly: true, can: () => false });
+    render(<CampaignsPage />);
+    expect(listOptions.enabled).toBe(true);
+    expect(screen.getByText('Spring')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /create campaign/i })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.queryByRole('button', { name: 'End campaign Spring' })).not.toBeInTheDocument();
   });
 });

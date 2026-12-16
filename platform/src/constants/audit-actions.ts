@@ -466,4 +466,8 @@ export const PLATFORM_AUDIT_ACTIONS = [
   // provider key to serve a request on it (`GET /internal/ai/keys`). Actor = the
   // calling service; details = the provider name only, never key material.
   'org.ai-key.read',
+  // An org admin tested a BYOK key (`POST /organization/ai-config/test`): one
+  // minimal provider call. Details = provider, region (Bedrock), model, source
+  // (`given` | `saved`) and result — never key material.
+  'ai.key.test',
 ] as const;

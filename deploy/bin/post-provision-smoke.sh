@@ -32,11 +32,17 @@
 #      halves (pipeline-bootstrap + cdk-synth) of one release, each with a signed
 #      image digest. TOOLCHAIN_NO_DEFAULT means no platform default was ever set
 #      (init-platform.sh sets it), so every pipeline synth would fail.
+#   5. Platform model — inside the ask-agent pod, with ITS env and credentials
+#      (Pod Identity on eks, the instance role on ec2, .env keys locally), one
+#      tiny call to the Platform model: Bedrock answers a 5-token prompt on the
+#      first profile. AccessDenied (no or a
+#      wrong Bedrock grant) and a model not enabled in the Bedrock console WARN
+#      with the fix. SKIP when PLATFORM_MODEL_ENABLED=false.
 #
 # Env: NAMESPACE, PB_SMOKE_KUBECTL (default `kubectl`; ec2 passes
 # `sudo -u minikube kubectl`), SMOKE_EMAIL_TO | ALERT_EMAIL, SLACK_CRITICAL_WEBHOOK_URL /
 # SLACK_WARNING_WEBHOOK_URL (only to decide whether Slack is configured),
-# SMOKE_SKIP=alert,email,netpol,toolchain (comma list) to skip checks,
+# SMOKE_SKIP=alert,email,netpol,toolchain,platform-model (comma list) to skip checks,
 # SMOKE_TOOLCHAIN_ORG (default pb-smoke-toolchain) — the synthetic org resolved for.
 
 set -uo pipefail
@@ -218,18 +224,60 @@ process.exit(0);"
   esac
 }
 
+# ---- 5. Platform model ------------------------------------------------------
+# One call from ask-agent, the service Ask runs in. The SDKs are ai-core's own
+# dependencies, resolved from ai-core's location (pnpm does not hoist them).
+pb_smoke_platform_model() {
+  local js out
+  _ready ask-agent || return 0
+  js="const env = process.env;
+if (env.PLATFORM_MODEL_ENABLED !== 'true') { console.log('DISABLED'); process.exit(0); }
+const { createRequire } = await import('node:module');
+const req = createRequire(import.meta.resolve('@pipeline-builder/ai-core'));
+const line = (s) => String(s).replace(/\\s+/g, ' ').slice(0, 300);
+try {
+  const profile = (env.AI_BEDROCK_PROFILES || '').split(',')[0].trim();
+  if (!profile) { console.log('ERR no AI_BEDROCK_PROFILES in the ask-agent env'); process.exit(0); }
+  const { generateText } = await import(req.resolve('ai'));
+  const { createAmazonBedrock } = await import(req.resolve('@ai-sdk/amazon-bedrock'));
+  const bedrock = createAmazonBedrock({ region: env.AWS_REGION });
+  const r = await generateText({ model: bedrock(profile), prompt: 'Reply with OK.', maxOutputTokens: 5, maxRetries: 0 });
+  console.log(['OK', 'bedrock', profile, r.text ? 'text' : 'empty'].join(' '));
+} catch (e) {
+  const m = line((e.name || 'Error') + ': ' + (e.message || e));
+  if (/AccessDenied|not authorized/i.test(m)) console.log('DENIED ' + m);
+  else if (/access to the model|not enabled|model identifier is invalid|ResourceNotFound|use case details/i.test(m)) console.log('NOTENABLED ' + m);
+  else console.log('ERR ' + m);
+}
+process.exit(0);"
+  out=$(_exec ask-agent node --input-type=module -e "$js" 2>&1 | tail -1)
+  case "$out" in
+    DISABLED)
+      skip "Platform model — PLATFORM_MODEL_ENABLED=false (organizations use their own keys)" ;;
+    'OK bedrock '*)
+      pass "Platform model — Bedrock answered on $(printf '%s' "$out" | awk '{print $3}')" ;;
+    'DENIED '*)
+      warn "Platform model — Bedrock AccessDenied: the services' Bedrock grant is missing or does not cover the profile (eks: setup.sh --from-phase 4 --to-phase 5; ec2: the stack's BedrockProfiles). ${out#DENIED }" ;;
+    'NOTENABLED '*)
+      warn "Platform model — the model is not enabled for this account: enable the Anthropic models in the Bedrock console (Model access) in AWS_REGION. ${out#NOTENABLED }" ;;
+    *)
+      warn "Platform model — the probe failed: $out" ;;
+  esac
+}
+
 echo ""
 echo "=== Post-provision smoke checks ($MODE) ==="
 case "$SKIP" in *,alert,*) skip "alert delivery (SMOKE_SKIP)" ;; *) pb_smoke_alert ;; esac
 case "$SKIP" in *,email,*) skip "email (SMOKE_SKIP)" ;; *) pb_smoke_email ;; esac
 case "$SKIP" in *,toolchain,*) skip "toolchain (SMOKE_SKIP)" ;; *) pb_smoke_toolchain ;; esac
+case "$SKIP" in *,platform-model,*) skip "Platform model (SMOKE_SKIP)" ;; *) pb_smoke_platform_model ;; esac
 if [ "$MODE" = k8s ]; then
   case "$SKIP" in *,netpol,*) skip "network policy (SMOKE_SKIP)" ;; *) pb_probe_denied_connection ;; esac
 fi
 echo "  smoke: ${PASS} passed, ${WARN} warning(s), ${SKIPPED} skipped"
 if [ "$PASS" -eq 0 ] && [ "$WARN" -eq 0 ]; then
   # Every check opted out. That is NOT a green run — it proves nothing about
-  # alert delivery, email or NetworkPolicy enforcement, so say so rather than
+  # alert delivery, email, the Platform model or NetworkPolicy enforcement, so say so rather than
   # let "0 passed, 0 warning(s)" read like a clean bill of health.
   echo "  NOTE: no smoke check actually ran (all ${SKIPPED} skipped) — nothing was verified." >&2
 fi

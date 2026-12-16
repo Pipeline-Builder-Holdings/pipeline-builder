@@ -19,6 +19,26 @@ const withRetry = (status: number, message: string, retryAfter?: number) => {
 };
 
 describe('formatAIError', () => {
+  it('a 409 AI_PROVIDER_REQUIRED keeps the server\'s sentence (choose a provider and key)', () => {
+    const msg = 'The platform model is off right now (back at 07:45 EST) — choose an AI provider and key.';
+    expect(formatAIError(new ApiError(msg, 409, 'AI_PROVIDER_REQUIRED', { resumesAt: '2026-12-15T12:45:00.000Z' }), 'x')).toBe(msg);
+    // Without a sentence: what to do, and when the platform model is back.
+    const bare = formatAIError(new ApiError('', 409, 'AI_PROVIDER_REQUIRED', { resumesAt: '2026-12-15T12:45:00.000Z' }), 'x');
+    expect(bare).toMatch(/^Choose an AI provider and key\. The platform model is back /);
+  });
+
+  it('a 503 PLATFORM_MODEL_SCHEDULED_OFF says when it is back and to choose a provider — never "try again in a moment"', () => {
+    const err = new ApiError('The platform model runs 07:45-17:00 EST and is off right now; back at 07:45', 503, 'PLATFORM_MODEL_SCHEDULED_OFF', { resumesAt: '2026-12-15T12:45:00.000Z' });
+    const msg = formatAIError(err, 'x');
+    expect(msg).toBe('The platform model runs 07:45-17:00 EST and is off right now; back at 07:45. Choose an AI provider and key to continue now.');
+    expect(msg).not.toMatch(/Try again in a moment/);
+  });
+
+  it('an SSE error frame keeps its details, like an HTTP refusal', () => {
+    const err = streamEventError({ type: 'error', message: 'off', code: 'PLATFORM_MODEL_SCHEDULED_OFF', status: 503, details: { resumesAt: '2026-12-15T12:45:00.000Z' } });
+    expect(err.details).toEqual({ resumesAt: '2026-12-15T12:45:00.000Z' });
+  });
+
   it('says AI is turned off for an AI_DISABLED refusal', () => {
     const err = new ApiError('AI features are turned off', 403, 'AI_DISABLED');
     expect(isAIDisabledError(err)).toBe(true);
@@ -26,7 +46,7 @@ describe('formatAIError', () => {
   });
 
   it('shows the server\'s sentence for an unusable model answer (AI_OUTPUT_INVALID), with our own when it sent none', () => {
-    const named = new ApiError("The answer from the AI model (qwen2.5:7b) didn't match the pipeline format. Choose a larger or more capable model and try again.", 502, 'AI_OUTPUT_INVALID');
+    const named = new ApiError("The answer from the AI model (us.anthropic.claude-haiku-5-5) didn't match the pipeline format. Choose a larger or more capable model and try again.", 502, 'AI_OUTPUT_INVALID');
     expect(formatAIError(named, 'Failed to generate pipeline from URL')).toBe(named.message);
     const bare = new ApiError('', 502, 'AI_OUTPUT_INVALID');
     expect(formatAIError(bare, 'Failed to generate pipeline from URL')).toMatch(/not a usable result.*larger or more capable model/);
@@ -65,15 +85,25 @@ describe('streamEventError', () => {
 });
 
 describe('AIServedBy', () => {
-  it('names the model and provider that ANSWERED, any failover, and the token cost', () => {
+  it('names the model and provider that ANSWERED and the token cost', () => {
     render(<AIServedBy
-      servedBy={{ provider: 'anthropic', model: 'claude-sonnet-5-5', fallbackFrom: 'openai' }}
+      servedBy={{ provider: 'anthropic', model: 'claude-sonnet-5-5' }}
       usage={{ inputTokens: 1200, outputTokens: 300, cachedInputTokens: 1000 }}
     />);
     const line = screen.getByTestId('ai-served-by').textContent ?? '';
     expect(line).toContain('Claude Sonnet 5.5 (Anthropic)');
-    expect(line).toContain('OpenAI was unavailable, so it failed over');
+    expect(line).not.toMatch(/failed over/);
     expect(line).toContain('1,500 tokens (1,000 cached)');
+  });
+
+  it('names the Platform model as such, with its Bedrock profile\'s model name', () => {
+    render(<AIServedBy servedBy={{ provider: 'platform-bedrock', model: 'eu.anthropic.claude-haiku-5-5' }} />);
+    expect(screen.getByTestId('ai-served-by')).toHaveTextContent('Answered by Claude Haiku 5.5 (Platform model)');
+  });
+
+  it('names a BYOK Amazon Bedrock answer by its catalog name', () => {
+    render(<AIServedBy servedBy={{ provider: 'amazon-bedrock', model: 'anthropic.claude-sonnet-5-5' }} />);
+    expect(screen.getByTestId('ai-served-by')).toHaveTextContent('Answered by Claude Sonnet 5.5 (Amazon Bedrock)');
   });
 
   it('adds the Ask turn\'s tool-generation tokens to the total and names the AI calls charged', () => {

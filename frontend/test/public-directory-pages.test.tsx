@@ -52,9 +52,9 @@ beforeEach(() => {
 });
 afterEach(() => { global.fetch = realFetch; });
 
-function ctx(over: { query?: Record<string, string>; params?: Record<string, string> } = {}) {
+function ctx(over: { query?: Record<string, string>; params?: Record<string, string>; headers?: Record<string, string> } = {}) {
   const res = fakeRes();
-  const c = { query: over.query ?? {}, params: over.params ?? {}, res, req: { headers: { authorization: 'Bearer viewer-token', cookie: 'refresh=x' } } };
+  const c = { query: over.query ?? {}, params: over.params ?? {}, res, req: { headers: { authorization: 'Bearer viewer-token', cookie: 'refresh=x', ...over.headers } } };
   return { c: c as unknown as GetServerSidePropsContext, res };
 }
 
@@ -437,5 +437,37 @@ describe('/plugins/[publisher]/[name] — Supply chain', () => {
     const v = detail().versions.find((x) => !x.yanked)!;
     expect(screen.getByRole('link', { name: `Download the SBOM for version ${v.version}` }))
       .toHaveAttribute('href', `/api/public/plugins/pipeline-builder/trivy/versions/${v.version}/sbom`);
+  });
+});
+
+describe('a per-request CSP nonce is never shared through a public cache', () => {
+  // proxy.ts stamps a fresh nonce on every document. A shared cache holding
+  // that HTML would hand the same nonce to every visitor for up to 11 minutes,
+  // so anyone could read it and use it to run an injected script.
+  const nonced = { 'x-nonce': 'bm9uY2Utb25lLXR3by10aHJlZQ==' };
+  const pages = [
+    ['/plugins', () => directoryGssp(ctxN({}))],
+    ['/plugins/category/security', () => categoryGssp(ctxN({ params: { category: 'security' } }))],
+    ['/plugins/pipeline-builder/trivy', () => pluginGssp(ctxN({ params: { publisher: 'pipeline-builder', name: 'trivy' } }))],
+  ] as const;
+  let lastRes: ReturnType<typeof fakeRes>;
+  function ctxN(over: { params?: Record<string, string> }) {
+    const { c, res } = ctx({ ...over, headers: nonced });
+    lastRes = res;
+    return c;
+  }
+
+  it.each(pages)('%s: carrying a nonce, it is cacheable only privately', async (_path, run) => {
+    fetchMock.mockImplementation(async (url: unknown) => {
+      const u = String(url);
+      if (u.includes('/categories')) return jsonResponse(200, { categories: [{ id: 'security', count: 3, top: [card()] }] });
+      if (/\/api\/public\/plugins\/[^/?]+\/[^/?]+$/.test(u)) return jsonResponse(200, { listing: detail() });
+      return jsonResponse(200, searchResult([card()]));
+    });
+    const out = await run();
+    expect(out).toHaveProperty('props');
+    const cc = String(lastRes.headers['cache-control']);
+    expect(cc).toMatch(/\bprivate\b/);
+    expect(cc).not.toMatch(/\bpublic\b|s-maxage/);
   });
 });

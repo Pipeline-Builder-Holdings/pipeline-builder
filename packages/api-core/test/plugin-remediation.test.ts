@@ -12,7 +12,6 @@ import {
   effectiveLibraryUpgradeLevel,
   GRYPE_PACKAGE_TYPE_CATALOG,
   GRYPE_PACKAGE_TYPES,
-  isPipelineRemediationElection,
   isPluginRemediationMode,
   isPluginRemediationStage,
   isRemediationTarget,
@@ -21,6 +20,8 @@ import {
   ACTIVE_BUILD_REMEDIATION_STAGES,
   PLUGIN_REMEDIATION_STAGE_LABELS,
   PLUGIN_REMEDIATION_STAGES,
+  pluginRemediationApprovedJobId,
+  pluginRemediationIdOfJobId,
   pluginRemediationJobId,
   remediationExportKey,
   remediationPatchedSourceKey,
@@ -392,8 +393,12 @@ describe('stages and guards', () => {
     expect(isPluginRemediationStage('rejected')).toBe(false);
     expect(isPluginRemediationMode('apply')).toBe(true);
     expect(isTeamRemediationRollout('inherit')).toBe(true);
-    expect(isPipelineRemediationElection('sometimes')).toBe(false);
     expect(pluginRemediationJobId('r1')).toBe('remediation-r1');
+    expect(pluginRemediationApprovedJobId('r1')).toBe('remediation-r1-approved');
+    expect(pluginRemediationIdOfJobId(pluginRemediationJobId('r1'))).toBe('r1');
+    expect(pluginRemediationIdOfJobId(pluginRemediationApprovedJobId('r1'))).toBe('r1');
+    expect(pluginRemediationIdOfJobId('remediation-')).toBeNull();
+    expect(pluginRemediationIdOfJobId('build-42')).toBeNull();
   });
 });
 

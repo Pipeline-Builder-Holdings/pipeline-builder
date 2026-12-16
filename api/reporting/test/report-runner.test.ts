@@ -42,6 +42,11 @@ const store = {
 
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock());
 
+const mockObserve = jest.fn<AnyFn>();
+jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', {
+  observe: (...a: unknown[]) => mockObserve(...a),
+}));
+
 class FakeReportingService {
   marker = 'the-real-source';
   async getSuccessRate(): Promise<string> { return this.marker; }
@@ -162,6 +167,15 @@ describe('composeRun', () => {
     const result = await composeRun({ definition: definition(), features: ['stakeholder_reports'] });
     expect(result).toMatchObject({ ok: true, reused: false });
     expect(store.completeRun).toHaveBeenCalledWith('acme', 'run-1', { sections: [], period: {} });
+  });
+
+  it('records the compose duration by cadence and trigger, and not for a failed compose', async () => {
+    await composeRun({ definition: definition(), features: ['stakeholder_reports'], trigger: 'schedule' });
+    expect(mockObserve).toHaveBeenCalledWith('report_compose_duration_seconds', { cadence: 'weekly', trigger: 'schedule' }, expect.any(Number));
+    mockObserve.mockClear();
+    mockCompose.mockRejectedValueOnce(new Error('statement timeout'));
+    await composeRun({ definition: definition(), features: [] });
+    expect(mockObserve).not.toHaveBeenCalled();
   });
 
   it('passes the definition\'s timezone, week start and features to the composer', async () => {

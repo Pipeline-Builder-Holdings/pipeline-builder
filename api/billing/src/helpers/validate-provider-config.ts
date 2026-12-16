@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { BILLING_INTERVALS, createLogger } from '@pipeline-builder/api-core';
+import { BILLING_INTERVALS, createLogger, type BillingProvider } from '@pipeline-builder/api-core';
 import { setGauge } from '@pipeline-builder/api-server';
 import { getBillingConfig } from '../config/billing-config.js';
 import { config } from '../config.js';
@@ -30,7 +30,7 @@ export const REASONS = {
  * told apart from one that was never evaluated, and "absent" is the state a broken
  * deploy is in too. Writing both values makes `> 0` an unambiguous alert.
  */
-function report(provider: string, reason: string, bad: boolean): void {
+function report<P extends keyof typeof REASONS>(provider: P, reason: (typeof REASONS)[P][number], bad: boolean): void {
   setGauge('billing_provider_config_incomplete', { provider, reason }, bad ? 1 : 0);
 }
 
@@ -51,11 +51,7 @@ function report(provider: string, reason: string, bad: boolean): void {
  * of a pod that started days ago.
  */
 export function validateProviderConfig(): void {
-  if (config.billingProvider === 'stripe') {
-    validateStripe();
-  } else if (config.billingProvider === 'aws-marketplace') {
-    validateMarketplace();
-  }
+  PROVIDER_CHECKS[config.billingProvider]?.();
 }
 
 function validateStripe(): void {
@@ -148,3 +144,10 @@ function validateMarketplace(): void {
     logger.warn('BILLING_METERING_ENABLED is on but AWS_MARKETPLACE_DIMENSION_PRICE_MAP is empty — usage-credit drawdown cannot value any dimension, so credits will never reduce the AWS bill');
   }
 }
+
+/** The boot check per provider; the stub has no configuration to check. */
+const PROVIDER_CHECKS = {
+  'stub': null,
+  'stripe': validateStripe,
+  'aws-marketplace': validateMarketplace,
+} satisfies Record<BillingProvider, (() => void) | null>;

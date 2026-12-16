@@ -99,9 +99,9 @@ export default function PlatformSettingsPage() {
   // var an operator would set to change it, so the page doubles as a
   // deploy-time reference.
   // NESTED reads are each guarded. The `summary ?` test below proves only that
-  // the object arrived — a response missing `rls` or `encryption` (an older
-  // platform, a narrowed payload) used to throw inside render and white-screen
-  // the entire settings page, taking the other sections with it. A missing value
+  // the object arrived — a response missing `rls` or `encryption` (a narrowed
+  // payload) must not throw inside render and white-screen the entire settings
+  // page, taking the other sections with it. A missing value
   // reads as an em dash, which is honest: the page's job is to report what the
   // deploy set, and "we could not read it" is a real answer.
   const rows: SettingRow[] = summary ? [

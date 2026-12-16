@@ -5,6 +5,33 @@ import type { ApiCore } from '../core';
 import type { ApiResponse, OrgAIConfig } from '@/types';
 
 /**
+ * The `PUT /organization/ai-config` body: a key per BYOK provider id (`null` or
+ * `''` removes it), the Amazon Bedrock key's region, and/or the org's AI switch.
+ */
+export interface OrgAIConfigUpdate {
+  [provider: string]: string | null | boolean | OrgAIConfigUpdate['regions'] | undefined;
+  regions?: { 'amazon-bedrock'?: string | null };
+  aiEnabled?: boolean;
+}
+
+/** The `POST /organization/ai-config/test` body. */
+export interface OrgAIKeyTest {
+  provider: string;
+  /** Omitted: test the org's saved key for `provider`. */
+  apiKey?: string;
+  /** The Amazon Bedrock region to test the key in. */
+  region?: string;
+  model?: string;
+}
+
+/** A key that worked: the provider and the model the check called. */
+export interface OrgAIKeyTestResult {
+  ok: true;
+  provider: string;
+  model: string;
+}
+
+/**
  * Org settings that are neither identity nor security policy: the AI
  * provider configuration, the setup-guide popup state, and the org's support
  * contacts.
@@ -16,15 +43,31 @@ export function organizationSettingsApi(core: ApiCore) {
       return core.request<ApiResponse<OrgAIConfig>>('/api/organization/ai-config', { signal: opts?.signal });
     },
 
-    /** Update org AI provider keys (`provider: key | null`) and/or the org's AI
-     *  switch (`aiEnabled`). Step-up-gated server-side (persists provider secrets,
-     *  and turns AI on/off for the whole org), so the caller forwards a
-     *  `stepUpToken` obtained via StepUpModal. */
-    updateOrgAIConfig: async (data: { aiEnabled?: boolean } & Record<string, string | boolean | null | undefined>, stepUpToken?: string) => {
+    /** Update org AI provider keys (`provider: key | null`), the Amazon Bedrock
+     *  key's region (`regions['amazon-bedrock']`, required with a Bedrock key)
+     *  and/or the org's AI switch (`aiEnabled`). Step-up-gated server-side
+     *  (persists provider secrets, and turns AI on/off for the whole org), so the
+     *  caller forwards a `stepUpToken` obtained via StepUpModal. */
+    updateOrgAIConfig: async (data: OrgAIConfigUpdate, stepUpToken?: string) => {
       return core.request<ApiResponse<OrgAIConfig>>('/api/organization/ai-config', {
         method: 'PUT',
         body: JSON.stringify(data),
         headers: core.stepUpHeader(stepUpToken),
+      });
+    },
+
+    /**
+     * POST /organization/ai-config/test — check a key against its provider
+     * with one minimal call (`org_settings:write`, rate-limited per org, no
+     * quota charge). Without `apiKey` the org's SAVED key for `provider` is
+     * tested (with `region`, an Amazon Bedrock region to try it in). Answers
+     * `{ ok, provider, model }`; a rejected key is a 422 `AI_KEY_INVALID`, an
+     * unreachable or throttling provider a 502 `AI_PROVIDER_UNAVAILABLE`.
+     */
+    testOrgAIKey: async (body: OrgAIKeyTest) => {
+      return core.request<ApiResponse<OrgAIKeyTestResult>>('/api/organization/ai-config/test', {
+        method: 'POST',
+        body: JSON.stringify(body),
       });
     },
 

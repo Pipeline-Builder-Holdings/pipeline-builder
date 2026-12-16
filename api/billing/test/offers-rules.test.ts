@@ -312,6 +312,18 @@ describe('chooseOffer — the SLOT is the scarce resource', () => {
     expect(d).toMatchObject({ chosen: null, reason: 'held_better_offer' });
   });
 
+  it('does NOT hold for a future candidate that is itself negative-EV: nothing better is coming', () => {
+    // A hold claims a BETTER offer is coming; a future candidate that would be
+    // refused as negative-EV when it arrives vindicates nothing, so the account
+    // is recorded as negative_ev, the reason it was actually not offered.
+    const weak: OfferCandidate = { offerType: 'pack', valueCents: 100, probability: 0.1, rationale: [] };
+    const weakLater: OfferCandidate = { offerType: 'upgrade', valueCents: 200, probability: 0.1, rationale: [], availableAt: inDays(10) };
+    expect(chooseOffer({ candidates: [weak, weakLater], annoyanceCostCents: 5_000, now }))
+      .toEqual({ chosen: null, reason: 'negative_ev' });
+    expect(chooseOffer({ candidates: [weakLater], annoyanceCostCents: 5_000, now }))
+      .toEqual({ chosen: null, reason: 'negative_ev' });
+  });
+
   it('is DETERMINISTIC on a tie, because variance is what a customer catches you at', () => {
     const a: OfferCandidate = { offerType: 'pack', valueCents: 10_000, probability: 0.5, rationale: [] };
     const b: OfferCandidate = { offerType: 'compose', valueCents: 10_000, probability: 0.5, rationale: [] };

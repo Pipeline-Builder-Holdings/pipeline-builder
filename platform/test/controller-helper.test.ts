@@ -47,6 +47,7 @@ const {
   getAdminContext,
   requireAdminContext,
   handleControllerError,
+  requireMemberManagementScope,
 } = await import('../src/helpers/controller-helper.js');
 const { toOrgId } = await import('../src/helpers/org-id.js');
 
@@ -133,6 +134,19 @@ describe('controller-helper', () => {
       const res = mockRes();
       expect(requireSystemAdmin(mockReq(), res)).toBe(false);
       expect(mockSendError).toHaveBeenCalledWith(res, 401, 'Authentication required');
+    });
+  });
+
+  describe('requireMemberManagementScope', () => {
+    it('scopes a token carrying a mixed-case org id to the lowercase org id', () => {
+      const mixed = 'AbCdEf0123456789AbCdEf01';
+      expect(requireMemberManagementScope(mockReq({ role: 'admin', organizationId: mixed, sub: 'u1' }), mockRes()))
+        .toEqual({ isSuperAdmin: false, orgId: mixed.toLowerCase() });
+    });
+
+    it('keeps an org id normalizeOrgId cannot read as it is', () => {
+      expect(requireMemberManagementScope(mockReq({ role: 'admin', organizationId: 'org-1', sub: 'u1' }), mockRes()))
+        .toEqual({ isSuperAdmin: false, orgId: 'org-1' });
     });
   });
 

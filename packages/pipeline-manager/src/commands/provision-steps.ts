@@ -22,7 +22,7 @@ import {
 } from '../agent/targets.js';
 import { TOOLS_DIR, fetchTool, isFetchable } from '../agent/tools.js';
 import { matchIssues } from '../agent/troubleshoot.js';
-import { shellQuote } from '../config/cli.constants.js';
+import { cliEnv, shellQuote } from '../config/cli.constants.js';
 import { ValidationError } from '../utils/error-handler.js';
 import { printSection, printKeyValue, printInfo, printWarning, printError, printSuccess } from '../utils/output-utils.js';
 
@@ -50,8 +50,44 @@ import { printSection, printKeyValue, printInfo, printWarning, printError, print
  *   - `manual` — don't self-init; surface the exact step for you to run yourself.
  *   - `skip`   — don't initialize at all (no register, no loads).
  */
-export type InitMode = 'auto' | 'manual' | 'skip';
-export const INIT_MODES: readonly InitMode[] = ['auto', 'manual', 'skip'];
+export const INIT_MODES = ['auto', 'manual', 'skip'] as const;
+export type InitMode = (typeof INIT_MODES)[number];
+
+/** All of stdin, as text. */
+async function readAllStdin(): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk as Buffer));
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+/**
+ * The admin credentials `provision` forwards to register, as env. The password comes
+ * from `--admin-password-stdin` (the first line of stdin), else `--admin-password`
+ * (warned: it lands in shell history and `ps`), else PLATFORM_PASSWORD.
+ */
+export async function resolveAdminEnv(
+  options: { adminEmail?: unknown; adminPassword?: unknown; adminPasswordStdin?: unknown },
+  env: NodeJS.ProcessEnv = process.env,
+  readStdin: () => Promise<string> = readAllStdin,
+  warn: (message: string) => void = printWarning,
+): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  if (typeof options.adminEmail === 'string') out.PLATFORM_IDENTIFIER = options.adminEmail;
+  const fromFlag = typeof options.adminPassword === 'string' ? options.adminPassword : undefined;
+  if (options.adminPasswordStdin === true) {
+    if (fromFlag !== undefined) throw new ValidationError('Use --admin-password or --admin-password-stdin, not both.');
+    const line = (await readStdin()).split(/\r?\n/)[0]?.trim() ?? '';
+    if (!line) throw new ValidationError('--admin-password-stdin read an empty password from stdin.');
+    out.PLATFORM_PASSWORD = line;
+  } else if (fromFlag !== undefined) {
+    warn('Passing --admin-password on the command line can expose it via shell history and ps; prefer PLATFORM_PASSWORD or --admin-password-stdin.');
+    out.PLATFORM_PASSWORD = fromFlag;
+  } else {
+    const fromEnv = cliEnv('PLATFORM_PASSWORD', env);
+    if (fromEnv) out.PLATFORM_PASSWORD = fromEnv;
+  }
+  return out;
+}
 
 /**
  * Resolve the init mode from `--init <mode>`, defaulting to `auto` when the flag is absent.

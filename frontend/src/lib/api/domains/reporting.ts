@@ -27,8 +27,8 @@ export type LeadTimeGap = 'no_token' | 'rate_limited' | 'unsupported_source' | '
  */
 export interface DoraEnvMetrics {
   environment: string;
-  /** Successful deploy-stage executions in the window (+ per-day rate). */
-  /** `n` = successful deployments (the sample the band needs ≥ MIN_DORA_SAMPLE of). */
+  /** Successful deploy-stage executions in the window (+ per-day rate). `n` = successful
+   *  deployments (the sample the band needs ≥ MIN_DORA_SAMPLE of). */
   deploymentFrequency: { deployments: number; perDay: number; level: DoraLevel; n: number };
   /**
    * Measured commit→deploy lead time. `medianSeconds` null = "unknown" (commit
@@ -178,6 +178,8 @@ interface IngestHealth {
   forwarded: number | null;
   /** Cumulative events dropped — non-zero means data loss upstream of the reports. */
   dropped: number | null;
+  /** Events the ingest refused (and the forwarder dropped) since its previous heartbeat. */
+  refused?: number | null;
 }
 
 /**

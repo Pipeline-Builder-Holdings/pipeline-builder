@@ -34,7 +34,8 @@ export interface DataTableProps<T> {
     description: ReactNode;
     action?: ReactNode;
   };
-  getRowKey?: (item: T, index: number) => string;
+  /** A stable key per row (its id): the table sorts, so an index key would hand one row's state to another. */
+  getRowKey: (item: T, index: number) => string;
   animated?: boolean;
   animationDelay?: number;
   maxAnimationDelay?: number;
@@ -352,7 +353,7 @@ export function DataTable<T>({
                 ? Math.min(i * animationDelay, maxAnimationDelay)
                 : i * animationDelay;
 
-              const key = getRowKey ? getRowKey(item, i) : String(i);
+              const key = getRowKey(item, i);
 
               // When a row is clickable, expose it to keyboard + assistive tech:
               // focusable and activatable with Enter/Space (mouse-only onClick

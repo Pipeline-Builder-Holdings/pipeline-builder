@@ -1,21 +1,18 @@
-import { FormSecurityGroupConfig } from '@/types/form-types';
+import type { FormSecurityGroupConfig, FormSecurityGroupType } from '@/types/form-types';
 import { useId } from 'react';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { Checkbox } from '@/components/ui/Checkbox';
 import StringArrayEditor from './StringArrayEditor';
 
-/** How the security group is specified. */
-type SecurityGroupType = 'none' | 'securityGroupIds' | 'securityGroupLookup';
-
 /** Props for {@link SecurityGroupEditor}. */
 interface SecurityGroupEditorProps {
   /** Currently selected security group configuration strategy. */
-  securityGroupType: SecurityGroupType;
+  securityGroupType: FormSecurityGroupType;
   /** Current security group configuration values. */
   securityGroup: FormSecurityGroupConfig;
   /** Callback when the security group type selector changes. */
-  onTypeChange: (type: SecurityGroupType) => void;
+  onTypeChange: (type: FormSecurityGroupType) => void;
   /** Callback when any security group configuration field changes. */
   onSecurityGroupChange: (sg: FormSecurityGroupConfig) => void;
   /** Whether all inputs should be disabled. */
@@ -42,7 +39,7 @@ export default function SecurityGroupEditor({
         <Select
           id={`${uid}-security-group-type`}
           value={securityGroupType}
-          onChange={(e) => onTypeChange(e.target.value as SecurityGroupType)}
+          onChange={(e) => onTypeChange(e.target.value as FormSecurityGroupType)}
           disabled={disabled}
         >
           <option value="none">None</option>

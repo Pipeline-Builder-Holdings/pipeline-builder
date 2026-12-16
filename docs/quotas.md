@@ -20,7 +20,7 @@ How every service meters and enforces the per-period call budgets — `apiCalls`
 - **Cheap on the hot path.** Checks are cached per pod for a few seconds and time out fast (fail open); increments are summed per pod and sent once a second; the usage ledger stores hourly buckets, not one row per call.
 - **The console doesn't spend your budget by itself.** A short, fixed list of polling reads (session bootstrap, the unread badge, SSE tickets…) is exempt — see [Exempt routes](#exempt-routes).
 - **Machine ingest is metered, never refused.** CI telemetry and incident webhooks count toward `automationCalls` but are never dropped for quota.
-- **AI calls are charged only on the platform's key.** A call served by the org's own provider key or the caller's request key (BYOK) spends no `aiCalls` — it is still recorded, with its model and tokens. See [AI calls](#ai-calls).
+- **AI calls are charged only on the Platform model.** A call served by the org's own provider key or the caller's request key (BYOK) spends no `aiCalls` — it is still recorded, with its model and tokens. See [AI calls](#ai-calls).
 - **Registry storage is the one quota that does not reset.** It is a level, not a per-period allowance: it stays used until you free space or add capacity, and at the cap `docker push` is refused while existing images stay pullable. Usage counts each distinct image **layer once**, so publishing another version of a plugin costs little. See [Registry storage](#registry-storage).
 - **Coverage is enforced by a test, not a convention.** Each service's route-coverage test fails on an unmetered or unchecked user route, and on any route metered twice.
 
@@ -59,6 +59,7 @@ Both halves skip the same requests (api-core `callQuotaExemption`), so the gate 
 - **Check cache.** Each pod reuses a check reading per (org, quota type): an *allowed* reading for `QUOTA_CHECK_CACHE_TTL_MS` (5 s), and only while the pod has passed fewer requests on it than the reading had headroom for; a *denied* reading until the period resets, capped at `QUOTA_CHECK_DENIED_CACHE_MS` (60 s) so an upgrade, a bundle or an operator reset is honoured within a minute. The trade is bounded staleness: a few requests per pod per TTL may pass after the counter fills. They are served, recorded as **overshoot**, and never counted past the cap.
 - **Fast timeout.** A check read gets `QUOTA_CHECK_TIMEOUT_MS` (300 ms) and no retry, then fails open (counted on `quota_fail_open_total`, which alerts). `storageBytes` keeps the longer budget — it is a measured read behind the registry's fail-closed push gate.
 - **Batched increments.** The meter does not call the quota service per request. Each pod sums units per (org, quota type, principal, key, route, pipeline) and every `QUOTA_INCREMENT_FLUSH_MS` (1 s) sends **one** metered increment per (org, quota type). The quota service applies it atomically against the (pooled) cap with **partial admission**: the counter moves by as much as fits and never past the cap; the remainder is recorded as `overshoot`. The counter can lag real usage by up to one flush interval. The buffer is bounded (`QUOTA_INCREMENT_BUFFER_MAX` groups — reaching it flushes early; only while a flush is in flight is a new group dropped, counted on `quota_increment_dropped_total`). A failed flush is counted on `quota_increment_failures_total` and not retried (it may have landed). Graceful shutdown flushes after the HTTP server drains. Reservations (`aiCalls`, `pipelines`, `plugins`, …) stay synchronous — they need the answer before the work runs.
+- **Refunds are retried once and never silent.** When the work a reservation gated fails, the slot is given back with `POST /quotas/:orgId/decrement`. Each refund carries its own `Idempotency-Key`, so the client retries it once on no answer or a 5xx and the quota service replays the first answer to a retry whose original landed (one refund, never two). A refund that still fails is counted on `quota_decrement_failures_total{reason,quotaType}` (alert `QuotaDecrementFailures`); the slot then stays charged until the period resets.
 
 ### Automation calls
 
@@ -105,6 +106,8 @@ The console makes these calls on every page load or on a timer. Metering them wo
 | `GET /messages/unread/count` | Sidebar badge, polled every 30s when the live channel is down |
 | `POST /messages/notifications/ticket` | SSE ticket, re-minted on every reconnect |
 | `POST /reports/execution/stream/ticket` | SSE ticket, re-minted on every reconnect |
+| `GET /ask-agent/providers` | The Ask panel's provider picker, read every time the drawer opens; no model call |
+| `GET /ask-agent/availability` | The Ask panel's availability probe, every drawer open; no model call (capped per user) |
 
 The quota banner's own poll (`GET /quotas`, every 60s) needs no entry: the quota service meters nothing.
 
@@ -291,11 +294,11 @@ Crossing 80% and 100% of a budget sends one notice per quota per period to the a
 
 `aiCalls` is a **reservation** quota: every AI surface — Ask how-to (`feature: ask`), an Ask agent turn (`agent`), an agent tool that generates in-process (`agent-tool:propose_template`), pipeline and plugin generation (`pipeline-generate`, `plugin-generate`) and stakeholder-report summaries (`report-summary`) — goes through one helper (api-server `withAiCallReservation` / `reserveAiCallSlot`) that:
 
-1. **Resolves the model first.** Whose key serves the call decides the charge, so the selection (request key › org key › platform key) happens before any reservation; an AI-off org or an unloadable org key fails here with nothing reserved.
+1. **Resolves the model first.** Whose key serves the call decides the charge, so the selection happens before any reservation: a request that names a provider uses the key it sends or else the organization's saved key for that provider, and a request that names none uses the Platform model. An AI-off org, an unloadable org key, a request naming no provider while the Platform model is disabled or outside its window (`409 AI_PROVIDER_REQUIRED`), or one naming the Platform model outside its window (`503 PLATFORM_MODEL_SCHEDULED_OFF`) fails here with nothing reserved.
 2. **Waives the slot** when the call costs the platform nothing — the call is still audited (`quota.slot: "waived"`, `waived: byok | impersonation | unweighted`), counted on `ai_quota_waived_total{feature,reason}`, and recorded in the usage ledger with zero units, its model, key source and tokens:
    - **BYOK** — `keySource` `org` or `request`: the customer pays the provider. The route's ordinary `apiCalls` is still charged.
    - **Impersonation** — a sysadmin impersonation session (`impersonatorId`), mirroring the `apiCalls` exemption.
-   - **Weight 0** — the model's `AI_MODEL_WEIGHTS` weight is 0. By default that is the self-hosted OpenAI-compatible provider (`ask-model`), which runs on hardware the operator already pays for.
+   - **Weight 0** — the model's `AI_MODEL_WEIGHTS` weight is 0. No model weighs 0 unless an operator sets it.
 3. **Otherwise reserves the model's weight** in units — 1 unless `AI_MODEL_WEIGHTS` says otherwise — attributed to the route, principal, feature, model and key source. The slot is **consumed the moment the request is sent to the provider** — an abort, a timeout or a provider error after the send keeps it, because the provider bills the tokens it processed — and refunded (with the same attribution) only when the call failed before the send.
 4. **Reports the tokens after the call** (`slot.reportUsage`): a zero-unit `report` write on the quota service's internal increment route that adds `tokensIn` / `tokensOut` to the call's hourly bucket. A lost report is counted on `quota_usage_report_failures_total`; enforcement is unaffected.
 
@@ -309,9 +312,11 @@ Crossing 80% and 100% of a budget sends one notice per quota per period to the a
 |---|---|---|
 | `aiCallsPerMemberPct` (1–100) | One **person** may spend at most this percent of the account's `aiCalls` limit per period (floor of 1 call). Read from the ledger (the member's counted − refunded units this period, across the account); service accounts are exempt. | `429 AI_MEMBER_SHARE_EXCEEDED` — "You've used your share of the organization's AI calls…" |
 | `aiTokenBudget` | Platform-key tokens (in + out) the account may spend per period. Checked before each reservation against what the period's reports already summed, so a call in flight can carry the total past it once. | `429 AI_TOKEN_BUDGET_EXCEEDED` |
-| `AI_MODEL_WEIGHTS` (env) | Model-class weighting: JSON `key → integer weight` (0–100), e.g. `{"opus":3,"sonnet":1,"haiku":1}`. A key equal to the provider id wins, else the longest key contained in the model id; no match = 1. Built-in: `{"openai-compatible":0}` (override it to meter the self-hosted model). | — (a heavier call reserves more units of the same cap) |
+| `AI_MODEL_WEIGHTS` (env) | Model-class weighting: JSON `key → integer weight` (0–100), e.g. `{"opus":3,"sonnet":1,"haiku":1}`. A key equal to the provider id wins, else the longest key contained in the model id; no match = 1. There are no built-in weights. Every deploy target's `.env.example` ships `{"sonnet":3}`. | — (a heavier call reserves more units of the same cap) |
 
 Both 429s carry `Retry-After` (time to the period reset) and `details.quota` (`limit` = the share or budget, `used`, `remaining`, `resetAt`). The two controls are soft pre-checks in front of the atomic counter reservation — two concurrent calls from one member at the edge of the share can both pass, but the account cap itself stays exact. A failed read of either fails open (`quota_ai_controls_fail_open_total`).
+
+**What the Platform model costs.** With the shipped `AI_MODEL_WEIGHTS={"sonnet":3}`, a Bedrock Haiku call reserves 1 unit and a Sonnet call 3. A how-to answer is one call. An agent-routed draft reserves the turn plus each delegated generation: on Haiku, the default Bedrock model, a turn that drafts once costs 2 units and one that drafts twice (`ASK_MAX_TURN_GENERATIONS` = 2) costs 3, so the Developer tier's 20 `aiCalls` is about 10 drafts a period. A call on an organization's own key (`org` or `request`) is waived, whatever the model. `AiCallsQuotaDenialsHigh` fires when more than 20 requests an hour are refused for this quota fleet-wide.
 
 **Size bounds.** Each unit's input is bounded, so a unit can't carry an unbounded bill: Ask's client-held `history` totals at most 32,000 characters (20 messages × 8,000 each), a refinement's `previousConfig` at most 64,000 serialized characters, every model call is capped at `ASK_MAX_OUTPUT_TOKENS` / `AI_MAX_OUTPUT_TOKENS`, and one Ask agent turn may start at most `ASK_MAX_TURN_GENERATIONS` (default 2) generations that charge their own `aiCalls` slot.
 
@@ -347,7 +352,7 @@ The Quotas page shows **AI assistant usage** beside *What used this*: how much t
 | `QUOTA_INCREMENT_FLUSH_MS`, `QUOTA_INCREMENT_BUFFER_MAX` | Increment batching interval (1 s; 0 = per request) and buffer bound |
 | `QUOTA_USAGE_EVENT_RETENTION_DAYS` | Usage-ledger retention (buckets and raw rows) |
 | `QUOTA_THRESHOLD_NOTICES_ENABLED` | Inbox/email/webhook threshold notices |
-| `AI_MODEL_WEIGHTS` | `aiCalls` units per model class (default: every model 1, the self-hosted provider 0) — see [AI calls](#ai-calls) |
+| `AI_MODEL_WEIGHTS` | `aiCalls` units per model class (default: every model 1) — see [AI calls](#ai-calls) |
 
 **Adding a route.** Put it under a prefix that already mounts `apiCallsQuota`, or mount it for the new prefix. Never add a per-route `meterQuotaOnSuccess(…, 'apiCalls')` under a covered prefix — the route-coverage test fails a route metered twice. A route that genuinely must not be metered or checked needs a `QUOTA_EXCEPTIONS` entry with its reason in that service's `test/route-coverage.test.ts`; a new console-polling read belongs in `QUOTA_EXEMPT_ROUTES`. The generated route tables (`frontend/src/generated/route-table/*.json`) show each route's `quota: { metered, checked, exempt }`.
 

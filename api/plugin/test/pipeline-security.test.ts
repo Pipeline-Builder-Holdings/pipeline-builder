@@ -80,6 +80,8 @@ jest.unstable_mockModule('../src/services/ecosystem/store.js', () => ({
   elevated: async (fn: AnyFn) => fn({}),
   plugins: { publicNames: async () => ['lint'] },
 }));
+// The org purge (internal routes) reaches the resign chain; none of it runs here.
+jest.unstable_mockModule('../src/services/ecosystem/org-purge.js', () => ({ purgeOrgEcosystemFootprint: async () => ({}) }));
 jest.unstable_mockModule('../src/services/ecosystem/installs-store.js', () => ({ listingSource: { policiesForOrgs: async () => [] } }));
 const mockNotify = jest.fn<AnyFn>(async () => undefined);
 jest.unstable_mockModule('../src/services/plugin-security-notifications.js', () => ({ notifyPipelineVulnerable: (...a: unknown[]) => mockNotify(...a) }));

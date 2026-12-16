@@ -49,6 +49,10 @@ const BY_POLICY: Record<string, 'allow' | 'refuse'> = {
   'DELETE /organization/:id/idp/group-mappings/:mappingId': 'allow',
   'POST /organization/:id/members': 'allow',
   'POST /organization/:id/members/bulk-add': 'allow',
+  // Membership-granting org actions: approving a domain join request, and the
+  // domain join mode (immediate join admits everyone at the domain).
+  'POST /organization/:id/join-requests/:reqId/:decision': 'allow',
+  'PATCH /organization/:id/domains/:domainId': 'allow',
   'DELETE /organization/:id/members/:userId': 'allow',
   'PATCH /organization/:id/members/:userId/deactivate': 'allow',
   'PATCH /organization/:id/members/:userId/activate': 'allow',
@@ -105,6 +109,26 @@ describe('assurance tiers', () => {
       const entry = table.find((e) => key(e) === route)!;
       expect({ route, minAssurance: entry.minAssurance }).toEqual({ route, minAssurance: 0 });
     }
+  });
+
+  it('takes a fresh step-up to change a domain\'s join mode or delete a domain, like sharing it', () => {
+    for (const route of [
+      'PATCH /organization/:id/domains/:domainId',
+      'DELETE /organization/:id/domains/:domainId',
+      'PATCH /organization/:id/domains/:domainId/team-sharing',
+    ]) {
+      const entry = table.find((e) => key(e) === route)!;
+      expect({ route, stepUp: entry.stepUp }).toEqual({ route, stepUp: true });
+    }
+  });
+
+  it('gates the AI key test like saving the AI config, without step-up, and audits it', () => {
+    const entry = table.find((e) => key(e) === 'POST /organization/ai-config/test')!;
+    const save = table.find((e) => key(e) === 'PUT /organization/ai-config')!;
+    expect(entry).toBeDefined();
+    expect(entry.permissions).toEqual(save.permissions);
+    expect(entry.stepUp).toBe(false);
+    expect(entry.audit).toEqual(['ai.key.test']);
   });
 
   it('leaves key revocation open (the safe direction)', () => {

@@ -1,8 +1,9 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { PLATFORM_INTERNAL, createLogger, sendSuccess, getParam } from '@pipeline-builder/api-core';
+import { PLATFORM_INTERNAL, createLogger, sendSuccess } from '@pipeline-builder/api-core';
 import type { Request, Response } from 'express';
+import { scopedOrg } from '../helpers/internal-scope.js';
 import { expandOrgScope } from '../helpers/org-hierarchy.js';
 import { toOrgId } from '../helpers/org-id.js';
 import UserOrganization from '../models/user-organization.js';
@@ -31,6 +32,10 @@ const { offerSeatActivity: SEAT_ACTIVITY } = PLATFORM_INTERNAL;
  * one seat. Each person is judged on their memberships across the subtree
  * TOGETHER — their latest `lastActiveAt` and their earliest `createdAt`.
  *
+ * SCOPED: the service token's org claim must equal `:orgId` (403 otherwise,
+ * recorded as `authz.denied`), and `:orgId` is validated by the endpoint's
+ * contract — both through the shared `helpers/internal-scope.ts` check.
+ *
  * Three counts, so the caller can tell disengagement from onboarding:
  *   - `activeMembers` — a session inside the window (latest `lastActiveAt >= since`);
  *   - `newMembers` — JOINED the account inside the window (earliest
@@ -41,7 +46,10 @@ const { offerSeatActivity: SEAT_ACTIVITY } = PLATFORM_INTERNAL;
  *     the window and unused throughout it. The three are disjoint.
  */
 export async function getOrgSeatActivity(req: Request, res: Response): Promise<void> {
-  const orgId = getParam(req.params, 'orgId')!;
+  // SCOPED to the path org, as the contract says: billing mints one token per
+  // tenant org, so a token minted for one org cannot read another's seat activity.
+  const orgId = scopedOrg(SEAT_ACTIVITY, req, res);
+  if (!orgId) return;
   // Never fails: an unreadable window falls back to the default, as it always has.
   const { windowDays } = SEAT_ACTIVITY.query!.parse(req.query ?? {});
   const since = new Date(Date.now() - windowDays * 24 * 60 * 60 * 1000);

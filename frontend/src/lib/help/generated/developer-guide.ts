@@ -1,6 +1,6 @@
 // GENERATED FROM docs/developer-guide.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 6103a5f42e0e0061118dc975117b88a74a734b1413b6e01782e291b36b5175b7
+// SOURCE-SHA256: 3ebb1383c5a9b5e11529eaec8d83133ad73c2533b7c455709cc7e8fb6f864ef3
 // SPDX-License-Identifier: Apache-2.0
 import { Code2 } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -19,7 +19,8 @@ export const developerGuideTopic: HelpTopic = {
           "type": "text",
           "content": "Practical workflows for developers building pipelines, with copy-paste blocks for common stacks."
         }
-      ]
+      ],
+      "anchor": "developer-guide"
     },
     {
       "id": "highlights",
@@ -37,7 +38,8 @@ export const developerGuideTopic: HelpTopic = {
             "The catalog blocks below are meant to be copied, then trimmed — every one is a working stage."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -51,7 +53,8 @@ export const developerGuideTopic: HelpTopic = {
           "type": "text",
           "content": "For the rationale rather than the mechanics, see Organization Benefits; for the CDK route specifically, CDK Usage."
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "how-it-works",
@@ -67,7 +70,8 @@ export const developerGuideTopic: HelpTopic = {
             "Deploy — pipeline-manager pipeline create then pipeline deploy. Each plugin runs as an isolated container in AWS CodePipeline."
           ]
         }
-      ]
+      ],
+      "anchor": "how-it-works"
     },
     {
       "id": "configuration",
@@ -84,7 +88,8 @@ export const developerGuideTopic: HelpTopic = {
             "Deploy and check the result against Complete pipeline example."
           ]
         }
-      ]
+      ],
+      "anchor": "configuration"
     },
     {
       "id": "what-pipeline-builder-replaces",
@@ -106,7 +111,8 @@ export const developerGuideTopic: HelpTopic = {
           "type": "code",
           "content": "1. Select plugins from the catalog\n2. Deploy"
         }
-      ]
+      ],
+      "anchor": "what-pipeline-builder-replaces"
     },
     {
       "id": "five-ways-to-create-a-pipeline",
@@ -187,7 +193,7 @@ export const developerGuideTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "pipeline-manager auth login --url https://your-instance --no-verify-ssl\n\npipeline-manager pipeline create --file pipeline.json --no-verify-ssl\n\npipeline-manager pipeline deploy --id <pipeline-id> --no-verify-ssl --store-tokens",
+          "content": "# Sign in (prints a code, approve it in your browser)\npipeline-manager auth login --url https://your-instance --no-verify-ssl\n\n# Create from a JSON definition\npipeline-manager pipeline create --file pipeline.json --no-verify-ssl\n\n# Deploy to AWS\npipeline-manager pipeline deploy --id <pipeline-id> --no-verify-ssl --store-tokens",
           "language": "bash"
         },
         {
@@ -196,7 +202,7 @@ export const developerGuideTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "curl -X POST https://your-instance/api/pipelines \\\n  -H \"Authorization: Bearer $TOKEN\" \\\n  -H \"Content-Type: application/json\" \\\n  -d @pipeline.json\n\ncurl https://your-instance/api/pipelines \\\n  -H \"Authorization: Bearer $TOKEN\"",
+          "content": "# Create pipeline\ncurl -X POST https://your-instance/api/pipelines \\\n  -H \"Authorization: Bearer $TOKEN\" \\\n  -H \"Content-Type: application/json\" \\\n  -d @pipeline.json\n\n# List pipelines\ncurl https://your-instance/api/pipelines \\\n  -H \"Authorization: Bearer $TOKEN\"",
           "language": "bash"
         },
         {
@@ -208,6 +214,13 @@ export const developerGuideTopic: HelpTopic = {
           "content": "import { PipelineBuilder } from '@pipeline-builder/pipeline-core/cdk';\n\nnew PipelineBuilder(stack, 'MyPipeline', {\n  project: 'my-app',\n  organization: 'acme', // your org's identity (its slug) when the platform deploys it\n  synth: {\n    source: { type: 'github', options: { repo: 'org/repo', branch: 'main' } },\n    plugin: { name: 'cdk-synth' },\n  },\n  stages: [\n    { stageName: 'Test', steps: [{ plugin: { name: 'jest' } }] },\n    { stageName: 'Security', steps: [{ plugin: { name: 'trivy' } }] },\n  ],\n});",
           "language": "typescript"
         }
+      ],
+      "anchor": "1-dashboard-visual-builder",
+      "subAnchors": [
+        "2-ai-prompt",
+        "3-cli",
+        "4-rest-api",
+        "5-cdk-construct-infrastructure-as-code"
       ]
     },
     {
@@ -285,6 +298,16 @@ export const developerGuideTopic: HelpTopic = {
           "content": "{\n  \"stages\": [\n    {\n      \"stageName\": \"Build\",\n      \"steps\": [{\n        \"plugin\": { \"name\": \"ruby\" }\n      }]\n    },\n    {\n      \"stageName\": \"Test\",\n      \"steps\": [\n        { \"plugin\": { \"name\": \"rails-test\" } },\n        { \"plugin\": { \"name\": \"minitest-coverage\" } }\n      ]\n    },\n    {\n      \"stageName\": \"Lint\",\n      \"steps\": [{\n        \"plugin\": { \"name\": \"rubocop\" }\n      }]\n    },\n    {\n      \"stageName\": \"Security\",\n      \"steps\": [\n        { \"plugin\": { \"name\": \"brakeman\" } },\n        { \"plugin\": { \"name\": \"bundler-audit\" } }\n      ]\n    }\n  ]\n}",
           "language": "json"
         }
+      ],
+      "anchor": "plugin-catalog-cut-and-paste",
+      "subAnchors": [
+        "java-spring-boot",
+        "node-js-react-next-js",
+        "python-django-fastapi",
+        "go-gin-echo",
+        "rust-axum-actix",
+        "net-asp-net-core",
+        "ruby-rails"
       ]
     },
     {
@@ -361,6 +384,14 @@ export const developerGuideTopic: HelpTopic = {
           "type": "text",
           "content": "Options: SMALL (3GB, 2 vCPU), MEDIUM (7GB, 4 vCPU), LARGE (15GB, 8 vCPU), X2_LARGE (145GB, 72 vCPU)"
         }
+      ],
+      "anchor": "adding-docker-build-push",
+      "subAnchors": [
+        "adding-terraform-deploy",
+        "adding-manual-approval-before-production",
+        "adding-slack-notifications",
+        "failure-behavior-options",
+        "custom-compute-size"
       ]
     },
     {
@@ -399,7 +430,8 @@ export const developerGuideTopic: HelpTopic = {
           "type": "text",
           "content": "The project and organization never change on update (400 PIPELINE_PROJECT_IMMUTABLE, 400 PIPELINE_ORGANIZATION_MISMATCH), and once a pipeline is registered as deployed, or while an account connector is deploying it, nothing that changes its CodePipeline or stack name may change either (409 PIPELINE_IDENTITY_FROZEN): the new names would deploy a second stack and orphan the first. The registry records the names a pipeline actually deployed as and flags any that differ from these (identityMismatch); the pipeline page then warns that account connectors can't operate it."
         }
-      ]
+      ],
+      "anchor": "pipeline-naming"
     },
     {
       "id": "complete-pipeline-example",
@@ -407,11 +439,11 @@ export const developerGuideTopic: HelpTopic = {
       "blocks": [
         {
           "type": "text",
-          "content": "A full pipeline definition for a Spring Boot application (organization is omitted: the platform sets your org's identity):"
+          "content": "A full pipeline definition for a Spring Boot application. The file is the pipeline's props: pipeline create --file reads the whole file as props and builds the request around it, so it is not wrapped in a props key. The project comes from the file's project (or --project), visibility from --visibility (default org), and organization is omitted because the platform sets your org's identity:"
         },
         {
           "type": "code",
-          "content": "{\n  \"project\": \"my-api\",\n  \"visibility\": \"public\",\n  \"props\": {\n    \"project\": \"my-api\",\n    \"synth\": {\n      \"source\": {\n        \"type\": \"github\",\n        \"options\": { \"repo\": \"my-org/my-api\", \"branch\": \"main\", \"trigger\": \"AUTO\" }\n      },\n      \"plugin\": { \"name\": \"cdk-synth\" }\n    },\n    \"stages\": [\n      {\n        \"stageName\": \"Build\",\n        \"steps\": [{\n          \"plugin\": { \"name\": \"java-corretto\" },\n          \"metadata\": { \"GRADLE_TASK\": \"assemble\" },\n          \"timeout\": 30\n        }]\n      },\n      {\n        \"stageName\": \"Test\",\n        \"steps\": [{\n          \"plugin\": { \"name\": \"java-corretto\" },\n          \"metadata\": { \"GRADLE_TASK\": \"test\" },\n          \"timeout\": 45\n        }]\n      },\n      {\n        \"stageName\": \"Security\",\n        \"steps\": [\n          { \"plugin\": { \"name\": \"semgrep\" } },\n          { \"plugin\": { \"name\": \"trivy\" } }\n        ]\n      },\n      {\n        \"stageName\": \"Approval\",\n        \"steps\": [{\n          \"plugin\": { \"name\": \"manual-approval\" },\n          \"metadata\": { \"APPROVAL_COMMENT\": \"Deploy to production?\" }\n        }]\n      },\n      {\n        \"stageName\": \"Deploy\",\n        \"steps\": [{\n          \"plugin\": { \"name\": \"cdk-deploy\" }\n        }]\n      }\n    ]\n  }\n}",
+          "content": "{\n  \"project\": \"my-api\",\n  \"synth\": {\n    \"source\": {\n      \"type\": \"github\",\n      \"options\": { \"repo\": \"my-org/my-api\", \"branch\": \"main\", \"trigger\": \"AUTO\" }\n    },\n    \"plugin\": { \"name\": \"cdk-synth\" }\n  },\n  \"stages\": [\n    {\n      \"stageName\": \"Build\",\n      \"steps\": [{\n        \"plugin\": { \"name\": \"java-corretto\" },\n        \"metadata\": { \"GRADLE_TASK\": \"assemble\" },\n        \"timeout\": 30\n      }]\n    },\n    {\n      \"stageName\": \"Test\",\n      \"steps\": [{\n        \"plugin\": { \"name\": \"java-corretto\" },\n        \"metadata\": { \"GRADLE_TASK\": \"test\" },\n        \"timeout\": 45\n      }]\n    },\n    {\n      \"stageName\": \"Security\",\n      \"steps\": [\n        { \"plugin\": { \"name\": \"semgrep\" } },\n        { \"plugin\": { \"name\": \"trivy\" } }\n      ]\n    },\n    {\n      \"stageName\": \"Approval\",\n      \"steps\": [{\n        \"plugin\": { \"name\": \"manual-approval\" },\n        \"metadata\": { \"APPROVAL_COMMENT\": \"Deploy to production?\" }\n      }]\n    },\n    {\n      \"stageName\": \"Deploy\",\n      \"steps\": [{\n        \"plugin\": { \"name\": \"cdk-deploy\" }\n      }]\n    }\n  ]\n}",
           "language": "json"
         },
         {
@@ -420,10 +452,11 @@ export const developerGuideTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "pipeline-manager pipeline create --file pipeline.json --no-verify-ssl\npipeline-manager pipeline deploy --id <returned-id> --no-verify-ssl --store-tokens",
+          "content": "pipeline-manager pipeline create --file pipeline.json --visibility public --no-verify-ssl\npipeline-manager pipeline deploy --id <returned-id> --no-verify-ssl --store-tokens",
           "language": "bash"
         }
-      ]
+      ],
+      "anchor": "complete-pipeline-example"
     },
     {
       "id": "plugin-reference",
@@ -452,7 +485,8 @@ export const developerGuideTopic: HelpTopic = {
             "AI Plugins — AI-powered Dockerfile generation (Anthropic, OpenAI, Google, xAI, Bedrock)"
           ]
         }
-      ]
+      ],
+      "anchor": "plugin-reference"
     }
   ],
   "sourceDoc": "docs/developer-guide.md"

@@ -21,6 +21,16 @@ const logger = createLogger('route-wrapper');
 const INVALID_TEXT_REPRESENTATION = '22P02';
 
 /**
+ * SQLSTATE 55P03 `lock_not_available` — a lock wait hit the tenant transaction's
+ * `lock_timeout` (pipeline-data `DB_LOCK_TIMEOUT_MS`). Another request holds the
+ * row or advisory lock; the caller's request is fine and should simply retry.
+ */
+const LOCK_NOT_AVAILABLE = '55P03';
+
+/** Seconds a client should wait before retrying a request refused by a lock timeout. */
+const LOCK_RETRY_AFTER_SECONDS = '2';
+
+/**
  * Context object passed to every route handler wrapped with `withRoute()`.
  */
 export interface RouteContext {
@@ -119,6 +129,13 @@ export function withRoute(
       if (db.dbCode === INVALID_TEXT_REPRESENTATION) {
         ctx.log('WARN', 'Request rejected: malformed value for a typed column', { requestId: ctx.requestId, db });
         return sendBadRequest(res, 'Invalid identifier or value format', ErrorCode.VALIDATION_ERROR);
+      }
+      // 55P03 lock_not_available: contention, not a fault — answer a retryable
+      // 503 rather than a 500, so clients back off and retry.
+      if (db.dbCode === LOCK_NOT_AVAILABLE) {
+        ctx.log('WARN', 'Request refused: lock wait timed out', { requestId: ctx.requestId, db });
+        res.setHeader('Retry-After', LOCK_RETRY_AFTER_SECONDS);
+        return sendError(res, 503, 'The resource is busy; retry shortly', ErrorCode.SERVICE_UNAVAILABLE);
       }
       ctx.log('ERROR', 'Request failed', {
         requestId: ctx.requestId,

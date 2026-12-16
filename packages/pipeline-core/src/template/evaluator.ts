@@ -113,6 +113,15 @@ function resolveOne(tok: Extract<Token, { kind: 'expr' }>, scope: Scope, field?:
   return String(value);
 }
 
+/** The words `| bool` accepts (case-insensitive, trimmed); a blank value is false. */
+const BOOL_WORDS: Readonly<Record<string, boolean>> = { 'true': true, '1': true, 'yes': true, 'false': false, '0': false, 'no': false, '': false };
+
+/** The boolean a `| bool` coercion reads from `raw`, or undefined when it is not a bool word. */
+export function parseBoolWord(raw: string): boolean | undefined {
+  const v = raw.trim().toLowerCase();
+  return Object.hasOwn(BOOL_WORDS, v) ? BOOL_WORDS[v] : undefined;
+}
+
 /** Apply a whole-field coercion filter to a resolved string value. */
 function applyCoercion(
   raw: string,
@@ -137,9 +146,8 @@ function applyCoercion(
       return n;
     }
     case 'bool': {
-      const v = raw.trim().toLowerCase();
-      if (v === 'true' || v === '1' || v === 'yes') return true;
-      if (v === 'false' || v === '0' || v === 'no' || v === '') return false;
+      const b = parseBoolWord(raw);
+      if (b !== undefined) return b;
       throw makeEvalError({
         code: ErrorCode.TEMPLATE_TYPE_MISMATCH,
         message: `'${raw}' cannot be coerced to bool at path '${tok.path.join('.')}'`,

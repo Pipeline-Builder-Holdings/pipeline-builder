@@ -19,7 +19,7 @@ const getConfig = jest.fn<AnyFn>(async () => ({
   success: true,
   data: {
     serviceFeatures: {}, supportAlias: 'support', supportAliases: ['support'], deployTarget: 'local',
-    adminConsolesEnabled: true, askUiMode: 'ask-agent', tierPresets: {},
+    adminConsolesEnabled: true, askAgentEnabled: true, tierPresets: {},
     cli: { npmPackage: '@pipeline-builder/pipeline-manager', npmUrl: 'https://www.npmjs.com/package/@pipeline-builder/pipeline-manager' },
   },
 }));

@@ -204,6 +204,9 @@ export function classifySource(url: string | undefined, summary?: string): Omit<
   return { provider: 'unknown' };
 }
 
+/** A CodeConnections summary's `ProviderType` → the source provider resolvable here. */
+const CONNECTION_PROVIDERS = { GitHub: 'github', Bitbucket: 'bitbucket' } as const satisfies Record<string, SourceProvider>;
+
 /**
  * The Git host a CodeConnections revision came from, read from its summary
  * (`{"ProviderType":"GitHub","CommitMessage":…}`). GitHub Enterprise and GitLab
@@ -213,8 +216,7 @@ function connectionProviderOf(summary: string | undefined): SourceProvider {
   if (!summary) return 'unknown';
   try {
     const type = (JSON.parse(summary) as { ProviderType?: unknown }).ProviderType;
-    if (type === 'GitHub') return 'github';
-    if (type === 'Bitbucket') return 'bitbucket';
+    if (typeof type === 'string' && Object.hasOwn(CONNECTION_PROVIDERS, type)) return CONNECTION_PROVIDERS[type as keyof typeof CONNECTION_PROVIDERS];
   } catch {
     // not the JSON summary a connection source writes
   }

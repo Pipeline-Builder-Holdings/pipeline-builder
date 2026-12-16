@@ -15,7 +15,7 @@ import { describe, it, expect, jest } from '@jest/globals';
 import type { AnyFn } from './helpers/mock-fn';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import handler from '../pages/api/client-errors';
-import { createRelayLimiter, cspReportsToClientErrors, relayClientError, sanitizeReport } from '../src/lib/error-report-relay';
+import { createRelayLimiter, createRelayStats, cspReportsToClientErrors, relayClientError, sanitizeReport, type RelayWindowStats } from '../src/lib/error-report-relay';
 
 const okFetch = () => jest.fn<AnyFn>(async () => new Response(null, { status: 202 })) as unknown as jest.Mock<AnyFn> & typeof fetch;
 
@@ -132,5 +132,53 @@ describe('/client-errors as the CSP report endpoint', () => {
   it('still relays an ordinary JSON error report unchanged', async () => {
     const { sent } = await post('application/json', { name: 'Error', message: 'boom' });
     expect(sent).toEqual([{ name: 'Error', message: 'boom' }]);
+  });
+
+  it('relays a Reporting API batch in parallel, not one report after another', async () => {
+    const realFetch = global.fetch;
+    process.env.ERROR_REPORT_URL = 'https://collector.test/r';
+    let inFlight = 0;
+    let maxInFlight = 0;
+    global.fetch = (async () => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((r) => setTimeout(r, 5));
+      inFlight -= 1;
+      return new Response(null, { status: 202 });
+    }) as unknown as typeof fetch;
+    const res = { setHeader: () => res, status: () => res, end: () => res } as unknown as NextApiResponse;
+    const batch = [1, 2, 3].map((i) => ({
+      type: 'csp-violation', body: { documentURL: 'https://app.example/', effectiveDirective: 'script-src-elem', blockedURL: `https://evil${i}.example/x.js` },
+    }));
+    try {
+      await handler({ method: 'POST', headers: { 'content-type': 'application/reports+json' }, body: JSON.stringify(batch) } as unknown as NextApiRequest, res);
+    } finally {
+      global.fetch = realFetch;
+      delete process.env.ERROR_REPORT_URL;
+    }
+    expect(maxInFlight).toBe(3);
+  });
+});
+
+describe('relay outcome stats', () => {
+  it('logs one line per window that dropped reports, with the counts', () => {
+    let t = 0;
+    const lines: RelayWindowStats[] = [];
+    const record = createRelayStats((l) => lines.push(l), 60_000, () => t);
+    record('forwarded'); record('rate_limited'); record('rate_limited'); record('failed'); record('disabled');
+    expect(lines).toEqual([]);
+    t = 60_000;
+    record('forwarded');
+    expect(lines).toEqual([{ event: 'client_error_relay', forwarded: 1, rate_limited: 2, failed: 1, invalid: 0, windowMs: 60_000 }]);
+  });
+
+  it('logs nothing for a healthy window', () => {
+    let t = 0;
+    const lines: RelayWindowStats[] = [];
+    const record = createRelayStats((l) => lines.push(l), 60_000, () => t);
+    record('forwarded'); record('invalid');
+    t = 120_000;
+    record('forwarded');
+    expect(lines).toEqual([]);
   });
 });

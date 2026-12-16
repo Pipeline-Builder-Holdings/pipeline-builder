@@ -24,7 +24,8 @@ export const cdkUsageTopic: HelpTopic = {
           "content": "npm install @pipeline-builder/pipeline-core",
           "language": "bash"
         }
-      ]
+      ],
+      "anchor": "cdk-usage-guide"
     },
     {
       "id": "highlights",
@@ -42,7 +43,8 @@ export const cdkUsageTopic: HelpTopic = {
             "cdk packages are peer dependencies. Only pipeline-manager pins them, and two copies of constructs produce a confusing crash."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -56,7 +58,8 @@ export const cdkUsageTopic: HelpTopic = {
           "type": "text",
           "content": "For the other four ways to create a pipeline see the Developer Guide; for ready-made stacks, Samples."
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "how-it-works",
@@ -73,7 +76,8 @@ export const cdkUsageTopic: HelpTopic = {
             "Register it with the platform so it appears in the catalog and reports executions; pipeline-manager pipeline create --deploy does both in one step."
           ]
         }
-      ]
+      ],
+      "anchor": "how-it-works"
     },
     {
       "id": "configuration",
@@ -91,7 +95,8 @@ export const cdkUsageTopic: HelpTopic = {
             "Deploy, then confirm the stack and the platform registration. In your own CDK app you name the Stack; pipeline-manager pipeline synth / deploy name it from project and organization — plain <project>-<organization> (lowercased) only when the organization has no hyphen and the name meets CloudFormation's rules, otherwise a sanitized base plus -<8-hex digest> (Pipeline stack names). Through the platform, organization is always your org's identity: its slug, or for a team <root-slug>-<team-slug>."
           ]
         }
-      ]
+      ],
+      "anchor": "configuration"
     },
     {
       "id": "quick-start",
@@ -106,7 +111,8 @@ export const cdkUsageTopic: HelpTopic = {
           "type": "note",
           "content": "Prerequisite for cdk synth / cdk deploy: the AWS CDK CLI on PATH. Nothing is bundled at synth, and every plugin must arrive pre-resolved in resolvedPlugins (an unresolved plugin fails the synth). See Pipeline Manager → local deploy prerequisites."
         }
-      ]
+      ],
+      "anchor": "quick-start"
     },
     {
       "id": "builderprops-reference",
@@ -219,7 +225,8 @@ export const cdkUsageTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "builderprops-reference"
     },
     {
       "id": "source-types",
@@ -291,6 +298,13 @@ export const cdkUsageTopic: HelpTopic = {
           "content": "source: {\n  type: 'codecommit',\n  options: {\n    repositoryName: 'my-repo',\n    branch: 'main',\n  },\n}",
           "language": "typescript"
         }
+      ],
+      "anchor": "github",
+      "subAnchors": [
+        "codestar-connection-github-bitbucket-gitlab",
+        "creating-the-connection",
+        "s3",
+        "codecommit"
       ]
     },
     {
@@ -401,6 +415,11 @@ export const cdkUsageTopic: HelpTopic = {
           "content": "plugin: {\n  name: 'jest',                    // Required: registered plugin name\n  publisher: 'acme',              // Optional: an installed ecosystem publisher's listing\n  alias: 'jest-unit',             // Alias for multiple uses of same plugin\n  filter: {                        // Optional lookup filter\n    version: '^1.2',               // Pin or range the version: 1.2.3, ^1, ~1.2, 1.x, latest\n  },                               // (omit it to use the plugin's default version)\n  metadata: {                      // Plugin-level metadata overrides\n    'aws:cdk:codebuild:buildenvironment:computetype': 'BUILD_GENERAL1_MEDIUM',\n  },\n}",
           "language": "typescript"
         }
+      ],
+      "anchor": "stages-and-steps",
+      "subAnchors": [
+        "step-options",
+        "plugin-options"
       ]
     },
     {
@@ -450,6 +469,11 @@ export const cdkUsageTopic: HelpTopic = {
             ]
           ]
         }
+      ],
+      "anchor": "pipeline-level-applies-to-all-codebuild-actions",
+      "subAnchors": [
+        "step-level-override",
+        "network-types"
       ]
     },
     {
@@ -545,6 +569,13 @@ export const cdkUsageTopic: HelpTopic = {
             ]
           ]
         }
+      ],
+      "anchor": "iam-roles",
+      "subAnchors": [
+        "pipeline-role",
+        "step-project-role-codebuild",
+        "step-action-role-codepipeline-action",
+        "role-types"
       ]
     },
     {
@@ -568,7 +599,8 @@ export const cdkUsageTopic: HelpTopic = {
           "type": "text",
           "content": "Secrets are injected as SECRETS_MANAGER-type CodeBuild environment variables — never stored in images or logs."
         }
-      ]
+      ],
+      "anchor": "secrets-management"
     },
     {
       "id": "cross-account-deployments",
@@ -579,7 +611,8 @@ export const cdkUsageTopic: HelpTopic = {
           "content": "new PipelineBuilder(stack, 'Pipeline', {\n  project: 'my-app',\n  organization: 'acme',\n  global: {\n    'aws:cdk:pipelines:codepipeline:crossaccountkeys': 'true',\n  },\n  synth: {\n    source: {\n      type: 'codestar',\n      options: {\n        repo: 'acme/my-app',\n        connectionArn: 'arn:aws:codestar-connections:us-east-1:111111111111:connection/...',\n      },\n    },\n    plugin: { name: 'cdk-synth' },\n  },\n  stages: [{\n    stageName: 'Deploy-Staging',\n    steps: [{\n      plugin: { name: 'cdk-deploy' },\n      env: {\n        CDK_DEPLOY_ACCOUNT: '222222222222',\n        CDK_DEPLOY_REGION: 'us-west-2',\n      },\n    }],\n  }],\n});",
           "language": "typescript"
         }
-      ]
+      ],
+      "anchor": "cross-account-deployments"
     },
     {
       "id": "scheduled-pipelines",
@@ -599,7 +632,8 @@ export const cdkUsageTopic: HelpTopic = {
           "content": "source: {\n  type: 's3',\n  options: {\n    bucketName: 'my-bucket',\n    trigger: TriggerType.SCHEDULE,\n    schedule: 'rate(1 day)',\n  },\n}",
           "language": "typescript"
         }
-      ]
+      ],
+      "anchor": "scheduled-pipelines"
     },
     {
       "id": "artifact-passing-between-steps",
@@ -614,7 +648,8 @@ export const cdkUsageTopic: HelpTopic = {
           "content": "stages: [\n  {\n    stageName: 'Build',\n    steps: [{\n      plugin: { name: 'nodejs', alias: 'build-app' },\n      // Output goes to primaryOutputDirectory (e.g., 'dist')\n    }],\n  },\n  {\n    stageName: 'Deploy',\n    steps: [{\n      plugin: { name: 'cdk-deploy' },\n      inputArtifact: {\n        stageName: 'Build',\n        stageAlias: 'Build-alias', // the stage's `alias`, else `<stageName>-alias`\n        pluginName: 'nodejs',\n        pluginAlias: 'build-app',\n        outputDirectory: 'dist',\n      },\n    }],\n  },\n],",
           "language": "typescript"
         }
-      ]
+      ],
+      "anchor": "artifact-passing-between-steps"
     },
     {
       "id": "metadata-keys",
@@ -687,6 +722,10 @@ export const cdkUsageTopic: HelpTopic = {
           "type": "text",
           "content": "See Metadata Keys for the complete list of 81 keys."
         }
+      ],
+      "anchor": "metadata-keys",
+      "subAnchors": [
+        "common-keys"
       ]
     },
     {
@@ -730,7 +769,8 @@ export const cdkUsageTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "cdk-examples"
     }
   ],
   "sourceDoc": "docs/cdk-usage.md"

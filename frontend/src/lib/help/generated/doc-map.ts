@@ -11,12 +11,18 @@ export interface HelpTopicRef {
 /**
  * `docs/<file>.md` -> the in-app help topic generated from it.
  *
- * Lets an Ask citation (`{ id: 'authentication.md' }`) resolve to the topic
+ * Lets an Ask citation (`{ doc: 'authentication.md' }`) resolve to the topic
  * carrying the same content, so the reader stays in the dashboard. A doc with
  * no topic (the indexes, the contributor docs) is simply absent — callers fall
  * back to the public docs site.
  */
 export const HELP_TOPIC_BY_DOC: Record<string, HelpTopicRef> = {
+  'docs/getting-started.md': { id: 'getting-started', title: "Getting Started" },
+  'docs/pipelines.md': { id: 'pipelines', title: "Pipelines" },
+  'docs/pipeline-toolchain.md': { id: 'pipeline-toolchain', title: "Pipeline toolchain" },
+  'docs/plugins.md': { id: 'plugins', title: "Plugins" },
+  'docs/ai-generation.md': { id: 'ai-generation', title: "AI Generation" },
+  'docs/registry.md': { id: 'registry', title: "Registry" },
   'docs/organization-benefits.md': { id: 'organization-benefits', title: "Organization Benefits" },
   'docs/architecture-flow.md': { id: 'architecture-flow', title: "Architecture & Flow" },
   'docs/developer-guide.md': { id: 'developer-guide', title: "Developer Guide" },

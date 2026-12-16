@@ -17,6 +17,7 @@ import { createEnvRedisIdempotencyStore, markRequestTimedOut, setIdempotencyStor
 import { requireMetricsScrapeToken } from './metrics-scrape-gate.js';
 import { metricsMiddleware, metricsHandler, incCounter, setGauge } from './metrics.js';
 import { createSharedRateLimitStore } from './rate-limit-store.js';
+import { countRateLimitRejection, rateLimitLogger } from './rate-limit-telemetry.js';
 import { readinessGuard, withReadinessState } from './readiness.js';
 import { installTerminalHandler } from './terminal-handler.js';
 import { currentTraceId } from './tracing.js';
@@ -276,8 +277,12 @@ function mountRateLimiter(app: Express, serviceName: string): void {
     // limited", never to a 500 on every request of every service.
     passOnStoreError: true,
     handler: (_req: Request, res: Response) => {
+      countRateLimitRejection('global');
       sendError(res, 429, 'Too many requests, please try again later.', ErrorCode.RATE_LIMIT_EXCEEDED);
     },
+    // Counted (`api_rate_limit_store_errors_total{limiter="global"}`) and warned once
+    // a minute when the store fails open, not a console line per request.
+    logger: rateLimitLogger('global'),
     // Shared state across replicas (the process-wide rate-limit Redis connection;
     // undefined without Redis → per-process memory store, right for one replica).
     // Namespaced per SERVICE: every service shares one Redis, and an unprefixed
@@ -300,10 +305,15 @@ function mountRateLimiter(app: Express, serviceName: string): void {
  */
 export const REQUEST_TIMEOUT_MS = apiServerConfig.server.requestTimeoutMs;
 
-/** Request timeout and duration logging. */
-function applyRequestTelemetry(app: Express): void {
-  app.use((_req: Request, res: Response, next: NextFunction) => {
-    res.setTimeout(REQUEST_TIMEOUT_MS, () => {
+/**
+ * The request deadline as middleware: a request still unanswered after `ms`
+ * (default {@link REQUEST_TIMEOUT_MS}) is answered 503 `Request timeout`.
+ * Exported for platform, which builds its own Express app rather than using
+ * {@link createApp}; a route that runs longer moves it with `extendRequestTimeout`.
+ */
+export function requestTimeout(ms: number = REQUEST_TIMEOUT_MS): (req: Request, res: Response, next: NextFunction) => void {
+  return (_req: Request, res: Response, next: NextFunction) => {
+    res.setTimeout(ms, () => {
       if (!res.headersSent) {
         // The handler keeps running: its idempotency reservation must outlive this 503.
         markRequestTimedOut(res);
@@ -311,7 +321,12 @@ function applyRequestTelemetry(app: Express): void {
       }
     });
     next();
-  });
+  };
+}
+
+/** Request timeout and duration logging. */
+function applyRequestTelemetry(app: Express): void {
+  app.use(requestTimeout());
 
   // Request duration logging
   const durationLogger = createLogger('request-duration');

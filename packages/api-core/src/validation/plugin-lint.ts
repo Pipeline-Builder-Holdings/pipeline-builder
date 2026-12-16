@@ -112,6 +112,29 @@ export function lintPluginDockerfile(content: string): PluginLintFinding[] {
   return findings;
 }
 
+/** A command text that downloads a release archive at run time (the first one, capped), else undefined. */
+function runtimeToolDownload(text: string): string | undefined {
+  return /(curl|wget)\s.*https?:\/\/[^\s"]*(releases\/download\/|\.tar\.gz|\.tgz|\.tar\.xz|\.zip)/.exec(text)?.[0].slice(0, 160);
+}
+
+/**
+ * Lint an AI-generated plugin as `POST /plugins/deploy-generated` receives it:
+ * the Dockerfile rules, and the spec's no-runtime-download rule over its
+ * commands. The spec's field-presence rules don't apply — the deploy schema
+ * already decides which fields a generated plugin has.
+ */
+export function lintGeneratedPlugin(plugin: { dockerfile: string; commands: readonly string[]; installCommands?: readonly string[] }): PluginLintFinding[] {
+  const findings = lintPluginDockerfile(plugin.dockerfile);
+  for (const command of [...(plugin.installCommands ?? []), ...plugin.commands]) {
+    const download = runtimeToolDownload(command);
+    if (download) {
+      findings.push({ level: 'error', message: `commands: downloads a tool at runtime (bake it into the image via fetch-verified): ${download}` });
+      break;
+    }
+  }
+  return findings;
+}
+
 /** Lint the spec document (as parsed) the way test-plugins.sh does. */
 export function lintPluginSpec(spec: Record<string, unknown>, specText: string): PluginLintFinding[] {
   const findings: PluginLintFinding[] = [];
@@ -125,8 +148,8 @@ export function lintPluginSpec(spec: Record<string, unknown>, specText: string):
   }
   if (typeof spec.description !== 'string' || spec.description.trim() === '') err('plugin-spec.yaml: empty description');
   if ('keywords' in spec && (!Array.isArray(spec.keywords) || spec.keywords.length === 0)) err('plugin-spec.yaml: empty keywords list');
-  const download = /(curl|wget)\s.*https?:\/\/[^\s"]*(releases\/download\/|\.tar\.gz|\.tgz|\.tar\.xz|\.zip)/.exec(specText);
-  if (download) err(`plugin-spec.yaml: downloads a tool at runtime (bake it into the image via fetch-verified): ${download[0].slice(0, 160)}`);
+  const download = runtimeToolDownload(specText);
+  if (download) err(`plugin-spec.yaml: downloads a tool at runtime (bake it into the image via fetch-verified): ${download}`);
   if (/^\s*- \|/m.test(specText) && !/set -e/.test(specText)) {
     findings.push({ level: 'warning', message: 'plugin-spec.yaml: multi-line command(s) without `set -e` — intermediate failures will silently pass' });
   }

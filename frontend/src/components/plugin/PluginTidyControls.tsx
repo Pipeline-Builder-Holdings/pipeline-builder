@@ -11,17 +11,28 @@ import { formatBytes } from '@/lib/format';
 import { localDay } from '@/lib/local-day';
 import type { TidyPreviewView, TidyVersionEntry } from '@/types/plugin-tidy';
 
-/** The viewer's LOCAL day of an instant — slicing the ISO string gave the UTC
- *  day, a day late for an evening instant anywhere west of UTC. */
+/** The viewer's LOCAL day of an instant (the ISO string's own date is the UTC day). */
 const DAY = (iso?: string | null) => {
   const d = iso ? new Date(iso) : null;
   return d && !Number.isNaN(d.getTime()) ? localDay(d) : '—';
 };
-const STALE_STATES = new Set(['warn', 'warn_queued', 'warned', 'deactivate', 'deactivated', 'retire']);
+/** Whether tidying is acting on a version in this state (stale, deactivated or due for deletion). */
+const STALE_STATES: Record<TidyVersionEntry['state'], boolean> = {
+  fresh: false,
+  warn: true,
+  warn_queued: true,
+  warned: true,
+  deactivate: true,
+  deactivated: true,
+  retire: true,
+  skipped: false,
+  reactivate: false,
+  clear: false,
+};
 
 /** The versions of `name` tidying is acting on (stale, deactivated or due for deletion). */
 function staleVersionsOf(name: string, view: TidyPreviewView | null): TidyVersionEntry[] {
-  return (view?.report?.versions ?? []).filter((v) => v.name === name && STALE_STATES.has(v.state));
+  return (view?.report?.versions ?? []).filter((v) => v.name === name && STALE_STATES[v.state]);
 }
 
 /** "Stale" with the date tidying deactivates (or deactivated) it. */

@@ -15,7 +15,7 @@
 
 import type { NextApiRequest, NextApiResponse } from 'next';
 import {
-  createRelayLimiter, cspReportsToClientErrors, relayClientError, CSP_REPORT_CONTENT_TYPES, REPORTING_STATE_HEADER,
+  createRelayLimiter, createRelayStats, cspReportsToClientErrors, relayClientError, CSP_REPORT_CONTENT_TYPES, REPORTING_STATE_HEADER,
 } from '@/lib/error-report-relay';
 import { serverConfig } from '@/lib/config';
 
@@ -24,6 +24,9 @@ export const config = {
 };
 
 const allow = createRelayLimiter();
+// Drops (rate-limited, collector down) are otherwise invisible: one structured
+// log line per window that had any.
+const record = createRelayStats();
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse): Promise<void> {
   if (req.method !== 'POST') {
@@ -40,6 +43,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const reports: unknown[] = (CSP_REPORT_CONTENT_TYPES as readonly string[]).includes(type)
     ? cspReportsToClientErrors(req.body)
     : [req.body];
-  for (const report of reports) await relayClientError(report, { endpoint, allow });
+  // In parallel: a Reporting API batch carries up to 10 reports, and relaying
+  // them one after another at the collector's timeout each could hold this
+  // request for half a minute. relayClientError never throws.
+  const outcomes = await Promise.all(reports.map((report) => relayClientError(report, { endpoint, allow })));
+  outcomes.forEach(record);
   res.status(204).end();
 }

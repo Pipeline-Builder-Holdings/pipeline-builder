@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /** The operator command for the case the dashboard can't reach — nobody able to
- *  sign in to approve a reset (platform `src/scripts/mfa-recover.ts`). */
-const MFA_RECOVER_COMMAND = 'node scripts/mfa-recover.js --email <your address>';
+ *  sign in to approve a reset (platform `src/scripts/mfa-recover.ts`). It refuses
+ *  to run without `--operator` (or `MFA_RECOVER_OPERATOR`): the audit row names
+ *  who ran it. */
+const MFA_RECOVER_COMMAND = 'node scripts/mfa-recover.js --email <your address> --operator <their name>';
 
 /**
  * What to do when every second factor is gone.

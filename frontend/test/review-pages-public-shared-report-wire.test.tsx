@@ -46,7 +46,7 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => { global.fetch = realFetch; });
+afterEach(() => { global.fetch = realFetch; mockRouter.query = { token: 't'.repeat(40) }; });
 
 describe('getSharedReport', () => {
   it('resolves to the UNWRAPPED payload, and is typed as one', async () => {
@@ -97,5 +97,22 @@ describe('shared report page over the wire', () => {
     render(<SharedReportPage />);
     expect(await screen.findByTestId('shared-report-error')).toBeTruthy();
     expect(screen.queryByTestId('shared-report-gone')).toBeNull();
+  });
+
+  it("drops the previous link's report while a different link loads", async () => {
+    const report = {
+      periodLabel: '2026-W38', periodStart: '2026-09-14T00:00:00Z', periodEnd: '2026-09-21T00:00:00Z',
+      version: 1, publishedAt: null, leadNotes: 'First link.', snapshot: { sections: [] }, namesRedacted: false,
+    };
+    respond(200, { success: true, statusCode: 200, data: { report, expiresAt: '2026-10-21T00:00:00Z' } });
+    const { rerender } = render(<SharedReportPage />);
+    expect((await screen.findByTestId('shared-report-notes')).textContent).toBe('First link.');
+
+    // The next link's answer never arrives: the old report must not stand in for it.
+    global.fetch = jest.fn<AnyFn>(() => new Promise(() => {})) as unknown as typeof fetch;
+    mockRouter.query = { token: 'u'.repeat(40) };
+    rerender(<SharedReportPage />);
+    expect(screen.queryByTestId('shared-report-notes')).toBeNull();
+    expect(screen.getByTestId('shared-report-loading')).toBeTruthy();
   });
 });

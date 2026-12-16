@@ -63,3 +63,31 @@ describe('PublishRequestsPanel paging', () => {
     expect(within(screen.getByRole('list', { name: 'Publish requests' })).getAllByRole('listitem')).toHaveLength(1);
   });
 });
+
+describe('PublishRequestsPanel withdraw', () => {
+  const withdrawButtons = () => screen.queryAllByRole('button', { name: /^Withdraw / });
+  const listOf = (...rows: ReturnType<typeof req>[]) => listPublishRequests.mockReturnValue(ok({ requests: rows, nextCursor: null }));
+
+  it("a publisher's own advisory request is withdrawn under publishers:manage, not plugins:publish", async () => {
+    listOf({ ...req('adv'), kind: 'advisory', payload: { source: 'publisher' } });
+    const { unmount } = render(<PublishRequestsPanel canPublish={false} canManage />);
+    await screen.findByTestId('request-adv');
+    expect(withdrawButtons()).toHaveLength(1);
+    unmount();
+
+    render(<PublishRequestsPanel canPublish canManage={false} />);
+    await screen.findByTestId('request-adv');
+    expect(withdrawButtons()).toHaveLength(0);
+  });
+
+  it('offers no Withdraw on a request the platform opened', async () => {
+    listOf(
+      { ...req('mod'), kind: 'moderation' },
+      { ...req('sub'), kind: 'submission' },
+      { ...req('sys-adv'), kind: 'advisory', payload: { source: 'moderator' } },
+    );
+    render(<PublishRequestsPanel canPublish canManage />);
+    await screen.findByTestId('request-mod');
+    expect(withdrawButtons()).toHaveLength(0);
+  });
+});

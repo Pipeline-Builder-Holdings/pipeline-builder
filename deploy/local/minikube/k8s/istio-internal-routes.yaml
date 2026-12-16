@@ -199,9 +199,11 @@ spec:
 ---
 # GET /internal/ai/* — the org half of every AI call: the org's AI switch and
 # which providers it holds its own key for, and the DECRYPTED org provider key
-# (audited on platform as org.ai-key.read). Only the four services that make AI
-# calls: ask-agent (Ask + the agent), pipeline and plugin (generation), reporting
-# (report summaries).
+# (audited on platform as org.ai-key.read). The key read is for the four
+# services that make AI calls on an org's key: ask-agent (Ask + the agent),
+# pipeline and plugin (generation), reporting (report summaries). The switch
+# read (/internal/ai/access/*) also admits message, whose offers sentiment read
+# checks the org's aiEnabled switch before reading any support text.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata:
@@ -218,11 +220,23 @@ spec:
         - source:
             notPrincipals:
               - cluster.local/ns/pipeline-builder/sa/ask-agent
+              - cluster.local/ns/pipeline-builder/sa/message
               - cluster.local/ns/pipeline-builder/sa/pipeline
               - cluster.local/ns/pipeline-builder/sa/plugin
               - cluster.local/ns/pipeline-builder/sa/reporting
       to:
         - operation:
+            paths: ["/internal/ai/access/*"]
+    - from:
+        - source:
+            notPrincipals:
+              - cluster.local/ns/pipeline-builder/sa/ask-agent
+              - cluster.local/ns/pipeline-builder/sa/pipeline
+              - cluster.local/ns/pipeline-builder/sa/plugin
+              - cluster.local/ns/pipeline-builder/sa/reporting
+      to:
+        - operation:
+            notPaths: ["/internal/ai/access/*"]
             paths: ["/internal/ai/*"]
 ---
 # GET /internal/kms-config/:orgId — an org's per-org KMS secret-encryption
@@ -402,10 +416,11 @@ spec:
 # threshold notices, dropped in the account root's inbox) and reporting (a
 # published stakeholder report's in-app notice) and pipeline (a cross-account
 # pipeline runner went unreachable, to the org's admins).
-# GET /messages/internal/offers/frustration/* — billing only: the derived
-# expansion-offers signal. The route exists
-# so support-case TEXT never leaves this service, which is exactly why its
-# caller list must stay at one.
+# /messages/internal/offers/* — billing only: GET .../offers/frustration/* is
+# the derived expansion-offers signal (the route exists so support-case TEXT
+# never leaves this service, which is exactly why its caller list must stay at
+# one), and POST .../offers/notices/recall takes back the inbox notice of an
+# offer billing withdrew or expired.
 # Everything else under /messages/internal/ (the org-delete attachment cascade)
 # is platform-only. The prefix rule covers the whole internal surface, so a
 # future internal route under it is denied to everyone else by default rather
@@ -440,7 +455,7 @@ spec:
               - cluster.local/ns/pipeline-builder/sa/billing
       to:
         - operation:
-            paths: ["/messages/internal/offers/frustration/*"]
+            paths: ["/messages/internal/offers/*"]
     - from:
         - source:
             notPrincipals:
@@ -450,7 +465,7 @@ spec:
             paths: ["/messages/internal/*"]
             notPaths:
               - "/messages/internal/notify"
-              - "/messages/internal/offers/frustration/*"
+              - "/messages/internal/offers/*"
 ---
 # -- compliance --------------------------------------------------------------
 # POST /compliance/internal/events/entity — entity lifecycle events from pipeline/plugin.
@@ -638,6 +653,16 @@ spec:
         - operation:
             methods: ["GET"]
             paths: ["*/profile"]
+    # POST /quotas/internal/:orgId/offers-opt-out — an offer email's one-click
+    # unsubscribe, verified by billing, switching the account's offers off.
+    # Billing only: it minted the token the click carries.
+    - from:
+        - source:
+            notPrincipals:
+              - cluster.local/ns/pipeline-builder/sa/billing
+      to:
+        - operation:
+            paths: ["*/offers-opt-out"]
     # POST /quotas/internal/orgs/:orgId/purge — platform's durable cascade outbox
     # drops a purged org's quota document (its enforcement record). Platform
     # only: it alone decides an org is purged. POST-only so the GET profile read

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ApiCore } from '../core';
+import type { AIProvidersResponseData } from '@/lib/ai-constants';
 import type { StoragePruneResult, StorageReclaimPlan } from '@/types/storage-reclaim';
 import type { TidyPreviewView, TidySettings, TidySettingsWrite, TidySummaryView } from '@/types/plugin-tidy';
 import { buildQuery, type ProposedByOptions } from '../util';
@@ -26,12 +27,22 @@ import type {
   PluginRemediationList, PluginRemediationListQuery, PluginRemediationSettings, PluginRemediationSettingsView, PluginRemediationSettingsWrite,
 } from '@/types/plugin-remediation';
 
-/**
- * Page envelope of the build-queue listings (`/plugins/queue/failed`, `/dlq`).
- * `total` is exact for system admins only — a tenant-scoped caller's total would
- * need a scan of every tenant's jobs, so the server omits it and `hasMore`
- * drives paging instead.
- */
+/** A build still queued or running (`GET /plugins/queue/active`). */
+export interface ActiveBuildJob {
+  id: string;
+  tier: string;
+  state: 'waiting' | 'prioritized' | 'delayed' | 'waiting-children' | 'active';
+  orgId?: string | null;
+  pluginName: string | null;
+  version: string | null;
+  requestId: string | null;
+  buildClass: string;
+  buildSize: string;
+  enqueuedAt: string | null;
+  startedAt: string | null;
+  /** A running build whose cancel was asked for and has not landed yet. */
+  cancelRequested: boolean;
+}
 
 /**
  * Why bulk update skipped a row: frozen / listed (published or under a publish
@@ -39,6 +50,13 @@ import type {
  * (`category_locked`, 409 PLUGIN_CATEGORY_LOCKED).
  */
 export type BulkUpdateSkipReason = 'frozen' | 'listed' | 'managed_toolchain' | 'category_locked';
+
+/**
+ * Page envelope of the build-queue listings (`/plugins/queue/failed`, `/dlq`).
+ * `total` is exact for system admins only — a tenant-scoped caller's total would
+ * need a scan of every tenant's jobs, so the server omits it and `hasMore`
+ * drives paging instead.
+ */
 export interface QueuePagination {
   total?: number;
   limit: number;
@@ -186,6 +204,24 @@ export function pluginsApi(core: ApiCore) {
     /** One newest-first page of failed jobs from the plugin build queue (limit ≤ 200). */
     getQueueFailed: async (params: { limit: number; offset: number }, opts?: { signal?: AbortSignal }) => {
       return core.request<ApiResponse<{ jobs: { id: string; pluginName?: string; version?: string; error?: string; attemptsMade?: number; maxAttempts?: number; failedAt?: string; tier?: string; contextAvailable?: boolean }[]; pagination: QueuePagination }>>(`/api/plugins/queue/failed${buildQuery(params)}`, { signal: opts?.signal });
+    },
+
+    /** One newest-first page of the org's builds still queued or running (limit ≤ 200). */
+    getQueueActive: async (params: { limit: number; offset: number }, opts?: { signal?: AbortSignal }) => {
+      return core.request<ApiResponse<{ jobs: ActiveBuildJob[]; pagination: QueuePagination }>>(`/api/plugins/queue/active${buildQuery(params)}`, { signal: opts?.signal });
+    },
+
+    /**
+     * Cancel one queued or running build. A queued build is removed now (200,
+     * `removed`); a running one is stopped by its worker within seconds (202,
+     * `cancelling`). A finished build answers 409 PLUGIN_BUILD_NOT_CANCELLABLE.
+     * `tier` (from the row) names the exact queue: job ids repeat across tier queues.
+     */
+    cancelBuild: async (jobId: string, tier?: string) => {
+      return core.request<ApiResponse<{ jobId: string; tier: string; outcome: 'removed' | 'cancelling' }>>(
+        `/api/plugins/queue/${encodeURIComponent(jobId)}/cancel${tier ? `?tier=${encodeURIComponent(tier)}` : ''}`,
+        { method: 'POST' },
+      );
     },
 
     /** One newest-first page of dead-letter-queue jobs (limit ≤ 200). */
@@ -433,7 +469,7 @@ export function pluginsApi(core: ApiCore) {
     // Plugin AI generation endpoints
     // ============================================
     getPluginAIProviders: async () => {
-      return core.request<ApiResponse<{ providers: Array<{ id: string; name: string; models: Array<{ id: string; name: string }> }> }>>('/api/plugins/providers');
+      return core.request<ApiResponse<AIProvidersResponseData>>('/api/plugins/providers');
     },
 
     deployGeneratedPlugin: async (data: {
@@ -470,9 +506,10 @@ export function pluginsApi(core: ApiCore) {
      * event's data is a `PluginGenerationDone` (config, dockerfile, and the
      * `similarPlugins` reuse hint).
      */
-    streamPluginGeneration: async function*(prompt: string, provider: string, model: string, opts: { apiKey?: string; signal?: AbortSignal } = {}) {
+    streamPluginGeneration: async function*(prompt: string, provider: string, model: string, opts: { apiKey?: string; providerRegion?: string; signal?: AbortSignal } = {}) {
       yield* core.streamRequest('/api/plugins/generate/stream', {
         prompt, provider, model, ...(opts.apiKey ? { apiKey: opts.apiKey } : {}),
+        ...(opts.providerRegion ? { providerRegion: opts.providerRegion } : {}),
       }, { signal: opts.signal });
     },
 

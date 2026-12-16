@@ -16,78 +16,9 @@
  */
 
 import mongoose, { Schema } from 'mongoose';
+import { OFFER_SOURCES, OFFER_STATUSES, OFFER_TYPES, SUPPRESSION_REASONS, type OfferSource, type OfferStatus, type OfferType, type SuppressionReason } from './offer-vocabulary.js';
 
-/**
- * THREE offer types, not one.
- *
- *  - `upgrade` — move a tier. The only type a percentage suits, and the
- *    only one carrying a renewal cliff when discounted.
- *  - `pack` — add capacity on one dimension. Structurally hard to discount
- *    meaningfully, so usually offered at list.
- *  - `compose` — a basket sized to the dimensions actually under pressure, for
- *    an account whose usage has outgrown its tier while its headcount has not.
- *    Needs no discount, which makes it the cheapest to make and the safest to
- *    get wrong.
- */
-export const OFFER_TYPES = ['upgrade', 'pack', 'compose'] as const;
-export type OfferType = (typeof OFFER_TYPES)[number];
-
-/**
- * Terminal and non-terminal states an offer can be in.
- *
- * `declined` exists separately from `expired`, and that distinction is "the
- * single most valuable thing the outcome log measures": redemption is the only action
- * today, so "never saw it" and "said no" are the same row — and the lengthened quiet
- * window after a decline is unimplementable without telling them apart.
- *
- * `suppressed` and `withdrawn` are also separate, and were briefly the same
- * value. `suppressed` means NO OFFER WAS MADE — the row records why the rules
- * declined, and the account never heard anything. `withdrawn` means an offer WAS
- * made and an operator pulled it back. Collapsing them would make
- * "withdraw everything the agent did in the last hour" unanswerable, because the
- * result would be indistinguishable from the accounts it had declined to offer.
- */
-export const OFFER_STATUSES = ['sent', 'redeemed', 'declined', 'expired', 'suppressed', 'withdrawn'] as const;
-export type OfferStatus = (typeof OFFER_STATUSES)[number];
-
-/**
- * Why no offer was made. Each is counted separately.
- *
- * `held` is the interesting one: the hold decision makes declining to offer a legitimate
- * OUTCOME rather than an absence — "offer when this is the best offer expected
- * within the window, not merely when an offer is permitted" — so a hold carries
- * the date it expects the better offer by, and the outcome measurement can ask whether holds
- * were vindicated.
- */
-const SUPPRESSION_REASONS = [
-  'offers_disabled_instance',
-  'offers_disabled_account',
-  'quiet_period',
-  'holdout',
-  'held_better_offer',
-  'incomplete_profile',
-  'no_rule_matched',
-  'negative_ev',
-  'budget_exhausted',
-  'preflight_refused',
-  /**
-   * The account is currently FRUSTRATED.
-   *
-   * The one signal in the offers path that no counter can produce, and the only thing
-   * the model is allowed to affect — it suppresses, and it can do nothing else.
-   * A separate reason rather than folding into `negative_ev` because "we did not
-   * sell to them because they are unhappy with us" is a different operational
-   * fact from "the arithmetic said no", and the second would hide the first.
-   */
-  'account_frustrated',
-  /**
-   * The account is DISENGAGING — most of its held seats sit unused. Pressure on
-   * a cap there is a churn save, not an expansion, so no pack or basket is
-   * offered. Its own reason so it is not hidden inside `no_rule_matched`.
-   */
-  'account_disengaging',
-] as const;
-export type SuppressionReason = (typeof SUPPRESSION_REASONS)[number];
+export type { OfferSource, OfferStatus, OfferType, SuppressionReason };
 
 export interface OfferDocument extends mongoose.Document {
   /** The ACCOUNT root — offers are made to accounts, not to teams. */
@@ -123,7 +54,7 @@ export interface OfferDocument extends mongoose.Document {
   /** True when the account is in the measurement holdout. */
   holdout: boolean;
   /** `agent` or `manual` — mixing them silently corrupts the only measurement that matters. */
-  source: 'agent' | 'manual';
+  source: OfferSource;
   /**
    * WHO decided: `OFFERS_AGENT_ACTOR_ID` for the cycle, the operator's
    * actor id for a manual trigger.
@@ -186,8 +117,39 @@ export interface OfferDocument extends mongoose.Document {
    * and an elapsed time computed from a rewritten pair is not a measurement.
    */
   conversionMs?: number;
+  /**
+   * The frustration signal as this decision saw it. Read only for a decision
+   * the rules were about to SEND (it can only suppress), so `consulted: false`
+   * on every other row. `degraded` tells "sent because content" from "sent
+   * because the model was down or capped"; `promptVersion` ties a shift in
+   * `account_frustrated` to the prompt that caused it. Absent on a row the
+   * cycle never recorded a signal for.
+   */
+  signal?: OfferSignal;
+  /**
+   * The id of the inbox notice that announced this offer, so a withdraw or an
+   * expiry can recall it rather than leave a quoted price in the inbox.
+   */
+  inboxMessageId?: string;
+  /**
+   * SHA-256 of the one-click unsubscribe token in this offer's email (RFC
+   * 8058), and when it stops working. The token itself is never stored: only
+   * the mail holds it.
+   */
+  unsubscribeTokenHash?: string;
+  unsubscribeExpiresAt?: Date;
   createdAt: Date;
   updatedAt: Date;
+}
+
+/** The frustration signal recorded on a decision (see `OfferDocument.signal`). */
+export interface OfferSignal {
+  consulted: boolean;
+  degraded: boolean;
+  frustrated: boolean;
+  confidence: number;
+  /** Null when not consulted or the read was unreachable. */
+  promptVersion: string | null;
 }
 
 const offerSchema = new Schema<OfferDocument>(
@@ -210,7 +172,7 @@ const offerSchema = new Schema<OfferDocument>(
     suppressedReason: { type: String, enum: SUPPRESSION_REASONS, default: undefined },
     holdUntil: { type: Date, default: undefined },
     holdout: { type: Boolean, default: false },
-    source: { type: String, enum: ['agent', 'manual'], default: 'agent' },
+    source: { type: String, enum: OFFER_SOURCES, default: 'agent' },
     actorId: { type: String, required: true },
     cycleKey: { type: String, required: true },
     subject: { type: String, default: undefined, maxlength: 200 },
@@ -219,6 +181,20 @@ const offerSchema = new Schema<OfferDocument>(
     declineReason: { type: String, default: undefined, maxlength: 500 },
     boughtSku: { type: String, default: undefined, maxlength: 128 },
     conversionMs: { type: Number, default: undefined, min: 0 },
+    signal: {
+      type: {
+        _id: false,
+        consulted: { type: Boolean, required: true },
+        degraded: { type: Boolean, required: true },
+        frustrated: { type: Boolean, required: true },
+        confidence: { type: Number, required: true, min: 0, max: 1 },
+        promptVersion: { type: String, default: null, maxlength: 64 },
+      },
+      default: undefined,
+    },
+    inboxMessageId: { type: String, default: undefined, maxlength: 64 },
+    unsubscribeTokenHash: { type: String, default: undefined, maxlength: 64 },
+    unsubscribeExpiresAt: { type: Date, default: undefined },
   },
   { collection: 'offers', timestamps: true },
 );
@@ -250,7 +226,13 @@ offerSchema.index({ status: 1, expiresAt: 1 });
  */
 offerSchema.index({ actorId: 1, createdAt: -1 });
 
+/** The one-click unsubscribe lookup: one row per emailed token. */
+offerSchema.index({ unsubscribeTokenHash: 1 }, { unique: true, sparse: true });
+
 /** The admin surface and the per-reason outcome counts. */
+offerSchema.index({ createdAt: -1 });
+offerSchema.index({ orgId: 1, createdAt: -1 });
+offerSchema.index({ source: 1, createdAt: -1 });
 offerSchema.index({ status: 1, createdAt: -1 });
 offerSchema.index({ suppressedReason: 1, createdAt: -1 });
 

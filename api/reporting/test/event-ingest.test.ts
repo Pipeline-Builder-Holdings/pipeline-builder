@@ -86,6 +86,7 @@ jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@p
     getLastDeployedCommit: (...a: unknown[]) => mockLastDeployedCommit(...a),
   },
   runWithTenantContext: (_ctx: any, fn: () => unknown) => fn(),
+  PIPELINE_EVENT_TYPES: ['PIPELINE', 'STAGE', 'ACTION', 'BUILD'],
   db: {
     select: mockSelect,
     insert: mockInsert,

@@ -16,15 +16,17 @@ import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import type { AnyFn } from './helpers/mock-fn';
 import { act, render, renderHook, screen, waitFor, fireEvent } from '@testing-library/react';
 import { mockAuthGuard } from './helpers/pageMocks';
+import { platformAvailable, platformDisabled } from './helpers/aiProviderFixtures';
 import type { QuotaSummary } from '../src/types';
 import { aiKeySource, aiQuotaBlocked, isAITrialTier } from '../src/lib/ai-quota';
 import { AIQuotaHint } from '../src/components/ui/AIQuotaHint';
 import { useAIQuota } from '../src/hooks/useAIQuota';
+import { useAIProviders } from '../src/hooks/useAIProviders';
 import { ApiError } from '../src/lib/api/errors';
 import { formatAIError, isAIMemberShareError } from '../src/lib/ai-errors';
 import PromptGenerateTab from '../src/components/pipeline/PromptGenerateTab';
 import { AskPanel } from '../src/components/ask/AskPanel';
-import { ReportReview } from '../src/components/reports/stakeholder/ReportReview';
+import { REPORT_NO_ORG_KEY_MESSAGE, ReportReview } from '../src/components/reports/stakeholder/ReportReview';
 
 jest.mock('@/hooks/useAuthGuard', () => require('./helpers/pageMocks').authGuardModule());
 
@@ -56,12 +58,26 @@ const quotaResponse = (s: QuotaSummary, tier = 'pro') => ({
 
 describe('lib/ai-quota', () => {
   it('derives the key source the call will use, with the backend precedence', () => {
-    expect(aiKeySource({ customApiKey: '', currentSource: 'server' })).toBe('platform');
-    expect(aiKeySource({ customApiKey: '', currentSource: 'org' })).toBe('org');
-    expect(aiKeySource({ customApiKey: 'sk-1', currentSource: 'org' })).toBe('request');
-    expect(aiKeySource({ customApiKey: '  ', currentSource: 'none' })).toBe('platform');
-    // The Local model entry takes no key override, so a leftover typed key is ignored.
-    expect(aiKeySource({ customApiKey: 'sk-1', currentSource: 'local' })).toBe('platform');
+    const key = 'k'.repeat(24);
+    expect(aiKeySource({ credentials: {}, currentSource: 'platform' })).toBe('platform');
+    expect(aiKeySource({ credentials: {}, currentSource: 'org' })).toBe('org');
+    expect(aiKeySource({ credentials: { apiKey: key }, currentSource: 'org' })).toBe('request');
+    // No org key: the call can only go out on the key the user types.
+    expect(aiKeySource({ credentials: {}, currentSource: 'none' })).toBe('request');
+    // The Platform model takes no key (the hook forwards none for it).
+    expect(aiKeySource({ credentials: {}, currentSource: 'platform' })).toBe('platform');
+  });
+
+  it('reads the key the request will forward, not one left in a collapsed field', async () => {
+    getOrgAIConfig.mockResolvedValue({ success: true, data: { providers: { openai: { configured: true } }, aiEnabled: true } });
+    const { result } = renderHook(() => useAIProviders(async () => ({ success: true, data: { providers: [], default: null, window: { state: 'disabled', message: null, resumesAt: null, closesAt: null } } }) as never));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => { result.current.setSelectedProvider('openai'); });
+    act(() => { result.current.setShowKeyOverride(true); });
+    act(() => { result.current.setCustomApiKey('k'.repeat(24)); });
+    expect(aiKeySource(result.current)).toBe('request');
+    act(() => { result.current.setShowKeyOverride(false); });
+    expect(aiKeySource(result.current)).toBe('org');
   });
 
   it('blocks only a platform-key call on a capped, exhausted quota', () => {
@@ -164,8 +180,8 @@ describe('a used-up member share', () => {
 describe('PromptGenerateTab', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    getAIProviders.mockResolvedValue({ data: { providers: [{ id: 'anthropic', name: 'Anthropic', models: [{ id: 'm', name: 'M' }] }] } });
-    getAskProviders.mockResolvedValue({ data: { providers: [] } });
+    getAIProviders.mockResolvedValue(platformAvailable());
+    getAskProviders.mockResolvedValue(platformDisabled());
     getOrgAIConfig.mockResolvedValue({ data: { providers: {}, aiEnabled: true } });
   });
 
@@ -187,7 +203,9 @@ describe('PromptGenerateTab', () => {
     getOrgAIConfig.mockResolvedValue({ data: { providers: { anthropic: { configured: true } }, aiEnabled: true } });
     getOwnQuotas.mockResolvedValue(quotaResponse(summary({ used: 200, remaining: 0 })));
     render(<PromptGenerateTab />);
-    fireEvent.change(await screen.findByLabelText('Describe your pipeline'), { target: { value: 'a node pipeline' } });
+    // The Platform model is the default; the org's key serves once its provider is picked.
+    fireEvent.change(await screen.findByLabelText('Provider'), { target: { value: 'anthropic' } });
+    fireEvent.change(screen.getByLabelText('Describe your pipeline'), { target: { value: 'a node pipeline' } });
     expect(await screen.findByText(/Uses your own key/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Generate from prompt/ })).toBeEnabled();
   });
@@ -198,7 +216,7 @@ describe('AskPanel', () => {
     jest.clearAllMocks();
     window.sessionStorage.clear();
     mockAuthGuard({ can: () => true });
-    getAskProviders.mockResolvedValue({ data: { providers: [{ id: 'anthropic', name: 'Anthropic', models: [{ id: 'c', name: 'C' }] }] } });
+    getAskProviders.mockResolvedValue(platformAvailable());
     getOrgAIConfig.mockResolvedValue({ data: { providers: {} } });
   });
 
@@ -229,12 +247,24 @@ describe('ReportReview "Draft with AI"', () => {
 
   beforeEach(() => { jest.clearAllMocks(); });
 
-  it('shows the calls left beside the button, and disables it at the limit on the platform key', async () => {
+  it('with no saved org key: tells an admin to add one in the org AI settings, and offers no draft button', async () => {
     getOrgAIConfig.mockResolvedValue({ data: { providers: {}, aiEnabled: true } });
+    getOwnQuotas.mockResolvedValue(quotaResponse(summary()));
+    renderReview();
+    expect(await screen.findByText(REPORT_NO_ORG_KEY_MESSAGE)).toBeInTheDocument();
+    expect(REPORT_NO_ORG_KEY_MESSAGE).toMatch(/administrator can add .*key in the AI providers settings/);
+    expect(screen.getByRole('link', { name: 'Open AI providers settings' })).toHaveAttribute('href', '/dashboard/settings?tab=organization&section=ai');
+    expect(screen.queryByTestId('draft-summary-ai')).toBeNull();
+    // Never counted against the platform's AI calls: there is no Platform model path.
+    expect(screen.queryByText(/AI calls left/)).toBeNull();
+  });
+
+  it('drafts on the org key even when the platform quota is used up', async () => {
+    getOrgAIConfig.mockResolvedValue({ data: { providers: { anthropic: { configured: true } }, aiEnabled: true } });
     getOwnQuotas.mockResolvedValue(quotaResponse(summary({ used: 200, remaining: 0 })));
     renderReview();
-    expect(await screen.findByText(/No AI calls left/)).toBeInTheDocument();
-    expect(screen.getByTestId('draft-summary-ai')).toBeDisabled();
+    expect(await screen.findByText(/Uses your own key/)).toBeInTheDocument();
+    expect(screen.getByTestId('draft-summary-ai')).toBeEnabled();
   });
 
   it('says an org key drafts it uncounted — the route uses the org\'s saved key first', async () => {
@@ -245,15 +275,16 @@ describe('ReportReview "Draft with AI"', () => {
     expect(screen.getByTestId('draft-summary-ai')).toBeEnabled();
   });
 
-  it('a keyless provider (Bedrock) is not an org key', async () => {
-    getOrgAIConfig.mockResolvedValue({ data: { providers: { 'amazon-bedrock': { configured: true } }, aiEnabled: true } });
-    getOwnQuotas.mockResolvedValue(quotaResponse(summary()));
+  it('an org-saved Amazon Bedrock key is an org key too (BYOK, not the platform\'s role)', async () => {
+    getOrgAIConfig.mockResolvedValue({ data: { providers: { 'amazon-bedrock': { configured: true, region: 'eu-west-1' } }, aiEnabled: true } });
+    getOwnQuotas.mockResolvedValue(quotaResponse(summary({ used: 200, remaining: 0 })));
     renderReview();
-    expect(await screen.findByText(/187 AI calls left/)).toBeInTheDocument();
+    expect(await screen.findByText(/Uses your own key/)).toBeInTheDocument();
+    expect(screen.getByTestId('draft-summary-ai')).toBeEnabled();
   });
 
   it('shows the server\'s reason when the run was published meanwhile (409), and re-reads the run', async () => {
-    getOrgAIConfig.mockResolvedValue({ data: { providers: {}, aiEnabled: true } });
+    getOrgAIConfig.mockResolvedValue({ data: { providers: { anthropic: { configured: true } }, aiEnabled: true } });
     getOwnQuotas.mockResolvedValue(quotaResponse(summary()));
     draftReportSummary.mockRejectedValue(new ApiError('This report has already been published. Regenerate it to produce a new version, then draft its summary.', 409, 'CONFLICT'));
     const onChanged = jest.fn<AnyFn>();

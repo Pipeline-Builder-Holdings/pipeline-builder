@@ -13,9 +13,7 @@ import { useMutation } from '@/hooks/useMutation';
 import api from '@/lib/api';
 import { MfaRequiredError } from '@/lib/api/errors';
 import type { OrganizationMember } from '@/types';
-
-/** Shortest reason the server accepts — enough to say what happened. */
-export const MIN_RESET_REASON = 10;
+import { MAX_RESET_REASON, MIN_RESET_REASON } from './mfa-reset';
 
 /**
  * "Reset MFA…" on a member row — the FIRST half of the two-person reset.
@@ -90,7 +88,7 @@ export function RequestMfaResetModal({
             <textarea
               value={reason}
               onChange={(e) => setReason(e.target.value)}
-              maxLength={500}
+              maxLength={MAX_RESET_REASON}
               rows={3}
               className="w-full rounded-lg border border-default bg-surface p-2 text-sm"
               placeholder="e.g. Phone stolen on 18 Sep; identity confirmed on a video call"

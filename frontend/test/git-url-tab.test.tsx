@@ -16,9 +16,10 @@
  *  - a generated config with no project asks for it on Create (default: the
  *    repository's name), checked as it is typed against the naming limits, and
  *    an invalid project in the review blocks Create;
- *  - "Local model" is the default: routed via the Ask agent only when its model
- *    answers a live check, otherwise straight to the local (OpenAI-compatible)
- *    provider with no warning; a warning only when neither can serve.
+ *  - "Platform model" is the default while available: routed via the Ask agent
+ *    only when it answers a live check, otherwise straight to the pipeline
+ *    service's Platform model with no warning; with no Platform model nothing is
+ *    preselected and Generate waits for a provider and key.
  */
 
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
@@ -27,6 +28,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import type { AnyFn } from './helpers/mock-fn';
 import { mockAuthGuard } from './helpers/pageMocks';
 import { apiFn, resetApiMock } from './helpers/apiMock';
+import { platformAvailable, platformDisabled } from './helpers/aiProviderFixtures';
 import { clearQueryCache } from '@/lib/query-cache';
 
 jest.mock('@/lib/api', () => require('./helpers/apiMock').apiMockModule());
@@ -64,8 +66,8 @@ beforeEach(() => {
   // The org identity is a cached read; each test sets its own.
   clearQueryCache();
   mockAuthGuard({ can: () => true });
-  apiFn('getAIProviders').mockResolvedValue({ success: true, data: { providers: [{ id: 'anthropic', name: 'Anthropic', models: [{ id: 'm1', name: 'M1' }] }], default: { provider: 'anthropic', model: 'm1', available: true, configured: false } } });
-  apiFn('getAskProviders').mockResolvedValue({ success: true, data: { providers: [] } });
+  apiFn('getAIProviders').mockResolvedValue(platformAvailable([{ id: 'm1', name: 'M1' }]));
+  apiFn('getAskProviders').mockResolvedValue(platformDisabled());
   apiFn('getOrgAIConfig').mockResolvedValue({ success: true, data: { providers: {}, aiEnabled: true } });
   apiFn('getPipelineIdentity').mockResolvedValue({ success: true, data: { organization: 'acme' } });
 });
@@ -91,7 +93,7 @@ describe('GitUrlTab inside the create modal', () => {
     fireEvent.click(generate);
 
     expect(await screen.findByTestId('missing-plugins-proposal')).toBeInTheDocument();
-    expect(apiFn('streamPipelineFromUrl')).toHaveBeenCalledWith('https://github.com/acme/web', 'anthropic', 'm1', { apiKey: undefined, repoToken: undefined, signal: expect.any(AbortSignal) });
+    expect(apiFn('streamPipelineFromUrl')).toHaveBeenCalledWith('https://github.com/acme/web', 'platform-bedrock', 'm1', { repoToken: undefined, signal: expect.any(AbortSignal) });
     expect(screen.getByText('bad name')).toBeInTheDocument();
     expect(apiFn('createMissingPlugins')).not.toHaveBeenCalled();
 
@@ -150,7 +152,7 @@ describe('GitUrlTab inside the create modal', () => {
       { type: 'analyzing' },
       { type: 'analyzed', data: { owner: 'dbarnett', repo: 'python-helloworld', provider: 'github', defaultBranch: 'main', projectType: 'python', languages: { Python: 100 }, frameworks: [], packageManager: 'unknown', hasDockerfile: false, hasCdkJson: false, description: '' } },
       { type: 'partial', data: { project: 'python-helloworld' } },
-      { type: 'error', message: "The answer from the AI model (qwen2.5:7b) didn't match the pipeline format. Choose a larger or more capable model and try again.", code: 'AI_OUTPUT_INVALID', status: 502 },
+      { type: 'error', message: "The answer from the AI model (us.anthropic.claude-haiku-5-5) didn't match the pipeline format. Choose a larger or more capable model and try again.", code: 'AI_OUTPUT_INVALID', status: 502 },
     ]));
     renderModal();
     await screen.findByLabelText('Git repository URL');
@@ -217,72 +219,22 @@ describe('GitUrlTab: a repository with no project at its root (QA 2026-12-07)', 
   });
 });
 
-describe('GitUrlTab default provider: Local model, routed by a live check of the Ask agent', () => {
-  const LOCAL = { id: 'openai-compatible', name: 'Local model (OpenAI-compatible)', models: [{ id: 'qwen', name: 'Qwen 2.5 7B Instruct' }] };
-
+describe('GitUrlTab default provider: Platform model', () => {
   beforeEach(() => {
-    apiFn('getAIProviders').mockResolvedValue({ success: true, data: { providers: [LOCAL] } });
-    apiFn('getAskProviders').mockResolvedValue({ success: true, data: { providers: [LOCAL] } });
+    apiFn('getAIProviders').mockResolvedValue(platformAvailable());
   });
 
-  it('routes Local model via the Ask agent when its model answers', async () => {
-    apiFn('getAskAvailability').mockResolvedValue({ success: true, data: { available: true } });
+  it('with no Platform model: nothing preselected, and Generate waits for a provider and key', async () => {
+    apiFn('getAIProviders').mockResolvedValue(platformDisabled());
     renderModal();
-    await waitFor(() => expect(screen.getByLabelText('Provider')).toHaveValue('ask-agent'));
-    expect(apiFn('getAskAvailability')).toHaveBeenCalledWith({ probe: true, provider: 'openai-compatible' });
-    expect(screen.getByRole('option', { name: 'Local model — default' })).toBeInTheDocument();
-    expect(screen.queryByText(/not responding/)).not.toBeInTheDocument();
-  });
-
-  it('asks how to read a private repository through the Ask agent too, and reads it with the stored token (QA 2026-12-07)', async () => {
-    // With "Local model" the tab routes via the Ask agent; a private repository
-    // used to end in the agent's prose, with no way to use the stored token.
-    apiFn('getAskAvailability').mockResolvedValue({ success: true, data: { available: true } });
-    apiFn('getSourceOptions').mockResolvedValue({ success: true, data: { available: false } });
-    apiFn('askAgentStream').mockImplementationOnce(() => stream([
-      { type: 'proposal', data: { kind: 'pipeline', error: 'The repository is private.', code: 'REPOSITORY_NOT_ACCESSIBLE', details: { storedToken: { available: true } } } },
-    ])).mockImplementationOnce(() => stream([
-      { type: 'proposal', data: { kind: 'pipeline', props: { ...GENERATED }, description: 'd' } },
-    ]));
-    renderModal();
-    await waitFor(() => expect(screen.getByLabelText('Provider')).toHaveValue('ask-agent'));
-    fireEvent.change(screen.getByLabelText('Git repository URL'), { target: { value: 'https://github.com/acme/private-app' } });
-    await waitFor(() => expect(screen.getByRole('button', { name: /Generate from URL/ })).toBeEnabled());
-    fireEvent.click(screen.getByRole('button', { name: /Generate from URL/ }));
-
-    const stored = await screen.findByRole('radio', { name: /Use the stored GitHub token/ });
-    expect(stored).toBeChecked();
-    fireEvent.click(screen.getByRole('button', { name: /Generate from URL/ }));
-    await waitFor(() => expect(apiFn('askAgentStream')).toHaveBeenCalledTimes(2));
-    expect(apiFn('askAgentStream').mock.calls[1]![1]).toMatchObject({ repoRead: 'stored_token' });
-    expect(apiFn('askAgentStream').mock.calls[1]![1]).not.toHaveProperty('repoToken');
-  });
-
-  it('routes Local model straight to the local provider, with no warning, when the Ask agent\'s model is not responding', async () => {
-    apiFn('getAskAvailability').mockResolvedValue({
-      success: true,
-      data: { available: false, reason: 'unreachable', message: 'The Ask assistant\'s self-hosted model is not responding.' },
-    });
-    renderModal();
-    await waitFor(() => expect(screen.getByLabelText('Provider')).toHaveValue('openai-compatible'));
-    expect(screen.getByRole('option', { name: 'Local model — default' })).toBeInTheDocument();
-    expect(screen.queryByText(/not responding/)).not.toBeInTheDocument();
-    expect(screen.queryByRole('option', { name: /^Ask agent/ })).not.toBeInTheDocument();
-  });
-
-  it('routes straight to the local provider when the check itself fails', async () => {
-    apiFn('getAskAvailability').mockRejectedValue(new Error('network'));
-    renderModal();
-    await waitFor(() => expect(screen.getByLabelText('Provider')).toHaveValue('openai-compatible'));
-    expect(screen.queryByText(/Could not confirm/)).not.toBeInTheDocument();
-  });
-
-  it('warns, and selects another provider, when the check fails and no local provider is configured', async () => {
-    apiFn('getAIProviders').mockResolvedValue({ success: true, data: { providers: [{ id: 'anthropic', name: 'Anthropic', models: [{ id: 'm1', name: 'M1' }] }], default: { provider: 'anthropic', model: 'm1', available: true, configured: false } } });
-    apiFn('getAskAvailability').mockRejectedValue(new Error('network'));
-    renderModal();
-    await waitFor(() => expect(screen.getByLabelText('Provider')).toHaveValue('anthropic'));
-    expect(screen.getByText(/Could not confirm the local model is available/)).toBeInTheDocument();
+    await screen.findByRole('option', { name: 'Choose an AI provider' });
+    expect(screen.getByLabelText('Provider')).toHaveValue('');
+    fireEvent.change(screen.getByLabelText('Git repository URL'), { target: { value: 'https://github.com/acme/web' } });
+    const generate = screen.getByRole('button', { name: /Generate from URL/ });
+    expect(generate).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'openai' } });
+    fireEvent.change(screen.getByLabelText('API key for OpenAI'), { target: { value: 'k'.repeat(24) } });
+    expect(generate).toBeEnabled();
   });
 
 });

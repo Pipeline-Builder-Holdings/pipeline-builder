@@ -84,6 +84,11 @@
       "type": "runtime"
     },
     {
+      "name": "@aws-sdk/client-cloudwatch",
+      "version": "3.1183.0",
+      "type": "runtime"
+    },
+    {
       "name": "@aws-sdk/client-codebuild",
       "version": "3.1183.0",
       "type": "runtime"

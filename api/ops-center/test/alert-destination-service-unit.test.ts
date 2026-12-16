@@ -293,3 +293,50 @@ describe('sendTestNotification', () => {
       .resolves.toEqual({ delivered: false, error: 'ECONNREFUSED' });
   });
 });
+
+describe('email confirmation and webhook signing', () => {
+  it('findForDelivery drops an unconfirmed email destination, and keeps a confirmed one', async () => {
+    results.push([
+      dest({ id: 'e-new', channel: 'email', target: 'x@acme.test', verifiedAt: null }),
+      dest({ id: 'e-ok', channel: 'email', target: 'y@acme.test', verifiedAt: new Date() }),
+      dest({ id: 's1' }),
+    ]);
+    const rows = await alertDestinationService.findForDelivery('org-1', 'critical');
+    expect(rows.map((r) => r.id)).toEqual(['e-ok', 's1']);
+  });
+
+  it('a test send to an unconfirmed address sends nothing', async () => {
+    results.push([dest({ channel: 'email', target: 'x@acme.test', verifiedAt: null })]);
+    const deliver = jest.fn(async () => ({ ok: true }));
+    mockGetChannel.mockReturnValue({ deliver });
+    await expect(alertDestinationService.sendTestNotification('org-1', 'd1', { userId: 'u' }))
+      .resolves.toMatchObject({ delivered: false, unverified: true });
+    expect(deliver).not.toHaveBeenCalled();
+  });
+
+  it('toApiDestination never returns the token hash or the signing secret, and reports their state', () => {
+    const pending = toApiDestination(dest({ channel: 'email', target: 'x@acme.test', verifiedAt: null, verifyTokenHash: 'h'.repeat(64), verifyExpiresAt: new Date(Date.now() + 60_000), signingSecret: null }));
+    expect(pending).not.toHaveProperty('verifyTokenHash');
+    expect(pending).not.toHaveProperty('verifyExpiresAt');
+    expect(pending.verification).toBe('pending');
+    const expired = toApiDestination(dest({ channel: 'email', target: 'x@acme.test', verifiedAt: null, verifyExpiresAt: new Date(Date.now() - 1) }));
+    expect(expired.verification).toBe('expired');
+    const hook = toApiDestination(dest({ channel: 'webhook', target: 'https://h.example/x', signingSecret: '{"alg":"x"}' }));
+    expect(hook).not.toHaveProperty('signingSecret');
+    expect(hook.hasSigningSecret).toBe(true);
+    expect(hook.verification).toBeNull();
+  });
+
+  it('confirmByTokenHash marks the row verified and clears the single-use token', async () => {
+    results.push([dest({ id: 'e1', channel: 'email' })]);
+    const row = await alertDestinationService.confirmByTokenHash('h'.repeat(64));
+    expect(row?.id).toBe('e1');
+    expect(setCalls()[0]).toMatchObject({ verifyTokenHash: null, verifyExpiresAt: null });
+    expect(setCalls()[0]!.verifiedAt).toBeInstanceOf(Date);
+  });
+
+  it('confirmByTokenHash answers null when no live token matches', async () => {
+    results.push([]);
+    await expect(alertDestinationService.confirmByTokenHash('h'.repeat(64))).resolves.toBeNull();
+  });
+});

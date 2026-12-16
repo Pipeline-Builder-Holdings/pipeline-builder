@@ -22,6 +22,8 @@ const api = {
   retryFailedJob: jest.fn<AnyFn>(),
   replayDlqJob: jest.fn<AnyFn>(),
   dismissFailedJob: jest.fn<AnyFn>(),
+  getQueueActive: jest.fn<AnyFn>(),
+  cancelBuild: jest.fn<AnyFn>(),
 };
 jest.mock('@/lib/api', () => ({ __esModule: true, default: new Proxy({}, { get: (_t, k: string) => (api as Record<string, unknown>)[k] }) }));
 
@@ -40,6 +42,8 @@ beforeEach(() => {
   api.retryFailedJob.mockImplementation(() => ok({ retried: true, newJobId: 'new-1' }));
   api.replayDlqJob.mockImplementation(() => ok({ replayed: true, newJobId: 'new-2' }));
   api.dismissFailedJob.mockImplementation(() => ok({ dismissed: true, contextReleased: true, retryingViaDlq: false }));
+  api.getQueueActive.mockImplementation(() => tenantPage([]));
+  api.cancelBuild.mockImplementation(() => ok({ jobId: 'x', tier: 'pro', outcome: 'removed' }));
 });
 
 describe('OrgFailedBuildsPanel', () => {
@@ -218,5 +222,44 @@ describe('toServerPage', () => {
       fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Dismiss' }));
       await waitFor(() => expect(pageToast.error).toHaveBeenCalledWith(expect.stringMatching(/no longer in the queue/)));
     });
+  });
+});
+
+describe('Active builds', () => {
+  const QUEUED = { id: '41', tier: 'pro', state: 'waiting', pluginName: 'terraform', version: '1.2.0', requestId: 'r', buildClass: 'standard', buildSize: '1x', enqueuedAt: '2026-12-01T00:00:00Z', startedAt: null, cancelRequested: false };
+  const RUNNING = { ...QUEUED, id: '42', state: 'active', pluginName: 'helm', startedAt: '2026-12-01T00:01:00Z' };
+
+  it("lists the org's queued and running builds, and Cancel confirms, cancels that row's tier job and re-reads the list", async () => {
+    api.getQueueActive.mockImplementation(() => tenantPage([QUEUED, RUNNING]));
+    render(<OrgFailedBuildsPanel />);
+    const table = await screen.findByTestId('active-builds');
+    expect(table).toHaveTextContent('terraform');
+    expect(table).toHaveTextContent('running');
+    const reads = api.getQueueActive.mock.calls.length;
+    fireEvent.click(within(table).getAllByRole('button', { name: 'Cancel' })[0]!);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('removed before it runs');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel build' }));
+    await waitFor(() => expect(api.cancelBuild).toHaveBeenCalledWith('41', 'pro'));
+    await waitFor(() => expect(pageToast.success).toHaveBeenCalledWith('Build cancelled; its plugin slot was returned'));
+    await waitFor(() => expect(api.getQueueActive.mock.calls.length).toBeGreaterThan(reads));
+  });
+
+  it('a running build whose cancel is on its way shows as cancelling and cannot be cancelled again', async () => {
+    api.getQueueActive.mockImplementation(() => tenantPage([{ ...RUNNING, cancelRequested: true }]));
+    render(<OrgFailedBuildsPanel />);
+    const table = await screen.findByTestId('active-builds');
+    expect(table).toHaveTextContent('cancelling');
+    expect(within(table).getByRole('button', { name: 'Cancelling…' })).toBeDisabled();
+  });
+
+  it('a build that finished meanwhile says so', async () => {
+    api.getQueueActive.mockImplementation(() => tenantPage([RUNNING]));
+    api.cancelBuild.mockImplementation(() => Promise.reject(new ApiError('done', 409, 'PLUGIN_BUILD_NOT_CANCELLABLE')));
+    render(<OrgFailedBuildsPanel />);
+    const table = await screen.findByTestId('active-builds');
+    fireEvent.click(within(table).getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel build' }));
+    await waitFor(() => expect(pageToast.error).toHaveBeenCalledWith('That build already finished, so it can no longer be cancelled.'));
   });
 });

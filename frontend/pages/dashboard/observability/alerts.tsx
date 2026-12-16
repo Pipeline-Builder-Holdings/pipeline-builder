@@ -22,7 +22,7 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { WarningAlert } from '@/components/ui/WarningAlert';
 import api from '@/lib/api';
 import type { Alert, Silence } from '@/types/observability';
-import { formatRelativeTime } from '@/lib/relative-time';
+import { formatRelativeTime, DAY_MS } from '@/lib/relative-time';
 import { formatError } from '@/lib/constants';
 import { useMutation } from '@/hooks/useMutation';
 
@@ -43,8 +43,8 @@ const UNKNOWN_SEVERITY_RANK = 99;
 const DURATIONS = [
   { label: '1 hour', ms: 60 * 60 * 1000 },
   { label: '4 hours', ms: 4 * 60 * 60 * 1000 },
-  { label: '1 day', ms: 24 * 60 * 60 * 1000 },
-  { label: '3 days', ms: 3 * 24 * 60 * 60 * 1000 },
+  { label: '1 day', ms: DAY_MS },
+  { label: '3 days', ms: 3 * DAY_MS },
 ] as const;
 
 function severityOf(a: Alert): string {

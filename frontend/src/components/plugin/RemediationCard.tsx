@@ -28,7 +28,7 @@ import type { PluginRemediationDto } from '@/types/plugin-remediation';
 import { RemediationOffNotice } from './RemediationOffNotice';
 
 /** Stages a new attempt may be started from (the retry route's own rule). */
-const RETRYABLE = new Set(['failed', 'needs_owner', 'needs_review']);
+const RETRYABLE: ReadonlySet<PluginRemediationDto['stage']> = new Set(['failed', 'needs_owner', 'needs_review']);
 
 /** A published fix whose rollout start the sweep gave up on: Retry starts that rollout again (the same route). */
 const rolloutStartGivenUp = (r: Pick<PluginRemediationDto, 'stage' | 'error'>): boolean =>
@@ -61,6 +61,21 @@ function PatchDiffView({ patch }: { patch: string }) {
 }
 
 type PendingAction = 'approve' | 'reject' | 'retry' | null;
+
+/** How many pipeline links a list shows before "and N more". */
+const PIPELINE_LINKS_SHOWN = 10;
+
+/** Pipeline ids as short links, the first {@link PIPELINE_LINKS_SHOWN} of them. */
+function PipelineIdLinks({ ids }: { ids: readonly string[] }) {
+  return (
+    <>
+      {ids.slice(0, PIPELINE_LINKS_SHOWN).map((id, i) => (
+        <span key={id}>{i > 0 && ', '}<Link href={`/dashboard/pipelines/${encodeURIComponent(id)}`} className="action-link font-mono">{id.slice(0, 8)}</Link></span>
+      ))}
+      {ids.length > PIPELINE_LINKS_SHOWN && ` and ${ids.length - PIPELINE_LINKS_SHOWN} more`}
+    </>
+  );
+}
 
 /** The reject route's `reason` cap (api-core `PluginRemediationDecisionSchema`). */
 const REJECT_REASON_MAX = 1000;
@@ -250,21 +265,13 @@ export function RemediationCard({ remediation, canWrite, isSystemOrg = false, on
 
       {wavePipelines.length > 0 && (
         <p data-testid="remediation-pipelines">
-          Pipelines in the rollout:{' '}
-          {wavePipelines.slice(0, 10).map((id, i) => (
-            <span key={id}>{i > 0 && ', '}<Link href={`/dashboard/pipelines/${encodeURIComponent(id)}`} className="action-link font-mono">{id.slice(0, 8)}</Link></span>
-          ))}
-          {wavePipelines.length > 10 && ` and ${wavePipelines.length - 10} more`}
+          Pipelines in the rollout:{' '}<PipelineIdLinks ids={wavePipelines} />
         </p>
       )}
 
       {r.rolledBackPipelineIds.length > 0 && (
         <p data-testid="remediation-rolled-back">
-          Rolled back after a failed run:{' '}
-          {r.rolledBackPipelineIds.slice(0, 10).map((id, i) => (
-            <span key={id}>{i > 0 && ', '}<Link href={`/dashboard/pipelines/${encodeURIComponent(id)}`} className="action-link font-mono">{id.slice(0, 8)}</Link></span>
-          ))}
-          {r.rolledBackPipelineIds.length > 10 && ` and ${r.rolledBackPipelineIds.length - 10} more`}
+          Rolled back after a failed run:{' '}<PipelineIdLinks ids={r.rolledBackPipelineIds} />
         </p>
       )}
 

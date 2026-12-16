@@ -92,6 +92,16 @@ describe('replying to a support thread from the system org', () => {
     expect(screen.getByRole('textbox', { name: 'Reply to conversation' })).toBeDisabled();
   });
 
+  // The inline note names messages:write. For a system-org member refused by
+  // the staff gate that is the wrong permission: granting it would not let
+  // them reply, so the note must not appear next to the real reason.
+  it('does not blame messages:write when the refusal is the staff gate', async () => {
+    renderAsSystemOrg([], { supportCase: CASE, canWrite: false });
+    await screen.findByText('our builds are stuck');
+    expect(screen.getByRole('textbox', { name: 'Reply to conversation' })).toHaveAttribute('title', expect.stringMatching(/support staff/i));
+    expect(screen.queryByText(/replying and attaching files need/i)).not.toBeInTheDocument();
+  });
+
   it('is offered to support staff', async () => {
     renderAsSystemOrg(['messages:write', 'support_cases:write'], { supportCase: CASE });
     await screen.findByText('our builds are stuck');

@@ -8,11 +8,13 @@
  *
  * Platform holds both facts (the org's `aiEnabled` switch and its encrypted
  * `aiProviderKeys`), so they are two INTERNAL reads on platform, gated by
- * `requireInternalService` to the four AI callers (ask-agent, pipeline, plugin,
- * reporting) and by the mesh on the Istio targets:
+ * `requireInternalService` to the AI callers (ask-agent, pipeline, plugin,
+ * reporting; message reads the switch only, for its offers sentiment read) and by
+ * the mesh on the Istio targets:
  *
  *  - `GET /internal/ai/access/:orgId`         → `{ aiEnabled, providers: string[] }`
- *  - `GET /internal/ai/keys/:orgId/:provider` → `{ provider, apiKey }` (audited on platform)
+ *  - `GET /internal/ai/keys/:orgId/:provider` → `{ provider, apiKey, region? }` (audited on platform;
+ *    `region` is the org's saved Amazon Bedrock region)
  *
  * KEY MATERIAL HANDLING. A key fetched here is held in process memory for at most
  * {@link ORG_AI_KEY_TTL_MS} (so a rotated or cleared key stops being used within
@@ -24,9 +26,18 @@
  * throw an {@link AIConfigurationError} rather than answer "enabled, no org keys":
  * that answer would silently bill the platform's key for an org that configured its
  * own, and would run AI for an org whose administrators switched it off.
+ *
+ * CROSS-REPLICA INVALIDATION. Platform bumps `orgai:v:<orgId>` in Redis on every
+ * AI-config change (the org and each of its teams, since teams inherit). Each
+ * lookup reads that version once and drops the org's cached switch and keys when
+ * it moved, so a cleared key or a switch turned off takes effect on the next
+ * request rather than when the TTL runs out. Without Redis, or when the version
+ * read fails, the TTL alone applies.
  */
 
 import type { NextFunction, Request, Response } from 'express';
+import type { RedisCacheClient } from './cache-service.js';
+import { createEnvRedisClient } from './env-redis.js';
 import { createSafeClient } from './http-client.js';
 import { serviceIdentity } from './service-keys.js';
 import { apiCoreConfig } from '../config.js';
@@ -35,7 +46,8 @@ import { PLATFORM_INTERNAL } from '../contracts/platform.js';
 import { AIConfigurationError, AIDisabledError, AppError } from '../errors/app-errors.js';
 import { getServiceAuthHeader } from '../middleware/service-tokens.js';
 import { ErrorCode } from '../types/error-codes.js';
-import { sendError } from '../utils/response.js';
+import { createLogger } from '../utils/logger.js';
+import { errorMessage, sendError } from '../utils/response.js';
 import { serviceEndpoint } from '../utils/service-registry.js';
 
 /** The two platform reads, defined once in `contracts/platform.ts`. */
@@ -54,10 +66,112 @@ export interface OrgAIAccess {
   providers: string[];
 }
 
-interface Cached<T> { value: T; expiresAt: number }
+/** An org's saved key for one provider, with the region an Amazon Bedrock key is called in. */
+export interface OrgAIKey {
+  apiKey: string;
+  /** Amazon Bedrock only: the org's saved region (`aiProviderRegions['amazon-bedrock']`). */
+  region?: string;
+}
+
+/**
+ * The org's change counter, written by platform ({@link publishOrgAIChange}) and
+ * read here. Publisher and readers share this one prefix.
+ */
+export const ORG_AI_VERSION_KEY_PREFIX = 'orgai:v:';
+
+/** The change-counter key of one org. */
+export function orgAIVersionKey(orgId: string): string {
+  return `${ORG_AI_VERSION_KEY_PREFIX}${orgId}`;
+}
+
+/** KEYS[1] = version key; ARGV[1] = ttl seconds. Atomic increment, TTL refreshed. */
+const INCR_WITH_TTL_LUA = `
+local v = redis.call('INCR', KEYS[1])
+redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1]))
+return v
+`;
+
+const logger = createLogger('org-ai-client');
+
+/**
+ * Platform side: record that the AI config of each of `orgIds` changed, so every
+ * replica of every AI service drops its cached switch and keys for them on the
+ * next lookup. Best-effort: never throws, and returns false when any publish did
+ * not land (the callers' caches then expire by TTL). The TTL only needs to outlive
+ * the readers' cache TTLs; a day leaves a wide margin.
+ */
+export async function publishOrgAIChange(redis: RedisCacheClient, orgIds: readonly string[], ttlSeconds = 86_400): Promise<boolean> {
+  if (typeof redis.eval !== 'function') return false;
+  const results = await Promise.all(orgIds.map(async (orgId) => {
+    try {
+      await redis.eval!(INCR_WITH_TTL_LUA, 1, orgAIVersionKey(orgId), Math.max(1, Math.floor(ttlSeconds)));
+      return true;
+    } catch (err) {
+      logger.warn('Org AI change publish failed (callers fall back to their cache TTL)', { orgId, error: errorMessage(err) });
+      return false;
+    }
+  }));
+  return results.every(Boolean);
+}
+
+/** undefined = not yet built; null = no Redis configured. */
+let versionRedis: RedisCacheClient | null | undefined;
+
+function versionClient(): RedisCacheClient | null {
+  if (versionRedis === undefined) {
+    try {
+      versionRedis = createEnvRedisClient<RedisCacheClient>('org-ai-version-reader');
+    } catch (err) {
+      logger.warn('Org AI version reader unavailable (cache TTL only)', { error: errorMessage(err) });
+      versionRedis = null;
+    }
+  }
+  return versionRedis;
+}
+
+/** Test seam: the Redis client the version reads use (`undefined` rebuilds it from the env). */
+export function _setOrgAIVersionRedisForTests(client: RedisCacheClient | null | undefined): void {
+  versionRedis = client;
+}
+
+/**
+ * The org's published change counter: a string, `null` when none was published,
+ * or `undefined` when it cannot be known (no Redis, or the read failed) — the
+ * caller then trusts its TTL.
+ */
+async function currentVersion(orgId: string): Promise<string | null | undefined> {
+  const redis = versionClient();
+  if (!redis) return undefined;
+  try {
+    return await redis.get(orgAIVersionKey(orgId));
+  } catch {
+    return undefined;
+  }
+}
+
+interface Cached<T> { value: T; expiresAt: number; version?: string | null }
+
+/**
+ * The live entry for `key` of `orgId`, checked against the org's published
+ * version. A moved version drops every cached entry of the org. Returns the hit,
+ * or the version to store a fresh read under.
+ */
+async function versionedGet<T>(
+  cache: Map<string, Cached<T>>, key: string, orgId: string,
+): Promise<{ hit: T } | { version: string | null | undefined }> {
+  const version = await currentVersion(orgId);
+  const hit = cacheGet(cache, key);
+  if (hit === undefined) return { version };
+  const stored = cache.get(key)!.version;
+  if (version !== undefined && version !== stored) {
+    resetOrgAICache(orgId);
+    return { version };
+  }
+  return { hit };
+}
 
 const accessCache = new Map<string, Cached<OrgAIAccess>>();
-const keyCache = new Map<string, Cached<string>>();
+const keyCache = new Map<string, Cached<OrgAIKey>>();
 
 /** The live entry for `key`; an expired one is deleted, never just skipped. */
 function cacheGet<T>(cache: Map<string, Cached<T>>, key: string): T | undefined {
@@ -73,13 +187,13 @@ function cacheGet<T>(cache: Map<string, Cached<T>>, key: string): T | undefined 
  * every expired entry of BOTH caches, so a key read once is not held in memory
  * past its TTL and the maps don't grow with every org ever seen.
  */
-function cacheSet<T>(cache: Map<string, Cached<T>>, key: string, value: T, ttlMs: number): void {
+function cacheSet<T>(cache: Map<string, Cached<T>>, key: string, value: T, ttlMs: number, version?: string | null): void {
   if (ttlMs <= 0) return;
   const now = Date.now();
   for (const c of [accessCache, keyCache] as Array<Map<string, Cached<unknown>>>) {
     for (const [k, v] of c) if (v.expiresAt <= now) c.delete(k);
   }
-  cache.set(key, { value, expiresAt: now + ttlMs });
+  cache.set(key, { value, expiresAt: now + ttlMs, version });
 }
 
 let client: ReturnType<typeof createSafeClient> | undefined;
@@ -99,8 +213,8 @@ function authFor(orgId: string): Record<string, string> {
  * cannot answer — see the module comment for why that is not "enabled".
  */
 export async function fetchOrgAIAccess(orgId: string): Promise<OrgAIAccess> {
-  const hit = cacheGet(accessCache, orgId);
-  if (hit) return hit;
+  const cached = await versionedGet(accessCache, orgId, orgId);
+  if ('hit' in cached) return cached.hit;
 
   const result = await callInternal(platform(), ACCESS, { params: { orgId }, options: { headers: authFor(orgId) } });
   if (!result.ok || result.status !== 200) {
@@ -108,19 +222,19 @@ export async function fetchOrgAIAccess(orgId: string): Promise<OrgAIAccess> {
   }
   // The contract drops non-string provider ids and reads a missing list as none.
   const value: OrgAIAccess = { aiEnabled: result.data.aiEnabled, providers: result.data.providers };
-  cacheSet(accessCache, orgId, value, ORG_AI_ACCESS_TTL_MS);
+  cacheSet(accessCache, orgId, value, ORG_AI_ACCESS_TTL_MS, cached.version);
   return value;
 }
 
 /**
- * The org's decrypted key for `provider`. Call ONLY after {@link fetchOrgAIAccess}
+ * The org's decrypted key for `provider` (and, for Amazon Bedrock, its saved region). Call ONLY after {@link fetchOrgAIAccess}
  * listed the provider. Throws {@link AIConfigurationError} when the key cannot be
  * loaded — the caller must then fail the request, never fall back to the platform key.
  */
-export async function fetchOrgAIKey(orgId: string, provider: string): Promise<string> {
+export async function fetchOrgAIKey(orgId: string, provider: string): Promise<OrgAIKey> {
   const cacheKey = `${orgId}\u0000${provider}`;
-  const hit = cacheGet(keyCache, cacheKey);
-  if (hit !== undefined) return hit;
+  const cached = await versionedGet(keyCache, cacheKey, orgId);
+  if ('hit' in cached) return cached.hit;
 
   const result = await callInternal(platform(), KEY, { params: { orgId, provider }, options: { headers: authFor(orgId) } });
   const apiKey = result.ok && result.status === 200 ? result.data.apiKey : undefined;
@@ -131,8 +245,9 @@ export async function fetchOrgAIKey(orgId: string, provider: string): Promise<st
       + 'It was NOT retried on the platform\'s key — re-save the key in Settings, or try again shortly.',
     );
   }
-  cacheSet(keyCache, cacheKey, apiKey, ORG_AI_KEY_TTL_MS);
-  return apiKey;
+  const value: OrgAIKey = result.ok && result.data.region ? { apiKey, region: result.data.region } : { apiKey };
+  cacheSet(keyCache, cacheKey, value, ORG_AI_KEY_TTL_MS, cached.version);
+  return value;
 }
 
 /** Throw {@link AIDisabledError} (403 `AI_DISABLED`) when the org switched AI off. */

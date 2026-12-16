@@ -28,6 +28,7 @@ import { highlightSegments } from '../src/lib/public-directory/highlight';
 import { directoryHref, isFilteredQuery, parseDirectoryQuery, withParam } from '../src/lib/public-directory/query';
 import { renderSitemap } from '../src/lib/public-directory/sitemap';
 import { pluginJsonLd, vendorDisclaimer } from '../src/lib/public-directory/listing';
+import { formatCount } from '../src/components/public-directory/ListingCardView';
 import { detail } from './helpers/publicDirectoryFixtures';
 
 describe('category data', () => {
@@ -206,5 +207,20 @@ describe('SEO output', () => {
   it('sitemap escapes XML', () => {
     const xml = renderSitemap([{ loc: 'https://x/plugins?a=1&b=2', lastmod: '2026-09-20T10:00:00Z' }]);
     expect(xml).toContain('<loc>https://x/plugins?a=1&amp;b=2</loc><lastmod>2026-09-20</lastmod>');
+  });
+});
+
+describe('formatCount', () => {
+  it('compacts install counts', () => {
+    expect(formatCount(999)).toBe('999');
+    expect(formatCount(1_234)).toBe('1.2k');
+    expect(formatCount(2_000_000)).toBe('2M');
+  });
+
+  // Rounding to one decimal can carry a count into the next unit: 999,960 is
+  // "1M", never "1000k".
+  it('rolls a count that rounds up into the next unit', () => {
+    expect(formatCount(999_960)).toBe('1M');
+    expect(formatCount(999_999)).toBe('1M');
   });
 });

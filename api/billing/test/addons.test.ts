@@ -176,6 +176,12 @@ jest.unstable_mockModule('../src/helpers/combo-pricing.js', () => ({
   volumeLedgerId: (bundleId: string) => `volume:${bundleId}`,
 }));
 
+// The conversion credit: observed, so only a PAID INCREASE is shown to count.
+const mockAttributeConversion = jest.fn<(...args: unknown[]) => Promise<boolean>>().mockResolvedValue(false);
+jest.unstable_mockModule('../src/helpers/offers-outcome.js', () => ({
+  attributeConversion: mockAttributeConversion,
+}));
+
 // Central-trail audit client — addon add/remove emit billing.addon.* here
 // ALONGSIDE the local billing_events write. Spied via the api-core mock's `recordAudit`.
 const mockAuditRecord = jest.fn<AnyFn>();
@@ -1129,5 +1135,51 @@ describe('GET /plan-preview — interval', () => {
     withActiveSub(makeSubscription());
     await handler(mockReq({ query: { tier: 'business', interval: 'weekly' } }), mockRes());
     expect(mockSendError).toHaveBeenCalledWith(expect.anything(), 400, expect.stringContaining('interval'), expect.anything());
+  });
+});
+
+describe('offer conversions are credited for paid increases only (BILL-3)', () => {
+  const add = getHandler('post', '/subscriptions/:id/addons');
+  const basket = getHandler('post', '/subscriptions/:id/addons/basket');
+
+  it('credits an increase of a paid pack', async () => {
+    withActiveSub(makeSubscription({ addons: [{ bundleId: 'seat_pack', quantity: 1 }] }));
+    await add(mockReq({ body: { bundleId: 'seat_pack', quantity: 2 } }), mockRes());
+    expect(mockAttributeConversion).toHaveBeenCalledWith('org-1', { kind: 'bundle', sku: 'seat_pack' });
+  });
+
+  it('does not credit a DECREASE (the route sets the resulting quantity)', async () => {
+    withActiveSub(makeSubscription({ addons: [{ bundleId: 'seat_pack', quantity: 3 }] }));
+    await add(mockReq({ body: { bundleId: 'seat_pack', quantity: 1 } }), mockRes());
+    expect(mockSubscriptionFindOneAndUpdate).toHaveBeenCalled();
+    expect(mockAttributeConversion).not.toHaveBeenCalled();
+  });
+
+  it('does not credit a free bundle', async () => {
+    withActiveSub();
+    await add(mockReq({ body: { bundleId: 'free_feature' } }), mockRes());
+    expect(mockAttributeConversion).not.toHaveBeenCalled();
+  });
+
+  it('credits only the paid increases of a mixed basket', async () => {
+    withActiveSub(makeSubscription({ addons: [{ bundleId: 'seat_pack', quantity: 3 }] }));
+    await basket(mockReq({
+      body: {
+        items: [
+          { bundleId: 'seat_pack', quantity: 1 },
+          { bundleId: 'retention_pack', quantity: 2 },
+          { bundleId: 'free_feature', quantity: 1 },
+        ],
+      },
+    }), mockRes());
+    expect(mockAttributeConversion).toHaveBeenCalledTimes(1);
+    expect(mockAttributeConversion).toHaveBeenCalledWith('org-1', { kind: 'bundle', sku: 'retention_pack' });
+  });
+
+  it('a basket that only lowers quantities converts nothing', async () => {
+    withActiveSub(makeSubscription({ addons: [{ bundleId: 'seat_pack', quantity: 3 }] }));
+    await basket(mockReq({ body: { items: [{ bundleId: 'seat_pack', quantity: 1 }] } }), mockRes());
+    expect(mockSubscriptionFindOneAndUpdate).toHaveBeenCalled();
+    expect(mockAttributeConversion).not.toHaveBeenCalled();
   });
 });

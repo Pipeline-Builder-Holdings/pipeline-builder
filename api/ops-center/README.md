@@ -47,7 +47,7 @@ The env var names are the ones platform read; they moved with the code (see `src
 | `PROMETHEUS_URL` / `LOKI_URL` / `ALERTMANAGER_URL` | Backends the proxy reads | `http://prometheus:9090` / `http://loki:3100` / `http://alertmanager:9093` |
 | `LOKI_BASE_SELECTOR` | Anchor matcher for every LogQL selector | `service_name=~".+"` |
 | `ALERTMANAGER_TIMEOUT_MS` / `ALERT_DELIVERY_TIMEOUT_MS` | Upstream / per-destination timeouts | `5000` / `5000` |
-| `ALERT_EMAIL_DEDUPE_TTL_MS` | At-least-once dedupe window for alert email | `600000` |
+| `ALERT_DELIVERY_DEDUPE_TTL_MS` | Per-destination alert delivery dedupe window (Redis-shared) | `600000` |
 | `ALERT_DESTINATION_MAX_LABEL` / `_MAX_TARGET`, `DASHBOARD_MAX_*` | Field caps | `100` / `2048`, see config |
 | `ALERT_WEBHOOK_INSTANCES` | Per-Alertmanager-instance bearer tokens (JSON) for every machine webhook | unset → webhooks answer 503 |
 | `LIMITER_MAX` / `_WINDOW_MS`, `OBSERVABILITY_LIMITER_*`, `ALERT_WEBHOOK_LIMITER_*` | Per-org general bucket, per-org observability bucket, relay burst bucket | `100`/15 min, `120`/1 min, `3000`/1 min |

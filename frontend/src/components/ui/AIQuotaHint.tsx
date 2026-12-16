@@ -6,11 +6,7 @@ import { KeyRound, Sparkles } from 'lucide-react';
 import { fmtNum, formatDateTime } from '@/lib/format';
 import { aiQuotaBlocked, isAITrialTier, type AIKeySource } from '@/lib/ai-quota';
 import type { AIQuota } from '@/hooks/useAIQuota';
-
-/** Where a trial runs out to: the Plans tab, since AI calls come with a plan. */
-const PLANS_HREF = '/dashboard/usage?tab=billing&section=plans';
-/** Where a paid org at its limit goes (plans and the add-on packs). */
-const BILLING_HREF = '/dashboard/usage?tab=billing';
+import { USAGE_BILLING_HREF, USAGE_PLANS_HREF } from '@/lib/tabbed-pages';
 
 /**
  * The one line every AI surface shows BEFORE a generation: how many AI calls
@@ -51,7 +47,7 @@ export function AIQuotaHint({ quota, keySource, className = '' }: {
       >
         <p className="font-medium">Your {fmtNum(summary.limit)} trial AI calls are used up{resets}.</p>
         <p className="mt-1">
-          <Link href={PLANS_HREF} className="action-link font-semibold">
+          <Link href={USAGE_PLANS_HREF} className="action-link font-semibold">
             <Sparkles className="inline w-3.5 h-3.5 mr-1" aria-hidden="true" />
             Upgrade your plan
           </Link>{' '}
@@ -61,7 +57,7 @@ export function AIQuotaHint({ quota, keySource, className = '' }: {
     ) : (
       <p className={`text-xs text-danger ${className}`} role="status" data-testid="ai-quota-hint">
         No AI calls left{resets}.{' '}
-        <Link href={BILLING_HREF} className="action-link font-medium">Upgrade for more</Link>
+        <Link href={USAGE_BILLING_HREF} className="action-link font-medium">Upgrade for more</Link>
         {' '}or use your own provider key.
       </p>
     );

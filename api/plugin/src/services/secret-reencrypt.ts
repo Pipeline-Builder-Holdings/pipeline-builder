@@ -27,7 +27,7 @@ import { and, eq, isNotNull, or } from 'drizzle-orm';
 import { elevated } from './ecosystem/store.js';
 
 /** One encrypted column value. */
-export interface StoredSecret {
+interface StoredSecret {
   table: 'plugin_security_notification_prefs' | 'plugin_submissions';
   rowId: string;
   column: 'webhook_secret' | 'external_email_enc' | 'email_enc';

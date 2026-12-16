@@ -56,9 +56,8 @@ export const SCAN_STATUS_CONFIG = {
 export const SCAN_STATUS_IDS: readonly ComplianceScanStatus[] = COMPLIANCE_SCAN_STATUSES;
 
 /**
- * Exemption status. The filter offers every key — it used to hand-list three
- * and leave out `expired`, which the list route accepts, so an expired
- * exemption could not be found except by scrolling "All".
+ * Exemption status. The filter offers every key the list route accepts,
+ * `expired` included.
  */
 export const EXEMPTION_STATUS_META = {
   pending: { label: 'Pending', color: 'yellow' },

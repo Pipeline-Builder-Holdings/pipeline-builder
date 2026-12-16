@@ -15,6 +15,7 @@ import { useFetch } from '@/hooks/useFetch';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
 import type { ToolchainAffectedView } from '@/types/toolchain';
+import { shellOwnsRefusal } from './shell-refusal';
 
 type OrgRow = ToolchainAffectedView['orgs'][number];
 
@@ -50,7 +51,7 @@ export function ToolchainAffectedPanel({ releaseVersion, canWrite }: { releaseVe
   const [sent, setSent] = useState<{ notifiedOrgs: number; notifiedPipelines: number } | null>(null);
 
   const read = useFetch(async (signal) => (await api.getToolchainAffected(releaseVersion, { signal })).data ?? null, [releaseVersion], {
-    onSuccess: () => setSent(null),
+    onSuccess: () => { setSent(null); setError(null); },
   });
   const data = read.data;
   if (!data) {
@@ -61,18 +62,24 @@ export function ToolchainAffectedPanel({ releaseVersion, canWrite }: { releaseVe
 
   const pipelines = data.orgs.reduce((n, o) => n + o.pipelineCount, 0);
 
+  type NotifyResult = Awaited<ReturnType<typeof api.notifyToolchainAffected>>;
+  const done = (res: NotifyResult | undefined) => {
+    const r = res?.data ?? { notifiedOrgs: 0, notifiedPipelines: 0 };
+    setSent(r);
+    toast.success(`Notified the owners of ${r.notifiedPipelines} pipeline${r.notifiedPipelines === 1 ? '' : 's'} in ${r.notifiedOrgs} org${r.notifiedOrgs === 1 ? '' : 's'}`);
+  };
   const notify = async (token: string) => {
     setError(null);
+    let res: NotifyResult;
     try {
-      const res = await api.notifyToolchainAffected(releaseVersion, token);
-      const r = res.data ?? { notifiedOrgs: 0, notifiedPipelines: 0 };
-      setSent(r);
-      toast.success(`Notified the owners of ${r.notifiedPipelines} pipeline${r.notifiedPipelines === 1 ? '' : 's'} in ${r.notifiedOrgs} org${r.notifiedOrgs === 1 ? '' : 's'}`);
+      res = await api.notifyToolchainAffected(releaseVersion, token);
     } catch (err) {
-      setError(formatError(err, 'Could not notify the affected owners'));
+      if (!shellOwnsRefusal<NotifyResult>(err, done)) setError(formatError(err, 'Could not notify the affected owners'));
+      return;
     } finally {
       setConfirming(false);
     }
+    done(res);
   };
 
   return (

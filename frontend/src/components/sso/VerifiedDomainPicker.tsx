@@ -5,8 +5,11 @@ import Link from 'next/link';
 import { Callout } from '@/components/ui/Callout';
 import { Checkbox } from '@/components/ui/Checkbox';
 import { LoadingSpinner } from '@/components/ui/Loading';
+import { RetryError } from '@/components/ui/RetryError';
 import { useFetch } from '@/hooks/useFetch';
 import api from '@/lib/api';
+import { ApiError } from '@/lib/api/errors';
+import { formatError } from '@/lib/constants';
 import { orgSettingsHref } from '@/lib/org-settings-sections';
 
 /**
@@ -20,19 +23,24 @@ export const DOMAIN_SETTINGS_ANCHOR = 'email-domains';
 /** Where domains are verified (Settings → Organization → General → Email domains). */
 export const DOMAIN_SETTINGS_HREF = orgSettingsHref('general', DOMAIN_SETTINGS_ANCHOR);
 
-/** The org's DNS-verified domains, or `null` when the caller may not list them. */
-export function useVerifiedDomains(orgId: string): { domains: string[] | null; loading: boolean } {
+/**
+ * The org's DNS-verified domains, or `null` when the caller may not list them
+ * (or the list failed: `error` then says why).
+ */
+export function useVerifiedDomains(orgId: string): { domains: string[] | null; loading: boolean; error: Error | null; refetch: () => void } {
   const res = useFetch(async (signal) => {
     try {
       const r = await api.listOrgDomains(orgId, { signal });
       return (r.data?.domains ?? []).filter((d) => d.verified).map((d) => d.domain);
-    } catch {
-      // Listing domains is `org_settings:write`; an `org_idp:write`-only role can't. The
-      // server still enforces "verified only" on save.
-      return null;
+    } catch (err) {
+      // Listing domains is `org_settings:write`; an `org_idp:write`-only role
+      // gets a 403, which is "may not list them", not a failure. The server
+      // still enforces "verified only" on save. Anything else is a real failure.
+      if (err instanceof ApiError && err.statusCode === 403) return null;
+      throw err;
     }
   }, [orgId]);
-  return { domains: res.data, loading: res.loading };
+  return { domains: res.data, loading: res.loading, error: res.error, refetch: res.refetch };
 }
 
 /**
@@ -62,8 +70,9 @@ export function VerifiedDomainPicker({
   onChange: (domains: string[]) => void;
   disabled?: boolean;
 }) {
-  const { domains, loading } = useVerifiedDomains(orgId);
+  const { domains, loading, error, refetch } = useVerifiedDomains(orgId);
   if (loading) return <LoadingSpinner size="sm" />;
+  if (error) return <RetryError message={formatError(error, 'Could not load the verified domains')} onRetry={refetch} />;
 
   if (domains === null) {
     return (

@@ -90,6 +90,31 @@ pb_sync_env_keys "$DEPLOY_DIR/.env" "$DEPLOY_DIR/.env.example"
 # healthy alerting. Set both SLACK_*_WEBHOOK_URL empty in .env to run without it.
 pb_check_alert_delivery "$DEPLOY_DIR/.env" "$DEPLOY_DIR/../../shared/config/alertmanager/alertmanager.yml" || exit 1
 
+# THE PLATFORM MODEL (deploy/bin/platform-model.sh). Validates .env (strict
+# values, no opt-in mismatch, a readable schedule, no env cloud key, both AWS
+# keys while the Platform model is on, valid OFFERS_SENTIMENT_*) and resolves it
+# — Bedrock's default profiles from AWS_REGION — into files that are EXPORTED
+# below, so compose's x-platform-model-env hands pipeline, plugin, ask-agent and
+# message the resolved values, and message alone its OFFERS_SENTIMENT_* and
+# (while on) PLATFORM_MODEL_BEDROCK_PROXY_URL (the shell environment wins over
+# .env in compose interpolation).
+PB_PM_ENV=$(mktemp) || exit 1
+PB_PM_MESSAGE_ENV=$(mktemp) || { rm -f "$PB_PM_ENV"; exit 1; }
+PB_PM_ASK_ENV=$(mktemp) || { rm -f "$PB_PM_ENV" "$PB_PM_MESSAGE_ENV"; exit 1; }
+trap 'rm -f "$PB_PM_ENV" "$PB_PM_MESSAGE_ENV" "$PB_PM_ASK_ENV"' EXIT
+pb_platform_model_env "$DEPLOY_DIR/.env" docker "$PB_PM_ENV" "" "$PB_PM_MESSAGE_ENV" "$PB_PM_ASK_ENV" || exit 1
+set -a
+# shellcheck disable=SC1090
+. "$PB_PM_ENV"
+# shellcheck disable=SC1090
+. "$PB_PM_MESSAGE_ENV"
+# Ask's own schedule (ASK_AGENT_SCHEDULE_*): compose hands it to ask-agent alone.
+# shellcheck disable=SC1090
+. "$PB_PM_ASK_ENV"
+set +a
+rm -f "$PB_PM_ENV" "$PB_PM_MESSAGE_ENV" "$PB_PM_ASK_ENV"
+pb_platform_model_summary
+
 # -----------------------------------------------------------------------
 # Ensure TLS certificates exist
 # -----------------------------------------------------------------------
@@ -151,7 +176,7 @@ echo "=== Ensuring data directories exist ==="
 # invoking user (Docker would otherwise auto-create a missing source as root).
 # Keep this list in lockstep with the './data/*' bind mounts in
 # docker-compose.yml. The named volumes at the bottom of that file
-# (buildkit caches, grype DB, ollama models) are deliberately NOT in this list —
+# (buildkit caches, grype DB) are deliberately NOT in this list —
 # Docker creates those itself, and the registry's layers live in RustFS
 # (./data/rustfs-data), not in a directory of their own.
 mkdir -p "$DEPLOY_DIR/data/db-data/mongodb" \

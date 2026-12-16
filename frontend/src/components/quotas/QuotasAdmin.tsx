@@ -8,34 +8,38 @@ import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { StepUpModal } from '@/components/admin/StepUpModal';
 import { useMutation } from '@/hooks/useMutation';
-import { Card } from '@/components/ui/Card';
 import { RetryError } from '@/components/ui/RetryError';
 import { FilterSelect } from '@/components/ui/FilterSelect';
 import { QUOTA_WARNING_THRESHOLD } from '@/lib/constants';
-import type { OrgQuotaResponse, PlanTier, DisplayedQuotaType } from '@/types';
+import { DISPLAYED_QUOTA_TYPES, type OrgQuotaResponse, type PlanTier, type DisplayedQuotaType } from '@/types';
 import type { AtRiskDimension } from '@/lib/api/domains/admin';
 import { QUOTA_TYPE_LABEL } from '@/lib/quota-pressure';
 import { formatQuotaValue, type QuotaHealthLevel } from '@/lib/quota-helpers';
-import { getTierMeta } from '@/lib/tiers';
+import { TIER_KEYS } from '@/lib/tiers';
 import { isAITrialTier } from '@/lib/ai-quota';
-import { QuotaCard } from './QuotaCard';
+import { QuotaCard, QuotaCardSkeletons } from './QuotaCard';
 import { QuotaUsageBreakdown } from './QuotaUsageBreakdown';
 import { AiUsagePanel } from './AiUsagePanel';
 import { OrgListItem } from './OrgListItem';
-import { CurrentTierPanel } from './CurrentTierPanel';
+import { CurrentTierPanel, TierPill } from './CurrentTierPanel';
 import {
-  AT_RISK_THRESHOLDS, QUOTA_KEYS, TIER_KEYS, TIER_PRESETS, POOLING_TITLE, poolingExplanation, type TierPreset,
+  AT_RISK_THRESHOLDS, TIER_PRESETS, POOLING_TITLE, poolingExplanation, type TierPreset,
 } from './constants';
+
+/** How many at-risk entries the fleet banner lists before "…and N more". */
+const AT_RISK_LIST_LIMIT = 10;
+
+/** A preset limit as the tier picker prints it (`-1` is uncapped). */
+const presetLimit = (n: number) => (n === -1 ? 'Unlimited' : n);
 
 /**
  * The operator master-detail quota view: an org sidebar plus the selected org's
  * tier selector, quota cards (with inline limit editing), and at-risk banner.
  * All data/state is owned by the page and threaded in via props.
  *
- * TWO props rather than one `isSuperAdmin`, because the authority behind them
- * split: seeing the fleet is `platform:read` and changing a limit is
- * `quotas:manage`. A read-only operator used to get the tenant view of their own
- * org instead of the fleet.
+ * TWO props rather than one `isSuperAdmin`: seeing the fleet is `orgs:read` and
+ * changing a limit is `quotas:manage`, so a read-only operator still gets the
+ * fleet.
  */
 export function QuotasAdmin({
   isFleetOperator,
@@ -67,7 +71,7 @@ export function QuotasAdmin({
   fetchAtRisk,
   onResetUsage,
 }: {
-  /** Holds `platform:read` — the fleet view rather than one's own org. */
+  /** Holds `orgs:read` — the fleet view rather than one's own org. */
   isFleetOperator: boolean;
   /** Holds `quotas:manage` — may change a limit or reset usage. */
   canEditQuotas: boolean;
@@ -130,10 +134,7 @@ export function QuotasAdmin({
       <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-info-bg text-info-strong font-mono">
         {orgData.orgId}
       </span>
-      <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium ${getTierMeta(editTier).pillClass}`}>
-        <span className={`w-1.5 h-1.5 rounded-full ${tierPresets[editTier].color}`} />
-        {tierPresets[editTier].label}
-      </span>
+      <TierPill tier={editTier} preset={tierPresets[editTier]} />
       {orgData.pool && (
         <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-surface-muted text-fg-muted">
           {orgData.pool.isRoot ? `Pool root · ${orgData.pool.orgCount - 1} team${orgData.pool.orgCount - 1 !== 1 ? 's' : ''}` : 'Team'}
@@ -175,7 +176,7 @@ export function QuotasAdmin({
       mainClassName="!p-0"
     >
       <div className="flex flex-col md:flex-row min-h-[calc(100vh-theme(spacing.16))]">
-        {/* The org sidebar — the fleet view, so `platform:read`. On a phone it
+        {/* The org sidebar — the fleet view, so `orgs:read`. On a phone it
             stacks above the quotas (with a bounded list) rather than taking a
             fixed 16rem column beside them. */}
         {isFleetOperator && (
@@ -265,7 +266,7 @@ export function QuotasAdmin({
                   </p>
                 )}
                 <ul className="space-y-1">
-                  {atRisk.slice(0, 10).map((entry) => (
+                  {atRisk.slice(0, AT_RISK_LIST_LIMIT).map((entry) => (
                     <li key={`${entry.orgId}:${entry.type}`} className="text-sm">
                       <Button
                         variant="link"
@@ -280,9 +281,9 @@ export function QuotasAdmin({
                       </Button>
                     </li>
                   ))}
-                  {atRisk.length > 10 && (
+                  {atRisk.length > AT_RISK_LIST_LIMIT && (
                     <li className="text-xs text-warning">
-                      …and {atRisk.length - 10} more
+                      …and {atRisk.length - AT_RISK_LIST_LIMIT} more
                     </li>
                   )}
                 </ul>
@@ -368,11 +369,11 @@ export function QuotasAdmin({
                         </div>
                         <p className="text-xs text-fg-muted">{preset.description}</p>
                         <div className="mt-2 text-xs text-fg-subtle tabular-nums">
-                          {preset.limits.pipelines === -1 ? 'Unlimited' : preset.limits.pipelines} pipelines
+                          {presetLimit(preset.limits.pipelines)} pipelines
                           {' / '}
-                          {preset.limits.plugins === -1 ? 'Unlimited' : preset.limits.plugins} plugins
+                          {presetLimit(preset.limits.plugins)} plugins
                           {' / '}
-                          {preset.limits.aiCalls === -1 ? 'Unlimited' : preset.limits.aiCalls} AI calls
+                          {presetLimit(preset.limits.aiCalls)} AI calls
                           {isAITrialTier(tier) ? ' (trial)' : ''}
                         </div>
                         {isSelected && (
@@ -396,21 +397,12 @@ export function QuotasAdmin({
               </h2>
 
               {loading ? (
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {[0, 1, 2, 3, 4].map((i) => (
-                    <Card key={i}>
-                      <div className="h-4 skeleton w-1/2 mb-4" />
-                      <div className="h-8 skeleton w-1/3 mb-3" />
-                      <div className="h-1.5 skeleton rounded-full mb-3" />
-                      <div className="h-3 skeleton w-2/3" />
-                    </Card>
-                  ))}
-                </div>
+                <QuotaCardSkeletons />
               ) : orgData ? (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                   {/* See the note in QuotasReadOnly: a dimension absent from the
                       response drops its card instead of blanking the page. */}
-                  {QUOTA_KEYS.filter((key) => orgData.quotas[key]).map((key) => (
+                  {DISPLAYED_QUOTA_TYPES.filter((key) => orgData.quotas[key]).map((key) => (
                     <QuotaCard
                       key={key}
                       quotaKey={key}

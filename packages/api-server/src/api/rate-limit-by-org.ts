@@ -5,6 +5,7 @@ import { createLogger, errorMessage, sendError, ErrorCode, verifyServicePrincipa
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { createSharedRateLimitStore } from './rate-limit-store.js';
+import { countRateLimitRejection, rateLimitLogger } from './rate-limit-telemetry.js';
 import { apiServerConfig } from '../config.js';
 
 const logger = createLogger('rate-limit-by-org');
@@ -84,8 +85,12 @@ export function rateLimitByOrg(opts: OrgRateLimitOptions): RequestHandler {
       return orgId ? `org:${orgId.toLowerCase()}` : ip;
     },
     handler: (_req: Request, res: Response): void => {
+      countRateLimitRejection(name);
       sendError(res, 429, message ?? `Too many ${name} requests, please slow down.`, ErrorCode.RATE_LIMIT_EXCEEDED);
     },
+    // Structured, throttled logging + `api_rate_limit_store_errors_total{limiter}`
+    // instead of the library's per-request console line on a store error.
+    logger: rateLimitLogger(name),
   };
 
   // Shared cross-replica store (one process-wide Redis connection) when Redis is

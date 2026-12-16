@@ -23,11 +23,15 @@ jest.mock('@/components/admin/StepUpModal', () => ({
 
 const getOrgAIConfig = jest.fn<AnyFn>();
 const updateOrgAIConfig = jest.fn<AnyFn>();
+// Every save tests the key against its provider first (it works here).
+const testOrgAIKey = jest.fn<AnyFn>();
 jest.mock('@/lib/api', () => ({
   __esModule: true,
   default: {
     getOrgAIConfig: (...a: unknown[]) => getOrgAIConfig(...a),
     updateOrgAIConfig: (...a: unknown[]) => updateOrgAIConfig(...a),
+    testOrgAIKey: (...a: unknown[]) => testOrgAIKey(...a),
+    getAIProviders: async () => ({ data: null }),
   },
   ApiError: class ApiError extends Error { statusCode = 0; },
 }));
@@ -39,6 +43,7 @@ import { AIProviderConfig } from '../src/components/settings/AIProviderConfig';
 beforeEach(() => {
   jest.clearAllMocks();
   getOrgAIConfig.mockResolvedValue({ data: { providers: {} } });
+  testOrgAIKey.mockResolvedValue({ data: { ok: true, provider: 'openai', model: 'm' } });
   updateOrgAIConfig.mockResolvedValue({ data: { providers: { openai: { configured: true, hint: '…abc' } } } });
 });
 
@@ -51,7 +56,7 @@ describe('AIProviderConfig — step-up on secret write', () => {
     fireEvent.change(screen.getByPlaceholderText(/enter api key/i), { target: { value: 'sk-secret' } });
 
     // Clicking Add must NOT write yet — it opens the step-up modal.
-    fireEvent.click(screen.getByRole('button', { name: /^add$/i }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^add$/i })); });
     expect(updateOrgAIConfig).not.toHaveBeenCalled();
     expect(screen.getByTestId('stepup-confirm')).toBeInTheDocument();
 
@@ -66,7 +71,7 @@ describe('AIProviderConfig — step-up on secret write', () => {
     await act(async () => { render(<AIProviderConfig canEdit />); });
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'openai' } });
     fireEvent.change(screen.getByPlaceholderText(/enter api key/i), { target: { value: 'sk-secret' } });
-    fireEvent.click(screen.getByRole('button', { name: /^add$/i }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^add$/i })); });
     // Modal shown, but never confirmed → no write.
     expect(screen.getByTestId('stepup-confirm')).toBeInTheDocument();
     expect(updateOrgAIConfig).not.toHaveBeenCalled();
@@ -98,5 +103,50 @@ describe('AIProviderConfig — the org AI switch', () => {
     const toggle = screen.getByRole('switch', { name: /ai features/i });
     expect(toggle).toHaveAttribute('aria-checked', 'false');
     expect(toggle).toBeDisabled();
+  });
+});
+
+describe('AIProviderConfig — Amazon Bedrock BYOK (key + region)', () => {
+  /** A long-term Bedrock key, built (never a literal secret). */
+  const BEDROCK_KEY = `ABSK${'Q'.repeat(28)}`;
+
+  it('adds a Bedrock key only with a long-term key AND a region, and saves both', async () => {
+    updateOrgAIConfig.mockResolvedValue({ data: { providers: { 'amazon-bedrock': { configured: true, hint: '…QQQ', region: 'eu-west-1' } } } });
+    await act(async () => { render(<AIProviderConfig canEdit />); });
+    fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'amazon-bedrock' } });
+    const add = screen.getByRole('button', { name: /^add$/i });
+
+    // A short-term key is refused before any step-up, saying why.
+    fireEvent.change(screen.getByPlaceholderText(/ABSK/), { target: { value: `bedrock-api-key-${'z'.repeat(24)}` } });
+    expect(screen.getByText(/Short-term Amazon Bedrock API keys/)).toBeInTheDocument();
+    expect(add).toBeDisabled();
+
+    fireEvent.change(screen.getByPlaceholderText(/ABSK/), { target: { value: BEDROCK_KEY } });
+    expect(add).toBeDisabled(); // no region yet
+    const region = screen.getByLabelText('Region');
+    expect(Array.from((region as HTMLSelectElement).options).map((o) => o.value)).toContain('eu-west-1');
+    fireEvent.change(region, { target: { value: 'eu-west-1' } });
+    expect(add).toBeEnabled();
+
+    await act(async () => { fireEvent.click(add); });
+    await act(async () => { fireEvent.click(screen.getByTestId('stepup-confirm')); });
+    await waitFor(() => expect(updateOrgAIConfig).toHaveBeenCalledWith(
+      { 'amazon-bedrock': BEDROCK_KEY, regions: { 'amazon-bedrock': 'eu-west-1' } }, 'stepup-tok',
+    ));
+    expect(await screen.findByText(/Region: eu-west-1/)).toBeInTheDocument();
+  });
+
+  it('updating a saved Bedrock key keeps its region preselected and sends it', async () => {
+    getOrgAIConfig.mockResolvedValue({ data: { providers: { 'amazon-bedrock': { configured: true, hint: '…QQQ', region: 'us-east-1' } } } });
+    await act(async () => { render(<AIProviderConfig canEdit />); });
+    expect(screen.getByText(/Region: us-east-1/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    expect(screen.getByLabelText('Region for Amazon Bedrock')).toHaveValue('us-east-1');
+    fireEvent.change(screen.getByLabelText('New API key for Amazon Bedrock'), { target: { value: BEDROCK_KEY } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })); });
+    await act(async () => { fireEvent.click(screen.getByTestId('stepup-confirm')); });
+    await waitFor(() => expect(updateOrgAIConfig).toHaveBeenCalledWith(
+      { 'amazon-bedrock': BEDROCK_KEY, regions: { 'amazon-bedrock': 'us-east-1' } }, 'stepup-tok',
+    ));
   });
 });

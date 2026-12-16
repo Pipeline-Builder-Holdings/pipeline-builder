@@ -37,11 +37,6 @@ resources:
   - reporting.yaml
   - ops-center.yaml
   - ask-agent.yaml
-  - ask-model.yaml  # self-hosted model (Ollama) backing the Ask assistant
-  # Scales ask-model to 0 outside the ASK_SCHEDULE_* window (default Mon-Fri
-  # 07:45-17:00 UTC), letting Karpenter deprovision the GPU node — the biggest
-  # line in the bill.
-  - ask-model-schedule.yaml
   - quota.yaml
   - billing.yaml
   - compliance.yaml
@@ -78,7 +73,7 @@ resources:
   # External entrypoint (ALB)
   - ingress.yaml
 
-# Storage: postgres/mongodb/prometheus/grafana/pgadmin/ask-model/rustfs/redis-sentinel → pb-ebs (RWO);
+# Storage: postgres/mongodb/prometheus/grafana/pgadmin/rustfs/redis-sentinel → pb-ebs (RWO);
 # alertmanager → pb-efs (RWX); registry → stateless (blobs in RustFS/S3);
 # loki → emptyDir WAL/cache (durable chunks+index in RustFS/S3); plugin builds+uploads → emptyDir.
 #

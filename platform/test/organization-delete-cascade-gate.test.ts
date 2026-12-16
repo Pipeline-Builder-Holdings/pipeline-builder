@@ -61,6 +61,7 @@ jest.unstable_mockModule('../src/services/index.js', () => ({
     move: (...a: unknown[]) => mockMove(...a),
   },
   changedAiProviderFields: () => [],
+  changedAiProviderRegions: () => ({}),
 }));
 
 jest.unstable_mockModule('../src/services/org-cascade-service.js', () => ({

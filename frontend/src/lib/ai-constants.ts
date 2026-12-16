@@ -5,117 +5,139 @@
  * @module lib/ai-constants
  * @description Shared AI provider constants for frontend components.
  *
- * AIPluginBuilderTab and other AI surfaces use these for provider display
- * names and org-level model catalogs.
- * This is the frontend counterpart to the backend's `AI_PROVIDER_CATALOG`
- * in api-core.
+ * The AI pickers' wire types and labels. The provider and model catalog itself
+ * is api-core's `AI_PROVIDER_CATALOG` (the browser-safe `ai-catalog` subpath),
+ * read directly — never restated here.
  */
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
 
-// Re-exported from api-core so the server and the client cannot drift: this
-// was a second, identical declaration of a shape that crosses the wire.
-import { AI_PROVIDER_MODELS, AI_PROVIDER_NAMES, type AIModelInfo } from '@pipeline-builder/api-core/ai-catalog';
-export type { AIModelInfo };
+// The model shape is api-core's, so the server and the client cannot drift.
+import {
+  AI_PROVIDER_NAMES, AMAZON_BEDROCK_PROVIDER_ID, isPlatformProviderId,
+  type AIModelInfo, type PlatformProviderId,
+} from '@pipeline-builder/api-core/ai-catalog';
+
+/** A schedule's state (ai-core `schedule-window.ts`; kept identical by wire-type-drift). */
+type ScheduleWindowState =
+  /** No schedule: available at all times. */
+  | 'always-on'
+  /** Inside the window: available until `closesAt`. */
+  | 'open'
+  /** Outside the window: back at `resumesAt`. */
+  | 'closed';
+
+/** A schedule's window as clients see it. */
+interface ScheduleWindow {
+  state: ScheduleWindowState;
+  /** `closed`: the sentence for the user; null otherwise. */
+  message: string | null;
+  /** `closed`: the instant it opens again (ISO 8601, UTC). Null otherwise. */
+  resumesAt: string | null;
+  /** `open`: the instant it closes (ISO 8601, UTC). Null otherwise. */
+  closesAt: string | null;
+}
+
+/** Where the Platform model stands: `disabled` (the platform has no model of its own), else its schedule's state. */
+type PlatformModelWindowState = 'disabled' | ScheduleWindow['state'];
 
 /**
- * Provider info as seen by frontend components.
- * Includes a `source` field indicating whether the provider is configured
- * via server env vars, per-organization API keys, or not configured at all —
- * or, for the combined "Local model" entry, that it is the self-hosted model
- * (see {@link LOCAL_MODEL_NAME}).
+ * The Platform model's schedule window, as every service's `GET …/providers`
+ * reports it (ai-core `platformModelWindow()`). `message` is also set for
+ * `disabled`.
+ */
+export interface PlatformModelWindow extends Omit<ScheduleWindow, 'state'> {
+  state: PlatformModelWindowState;
+}
+
+/**
+ * The Platform model as the default a request naming no provider is served by
+ * (ai-core `platformDefault()`). Null on `GET …/providers` whenever the
+ * Platform model cannot serve — disabled, outside its window, or not configured —
+ * and then there is NO default: the user must choose a provider and key.
+ */
+export interface PlatformDefault {
+  provider: PlatformProviderId;
+  model: string;
+  window: PlatformModelWindow;
+}
+
+/** `GET /pipelines/providers`, `/plugins/providers` and `/ask-agent/providers`. */
+export interface AIProvidersResponseData {
+  providers: Array<{ id: string; name: string; models: Array<{ id: string; name: string }> }>;
+  default: PlatformDefault | null;
+  window: PlatformModelWindow;
+}
+
+/**
+ * Provider info as seen by frontend components. `source` says what serves it:
+ *  - `platform` — the single "Platform model" entry (see {@link PLATFORM_MODEL_NAME}),
+ *    the deployment's own model; no key;
+ *  - `org`      — a BYOK provider the organization saved a key for;
+ *  - `none`     — a BYOK provider that needs the user's own key.
  */
 export interface AIProviderInfo {
   id: string;
   name: string;
-  source: 'server' | 'org' | 'none' | 'local';
+  source: 'platform' | 'org' | 'none';
   models: AIModelInfo[];
   /**
-   * Listed but unable to serve: set on the "Local model" entry when the Ask
-   * agent is not answering and no local provider is configured to fall back on.
-   * Never selected by default; the picker shows it disabled.
+   * Listed but unable to serve, and why: the Platform model outside its window
+   * (the window's message). Never selected by default; the picker shows it disabled.
    */
-  unavailable?: boolean;
+  unavailable?: string;
+  /** The region saved with the organization's Amazon Bedrock key (`org` Bedrock only). */
+  orgRegion?: string;
 }
 
 /**
- * Display name of the single "Local model" entry the create dialogs lead with:
- * the deployment's self-hosted model, reached through whichever route can serve.
- * Its `id` names that route — {@link ASK_AGENT_PROVIDER_ID} when drafts go
- * through the Ask agent (doc-grounded), {@link OPENAI_COMPATIBLE_PROVIDER_ID}
- * when they go straight to the local provider — so the tabs pass `id`/model
- * through unchanged and branch only on {@link routesViaAskAgent}.
+ * Display name of the single "Platform model" entry every picker leads with: the
+ * deployment's own model (Amazon Bedrock on the deployment's role), id
+ * `platform-bedrock`, drafted on by the service the surface calls.
  */
-export const LOCAL_MODEL_NAME = 'Local model';
+export const PLATFORM_MODEL_NAME = 'Platform model';
 
-/**
- * The "Local model" entry's id while it routes through the Ask agent: the draft
- * is produced by the Ask agent (the `ask-agent` service's tool-calling loop)
- * instead of calling the pipeline/plugin generator directly. Its models are the
- * ask-agent service's server-configured ones, each identified by a composite
- * `provider|model` id — see {@link askAgentModelId}.
- */
-export const ASK_AGENT_PROVIDER_ID = 'ask-agent';
-
-/**
- * The local / self-hosted (OpenAI-compatible) provider id — also the "Local
- * model" entry's id while it routes straight to that provider. Mirrors
- * `OPENAI_COMPATIBLE_PROVIDER_ID` in `@pipeline-builder/api-core`, which is not
- * exported on the browser-safe `ai-catalog` subpath.
- */
-export const OPENAI_COMPATIBLE_PROVIDER_ID = 'openai-compatible';
-
-/** True when the selected provider routes generation through the Ask agent (`streamAgentDraft`). */
-export function routesViaAskAgent(providerId: string): boolean {
-  return providerId === ASK_AGENT_PROVIDER_ID;
+/** True for the Amazon Bedrock BYOK provider, whose own key also needs a region. */
+export function isBedrockByok(providerId: string): boolean {
+  return providerId === AMAZON_BEDROCK_PROVIDER_ID;
 }
 
-/** Separator for composite Ask-agent model ids — never occurs in a provider id. */
-const ASK_AGENT_MODEL_SEP = '|';
-
-/** Build the composite model id for an Ask-agent model entry. */
-export function askAgentModelId(provider: string, model: string): string {
-  return `${provider}${ASK_AGENT_MODEL_SEP}${model}`;
-}
-
-/** Split a composite Ask-agent model id back into the real provider + model. */
-export function splitAskAgentModel(id: string): { provider: string; model: string } {
-  const i = id.indexOf(ASK_AGENT_MODEL_SEP);
-  return i < 0 ? { provider: '', model: id } : { provider: id.slice(0, i), model: id.slice(i + 1) };
+/**
+ * Whether a per-request API key ("use your own key") means anything for this
+ * provider — the one test every key field and every request that forwards a
+ * key reads. True for every BYOK catalog provider, Amazon Bedrock included.
+ *
+ * False for:
+ *  - the Platform model id (`platform-bedrock`): the deployment's own model,
+ *    which never accepts a key — a key the user typed for some vendor must
+ *    never be forwarded to it;
+ *  - no provider at all.
+ */
+export function acceptsApiKey(providerId: string): boolean {
+  return !!providerId && !isPlatformProviderId(providerId);
 }
 
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
 
-/**
- * Standard model lists for all known providers.
- *
- * When a provider is configured via organization settings (not server env vars),
- * the backend doesn't return a model list. This catalog provides the models
- * so the frontend can still offer model selection. Also used as the fallback
- * catalog when providers aren't configured (source: 'none').
- *
- * DERIVED from api-core's catalog (the browser-safe `ai-catalog` subpath), never
- * restated here: a second copy is how the picker came to offer model ids the
- * backend's registry no longer accepted.
- */
-export const ORG_PROVIDER_MODELS: Record<string, AIModelInfo[]> = AI_PROVIDER_MODELS;
-
-/**
- * Display names for AI provider IDs.
- * Used when constructing org-level or unconfigured provider entries.
- */
+/** Display names by BYOK provider id (the catalog's), for surfaces that name a provider. */
 export { AI_PROVIDER_NAMES };
 
 /**
- * Returns a display label for a provider's source/configuration status.
+ * Returns a display label for a provider's source/configuration status: the
+ * Platform model is "default" (or "unavailable" outside its window), a BYOK
+ * provider "org key saved" or "key required".
  */
 export function getProviderSourceLabel(provider: AIProviderInfo): string {
-  if (provider.source === 'none') return 'API key required';
   if (provider.unavailable) return 'unavailable';
-  if (provider.source === 'local') return 'default';
-  return provider.source;
+  if (provider.source === 'platform') return 'default';
+  return provider.source === 'org' ? orgKeyLabel(provider.orgRegion) : 'key required';
+}
+
+/** "Org key", or "Org key · us-east-1" for a saved Amazon Bedrock key (its region). */
+export function orgKeyLabel(region?: string): string {
+  return region ? `Org key · ${region}` : 'Org key';
 }

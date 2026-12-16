@@ -1,22 +1,19 @@
 import { useId } from 'react';
 import { useRowIds } from '@/hooks/useRowIds';
-import { FormNetworkConfig, TagEntry } from '@/types/form-types';
+import type { FormNetworkConfig, FormNetworkType, TagEntry } from '@/types/form-types';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { Button } from '@/components/ui/Button';
 import StringArrayEditor from './StringArrayEditor';
 
-/** How the VPC/network is specified. */
-type NetworkType = 'none' | 'subnetIds' | 'vpcId' | 'vpcLookup';
-
 /** Props for {@link NetworkConfigEditor}. */
 interface NetworkConfigEditorProps {
   /** Currently selected network configuration strategy. */
-  networkType: NetworkType;
+  networkType: FormNetworkType;
   /** Current network configuration values (VPC ID, subnets, tags, etc.). */
   network: FormNetworkConfig;
   /** Callback when the network type selector changes. */
-  onTypeChange: (type: NetworkType) => void;
+  onTypeChange: (type: FormNetworkType) => void;
   /** Callback when any network configuration field changes. */
   onNetworkChange: (network: FormNetworkConfig) => void;
   /** Whether all inputs should be disabled. */
@@ -124,7 +121,7 @@ export default function NetworkConfigEditor({
         <Select
           id={`${uid}-network-type`}
           value={networkType}
-          onChange={(e) => onTypeChange(e.target.value as NetworkType)}
+          onChange={(e) => onTypeChange(e.target.value as FormNetworkType)}
           disabled={disabled}
         >
           <option value="none">None</option>

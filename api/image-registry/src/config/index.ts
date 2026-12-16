@@ -165,7 +165,7 @@ export function loadConfig(): AppConfig {
        * How many signing operations run AT ONCE in this process.
        *
        * This service's memory is the binding constraint on the whole build
-       * fan-in, and nothing used to bound it: every concurrent build asks for a
+       * fan-in: every concurrent build asks for a
        * signature, each attest hands cosign a 7-17 MiB SBOM, and 32 at once
        * peaked at 1019 MiB against a 1 GiB limit and was OOMKilled. That takes
        * pushes down too — the registry login is this service's `/token` — so one

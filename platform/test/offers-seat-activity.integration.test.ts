@@ -71,7 +71,7 @@ suite('offers seat activity (real Mongo)', () => {
     const res: any = {};
     res.status = jest.fn(() => res);
     res.json = jest.fn((b: unknown) => { res.body = b; return res; });
-    await getOrgSeatActivity({ params: { orgId: rootId }, query: { windowDays: String(windowDays) } }, res);
+    await getOrgSeatActivity({ params: { orgId: rootId }, query: { windowDays: String(windowDays) }, user: { principalType: 'service', sub: 'service:billing', organizationId: rootId } }, res);
     return res.body.data;
   }
 

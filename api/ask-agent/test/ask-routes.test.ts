@@ -13,6 +13,7 @@
 import { jest, describe, it, expect, beforeEach, afterEach } from '@jest/globals';
 import type { AnyFn } from '@pipeline-builder/api-core/testing';
 import { stubModule } from '@pipeline-builder/api-core/testing';
+import { aiRequestMetricsOver } from './helpers/ai-request-metrics.js';
 import { apiCoreMock } from './helpers/mock-api-core.js';
 
 // -- Mocks (before imports) ---------------------------------------------------
@@ -20,25 +21,27 @@ import { apiCoreMock } from './helpers/mock-api-core.js';
 const SERVICE_TOKEN = 'Bearer service-minted-token';
 
 const mockFetchOrgAIAccess = jest.fn<(...a: any[]) => any>();
-// Runs the attempt; when `failOverOnce` is set, first reports a failover (as the
-// real helper does before retrying on the next platform provider).
-let failOverOnce = false;
+/** The Platform model's window (ai-core's own behaviour is its platform-model-window suite). */
+const ALWAYS_ON = { state: 'always-on', message: null, resumesAt: null, closesAt: null };
+const mockPlatformModelWindow = jest.fn<(...a: any[]) => any>(() => ALWAYS_ON);
+/** Ask's own window (ai-core `askWindow`; its behaviour is ai-core's schedule suite). */
+const mockAskWindow = jest.fn<(...a: any[]) => any>(() => ALWAYS_ON);
+const ASK_CLOSED = { state: 'closed', message: 'Ask runs 08:00-17:00 EST on Wednesday and Friday, and is off right now; back Wednesday at 08:00', resumesAt: '2026-12-16T13:00:00.000Z', closesAt: null };
+const mockPlanHowTo = jest.fn<(...a: any[]) => any>(() => ({ messages: [], sources: [] }));
 const mockStreamHowTo = jest.fn<(...a: any[]) => any>();
 const mockGetAvailableProviders = jest.fn<(...a: any[]) => any>(() => [{ id: 'anthropic', name: 'Anthropic', models: [{ id: 'claude-sonnet-5', name: 'Claude Sonnet 5' }] }]);
 
 jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipeline-builder/ai-core', {
-  // GET /providers reports the operator's default (AI_DEFAULT_PROVIDER); none here.
+  AI_ROUTE_TIMEOUT_MS: 135_000,
+  // GET /providers reports the Platform model default; none here.
   platformDefault: jest.fn(() => null),
-  // Why a configured default cannot serve (tenant-safe message); none here.
-  platformDefaultProblem: jest.fn(() => null),
+  platformModelWindow: (...a: unknown[]) => mockPlatformModelWindow(...a),
+  askWindow: (...a: unknown[]) => mockAskWindow(...a),
   resolveOrgModelSelection: jest.fn(async () => ({ model: { id: 'model' }, provider: 'anthropic', modelId: 'claude-sonnet-5-5', keySource: 'platform' })),
   resolveModelSelection: jest.fn(() => ({ model: { id: 'model' }, provider: 'anthropic', modelId: 'claude-sonnet-5-5', keySource: 'platform' })),
   // Per-call helpers, reduced to pass-throughs (their behaviour is ai-core's suite).
   aiCallSettings: (o: { signal?: AbortSignal; maxOutputTokens?: number }) => ({ abortSignal: o.signal, maxOutputTokens: o.maxOutputTokens, maxRetries: 2 }),
-  runWithFailover: async (sel: unknown, attempt: (s: unknown) => Promise<unknown>, opts?: { onFailover?: (f: string, t: string, e: unknown) => void }) => {
-    if (failOverOnce) opts?.onFailover?.('anthropic', 'openai', new Error('529'));
-    return { value: await attempt(sel), selection: sel, failedOver: [] };
-  },
+  planHowTo: (...a: unknown[]) => mockPlanHowTo(...a),
   aiUsageAuditDetails: (sel: { provider: string; modelId: string; keySource: string }, extra: { quotaSlot?: string; promptVersion?: string }) => ({ provider: sel.provider, model: sel.modelId, keySource: sel.keySource, quotaSlot: extra.quotaSlot, promptVersion: extra.promptVersion }),
   tokenUsage: () => ({ inputTokens: 0, outputTokens: 0, cachedInputTokens: 0 }),
   cachedSystemPrompt: (prompt: string) => ({ role: 'system', content: prompt }),
@@ -90,13 +93,23 @@ const auditRecord = jest.fn();
 // The REAL reservation helper (its api-core calls hit this file's api-core mock).
 let realWithAiCallReservation: (...a: any[]) => unknown;
 let realReserveAiCallSlot: (...a: any[]) => unknown;
+const mockIncCounter = jest.fn<(...a: any[]) => void>();
+const mockObserve = jest.fn<(...a: any[]) => void>();
 /** Options each `rateLimitByOrg` limiter was built with, and the middleware it returned. */
 const limiters: Array<{ opts: Record<string, unknown>; mw: unknown }> = [];
+/** Every extendRequestTimeout(ms) the routes asked for: the middleware, tagged with its ms. */
+const deadlineLayers: Array<{ ms: number; handle: (req: unknown, res: unknown, next: () => void) => void }> = [];
 jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', {
+  ...aiRequestMetricsOver({ incCounter: (...a: [string, Record<string, string>, number?]) => mockIncCounter(...a), observe: (...a: [string, Record<string, string>, number]) => mockObserve(...a) }),
   rateLimitByOrg: (opts: Record<string, unknown>) => {
     const mw = (_req: unknown, _res: unknown, next: () => void) => next();
     limiters.push({ opts, mw });
     return mw;
+  },
+  extendRequestTimeout: (ms: number) => {
+    const handle = (_req: unknown, _res: unknown, next: () => void) => next();
+    deadlineLayers.push({ ms, handle });
+    return handle;
   },
   withAiCallReservation: (...a: any[]) => realWithAiCallReservation(...a),
   reserveAiCallSlot: (...a: any[]) => realReserveAiCallSlot(...a),
@@ -106,23 +119,17 @@ jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipe
     if (!orgId) return res.status(400).json({ message: 'Organization ID is required' });
     await handler({ req, res, ctx, orgId, userId: ctx.identity.userId || '' });
   },
-  incCounter: jest.fn(),
-  observe: jest.fn(),
+  incCounter: mockIncCounter,
+  observe: mockObserve,
 }));
 
 jest.unstable_mockModule('@pipeline-builder/pipeline-core', () => stubModule('@pipeline-builder/pipeline-core', {
   CoreConstants: { SSE_STREAM_TIMEOUT_MS: 300000 },
 }));
 
-/** The live self-hosted-model probe (its own behaviour is model-probe.test.ts). */
-const mockProbe = jest.fn<(...a: any[]) => any>(async () => ({ reachable: true }));
-jest.unstable_mockModule('../src/services/model-probe.js', () => ({
-  probeSelfHostedModel: (...a: unknown[]) => mockProbe(...a),
-  resetModelProbeCache: jest.fn(),
-}));
-
 ({ withAiCallReservation: realWithAiCallReservation, reserveAiCallSlot: realReserveAiCallSlot } = await import('@pipeline-builder/api-server/lib/api/ai-call-reservation.js'));
 const { createAskRoutes } = await import('../src/routes/ask.js');
+const ai = await import('@pipeline-builder/ai-core') as unknown as { platformDefault: jest.Mock<AnyFn>; resolveOrgModelSelection: jest.Mock<AnyFn> };
 
 // -- Helpers ------------------------------------------------------------------
 
@@ -158,7 +165,9 @@ function mockRes(): any {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  failOverOnce = false;
+  mockPlatformModelWindow.mockReturnValue(ALWAYS_ON);
+  mockAskWindow.mockReturnValue(ALWAYS_ON);
+  mockPlanHowTo.mockImplementation(() => ({ messages: [], sources: [] }));
   mockFetchOrgAIAccess.mockResolvedValue({ aiEnabled: true, providers: [] });
   mockGetServiceAuthHeader.mockReturnValue(SERVICE_TOKEN);
   mockReserveQuota.mockResolvedValue({ exceeded: false, quota: { type: 'aiCalls', limit: 100, used: 1, remaining: 99, resetAt: '2026-09-01T00:00:00Z' } });
@@ -193,15 +202,15 @@ describe('GET /ask-agent/providers', () => {
     expect(mockGetAvailableProviders).toHaveBeenCalled();
   });
 
-  it('reports the operator\'s default, which the Ask panel\'s picker follows', async () => {
-    // Without it the panel chose by its own ordering — "Amazon Bedrock" sorts first —
-    // and sent that provider explicitly, so the server-side default never applied.
+  it('reports the Platform model default and its window, which the Ask panel\'s picker follows', async () => {
     const { platformDefault } = await import('@pipeline-builder/ai-core');
-    const pinned = { provider: 'openai-compatible', model: 'qwen', available: true, configured: true };
+    const window = { state: 'open', message: null, resumesAt: null, closesAt: '2026-12-14T22:00:00.000Z' };
+    const pinned = { provider: 'platform-bedrock', model: 'us.anthropic.claude-sonnet-5-5', window };
     (platformDefault as unknown as jest.Mock).mockReturnValueOnce(pinned);
+    mockPlatformModelWindow.mockReturnValueOnce(window);
     const res = mockRes();
     await getHandler('get', '/providers')(mockReq(undefined), res);
-    expect(res.json.mock.calls[0]?.[0]?.data?.default).toEqual(pinned);
+    expect(res.json.mock.calls[0]?.[0]?.data).toEqual({ providers: expect.any(Array), default: pinned, window });
   });
 });
 
@@ -217,29 +226,102 @@ describe('GET /ask-agent/availability', () => {
     expect(await availability()).toMatchObject({ available: false, reason: 'disabled' });
   });
 
-  it('predicts from the org\'s own provider, else the platform default, without reading a key', async () => {
+  it('available while the Platform model is — even with no org key, and an org key does not make it so', async () => {
+    mockFetchOrgAIAccess.mockResolvedValue({ aiEnabled: true, providers: [] });
+    expect(await availability()).toEqual({ available: true });
+    mockPlatformModelWindow.mockReturnValue({ state: 'disabled', message: 'This platform has no model of its own — choose an AI provider and key.', resumesAt: null, closesAt: null });
     mockFetchOrgAIAccess.mockResolvedValue({ aiEnabled: true, providers: ['openai'] });
-    expect(await availability()).toEqual({ available: true });
-    mockFetchOrgAIAccess.mockResolvedValue({ aiEnabled: true, providers: [] });
-    expect(await availability()).toEqual({ available: true });
-  });
-
-  it('REGRESSION: a misconfigured default is reported as `misconfigured`, naming only the setting — not "No AI provider is configured"', async () => {
-    const ai = await import('@pipeline-builder/ai-core');
-    (ai.resolveModelSelection as unknown as jest.Mock).mockImplementationOnce(() => { throw new Error('refused'); });
-    (ai.platformDefaultProblem as unknown as jest.Mock).mockReturnValueOnce({
-      setting: 'AI_DEFAULT_MODEL',
-      message: 'The platform\'s default AI model (AI_DEFAULT_MODEL) is not offered by its default provider. An operator must correct AI_DEFAULT_MODEL.',
-      detail: 'AI_DEFAULT_MODEL is "us.anthropic.claude-typo", which provider "amazon-bedrock" does not offer (us.anthropic.claude-haiku-5-5).',
+    expect(await availability()).toEqual({
+      available: false,
+      reason: 'own-key-only',
+      message: 'This platform has no model of its own — choose an AI provider and key.',
+      requiresProvider: true,
+      // What WOULD work: the org's saved-key providers (ids only).
+      orgProviders: ['openai'],
     });
-    mockFetchOrgAIAccess.mockResolvedValue({ aiEnabled: true, providers: [] });
-    const answer = await availability();
-    expect(answer).toMatchObject({ available: false, reason: 'misconfigured' });
-    expect(answer.message).toContain('AI_DEFAULT_MODEL');
-    expect(answer.message).not.toMatch(/No AI provider is configured|bedrock|claude/i);
   });
 
-  it('falls back to the platform-default prediction when the org settings cannot be read', async () => {
+  it('names no orgProviders when the org has no saved key, or when a provider would not help', async () => {
+    mockPlatformModelWindow.mockReturnValue({ state: 'disabled', message: 'm', resumesAt: null, closesAt: null });
+    mockFetchOrgAIAccess.mockResolvedValue({ aiEnabled: true, providers: [] });
+    expect(await availability()).not.toHaveProperty('orgProviders');
+    mockAskWindow.mockReturnValue({ state: 'closed', message: 'closed', resumesAt: '2026-12-15T12:45:00.000Z', closesAt: null });
+    mockFetchOrgAIAccess.mockResolvedValue({ aiEnabled: true, providers: ['openai'] });
+    expect(await availability()).not.toHaveProperty('orgProviders');
+  });
+
+  it('says when the org\'s aiCalls are spent (a Platform-model question would 429), read with the caller\'s token', async () => {
+    mockQuotaService.check = jest.fn(async () => ({ allowed: false, limit: 100, used: 100, remaining: 0, resetAt: '2026-12-31T00:00:00Z', unlimited: false }));
+    expect(await availability()).toEqual({ available: true, aiCallsExhausted: true });
+    expect(mockQuotaService.check).toHaveBeenCalledWith('org-1', 'aiCalls', 'Bearer USER-BEARER-tok');
+    // Room left, unlimited, or the quota service unreachable (fail-open): nothing said.
+    mockQuotaService.check = jest.fn(async () => ({ allowed: true, limit: 100, used: 3, remaining: 97, resetAt: 'x', unlimited: false }));
+    expect(await availability()).toEqual({ available: true });
+    mockQuotaService.check = jest.fn(async () => ({ allowed: true, limit: -1, used: 0, remaining: -1, resetAt: 'x', unlimited: true, failOpen: true }));
+    expect(await availability()).toEqual({ available: true });
+    mockQuotaService.check = jest.fn(async () => { throw new Error('down'); });
+    expect(await availability()).toEqual({ available: true });
+    delete mockQuotaService.check;
+  });
+
+  it('outside the window → scheduled-off with resumesAt, requiring a provider', async () => {
+    mockPlatformModelWindow.mockReturnValue({ state: 'closed', message: 'The platform model runs 07:45-17:00 EST and is off right now; back at 07:45', resumesAt: '2026-12-15T12:45:00.000Z', closesAt: null });
+    expect(await availability()).toEqual({
+      available: false,
+      reason: 'scheduled-off',
+      message: 'The platform model runs 07:45-17:00 EST and is off right now; back at 07:45',
+      resumesAt: '2026-12-15T12:45:00.000Z',
+      requiresProvider: true,
+    });
+  });
+
+  it('ignores a ?provider= query: the answer is the Platform model\'s state alone', async () => {
+    mockPlatformModelWindow.mockReturnValue({ state: 'disabled', message: 'm', resumesAt: null, closesAt: null });
+    const res = mockRes();
+    await getHandler('get', '/availability')({ ...mockReq(undefined), query: { provider: 'amazon-bedrock' } }, res);
+    expect(res.json.mock.calls[0]?.[0]?.data).toEqual({ available: false, reason: 'own-key-only', message: 'm', requiresProvider: true });
+  });
+
+  it('outside Ask\'s own window → ask-scheduled-off with resumesAt, and no provider offered', async () => {
+    mockAskWindow.mockReturnValue(ASK_CLOSED);
+    expect(await availability()).toEqual({
+      available: false,
+      reason: 'ask-scheduled-off',
+      message: ASK_CLOSED.message,
+      resumesAt: ASK_CLOSED.resumesAt,
+      requiresProvider: false,
+    });
+  });
+
+  it.each([
+    ['disabled', { state: 'disabled', message: 'm', resumesAt: null, closesAt: null }],
+    ['closed', { state: 'closed', message: 'm', resumesAt: '2026-12-15T12:45:00.000Z', closesAt: null }],
+  ])('Ask closed outranks a Platform model that is %s', async (_state, platform) => {
+    mockAskWindow.mockReturnValue(ASK_CLOSED);
+    mockPlatformModelWindow.mockReturnValue(platform);
+    expect(await availability()).toMatchObject({ available: false, reason: 'ask-scheduled-off' });
+  });
+
+  it('the org\'s AI switch outranks Ask\'s window', async () => {
+    mockAskWindow.mockReturnValue(ASK_CLOSED);
+    mockFetchOrgAIAccess.mockResolvedValue({ aiEnabled: false, providers: [] });
+    expect(await availability()).toMatchObject({ available: false, reason: 'disabled' });
+  });
+
+  it('inside a scheduled Ask window says when it closes, so the panel can re-read at the edge', async () => {
+    mockAskWindow.mockReturnValue({ state: 'open', message: null, resumesAt: null, closesAt: '2026-12-16T22:00:00.000Z' });
+    expect(await availability()).toEqual({ available: true, closesAt: '2026-12-16T22:00:00.000Z' });
+    mockAskWindow.mockReturnValue(ALWAYS_ON);
+    expect(await availability()).toEqual({ available: true });
+  });
+
+  it('inside Ask\'s window the Platform model\'s window still applies', async () => {
+    mockAskWindow.mockReturnValue({ state: 'open', message: null, resumesAt: null, closesAt: '2026-12-16T22:00:00.000Z' });
+    mockPlatformModelWindow.mockReturnValue({ state: 'closed', message: 'm', resumesAt: '2026-12-15T12:45:00.000Z', closesAt: null });
+    expect(await availability()).toMatchObject({ available: false, reason: 'scheduled-off', requiresProvider: true });
+  });
+
+  it('predicts from the Platform model when the org settings cannot be read', async () => {
     mockFetchOrgAIAccess.mockRejectedValue(new Error('platform down'));
     expect(await availability()).toEqual({ available: true });
   });
@@ -251,71 +333,18 @@ describe('GET /ask-agent/availability', () => {
     expect(chain).toContain(limiter!.mw);
     expect(chain.indexOf(limiter!.mw)).toBeLessThan(chain.length - 1);
   });
-
-  describe('?probe=true', () => {
-    const localProvider = { id: 'openai-compatible', name: 'Local model', models: [{ id: 'qwen', name: 'Qwen' }] };
-    const probed = async (query: Record<string, string>) => {
-      const res = mockRes();
-      await getHandler('get', '/availability')({ ...mockReq(undefined), query }, res);
-      return res.json.mock.calls[0]?.[0]?.data;
-    };
-
-    beforeEach(() => {
-      mockProbe.mockReset();
-      mockFetchOrgAIAccess.mockResolvedValue({ aiEnabled: true, providers: [] });
-      mockGetAvailableProviders.mockReturnValue([localProvider]);
-    });
-
-    // clearAllMocks keeps implementations: restore the suite's default list.
-    afterEach(() => {
-      mockGetAvailableProviders.mockReturnValue([{ id: 'anthropic', name: 'Anthropic', models: [{ id: 'claude-sonnet-5', name: 'Claude Sonnet 5' }] }]);
-    });
-
-    it('reports the self-hosted model unreachable when the live probe fails', async () => {
-      mockProbe.mockResolvedValue({ reachable: false });
-      expect(await probed({ probe: 'true', provider: 'openai-compatible' })).toMatchObject({ available: false, reason: 'unreachable' });
-      expect(mockProbe).toHaveBeenCalledTimes(1);
-    });
-
-    it('reports available when the live probe succeeds', async () => {
-      mockProbe.mockResolvedValue({ reachable: true });
-      expect(await probed({ probe: 'true', provider: 'openai-compatible' })).toEqual({ available: true });
-    });
-
-    it('never probes without ?probe=true — the Ask panel check stays socket-free', async () => {
-      expect(await probed({ provider: 'openai-compatible' })).toEqual({ available: true });
-      expect(mockProbe).not.toHaveBeenCalled();
-    });
-
-    it('never probes a cloud provider', async () => {
-      mockGetAvailableProviders.mockReturnValue([{ id: 'anthropic', name: 'Anthropic', models: [] }, localProvider]);
-      expect(await probed({ probe: 'true', provider: 'anthropic' })).toEqual({ available: true });
-      expect(mockProbe).not.toHaveBeenCalled();
-    });
-
-    it('ignores a provider id that is not configured', async () => {
-      // Falls back to the predicted default (anthropic in this suite's resolveModelSelection mock).
-      expect(await probed({ probe: 'true', provider: 'made-up' })).toEqual({ available: true });
-      expect(mockProbe).not.toHaveBeenCalled();
-    });
-  });
-});
-
-describe('failover is logged', () => {
-  it('records a failover on both routes', async () => {
-    failOverOnce = true;
-    answersWith({ text: 'answer', sources: [] });
-    const req = mockReq({ query: 'how do I deploy my app' });
-    await getHandler('post', '/')(req, mockRes());
-    expect(req.context.log).toHaveBeenCalledWith('WARN', 'Ask how-to failed over', { from: 'anthropic', to: 'openai' });
-    answersWith({ text: 'answer', sources: [] });
-    const sreq = mockReq({ query: 'how do I deploy my app' });
-    await getHandler('post', '/stream')(sreq, mockRes());
-    expect(sreq.context.log).toHaveBeenCalledWith('WARN', 'Ask how-to stream failed over', { from: 'anthropic', to: 'openai' });
-  });
 });
 
 describe('POST /ask-agent', () => {
+  it('gives the JSON answer the AI route deadline and leaves the stream on its own', () => {
+    const chainOf = (path: string) => (router as any).stack
+      .find((l: any) => l.route?.path === path && l.route?.methods.post).route.stack.map((l: any) => l.handle);
+    const json = chainOf('/');
+    expect(deadlineLayers.find((d) => json.includes(d.handle))?.ms).toBe(135_000);
+    const stream = chainOf('/stream');
+    expect(deadlineLayers.some((d) => stream.includes(d.handle))).toBe(false);
+  });
+
   const handler = getHandler('post', '/');
 
   it('reserves aiCalls with a SERVICE-minted header, not the user bearer', async () => {
@@ -553,5 +582,244 @@ describe('POST /ask-agent — a call that spends no aiCalls unit', () => {
     await handler(mockReq({ query: 'q', history }), res);
     expect(res.status).toHaveBeenCalledWith(400);
     expect(mockReserveQuota).not.toHaveBeenCalled();
+  });
+});
+
+// -- Prompt planning, abort, metrics, the Platform model window ----------------
+
+describe.each([['/'], ['/stream']])('POST /ask-agent%s — prompt planning, metrics and the Platform model window', (path) => {
+  const route = path === '/' ? 'howto' : 'howto-stream';
+
+  it('plans the prompt from the query and history, before the slot is spent', async () => {
+    answersWith({ text: 'answer', sources: [] });
+    await getHandler('post', path)(mockReq({ query: 'how do I deploy', history: [{ role: 'user', content: 'earlier' }] }), mockRes());
+    expect(mockPlanHowTo).toHaveBeenCalledWith({ query: 'how do I deploy', index: expect.anything(), history: [{ role: 'user', content: 'earlier' }] });
+    expect(mockStreamHowTo).toHaveBeenCalledWith(expect.objectContaining({ plan: expect.anything() }));
+  });
+
+  it('a refusal while planning is answered and REFUNDS the slot (nothing was sent)', async () => {
+    const { AppError, ErrorCode } = await import('@pipeline-builder/api-core') as never as { AppError: new (...a: unknown[]) => Error; ErrorCode: Record<string, string> };
+    mockPlanHowTo.mockImplementation(() => { throw new AppError(400, ErrorCode.VALIDATION_ERROR, 'The question is too long'); });
+    const { handleAIError } = await import('@pipeline-builder/api-core') as unknown as { handleAIError: jest.Mock };
+    await getHandler('post', path)(mockReq({ query: 'x' }), mockRes());
+    expect(mockStreamHowTo).not.toHaveBeenCalled();
+    expect(mockDecrementQuota).toHaveBeenCalledTimes(1);
+    expect(handleAIError).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ statusCode: 400 }), expect.any(String), 'platform');
+  });
+
+  it('records the retrieval (hits, and an empty one) and the time to first token', async () => {
+    mockPlanHowTo.mockImplementation(() => ({ messages: [], sources: [] }));
+    answersWith({ text: 'answer', sources: [] });
+    await getHandler('post', path)(mockReq({ query: 'how do I deploy' }), mockRes());
+    expect(mockObserve).toHaveBeenCalledWith('ask_retrieval_hits', { route }, 0);
+    expect(mockIncCounter).toHaveBeenCalledWith('ask_retrieval_empty_total', { route });
+    expect(mockObserve).toHaveBeenCalledWith('ai_ttft_seconds', { route, provider: 'anthropic', model: 'claude-sonnet-5-5' }, expect.any(Number));
+  });
+
+  it('the Platform model NAMED outside its window is refused at resolution (503), settled as scheduled_off with nothing reserved', async () => {
+    const { PlatformModelScheduledOffError, handleAIError } = await import('@pipeline-builder/api-core') as unknown as { PlatformModelScheduledOffError: new (m: string, r: string) => Error; handleAIError: jest.Mock };
+    ai.resolveOrgModelSelection.mockRejectedValueOnce(new PlatformModelScheduledOffError('The platform model runs 07:45-17:00 EST and is off right now; back at 07:45', '2026-12-15T12:45:00.000Z'));
+    await getHandler('post', path)(mockReq({ query: 'how do I deploy', provider: 'platform-bedrock' }), mockRes());
+    expect(mockReserveQuota).not.toHaveBeenCalled();
+    expect(mockIncCounter).toHaveBeenCalledWith('ai_requests_total', expect.objectContaining({ route, outcome: 'scheduled_off', key_source: 'unresolved' }));
+    expect(handleAIError).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ code: 'PLATFORM_MODEL_SCHEDULED_OFF' }), expect.any(String), undefined);
+  });
+
+  it('no provider while the Platform model is unavailable → the 409 is answered and nothing is reserved', async () => {
+    const { AIProviderRequiredError, handleAIError } = await import('@pipeline-builder/api-core') as unknown as { AIProviderRequiredError: new (m: string) => Error; handleAIError: jest.Mock };
+    ai.resolveOrgModelSelection.mockRejectedValueOnce(new AIProviderRequiredError('This platform has no model of its own — choose an AI provider and key.'));
+    await getHandler('post', path)(mockReq({ query: 'how do I deploy' }), mockRes());
+    expect(mockReserveQuota).not.toHaveBeenCalled();
+    expect(mockStreamHowTo).not.toHaveBeenCalled();
+    expect(handleAIError).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ statusCode: 409, code: 'AI_PROVIDER_REQUIRED' }), expect.any(String), undefined);
+  });
+
+  it('forwards the body\'s providerRegion to model selection', async () => {
+    answersWith({ text: 'answer', sources: [] });
+    await getHandler('post', path)(mockReq({ query: 'how do I deploy', provider: 'amazon-bedrock', apiKey: `ABSK${'Q'.repeat(32)}`, providerRegion: 'eu-west-1' }), mockRes());
+    expect(ai.resolveOrgModelSelection).toHaveBeenCalledWith(expect.objectContaining({ provider: 'amazon-bedrock', region: 'eu-west-1' }));
+  });
+
+  it('labels ai_requests_total with whose key served the turn', async () => {
+    ai.resolveOrgModelSelection.mockResolvedValueOnce({ model: { id: 'm' }, provider: 'anthropic', modelId: 'claude-sonnet-5-5', keySource: 'org' });
+    answersWith({ text: 'answer', sources: [] });
+    await getHandler('post', path)(mockReq({ query: 'how do I deploy', provider: 'anthropic' }), mockRes());
+    expect(mockIncCounter).toHaveBeenCalledWith('ai_requests_total', expect.objectContaining({ route, outcome: 'success', key_source: 'org' }));
+  });
+});
+
+describe.each([['/'], ['/stream']])('POST /ask-agent%s outside Ask\'s own window', (path) => {
+  const route = path === '/' ? 'howto' : 'howto-stream';
+
+  it.each([
+    ['no provider', {}],
+    ['a BYOK key', { provider: 'anthropic', apiKey: 'k'.repeat(24) }],
+  ])('refuses with 503 ASK_SCHEDULED_OFF (%s), before resolving a model or reserving anything', async (_label, extra) => {
+    mockAskWindow.mockReturnValue(ASK_CLOSED);
+    const { handleAIError } = await import('@pipeline-builder/api-core') as unknown as { handleAIError: jest.Mock };
+    await getHandler('post', path)(mockReq({ query: 'how do I deploy', ...extra }), mockRes());
+    expect(ai.resolveOrgModelSelection).not.toHaveBeenCalled();
+    expect(mockReserveQuota).not.toHaveBeenCalled();
+    expect(mockStreamHowTo).not.toHaveBeenCalled();
+    expect(handleAIError).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ statusCode: 503, code: 'ASK_SCHEDULED_OFF', message: ASK_CLOSED.message, details: { resumesAt: ASK_CLOSED.resumesAt } }),
+      expect.any(String),
+      undefined,
+    );
+  });
+
+  it('meters the refusal as outcome="ask_scheduled_off"', async () => {
+    mockAskWindow.mockReturnValue(ASK_CLOSED);
+    await getHandler('post', path)(mockReq({ query: 'how do I deploy' }), mockRes());
+    expect(mockIncCounter).toHaveBeenCalledWith('ai_requests_total', expect.objectContaining({ route, outcome: 'ask_scheduled_off', key_source: 'unresolved' }));
+  });
+
+  it('answers while Ask\'s window is open', async () => {
+    mockAskWindow.mockReturnValue({ state: 'open', message: null, resumesAt: null, closesAt: '2026-12-16T22:00:00.000Z' });
+    answersWith({ text: 'answer', sources: [] });
+    await getHandler('post', path)(mockReq({ query: 'how do I deploy' }), mockRes());
+    expect(mockStreamHowTo).toHaveBeenCalled();
+  });
+});
+
+describe.each([['/', 'howto'], ['/stream', 'howto-stream']])('POST %s — a failed turn says WHY, in the audit row and the metric', (path, route) => {
+  it('records the bounded error code (a provider 429 is RATE_LIMIT_EXCEEDED), never the provider\'s text', async () => {
+    failsBeforeProvider(Object.assign(new Error('ThrottlingException for org ORG-1'), { statusCode: 429 }));
+    await getHandler('post', path)(mockReq({ query: 'how do I deploy' }), mockRes());
+    expect(auditRecord).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'ask.query', outcome: 'failure', details: expect.objectContaining({ errorCode: 'RATE_LIMIT_EXCEEDED' }) }),
+      'ask-agent',
+    );
+    expect(mockIncCounter).toHaveBeenCalledWith('ai_requests_total', expect.objectContaining({ route, outcome: 'error', code: 'RATE_LIMIT_EXCEEDED' }));
+    expect(JSON.stringify(auditRecord.mock.calls)).not.toContain('ThrottlingException');
+  });
+
+  it('labels a success code="none"', async () => {
+    answersWith({ text: 'answer', sources: [] });
+    await getHandler('post', path)(mockReq({ query: 'how do I deploy' }), mockRes());
+    expect(mockIncCounter).toHaveBeenCalledWith('ai_requests_total', expect.objectContaining({ route, outcome: 'success', code: 'none' }));
+  });
+});
+
+describe('ASK_AGENT_ENABLED=false: the deployment turned Ask off', () => {
+  afterEach(() => { delete process.env.ASK_AGENT_ENABLED; });
+
+  it.each([['/', 'howto'], ['/stream', 'howto-stream']])('POST %s refuses with 503 ASK_DISABLED before resolving or reserving, even with a BYOK key', async (path, route) => {
+    process.env.ASK_AGENT_ENABLED = 'false';
+    const { handleAIError } = await import('@pipeline-builder/api-core') as unknown as { handleAIError: jest.Mock };
+    await getHandler('post', path)(mockReq({ query: 'how do I deploy', provider: 'anthropic', apiKey: 'k'.repeat(24) }), mockRes());
+    expect(ai.resolveOrgModelSelection).not.toHaveBeenCalled();
+    expect(mockReserveQuota).not.toHaveBeenCalled();
+    expect(mockStreamHowTo).not.toHaveBeenCalled();
+    expect(handleAIError).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ statusCode: 503, code: 'ASK_DISABLED' }), expect.any(String), undefined);
+    expect(mockIncCounter).toHaveBeenCalledWith('ai_requests_total', expect.objectContaining({ route, outcome: 'ask_disabled' }));
+  });
+
+  it('GET /availability says disabled-by-deployment, offers no provider, and outranks every other reason', async () => {
+    process.env.ASK_AGENT_ENABLED = 'false';
+    mockAskWindow.mockReturnValue(ASK_CLOSED);
+    mockFetchOrgAIAccess.mockResolvedValue({ aiEnabled: false, providers: [] });
+    const res = mockRes();
+    await getHandler('get', '/availability')(mockReq(undefined), res);
+    expect(res.json.mock.calls[0]?.[0]?.data).toEqual({
+      available: false,
+      reason: 'disabled-by-deployment',
+      message: expect.any(String),
+      requiresProvider: false,
+    });
+  });
+
+  it('POST /feedback still records (help topics stay)', async () => {
+    process.env.ASK_AGENT_ENABLED = 'false';
+    const res = mockRes();
+    await getHandler('post', '/feedback')(mockReq({ kind: 'help-search-miss' }), res);
+    expect(res.status).toHaveBeenCalledWith(200);
+  });
+
+  it('a value other than exactly true|false leaves Ask on (the boot refuses it)', async () => {
+    process.env.ASK_AGENT_ENABLED = 'no';
+    answersWith({ text: 'answer', sources: [] });
+    await getHandler('post', '/')(mockReq({ query: 'how do I deploy' }), mockRes());
+    expect(mockStreamHowTo).toHaveBeenCalled();
+  });
+});
+
+describe('POST /ask-agent — the client left before the answer was collected', () => {
+  it('records "aborted", audits a failure with the slot KEPT, and sends nothing', async () => {
+    const res = mockRes();
+    // clientAbortSignal listens for the response's close: fire it mid-answer.
+    let close: (() => void) | undefined;
+    res.on = jest.fn((ev: string, fn: () => void) => { if (ev === 'close') close = fn; return res; });
+    mockStreamHowTo.mockReturnValue({
+      sources: [],
+      events: (async function* () { yield { type: 'provider-responded' }; close?.(); yield { type: 'text', text: 'partial' }; })(),
+    });
+    await getHandler('post', '/')(mockReq({ query: 'how do I deploy' }), res);
+    expect(res.json).not.toHaveBeenCalled();
+    expect(mockIncCounter).toHaveBeenCalledWith('ai_requests_total', expect.objectContaining({ route: 'howto', outcome: 'aborted' }));
+    expect(auditRecord).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'failure', details: expect.objectContaining({ quota: expect.objectContaining({ slot: 'kept' }) }) }), 'ask-agent');
+    expect(mockDecrementQuota).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /ask-agent/feedback — a thumbs-down reason', () => {
+  it('counts the allowlisted reason and audits it with the cited docs, never a vote', async () => {
+    auditRecord.mockClear();
+    mockIncCounter.mockClear();
+    const res = mockRes();
+    await getHandler('post', '/feedback')(mockReq({ kind: 'answer-reason', reason: 'outdated', sources: ['billing.md'] }), res);
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(mockIncCounter).toHaveBeenCalledWith('ask_feedback_reason_total', { reason: 'outdated' });
+    expect(mockIncCounter).not.toHaveBeenCalledWith('ask_feedback_total', expect.anything());
+    expect(auditRecord).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'ask.feedback', details: { reason: 'outdated', sources: ['billing.md'] },
+    }), 'ask-agent');
+  });
+
+  it('refuses a reason outside the allowlist', async () => {
+    const res = mockRes();
+    await getHandler('post', '/feedback')(mockReq({ kind: 'answer-reason', reason: 'free text here' }), res);
+    expect(res.status).toHaveBeenCalledWith(400);
+  });
+});
+
+describe('a how-to answer cut at the output cap is reported as incomplete', () => {
+  const cutShort = () => mockStreamHowTo.mockReturnValue({
+    sources: [],
+    events: (async function* () {
+      yield { type: 'provider-responded' };
+      yield { type: 'text', text: 'half an ans' };
+      yield { type: 'usage', usage: { inputTokens: 1, outputTokens: 2048 }, finishReason: 'length' };
+    })(),
+  });
+  const auditDetails = (): Record<string, unknown> => (auditRecord.mock.calls.at(-1)?.[0] as { details: Record<string, unknown> }).details;
+
+  it('POST /ask-agent answers with incomplete:"length", audits it and counts it', async () => {
+    cutShort();
+    const res = mockRes();
+    await getHandler('post', '/')(mockReq({ query: 'how do I deploy' }), res);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ data: { text: 'half an ans', sources: [], incomplete: 'length' } }));
+    expect(auditDetails().incomplete).toBe('length');
+    expect(mockIncCounter).toHaveBeenCalledWith('ask_turn_incomplete_total', { route: 'howto', reason: 'length' });
+  });
+
+  it('POST /ask-agent/stream puts incomplete:"length" on the done event', async () => {
+    cutShort();
+    const res = mockRes();
+    await getHandler('post', '/stream')(mockReq({ query: 'how do I deploy' }), res);
+    const frames = res.write.mock.calls.map((c: any[]) => String(c[0]));
+    const done = JSON.parse(frames.find((f: string) => f.includes('"type":"done"'))!.replace(/^data: /, '').trim());
+    expect(done.data.incomplete).toBe('length');
+    expect(auditDetails().incomplete).toBe('length');
+    expect(mockIncCounter).toHaveBeenCalledWith('ask_turn_incomplete_total', { route: 'howto-stream', reason: 'length' });
+  });
+
+  it('a whole answer carries no incomplete', async () => {
+    answersWith({ text: 'all of it', sources: [] });
+    const res = mockRes();
+    await getHandler('post', '/')(mockReq({ query: 'how do I deploy' }), res);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ data: { text: 'all of it', sources: [] } }));
+    expect(mockIncCounter).not.toHaveBeenCalledWith('ask_turn_incomplete_total', expect.anything());
   });
 });

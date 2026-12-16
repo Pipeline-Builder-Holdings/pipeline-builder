@@ -75,3 +75,27 @@ it('a dismissed step-up replay dialog shows no error', async () => {
   expect(screen.queryByRole('alert')).toBeNull();
   expect(screen.queryByText(/Could not export/)).toBeNull();
 });
+
+it('names an export by the org it was taken from, even if the org changes before it lands', async () => {
+  let land: (json: string) => void = () => undefined;
+  exportOrganization.mockImplementationOnce(() => new Promise<string>((r) => { land = r; }));
+  const { rerender } = render(<OrgDataExport orgId="org-1" orgName="Acme Corp" />);
+  fireEvent.click(screen.getByRole('button', { name: /download export/i }));
+  fireEvent.click(screen.getByRole('button', { name: 'Verify' }));
+  await waitFor(() => expect(exportOrganization).toHaveBeenCalledWith('org-1', 'step-up-token'));
+  rerender(<OrgDataExport orgId="org-2" orgName="Beta Inc" />);
+  land('{"org":{}}');
+  await waitFor(() => expect(triggerBlobDownload).toHaveBeenCalledWith(expect.any(Blob), 'org-acme-corp-export.json'));
+  // The new org did not export anything.
+  expect(screen.queryByText('Export downloaded.')).not.toBeInTheDocument();
+});
+
+it('drops the previous org\'s result and error when the org changes in place', async () => {
+  exportOrganization.mockRejectedValueOnce(new Error('Failed to export organization: 403 Forbidden'));
+  const { rerender } = render(<OrgDataExport orgId="org-1" orgName="Acme Corp" />);
+  fireEvent.click(screen.getByRole('button', { name: /download export/i }));
+  fireEvent.click(screen.getByRole('button', { name: 'Verify' }));
+  expect(await screen.findByText(/403 Forbidden/)).toBeInTheDocument();
+  rerender(<OrgDataExport orgId="org-2" orgName="Beta Inc" />);
+  expect(screen.queryByText(/403 Forbidden/)).not.toBeInTheDocument();
+});

@@ -25,7 +25,7 @@ const iso = (ms: number) => new Date(ms).toISOString();
 
 describe('classifyIngestHealth', () => {
   it('reports `never` when the deployment has no ingest row', () => {
-    expect(classifyIngestHealth({ health: null, now: NOW })).toEqual({ state: 'never', since: null, dropped: 0 });
+    expect(classifyIngestHealth({ health: null, now: NOW })).toEqual({ state: 'never', since: null, dropped: 0, refused: 0 });
   });
 
   it('does not confuse "never reported" with "stale"', () => {
@@ -68,6 +68,14 @@ describe('classifyIngestHealth', () => {
     });
     expect(status.state).toBe('dropping');
     expect(status.dropped).toBe(7);
+  });
+
+  it('reports `dropping` when the ingest REFUSED events, even with an empty DLQ', () => {
+    const status = classifyIngestHealth({
+      health: { updatedAt: iso(nowMs - 1000), lastEventAt: null, forwarded: 0, dropped: 0, refused: 4 },
+      now: NOW,
+    });
+    expect(status).toMatchObject({ state: 'dropping', refused: 4, dropped: 0 });
   });
 
   it('does not invent staleness from an unparsable timestamp', () => {
@@ -124,5 +132,16 @@ describe('<IngestFreshness />', () => {
     const strip = screen.getByTestId('ingest-freshness');
     expect(strip).toHaveAttribute('data-state', 'dropping');
     expect(strip.textContent).toMatch(/3 dropped events/i);
+  });
+
+  it('names refused events as dropped by the ingest', () => {
+    render(<IngestFreshness
+      data={{ health: { updatedAt: iso(nowMs - 1000), lastEventAt: null, forwarded: 0, dropped: 0, refused: 2 }, now: NOW }}
+      loading={false}
+    />);
+    const strip = screen.getByTestId('ingest-freshness');
+    expect(strip).toHaveAttribute('data-state', 'dropping');
+    expect(strip.textContent).toMatch(/2 events refused \(dropped\)/i);
+    expect(strip.textContent).not.toMatch(/0 dropped event/i);
   });
 });

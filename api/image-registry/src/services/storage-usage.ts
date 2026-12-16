@@ -170,8 +170,8 @@ export async function computeOrgStorageBreakdown(
 
 /**
  * Compute an org's breakdown, sharing an in-flight computation if there is
- * one (several page loads in a row used to start several catalog walks at
- * once, which slowed the object store until they timed out), and cache it
+ * one (several page loads in a row would otherwise start several catalog walks
+ * at once, slowing the object store until they time out), and cache it
  * when complete and not invalidated meanwhile.
  */
 function refreshOrgStorageBreakdown(orgId: string): Promise<StorageBreakdown> {
@@ -702,8 +702,8 @@ export function invalidateOrgStorageCache(orgId: string): void {
  * Add the config + layer blob digests of an image manifest to `out`. An index
  * contributes nothing here: its children are MANIFESTS, which the registry
  * links under the repository's manifest revisions, not its layers — a blob
- * HEAD for one answers 404 in every repository, which made every multi-arch
- * rollup (every BuildKit image with provenance) `incomplete`. The caller
+ * HEAD for one answers 404 in every repository, which would make every
+ * multi-arch rollup (every BuildKit image with provenance) `incomplete`. The caller
  * fetches each child (see {@link childDigests}) and collects ITS blobs.
  * Manifest JSON itself is not counted, single-arch or index.
  */

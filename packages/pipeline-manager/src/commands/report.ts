@@ -4,8 +4,12 @@
 /**
  * `pipeline-manager report …` — the stakeholder-report add-on from a terminal.
  *
- * Seven verbs, matching the API surface a lead actually drives: `create`, `list`,
- * `run --period`, `publish`, `link`, `pdf` and `transfer`.
+ * The verbs match the API surface a lead actually drives: definitions (`list`,
+ * `create`, `update`, `delete`, `transfer`), runs (`runs`, `run --period`,
+ * `publish`, `redeliver`, `pdf`), share links (`link`, `links`, `link-revoke`) and
+ * the org's distribution list (`recipients`). Every list and every write that
+ * returns something takes `--json`, which prints the response's unwrapped `data`
+ * and nothing else on stdout, so a script can chain `run` → `publish` → `pdf`.
  *
  * WHY A CLI FOR THIS AT ALL. Two jobs the dashboard is the wrong shape for. The first is
  * BACKFILL: `report run --period 2026-W34` for each of five weeks is a loop in a shell and
@@ -13,22 +17,36 @@
  * its report produced by its own scheduler rather than ours, or wants publishing gated on a
  * release finishing, needs a command with an exit code.
  *
- * EVERY GATE IS THE SERVER'S. The CLI checks nothing: `reports:write` for create and run,
- * `reports:publish` for publish and link, `reports:read` for pdf, the `stakeholder_reports`
- * feature for all of them,
- * and the org's admin-owned policy for whether a link may be minted at all. The caller's
- * token decides, and a 403 is printed as the server worded it — a CLI that pre-judged
- * would be a second copy of the rules, wrong the first time either changed.
+ * EVERY GATE IS THE SERVER'S. The CLI checks only the shape of what it sends (choices,
+ * bounds): `reports:write` for create, update, delete and run, `reports:publish` for publish,
+ * redeliver and links, `reports:read` for reads and pdf, the `stakeholder_reports` feature for
+ * all of them, and the org's admin-owned policy for whether a link may be minted at all. The
+ * caller's token decides, and a 403 is printed as the server worded it.
  */
 
 import { writeFileSync } from 'node:fs';
-import { Command } from 'commander';
+import { WEEK_STARTS } from '@pipeline-builder/api-core';
+import { Command, Option } from 'commander';
 import pico from 'picocolors';
+import type { ApiClient } from '../utils/api-client.js';
 import { createAuthenticatedClient, printCommandHeader, printExecutionSummary, printSslWarning, withSslOptions } from '../utils/command-utils.js';
 import { ERROR_CODES, handleError } from '../utils/error-handler.js';
 import { printInfo, printKeyValue, printSection, printSuccess, printWarning } from '../utils/output-utils.js';
 
 const { bold, dim, green, yellow } = pico;
+
+/** The choices the API accepts (pipeline-data's REPORT_TEMPLATES / REPORT_CADENCES / REPORT_SCOPE_KINDS; test/report.test.ts keeps them equal). */
+export const REPORT_TEMPLATE_CHOICES = ['weekly_delivery', 'monthly_health', 'quarterly_review'] as const;
+export const REPORT_CADENCE_CHOICES = ['weekly', 'monthly', 'quarterly'] as const;
+export const REPORT_SCOPE_CHOICES = ['org', 'projects', 'rollup'] as const;
+/** A share link's lifetime bound in days (pipeline-data MAX_SHARE_LINK_TTL_DAYS). */
+export const SHARE_LINK_MAX_DAYS = 180;
+/** Each template's natural cadence: the default when `--cadence` is not given. */
+const TEMPLATE_CADENCE: Record<(typeof REPORT_TEMPLATE_CHOICES)[number], (typeof REPORT_CADENCE_CHOICES)[number]> = {
+  weekly_delivery: 'weekly',
+  monthly_health: 'monthly',
+  quarterly_review: 'quarterly',
+};
 
 /** The API shape the CLI reads. Narrowed to what it prints. */
 interface ReportDefinition {
@@ -52,6 +70,25 @@ interface ReportRun {
   version: number;
   status: string;
   publishedAt?: string | null;
+  supersededBy?: string | null;
+}
+
+interface ShareLink {
+  id: string;
+  runId: string;
+  expiresAt: string;
+  revokedAt: string | null;
+  redactNames: boolean;
+  viewCount: number;
+  lastViewedAt: string | null;
+}
+
+interface Recipient {
+  id: string;
+  email: string;
+  displayName?: string | null;
+  deliverable: boolean;
+  blockedReason?: string;
 }
 
 const BASE = '/api/reports/stakeholder';
@@ -60,7 +97,7 @@ const BASE = '/api/reports/stakeholder';
 interface Envelope<T> { success?: boolean; data?: T; message?: string }
 
 /** Unwrap an envelope, or fail with the server's own words. */
-function unwrap<T>(response: unknown, what: string): T {
+export function unwrap<T>(response: unknown, what: string): T {
   const env = response as Envelope<T> | undefined;
   if (!env || env.success === false || !env.data) {
     throw new Error(env?.message ?? `The server returned no ${what}`);
@@ -68,267 +105,383 @@ function unwrap<T>(response: unknown, what: string): T {
   return env.data;
 }
 
+/** The largest PDF `report pdf` accepts from the server. */
+export const REPORT_PDF_MAX_BYTES = 50 * 1024 * 1024;
+
+/**
+ * The file name `report pdf` writes when the caller gave no `-o`. The server's
+ * name comes from the report's title, which any `reports:write` member can edit,
+ * so it is reduced to `[A-Za-z0-9._ -]`, loses leading dots (no `.npmrc`,
+ * `.bashrc`) and always ends in `.pdf` (no `package.json`, `Makefile`).
+ */
+export function reportPdfFileName(serverName: string | undefined, runId: string): string {
+  const clean = (s: string) => s.replace(/[^A-Za-z0-9._ -]/g, '_').replace(/^[.\s]+/, '').trim();
+  let base = clean(serverName ?? '').replace(/\.pdf$/i, '').trim();
+  if (!base) base = clean(`report-${runId}`) || 'report';
+  return `${base}.pdf`;
+}
+
+/**
+ * Write the PDF without clobbering: an existing file is refused unless `force`
+ * (`wx` is atomic, so nothing can appear between a check and the write).
+ */
+export function writeReportPdf(target: string, data: Buffer, force: boolean): void {
+  try {
+    writeFileSync(target, data, { flag: force ? 'w' : 'wx' });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'EEXIST') {
+      throw new Error(`${target} exists — pass --force to overwrite it, or -o to choose another file`);
+    }
+    throw err;
+  }
+}
+
+/** `--expires-days`: a whole number of days within the server's bounds. */
+export function parseExpiresDays(value: unknown): number | undefined {
+  if (value === undefined) return undefined;
+  const raw = String(value).trim();
+  const days = Number(raw);
+  if (!/^\d+$/.test(raw) || days < 1 || days > SHARE_LINK_MAX_DAYS) {
+    throw new Error(`--expires-days must be a whole number of days from 1 to ${SHARE_LINK_MAX_DAYS}`);
+  }
+  return days;
+}
+
+/** A paused report's state with its reason: "paused" on its own is a support ticket. */
+const pauseLabel = (d: ReportDefinition): string => `paused${d.pausedReason ? ` (${d.pausedReason})` : ''}`;
+
+/** `"a, b ,c"` → `['a','b','c']`; empty or absent → `[]`. */
+function splitList(value: unknown): string[] {
+  if (typeof value !== 'string') return [];
+  return value.split(',').map((s) => s.trim()).filter((s) => s.length > 0);
+}
+
+interface Ctx {
+  client: ApiClient;
+  /** The stakeholder-report route `path` (under /api/reports/stakeholder) as an absolute URL. */
+  url: (path: string) => string;
+  /** `--json`: print only the unwrapped data. */
+  json: boolean;
+}
+
+type CommonOptions = { verifySsl?: boolean; json?: boolean } & Record<string, unknown>;
+
+/** Print the unwrapped data as JSON, the only thing on stdout in `--json` mode. */
+const emit = (data: unknown): void => { console.log(JSON.stringify(data, null, 2)); };
+const id = (v: unknown): string => encodeURIComponent(String(v));
+
 export function report(program: Command): void {
   const group = program.command('report').description('Create, run, publish and share stakeholder reports');
 
-  // ── list ──────────────────────────────────────────────────────────────────
-  withSslOptions(group
-    .command('list')
-    .description('List this organization\'s saved reports, their schedule and pause state.'))
-    .action(async (options) => {
-      const executionId = printCommandHeader('Report List');
+  /** The shared header, client, timing and error handling of every verb. */
+  const action = (title: string, command: string, run: (options: CommonOptions, ctx: Ctx) => Promise<void>) =>
+    async (options: CommonOptions): Promise<void> => {
+      const json = options.json === true;
+      const executionId = printCommandHeader(title, undefined, { quiet: json });
       try {
-        printSslWarning(options.verifySsl);
+        if (json) {
+          if (options.verifySsl === false) console.error('SSL certificate verification is DISABLED');
+        } else {
+          printSslWarning(options.verifySsl);
+        }
         const client = createAuthenticatedClient(options);
         const start = Date.now();
-        const data = unwrap<{ definitions: ReportDefinition[] }>(
-          await client.get(`${client.getConfig().api.baseUrl}${BASE}/definitions`), 'reports',
-        );
-        printSection('Saved Reports');
-        if (data.definitions.length === 0) {
-          printInfo('No saved reports yet. Create one with `pipeline-manager report create`.');
-        }
-        for (const d of data.definitions) {
-          // The pause REASON, not just the state: "paused" on its own is a support ticket.
-          const state = d.isActive
-            ? green('active')
-            : yellow(`paused${d.pausedReason ? ` (${d.pausedReason})` : ''}`);
-          printKeyValue({
-            [bold(d.name)]: `${state} ${dim(`· ${d.cadence} · ${d.timezone} · ${d.recipients.length} recipient(s)${d.autoSend ? ' · auto-send' : ''}`)}`,
-            '  id': d.id,
-            '  next run': d.nextRunAt ?? '(not scheduled)',
-            '  last run': d.lastRunAt ?? '(never)',
-          });
-        }
-        printExecutionSummary(executionId, Date.now() - start);
+        await run(options, { client, url: (path) => `${client.getConfig().api.baseUrl}${BASE}${path}`, json });
+        if (!json) printExecutionSummary(executionId, Date.now() - start);
       } catch (error) {
         handleError(error, ERROR_CODES.API_REQUEST, {
           debug: program.opts().debug,
           exit: true,
-          context: { command: 'report-list', executionId },
+          context: { command, executionId },
         });
       }
-    });
+    };
+  const jsonOption = (cmd: Command): Command => cmd.option('--json', 'Print the response data as JSON (nothing else on stdout)', false);
+
+  // ── list ──────────────────────────────────────────────────────────────────
+  jsonOption(withSslOptions(group
+    .command('list')
+    .description('List this organization\'s saved reports, their schedule and pause state.')))
+    .action(action('Report List', 'report-list', async (_options, { client, url, json }) => {
+      const data = unwrap<{ definitions: ReportDefinition[] }>(await client.get(url('/definitions')), 'reports');
+      if (json) return emit(data);
+      printSection('Saved Reports');
+      if (data.definitions.length === 0) {
+        printInfo('No saved reports yet. Create one with `pipeline-manager report create`.');
+      }
+      for (const d of data.definitions) {
+        const state = d.isActive ? green('active') : yellow(pauseLabel(d));
+        printKeyValue({
+          [bold(d.name)]: `${state} ${dim(`· ${d.cadence} · ${d.timezone} · ${d.recipients.length} recipient(s)${d.autoSend ? ' · auto-send' : ''}`)}`,
+          '  id': d.id,
+          '  next run': d.nextRunAt ?? '(not scheduled)',
+          '  last run': d.lastRunAt ?? '(never)',
+        });
+      }
+    }));
 
   // ── create ────────────────────────────────────────────────────────────────
-  withSslOptions(group
+  jsonOption(withSslOptions(group
     .command('create')
     .description('Save a new scheduled report. The creator owns it; a scheduled run is authorized as the owner.')
     .requiredOption('-n, --name <name>', 'Report name, as its recipients will see it')
-    .option('-t, --template <template>', 'weekly_delivery | monthly_health | quarterly_review', 'weekly_delivery')
+    .addOption(new Option('-t, --template <template>', 'The report template').choices(REPORT_TEMPLATE_CHOICES).default('weekly_delivery'))
+    .addOption(new Option('--cadence <cadence>', 'How often it runs (default: the template\'s own — weekly, monthly or quarterly)').choices(REPORT_CADENCE_CHOICES))
     .option('-z, --timezone <tz>', 'IANA timezone the period is cut in (defaults to the server\'s report default)')
-    .option('--week-start <day>', 'monday | sunday')
-    .option('--scope <kind>', 'org | projects | rollup', 'org')
+    .addOption(new Option('--week-start <day>', 'The first day of a weekly period').choices(WEEK_STARTS))
+    .addOption(new Option('--scope <kind>', 'What the report covers').choices(REPORT_SCOPE_CHOICES).default('org'))
     .option('--projects <names>', 'Comma-separated project names (with --scope projects)')
-    .option('--recipients <ids>', 'Comma-separated recipient IDs from the org\'s distribution list')
-    .option('--auto-send', 'Publish without review. Off by default — the review step is where the context goes.'))
-    .action(async (options) => {
-      const executionId = printCommandHeader('Report Create');
-      try {
-        printSslWarning(options.verifySsl);
-        const client = createAuthenticatedClient(options);
-        const projects = splitList(options.projects);
-        if (options.scope === 'projects' && projects.length === 0) {
-          throw new Error('--scope projects needs --projects with at least one project name');
-        }
-        const body: Record<string, unknown> = {
-          name: options.name,
-          template: options.template,
-          scope: options.scope === 'projects' ? { kind: 'projects', projects } : { kind: options.scope },
-          recipients: splitList(options.recipients),
-          autoSend: options.autoSend === true,
-          ...(options.timezone ? { timezone: options.timezone } : {}),
-          ...(options.weekStart ? { weekStart: options.weekStart } : {}),
-        };
-        const start = Date.now();
-        const data = unwrap<{ definition: ReportDefinition }>(
-          await client.post(`${client.getConfig().api.baseUrl}${BASE}/definitions`, body), 'report',
-        );
-        printSection('Report Saved');
+    .option('--recipients <ids>', 'Comma-separated recipient IDs from the org\'s distribution list (`report recipients`)')
+    .option('--auto-send', 'Publish without review. Off by default — the review step is where the context goes.')))
+    .action(action('Report Create', 'report-create', async (options, { client, url, json }) => {
+      const projects = splitList(options.projects);
+      if (options.scope === 'projects' && projects.length === 0) {
+        throw new Error('--scope projects needs --projects with at least one project name');
+      }
+      const template = options.template as (typeof REPORT_TEMPLATE_CHOICES)[number];
+      const body: Record<string, unknown> = {
+        name: options.name,
+        template,
+        cadence: options.cadence ?? TEMPLATE_CADENCE[template],
+        scope: options.scope === 'projects' ? { kind: 'projects', projects } : { kind: options.scope },
+        recipients: splitList(options.recipients),
+        autoSend: options.autoSend === true,
+        ...(options.timezone ? { timezone: options.timezone } : {}),
+        ...(options.weekStart ? { weekStart: options.weekStart } : {}),
+      };
+      const data = unwrap<{ definition: ReportDefinition }>(await client.post(url('/definitions'), body), 'report');
+      if (json) return emit(data);
+      printSection('Report Saved');
+      printKeyValue({
+        'Name': green(bold(data.definition.name)),
+        'ID': data.definition.id,
+        'Cadence': `${data.definition.cadence} · ${data.definition.timezone}`,
+        'Next run': data.definition.nextRunAt ?? '(not scheduled)',
+      });
+      if (data.definition.recipients.length === 0) {
+        // Said here because it is the most common way a new report reaches nobody: the
+        // distribution list is per ORG and an address confirms by email before delivery.
+        printWarning('No recipients yet — `report recipients` lists the distribution list; an external address confirms by email before anything is delivered.');
+      }
+      printSuccess('Report created');
+    }));
+
+  // ── update ────────────────────────────────────────────────────────────────
+  jsonOption(withSslOptions(group
+    .command('update')
+    .description('Rename a report, replace its recipients, or pause / resume it.')
+    .requiredOption('-i, --id <id>', 'Report definition ID')
+    .option('-n, --name <name>', 'New name')
+    .option('--recipients <ids>', 'Comma-separated recipient IDs: REPLACES the list ("" clears it)')
+    .option('--active', 'Resume the schedule')
+    .option('--paused', 'Pause the schedule')))
+    .action(action('Report Update', 'report-update', async (options, { client, url, json }) => {
+      if (options.active && options.paused) throw new Error('--active and --paused contradict each other');
+      const body: Record<string, unknown> = {
+        ...(typeof options.name === 'string' ? { name: options.name } : {}),
+        ...(typeof options.recipients === 'string' ? { recipients: splitList(options.recipients) } : {}),
+        ...(options.active ? { isActive: true } : options.paused ? { isActive: false } : {}),
+      };
+      if (Object.keys(body).length === 0) throw new Error('Nothing to update: pass --name, --recipients, --active or --paused');
+      const data = unwrap<{ definition: ReportDefinition }>(await client.put(url(`/definitions/${id(options.id)}`), body), 'report');
+      if (json) return emit(data);
+      printSection('Report Updated');
+      printKeyValue({
+        Name: green(bold(data.definition.name)),
+        State: data.definition.isActive ? 'active' : pauseLabel(data.definition),
+        Recipients: String(data.definition.recipients.length),
+      });
+      printSuccess('Report updated');
+    }));
+
+  // ── delete ────────────────────────────────────────────────────────────────
+  jsonOption(withSslOptions(group
+    .command('delete')
+    .description('Delete a report definition and stop its schedule.')
+    .requiredOption('-i, --id <id>', 'Report definition ID')
+    .option('-y, --yes', 'Confirm the delete (required)', false)))
+    .action(action('Report Delete', 'report-delete', async (options, { client, url, json }) => {
+      if (!options.yes) throw new Error('Deleting a report stops its schedule: pass --yes to confirm');
+      const data = unwrap<{ deleted: boolean }>(await client.delete(url(`/definitions/${id(options.id)}`)), 'result');
+      if (json) return emit(data);
+      printSuccess(`Report ${String(options.id)} deleted`);
+    }));
+
+  // ── runs ──────────────────────────────────────────────────────────────────
+  jsonOption(withSslOptions(group
+    .command('runs')
+    .description('List a report\'s runs (snapshots): the run IDs `publish`, `redeliver`, `link` and `pdf` take.')
+    .requiredOption('-i, --id <id>', 'Report definition ID')))
+    .action(action('Report Runs', 'report-runs', async (options, { client, url, json }) => {
+      const data = unwrap<{ runs: ReportRun[] }>(await client.get(url(`/definitions/${id(options.id)}/runs`)), 'runs');
+      if (json) return emit(data);
+      printSection('Runs');
+      if (data.runs.length === 0) printInfo('No runs yet. Compose one with `pipeline-manager report run`.');
+      for (const r of data.runs) {
         printKeyValue({
-          'Name': green(bold(data.definition.name)),
-          'ID': data.definition.id,
-          'Cadence': `${data.definition.cadence} · ${data.definition.timezone}`,
-          'Next run': data.definition.nextRunAt ?? '(not scheduled)',
-        });
-        if (data.definition.recipients.length === 0) {
-          // Said here because it is the most common way a new report reaches nobody: the
-          // distribution list is per ORG and an address confirms by email before delivery.
-          printWarning('No recipients yet — add them in the dashboard; an external address confirms by email before anything is delivered.');
-        }
-        printSuccess('Report created');
-        printExecutionSummary(executionId, Date.now() - start);
-      } catch (error) {
-        handleError(error, ERROR_CODES.API_REQUEST, {
-          debug: program.opts().debug,
-          exit: true,
-          context: { command: 'report-create', executionId },
+          [bold(`${r.periodLabel} v${r.version}`)]: `${r.status}${r.publishedAt ? ` · published ${r.publishedAt}` : ''}${r.supersededBy ? dim(' · superseded') : ''}`,
+          '  run id': r.id,
         });
       }
-    });
+    }));
 
   // ── run ───────────────────────────────────────────────────────────────────
-  withSslOptions(group
+  jsonOption(withSslOptions(group
     .command('run')
     .description('Compose one period into a frozen snapshot. Without --period, the last complete period.')
     .requiredOption('-i, --id <id>', 'Report definition ID')
     .option('-p, --period <label>', 'Period label: 2026-W38 (weekly), 2026-08 (monthly), 2026-Q3 (quarterly)')
-    .option('--regenerate', 'Produce version N+1 instead of reusing an existing snapshot'))
-    .action(async (options) => {
-      const executionId = printCommandHeader('Report Run');
-      try {
-        printSslWarning(options.verifySsl);
-        const client = createAuthenticatedClient(options);
-        const start = Date.now();
-        const data = unwrap<{ run: ReportRun; reused?: boolean }>(
-          await client.post(
-            `${client.getConfig().api.baseUrl}${BASE}/definitions/${encodeURIComponent(options.id)}/runs`,
-            {
-              ...(options.period ? { period: options.period } : {}),
-              ...(options.regenerate ? { regenerate: true } : {}),
-            },
-          ), 'run',
-        );
-        printSection(data.reused ? 'Existing Snapshot' : 'Snapshot Composed');
-        printKeyValue({
-          'Period': green(bold(data.run.periodLabel)),
-          'Run ID': data.run.id,
-          'Version': String(data.run.version),
-          'Status': data.run.status,
-        });
-        if (data.reused) {
-          // Not a no-op to hide: a frozen snapshot's numbers do not change, so re-running
-          // returns what exists. `--regenerate` is how you ask for a new version.
-          printInfo('This period already had a snapshot, so it was returned unchanged. Use --regenerate for a new version.');
-        }
-        printExecutionSummary(executionId, Date.now() - start);
-      } catch (error) {
-        handleError(error, ERROR_CODES.API_REQUEST, {
-          debug: program.opts().debug,
-          exit: true,
-          context: { command: 'report-run', executionId },
-        });
+    .option('--regenerate', 'Produce version N+1 instead of reusing an existing snapshot')))
+    .action(action('Report Run', 'report-run', async (options, { client, url, json }) => {
+      const data = unwrap<{ run: ReportRun; reused?: boolean }>(
+        await client.post(url(`/definitions/${id(options.id)}/runs`), {
+          ...(options.period ? { period: options.period } : {}),
+          ...(options.regenerate ? { regenerate: true } : {}),
+        }), 'run',
+      );
+      if (json) return emit(data);
+      printSection(data.reused ? 'Existing Snapshot' : 'Snapshot Composed');
+      printKeyValue({
+        'Period': green(bold(data.run.periodLabel)),
+        'Run ID': data.run.id,
+        'Version': String(data.run.version),
+        'Status': data.run.status,
+      });
+      if (data.reused) {
+        // Not a no-op to hide: a frozen snapshot's numbers do not change, so re-running
+        // returns what exists. `--regenerate` is how you ask for a new version.
+        printInfo('This period already had a snapshot, so it was returned unchanged. Use --regenerate for a new version.');
       }
-    });
+    }));
 
   // ── publish ───────────────────────────────────────────────────────────────
-  withSslOptions(group
+  jsonOption(withSslOptions(group
     .command('publish')
     .description('Publish a composed run. Needs reports:publish — publishing is when numbers leave the platform.')
-    .requiredOption('-r, --run <id>', 'Run ID to publish'))
-    .action(async (options) => {
-      const executionId = printCommandHeader('Report Publish');
-      try {
-        printSslWarning(options.verifySsl);
-        const client = createAuthenticatedClient(options);
-        const start = Date.now();
-        const data = unwrap<{ run: ReportRun; alreadyPublished?: boolean }>(
-          await client.post(
-            `${client.getConfig().api.baseUrl}${BASE}/runs/${encodeURIComponent(options.run)}/publish`, {},
-          ), 'run',
-        );
-        printSection('Published');
-        printKeyValue({
-          'Period': green(bold(data.run.periodLabel)),
-          'Published at': data.run.publishedAt ?? '(unknown)',
-        });
-        if (data.alreadyPublished) {
-          // Idempotent by design: two publishes send one report, so a retried script is
-          // safe. Reported rather than silent, so a wrapper can tell the difference.
-          printInfo('This run was already published; nothing was sent again.');
-        } else {
-          printSuccess('Published — delivery is under way');
-        }
-        printExecutionSummary(executionId, Date.now() - start);
-      } catch (error) {
-        handleError(error, ERROR_CODES.API_REQUEST, {
-          debug: program.opts().debug,
-          exit: true,
-          context: { command: 'report-publish', executionId },
-        });
+    .requiredOption('-r, --run <id>', 'Run ID to publish (`report runs` lists them)')))
+    .action(action('Report Publish', 'report-publish', async (options, { client, url, json }) => {
+      const data = unwrap<{ run: ReportRun; alreadyPublished?: boolean }>(await client.post(url(`/runs/${id(options.run)}/publish`), {}), 'run');
+      if (json) return emit(data);
+      printSection('Published');
+      printKeyValue({
+        'Period': green(bold(data.run.periodLabel)),
+        'Published at': data.run.publishedAt ?? '(unknown)',
+      });
+      if (data.alreadyPublished) {
+        // Idempotent by design: two publishes send one report, so a retried script is
+        // safe. Reported rather than silent, so a wrapper can tell the difference.
+        printInfo('This run was already published; nothing was sent again.');
+      } else {
+        printSuccess('Published — delivery is under way');
       }
-    });
+    }));
+
+  // ── redeliver ─────────────────────────────────────────────────────────────
+  jsonOption(withSslOptions(group
+    .command('redeliver')
+    .description('Re-send a published run to the recipients and destinations its delivery missed (not a correction).')
+    .requiredOption('-r, --run <id>', 'Published run ID')))
+    .action(action('Report Redeliver', 'report-redeliver', async (options, { client, url, json }) => {
+      const data = unwrap<{ run: ReportRun }>(await client.post(url(`/runs/${id(options.run)}/redeliver`), {}), 'run');
+      if (json) return emit(data);
+      printSuccess(`Redelivering ${data.run.periodLabel} v${data.run.version} to whoever it missed`);
+    }));
 
   // ── link ──────────────────────────────────────────────────────────────────
-  withSslOptions(group
+  jsonOption(withSslOptions(group
     .command('link')
     .description('Mint an expiring read-only link to a published run. The token is shown ONCE.')
     .requiredOption('-r, --run <id>', 'Published run ID')
-    .option('--expires-days <days>', 'Link lifetime in days (server default 30, maximum 180)')
-    .option('--redact-names', 'Replace project and pipeline names in the shared view'))
-    .action(async (options) => {
-      const executionId = printCommandHeader('Report Link');
-      try {
-        printSslWarning(options.verifySsl);
-        const client = createAuthenticatedClient(options);
-        const days = options.expiresDays === undefined ? undefined : Number(options.expiresDays);
-        if (days !== undefined && (!Number.isInteger(days) || days < 1)) {
-          throw new Error('--expires-days must be a positive whole number of days');
-        }
-        const start = Date.now();
-        const data = unwrap<{ url?: string; token?: string; expiresAt: string }>(
-          await client.post(
-            `${client.getConfig().api.baseUrl}${BASE}/runs/${encodeURIComponent(options.run)}/links`,
-            {
-              ...(days !== undefined ? { expiresInDays: days } : {}),
-              ...(options.redactNames ? { redactNames: true } : {}),
-            },
-          ), 'link',
-        );
-        printSection('Share Link');
+    .option('--expires-days <days>', `Link lifetime in days, 1-${SHARE_LINK_MAX_DAYS} (server default 30)`)
+    .option('--redact-names', 'Replace project and pipeline names in the shared view')))
+    .action(action('Report Link', 'report-link', async (options, { client, url, json }) => {
+      const days = parseExpiresDays(options.expiresDays);
+      const data = unwrap<{ link?: ShareLink; url?: string; token?: string; expiresAt: string }>(
+        await client.post(url(`/runs/${id(options.run)}/links`), {
+          ...(days !== undefined ? { expiresInDays: days } : {}),
+          ...(options.redactNames ? { redactNames: true } : {}),
+        }), 'link',
+      );
+      if (json) return emit(data);
+      printSection('Share Link');
+      printKeyValue({
+        Link: green(bold(data.url ?? data.token ?? '(not returned)')),
+        Expires: data.expiresAt,
+        ...(data.link?.id ? { 'Link ID': data.link.id } : {}),
+      });
+      // Said every time, because it is true every time and the consequence is permanent:
+      // the server stores only a hash, so a lost token cannot be recovered, only replaced.
+      printWarning('Copy this now — only a hash is stored, so it cannot be shown again. Revoke it with `pipeline-manager report link-revoke --link <id>` if it leaks.');
+    }));
+
+  // ── links ─────────────────────────────────────────────────────────────────
+  jsonOption(withSslOptions(group
+    .command('links')
+    .description('List a run\'s share links (never their tokens): expiry, views, revocation.')
+    .requiredOption('-r, --run <id>', 'Run ID')))
+    .action(action('Report Links', 'report-links', async (options, { client, url, json }) => {
+      const data = unwrap<{ links: ShareLink[] }>(await client.get(url(`/runs/${id(options.run)}/links`)), 'links');
+      if (json) return emit(data);
+      printSection('Share Links');
+      if (data.links.length === 0) printInfo('No share links for this run.');
+      for (const l of data.links) {
         printKeyValue({
-          Link: green(bold(data.url ?? data.token ?? '(not returned)')),
-          Expires: data.expiresAt,
-        });
-        // Said every time, because it is true every time and the consequence is permanent:
-        // the server stores only a hash, so a lost token cannot be recovered, only replaced.
-        printWarning('Copy this now — only a hash is stored, so it cannot be shown again. Revoke it in the dashboard if it leaks.');
-        printExecutionSummary(executionId, Date.now() - start);
-      } catch (error) {
-        handleError(error, ERROR_CODES.API_REQUEST, {
-          debug: program.opts().debug,
-          exit: true,
-          context: { command: 'report-link', executionId },
+          [bold(l.id)]: l.revokedAt ? yellow(`revoked ${l.revokedAt}`) : `expires ${l.expiresAt}`,
+          '  views': `${l.viewCount}${l.lastViewedAt ? ` (last ${l.lastViewedAt})` : ''}${l.redactNames ? ' · names redacted' : ''}`,
         });
       }
-    });
+    }));
+
+  // ── link-revoke ───────────────────────────────────────────────────────────
+  jsonOption(withSslOptions(group
+    .command('link-revoke')
+    .description('Revoke a share link at once (a leaked link stops working).')
+    .requiredOption('--link <id>', 'Share link ID (`report links -r <run>` lists them)')))
+    .action(action('Report Link Revoke', 'report-link-revoke', async (options, { client, url, json }) => {
+      const data = unwrap<{ link: ShareLink }>(await client.delete(url(`/links/${id(options.link)}`)), 'link');
+      if (json) return emit(data);
+      printSuccess(`Link ${data.link.id} revoked`);
+    }));
+
+  // ── recipients ────────────────────────────────────────────────────────────
+  jsonOption(withSslOptions(group
+    .command('recipients')
+    .description('List the organization\'s distribution list (the recipient IDs `create --recipients` takes) and whether each is deliverable.')))
+    .action(action('Report Recipients', 'report-recipients', async (_options, { client, url, json }) => {
+      const data = unwrap<{ recipients: Recipient[] }>(await client.get(url('/recipients')), 'recipients');
+      if (json) return emit(data);
+      printSection('Recipients');
+      if (data.recipients.length === 0) printInfo('The distribution list is empty. Add addresses in the dashboard.');
+      for (const r of data.recipients) {
+        printKeyValue({
+          [bold(r.displayName ? `${r.displayName} <${r.email}>` : r.email)]: r.deliverable ? green('deliverable') : yellow(`not deliverable${r.blockedReason ? ` (${r.blockedReason})` : ''}`),
+          '  id': r.id,
+        });
+      }
+    }));
 
   // ── pdf ───────────────────────────────────────────────────────────────────
   withSslOptions(group
     .command('pdf')
     .description('Download a run as a PDF. Needs reports:read — the same permission as reading the run.')
     .requiredOption('-r, --run <id>', 'Run ID to download')
-    .option('-o, --out <file>', 'Where to write it (default: the file name the server chose, in the working directory)'))
-    .action(async (options) => {
-      const executionId = printCommandHeader('Report PDF');
-      try {
-        printSslWarning(options.verifySsl);
-        const client = createAuthenticatedClient(options);
-        const start = Date.now();
-        const { data, filename } = await client.getBinary(
-          `${client.getConfig().api.baseUrl}${BASE}/runs/${encodeURIComponent(options.run)}/pdf`,
-        );
-        // The server's name unless the caller asked for one: it knows the report's title and
-        // whether this run is a revision, and a scripted board pack wants that name.
-        const target = typeof options.out === 'string' && options.out.length > 0
-          ? options.out
-          : (filename ?? `report-${options.run}.pdf`);
-        writeFileSync(target, data);
-        printSection('Downloaded');
-        printKeyValue({ File: green(bold(target)), Size: `${(data.length / 1024).toFixed(1)} KiB` });
-        printSuccess('Saved');
-        printExecutionSummary(executionId, Date.now() - start);
-      } catch (error) {
-        // A 503 here is not a failure of the report: this instance has no Chromium, and the
-        // server says so in words. It still exits non-zero, because a script that asked for a
-        // file and got none must not carry on as though it has one.
-        handleError(error, ERROR_CODES.API_REQUEST, {
-          debug: program.opts().debug,
-          exit: true,
-          context: { command: 'report-pdf', executionId },
-        });
-      }
-    });
+    .option('-o, --out <file>', 'Where to write it (default: the report\'s name as the server gives it, made safe, ending .pdf, in the working directory)')
+    .option('--force', 'Overwrite the file if it exists', false))
+    .action(action('Report PDF', 'report-pdf', async (options, { client, url }) => {
+      // A 503 here is not a failure of the report: this instance has no Chromium, and the
+      // server says so in words. It still exits non-zero, because a script that asked for a
+      // file and got none must not carry on as though it has one.
+      const { data, filename } = await client.getBinary(url(`/runs/${id(options.run)}/pdf`), undefined, { maxBytes: REPORT_PDF_MAX_BYTES });
+      // `-o` is the caller's own choice; the server's name is built from a title other
+      // members can edit, so it is made safe (see reportPdfFileName).
+      const target = typeof options.out === 'string' && options.out.length > 0
+        ? options.out
+        : reportPdfFileName(filename, String(options.run));
+      writeReportPdf(target, data, options.force === true);
+      printSection('Downloaded');
+      printKeyValue({ File: green(bold(target)), Size: `${(data.length / 1024).toFixed(1)} KiB` });
+      printSuccess('Saved');
+    }));
 
   // ── transfer ──────────────────────────────────────────────────────────────
   withSslOptions(group
@@ -336,36 +489,14 @@ export function report(program: Command): void {
     .description('Hand a report to a new owner. A scheduled run is authorized AS the owner, so this is a privilege move.')
     .requiredOption('-i, --id <id>', 'Report definition ID')
     .requiredOption('-o, --owner <userId>', 'New owner\'s user ID — must be a live member of this org'))
-    .action(async (options) => {
-      const executionId = printCommandHeader('Report Transfer');
-      try {
-        printSslWarning(options.verifySsl);
-        const client = createAuthenticatedClient(options);
-        const start = Date.now();
-        const data = unwrap<{ definition: ReportDefinition }>(
-          await client.post(
-            `${client.getConfig().api.baseUrl}${BASE}/definitions/${encodeURIComponent(options.id)}/transfer`,
-            { ownerId: options.owner },
-          ), 'report',
-        );
-        printSection('Ownership Transferred');
-        printKeyValue({ 'Report': green(bold(data.definition.name)), 'New owner': options.owner });
-        // The consequence, in one line: from now on the report computes with a different
-        // person's access, which can change what it contains.
-        printInfo('Future runs are authorized as the new owner, so the report now computes with their access.');
-        printExecutionSummary(executionId, Date.now() - start);
-      } catch (error) {
-        handleError(error, ERROR_CODES.API_REQUEST, {
-          debug: program.opts().debug,
-          exit: true,
-          context: { command: 'report-transfer', executionId },
-        });
-      }
-    });
-}
-
-/** `"a, b ,c"` → `['a','b','c']`; empty or absent → `[]`. */
-function splitList(value: unknown): string[] {
-  if (typeof value !== 'string') return [];
-  return value.split(',').map((s) => s.trim()).filter((s) => s.length > 0);
+    .action(action('Report Transfer', 'report-transfer', async (options, { client, url }) => {
+      const data = unwrap<{ definition: ReportDefinition }>(
+        await client.post(url(`/definitions/${id(options.id)}/transfer`), { ownerId: options.owner }), 'report',
+      );
+      printSection('Ownership Transferred');
+      printKeyValue({ 'Report': green(bold(data.definition.name)), 'New owner': String(options.owner) });
+      // The consequence, in one line: from now on the report computes with a different
+      // person's access, which can change what it contains.
+      printInfo('Future runs are authorized as the new owner, so the report now computes with their access.');
+    }));
 }

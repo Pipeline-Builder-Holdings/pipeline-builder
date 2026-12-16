@@ -57,7 +57,18 @@ export interface PipelineLock {
  */
 export interface RateLimiter {
   hit(key: string, max: number, windowMs: number, opts?: { failClosed?: boolean }): Promise<boolean>;
+  /**
+   * Give back one hit on `key` (best-effort, never below zero, never throws):
+   * for a request the limiter counted that was then refused with nothing done.
+   */
+  refund(key: string): Promise<void>;
 }
+
+/** Decrement a window counter that exists and is above zero (its TTL is kept). */
+const REFUND_WINDOW_SCRIPT = `
+local n = tonumber(redis.call('GET', KEYS[1]) or '0')
+if n > 0 then return redis.call('DECR', KEYS[1]) end
+return 0`;
 
 /** Org ancestry + names for team inheritance. */
 export interface HierarchyClient {
@@ -78,18 +89,18 @@ export interface HierarchyClient {
 }
 
 /** The registry write the deploy path makes (pipeline-registry-service's one idempotent upsert). */
-export interface DeployRegistry {
+interface DeployRegistry {
   registerDeployment(input: DeploymentRegistration): Promise<DeploymentRegistrationResult>;
 }
 
 /** Whether runners can be used at all right now, and why not. */
-export interface RunnersAvailability {
+interface RunnersAvailability {
   available: boolean;
   reason?: RunnersUnavailableReason;
 }
 
 /** The per-replica key caches (dropped on a pub/sub invalidation; see {@link applyKeyInvalidation}). */
-export interface RunnerKeyCaches {
+interface RunnerKeyCaches {
   signers: OrgSignerCache;
   /** Per-runner JWKS bodies: runnerId → owner org, keys and when they were read. */
   jwks: Map<string, { ownerOrgId: string; body: unknown; at: number }>;
@@ -236,6 +247,18 @@ export function createRateLimiter(redis: LockRedisClient | null, now: () => numb
       }
       w.count += 1;
       return w.count <= max;
+    },
+    async refund(key) {
+      if (redis) {
+        try {
+          await redis.eval(REFUND_WINDOW_SCRIPT, 1, `runner-rate:${key}`);
+        } catch (err) {
+          logger.warn('Runner rate limit refund failed', { error: errorMessage(err) });
+        }
+        return;
+      }
+      const w = local.get(key);
+      if (w && w.until > now() && w.count > 0) w.count -= 1;
     },
   };
 }

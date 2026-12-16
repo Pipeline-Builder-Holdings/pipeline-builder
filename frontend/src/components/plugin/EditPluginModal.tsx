@@ -1,3 +1,6 @@
+// Copyright 2026 Pipeline Builder Contributors
+// SPDX-License-Identifier: Apache-2.0
+
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { formatDateTime } from '@/lib/format';
 import { useEntityFetch } from '@/hooks/useEntityFetch';
@@ -5,9 +8,7 @@ import { LoadingSpinner } from '@/components/ui/Loading';
 import { Modal } from '@/components/ui/Modal';
 import { ReadonlyField } from '@/components/ui/ReadonlyField';
 import { FormField } from '@/components/ui/FormField';
-import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
-import { Textarea } from '@/components/ui/Textarea';
 import { Checkbox } from '@/components/ui/Checkbox';
 import { Button } from '@/components/ui/Button';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
@@ -20,11 +21,9 @@ import { ApiError } from '@/lib/api/errors';
 import { expectedUpdatedAtOf, isConcurrencyConflict } from '@/lib/api/concurrency';
 import type { PluginSummary } from '@/lib/api/domains/plugins';
 import { formatError } from '@/lib/constants';
-import { CATEGORY_DISPLAY_NAMES, PLUGIN_CATEGORIES } from '@/lib/plugin-categories';
 import { isFailOnlyCategory } from '@pipeline-builder/api-core/plugin-catalog';
 import {
-  CATALOG_FIELD_EDITOR, CATALOG_FIELD_HINTS, CATALOG_FIELD_LABELS, CATALOG_SOURCE_LABELS,
-  catalogValueToText, parseCatalogText,
+  CATALOG_FIELD_HINTS, CATALOG_FIELD_LABELS, CATALOG_SOURCE_LABELS, catalogValueToText, parseCatalogText,
 } from '@/lib/plugin-catalog';
 import { PLUGIN_CATALOG_FIELDS, type Plugin, type PluginCatalogField, type Visibility } from '@/types';
 import { VisibilitySelect, visibilityHint } from '@/components/ui/VisibilitySelect';
@@ -39,6 +38,7 @@ import { LIBRARY_UPGRADE_LEVELS, LIBRARY_UPGRADE_LEVEL_LABELS } from '@/lib/plug
 import type { LibraryUpgradeLevel } from '@/types/plugin-remediation';
 import { ToolchainManagedNote } from './PluginLifecycleModal';
 import { isManagedToolchainVersion } from './plugin-lifecycle';
+import { CatalogFieldInput } from './CatalogFieldEditor';
 
 /** Props for the EditPluginModal component. */
 interface EditPluginModalProps {
@@ -296,26 +296,13 @@ export default function EditPluginModal({ plugin, canPublish, onClose, onSaved }
     const hint = [source ? `Source: ${CATALOG_SOURCE_LABELS[source]}` : null, CATALOG_FIELD_HINTS[field], lockHint]
       .filter(Boolean).join(' · ') || undefined;
     const failOnly = isFailOnlyCategory(p?.category);
-    const locked = (category: string) => isFailOnlyCategory(category) !== failOnly;
-    const kind = CATALOG_FIELD_EDITOR[field];
-    const value = texts[field];
-    const onChange = (v: string) => setText(field, v);
     return (
       <FormField key={field} label={label} hint={hint} error={fieldErrors[field]} className="mb-3">
-        {kind === 'textarea' ? (
-          <Textarea value={value} onChange={(e) => onChange(e.target.value)} rows={field === 'description' ? 3 : 5} disabled={readOnly} />
-        ) : kind === 'select' ? (
-          <Select value={value} onChange={(e) => onChange(e.target.value)} disabled={readOnly}>
-            <option value="" disabled={locked('')}>— None —</option>
-            {PLUGIN_CATEGORIES.map((c) => <option key={c} value={c} disabled={locked(c)}>{CATEGORY_DISPLAY_NAMES[c]}</option>)}
-            {value && !(PLUGIN_CATEGORIES as readonly string[]).includes(value) && <option value={value} disabled={locked(value)}>{value}</option>}
-          </Select>
-        ) : (
-          <Input
-            type="text" value={value} onChange={(e) => onChange(e.target.value)} disabled={readOnly}
-            placeholder={kind === 'keywords' ? 'keyword1, keyword2, keyword3' : undefined}
-          />
-        )}
+        <CatalogFieldInput
+          field={field} value={texts[field]} onChange={(v) => setText(field, v)} disabled={readOnly}
+          rows={field === 'description' ? 3 : 5}
+          isCategoryDisabled={(category) => isFailOnlyCategory(category) !== failOnly}
+        />
       </FormField>
     );
   };

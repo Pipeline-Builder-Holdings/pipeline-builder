@@ -1,14 +1,8 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState } from 'react';
-import { StepUpModal } from '@/components/admin/StepUpModal';
-import { ErrorAlert } from '@/components/ui/ErrorAlert';
-import { Switch } from '@/components/ui/Switch';
-import { useMutation } from '@/hooks/useMutation';
-import api from '@/lib/api';
-import { formatError } from '@/lib/constants';
 import type { OrgIdpConfigDto } from '@/types';
+import { IdpSettingSwitch } from './IdpSettingSwitch';
 
 /** Why "SSO required" can't be switched on yet, or null when it can. */
 export function ssoRequiredBlocker(config: OrgIdpConfigDto): string | null {
@@ -30,72 +24,42 @@ export function ssoRequiredBlocker(config: OrgIdpConfigDto): string | null {
  * server too); switching OFF is always possible. Both need the strong step-up
  * every IdP write needs.
  */
-export function SsoRequiredToggle({
-  orgId,
-  config,
-  readOnly,
-  onSaved,
-}: {
+export function SsoRequiredToggle({ orgId, config, readOnly, onSaved }: {
   orgId: string;
   config: OrgIdpConfigDto;
   readOnly: boolean;
   onSaved: (config: OrgIdpConfigDto) => void;
 }) {
-  const [pending, setPending] = useState<boolean | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const blocker = config.ssoRequired ? null : ssoRequiredBlocker(config);
-
-  // Locked while the PATCH is on the wire (the switch still shows the stored
-  // value): a second click would open another step-up and send it again.
-  const write = useMutation({
-    fn: (next: boolean, stepUpToken: string) => api.patchOwnOrgIdpConfig(orgId, { ssoRequired: next }, stepUpToken),
-    scopeKey: orgId,
-    onSuccess: (res) => { if (res.data?.config) onSaved(res.data.config); },
-    onError: (err) => setError(formatError(err, 'Could not change the single sign-on requirement')),
-  });
-
-  const save = async (stepUpToken: string) => {
-    const next = pending;
-    setPending(null);
-    if (next === null) return;
-    setError(null);
-    await write.run(next, stepUpToken);
-  };
-
   return (
-    <div className="space-y-2" data-testid="sso-required">
-      <div className="flex items-start gap-3">
-        <Switch
-          id="sso-required"
-          checked={config.ssoRequired}
-          disabled={readOnly || !!blocker || write.pending}
-          onChange={(v) => setPending(v)}
-          aria-label="Require single sign-on"
-        />
-        <div className="text-sm">
-          <label htmlFor="sso-required" className="font-medium">Require single sign-on</label>
-          <p className="text-xs text-fg-muted">
-            People whose email is in one of your verified domains must sign in through your identity provider —
-            password, passkey and social sign-in are refused for them. <strong>Organization owners are always
-            exempt</strong> (the break-glass path): they keep their own sign-in methods in case the identity
-            provider is unavailable.
-          </p>
-          {blocker && <p className="mt-1 text-xs text-warning">{blocker}</p>}
-        </div>
-      </div>
-      <ErrorAlert message={error} onDismiss={() => setError(null)} />
-      {pending !== null && (
-        <StepUpModal
-          title={pending ? 'Require single sign-on?' : 'Stop requiring single sign-on?'}
-          action={pending ? 'Require single sign-on for your verified domains' : 'Allow other sign-in methods again'}
-          requireStrongFactor
-          details={pending
-            ? <p>Members in your verified domains will only be able to sign in through your identity provider. Owners keep their other sign-in methods.</p>
-            : <p>Members will again be able to sign in with a password, passkey or social login.</p>}
-          onConfirmed={save}
-          onClose={() => setPending(null)}
-        />
+    <IdpSettingSwitch
+      orgId={orgId}
+      config={config}
+      field="ssoRequired"
+      readOnly={readOnly}
+      blocker={config.ssoRequired ? null : ssoRequiredBlocker(config)}
+      testId="sso-required"
+      label="Require single sign-on"
+      description={(
+        <>
+          People whose email is in one of your verified domains must sign in through your identity provider —
+          password, passkey and social sign-in are refused for them. <strong>Organization owners are always
+          exempt</strong> (the break-glass path): they keep their own sign-in methods in case the identity
+          provider is unavailable.
+        </>
       )}
-    </div>
+      stepUp={(next) => (next
+        ? {
+          title: 'Require single sign-on?',
+          action: 'Require single sign-on for your verified domains',
+          details: <p>Members in your verified domains will only be able to sign in through your identity provider. Owners keep their other sign-in methods.</p>,
+        }
+        : {
+          title: 'Stop requiring single sign-on?',
+          action: 'Allow other sign-in methods again',
+          details: <p>Members will again be able to sign in with a password, passkey or social login.</p>,
+        })}
+      errorFallback={() => 'Could not change the single sign-on requirement'}
+      onSaved={onSaved}
+    />
   );
 }

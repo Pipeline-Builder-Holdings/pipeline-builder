@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { Search, SlidersHorizontal, X } from 'lucide-react';
 import { ActionBar } from './ActionBar';
+import { isTypingTarget } from '@/lib/keyboard-shortcuts';
 
 interface FilterBarProps {
   /** Value of the primary search input */
@@ -51,15 +52,10 @@ export function FilterBar({
   const inputRef = useRef<HTMLInputElement>(null);
 
   // "/" hotkey focuses the primary search input. Skips when the user is
-  // already typing in a field (input/textarea/contenteditable) so we
-  // don't hijack form input.
+  // already typing in a field so we don't hijack form input.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (e.key !== '/') return;
-      const target = e.target as HTMLElement | null;
-      if (!target) return;
-      const tag = target.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || target.isContentEditable) return;
+      if (e.key !== '/' || isTypingTarget(e.target)) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       e.preventDefault();
       inputRef.current?.focus();

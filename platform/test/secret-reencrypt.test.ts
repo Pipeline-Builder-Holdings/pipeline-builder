@@ -74,6 +74,7 @@ jest.unstable_mockModule('../src/models/org-idp-config.js', () => ({
 jest.unstable_mockModule('../src/utils/secret-blob.js', () => ({
   wrapEncrypted: (...a: unknown[]) => mockWrap(...a),
   unwrapEncrypted: (...a: unknown[]) => mockUnwrap(...a),
+  secretOpens: async (...a: unknown[]) => { try { await mockUnwrap(...a); return true; } catch { return false; } },
 }));
 
 const { reencryptOrgSecrets, captureOrgSecrets, findUnreadableOrgSecrets, reencryptAllStoredSecrets, OrgSecretsReencryptError } = await import('../src/services/secret-reencrypt.js');
@@ -257,6 +258,29 @@ describe('reencryptOrgSecrets', () => {
     const err = await reencryptOrgSecrets('org-1', CAPTURED).then(() => undefined, (e: unknown) => e);
     expect(err).toBeInstanceOf(OrgSecretsReencryptError);
     expect((err as InstanceType<typeof OrgSecretsReencryptError>).written).toBe(true);
+  });
+});
+
+describe('rotation with a stored Amazon Bedrock region', () => {
+  it('re-wraps the Bedrock key and leaves its plaintext region untouched', async () => {
+    mockOrgFindById.mockReturnValue(leanDoc({
+      aiProviderKeys: { 'amazon-bedrock': 'old:bedrock' },
+      aiProviderRegions: { 'amazon-bedrock': 'eu-west-1' },
+    }));
+    mockIdpFindOne.mockReturnValue(leanDoc(null));
+    mockUnwrap.mockImplementation((raw: unknown) => `plain:${raw}`);
+
+    const captured = await captureOrgSecrets('org-1');
+    expect(captured.aiKeys).toEqual({ 'amazon-bedrock': 'plain:old:bedrock' });
+    const counts = await reencryptOrgSecrets('org-1', captured);
+
+    expect(counts).toMatchObject({ aiKeysReencrypted: 1, concurrentlyChanged: [], unreadableConcurrentWrites: [] });
+    expect(mockOrgUpdateOne).toHaveBeenCalledTimes(1);
+    expect(mockOrgUpdateOne).toHaveBeenCalledWith(
+      { '_id': 'org-1', 'aiProviderKeys.amazon-bedrock': 'old:bedrock' },
+      { $set: { 'aiProviderKeys.amazon-bedrock': 'enc:plain:old:bedrock' } },
+    );
+    expect(JSON.stringify(mockOrgUpdateOne.mock.calls)).not.toContain('aiProviderRegions');
   });
 });
 

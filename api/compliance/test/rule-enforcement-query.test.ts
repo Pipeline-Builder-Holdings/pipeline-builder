@@ -23,6 +23,8 @@ import { createRecordingDb, paramsForColumn } from './helpers/recording-db.js';
 const rdb = createRecordingDb();
 const fakeTenancy = {
   withTenantTx: async (fn: (tx: unknown) => unknown) => fn(rdb.tx),
+  withTenantTxRead: async (fn: (tx: unknown) => unknown) => fn(rdb.tx),
+  runAsSysadminRead: <T>(fn: () => T) => fn(),
   runWithTenantContext: (_ctx: unknown, fn: () => unknown) => fn(),
   getTenantContext: () => undefined,
   requireTenantContext: () => ({}),

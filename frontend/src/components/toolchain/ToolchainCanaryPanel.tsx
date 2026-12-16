@@ -20,6 +20,7 @@ import { formatError } from '@/lib/constants';
 import { gateLines, sameThresholds } from '@/lib/toolchain-console';
 import type { ToolchainCanaryMember, ToolchainConsoleRelease, ToolchainGateThresholds } from '@/types/toolchain';
 import { SetPlatformDefaultFlow } from './SetPlatformDefaultFlow';
+import { shellOwnsRefusal } from './shell-refusal';
 
 const NO_EFFECT = 'has its own default — canary has no effect';
 
@@ -75,13 +76,13 @@ export function ToolchainCanaryPanel({ release, canWrite, onChanged }: Props) {
     setError(null);
     const ids = members.map((m) => m.orgId);
     const next = p.kind === 'add' ? [...new Set([...ids, p.orgId])] : ids.filter((id) => id !== p.member.orgId);
-    try {
-      const res = await api.setToolchainRollout(v, next, ids, token);
+    type RolloutResult = Awaited<ReturnType<typeof api.setToolchainRollout>>;
+    const done = async (res: RolloutResult | undefined) => {
       if (p.kind === 'add') {
-        const added = res.data?.members.find((m) => m.orgId === p.orgId);
+        const added = res?.data?.members.find((m) => m.orgId === p.orgId);
         toast.success(`${added?.orgName ?? p.orgId} added to the ${v} canary`);
         if (added?.hasOrgDefault) toast.warning(`${added.orgName} ${NO_EFFECT}.`);
-        const moved = res.data?.moved?.find((m) => m.orgId === p.orgId);
+        const moved = res?.data?.moved?.find((m) => m.orgId === p.orgId);
         if (moved) toast.info(`${added?.orgName ?? p.orgId} moved here from the ${moved.fromReleaseVersion} canary (one canary per org).`);
         setPick('');
       } else {
@@ -89,7 +90,12 @@ export function ToolchainCanaryPanel({ release, canWrite, onChanged }: Props) {
       }
       await read.refetch();
       await onChanged();
+    };
+    let res: RolloutResult;
+    try {
+      res = await api.setToolchainRollout(v, next, ids, token);
     } catch (err) {
+      if (shellOwnsRefusal<RolloutResult>(err, (r) => { void done(r); })) return;
       if (err instanceof ApiError && err.statusCode === 412) {
         // Someone else changed the canary since this read: nothing was written.
         // Show the set as it is now, and let the person make the change on it.
@@ -98,9 +104,11 @@ export function ToolchainCanaryPanel({ release, canWrite, onChanged }: Props) {
       } else {
         setError(formatError(err, 'Could not change the canary'));
       }
+      return;
     } finally {
       setPending(null);
     }
+    await done(res);
   };
 
   const setTh = (key: keyof ToolchainGateThresholds, raw: string) => {

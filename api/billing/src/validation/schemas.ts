@@ -3,6 +3,7 @@
 
 import { BILLING_INTERVALS, SUBSCRIPTION_STATUSES, validate } from '@pipeline-builder/api-core';
 import { z } from 'zod';
+import { OFFER_SOURCES, OFFER_STATUSES, SUPPRESSION_REASONS } from '../models/offer-vocabulary.js';
 import { PROMOTION_EVENTS, PROMOTION_KINDS, PROMOTION_UNITS } from '../models/promotion-vocabulary.js';
 
 const BillingIntervalSchema = z.enum(BILLING_INTERVALS);
@@ -51,6 +52,11 @@ export const AddonMutateSchema = z.object({
  * At most eight items, because a basket is sized to the dimensions actually
  * under pressure and there are not eight of those — a larger one is a mistake or
  * an abuse, not a purchase.
+ *
+ * Each item's `quantity` is the RESULTING held quantity of that bundle, not an
+ * increment: the route sets the bundle to it (`applyAddon`), checks it against
+ * the bundle's ceiling, and the charge is the difference from what is held
+ * today. An offer's "+N packs" is sent as held + N, capped at the bundle's max.
  */
 export const AddonBasketSchema = z.object({
   items: z.array(z.object({
@@ -236,6 +242,25 @@ export const OfferWithdrawSchema = z.object({
     .transform((v) => Number(v))
     .refine((m) => Number.isFinite(m) && m > 0 && m <= MAX_WITHDRAW_WINDOW_MINUTES, withdrawWindowMessage),
   actor: z.string().transform((a) => a.trim()).optional(),
+}).strict();
+
+/** An ISO date-time query bound. */
+const isoDate = z.string().refine((v) => !Number.isNaN(Date.parse(v)), 'must be an ISO date').transform((v) => new Date(v));
+
+/**
+ * `GET /billing/admin/offers` filters. Strict: an unknown filter is refused
+ * rather than silently ignored (an ignored typo answers "everything").
+ * `limit`/`offset` are read by `parsePage` and admitted here.
+ */
+export const AdminOfferFilterSchema = z.object({
+  orgId: z.string().transform((v) => v.trim().toLowerCase()).refine((v) => v.length > 0 && v.length <= 255, 'orgId must be 1-255 characters').optional(),
+  status: z.enum(OFFER_STATUSES).optional(),
+  reason: z.enum(SUPPRESSION_REASONS).optional(),
+  source: z.enum(OFFER_SOURCES).optional(),
+  from: isoDate.optional(),
+  to: isoDate.optional(),
+  limit: z.unknown().optional(),
+  offset: z.unknown().optional(),
 }).strict();
 
 /**

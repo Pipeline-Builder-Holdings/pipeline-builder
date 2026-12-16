@@ -46,7 +46,7 @@ const logger = createLogger('toolchain-console');
 type TenantTx = Parameters<Parameters<typeof withTenantTx>[0]>[0];
 
 /** K: the Cleanup panel keeps every release no older than the last K platform defaults. */
-export const CLEANUP_KEEP_DEFAULTS = 5;
+const CLEANUP_KEEP_DEFAULTS = 5;
 
 
 // -----------------------------------------------------------------------------
@@ -112,7 +112,7 @@ async function readOrgSettings(tx: TenantTx): Promise<OrgSettings> {
 }
 
 /** How an org's UNPINNED pipelines resolve, without the resolver's guard fall-through. */
-export interface OrgClassification {
+interface OrgClassification {
   via: Exclude<ToolchainResolvedVia, 'pin'>;
   /** The org default (own or inherited) or canary release; null when following the platform default. */
   releaseVersion: string | null;
@@ -169,8 +169,8 @@ async function pipelinesByOrg(tx: TenantTx): Promise<Map<string, { unpinned: num
 // Releases panel
 // -----------------------------------------------------------------------------
 
-export interface ConsoleHalfScan { scannedAt: string; criticalFixable: number; highFixable: number; kev: number }
-export interface ConsoleHalf { digest: string | null; scan: ConsoleHalfScan | null }
+interface ConsoleHalfScan { scannedAt: string; criticalFixable: number; highFixable: number; kev: number }
+interface ConsoleHalf { digest: string | null; scan: ConsoleHalfScan | null }
 
 export interface ConsoleRelease {
   releaseVersion: string;
@@ -316,7 +316,7 @@ export async function getReleaseAdoption(releaseVersion: string): Promise<Releas
 /** The console's N / M / T, as the routes take them. */
 export interface CanaryThresholds { n: number; m: number; t: number }
 
-export function gateParamsOf(t: Partial<CanaryThresholds> | undefined): Partial<CanaryGateParams> | undefined {
+function gateParamsOf(t: Partial<CanaryThresholds> | undefined): Partial<CanaryGateParams> | undefined {
   if (!t) return undefined;
   const out: Partial<CanaryGateParams> = {};
   if (t.n !== undefined) out.minRuns = t.n;
@@ -494,7 +494,7 @@ export async function replaceRollout(
 // Promotion: preview (blast radius + guards) and set
 // -----------------------------------------------------------------------------
 
-export interface BlastRadius {
+interface BlastRadius {
   /** Unpinned pipelines in orgs that follow the platform default: they move on their next run. */
   followingPipelines: number;
   /** Orgs with at least one such pipeline. */

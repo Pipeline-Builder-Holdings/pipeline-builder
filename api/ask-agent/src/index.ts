@@ -4,7 +4,8 @@
 import { createLogger, createQuotaService, wireServiceSecurity } from '@pipeline-builder/api-core';
 import { createApp, runServer, attachRequestContext } from '@pipeline-builder/api-server';
 
-import { mountRoutes } from './app-routes.js';
+import { askAgentAppOptions, mountRoutes } from './app-routes.js';
+import { SERVICE_NAME } from './config.js';
 import { readEveryAskAgentSetting } from './read-every-setting.js';
 import { getDocsIndex } from './services/docs-index.js';
 
@@ -14,10 +15,10 @@ const quotaService = createQuotaService();
 // The ask-agent service has no database — conversation state is client-held and the
 // grounding corpus is read from the filesystem — so it needs no dependency health
 // check beyond the app's own liveness.
-const { app, sseManager } = createApp();
+const { app, sseManager } = createApp(askAgentAppOptions);
 
 // Forward denied (non-GET) requests to the shared authz.denied audit sink.
-wireServiceSecurity('ask-agent');
+wireServiceSecurity(SERVICE_NAME);
 
 // Attach request context (identity + logging) to all requests.
 app.use(attachRequestContext(sseManager));

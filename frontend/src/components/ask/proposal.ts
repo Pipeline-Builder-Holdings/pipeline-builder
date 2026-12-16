@@ -36,6 +36,7 @@ import {
 import { GitBranch, LayoutTemplate, Package, PackageCheck, Settings, ShieldCheck } from 'lucide-react';
 import type { Permission } from '@pipeline-builder/api-core/permissions';
 import type { LucideIcon } from 'lucide-react';
+import type { StoredTokenChoice } from '@/components/pipeline/stored-token';
 import type { DiffRow, ProposalDiff } from './proposal-diff';
 import { computeProposalDiff, describeValue, redactionFor } from './proposal-diff';
 
@@ -106,8 +107,18 @@ export interface Proposal {
   provenance?: { proposedBy?: string };
   /** Fields the TOOL refused (outside its allowlist): the injection signal. */
   refusedFields?: string[];
+  /**
+   * Paths where a redacted secret's placeholder was restored somewhere OTHER
+   * than where it came from — the stored secret would be copied to a new field
+   * on apply. Shown as a warning, so the move is a choice the reviewer makes.
+   */
+  relocatedSecrets?: string[];
   /** The tool declined (quota, not found, validation); nothing else is meaningful. */
   error?: string;
+  /** On a decline whose REPOSITORY read was refused: the peer's ErrorCode (REPOSITORY_NOT_ACCESSIBLE, …). */
+  code?: string;
+  /** Its allowlisted details: whether the org's stored GitHub token could read the repository. */
+  details?: { storedToken?: StoredTokenChoice };
 
   // -- CREATE ---------------------------------------------------------------
   props?: Record<string, unknown>;

@@ -7,7 +7,15 @@ import { RESERVED_ORG_NAME } from './auth-errors.js';
 import { discardDeletedOrgSnapshotsForOrg } from './deleted-org-snapshot-store.js';
 import { ORG_NOT_FOUND, ORG_RESTORE_PLATFORM_DELETED, SYSTEM_ORG_DELETE_FORBIDDEN, ORG_SLUG_IMMUTABLE } from './org-errors.js';
 import { orgHierarchyService } from './org-hierarchy-service.js';
-import { applyAIProviderKeyUpdates, buildProvidersMap } from './organization-ai-secrets.js';
+import {
+  getOrgAIAccess,
+  getOrgAIConfig,
+  readOrgAIProviderKey,
+  updateOrgAIConfig,
+  type OrgAIConfigUpdateResult,
+  type OrgAIConfigView,
+  type OrgAIProviderKeyRead,
+} from './organization-ai-config.js';
 import {
   checkTierOvercap,
   setSeatLimit,
@@ -26,7 +34,6 @@ import { Role, RoleAssignment, Organization, OrgIdpConfig, User, UserOrganizatio
 import type { PlanTier } from '../models/organization.js';
 import { withMongoTransaction } from '../utils/mongo-tx.js';
 import { escapeRegex } from '../utils/regex.js';
-import { unwrapEncrypted } from '../utils/secret-blob.js';
 
 /** Default / hard cap on the member roster returned by {@link OrganizationService.getById}
  *  so a large org doesn't return its full membership on this hot read. */
@@ -629,88 +636,27 @@ class OrganizationService {
     return result;
   }
 
-  /** The org's AI configuration: provider keys as a configured/hint map, plus the AI switch. Null if the org is not found. */
-  async getAIConfig(orgId: string): Promise<OrgAIConfigView | null> {
-    const org = await Organization.findById(toOrgId(orgId)).select('aiProviderKeys aiEnabled').lean();
-    if (!org) return null;
-
-    return { providers: buildProvidersMap(org.aiProviderKeys || {}), aiEnabled: org.aiEnabled !== false };
+  /** The org's AI configuration, lineage-aware (services/organization-ai-config.ts). Null if the org is not found. */
+  getAIConfig(orgId: string): Promise<OrgAIConfigView | null> {
+    return getOrgAIConfig(orgId);
   }
 
-  /**
-   * Update an org's AI configuration. Provider keys: `null`/`''` clears a key; an
-   * unset field is left untouched. `aiEnabled` (boolean) sets the org's AI switch;
-   * any other type is ignored. Returns the new view, or null if the org doesn't exist.
-   *
-   * Values are always encrypted at write time and stored as the JSON-
-   * stringified `EncryptedBlob`. `SECRET_ENCRYPTION_KEY` is a hard
-   * requirement at platform boot (config/index.ts), so this path is
-   * encrypted-only — there is no clear-text fallback.
-   */
-  async updateAIConfig(orgId: string, body: Record<string, unknown>): Promise<OrgAIConfigView | null> {
-    const id = toOrgId(orgId);
-    // Refuse writes against a soft-deleted org (treat as not-found) — here and,
-    // atomically, in the write's own filter.
-    const live = { _id: id, deletedAt: null };
-    if (!await Organization.exists(live)) return null;
-
-    // Only the provider slots this body names, each written as its OWN path: a
-    // whole-object save let two admins saving different providers at once drop
-    // one another's key.
-    const changed: Record<string, string | undefined> = {};
-    await applyAIProviderKeyUpdates(changed, body, String(id));
-    const $set: Record<string, unknown> = {};
-    const $unset: Record<string, ''> = {};
-    for (const [provider, blob] of Object.entries(changed)) {
-      if (blob === undefined) $unset[`aiProviderKeys.${provider}`] = '';
-      else $set[`aiProviderKeys.${provider}`] = blob;
-    }
-    if (typeof body.aiEnabled === 'boolean') $set.aiEnabled = body.aiEnabled;
-
-    const projection = { aiProviderKeys: 1, aiEnabled: 1 };
-    const org = Object.keys($set).length + Object.keys($unset).length > 0
-      ? await Organization.findOneAndUpdate(
-        live,
-        { ...(Object.keys($set).length ? { $set } : {}), ...(Object.keys($unset).length ? { $unset } : {}) },
-        { returnDocument: 'after', projection },
-      ).lean()
-      : await Organization.findOne(live).select(projection).lean();
-    if (!org) return null;
-
-    return { providers: buildProvidersMap(org.aiProviderKeys || {}), aiEnabled: org.aiEnabled !== false };
+  /** Update the org's OWN AI configuration (services/organization-ai-config.ts). */
+  updateAIConfig(orgId: string, body: unknown, actorId?: string): Promise<OrgAIConfigUpdateResult | null> {
+    return updateOrgAIConfig(orgId, body, actorId);
   }
 
-  /**
-   * What an AI-calling service needs to know about an org (`GET /internal/ai/access`):
-   * the AI switch and WHICH providers it holds its own key for — names only, never
-   * a key. Null for an unknown or soft-deleted org.
-   */
-  async getAIAccess(orgId: string): Promise<{ aiEnabled: boolean; providers: string[] } | null> {
-    const org = await Organization.findById(toOrgId(orgId)).select('aiProviderKeys aiEnabled deletedAt').lean();
-    if (!org || org.deletedAt) return null;
-    const keys = (org.aiProviderKeys ?? {}) as Record<string, string | undefined>;
-    return { aiEnabled: org.aiEnabled !== false, providers: Object.keys(keys).filter((p) => !!keys[p]) };
+  /** `GET /internal/ai/access`: the effective switch and usable provider names (services/organization-ai-config.ts). */
+  getAIAccess(orgId: string): Promise<{ aiEnabled: boolean; providers: string[] } | null> {
+    return getOrgAIAccess(orgId);
   }
 
-  /**
-   * DECRYPT one org provider key for an internal AI caller (`GET /internal/ai/keys`).
-   * Null when the org is unknown/soft-deleted or holds no key for the provider. The
-   * plaintext is returned to the controller only — never logged here.
-   */
-  async readAIProviderKey(orgId: string, provider: string): Promise<string | null> {
-    const org = await Organization.findById(toOrgId(orgId)).select('aiProviderKeys deletedAt').lean();
-    if (!org || org.deletedAt) return null;
-    const raw = ((org.aiProviderKeys ?? {}) as Record<string, string | undefined>)[provider];
-    if (!raw) return null;
-    return unwrapEncrypted(raw, orgId, `aiProviderKeys.${provider}`);
+  /** `GET /internal/ai/keys`: the nearest decrypted key in the org's lineage (services/organization-ai-config.ts). */
+  readAIProviderKey(orgId: string, provider: string): Promise<OrgAIProviderKeyRead | null> {
+    return readOrgAIProviderKey(orgId, provider);
   }
 }
 
-/** The org AI configuration as `GET/PUT /organization/ai-config` return it. */
-export interface OrgAIConfigView {
-  providers: Record<string, { configured: boolean; hint?: string }>;
-  /** The org's AI switch (absent on the document = enabled). */
-  aiEnabled: boolean;
-}
+export type { OrgAIConfigView } from './organization-ai-config.js';
 
 export const organizationService = new OrganizationService();

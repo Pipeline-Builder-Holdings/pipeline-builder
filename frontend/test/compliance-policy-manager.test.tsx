@@ -16,7 +16,9 @@ import type { CompliancePolicy } from '../src/types/compliance';
 
 jest.mock('@/components/RecentlyDeletedPanel', () => ({
   __esModule: true,
-  RecentlyDeletedPanel: () => <div data-testid="recently-deleted" />,
+  RecentlyDeletedPanel: ({ onRestored }: { onRestored?: () => void }) => (
+    <div data-testid="recently-deleted"><button type="button" onClick={() => onRestored?.()}>mock restore</button></div>
+  ),
 }));
 
 const getCompliancePolicies = jest.fn<AnyFn>();
@@ -117,6 +119,23 @@ it('toggling a policy re-reads every rule view: its rules leave or rejoin the en
   await waitFor(() => expect(invalidateComplianceRules).toHaveBeenCalled());
 });
 
+it('deleting a policy re-reads every rule view: a deactivated policy\'s rules rejoin the enforced set', async () => {
+  getCompliancePolicies.mockResolvedValue(listOk([policy({ isActive: false })]));
+  render(<PolicyManager />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Delete policy' }));
+  deleteCompliancePolicy.mockResolvedValueOnce({ success: true });
+  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
+  await waitFor(() => expect(deleteCompliancePolicy).toHaveBeenCalledWith('p1'));
+  await waitFor(() => expect(invalidateComplianceRules).toHaveBeenCalled());
+});
+
+it('restoring a policy re-reads every rule view: a deactivated policy switches its rules off again', async () => {
+  render(<PolicyManager />);
+  expect(await screen.findByText('Baseline')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'mock restore' }));
+  await waitFor(() => expect(invalidateComplianceRules).toHaveBeenCalled());
+});
+
 it('pages through policies past the first server page instead of leaving them unreachable', async () => {
   getCompliancePolicies.mockImplementation((params?: { offset?: number }) => Promise.resolve({
     success: true,
@@ -137,4 +156,33 @@ it('a failed load does not also claim there are no policies', async () => {
   render(<PolicyManager />);
   await screen.findByRole('alert');
   expect(screen.queryByText(/No compliance policies found/)).not.toBeInTheDocument();
+});
+
+it('New policy while an edit is open starts a clean create: it never updates, and a later edit is conditional on that policy\'s own version', async () => {
+  getCompliancePolicies.mockResolvedValue(listOk([
+    policy({ id: 'p1', name: 'Baseline', updatedAt: '2026-01-01T00:00:00.000Z' }),
+    policy({ id: 'p2', name: 'Strict', updatedAt: '2026-02-02T00:00:00.000Z' }),
+  ]));
+  createCompliancePolicy.mockResolvedValueOnce({ success: true, data: { policy: policy({ id: 'p3', name: 'Fresh' }) } });
+  updateCompliancePolicy.mockResolvedValue({ success: true, data: { policy: policy({ id: 'p2', name: 'Strict 2' }) } });
+  render(<PolicyManager />);
+  expect(await screen.findByText('Baseline')).toBeInTheDocument();
+
+  // Open Baseline's edit, then switch to a new policy without cancelling.
+  fireEvent.click(screen.getAllByRole('button', { name: 'Edit policy' })[0]!);
+  expect(screen.getByPlaceholderText('Policy name')).toHaveValue('Baseline');
+  fireEvent.click(screen.getByRole('button', { name: /new policy/i }));
+  expect(screen.getByPlaceholderText('Policy name')).toHaveValue('');
+  fireEvent.change(screen.getByPlaceholderText('Policy name'), { target: { value: 'Fresh' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Create Policy' }));
+  await waitFor(() => expect(createCompliancePolicy).toHaveBeenCalledTimes(1));
+  expect(createCompliancePolicy.mock.calls[0]![0]).not.toHaveProperty('expectedUpdatedAt');
+  expect(updateCompliancePolicy).not.toHaveBeenCalled();
+
+  // Editing Strict sends Strict's version, never Baseline's.
+  fireEvent.click(screen.getAllByRole('button', { name: 'Edit policy' })[1]!);
+  fireEvent.change(screen.getByPlaceholderText('Policy name'), { target: { value: 'Strict 2' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Update Policy' }));
+  await waitFor(() => expect(updateCompliancePolicy).toHaveBeenCalledTimes(1));
+  expect(updateCompliancePolicy.mock.calls[0]![1]).toMatchObject({ expectedUpdatedAt: '2026-02-02T00:00:00.000Z' });
 });

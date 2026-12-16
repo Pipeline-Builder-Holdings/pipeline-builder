@@ -36,7 +36,7 @@ interface Props {
  * covers. For the jobs below, assigning the seeded Role is the path that does
  * not require composing anything. The generic Role admin can do
  * that — it is the same two routes underneath — but it asks the operator to know
- * which of six Roles maps to which job, and to go looking for the system org's
+ * which of the seven Roles maps to which job, and to go looking for the system org's
  * Role list to find out. The observed outcome of that is people reaching for the
  * Super Admin flag instead, which is the exact failure these Roles were added to
  * remove, so the surface matters as much as the permissions do.

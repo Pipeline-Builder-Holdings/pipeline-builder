@@ -89,7 +89,7 @@ export function prepareRuleExpr(expr: string, orgId: string): string {
 
 /**
  * Validate a rule's user-supplied fields. The org-scoping check is the
- * load-bearing one  it forbids expressions without an `org_id="<orgId>"`
+ * load-bearing one — it forbids expressions without an `org_id="<orgId>"`
  * matcher, which is the only thing keeping a rule from firing on another
  * tenant's series.
  */
@@ -228,7 +228,7 @@ export class AlertRuleService {
   }
 
   /** Soft-delete. Returns true on success, false if the row was already
-   * gone  matches the alert-destination service's semantics. */
+   * gone — matches the alert-destination service's semantics. */
   async delete(orgId: string, id: string, actor: string): Promise<boolean> {
     const now = new Date();
     const retentionMs = softDeleteRetentionMs();
@@ -365,7 +365,7 @@ function toPromAlertName(orgId: string, ruleName: string): string {
 }
 
 /** Render the full Prometheus rule_files YAML document. Empty when no
- * rules exist  Prometheus accepts an empty `groups: []`. Serialized by the
+ * rules exist — Prometheus accepts an empty `groups: []`. Serialized by the
  * `yaml` library (never hand-indented) so every operator-supplied string is
  * a quoted/escaped scalar that cannot break out of its node. */
 export function renderRulesYaml(rules: OrgAlertRule[]): string {

@@ -60,3 +60,17 @@ export async function unwrapEncrypted(raw: string, orgId: string, fieldLabel: st
   }
   return decryptSecret(parsed as EncryptedBlob, orgId);
 }
+
+/**
+ * Whether one stored secret blob decrypts for `orgId` under the provider active
+ * now. Never throws for a decrypt failure and never exposes the plaintext: the
+ * cheap "is it readable" check the AI-config view and the KMS verification share.
+ */
+export async function secretOpens(raw: string, orgId: string, field: string): Promise<boolean> {
+  try {
+    await unwrapEncrypted(raw, orgId, field);
+    return true;
+  } catch {
+    return false;
+  }
+}

@@ -1883,6 +1883,7 @@ is for administrative actions that need `aal: 2` only while the org's
 | Roles: create / update / delete, add / remove members | `/organization/:id/roles…` | By policy | allowed |
 | IdP group → Role mappings | `/organization/:id/idp/group-mappings…` | By policy | allowed |
 | Members: add, bulk-add, remove, deactivate, activate | `/organization/:id/members…` | By policy | allowed |
+| Domain join: approve or deny a join request; change a domain's join mode (+ step-up) | `POST /organization/:id/join-requests/:reqId/:decision`, `PATCH /organization/:id/domains/:domainId` | By policy | allowed |
 | Invitations: send, revoke, resend | `/invitation/send`, `/invitation/:id…` | By policy | allowed |
 | Billing: subscription create / update / cancel / reactivate, checkout, portal, add-ons, discounts, Marketplace claim | `api/billing` | By policy | allowed |
 | Log export | `GET /observability/logs/export` | By policy | allowed |

@@ -6,6 +6,7 @@ import { Config } from '@pipeline-builder/pipeline-core';
 import { Registry, collectDefaultMetrics, Counter, Histogram, Gauge } from '@prometheus-io/client';
 import type { Request, Response, NextFunction } from 'express';
 import { apiServerConfig } from '../config.js';
+import { createAiRequestMetrics, type AiRequestMetrics } from './ai-request-metrics.js';
 
 const SERVICE_NAME = (Config.getAny('observability') as { serviceName: string }).serviceName;
 
@@ -250,6 +251,9 @@ const HISTOGRAM_BUCKETS: Readonly<Record<string, readonly number[]>> = {
   registry_storage_snapshot_phase_seconds: [1, 5, 15, 30, 60, 120, 300, 600, 1200, 1800, 3600],
   // A full image scan, which routinely passes five minutes on a large image.
   plugin_vuln_scan_duration_seconds: [1, 5, 15, 30, 60, 120, 300, 600, 1200],
+  // One compliance scan (api/compliance): every entity of an org evaluated, a plugin
+  // resolution per pipeline step. Seconds for a small org; the stale-scan timeout is 2h.
+  compliance_scan_duration_seconds: [1, 5, 15, 30, 60, 120, 300, 600, 1200, 1800, 3600, 7200],
   // Time from an incident being raised to a human acknowledging it. The default
   // buckets end at 300s, and `histogram_quantile` cannot interpolate past the
   // last finite boundary — so with them, any threshold above five minutes could
@@ -272,7 +276,27 @@ const HISTOGRAM_BUCKETS: Readonly<Record<string, readonly number[]>> = {
   // CLS 0.1/0.25, INP 0.2/0.5, TTFB 0.8/1.8, FCP 1.8/3, LCP 2.5/4. Kept short
   // (13 boundaries) because it multiplies by every page pattern.
   frontend_web_vitals: [0.05, 0.1, 0.2, 0.25, 0.5, 0.8, 1, 1.8, 2.5, 3, 4, 6, 10],
+  // One AI turn, end to end. An Ask agent turn may run to the SSE stream's
+  // timeout less 10s (SSE_STREAM_TIMEOUT_MS, which an operator may raise), so a
+  // 300s ceiling would read every slow turn back as exactly 300. `AskLatencyHigh`
+  // compares p90 against 300, so 300 stays a boundary (exact); 450-900 cover a
+  // raised timeout.
+  ai_generation_duration_seconds: [0.5, 1, 2.5, 5, 10, 20, 30, 60, 120, 180, 300, 450, 600, 900],
+  // Time to the first answer token: what the reader waits on before anything
+  // appears. Sub-second for a warm model, tens of seconds for a large prompt on
+  // a slow one; 120s is AI_REQUEST_TIMEOUT_MS's default.
+  ai_ttft_seconds: [0.25, 0.5, 1, 2, 3, 5, 10, 20, 30, 60, 120],
+  // A COUNT of retrieved doc chunks per Ask retrieval, not a duration: 0 is its
+  // own boundary (nothing found — the corpus gap), 8 is ASK_TOP_K.
+  ask_retrieval_hits: [0, 1, 2, 4, 8, 16],
+  // One Ask agent tool call, from its `tool-call` to its result or error: a
+  // read is sub-second, a delegated generation runs to GENERATION_TIMEOUT_MS
+  // (150s by default).
+  ask_tool_duration_seconds: [0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 180],
 };
+
+/** Sub-second through several-minute observations: the buckets of a histogram absent from {@link HISTOGRAM_BUCKETS}. */
+const DEFAULT_HISTOGRAM_BUCKETS: readonly number[] = [0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300];
 
 /** The lazy business-metric helpers, bound to one registry. */
 export interface MetricHelpers {
@@ -300,9 +324,6 @@ export interface MetricHelpers {
  */
 export function createMetricHelpers(registry: Registry | (() => Registry)): MetricHelpers {
   const registryOf = (): Registry => (typeof registry === 'function' ? registry() : registry);
-  const counters = new Map<string, Counter<string>>();
-  const histograms = new Map<string, Histogram<string>>();
-  const gauges = new Map<string, Gauge<string>>();
   /** Metric names already reported as misused — one warning each, not one per call. */
   const reported = new Set<string>();
 
@@ -323,59 +344,37 @@ export function createMetricHelpers(registry: Registry | (() => Registry)): Metr
     }
   };
 
-  const counterOf = (name: string, labels: Record<string, string>): Counter<string> => {
-    let counter = counters.get(name);
-    if (!counter) {
-      counter = new Counter({
-        name,
-        help: humanizeName(name),
-        labelNames: Object.keys(labels),
-        registers: [registryOf()],
-      });
-      counters.set(name, counter);
-    }
-    return counter;
+  /** The metric registered under `name` on first use, its label names taken from that first call's labels. */
+  const lazy = <M>(make: (name: string, labelNames: string[]) => M) => {
+    const made = new Map<string, M>();
+    const of = (name: string, labels: Record<string, string>): M => {
+      let metric = made.get(name);
+      if (!metric) {
+        metric = make(name, Object.keys(labels));
+        made.set(name, metric);
+      }
+      return metric;
+    };
+    return Object.assign(of, { existing: (name: string): M | undefined => made.get(name) });
   };
-
-  const histogramOf = (name: string, labels: Record<string, string>): Histogram<string> => {
-    let hist = histograms.get(name);
-    if (!hist) {
-      hist = new Histogram({
-        name,
-        help: humanizeName(name),
-        labelNames: Object.keys(labels),
-        // Default buckets target sub-second through several-minute
-        // observations. Anything that can exceed five minutes MUST declare its
-        // own distribution in `HISTOGRAM_BUCKETS` above — past the last finite
-        // boundary a quantile reads back as that boundary, so a threshold
-        // beyond it never fires.
-        buckets: [...(HISTOGRAM_BUCKETS[name] ?? [0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300])],
-        registers: [registryOf()],
-      });
-      histograms.set(name, hist);
-    }
-    return hist;
-  };
-
-  const gaugeOf = (name: string, labels: Record<string, string>): Gauge<string> => {
-    let gauge = gauges.get(name);
-    if (!gauge) {
-      gauge = new Gauge({
-        name,
-        help: humanizeName(name),
-        labelNames: Object.keys(labels),
-        registers: [registryOf()],
-      });
-      gauges.set(name, gauge);
-    }
-    return gauge;
-  };
+  const counterOf = lazy((name, labelNames) => new Counter({ name, help: humanizeName(name), labelNames, registers: [registryOf()] }));
+  const histogramOf = lazy((name, labelNames) => new Histogram({
+    name,
+    help: humanizeName(name),
+    labelNames,
+    // Anything that can exceed five minutes MUST declare its own distribution in
+    // `HISTOGRAM_BUCKETS` above — past the last finite boundary a quantile reads
+    // back as that boundary, so a threshold beyond it never fires.
+    buckets: [...(HISTOGRAM_BUCKETS[name] ?? DEFAULT_HISTOGRAM_BUCKETS)],
+    registers: [registryOf()],
+  }));
+  const gaugeOf = lazy((name, labelNames) => new Gauge({ name, help: humanizeName(name), labelNames, registers: [registryOf()] }));
 
   return {
     incCounter: (name, labels = {}, value = 1) => guarded(name, () => counterOf(name, labels).inc(labels, value)),
     observe: (name, labels, value) => guarded(name, () => histogramOf(name, labels).observe(labels, value)),
     setGauge: (name, labels, value) => guarded(name, () => gaugeOf(name, labels).set(labels, value)),
-    resetGauge: (name) => guarded(name, () => gauges.get(name)?.reset()),
+    resetGauge: (name) => guarded(name, () => gaugeOf.existing(name)?.reset()),
   };
 }
 
@@ -450,3 +449,14 @@ function humanizeName(metricName: string): string {
     .replace(/_/g, ' ')
     .replace(/^./, (c) => c.toUpperCase());
 }
+
+// The shared AI request metrics on THIS registry. Kept here, not in
+// ai-request-metrics.ts, so that module stays free of the registry (a service
+// passing its own sink, e.g. AiGenerationRun, never loads it).
+const aiRequestMetrics = createAiRequestMetrics({ incCounter, observe });
+
+/** {@link AiRequestMetrics.recordAiRequest} on api-server's own registry. */
+export const recordAiRequest: AiRequestMetrics['recordAiRequest'] = (...a) => aiRequestMetrics.recordAiRequest(...a);
+
+/** {@link AiRequestMetrics.recordAiRequestTokens} on api-server's own registry. */
+export const recordAiRequestTokens: AiRequestMetrics['recordAiRequestTokens'] = (...a) => aiRequestMetrics.recordAiRequestTokens(...a);

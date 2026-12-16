@@ -17,13 +17,14 @@
 
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { SYSADMIN, signedInPage, stubBackend } from './support/backend';
+import { SYSADMIN, ok, signedInPage, stubBackend } from './support/backend';
 import { TOOLCHAIN_SETTINGS_HREF, stubPipelineToolchain } from './support/fixtures/toolchain';
 import { SYSADMIN_NAV_PAGES, openDeletePipeline, openDeletePlugin, openSupportFloor, settle, type OpenedModal } from './support/pages';
 import { openIdleWarning, openStepUp } from './support/fixtures/session';
 import { openKmsConfig } from './support/fixtures/admin';
 import { stubInbox } from './support/fixtures/inbox';
 import { stubStorageCleanup } from './support/fixtures/storage';
+import { platformModelAvailable } from './support/fixtures/ai-providers';
 
 const WCAG = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
 
@@ -147,6 +148,35 @@ test('axe: settings pipeline toolchain, older releases expanded', async ({ page 
   await expect(card.getByText('More vulnerabilities than the default')).toBeVisible();
   await expect(page.getByRole('link', { name: /manage releases/i })).toBeVisible();
   await scan(page, 'settings pipeline toolchain', true, card);
+  expect(api.pageErrors).toEqual([]);
+});
+
+// The Ask drawer, open with a streamed answer, its sources and the rating row
+// on screen: the nav walk never opens it.
+test('axe: Ask drawer with an answer', async ({ page }) => {
+  const api = await signedInPage(page, SYSADMIN);
+  api.on('GET /api/ask-agent/providers', ok(platformModelAvailable()));
+  api.on('GET /api/ask-agent/availability', ok({ available: true }));
+  api.on('GET /api/organization/ai-config', ok({ aiEnabled: true, providers: {} }));
+  const events = [
+    { type: 'sources', data: [{ id: 'authentication.md#setting-up-sso', doc: 'authentication.md', title: 'Setting up SSO', url: 'docs/authentication#setting-up-sso' }] },
+    { type: 'token', data: 'Open Settings, then Authentication.' },
+    { type: 'done', data: { servedBy: { provider: 'platform-bedrock', model: 'us.anthropic.claude-haiku-5-5' }, slotsCharged: 1 } },
+  ];
+  await page.route('**/api/ask-agent/agent/stream', (route) => route.fulfill({
+    status: 200,
+    contentType: 'text/event-stream',
+    body: events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('') + 'data: [DONE]\n\n',
+  }));
+  await page.goto('/dashboard');
+  await page.getByRole('banner').getByRole('button', { name: 'Ask', exact: true }).click();
+  const drawer = page.getByRole('dialog', { name: 'Ask the platform assistant' });
+  await drawer.getByLabel('Ask a question').fill('How do I set up SSO?');
+  await drawer.getByLabel('Ask a question').press('Enter');
+  await expect(drawer.getByRole('link', { name: 'Authentication & SSO' })).toBeVisible();
+  await expect(drawer.getByLabel('This answer was helpful')).toBeVisible();
+  await page.waitForTimeout(400);
+  await scan(page, 'ask drawer', true, drawer);
   expect(api.pageErrors).toEqual([]);
 });
 

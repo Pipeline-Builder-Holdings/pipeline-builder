@@ -48,11 +48,9 @@ export function ReservedNamesPanel({ can }: Props) {
   }, []);
   const publishersQ = useFetch(async (signal) => {
     const res = await api.listEcosystemPublishers({}, { signal });
-    // THROW. This is the swallow with teeth: coalescing to [] collapsed the
-    // "Reserved for" select to its single remaining option — "Nobody (refuse
-    // everyone)" — so a moderator who meant to reserve a name FOR one publisher
-    // would silently have created a GLOBAL refusal instead. A failure here must
-    // stop the form, not quietly widen what it does.
+    // THROW: coalescing to [] would leave "Nobody (refuse everyone)" as the
+    // only option, silently turning a per-publisher reservation into a GLOBAL
+    // refusal. A failure here must stop the form, not widen what it does.
     if (!res.success || !res.data) throw new Error(res.message || 'Failed to load publishers');
     return res.data.publishers;
   }, []);
@@ -97,10 +95,10 @@ export function ReservedNamesPanel({ can }: Props) {
   };
 
   // NOT `useDelete`: `EcosystemActionDialog` already owns the confirm/busy/error
-  // triplet and expects `onSubmit` to THROW to stay open with the message. What
-  // was missing is the step-up replay — handled here, where the post-write work
-  // lives. Returning normally closes this dialog, so the global step-up dialog
-  // never stacks on top of it.
+  // triplet and expects `onSubmit` to THROW to stay open with the message. The
+  // step-up replay is handled here, where the post-write work lives. Returning
+  // normally closes this dialog, so the global step-up dialog never stacks on
+  // top of it.
   const remove = async (_reason: string, stepUpToken?: string) => {
     if (!removing) return;
     const reserved = removing.name;

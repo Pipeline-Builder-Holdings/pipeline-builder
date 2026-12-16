@@ -43,7 +43,8 @@ import {
   PLATFORM_INTERNAL,
   callInternal,
   quotaLabelPlural,
-  sendSystemNotification,
+  postSystemNotification,
+  recallSystemNotifications,
   serviceEndpoint,
   type BillingInterval,
 } from '@pipeline-builder/api-core';
@@ -196,6 +197,11 @@ export interface OfferDelivery {
   /** The in-app inbox notice — the surface the account sees without opening mail. */
   inApp: boolean;
   email: OfferEmailOutcome;
+  /**
+   * The inbox notice's message id, stored on the offer so a withdraw or an
+   * expiry can take it back. Absent when no notice landed or its id was unread.
+   */
+  inboxMessageId?: string;
 }
 
 /**
@@ -216,6 +222,8 @@ export async function deliverOffer(input: {
   rootOrgId: string;
   consent: OfferConsent;
   facts: OfferEmailFacts;
+  /** The mail's one-click unsubscribe endpoint (RFC 8058), when the deployment has one. */
+  unsubscribeUrl?: string;
 }): Promise<OfferDelivery> {
   if (!offerChannelAllowed(input.consent)) {
     emitCounter('billing_offer_notices_total', { type: input.facts.offerType, outcome: 'consent' });
@@ -239,7 +247,7 @@ export async function deliverOffer(input: {
   // The inbox FIRST, as the quota notifier does: it is the leg that needs no
   // address to resolve, so an account with no reachable admin still sees the
   // offer where it already reads its usage warnings.
-  const inApp = await sendSystemNotification({
+  const notice = await postSystemNotification({
     recipientOrgId: input.rootOrgId,
     subject: text.subject,
     content: text.text,
@@ -248,11 +256,34 @@ export async function deliverOffer(input: {
     // it was shouting.
     priority: 'normal',
   });
+  const inApp = notice.delivered;
   emitCounter('billing_offer_notices_total', { type: input.facts.offerType, outcome: inApp ? 'sent' : 'failed' });
 
-  const email = await mail(input.rootOrgId, input.facts.offerType, text);
+  const email = await mail(input.rootOrgId, input.facts.offerType, text, input.unsubscribeUrl);
   emitCounter('billing_offer_emails_total', { type: input.facts.offerType, outcome: email });
-  return { inApp, email };
+  return { inApp, email, ...(notice.id ? { inboxMessageId: notice.id } : {}) };
+}
+
+/**
+ * Take back the inbox notices of offers that were withdrawn or expired, so a
+ * lapsed offer's price does not stay quoted in the inbox. One recall call per
+ * account (batched by api-core). Never throws; answers how many were removed.
+ * The mail already sent cannot be recalled — the notice can.
+ */
+export async function recallOfferNotices(rows: ReadonlyArray<{ orgId: string; inboxMessageId?: string | null }>): Promise<number> {
+  const byOrg = new Map<string, string[]>();
+  for (const r of rows) {
+    if (!r.inboxMessageId) continue;
+    const ids = byOrg.get(r.orgId);
+    if (ids) ids.push(r.inboxMessageId);
+    else byOrg.set(r.orgId, [r.inboxMessageId]);
+  }
+  let recalled = 0;
+  for (const [orgId, ids] of byOrg) {
+    recalled += await recallSystemNotifications(orgId, ids, { serviceName: 'billing' });
+  }
+  if (recalled > 0) emitCounter('billing_offer_notices_recalled_total', {}, recalled);
+  return recalled;
 }
 
 /**
@@ -263,6 +294,7 @@ async function mail(
   rootOrgId: string,
   offerType: OfferType,
   text: { subject: string; text: string },
+  unsubscribeUrl?: string,
 ): Promise<OfferEmailOutcome> {
   try {
     // api-core's shared path. The endpoint serves five callers; its `offerNotice`
@@ -273,6 +305,7 @@ async function mail(
         orgId: rootOrgId,
         subject: text.subject,
         text: text.text,
+        ...(unsubscribeUrl ? { unsubscribeUrl } : {}),
       },
       options: {
         headers: { authorization: getServiceAuthHeader({ serviceName: 'billing', orgId: rootOrgId, role: 'member' }) },

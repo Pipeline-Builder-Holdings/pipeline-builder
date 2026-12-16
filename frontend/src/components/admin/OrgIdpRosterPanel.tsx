@@ -14,6 +14,7 @@ import { formatError } from '@/lib/constants';
 import api from '@/lib/api';
 import { useOrgNames } from '@/components/ui/OrgPicker';
 import type { OrgIdpConfigDto } from '@/types';
+import { adminOrgHref } from '@/lib/admin-org-href';
 
 interface Props {
   /** False while the viewer may not read the roster, or the page is not ready. */
@@ -97,7 +98,7 @@ export function OrgIdpRosterPanel({ enabled }: Props) {
       cellClassName: 'text-right text-sm font-medium',
       render: (c) => (
         <Link
-          href={`/dashboard/admin/orgs/${c.orgId}?edit=idp`}
+          href={adminOrgHref(c.orgId, { edit: 'idp' })}
           className="action-link inline-flex items-center gap-1"
           title="Open the org's IdP editor"
         >

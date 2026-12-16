@@ -16,7 +16,7 @@ import { DAY_MS } from '../../helpers/time.js';
  * Why tidying leaves a version alone (the first that holds, in this order).
  * Bounded: these are `plugin_tidy_skipped_total{reason}`'s only values.
  */
-export const TIDY_SKIP_REASONS = [
+const TIDY_SKIP_REASONS = [
   'managed', 'never_tidy', 'only_version', 'inactive_by_owner', 'default', 'latest', 'frozen',
   'remediation_pending', 'install_pin', 'listed_in_use', 'kev_accepted', 'in_use',
 ] as const;

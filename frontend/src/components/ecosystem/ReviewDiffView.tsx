@@ -9,7 +9,7 @@ import { TrustTierBadge } from '@/components/public-directory/TrustTierBadge';
 import { CATALOG_FIELD_LABELS, CATALOG_SOURCE_LABELS } from '@/lib/plugin-catalog';
 import { diffLines } from '@/lib/line-diff';
 import { formatDate, formatDateTime } from '@/lib/format';
-import { Section } from './ReviewSection';
+import { count, Section } from './ReviewSection';
 import type { AddedRemoved, ReviewDiff } from '@/types/ecosystem';
 
 function Delta({ label, delta, danger = false }: { label: string; delta: AddedRemoved; danger?: boolean }) {
@@ -52,8 +52,6 @@ function LineDiff({ previous, current }: { previous: string | null; current: str
     </pre>
   );
 }
-
-const count = (n: number | null | undefined) => (n == null ? '—' : String(n));
 
 /**
  * The publish-request review view: everything that changed against the previous APPROVED

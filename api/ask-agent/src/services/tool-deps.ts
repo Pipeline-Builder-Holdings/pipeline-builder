@@ -6,8 +6,8 @@
  * tool module can depend on the deps without depending on the composer.
  */
 
-import type { GroundingIndex, ResolvedModelSelection } from '@pipeline-builder/ai-core';
-import type { Permission, RepositoryReadMode } from '@pipeline-builder/api-core';
+import type { AITokenUsage, GroundingIndex, ResolvedModelSelection } from '@pipeline-builder/ai-core';
+import type { Permission } from '@pipeline-builder/api-core';
 import { z } from 'zod';
 
 import type { EmailSwitch, ServiceClient } from './internal-http.js';
@@ -38,31 +38,21 @@ export interface AgentToolDeps {
    */
   emailStatus: () => Promise<EmailSwitch>;
   /**
-   * The turn's resolved model selection — the model the tools that generate
-   * IN-PROCESS use, plus who serves it (provider, model id, whose key) for the
-   * per-call settings and the platform failover.
+   * The turn's model selection — the model the tools that generate IN-PROCESS
+   * use, plus who serves it (provider, model id, whose key) for the per-call
+   * settings and the provider/model a delegated generator is asked for.
    */
-  selection: ResolvedModelSelection;
+  selection: () => ResolvedModelSelection;
   /**
-   * Out-of-band values for delegated generation: the RESOLVED provider/model, the
-   * caller's own bring-your-own key (`apiKey`, from the request) and a private-repo
-   * token for the from-repo tools. Never exposed to the model as tool input, never
-   * logged — they ride only in the body of the delegated generator call.
-   */
-  /**
-   * Out-of-band request values a tool adds to its peer call — never model input.
-   * `repoRead` / `connectionArn` / `runnerId` / `region`: how a repository that
-   * can't be read anonymously is read (see `AskBodySchema`).
+   * Out-of-band request values a tool adds to its peer call — never model input,
+   * never logged: the caller's own bring-your-own key (`apiKey`, with
+   * `providerRegion` for an Amazon Bedrock key) and a private-repo token for the
+   * from-repo tools.
    */
   defaults: {
-    provider?: string;
-    model?: string;
     apiKey?: string;
+    providerRegion?: string;
     repoToken?: string;
-    repoRead?: RepositoryReadMode;
-    connectionArn?: string;
-    runnerId?: string;
-    region?: string;
   };
   /**
    * The turn's own abort signal (client disconnect). In-process generations combine
@@ -95,6 +85,25 @@ export interface AgentToolDeps {
   generations: TurnGenerations;
   /** Output-token cap for in-process generations. */
   maxOutputTokens: number;
+  /**
+   * Output-token cap for an in-process TEMPLATE draft (ai-core
+   * `AI_MAX_OUTPUT_TOKENS`, what pipeline generation gets): a template carries a
+   * whole pipeline `props` document, so the per-answer cap would cut it off. It
+   * pays its own slot, so the cost bound per slot is pipeline's. Defaults to
+   * {@link maxOutputTokens}.
+   */
+  templateMaxOutputTokens?: number;
+  /**
+   * When the turn's own deadline falls (epoch ms). A generating tool with less
+   * time left than {@link generationTimeoutMs} declines BEFORE it claims or
+   * charges anything: a generation the turn would abort mid-flight is one the
+   * user pays for and never sees. Unset: no deadline check.
+   */
+  turnDeadline?: number;
+  /** How long one generation may take (internal-http `GENERATION_TIMEOUT_MS`). */
+  generationTimeoutMs?: number;
+  /** A retrieval happened (`answer_how_to`): how many chunks it returned, for `ask_retrieval_hits`. */
+  onRetrieval?: (hits: number) => void;
   /**
    * Whether the CALLER holds a permission. Advisory, never a gate: the tools
    * still draft what the caller cannot apply, because a draft they hand to an
@@ -138,7 +147,7 @@ export interface AiToolCharge {
   /** The request is being SENT to the provider: the call is paid for from here on. */
   markConsumed(): void;
   /** Settle once: refund unless consumed, and record the tokens the provider reported. */
-  settle(usage: { inputTokens: number; outputTokens: number; cachedInputTokens: number } | undefined): void;
+  settle(usage: AITokenUsage | undefined): void;
 }
 
 /**

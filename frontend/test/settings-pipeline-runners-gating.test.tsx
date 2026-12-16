@@ -38,7 +38,7 @@ jest.mock('@/hooks/useFeatures', () => ({
   useFeatures: () => ({
     isEnabled: (f: string) => mockFeatures.has(f), features: [...mockFeatures], isLoaded: true, isSuperAdmin: false, canReachBilling: false,
     supportAlias: '', supportAliases: [], deployTarget: 'aws-ec2', adminConsolesEnabled: true, tierPresets: undefined,
-    askUiMode: 'ask-agent', cliNpmPackage: 'pb-cli', cliNpmUrl: 'https://npm.example/pb-cli',
+    askAgentEnabled: true, cliNpmPackage: 'pb-cli', cliNpmUrl: 'https://npm.example/pb-cli',
   }),
 }));
 

@@ -21,6 +21,8 @@ import {
   useReportRetention, useIngestHealth, type SharedFilters, type TabDataStatus,
 } from '@/components/reports/useReportData';
 import { hasPermission } from '@/lib/auth-helpers';
+import { billingHref } from '@/lib/tabbed-pages';
+import { DAY_MS } from '@/lib/relative-time';
 
 // Only one top tab shows at a time, so each is its own chunk: the page ships the
 // shell + the active tab instead of all four report bundles up front.
@@ -40,8 +42,8 @@ const FlowTab = dynamic(() => import('@/components/reports/tabs/FlowTab').then((
  * Billing add-on that widens each window: the Retention Pack (every tier)
  * raises standard-event retention; the DORA-History pack raises DORA's.
  */
-const EXTEND_EVENT_RETENTION_HREF = '/dashboard/usage?tab=billing&highlight=retention_pack';
-const EXTEND_DORA_RETENTION_HREF = '/dashboard/usage?tab=billing&highlight=dora_history_pack';
+const EXTEND_EVENT_RETENTION_HREF = billingHref({ highlight: 'retention_pack' });
+const EXTEND_DORA_RETENTION_HREF = billingHref({ highlight: 'dora_history_pack' });
 
 /** The absolute report ceiling — past it no pack helps, so no "extend" link. */
 const MAX_REPORT_RANGE_DAYS = 730;
@@ -84,7 +86,6 @@ const DATE_PRESETS: { label: string; days: number }[] = [
 /** Rolling window of `days` calendar days ending (and including) today. */
 const presetRange = (days: number) => localDaysBack(days - 1);
 
-const DAY_MS = 86_400_000;
 
 /** `YYYY-MM-DD` as a calendar-day number (UTC epoch days: no DST, no zone). */
 function dayNumber(s: string): number {

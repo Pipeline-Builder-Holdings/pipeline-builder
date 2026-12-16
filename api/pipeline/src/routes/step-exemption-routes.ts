@@ -55,8 +55,9 @@ import { createAuthenticatedWithOrgRoute, withRoute } from '@pipeline-builder/ap
 import { collectPluginSteps, pluginLookupFilter } from '@pipeline-builder/pipeline-core';
 import type { PipelineStepExemption } from '@pipeline-builder/pipeline-data';
 import { Router, type RequestHandler } from 'express';
+import { findOwnPipeline } from '../helpers/own-pipeline.js';
 import { resolveContractPlugin, type ResolvedContractPlugin } from '../helpers/plugin-contract-check.js';
-import { pipelineService } from '../services/pipeline-service.js';
+import { DAY_MS } from '../helpers/time.js';
 import {
   activeStepExemptions, approvalContext, notifyDecided, notifyRequested, notifyRevoked, recheckSoleMemberApprovals, stepExemptionMetrics,
 } from '../services/step-exemption-effects.js';
@@ -64,14 +65,8 @@ import { StepExemptionExistsError, stepExemptionStore, type OrgStepExemptionFilt
 
 export { setApprovalContextFetchForTests } from '../services/step-exemption-effects.js';
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 // -- helpers -----------------------------------------------------------------------
-
-async function findOwnPipeline(id: string, orgId: string) {
-  const pipeline = await pipelineService.findById(id, orgId);
-  return pipeline && pipeline.orgId === orgId ? pipeline : null;
-}
 
 type OwnPipeline = NonNullable<Awaited<ReturnType<typeof findOwnPipeline>>>;
 

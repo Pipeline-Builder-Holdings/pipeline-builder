@@ -56,7 +56,7 @@ import { orgScope } from './query-scope.js';
 import { bucketSeries, num, safeTz, securityRead, type SecurityBucket, type SecurityScope } from './security.js';
 import { periodBucket, assertReportInterval } from './sql-helpers.js';
 import { anyText, resultRows } from '../../database/pg-result.js';
-import { runWithTenantContext, withTenantTxRead } from '../../database/tenancy.js';
+import { runAsSysadminRead, withTenantTxRead } from '../../database/tenancy.js';
 
 /** The org + window every Delivery read takes. */
 export type DeliveryScope = SecurityScope;
@@ -297,7 +297,7 @@ export async function getRunnerReliability(
   const usedIds = scoped.perRunner.map((r) => String(r.runner_id));
   const inScope = new Set(ids.map((i) => i.toLowerCase()));
   const sharedBy = [...new Set((opts.sharedByOrgIds ?? []).filter((o) => o && !inScope.has(o.toLowerCase())))];
-  const meta = await runWithTenantContext({ isSuperAdmin: true }, () => withTenantTxRead(async (tx) => resultRows<Record<string, unknown>>(
+  const meta = await runAsSysadminRead(() => withTenantTxRead(async (tx) => resultRows<Record<string, unknown>>(
     await tx.execute(sql`
       SELECT id::text AS id, org_id, label, share_with_teams, health, status, consecutive_failures, last_delivery_at
       FROM pipeline_runners

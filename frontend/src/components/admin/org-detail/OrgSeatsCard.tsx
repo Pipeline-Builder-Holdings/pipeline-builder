@@ -15,6 +15,7 @@ import { useFormState } from '@/hooks/useFormState';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
 import { StepUpModal } from '@/components/admin/StepUpModal';
 import type { OrganizationDetail } from '@/lib/api/domains/organizations-lifecycle';
+import { adminOrgHref } from '@/lib/admin-org-href';
 
 /**
  * Pooled account seat usage plus the sysadmin seat-limit override.
@@ -121,10 +122,10 @@ export function OrgSeatsCard({
           Seat usage unavailable — the seat service didn&apos;t respond.
         </p>
       )}
-      {isTeam && (
+      {org.parentOrgId && (
         <p className="text-xs text-fg-muted pt-2">
           This is a team: its seats are its account&apos;s, and the cap is set on{' '}
-          <Link href={`/dashboard/admin/orgs/${org.parentOrgId}`} className="action-link">
+          <Link href={adminOrgHref(org.parentOrgId)} className="action-link">
             {org.parentOrgName ?? 'the parent organization'}
           </Link>.
         </p>

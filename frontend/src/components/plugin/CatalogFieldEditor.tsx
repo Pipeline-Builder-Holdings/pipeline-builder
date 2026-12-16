@@ -38,7 +38,48 @@ export function catalogDisplayValue(field: PluginCatalogField, value: unknown): 
   return catalogValueToText(field, value);
 }
 
-const LONG_FIELDS: ReadonlySet<PluginCatalogField> = new Set(['description', 'changelog', 'readme']);
+/**
+ * One catalog field's input, by its editor kind (`CATALOG_FIELD_EDITOR`): a
+ * textarea, the category select, or a text input. A stored category the list
+ * no longer names stays selectable, so the select never misreports the value.
+ * The id / aria / class props a wrapping `FormField` injects reach the control.
+ */
+export function CatalogFieldInput({ field, value, onChange, disabled, rows, isCategoryDisabled, ...control }: {
+  id?: string;
+  className?: string;
+  'aria-invalid'?: boolean;
+  'aria-describedby'?: string;
+  field: PluginCatalogField;
+  value: string;
+  onChange: (value: string) => void;
+  disabled: boolean;
+  /** Textarea height. */
+  rows: number;
+  /** Category options the caller refuses (an option is never hidden, only disabled). */
+  isCategoryDisabled?: (category: string) => boolean;
+}) {
+  const kind = CATALOG_FIELD_EDITOR[field];
+  if (kind === 'textarea') {
+    return <Textarea {...control} value={value} onChange={(e) => onChange(e.target.value)} rows={rows} disabled={disabled} />;
+  }
+  if (kind === 'select') {
+    return (
+      <Select {...control} value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled}>
+        <option value="" disabled={isCategoryDisabled?.('')}>— None —</option>
+        {PLUGIN_CATEGORIES.map((c) => <option key={c} value={c} disabled={isCategoryDisabled?.(c)}>{CATEGORY_DISPLAY_NAMES[c]}</option>)}
+        {value && !(PLUGIN_CATEGORIES as readonly string[]).includes(value) && (
+          <option value={value} disabled={isCategoryDisabled?.(value)}>{value}</option>
+        )}
+      </Select>
+    );
+  }
+  return (
+    <Input
+      {...control} type="text" value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled}
+      placeholder={kind === 'keywords' ? 'keyword1, keyword2, keyword3' : undefined}
+    />
+  );
+}
 
 interface CatalogFieldEditorProps {
   /** The detected fields; `null` while they are still being read (no list, no Accept all). */
@@ -170,7 +211,7 @@ export function CatalogFieldEditor({
 
                 {!isEditing && (
                   text ? (
-                    LONG_FIELDS.has(f.field) ? (
+                    CATALOG_FIELD_EDITOR[f.field] === 'textarea' ? (
                       <pre className="text-xs text-fg-muted whitespace-pre-wrap break-words max-h-24 overflow-y-auto font-sans">{text}</pre>
                     ) : (
                       <p className="text-sm text-fg-muted break-words">{text}</p>
@@ -193,19 +234,10 @@ export function CatalogFieldEditor({
                 {isEditing && (
                   <div className="space-y-2">
                     <FormField label={`New ${label.toLowerCase()}`} error={draftError ?? undefined} hint={CATALOG_FIELD_HINTS[f.field]}>
-                      {CATALOG_FIELD_EDITOR[f.field] === 'textarea' ? (
-                        <Textarea value={draft} onChange={(e) => setDraft(e.target.value)} rows={f.field === 'description' ? 3 : 6} disabled={disabled} />
-                      ) : CATALOG_FIELD_EDITOR[f.field] === 'select' ? (
-                        <Select value={draft} onChange={(e) => setDraft(e.target.value)} disabled={disabled}>
-                          <option value="">— None —</option>
-                          {PLUGIN_CATEGORIES.map((c) => <option key={c} value={c}>{CATEGORY_DISPLAY_NAMES[c]}</option>)}
-                        </Select>
-                      ) : (
-                        <Input
-                          type="text" value={draft} onChange={(e) => setDraft(e.target.value)} disabled={disabled}
-                          placeholder={CATALOG_FIELD_EDITOR[f.field] === 'keywords' ? 'keyword1, keyword2' : undefined}
-                        />
-                      )}
+                      <CatalogFieldInput
+                        field={f.field} value={draft} onChange={setDraft} disabled={disabled}
+                        rows={f.field === 'description' ? 3 : 6}
+                      />
                     </FormField>
                     <div className="flex justify-end gap-2">
                       <Button variant="secondary" size="xs" onClick={() => setEditing(null)}>Cancel</Button>

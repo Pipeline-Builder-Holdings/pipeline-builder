@@ -70,7 +70,7 @@ describe('BillingDashboard', () => {
     // Net total $68.00 surfaces on a stat card.
     expect(screen.getAllByText('$68.00').length).toBeGreaterThan(0);
     expect(screen.getByText('Invoices')).toBeInTheDocument();
-    expect(screen.getByText('paid')).toBeInTheDocument();
+    expect(await screen.findByText('paid')).toBeInTheDocument();
   });
 
   it('a single-currency account shows one set of totals, with no currency heading', async () => {
@@ -110,6 +110,16 @@ describe('BillingDashboard', () => {
     await waitFor(() => expect(getBillingSummary).toHaveBeenCalled());
     expect(container).toBeEmptyDOMElement();
     expect(screen.queryByText('Amounts billed')).not.toBeInTheDocument();
+    // Nothing to show, so no invoice page is read either.
+    expect(listBillingInvoices).not.toHaveBeenCalled();
+  });
+
+  it('shows the invoice table loading, not "No invoices", while the first page loads', async () => {
+    getBillingSummary.mockResolvedValue(summary(1));
+    listBillingInvoices.mockReturnValue(new Promise(() => {}));
+    render(<BillingDashboard />);
+    await screen.findByText('Invoices');
+    expect(screen.queryByText('No invoices')).not.toBeInTheDocument();
   });
 
   it('renders the cost-by-team table when the org parents teams', async () => {

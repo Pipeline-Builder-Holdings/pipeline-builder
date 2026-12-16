@@ -8,13 +8,6 @@ import type { MessageSentBy } from '@pipeline-builder/api-core';
 import type { MessageAttachmentUsage } from '@/types/storage-cleanup';
 import type { ApiResponse, CannedResponse, Message, MessageAttachment, MessageType, MessagePriority, SupportCaseNote, SupportCaseSummary, SupportQueueRow } from '@/types';
 
-/**
- * Fresh idempotency key for a mutation. The message service runs POST
- * /messages + /:id/reply through the shared idempotency middleware, which
- * dedupes retries carrying the SAME `Idempotency-Key`. Generating one per send
- * makes a request that is transparently retried (e.g. the api-core 401→refresh
- * recursion, which reuses the same headers) land as ONE message instead of two.
- */
 /** One org the compose picker may offer (from `GET /messages/recipients/orgs`). */
 export interface RecipientOrg {
   orgId: string;
@@ -23,6 +16,13 @@ export interface RecipientOrg {
   isTeam: boolean;
 }
 
+/**
+ * Fresh idempotency key for a mutation. The message service runs POST
+ * /messages + /:id/reply through the shared idempotency middleware, which
+ * dedupes retries carrying the SAME `Idempotency-Key`. Generating one per send
+ * makes a request that is transparently retried (e.g. the api-core 401→refresh
+ * recursion, which reuses the same headers) land as ONE message instead of two.
+ */
 function newIdempotencyKey(): string {
   return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
@@ -303,17 +303,6 @@ export function messagesApi(core: ApiCore) {
     },
 
     /**
-     * THE STAFF QUEUE: open cases across all tenants, longest-waiting first.
-     *
-     * Staff-only (`requireSystemAdmin`), and the one support read with no org
-     * scope — `messages:read` is held by ordinary members in every tenant, so a
-     * permission gate here would be a cross-tenant leak.
-     *
-     * `waitingSeconds` is RESPONSE age: elapsed time minus time spent awaiting
-     * the customer. Sorting on `createdAt` instead would put a case the customer
-     * sat on above one that has been with us the whole time.
-     */
-    /**
      * Staff-only notes on a case. Never rendered to a tenant — the server gates
      * all three note routes on system-admin, and the notes live in their own
      * table precisely so no tenant read path can reach them by omission.
@@ -408,7 +397,19 @@ export function messagesApi(core: ApiCore) {
       };
     },
 
-    /** The staff queue, longest-waiting first; paged like {@link getSupportCases}. */
+    /**
+     * THE STAFF QUEUE: open cases across all tenants, longest-waiting first.
+     *
+     * Staff-only (`requireSystemAdmin`), and the one support read with no org
+     * scope — `messages:read` is held by ordinary members in every tenant, so a
+     * permission gate here would be a cross-tenant leak.
+     *
+     * `waitingSeconds` is RESPONSE age: elapsed time minus time spent awaiting
+     * the customer. Sorting on `createdAt` instead would put a case the customer
+     * sat on above one that has been with us the whole time.
+     *
+     * Paged like {@link getSupportCases}.
+     */
     getSupportQueue: async (page: SupportCasePageQuery = {}) => {
       return core.request<ApiResponse<{ cases: SupportQueueRow[]; hasMore: boolean; nextCursor?: string }>>(
         `/api/messages/support/queue${supportCasePageQs(page)}`,

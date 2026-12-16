@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { DEFAULT_LEADER_LOCK_TTL_MS, envInt, MAX_TIMER_MS, envStr } from '@pipeline-builder/api-core';
+import { DEFAULT_LEADER_LOCK_TTL_MS, envBool, envInt, MAX_TIMER_MS, envStr } from '@pipeline-builder/api-core';
 
 /**
  * The message service's operator-tunable settings, in one place.
@@ -63,6 +63,12 @@ interface AppConfig {
     lockTtlMs: number;
     startupDelayMs: number;
   };
+  offersSentiment: {
+    /** `OFFERS_SENTIMENT_ENABLED`: the support-text frustration read at all. Read per call. */
+    readonly enabled: boolean;
+    /** `OFFERS_SENTIMENT_MAX_PER_HOUR`: model calls per clock hour, fleet-wide with Redis. Read per call. */
+    readonly maxPerHour: number;
+  };
 }
 
 /**
@@ -106,5 +112,9 @@ export const config: AppConfig = {
     batchSize: envInt('ONCALL_SWEEP_BATCH_SIZE', 100, { min: 1 }),
     lockTtlMs: envInt('ONCALL_SWEEP_LOCK_TTL_MS', DEFAULT_LEADER_LOCK_TTL_MS, { min: 1000, max: MAX_TIMER_MS }),
     startupDelayMs: envInt('ONCALL_SWEEP_STARTUP_DELAY_MS', 60_000, { min: 0, max: MAX_TIMER_MS }),
+  },
+  offersSentiment: {
+    get enabled() { return envBool('OFFERS_SENTIMENT_ENABLED', true); },
+    get maxPerHour() { return envInt('OFFERS_SENTIMENT_MAX_PER_HOUR', 200, { min: 1 }); },
   },
 };

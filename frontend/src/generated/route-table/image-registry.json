@@ -19,7 +19,14 @@
     "stepUp": false,
     "stepUpMethods": [],
     "minAssurance": 2,
-    "conditionalGates": [],
+    "conditionalGates": [
+      {
+        "when": "it runs a real sweep, not a dry run",
+        "stepUp": true,
+        "stepUpMethods": [],
+        "minAssurance": 0
+      }
+    ],
     "features": [],
     "scopes": [],
     "audit": [
@@ -152,7 +159,7 @@
     "servicePrincipal": false,
     "dynamicAuthz": [],
     "internalCallers": [],
-    "stepUp": false,
+    "stepUp": true,
     "stepUpMethods": [],
     "minAssurance": 2,
     "conditionalGates": [],
@@ -237,7 +244,8 @@
       "checked": [
         "apiCalls"
       ]
-    }
+    },
+    "maxAge": 900
   },
   {
     "method": "GET",

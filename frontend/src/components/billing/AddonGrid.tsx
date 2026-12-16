@@ -13,6 +13,7 @@ import { sellableTiers, tierAvailabilityLabel } from '@/lib/addon-tiers';
 import { TIER_META } from '@/lib/tiers';
 import type { Bundle, BillingInterval, ComboDiscount } from '@/types';
 import { quotaPackUnit } from '@pipeline-builder/api-core/quota-catalog';
+import { intervalUnit } from './helpers';
 
 /** Where an AWS Marketplace buyer manages the subscription that owns their add-ons. */
 const AWS_MARKETPLACE_LIBRARY_URL = 'https://aws.amazon.com/marketplace/library';
@@ -26,25 +27,14 @@ function packNoun(name: string): string {
 }
 
 /**
- * Packs whose grant reads better in its OWN unit than as a pack count.
- *
- * Every other pack's quantity is already the number you mean — `seat` grants 1
- * seat, so typing 8 means 8 seats. Storage does not: its grant is 10 GB, so the
- * field asked for "6" to mean 60 GB, which is the one number nobody has in mind.
- *
- * `per` converts the grant into the displayed unit. Adding API (+25k calls) or
- * AI (+100 calls) is one entry each — left out deliberately, because those have
- * no natural unit the way GB does, and "1 pack of calls" already reads fine.
- *
- * The unit now comes from api-core's quota catalog (`quotaPackUnit`), not a map
- * here. It had exactly one member, so storage got a GB step and every other
- * dimension got a bare pack count — not a decision anyone revisited, just the
- * one entry somebody needed. A dimension declares its own unit, or declares
- * none and gets pack counts.
- */
-
-/**
  * The unit to type this pack in, or null to type pack COUNTS.
+ *
+ * Some packs read better in their OWN unit than as a pack count. A seat pack's
+ * quantity is already the number you mean (typing 8 means 8 seats); storage's
+ * is not — its grant is 10 GB, so a bare count asked for "6" to mean 60 GB. The
+ * unit comes from api-core's quota catalog (`quotaPackUnit`): a dimension
+ * declares its own unit (`per` converts the grant into it), or declares none
+ * and gets pack counts.
  *
  * Derived from the bundle's own `grants`, never a hardcoded 10: the grant is
  * env-overridable (`BILLING_BUNDLE_STORAGE_PACK_GRANT`), so a deployment that
@@ -111,8 +101,8 @@ function PackQuantityEntry({ bundle, qty, interval, disabled, requestAddonChange
   const valid = Number.isFinite(parsed) && parsed >= 0 && !overMax && !offStep;
   const target = valid ? packs : qty;
   const delta = target - qty;
-  const unit = interval === 'annual' ? bundle.prices.annual : bundle.prices.monthly;
-  const per = interval === 'annual' ? 'yr' : 'mo';
+  const unit = bundle.prices[interval];
+  const per = intervalUnit(interval).short;
   const noun = packNoun(bundle.name);
   const tiers = (bundle.volumeTiers ?? [])
     .map((t) => `${t.minQuantity}+: ${t.discountPercent}% off`)
@@ -191,14 +181,14 @@ function PackQuantityEntry({ bundle, qty, interval, disabled, requestAddonChange
           is unstyled, ignores dark mode, and renders the price as plain text. */}
       {confirming && (
         <ConfirmDialog
-          title={target < qty ? `Reduce ${noun}?` : `Set ${noun} to ${target}?`}
-          confirmLabel={target < qty ? `Reduce to ${target}` : `Set to ${target}`}
+          title={target < qty ? `Reduce ${noun}?` : `Set ${noun} to ${amt(target)}?`}
+          confirmLabel={target < qty ? `Reduce to ${amt(target)}` : `Set to ${amt(target)}`}
           tone={target < qty ? 'danger' : 'primary'}
           onCancel={() => setConfirming(false)}
           onConfirm={() => { setConfirming(false); commit(); }}
         >
           <p>
-            {noun}: <span className="tabular-nums">{qty} → {target}</span>
+            {noun}: <span className="tabular-nums">{amt(qty)} → {amt(target)}</span>
           </p>
           {target < qty ? (
             <p className="text-danger">
@@ -298,10 +288,10 @@ export function AddonGrid({
       if (!combo.bundleIds.includes(bundleId) || addonQty(bundleId) >= minQty(combo, bundleId)) continue;
       const others = combo.bundleIds.filter((id) => id !== bundleId);
       if (others.length === 0 || !others.every((id) => addonQty(id) >= minQty(combo, id))) continue;
-      const save = billingInterval === 'annual' ? combo.savings.annual : combo.savings.monthly;
+      const save = combo.savings[billingInterval];
       if (save > 0 && (!best || save > best.save)) best = { name: combo.name, save, currency: combo.currency };
     }
-    return best ? `Completes the ${best.name} — save ${formatCents(best.save, best.currency)}/${billingInterval === 'annual' ? 'yr' : 'mo'}` : null;
+    return best ? `Completes the ${best.name} — save ${formatCents(best.save, best.currency)}/${intervalUnit(billingInterval).short}` : null;
   };
   // Deep-link target for `?highlight=<key>`: match a bundle by the feature it
   // grants (e.g. `advanced_reporting`), OR directly by bundle id / name — so a
@@ -349,7 +339,7 @@ export function AddonGrid({
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {orderedBundles.map((b) => {
           const qty = addonQty(b.id);
-          const price = billingInterval === 'annual' ? b.prices.annual : b.prices.monthly;
+          const price = b.prices[billingInterval];
           const features = featureLabels(b.features);
           const nudge = comboNudge(b.id);
           const isHighlighted = b.id === highlightedId;
@@ -368,7 +358,7 @@ export function AddonGrid({
               <div className="flex items-start justify-between">
                 <h3 className="font-medium text-fg">{b.name}</h3>
                 <span className="text-sm text-fg-muted whitespace-nowrap">
-                  {formatCents(price, b.currency)}/{billingInterval === 'annual' ? 'yr' : 'mo'}{b.stackable ? ' ea' : ''}
+                  {formatCents(price, b.currency)}/{intervalUnit(billingInterval).short}{b.stackable ? ' ea' : ''}
                 </span>
               </div>
               <p className="text-sm text-fg-muted mt-1 flex-1">{b.description}</p>

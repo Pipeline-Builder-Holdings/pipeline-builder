@@ -11,7 +11,7 @@ jest.mock('child_process', () => ({
   }),
 }));
 
-import { resolveInitMode } from '../src/commands/provision-steps.js';
+import { resolveAdminEnv, resolveInitMode } from '../src/commands/provision-steps.js';
 
 describe('resolveInitMode', () => {
   it('defaults to auto when nothing is passed', () => {
@@ -36,5 +36,36 @@ describe('resolveInitMode', () => {
     // that isn't a string falls through to the default.
     expect(resolveInitMode({ init: false } as { init?: unknown })).toBe('auto');
     expect(resolveInitMode({ init: undefined })).toBe('auto');
+  });
+});
+
+describe('resolveAdminEnv', () => {
+  const pw = 'p'.repeat(16);
+  const noStdin = async (): Promise<string> => {
+    throw new Error('stdin must not be read');
+  };
+
+  it('warns when the password comes from --admin-password', async () => {
+    const warnings: string[] = [];
+    const env = await resolveAdminEnv({ adminEmail: 'a@b.c', adminPassword: pw }, {}, noStdin, (m) => warnings.push(m));
+    expect(env).toEqual({ PLATFORM_IDENTIFIER: 'a@b.c', PLATFORM_PASSWORD: pw });
+    expect(warnings.join(' ')).toMatch(/shell history/);
+  });
+
+  it('forwards PLATFORM_PASSWORD from the environment when no flag is given, without a warning', async () => {
+    const warnings: string[] = [];
+    const env = await resolveAdminEnv({}, { PLATFORM_PASSWORD: pw }, noStdin, (m) => warnings.push(m));
+    expect(env).toEqual({ PLATFORM_PASSWORD: pw });
+    expect(warnings).toEqual([]);
+  });
+
+  it('reads the first line of stdin for --admin-password-stdin', async () => {
+    const env = await resolveAdminEnv({ adminPasswordStdin: true }, { PLATFORM_PASSWORD: 'other' }, async () => `${pw}\n`, () => undefined);
+    expect(env.PLATFORM_PASSWORD).toBe(pw);
+  });
+
+  it('refuses both flags at once, and an empty stdin', async () => {
+    await expect(resolveAdminEnv({ adminPassword: pw, adminPasswordStdin: true }, {}, noStdin, () => undefined)).rejects.toThrow(/not both/);
+    await expect(resolveAdminEnv({ adminPasswordStdin: true }, {}, async () => '\n', () => undefined)).rejects.toThrow(/empty/);
   });
 });

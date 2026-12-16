@@ -12,6 +12,7 @@ import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
 import type { ComplianceRule, RuleTarget } from '@/types/compliance';
 import { SeverityBadge } from './SeverityBadge';
+import { ruleFieldLabel } from './ruleFieldLabel';
 import { InheritedBadge } from './InheritedBadge';
 import { LoadingSpinner } from '@/components/ui/Loading';
 import { StatusPill } from '@/components/ui/StatusPill';
@@ -107,7 +108,7 @@ const ENFORCED_RULE_COLUMNS: Column<ComplianceRule>[] = [
     id: 'field',
     header: 'Field',
     cellClassName: 'text-sm text-fg-muted font-mono',
-    render: (rule) => rule.field || (rule.conditions ? `${rule.conditions.length} conditions` : '-'),
+    render: (rule) => ruleFieldLabel(rule),
   },
   {
     id: 'priority',

@@ -44,23 +44,11 @@ import { findLeg, legsFor, type CascadeDelivery } from './cascade-legs.js';
 import { config } from '../config/index.js';
 import { recordAuditEvent } from '../helpers/audit.js';
 import CascadeOutbox, { type CascadeKind, type CascadeLegStatus, type CascadeOutboxData } from '../models/cascade-outbox.js';
-import { incCounter } from '../observability/metrics.js';
+import { countBestEffort } from '../observability/count.js';
 
 const logger = createLogger('cascade-outbox');
 
 const LOCK_KEY = leaderLockKey('platform', 'cascade-outbox');
-
-/**
- * Count, never throw: `incCounter` raises when the metrics registry is not
- * wired, and a dispatcher whose bookkeeping can fail would strand the pass.
- */
-function count(name: string, labels: Record<string, string>): void {
-  try {
-    incCounter(name, labels);
-  } catch {
-    // The log line next to every call still carries the event.
-  }
-}
 
 /** `lastError` is a diagnostic, not a log: bound it. */
 const LAST_ERROR_MAX = 500;
@@ -198,7 +186,7 @@ export async function dispatchCascadeOutbox(
         { $set: { status: 'done', attempts, completedAt: doneAt, lastError: null, lastStatusCode: delivery.statusCode ?? null } },
       );
       result.delivered += 1;
-      count('platform_cascade_delivery_total', { service: leg.service, kind: leg.kind, result: 'delivered' });
+      countBestEffort('platform_cascade_delivery_total', { service: leg.service, kind: leg.kind, result: 'delivered' });
       logger.info('Cascade leg delivered', { kind: leg.kind, subjectId: leg.subjectId, service: leg.service, attempts });
       continue;
     }
@@ -234,7 +222,7 @@ export async function dispatchCascadeOutbox(
       continue;
     }
     result.retried += 1;
-    count('platform_cascade_delivery_total', { service: leg.service, kind: leg.kind, result: 'retried' });
+    countBestEffort('platform_cascade_delivery_total', { service: leg.service, kind: leg.kind, result: 'retried' });
     logger.warn('Cascade leg failed; retrying with backoff', {
       kind: leg.kind, subjectId: leg.subjectId, service: leg.service, attempts, nextAttemptAt, error: lastError,
     });
@@ -262,7 +250,7 @@ async function deliver(leg: Pick<CascadeOutboxData, 'kind' | 'service' | 'subjec
  * is already marked `dead`, and a throwing handler would fail the pass.
  */
 function deadLetter(leg: Pick<CascadeOutboxData, 'kind' | 'service' | 'subjectId'>, attempts: number, lastError: string, statusCode?: number): void {
-  count('platform_cascade_dead_total', { service: leg.service, kind: leg.kind });
+  countBestEffort('platform_cascade_dead_total', { service: leg.service, kind: leg.kind });
   logger.error('Cascade leg DEAD — retries exhausted; the subject\'s data remains in the owning service', {
     kind: leg.kind, subjectId: leg.subjectId, service: leg.service, attempts, lastError, statusCode,
   });

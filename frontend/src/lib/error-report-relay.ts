@@ -77,6 +77,49 @@ export function createRelayLimiter(maxPerWindow = 120, windowMs = 60_000, now: (
 
 export type RelayOutcome = 'disabled' | 'invalid' | 'rate_limited' | 'forwarded' | 'failed';
 
+/** One window's relay outcomes, as logged by {@link createRelayStats}. */
+export interface RelayWindowStats {
+  event: 'client_error_relay';
+  forwarded: number;
+  rate_limited: number;
+  failed: number;
+  invalid: number;
+  windowMs: number;
+}
+
+/**
+ * Per-process counts of relay outcomes, logged once per window — and only for a
+ * window that DROPPED something (rate-limited, or the collector failed).
+ *
+ * Without it the cap and a broken collector leave no trace: an error storm, or
+ * a CSP regression flooding `report-to`, is silently cut to 120 a minute, and an
+ * operator cannot tell "no errors" from "we dropped 95% of them". A quiet,
+ * healthy window logs nothing.
+ *
+ * The window closes lazily, on the first outcome recorded after it ends: a
+ * window that dropped reports is by definition a busy one, so the next report
+ * is never far behind.
+ */
+export function createRelayStats(
+  log: (line: RelayWindowStats) => void = (line) => console.warn(JSON.stringify(line)),
+  windowMs = 60_000,
+  now: () => number = Date.now,
+) {
+  let windowStart = now();
+  const counts = { forwarded: 0, rate_limited: 0, failed: 0, invalid: 0 };
+  const flush = () => {
+    if (counts.rate_limited > 0 || counts.failed > 0) {
+      log({ event: 'client_error_relay', ...counts, windowMs });
+    }
+    counts.forwarded = 0; counts.rate_limited = 0; counts.failed = 0; counts.invalid = 0;
+  };
+  return (outcome: RelayOutcome): void => {
+    const t = now();
+    if (t - windowStart >= windowMs) { flush(); windowStart = t; }
+    if (outcome !== 'disabled') counts[outcome] += 1;
+  };
+}
+
 /**
  * Forward one report. Never throws — a broken collector must not turn into an
  * error on the page that is already reporting an error.

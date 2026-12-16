@@ -124,21 +124,13 @@ export type AssuranceLevel = 1 | 2;
 // NOTE: `seats` is intentionally NOT here. It's a tier limit (PlanTierLimits)
 // enforced by comparing the org's LIVE member count at invite time — not an
 // incrementing per-period counter like the consumable quotas below.
-export type QuotaType =
-  | 'plugins' | 'pipelines' | 'apiCalls' | 'automationCalls' | 'aiCalls' | 'storageBytes'
-  | 'cpuCredits'
-  | 'dashboards' | 'alertRules' | 'alertDestinations' | 'idpConfigs'
-  | 'listings';
-
-/**
- * Valid quota type values.
- */
 export const VALID_QUOTA_TYPES = [
   'plugins', 'pipelines', 'apiCalls', 'automationCalls', 'aiCalls', 'storageBytes',
   'cpuCredits',
   'dashboards', 'alertRules', 'alertDestinations', 'idpConfigs',
   'listings',
 ] as const;
+export type QuotaType = (typeof VALID_QUOTA_TYPES)[number];
 
 /**
  * Human label for each quota type, singular — the one spelling every 429 body,

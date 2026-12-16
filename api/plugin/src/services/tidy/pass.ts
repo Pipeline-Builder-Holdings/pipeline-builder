@@ -62,17 +62,19 @@ import { imageMarginalBytes } from '../storage-reclaim.js';
 
 const logger = createLogger('plugin-tidy');
 
-export const TIDY_VERSIONS_COUNTER = 'plugin_tidy_versions_total';
-export const TIDY_SKIPPED_COUNTER = 'plugin_tidy_skipped_total';
-export const TIDY_FAILED_COUNTER = 'plugin_tidy_failed_total';
+const TIDY_VERSIONS_COUNTER = 'plugin_tidy_versions_total';
+const TIDY_SKIPPED_COUNTER = 'plugin_tidy_skipped_total';
+const TIDY_FAILED_COUNTER = 'plugin_tidy_failed_total';
 
 /** Versions named in one digest's text (the rest are counted). */
 const DIGEST_MAX_LINES = 100;
 
-/** What the run did with one version (absent in a dry run). */
+/** What the run did with one version (absent in a dry run).
+ * @public Paired with its frontend copy in frontend/test/wire-type-drift.test.ts. */
 export type TidyAction = 'warned' | 'deactivated' | 'retired' | 'reactivated' | 'cleared' | 'refused' | 'failed';
 
-/** One version in a tidy report (`fresh` versions are left out). */
+/** One version in a tidy report (`fresh` versions are left out).
+ * @public Paired with its frontend copy in frontend/test/wire-type-drift.test.ts. */
 export interface TidyVersionEntry {
   pluginId: string;
   name: string;
@@ -95,6 +97,7 @@ export interface TidyVersionEntry {
   error?: string;
 }
 
+/** @public Paired with its frontend copy in frontend/test/wire-type-drift.test.ts. */
 export interface TidyTotals {
   warn: number;
   warnQueued: number;
@@ -247,10 +250,10 @@ function buildReport(orgId: string, settings: TidySettings, now: Date, dryRun: b
 }
 
 /** The keep link a digest gives each version. */
-export const keepUrl = (pluginId: string): string => `${frontendBaseUrl()}/dashboard/plugins?tidyKeep=${encodeURIComponent(pluginId)}`;
+const keepUrl = (pluginId: string): string => `${frontendBaseUrl()}/dashboard/plugins?tidyKeep=${encodeURIComponent(pluginId)}`;
 
 /** The digest one org gets (N41). */
-export function renderDigest(settings: TidySettings, entries: readonly TidyVersionEntry[]): { subject: string; text: string } {
+function renderDigest(settings: TidySettings, entries: readonly TidyVersionEntry[]): { subject: string; text: string } {
   const n = entries.length;
   const on = settings.autoTidy === 'on';
   const lines = entries.slice(0, DIGEST_MAX_LINES).map((e) => {
@@ -421,7 +424,7 @@ async function tidyOrg(orgId: string, now: Date, opts: { dryRun: boolean; measur
  * unmeasured: well inside the server's 25s request deadline, leaving the rest
  * for the org's own reads.
  */
-export const TIDY_PREVIEW_MEASURE_TIMEOUT_MS = 8_000;
+const TIDY_PREVIEW_MEASURE_TIMEOUT_MS = 8_000;
 
 /** The preview: one org's dry run, with the bytes tidying would free. Works whatever the operator switch says. */
 export async function tidyPreview(orgId: string, opts: { now?: Date; measureTimeoutMs?: number } = {}): Promise<TidyOrgReport> {

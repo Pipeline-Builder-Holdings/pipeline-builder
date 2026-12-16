@@ -21,7 +21,9 @@ import { StepUpModal } from '@/components/admin/StepUpModal';
 import { useFormState } from '@/hooks/useFormState';
 import { useMutation } from '@/hooks/useMutation';
 import { ORG_SLUG_FIXED_HINT } from '@/lib/org-slug';
-import { TIER_KEYS, getTierMeta } from '@/lib/tiers';
+import { ORG_NAME_MAX_LENGTH, ORG_NAME_MIN_LENGTH } from '@/lib/constants';
+import { getTierMeta } from '@/lib/tiers';
+import { tierPickerOptions } from '@/components/organizations/ChangeTierDialog';
 import type { OrganizationDetail } from '@/lib/api/domains/organizations-lifecycle';
 import type { PlanTier } from '@/types';
 
@@ -52,9 +54,8 @@ export function OrgIdentityCard({
   /** Jump to the member roster tab. */
   onShowMembers: () => void;
 }) {
-  // Rename and re-tier are `orgs:manage`; this page is `orgs:read`. See
-  // `OrgOperationsCard` for why the two part company — four of the five job
-  // Roles hold the read alone, and both controls here answered 403 for them.
+  // Rename and re-tier are `orgs:manage`; this page is `orgs:read`, which four
+  // of the five job Roles hold alone (see `OrgOperationsCard`).
   const { can } = useAuthGuard();
   const mayManage = can('orgs:manage');
   const toast = useToast();
@@ -68,10 +69,7 @@ export function OrgIdentityCard({
 
   const currentTier: PlanTier = org.tier ?? 'developer';
   const isTeam = !!org.parentOrgId;
-  // `unlimited` is what every org is on when billing is disabled, and it is
-  // deliberately not purchasable — never offered, but listed while the org is
-  // on it, or the <select> would show (and submit) "Developer" instead.
-  const tierOptions: readonly PlanTier[] = TIER_KEYS.includes(currentTier) ? TIER_KEYS : [currentTier, ...TIER_KEYS];
+  const tierOptions = tierPickerOptions(currentTier);
 
   const openEdit = () => {
     setName(org.name ?? '');
@@ -85,7 +83,7 @@ export function OrgIdentityCard({
     const changes: IdentityChanges = {};
     const nextName = name.trim();
     const nextDescription = description.trim();
-    if (nextName.length < 2) { editForm.setError('Name must be at least 2 characters'); return; }
+    if (nextName.length < ORG_NAME_MIN_LENGTH) { editForm.setError(`Name must be at least ${ORG_NAME_MIN_LENGTH} characters`); return; }
     if (nextName !== org.name) changes.name = nextName;
     if (nextDescription !== (org.description ?? '')) changes.description = nextDescription;
     if (Object.keys(changes).length === 0) { editForm.setError('No changes to save'); return; }
@@ -215,7 +213,7 @@ export function OrgIdentityCard({
           <div className="space-y-4">
             <ErrorAlert message={editForm.error} />
             <FormField label="Name" id="org-name">
-              <Input id="org-name" value={name} onChange={(e) => setName(e.target.value)} disabled={editForm.loading} maxLength={100} />
+              <Input id="org-name" value={name} onChange={(e) => setName(e.target.value)} disabled={editForm.loading} maxLength={ORG_NAME_MAX_LENGTH} />
             </FormField>
             <FormField label="Slug" id="org-slug" hint={ORG_SLUG_FIXED_HINT}>
               <Input id="org-slug" value={org.slug ?? ''} readOnly />

@@ -205,14 +205,17 @@ export function chooseOffer(input: {
   const future = input.candidates.filter((c) => c.availableAt && c.availableAt > now && c.availableAt <= horizon);
 
   const bestAvailable = best(available, input.annoyanceCostCents);
-  const bestFuture = best(future, input.annoyanceCostCents);
+  const bestFutureAny = best(future, input.annoyanceCostCents);
+  // Only a POSITIVE-EV future candidate is "a better offer coming": one that
+  // would itself be refused as negative-EV when it lands vindicates no hold.
+  const bestFuture = bestFutureAny && expectedValueCents(bestFutureAny, input.annoyanceCostCents) > 0 ? bestFutureAny : null;
 
   if (!bestAvailable) {
     // Nothing offerable now. A future candidate still justifies recording a
     // HOLD rather than "no rule matched": the two are different findings, and
     // the outcome measurement asks whether holds were vindicated.
     if (bestFuture) return { chosen: null, reason: 'held_better_offer', holdUntil: bestFuture.availableAt };
-    return { chosen: null, reason: 'no_rule_matched' };
+    return { chosen: null, reason: bestFutureAny ? 'negative_ev' : 'no_rule_matched' };
   }
 
   const availableEv = expectedValueCents(bestAvailable, input.annoyanceCostCents);

@@ -24,7 +24,7 @@ import { sql } from 'drizzle-orm';
 import { orgScope, runReport } from './query-scope.js';
 import type { PluginRuntimeAggregate, PluginRuntimeFilter, PluginRuntimeStats } from './types.js';
 import { schema } from '../../database/drizzle-schema.js';
-import { runWithTenantContext, withTenantTx } from '../../database/tenancy.js';
+import { runWithTenantContext, withTenantTxRead } from '../../database/tenancy.js';
 import { drizzleRows } from '../crud-service.js';
 
 /** Window for the ecosystem aggregate (`plugin_stats.success_rate_30d`). */
@@ -58,7 +58,7 @@ export async function getPluginRuntime(
   const nameClause = filter.name !== undefined ? sql`AND e.plugin_name = ${filter.name}` : sql``;
   const publisherClause = filter.publisher !== undefined ? sql`AND ${publisherPredicate(filter.publisher)}` : sql``;
   const versionClause = filter.version !== undefined ? sql`AND e.plugin_version = ${filter.version}` : sql``;
-  const exec = () => withTenantTx((tx) => tx.execute(sql`
+  const exec = () => withTenantTxRead((tx) => tx.execute(sql`
         SELECT
           e.plugin_publisher AS "pluginPublisher",
           e.plugin_name AS "pluginName",
@@ -89,7 +89,7 @@ export async function getPluginRuntime(
  * `plugin_stats`, and `activeOrgCount30d` is only ever shown at ≥ 5.
  */
 export async function getPluginRuntimeAggregate(publisher: string, name: string): Promise<PluginRuntimeAggregate> {
-  const rows = await runWithTenantContext({ isSuperAdmin: true }, () => withTenantTx((tx) => tx.execute(sql`
+  const rows = await runWithTenantContext({ isSuperAdmin: true }, () => withTenantTxRead((tx) => tx.execute(sql`
         SELECT
           COUNT(*)::int AS "runs30d",
           (COUNT(*) FILTER (WHERE e.status = 'SUCCEEDED')::float
@@ -108,7 +108,7 @@ export async function getPluginRuntimeAggregate(publisher: string, name: string)
  * the retention horizon has been swept and no longer counts.
  */
 export async function hasVerifiedPluginUse(orgId: string, publisher: string, name: string): Promise<boolean> {
-  const rows = await runWithTenantContext({ orgId, isSuperAdmin: false }, () => withTenantTx((tx) => tx.execute(sql`
+  const rows = await runWithTenantContext({ orgId, isSuperAdmin: false }, () => withTenantTxRead((tx) => tx.execute(sql`
         SELECT EXISTS (
           SELECT 1 FROM ${schema.pipelineEvent} e
           WHERE e.org_id = ${orgId} AND ${pluginRuns} AND e.status = 'SUCCEEDED'

@@ -6,10 +6,21 @@ import '../openapi/extend-zod.js';
 import { z } from 'zod';
 import { apiCoreConfig } from '../config.js';
 import { CRITICALITY_LEVELS, LIFECYCLE_STAGES, OWNER_TYPES } from '../types/catalog-metadata.js';
+import { PIPELINE_DESCRIPTION_MAX, PIPELINE_KEYWORD_MAX_LENGTH, PIPELINE_KEYWORDS_MAX } from '../types/pipeline-naming.js';
 import { VISIBILITIES } from '../types/visibility.js';
 
 /** The shared three-rung sharing ladder — see the `Visibility` type. */
 export const VisibilitySchema = z.enum(VISIBILITIES);
+
+/**
+ * A pipeline's description and keywords ride on every list row; a pipeline
+ * template (which instantiates into one) carries the same bounds.
+ */
+export const PipelineDescriptionSchema = z.string()
+  .max(PIPELINE_DESCRIPTION_MAX, `Description must be at most ${PIPELINE_DESCRIPTION_MAX} characters`);
+export const PipelineKeywordsSchema = z.array(
+  z.string().max(PIPELINE_KEYWORD_MAX_LENGTH, `Each keyword must be at most ${PIPELINE_KEYWORD_MAX_LENGTH} characters`),
+).max(PIPELINE_KEYWORDS_MAX, `At most ${PIPELINE_KEYWORDS_MAX} keywords`);
 
 /**
  * Developer-portal catalog-metadata schemas — shared by pipeline and plugin

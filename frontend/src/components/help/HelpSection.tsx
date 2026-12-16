@@ -6,12 +6,14 @@ import { HelpTable } from './HelpTable';
 interface HelpSectionProps {
   title: string;
   blocks: ContentBlock[];
+  /** The section's element id (`topic-<topic>/<anchor>`), the target of an Ask citation. */
+  id?: string;
 }
 
 /** Renders a single titled section with its content blocks. */
-export function HelpSectionCard({ title, blocks }: HelpSectionProps) {
+export function HelpSectionCard({ title, blocks, id }: HelpSectionProps) {
   return (
-    <div className="mb-6">
+    <div id={id} className="mb-6 scroll-mt-24">
       <h4 className="text-lg font-medium text-fg mb-3">
         {title}
       </h4>

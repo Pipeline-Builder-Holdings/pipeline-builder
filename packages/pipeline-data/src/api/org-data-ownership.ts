@@ -66,7 +66,9 @@ export const ORG_DATA_OWNERSHIP: Readonly<Record<OrgDataOwner, OrgDataSlice>> = 
   'ops-center': {
     soft: [
       t(schema.dashboard, 'dashboards'),
-      t(schema.orgAlertDestination, 'org_alert_destinations'),
+      // The pending confirmation token's hash and the encrypted webhook signing
+      // secret never leave in an org export.
+      t(schema.orgAlertDestination, 'org_alert_destinations', ['verify_token_hash', 'signing_secret']),
       t(schema.orgAlertRule, 'org_alert_rules'),
     ],
     hard: [
@@ -114,7 +116,10 @@ export const ORG_DATA_OWNERSHIP: Readonly<Record<OrgDataOwner, OrgDataSlice>> = 
     ],
     hard: [
       // The org-scoped half of the ecosystem. The instance-wide directory
-      // (publishers, listings, reviews) carries no org_id and outlives the org.
+      // (publishers, listings, reviews) carries no org_id and outlives the org;
+      // the plugin service's purge leg then suspends the org's publisher
+      // (`owner_org_deleted`) and drops its queued ecosystem notifications
+      // (api/plugin services/ecosystem/org-purge.ts).
       t(schema.pluginInstall, 'plugin_installs'),
       t(schema.pluginInstallPolicy, 'plugin_install_policies'),
       t(schema.pluginAdvisoryDelivery, 'plugin_advisory_deliveries'),

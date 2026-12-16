@@ -62,9 +62,9 @@ export interface PluginSummary {
   scan?: PluginScanCaveat;
 }
 
-export type PluginTrust = 'own' | PublisherTier;
-export type PluginLifecycle = 'active' | 'paused' | 'unmaintained';
-export type PluginScanCaveat = 'unscanned' | 'stale';
+type PluginTrust = 'own' | PublisherTier;
+type PluginLifecycle = 'active' | 'paused' | 'unmaintained';
+type PluginScanCaveat = 'unscanned' | 'stale';
 
 // -- Scan standing ------------------------------------------------------------
 
@@ -89,7 +89,7 @@ export interface ScanColumns {
  * An image-less version (metadata-only, manual approval) has nothing to scan
  * and is clean. Pure.
  */
-export function scanStanding(
+function scanStanding(
   v: ScanColumns & { name: string; version: string; pluginType?: string | null },
   now: Date = new Date(),
 ): 'exclude' | 'clean' | PluginScanCaveat {
@@ -179,10 +179,19 @@ function filterPluginsByContext(plugins: PluginSummary[], terms: string[]): Plug
 async function getAvailablePlugins(orgId: string): Promise<PluginSummary[]> {
   const [rows, listings] = await Promise.all([getAvailablePluginRows(orgId), findResolvableListings(orgId)]);
   const ownNames = new Set(rows.map((r) => r.name));
+  const seenListings = new Set<string>();
   const listed: PluginSummary[] = listings
     // Never OFFER a deprecated, rescan-flagged or KEV version.
     .map((l) => ({ l, standing: scanStanding({ ...l.scan, name: l.name, version: l.version, pluginType: typeof l.spec.pluginType === 'string' ? l.spec.pluginType : null }) }))
     .filter(({ l, standing }) => !l.deprecated && standing !== 'exclude' && l.spec.pluginType !== BUILD_IMAGE)
+    // One entry per `publisher/name`: the version a reference resolves to (the
+    // first one offered), never each of its versions under the same name.
+    .filter(({ l }) => {
+      const key = `${l.publisher}/${l.name}`;
+      if (seenListings.has(key)) return false;
+      seenListings.add(key);
+      return true;
+    })
     .map(({ l, standing }) => {
       const s = l.spec;
       const record = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, never> : {});
@@ -214,7 +223,12 @@ async function getAvailablePlugins(orgId: string): Promise<PluginSummary[]> {
   return rankPlugins([...rows, ...listed]);
 }
 
-/** The org's own (and parent's shared) active plugin rows. */
+/**
+ * The org's own (and parent's shared) active plugins — ONE per `(org, name)`:
+ * the default version, else the newest offered one. Every version of a plugin
+ * as its own prompt line multiplied the prompt by the version count, and the
+ * model could not tell a stale version from the default.
+ */
 async function getAvailablePluginRows(orgId: string): Promise<PluginSummary[]> {
   // withTenantTx sets `app.org_id` — the `plugins` table is FORCE ROW LEVEL
   // SECURITY, so a bare `db.select()` runs with a null GUC and the policy drops
@@ -240,6 +254,8 @@ async function getAvailablePluginRows(orgId: string): Promise<PluginSummary[]> {
       scanFlaggedAt: schema.plugin.scanFlaggedAt,
       scanFlag: schema.plugin.scanFlag,
       scanSummary: schema.plugin.scanSummary,
+      isDefault: schema.plugin.isDefault,
+      createdAt: schema.plugin.createdAt,
     })
     .from(schema.plugin)
     .where(and(
@@ -251,38 +267,65 @@ async function getAvailablePluginRows(orgId: string): Promise<PluginSummary[]> {
       isNull(schema.plugin.yankedAt),
       notInArray(schema.plugin.lifecycle, ['deprecated', 'yanked']),
       ne(schema.plugin.pluginType, BUILD_IMAGE),
-    ))) as Array<Omit<PluginSummary, 'tier'> & ScanColumns & { orgId?: string | null; secrets?: unknown }>;
+    ))) as Array<Omit<PluginSummary, 'tier'> & ScanColumns & { orgId?: string | null; secrets?: unknown; isDefault?: boolean | null; createdAt?: Date | string | null }>;
   // The system org's shared catalog rows are the Official plugins; the rest are
   // the org's own. Flagged / KEV versions are dropped here (a jsonb `kev` count
   // is simpler to read in code than to index), unscanned / stale ones carry the caveat.
   const now = new Date();
-  return rows.flatMap(({ orgId: rowOrg, buildType, imageDigest, scannedAt, scanFlaggedAt, scanFlag, scanSummary, secrets, ...p }) => {
+  const offered = rows.flatMap(({ orgId: rowOrg, buildType, imageDigest, scannedAt, scanFlaggedAt, scanFlag, scanSummary, secrets, isDefault, createdAt, ...p }) => {
     const standing = scanStanding({ name: p.name, version: p.version, pluginType: p.pluginType, buildType, imageDigest, scannedAt, scanFlaggedAt, scanFlag, scanSummary }, now);
     if (standing === 'exclude') return [];
     return [{
-      ...p,
-      requiredSecrets: requiredSecretNames(secrets),
-      tier: rowOrg && isSystemOrgId(rowOrg) ? 'official' as const : 'own' as const,
-      lifecycle: 'active' as const,
-      ...scanCaveat(standing),
+      rowOrg,
+      isDefault: isDefault === true,
+      createdAt: createdAt ? new Date(createdAt).getTime() : 0,
+      summary: {
+        ...p,
+        requiredSecrets: requiredSecretNames(secrets),
+        tier: rowOrg && isSystemOrgId(rowOrg) ? 'official' as const : 'own' as const,
+        lifecycle: 'active' as const,
+        ...scanCaveat(standing),
+      },
     }];
   });
+  return onePerName(offered);
 }
 
 /**
- * Fetch plugins for an org and filter by detected context.
- * For prompt-based routes, extracts tech terms from the prompt text.
- * For URL-based routes, uses repo analysis results.
+ * One summary per `(org, name)` — the default version, else the newest — in
+ * the order the rows came. Pure.
+ */
+function onePerName<T>(rows: ReadonlyArray<{ rowOrg?: string | null; isDefault: boolean; createdAt: number; summary: T & { name: string } }>): T[] {
+  const best = new Map<string, (typeof rows)[number]>();
+  for (const row of rows) {
+    const key = `${row.rowOrg ?? ''}\u0000${row.summary.name}`;
+    const current = best.get(key);
+    if (!current
+      || (row.isDefault && !current.isDefault)
+      || (row.isDefault === current.isDefault && row.createdAt > current.createdAt)) {
+      best.set(key, row);
+    }
+  }
+  const kept = new Set(best.values());
+  return rows.filter((r) => kept.has(r)).map((r) => r.summary);
+}
+
+/**
+ * The plugins for one generation: those OFFERED (the org's catalog narrowed to
+ * the detected context, best-first — the prompt lists as many as its budget
+ * allows) and every one AVAILABLE (what the draft's references are checked against).
+ * For prompt-based routes, the context is the prompt's tech terms; for
+ * URL-based routes, the repository analysis.
  */
 export async function getFilteredPlugins(
   orgId: string,
   context: { prompt: string } | { languages: string[]; frameworks: string[]; projectType: string },
-): Promise<PluginSummary[]> {
+): Promise<{ plugins: PluginSummary[]; availablePlugins: PluginSummary[] }> {
   const allPlugins = await getAvailablePlugins(orgId);
 
   const terms = 'prompt' in context
     ? promptTechTerms(context.prompt)
     : [...context.languages, ...context.frameworks, context.projectType].filter(Boolean);
 
-  return terms.length > 0 ? filterPluginsByContext(allPlugins, terms) : allPlugins;
+  return { plugins: terms.length > 0 ? filterPluginsByContext(allPlugins, terms) : allPlugins, availablePlugins: allPlugins };
 }

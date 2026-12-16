@@ -44,6 +44,7 @@ import {
   sendError,
   sendSuccess,
   userHasPermission,
+  validateBody,
   SUPPORT_CASE_STATUSES,
   TENANT_SUPPORT_CASE_STATUSES,
   TENANT_TERMINAL_SUPPORT_CASE_STATUSES,
@@ -69,6 +70,7 @@ import {
   transferCaseToContact,
 } from '@pipeline-builder/pipeline-data';
 import { Router } from 'express';
+import { z } from 'zod';
 import { authorizeCaseParticipant } from '../helpers/support-case-authz.js';
 import { resolveCasePage } from '../services/oncall-sweep.js';
 
@@ -80,6 +82,18 @@ const BULK_MAX = 100;
 
 /** Longest free-text comment attached to a CSAT rating. */
 const CSAT_COMMENT_MAX = 2000;
+
+/**
+ * A CSAT rating: an integer 1 to 5 and an optional comment. Strict, like its
+ * sibling routes, so an unknown key is refused rather than ignored. An
+ * over-long comment is TRUNCATED, not refused: the score is the thing worth
+ * keeping, and rejecting it for the prose attached would lose the signal to
+ * protect a column bound. A blank comment is none.
+ */
+const SupportSatisfactionSchema = z.object({
+  satisfaction: z.number().int().min(1).max(5),
+  comment: z.string().nullish().transform((c) => c?.trim().slice(0, CSAT_COMMENT_MAX) || null),
+}).strict();
 
 /** Bounds on a canned reply. The body matches the note bound — both are prose a
  *  staff member writes once, and a template is if anything shorter. */
@@ -541,15 +555,9 @@ export function createSupportCaseRoutes(): Router {
     withRoute(async ({ req, res, ctx, orgId, userId }) => {
       const threadId = getParam(req.params, 'id');
       if (!threadId) return sendBadRequest(res, 'Case id is required', ErrorCode.MISSING_REQUIRED_FIELD);
-      const body = (req.body ?? {}) as { satisfaction?: unknown; comment?: unknown };
-      const score = body.satisfaction;
-      if (typeof score !== 'number' || !Number.isInteger(score) || score < 1 || score > 5) {
-        return sendBadRequest(res, 'satisfaction must be an integer from 1 to 5', ErrorCode.VALIDATION_ERROR);
-      }
-      if (body.comment !== undefined && body.comment !== null && typeof body.comment !== 'string') {
-        return sendBadRequest(res, 'comment must be a string', ErrorCode.VALIDATION_ERROR);
-      }
-      const comment = typeof body.comment === 'string' ? body.comment.trim().slice(0, CSAT_COMMENT_MAX) : null;
+      const validation = validateBody(req, SupportSatisfactionSchema);
+      if (!validation.ok) return sendBadRequest(res, validation.error, ErrorCode.VALIDATION_ERROR);
+      const { satisfaction: score, comment } = validation.value;
 
       // staff: false unconditionally — this is the one route the desk is not
       // allowed to reach for a tenant, so there is no staff variant to admit.
@@ -559,7 +567,7 @@ export function createSupportCaseRoutes(): Router {
       // any reader's in the org.
       if (!authorizeCaseParticipant(res, supportCase, userId)) return undefined;
 
-      const rated = await rateCase(supportCase.id, score, comment || null);
+      const rated = await rateCase(supportCase.id, score, comment);
       if (!rated) {
         // Named, because "not closed yet" is the usual reason and is entirely
         // the customer's to fix by waiting.

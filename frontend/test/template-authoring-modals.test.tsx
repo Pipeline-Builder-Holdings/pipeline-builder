@@ -107,6 +107,24 @@ describe('CreateTemplateModal', () => {
     expect(createBtn()).toBeDisabled();
   });
 
+  it('picking another pipeline moves the auto-declared repo input to that pipeline\'s repository', async () => {
+    const OTHER = { ...PIPELINE, id: 'pl-2', project: 'api', pipelineName: 'api', props: { ...PROPS, synth: { ...PROPS.synth, source: { type: 'github', options: { repo: 'acme/api' } } } } };
+    apiFn('listAllPipelines').mockResolvedValue([{ id: 'pl-1', pipelineName: 'web', project: 'web' }, { id: 'pl-2', pipelineName: 'api', project: 'api' }]);
+    apiFn('getPipelineById').mockImplementation(async (id: unknown) => ({ success: true, data: { pipeline: id === 'pl-2' ? OTHER : PIPELINE } }));
+    renderCreate();
+    const picker = screen.getByLabelText('Source pipeline');
+    await within(picker).findByRole('option', { name: 'api' });
+    fireEvent.change(picker, { target: { value: 'pl-1' } });
+    await waitFor(() => expect(screen.getByLabelText('Value to replace')).toHaveValue(REPO));
+    fireEvent.change(picker, { target: { value: 'pl-2' } });
+    await waitFor(() => expect(screen.getByLabelText('Value to replace')).toHaveValue('acme/api'));
+    expect(screen.getAllByLabelText('Input name')).toHaveLength(1);
+    fireEvent.click(createBtn());
+    await waitFor(() => expect(apiFn('createPipelineTemplate')).toHaveBeenCalledTimes(1));
+    const body = at(apiFn('createPipelineTemplate').mock.calls, 0)[0] as { props: { synth: { source: { options: { repo: string } } } } };
+    expect(body.props.synth.source.options.repo).toBe('{{ vars.repo }}');
+  });
+
   it('refuses a replacement with no input name, and an input name that is not an identifier', async () => {
     renderCreate({ pipeline: PIPELINE as never });
     await screen.findByDisplayValue('repo');

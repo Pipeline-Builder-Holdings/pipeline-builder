@@ -50,4 +50,18 @@ describe('VarsEditor', () => {
     fireEvent.change(at(screen.getAllByRole('combobox'), -1), { target: { value: 'boolean' } });
     expect(onChange).toHaveBeenCalledWith([{ key: 'flag', value: 'false', type: 'boolean' }]);
   });
+
+  it('clears a non-numeric value when the type switches to number (a number input would show it blank and submit 0)', () => {
+    const onChange = jest.fn<AnyFn>();
+    render(<VarsEditor value={[{ key: 'n', value: 'abc', type: 'string' }]} onChange={onChange} />);
+    fireEvent.change(at(screen.getAllByRole('combobox'), -1), { target: { value: 'number' } });
+    expect(onChange).toHaveBeenCalledWith([{ key: 'n', value: '', type: 'number' }]);
+  });
+
+  it('keeps a numeric value when the type switches to number', () => {
+    const onChange = jest.fn<AnyFn>();
+    render(<VarsEditor value={[{ key: 'n', value: '42', type: 'string' }]} onChange={onChange} />);
+    fireEvent.change(at(screen.getAllByRole('combobox'), -1), { target: { value: 'number' } });
+    expect(onChange).toHaveBeenCalledWith([{ key: 'n', value: '42', type: 'number' }]);
+  });
 });

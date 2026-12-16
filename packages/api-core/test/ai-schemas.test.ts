@@ -3,7 +3,7 @@
 
 import { describe, it, expect } from '@jest/globals';
 
-import { AIGenerateBodySchema, AIGenerateFromUrlBodySchema, AnalyzeFromUrlBodySchema, PluginDeployGeneratedSchema } from '../src/validation/ai-schemas.js';
+import { AIGenerateBodySchema, AIGenerateFromUrlBodySchema, AIGeneratePluginBodySchema, AnalyzeFromUrlBodySchema, PluginDeployGeneratedSchema } from '../src/validation/ai-schemas.js';
 
 describe('AIGenerateBodySchema', () => {
   const validBody = {
@@ -37,14 +37,15 @@ describe('AIGenerateBodySchema', () => {
     expect(result.success).toBe(true);
   });
 
-  it('rejects missing provider', () => {
-    const result = AIGenerateBodySchema.safeParse({ prompt: 'test', model: 'gpt-5.6-sol' });
-    expect(result.success).toBe(false);
+  it('takes a body naming no provider or model: the default rule (Platform model, else 409) decides', () => {
+    expect(AIGenerateBodySchema.safeParse({ prompt: 'test' }).success).toBe(true);
+    expect(AIGenerateBodySchema.safeParse({ prompt: 'test', provider: 'openai' }).success).toBe(true);
+    expect(AIGenerateFromUrlBodySchema.safeParse({ gitUrl: 'https://github.com/acme/app' }).success).toBe(true);
   });
 
-  it('rejects missing model', () => {
-    const result = AIGenerateBodySchema.safeParse({ prompt: 'test', provider: 'openai' });
-    expect(result.success).toBe(false);
+  it('still refuses an empty provider or model', () => {
+    expect(AIGenerateBodySchema.safeParse({ prompt: 'test', provider: '' }).success).toBe(false);
+    expect(AIGenerateBodySchema.safeParse({ prompt: 'test', provider: 'openai', model: '' }).success).toBe(false);
   });
 
   it('rejects empty apiKey', () => {
@@ -52,14 +53,12 @@ describe('AIGenerateBodySchema', () => {
     expect(result.success).toBe(false);
   });
 
-  it('bounds provider, model, apiKey and fallbackProviders (each reaches provider resolution or an outbound header)', () => {
+  it('bounds provider, model and apiKey (each reaches provider resolution or an outbound header)', () => {
     const ok = (extra: Record<string, unknown>) => AIGenerateBodySchema.safeParse({ ...validBody, ...extra }).success;
-    expect(ok({ provider: 'p'.repeat(64), model: 'm'.repeat(256), apiKey: 'x'.repeat(1000), fallbackProviders: Array(10).fill('p'.repeat(64)) })).toBe(true);
+    expect(ok({ provider: 'p'.repeat(64), model: 'm'.repeat(256), apiKey: 'x'.repeat(1000) })).toBe(true);
     expect(ok({ provider: 'p'.repeat(65) })).toBe(false);
     expect(ok({ model: 'm'.repeat(257) })).toBe(false);
     expect(ok({ apiKey: 'x'.repeat(1001) })).toBe(false);
-    expect(ok({ fallbackProviders: Array(11).fill('openai') })).toBe(false);
-    expect(ok({ fallbackProviders: ['p'.repeat(65)] })).toBe(false);
   });
 
   it('applies the same provider/model/apiKey bounds to the from-URL body', () => {
@@ -173,6 +172,41 @@ describe('PluginDeployGeneratedSchema', () => {
   });
 });
 
+describe('AIGeneratePluginBodySchema: plugin generation has no refinement', () => {
+  it('accepts a prompt with the model fields', () => {
+    expect(AIGeneratePluginBodySchema.safeParse({ prompt: 'a linter', provider: 'anthropic', model: 'm' }).success).toBe(true);
+  });
+
+  it('refuses previousConfig instead of silently drafting afresh', () => {
+    expect(AIGeneratePluginBodySchema.safeParse({ prompt: 'a linter', previousConfig: { name: 'x' } }).success).toBe(false);
+  });
+});
+
+describe('PluginDeployGeneratedSchema field caps', () => {
+  const body = { name: 'python-linter', version: '1.0.0', commands: ['pylint src/'], dockerfile: 'FROM plugin-base:1\n' };
+
+  it.each([
+    ['51 commands', { commands: Array.from({ length: 51 }, () => 'true') }],
+    ['a 4097-character command', { commands: ['x'.repeat(4097)] }],
+    ['51 install commands', { installCommands: Array.from({ length: 51 }, () => 'true') }],
+    ['51 environment variables', { env: Object.fromEntries(Array.from({ length: 51 }, (_, i) => [`K${i}`, 'v'])) }],
+    ['a lowercase environment variable name', { env: { lower: 'v' } }],
+    ['a 129-character environment variable name', { env: { ['K'.repeat(129)]: 'v' } }],
+    ['a 4097-character environment variable value', { env: { K: 'v'.repeat(4097) } }],
+    ['a Dockerfile over 256 KiB', { dockerfile: 'F'.repeat(256 * 1024 + 1) }],
+  ])('refuses %s', (_label, over) => {
+    expect(PluginDeployGeneratedSchema.safeParse({ ...body, ...over }).success).toBe(false);
+  });
+
+  it('accepts a body at the caps', () => {
+    expect(PluginDeployGeneratedSchema.safeParse({
+      ...body,
+      commands: Array.from({ length: 50 }, () => 'x'.repeat(4096)),
+      env: Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`K_${i}`, 'v'.repeat(4096)])),
+    }).success).toBe(true);
+  });
+});
+
 describe('from-URL bodies: branch, subdirectory, runOnPush, connectionArn', () => {
   const base = { gitUrl: 'https://github.com/acme/app', provider: 'anthropic', model: 'm' };
   const ARN = 'arn:aws:codeconnections:us-east-1:123456789012:connection/abc-123';
@@ -253,5 +287,62 @@ describe('repoRead: connection', () => {
     const { ErrorCode, ErrorCodeStatus } = await import('../src/types/error-codes.js');
     expect(ErrorCode.REPOSITORY_CONNECTION_READ_FAILED).toBe('REPOSITORY_CONNECTION_READ_FAILED');
     expect(ErrorCodeStatus[ErrorCode.REPOSITORY_CONNECTION_READ_FAILED]).toBe(409);
+  });
+});
+
+/**
+ * BYOK Amazon Bedrock: a long-term key plus the region it is called in. The region
+ * is `providerRegion` (the from-URL body's `region` is the RUNNER's region for a
+ * repository read, a different thing).
+ */
+describe.each([
+  ['AIGenerateBodySchema', AIGenerateBodySchema, { prompt: 'Build a pipeline' }],
+  ['AIGenerateFromUrlBodySchema', AIGenerateFromUrlBodySchema, { gitUrl: 'https://github.com/acme/app' }],
+] as const)('%s: providerRegion for a Bedrock key', (_name, schema, base) => {
+  const key = `ABSK${'QmVk'.repeat(20)}`;
+  const bedrock = { ...base, provider: 'amazon-bedrock', model: 'anthropic.claude-haiku-5-5' };
+  const issues = (body: Record<string, unknown>): string[] => {
+    const r = (schema as typeof AIGenerateBodySchema).safeParse(body);
+    return r.success ? [] : r.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`);
+  };
+
+  it('accepts a Bedrock key with a catalog region', () => {
+    expect(issues({ ...bedrock, apiKey: key, providerRegion: 'eu-west-1' })).toEqual([]);
+  });
+
+  it('requires providerRegion exactly when provider=amazon-bedrock carries an apiKey', () => {
+    expect(issues({ ...bedrock, apiKey: key }).join()).toMatch(/providerRegion/);
+    // An org key: the region comes from the org's settings, not the body.
+    expect(issues({ ...bedrock })).toEqual([]);
+  });
+
+  it('refuses a region the catalog does not offer for that model', () => {
+    expect(issues({ ...bedrock, apiKey: key, providerRegion: 'mars-north-1' }).join()).toMatch(/providerRegion/);
+  });
+
+  it('refuses providerRegion without an apiKey: the org\'s saved Bedrock key keeps its saved region', () => {
+    expect(issues({ ...bedrock, providerRegion: 'us-east-1' }).join()).toMatch(/providerRegion applies to your own key/);
+  });
+
+  it('refuses a blank or whitespace apiKey (it must not quietly become the org\'s key)', () => {
+    expect(issues({ ...base, provider: 'anthropic', apiKey: '' }).join()).toMatch(/apiKey/);
+    expect(issues({ ...base, provider: 'anthropic', apiKey: '   ' }).join()).toMatch(/apiKey/);
+  });
+
+  it('refuses providerRegion for any other provider', () => {
+    expect(issues({ ...base, provider: 'anthropic', model: 'claude-sonnet-5-5', providerRegion: 'us-east-1' }).join()).toMatch(/providerRegion/);
+  });
+
+  it('refuses model or apiKey without provider, on the field, with ai-core\'s message', () => {
+    expect(issues({ ...base, model: 'claude-sonnet-5-5' })).toEqual(['model: A `model` was supplied without a `provider` — specify both, or neither.']);
+    expect(issues({ ...base, apiKey: 'k'.repeat(24) })).toEqual(['apiKey: An `apiKey` was supplied without a `provider` — name the provider the key belongs to.']);
+    // Neither, or both, is fine.
+    expect(issues({ ...base })).toEqual([]);
+    expect(issues({ ...base, provider: 'anthropic', model: 'claude-sonnet-5-5', apiKey: 'k'.repeat(24) })).toEqual([]);
+  });
+
+  it('refuses a short-term or blank Bedrock key before it reaches a model factory', () => {
+    expect(issues({ ...bedrock, apiKey: `bedrock-api-key-${'QmVk'.repeat(20)}`, providerRegion: 'us-east-1' }).join()).toMatch(/short-term/i);
+    expect(issues({ ...bedrock, apiKey: '   ', providerRegion: 'us-east-1' }).join()).toMatch(/apiKey/);
   });
 });

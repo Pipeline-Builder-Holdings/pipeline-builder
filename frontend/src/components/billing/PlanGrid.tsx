@@ -6,7 +6,7 @@ import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { LoadingSpinner } from '@/components/ui/Loading';
 import { getTierMeta } from '@/lib/tiers';
-import { formatPrice } from './helpers';
+import { formatPrice, intervalUnit } from './helpers';
 import type { Plan, Subscription, BillingInterval } from '@/types';
 
 // Plan badge AND card accent come from the shared TIER_META catalog
@@ -40,7 +40,11 @@ export function PlanGrid({
         const tierMeta = getTierMeta(plan.id);
         const accents = tierMeta.accent;
         const isCurrent = subscription?.planId === plan.id;
-        const price = billingInterval === 'annual' ? plan.prices.annual : plan.prices.monthly;
+        // The current plan at the OTHER interval is still a change the route
+        // takes (an interval-only switch), so it stays offerable.
+        const cadenceSwitch = isCurrent && !!subscription?.interval && subscription.interval !== billingInterval;
+        const unavailable = (isCurrent && !cadenceSwitch) || !canChangePlan || !selfService;
+        const price = plan.prices[billingInterval];
 
         return (
           <Card
@@ -68,7 +72,7 @@ export function PlanGrid({
               </p>
               {price > 0 && (
                 <p className="text-sm text-fg-muted">
-                  per {billingInterval === 'annual' ? 'year' : 'month'}
+                  per {intervalUnit(billingInterval).long}
                 </p>
               )}
               <p className="mt-2 text-sm text-fg-muted">{plan.description}</p>
@@ -87,17 +91,15 @@ export function PlanGrid({
               variant="primary"
               fullWidth
               onClick={() => onSubscribe(plan.id)}
-              disabled={isCurrent || actionLoading || !canChangePlan || !selfService}
-              className={`justify-center ${
-                isCurrent || !canChangePlan || !selfService
-                  ? 'bg-surface-muted text-fg-muted cursor-not-allowed'
-                  : ''
-              }`}
+              disabled={unavailable || actionLoading}
+              className={`justify-center ${unavailable ? 'bg-surface-muted text-fg-muted cursor-not-allowed' : ''}`}
             >
               {actionLoading ? (
                 <LoadingSpinner size="sm" />
               ) : !selfService ? (
                 'Managed in AWS Marketplace'
+              ) : cadenceSwitch ? (
+                `Switch to ${billingInterval} billing`
               ) : isCurrent ? (
                 'Current Plan'
               ) : subscription ? (

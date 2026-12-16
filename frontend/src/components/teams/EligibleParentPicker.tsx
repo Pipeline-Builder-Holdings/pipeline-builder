@@ -8,7 +8,9 @@ import { useCombobox } from '@/hooks/useCombobox';
 import { useDebounce } from '@/hooks/useDebounce';
 import { useFetch } from '@/hooks/useFetch';
 // The browser-safe `tier-limits` subpath, not the api-core barrel: the barrel
-// pulls in express, which has no TextDecoder under jsdom.
+// pulls in express, which has no TextDecoder under jsdom. The same list the
+// platform's `checkParentEligible` gates on (including `unlimited`, every org's
+// tier when billing is off).
 import { TEAM_CAPABLE_TIERS } from '@pipeline-builder/api-core/tier-limits';
 import { getTierMeta, type TierKey } from '@/lib/tiers';
 import api from '@/lib/api';
@@ -22,21 +24,12 @@ export interface ParentOrgOption {
 }
 
 /**
- * Tiers whose roots may parent teams. Taken from api-core rather than copied,
- * because the platform's `checkParentEligible` gates on `tierAllowsTeams()` off
- * this same list — the copy that used to live here read `['team','enterprise']`
- * and so omitted `business` the moment that tier existed, hiding eligible
- * parents the server would have accepted. It also picks up `unlimited`, which
- * is every org's tier when billing is disabled.
- */
-const TEAM_TIERS = TEAM_CAPABLE_TIERS;
-/**
  * The purchasable team-capable plans, named for the copy ("Team, Business or
  * Enterprise"). `unlimited` is searched but never named: it is not a plan anyone
  * can pick, only the tier every org has when billing is off.
  */
 export const TEAM_PLAN_NAMES = (() => {
-  const names = TEAM_TIERS.filter((t) => t !== 'unlimited').map((t) => getTierMeta(t).label);
+  const names = TEAM_CAPABLE_TIERS.filter((t) => t !== 'unlimited').map((t) => getTierMeta(t).label);
   return names.length > 1 ? `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}` : names.join('');
 })();
 /** Rows fetched per tier per keystroke — a picker, not a listing. */
@@ -54,7 +47,7 @@ async function searchEligibleParents(
   search: string,
   opts: { excludeOrgId?: string; signal?: AbortSignal } = {},
 ): Promise<ParentOrgOption[]> {
-  const pages = await Promise.all(TEAM_TIERS.map(async (tier) => ({
+  const pages = await Promise.all(TEAM_CAPABLE_TIERS.map(async (tier) => ({
     tier,
     res: await api.listOrganizations(
       { ...(search ? { search } : {}), tier, limit: PAGE },

@@ -19,7 +19,8 @@ export const oncallPagingTopic: HelpTopic = {
           "type": "text",
           "content": "Wakes a human when support criticals fire, through PagerDuty's Events API v2. Off by default (ONCALL_ENABLED)."
         }
-      ]
+      ],
+      "anchor": "on-call-paging"
     },
     {
       "id": "highlights",
@@ -36,7 +37,8 @@ export const oncallPagingTopic: HelpTopic = {
             "Accepted is not acknowledged. The outbound half can only ever report a 202. The inbound webhook is the only thing that knows a human was reached, and who."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -66,7 +68,8 @@ export const oncallPagingTopic: HelpTopic = {
           "type": "text",
           "content": "The legs overlap deliberately. The per-case trigger is precise but depends on the product's own sweep being alive; the fleet leg is coarse but depends only on Prometheus. If the sweep dies, the fleet leg still fires — which is why oncall_pages_total carries a trigger label, so a dead sweep is visible rather than hidden behind an alert that still works."
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "how-it-works",
@@ -204,6 +207,16 @@ export const oncallPagingTopic: HelpTopic = {
           "type": "text",
           "content": "A 202 means PagerDuty has the event. It says nothing about whether a phone rang. oncall_pages_total{outcome=\"accepted\"} records exactly that and no more; the only honest evidence of coverage is a human acknowledging."
         }
+      ],
+      "anchor": "alertmanager-routes-to-the-product",
+      "subAnchors": [
+        "both-destinations-fire-deliberately",
+        "the-meta-alerts-receiver-breaks-a-circularity",
+        "the-per-case-sweep-keeps-no-state",
+        "what-pagerduty-owns-and-why",
+        "the-inbound-leg-answers-the-two-questions-the-outbound-one-cannot",
+        "nobody-rostered-is-a-state-and-it-needs-its-own-credential",
+        "accepted-is-not-delivered"
       ]
     },
     {
@@ -356,6 +369,10 @@ export const oncallPagingTopic: HelpTopic = {
           "type": "text",
           "content": "Ops Slack is deliberately not routed through the product the way the pager is. Today Slack delivery survives a platform outage; routing it through the product would mean a platform outage silences all alerting, including the alert that platform is down."
         }
+      ],
+      "anchor": "configuration",
+      "subAnchors": [
+        "what-the-slack-knob-can-and-cannot-do"
       ]
     },
     {
@@ -386,7 +403,8 @@ export const oncallPagingTopic: HelpTopic = {
           "type": "text",
           "content": "All of it is on the Product health dashboard, under Alert delivery."
         }
-      ]
+      ],
+      "anchor": "observability"
     },
     {
       "id": "related",
@@ -400,7 +418,8 @@ export const oncallPagingTopic: HelpTopic = {
             "Billing Bundles — the support levels and the response targets being defended"
           ]
         }
-      ]
+      ],
+      "anchor": "related"
     }
   ],
   "sourceDoc": "docs/oncall-paging.md"

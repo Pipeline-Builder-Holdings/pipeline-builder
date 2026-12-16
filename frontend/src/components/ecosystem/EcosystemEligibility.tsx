@@ -4,6 +4,7 @@
 import { CheckCircle2, CircleHelp, XCircle } from 'lucide-react';
 import { Badge } from '@/components/ui/Badge';
 import { Callout } from '@/components/ui/Callout';
+import { ECOSYSTEM_MANAGER_ROLE_NAME, PUBLISHER_VERIFIER_ROLE_NAME } from '@/lib/ecosystem-access';
 import type { ApproverStanding, VerifiedCheckId, VerifiedEligibility } from '@/types/ecosystem';
 
 const VERIFIED_CHECK_LABELS: Record<VerifiedCheckId, string> = {
@@ -11,6 +12,24 @@ const VERIFIED_CHECK_LABELS: Record<VerifiedCheckId, string> = {
   domain: 'Verified domain',
   owner_mfa: 'Owner MFA',
 };
+
+/**
+ * Who holds each ecosystem decision permission: the seeded Role (singular, as
+ * the roster names it) and the rights it carries. `publishers:verify` is the
+ * Publisher Verifier Role, not Ecosystem Manager.
+ */
+export const APPROVER_ROLE = {
+  'plugins:moderate': { holder: ECOSYSTEM_MANAGER_ROLE_NAME, rights: 'moderation' },
+  'publishers:verify': { holder: PUBLISHER_VERIFIER_ROLE_NAME, rights: 'publisher-verification' },
+} as const satisfies Record<ApproverStanding['permission'], { holder: string; rights: string }>;
+
+/** A check's pass / fail / unknown (`ok: null`) presentation. */
+const CHECK_RESULT = {
+  pass: { color: 'green', mark: ' ✓', Icon: CheckCircle2, tone: 'text-success-strong' },
+  fail: { color: 'red', mark: ' ✗', Icon: XCircle, tone: 'text-danger-strong' },
+  unknown: { color: 'gray', mark: ' ?', Icon: CircleHelp, tone: 'text-fg-muted' },
+} as const;
+const checkResult = (ok: boolean | null) => CHECK_RESULT[ok === true ? 'pass' : ok === false ? 'fail' : 'unknown'];
 
 /**
  * The automatic Verified-eligibility checks — plan, a DNS-verified
@@ -27,8 +46,8 @@ export function VerifiedEligibilityChecks({ eligibility, compact = false, title 
     return (
       <span className="inline-flex flex-wrap gap-1" data-testid="verified-checks">
         {eligibility.checks.map((c) => (
-          <Badge key={c.id} color={c.ok === true ? 'green' : c.ok === false ? 'red' : 'gray'}>
-            <span title={c.detail}>{VERIFIED_CHECK_LABELS[c.id]}{c.ok === true ? ' ✓' : c.ok === false ? ' ✗' : ' ?'}</span>
+          <Badge key={c.id} color={checkResult(c.ok).color}>
+            <span title={c.detail}>{VERIFIED_CHECK_LABELS[c.id]}{checkResult(c.ok).mark}</span>
           </Badge>
         ))}
       </span>
@@ -42,8 +61,7 @@ export function VerifiedEligibilityChecks({ eligibility, compact = false, title 
       </div>
       <ul className="space-y-1 text-xs">
         {eligibility.checks.map((c) => {
-          const Icon = c.ok === true ? CheckCircle2 : c.ok === false ? XCircle : CircleHelp;
-          const tone = c.ok === true ? 'text-success-strong' : c.ok === false ? 'text-danger-strong' : 'text-fg-muted';
+          const { Icon, tone } = checkResult(c.ok);
           return (
             <li key={c.id} className="flex items-start gap-1.5">
               <Icon className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${tone}`} aria-hidden />
@@ -74,26 +92,24 @@ export function ApproverStandingNotice({ standing, minimum = 3, scope, requiresT
 }) {
   const count = standing?.count;
   if (!standing || !count) return null;
+  // NAMES THE PERMISSION. The console renders one of these per standing, and
+  // the two stall different things — `plugins:moderate` the publish queue,
+  // `publishers:verify` the Verified and unsuspend decisions.
+  const { holder, rights } = APPROVER_ROLE[standing.permission];
   if (scope === 'request') {
-    const who = standing.permission === 'publishers:verify' ? 'publisher-verification' : 'moderation';
     return (
       <p className={`text-xs ${standing.belowTwoPerson && requiresTwoPerson ? 'text-warning-strong' : 'text-fg-muted'}`} data-testid="request-approvers">
-        {count.eligible} of {count.holders} Ecosystem Manager{count.holders === 1 ? '' : 's'} with {who} rights can decide this
+        {count.eligible} of {count.holders} {holder}{count.holders === 1 ? '' : 's'} with {rights} rights can decide this
         request (the rest have a conflict of interest){count.superadmins > 0 ? `; ${count.superadmins} superadmin${count.superadmins === 1 ? '' : 's'} can also act` : ''}.
         {standing.belowTwoPerson && requiresTwoPerson && ' Two-person approval will need a superadmin.'}
       </p>
     );
   }
-  // NAMES THE PERMISSION. The console renders one of these per standing, and
-  // the two stall different things — `plugins:moderate` the publish queue,
-  // `publishers:verify` the Verified and unsuspend decisions. Two identical
-  // "Ecosystem Managers" callouts would say nothing about which is short.
-  const rights = standing.permission === 'publishers:verify' ? 'publisher-verification' : 'moderation';
   if (standing.belowTwoPerson) {
     return (
       <Callout variant="warning" title={`Fewer than two approvers with ${rights} rights`}>
         Only {count.holders} system-org member{count.holders === 1 ? ' holds' : 's hold'} {rights} rights, so
-        two-person approvals need a superadmin as the other approver. Keep at least {minimum}: add managers on the
+        two-person approvals need a superadmin as the other approver. Keep at least {minimum}: add {holder}s on the
         Ecosystem Managers tab.
       </Callout>
     );

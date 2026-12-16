@@ -282,7 +282,7 @@ describe('deliverEcosystemNotification', () => {
     expect(mockSend.mock.calls.map((c) => (c[0] as { to: string }).to).sort()).toEqual(['pubadmin@pub.io', 'sec@pub.io']);
   });
 
-  it('emails an anonymous submitter address (N1) and counts failed sends', async () => {
+  it('emails an anonymous submitter address and counts failed sends', async () => {
     mockSend.mockResolvedValueOnce(false);
     const report = await deliverEcosystemNotification({ event: 'N1', subject: 's', text: 't', recipients: [{ kind: 'address', email: 'anon@sub.io' }] });
     expect(report).toMatchObject({ recipientCount: 1, emailed: 0, failed: 1 });
@@ -302,7 +302,7 @@ describe('deliverEcosystemNotification', () => {
   });
 });
 
-describe('notifyEcosystemManagerChange (N23)', () => {
+describe('notifyEcosystemManagerChange', () => {
   it('tells every superadmin and the affected user, in-app + email', async () => {
     await notifyEcosystemManagerChange({ userId: 'mod1', added: true, actorUserId: 'sa' });
     expect(mockSend).toHaveBeenCalledTimes(2);

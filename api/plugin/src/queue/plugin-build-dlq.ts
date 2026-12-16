@@ -39,7 +39,7 @@ const logger = createLogger('plugin-build-queue');
  * Eviction and purge use it; `replayDlqJob` (requeue.ts) applies the same
  * rule to decide what may be replayed.
  */
-export function isAbandonedDlqRecord(state: string, job: Pick<Job<PluginBuildJobData>, 'data'>): boolean {
+function isAbandonedDlqRecord(state: string, job: Pick<Job<PluginBuildJobData>, 'data'>): boolean {
   return state === 'failed' || (state === 'completed' && !job.data?.slotHandedOff);
 }
 

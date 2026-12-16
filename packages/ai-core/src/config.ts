@@ -4,18 +4,69 @@
 /**
  * ai-core's configuration, in one typed object.
  *
- * The limits are read ONCE when this module is first evaluated (the same timing
- * as the module-level constants they replace; `AI_REQUEST_TIMEOUT_MS`,
- * `AI_MAX_OUTPUT_TOKENS` and `AI_MAX_RETRIES` remain exported as aliases).
- * The getters are read on every access: the failover chain and the provider
- * settings are consulted per call / per registry build, and tests change them
- * between cases.
+ * The limits are read ONCE when this module is first evaluated (ai-call exports them
+ * as `AI_REQUEST_TIMEOUT_MS`, `AI_MAX_OUTPUT_TOKENS` and `AI_MAX_RETRIES`). The getters
+ * are read on every access: tests change them between cases, and the schedule window
+ * is evaluated per request.
+ *
+ * TWO MODES. A SERVICE calls {@link readEveryAiCoreSetting} at start-up: that switches
+ * the gating on (only the Platform model is ever registered; no env key) and records
+ * every cross-setting problem so `assertEnvValid` refuses the boot. The CLI
+ * (pipeline-manager) never calls it; it opts into env keys with `enableCliEnvKeys`.
  */
 
-import { AI_PROVIDER_CATALOG, envBool, envInt, envOneOf, MAX_TIMER_MS, envList, envStr, OPENAI_COMPATIBLE_PROVIDER_ID, readConfigTree } from '@pipeline-builder/api-core';
+import {
+  PLATFORM_ENV_KEY_VARS, MAX_TIMER_MS,
+  bedrockDefaultProfiles, envBoolExact, envInt, envParsed, envStr, isUsableTimeZone, readConfigTree, recordEnvProblem,
+} from '@pipeline-builder/api-core';
+import { parseSchedule } from './schedule-window.js';
 
-/** Every provider id `AI_DEFAULT_PROVIDER` may name: the catalog plus the self-hosted OpenAI-compatible one. */
-const DEFAULT_PROVIDER_CHOICES: readonly string[] = [...Object.keys(AI_PROVIDER_CATALOG), OPENAI_COMPATIBLE_PROVIDER_ID];
+/**
+ * Where ask-agent mounts its Bedrock proxy, and so the path
+ * `PLATFORM_MODEL_BEDROCK_PROXY_URL` must have. Shared by both sides.
+ */
+export const BEDROCK_PROXY_PREFIX = '/internal/bedrock';
+
+/** Bedrock inference profile ids; a `global.` profile is refused (it may route data to any region). */
+function parseProfiles(raw: string): string[] {
+  const list = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  const global = list.find((p) => p.startsWith('global.'));
+  if (global) throw new Error(`names a global. profile (${global}), which may send data to any region; use a us., eu. or apac. profile`);
+  return list;
+}
+
+/** The prefix of the Platform model's schedule settings (`PLATFORM_MODEL_SCHEDULE_UP`, …), named in their problems. */
+export const PLATFORM_MODEL_SCHEDULE_PREFIX = 'PLATFORM_MODEL_SCHEDULE';
+
+export interface PlatformModelScheduleConfig {
+  /** `PLATFORM_MODEL_SCHEDULE_ENABLED`, exactly true|false; null = unset (a service with the model enabled refuses that). */
+  readonly enabled: boolean | null;
+  /** `PLATFORM_MODEL_SCHEDULE_TIMEZONE` (IANA), default America/New_York. */
+  readonly timeZone: string;
+  /** `PLATFORM_MODEL_SCHEDULE_UP`, `M H * * <dow>`. */
+  readonly up: string;
+  /** `PLATFORM_MODEL_SCHEDULE_DOWN`, `M H * * <dow>`. */
+  readonly down: string;
+}
+
+export interface PlatformModelConfig {
+  /** `PLATFORM_MODEL_ENABLED`, exactly true|false; unset = false. True = Amazon Bedrock on the deployment's IAM role. */
+  readonly enabled: boolean;
+  /** `AI_BEDROCK_PROFILES` as set (empty = derived, see {@link platformBedrockProfiles}). */
+  readonly bedrockProfiles: readonly string[];
+  /** `AWS_REGION` (else `AWS_DEFAULT_REGION`); '' = unset. */
+  readonly awsRegion: string;
+  /**
+   * `PLATFORM_MODEL_BEDROCK_PROXY_URL`: an http(s) URL; '' = call Bedrock directly.
+   * For a pod with no AWS credentials of its own (plugin on aws/ec2, which never
+   * gets IMDS because it shares a network namespace with buildkitd running tenant
+   * RUN steps): platform-bedrock then calls this authenticated proxy (in
+   * ask-agent) with this service's own token, and never signs anything itself.
+   * Only with `PLATFORM_MODEL_ENABLED=true`.
+   */
+  readonly bedrockProxyUrl: string;
+  readonly schedule: PlatformModelScheduleConfig;
+}
 
 export interface AiCoreConfig {
   /** Wall-clock bound on one AI call, retries included, ms (`AI_REQUEST_TIMEOUT_MS`). */
@@ -24,81 +75,159 @@ export interface AiCoreConfig {
   readonly maxOutputTokens: number;
   /** SDK-level retries on the same provider (`AI_MAX_RETRIES`). */
   readonly maxRetries: number;
-  /**
-   * Provider failover chain, in order (`AI_FAILOVER_PROVIDERS`, comma-separated). Empty =
-   * an IMPLICIT chain: no failover at all when {@link defaultProvider} is set, else every
-   * configured key-based / self-hosted provider — never a keyless one (Bedrock), which
-   * fails over only when listed here. When set, it also bounds a request's own
-   * `fallbackProviders` ({@link withinFailoverPin}).
-   */
-  readonly failoverProviders: readonly string[];
-  /** Base URL of the self-hosted OpenAI-compatible endpoint; `''` = not configured (`OPENAI_COMPATIBLE_BASE_URL`). */
-  readonly openAiCompatibleBaseUrl: string;
-  /** Key sent to that endpoint; `''` sends a placeholder (`OPENAI_COMPATIBLE_API_KEY`). Secret. */
-  readonly openAiCompatibleApiKey: string;
-  /** The self-hosted model's context window in tokens; 0 = not declared (`OPENAI_COMPATIBLE_CONTEXT_TOKENS`).
-   *  Must match the server's own window (Ollama `num_ctx`). With it, generation
-   *  fits its prompt to the window and names an overflow for what it is. */
-  readonly openAiCompatibleContextTokens: number;
-  /**
-   * Opt Bedrock in with its full catalog (`BEDROCK_ENABLED`). Bedrock is offered only
-   * on an explicit opt-in — this or {@link bedrockProfiles} — never merely because
-   * the runtime holds AWS credentials (it does on EKS for unrelated grants). Also the
-   * credential marker for an EC2 instance profile, which has no env marker of its own.
-   */
-  readonly bedrockEnabled: boolean;
-  /**
-   * The Bedrock inference profiles this deployment granted (`AI_BEDROCK_PROFILES`,
-   * comma-separated, e.g. `us.anthropic.claude-haiku-5-5`). Opts Bedrock in AND limits
-   * its models to exactly these, in this order: the IAM grant (eks setup.sh) covers
-   * only these profiles, so offering any other model would fail with AccessDenied.
-   */
-  readonly bedrockProfiles: readonly string[];
-  /**
-   * The provider that serves a request naming none (`AI_DEFAULT_PROVIDER`); `''` =
-   * the first configured provider in registry order (the self-hosted model first).
-   * Also what the dashboard's AI pickers select (reported on `GET …/providers`).
-   * A typo refuses the boot.
-   */
-  readonly defaultProvider: string;
-  /** The model of {@link defaultProvider} to use; `''` = that provider's first model. Ignored without it (`AI_DEFAULT_MODEL`). */
-  readonly defaultModel: string;
+  /** The Platform model: the deployment's own model on Amazon Bedrock, metered as the platform's. */
+  readonly platformModel: PlatformModelConfig;
 }
 
 export const aiCoreConfig: AiCoreConfig = {
   requestTimeoutMs: envInt('AI_REQUEST_TIMEOUT_MS', 120_000, { min: 1_000, max: MAX_TIMER_MS }),
   maxOutputTokens: envInt('AI_MAX_OUTPUT_TOKENS', 8192, { min: 64 }),
   maxRetries: envInt('AI_MAX_RETRIES', 2, { min: 0, max: 5 }),
-  get failoverProviders() { return envList('AI_FAILOVER_PROVIDERS'); },
-  get openAiCompatibleBaseUrl() { return envStr('OPENAI_COMPATIBLE_BASE_URL', '').trim(); },
-  get openAiCompatibleApiKey() { return envStr('OPENAI_COMPATIBLE_API_KEY', ''); },
-  get openAiCompatibleContextTokens() { return envInt('OPENAI_COMPATIBLE_CONTEXT_TOKENS', 0, { min: 0 }); },
-  get bedrockEnabled() { return envBool('BEDROCK_ENABLED', false); },
-  get bedrockProfiles() { return envList('AI_BEDROCK_PROFILES'); },
-  get defaultProvider() { return envOneOf<string>('AI_DEFAULT_PROVIDER', DEFAULT_PROVIDER_CHOICES, ''); },
-  // Only meaningful with AI_DEFAULT_PROVIDER, and IGNORED without it — not a boot
-  // refusal: .env reaches every pod through app-env, while the provider pin sits on
-  // three manifests only, so refusing would crash-loop every other AI service.
-  get defaultModel() { return envStr('AI_DEFAULT_MODEL', '').trim(); },
+  platformModel: {
+    get enabled() { return envBoolExact('PLATFORM_MODEL_ENABLED', false); },
+    get bedrockProfiles() { return envParsed<string[]>('AI_BEDROCK_PROFILES', [], parseProfiles); },
+    get awsRegion() { return envStr('AWS_REGION', envStr('AWS_DEFAULT_REGION', '')).trim(); },
+    get bedrockProxyUrl() {
+      return envParsed('PLATFORM_MODEL_BEDROCK_PROXY_URL', '', (raw) => {
+        let url: URL;
+        try {
+          url = new URL(raw);
+        } catch {
+          throw new Error('must be an http(s) URL');
+        }
+        if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('must be an http(s) URL');
+        // A wrong path boots cleanly and then turns every Platform model call
+        // into a 404 that reads as an AI failure: refuse it here instead.
+        if (url.pathname.replace(/\/+$/, '') !== BEDROCK_PROXY_PREFIX) {
+          throw new Error(`must be ask-agent's Bedrock proxy, whose path is ${BEDROCK_PROXY_PREFIX} (e.g. http://ask-agent:3000${BEDROCK_PROXY_PREFIX})`);
+        }
+        return raw.replace(/\/+$/, '');
+      });
+    },
+    schedule: {
+      get enabled() { return envBoolExact('PLATFORM_MODEL_SCHEDULE_ENABLED', null); },
+      get timeZone() { return timeZoneSetting('PLATFORM_MODEL_SCHEDULE_TIMEZONE'); },
+      get up() { return envStr('PLATFORM_MODEL_SCHEDULE_UP', '').trim(); },
+      get down() { return envStr('PLATFORM_MODEL_SCHEDULE_DOWN', '').trim(); },
+    },
+  },
 };
 
-/**
- * A request's own failover list (`fallbackProviders`) bounded by the operator's
- * `AI_FAILOVER_PROVIDERS` pin: when the pin is set, only the providers it lists, in the
- * request's order; unpinned, the request's list as given. A request may narrow where
- * its data goes, never widen it past what the operator allowed.
- */
-export function withinFailoverPin(requested: readonly string[]): string[] {
-  const pinned = aiCoreConfig.failoverProviders;
-  return pinned.length === 0 ? [...requested] : requested.filter((id) => pinned.includes(id));
+/** An IANA zone setting; default America/New_York. */
+function timeZoneSetting(name: string): string {
+  return envParsed(name, 'America/New_York', (raw) => {
+    if (!isUsableTimeZone(raw)) throw new Error('must be an IANA time zone (e.g. America/New_York)');
+    return raw;
+  });
+}
+
+export interface AskScheduleConfig {
+  /** `ASK_AGENT_SCHEDULE_ENABLED`, exactly true|false; unset = false (Ask available at all times). */
+  readonly enabled: boolean;
+  /** `ASK_AGENT_SCHEDULE_TIMEZONE` (IANA), default America/New_York. */
+  readonly timeZone: string;
+  /** `ASK_AGENT_SCHEDULE_UP`, `M H * * <dow>`. */
+  readonly up: string;
+  /** `ASK_AGENT_SCHEDULE_DOWN`, `M H * * <dow>`. */
+  readonly down: string;
 }
 
 /**
- * Read every {@link aiCoreConfig} value once, so a bad value of a getter read
- * per call (`OPENAI_COMPATIBLE_CONTEXT_TOKENS`, `BEDROCK_ENABLED`) is recorded
- * before the service's start-up `assertEnvValid` and refuses the boot. Each
- * service that uses ai-core calls this from its own read-all.
+ * Ask's own schedule (`ASK_AGENT_SCHEDULE_*`), separate from the Platform model's. Only
+ * ask-agent reads it, so it is NOT part of {@link aiCoreConfig}: another service's
+ * {@link readEveryAiCoreSetting} never reads it. ask-agent records its problems
+ * with `recordAskScheduleProblems`.
+ */
+export const askScheduleConfig: AskScheduleConfig = {
+  get enabled() { return envBoolExact('ASK_AGENT_SCHEDULE_ENABLED', false); },
+  get timeZone() { return timeZoneSetting('ASK_AGENT_SCHEDULE_TIMEZONE'); },
+  get up() { return envStr('ASK_AGENT_SCHEDULE_UP', '').trim(); },
+  get down() { return envStr('ASK_AGENT_SCHEDULE_DOWN', '').trim(); },
+};
+
+/**
+ * The Platform model's Bedrock profiles: `AI_BEDROCK_PROFILES` when set, else Haiku 5.5
+ * and Sonnet 5.5 of the `AWS_REGION` geography; empty when neither applies. The first
+ * is the default model.
+ */
+export function platformBedrockProfiles(): string[] {
+  const explicit = aiCoreConfig.platformModel.bedrockProfiles;
+  if (explicit.length > 0) return [...new Set(explicit)];
+  return bedrockDefaultProfiles(aiCoreConfig.platformModel.awsRegion) ?? [];
+}
+
+/** The Platform model's AWS region (`AWS_REGION`, else `AWS_DEFAULT_REGION`); '' = unset. */
+export function platformBedrockRegion(): string {
+  return aiCoreConfig.platformModel.awsRegion;
+}
+
+// Service mode by DEFAULT: a service (or a script building the registry) that
+// forgot its start-up read must still never serve tenants on an env cloud key.
+// Only the CLI opts out, explicitly ({@link enableCliEnvKeys}).
+let serviceMode = true;
+
+/**
+ * True unless the CLI called {@link enableCliEnvKeys}: only the Platform model is
+ * registered (never an env key), and a request naming no provider while it is
+ * unavailable is a 409.
+ */
+export function aiCoreServiceMode(): boolean {
+  return serviceMode;
+}
+
+/**
+ * The CLI's opt-out of service mode: registers the env-key providers
+ * (`ANTHROPIC_API_KEY`, …) and lets a request with no provider fall back to them.
+ * Called by `pipeline-manager` before it resolves a model; never by a service.
+ */
+export function enableCliEnvKeys(): void {
+  serviceMode = false;
+}
+
+/** The cross-setting problems a service refuses to start with. */
+function recordPlatformModelProblems(): void {
+  // A service serves only the Platform model and BYOK keys (the request's or the
+  // org's): a platform cloud key would serve tenants on a provider nobody chose,
+  // unmetered. Refused whether or not the Platform model is enabled; the CLI keeps them.
+  for (const name of PLATFORM_ENV_KEY_VARS) {
+    if (envStr(name, '').trim() !== '') {
+      recordEnvProblem(name, `${name} is set, but a service never reads a platform cloud key: it serves only the Platform model and the keys tenants bring (their request's or their organization's). Remove it`);
+    }
+  }
+  const pm = aiCoreConfig.platformModel;
+  const schedule = pm.schedule.enabled;
+  if (pm.bedrockProxyUrl && !pm.enabled) {
+    recordEnvProblem('PLATFORM_MODEL_BEDROCK_PROXY_URL', 'PLATFORM_MODEL_BEDROCK_PROXY_URL applies only with PLATFORM_MODEL_ENABLED=true');
+  }
+  if (!pm.enabled) {
+    if (schedule === true) {
+      recordEnvProblem('PLATFORM_MODEL_SCHEDULE_ENABLED', 'PLATFORM_MODEL_SCHEDULE_ENABLED=true while the Platform model is disabled (PLATFORM_MODEL_ENABLED is not true)');
+    }
+    return;
+  }
+  if (!pm.awsRegion) {
+    recordEnvProblem('AWS_REGION', 'AWS_REGION is required when PLATFORM_MODEL_ENABLED=true (the Platform model runs on Amazon Bedrock in it)');
+  } else if (platformBedrockProfiles().length === 0) {
+    recordEnvProblem('AI_BEDROCK_PROFILES', `AI_BEDROCK_PROFILES is required: AWS_REGION=${pm.awsRegion} is outside the us/eu/apac geographies, so no default profiles can be derived`);
+  }
+  if (schedule === null) {
+    if (envStr('PLATFORM_MODEL_SCHEDULE_ENABLED', '').trim() === '') {
+      recordEnvProblem('PLATFORM_MODEL_SCHEDULE_ENABLED', 'PLATFORM_MODEL_SCHEDULE_ENABLED must be set (true or false) when PLATFORM_MODEL_ENABLED=true');
+    }
+  } else if (schedule) {
+    const parsed = parseSchedule(pm.schedule.up, pm.schedule.down, PLATFORM_MODEL_SCHEDULE_PREFIX);
+    if (!parsed.ok) recordEnvProblem(parsed.setting, parsed.problem);
+  }
+}
+
+/**
+ * A SERVICE's start-up read of every ai-core setting: switches the service gating on
+ * ({@link aiCoreServiceMode}), reads every getter so a malformed value is recorded,
+ * and records every cross-setting problem — all before the service's
+ * `assertEnvValid`, which then refuses the boot. Never called by the CLI.
  */
 export function readEveryAiCoreSetting(): void {
+  serviceMode = true;
   readConfigTree(aiCoreConfig);
+  recordPlatformModelProblems();
 }

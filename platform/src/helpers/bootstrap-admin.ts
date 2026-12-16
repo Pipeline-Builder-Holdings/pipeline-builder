@@ -35,23 +35,9 @@ import { createLogger, SYSTEM_ORG_ID } from '@pipeline-builder/api-core';
 import type { NextFunction, Request, Response } from 'express';
 import { envLite } from '../config/env-lite.js';
 import type { UserDocument } from '../models/user.js';
-import { incCounter } from '../observability/metrics.js';
+import { countBestEffort } from '../observability/count.js';
 
 const logger = createLogger('bootstrap-admin');
-
-/**
- * Count something, never at the cost of the thing being counted. The metrics
- * registry is wired at app boot, so a caller that runs outside one (an operator
- * script, a test) would otherwise see a sign-in or an enrolment fail because a
- * counter had nowhere to go.
- */
-function meter(name: string, labels?: Record<string, string>): void {
-  try {
-    incCounter(name, labels);
-  } catch {
-    // No registry (script / test context) — nothing to record, nothing to break.
-  }
-}
 
 /** A bootstrap session older than this since the install is worth alerting on. */
 const BOOTSTRAP_ALERT_AFTER_MS = 24 * 60 * 60 * 1000;
@@ -166,7 +152,7 @@ export async function closeBootstrapExceptionOnEnrolment(req: Request, userId: s
   if (!(await closeBootstrapException(userId))) return;
   const { clearEnrollmentPending } = await import('../services/session/session-store.js');
   await clearEnrollmentPending(userId);
-  meter('platform_mfa_bootstrap_closed_total');
+  countBestEffort('platform_mfa_bootstrap_closed_total');
   logger.info('Bootstrap-admin MFA exception closed by a first enrolment', { userId });
   await writeAudit(req, 'auth.mfa.bootstrap_closed', { targetType: 'user', targetId: userId });
 }
@@ -200,7 +186,7 @@ export async function recordBootstrapSession(req: Request, userId: string, email
   } catch (error) {
     logger.warn('Could not resolve install time for a bootstrap session', { error });
   }
-  meter('platform_mfa_bootstrap_session_total', { late: String(late) });
+  countBestEffort('platform_mfa_bootstrap_session_total', { late: String(late) });
   if (late) {
     logger.warn('Bootstrap-admin MFA exception used long after install — the admin has still not enrolled a factor', { userId, email });
   }
@@ -323,7 +309,7 @@ export async function resolveBootstrapSetupWindow(req: Request, _res: Response, 
     const since = await installedAt();
     const inWindow = !since || Date.now() - since.getTime() <= bootstrapSetupWindowMs();
     if (!inWindow) {
-      meter('platform_mfa_bootstrap_setup_refused_total', { reason: 'window_expired' });
+      countBestEffort('platform_mfa_bootstrap_setup_refused_total', { reason: 'window_expired' });
       logger.warn('Bootstrap setup exemption refused — the install is past its window; enrol a factor first', {
         userId: claims.sub, windowMs: bootstrapSetupWindowMs(),
       });
@@ -334,7 +320,7 @@ export async function resolveBootstrapSetupWindow(req: Request, _res: Response, 
       const user = await User.findById(claims.sub).select('email mfaBootstrapClosedAt').lean();
       stillOpen = !!user && await isBootstrapExceptionOpen(user as Pick<UserDocument, '_id' | 'email' | 'mfaBootstrapClosedAt'>);
       if (!stillOpen) {
-        meter('platform_mfa_bootstrap_setup_refused_total', { reason: 'exception_closed' });
+        countBestEffort('platform_mfa_bootstrap_setup_refused_total', { reason: 'exception_closed' });
         logger.warn('Bootstrap setup exemption refused — the exception has already closed for this account', {
           userId: claims.sub,
         });

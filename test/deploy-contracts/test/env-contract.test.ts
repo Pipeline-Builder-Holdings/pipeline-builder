@@ -229,14 +229,10 @@ const TARGET_SPECIFIC: Record<string, { targets: string[]; why: string }> = {
   IMAGE_REGISTRY_PULL_HOST: { targets: ['ec2', 'eks'], why: 'plugin pulls traverse the public gateway (${DOMAIN}) on AWS only' },
   IMAGE_REGISTRY_PULL_PORT: { targets: ['ec2', 'eks'], why: 'ditto' },
 
-  // --- The ask-model business-hours window. Substituted into
-  //     k8s/ask-model-schedule.yaml, which only the two AWS targets carry:
-  //     docker has no CronJob at all, and minikube is a laptop cluster that is
-  //     stopped when it is not wanted, so a schedule saves it nothing.
-  ASK_SCHEDULE_ENABLED: { targets: ['ec2', 'eks'], why: 'gates the ask-model scaler CronJobs; only the AWS targets ship them' },
-  ASK_SCHEDULE_UP: { targets: ['ec2', 'eks'], why: 'cron for the scale-to-1 job' },
-  ASK_SCHEDULE_DOWN: { targets: ['ec2', 'eks'], why: 'cron for the scale-to-0 job' },
-  ASK_SCHEDULE_TIMEZONE: { targets: ['ec2', 'eks'], why: 'the IANA zone both crons are read in (spec.timeZone), so the business-hours window holds across daylight saving' },
+  // --- The Platform model (deploy/bin/platform-model.sh). Every setting ships on
+  //     every target (the Platform model is on, its schedule off: 24/7) except
+  //     the AWS Budget.
+  PLATFORM_MODEL_MONTHLY_BUDGET_USD: { targets: ['eks'], why: 'the AWS Budget setup.sh phase 5 creates; ec2 takes it as the PlatformModelMonthlyBudgetUsd stack parameter, and the local targets have no AWS account to budget' },
 
   // --- The nightly database backup. One CronJob, applied by both AWS deploys.
   //     The local targets have no scheduled backup at all: their databases are
@@ -528,26 +524,23 @@ describe('gen-env-secrets.sh', () => {
 describe.each(TARGETS)('assistant surface — %s', (target) => {
   const env = parseEnv(target);
 
-  it('declares ASK_UI_MODE with one of the two values the frontend reads', () => {
-    // platform's config module maps anything that is not exactly `help-topics`
-    // to the `ask-agent` default rather than failing a boot over a UI
-    // preference — so a typo (`help_topics`, `helptopics`) silently serves the
-    // agent on a deployment that asked not to run it. The deploy file is where
-    // that shows, which is why it is asserted here and not in the module.
-    expect(env.ASK_UI_MODE).toBeDefined();
-    expect(['ask-agent', 'help-topics']).toContain(env.ASK_UI_MODE);
+  it('declares ASK_AGENT_ENABLED as exactly true or false', () => {
+    // platform's config module refuses anything else at boot, so a value
+    // outside the two would stop every fresh install of this target.
+    expect(env.ASK_AGENT_ENABLED).toBeDefined();
+    expect(['true', 'false']).toContain(env.ASK_AGENT_ENABLED);
   });
 
   it('ships the agent by default', () => {
-    // help-topics is the opt-OUT. A target quietly shipping it would turn the
-    // assistant off for every fresh install of that target.
-    expect(env.ASK_UI_MODE).toBe('ask-agent');
+    // false (help topics only) is the opt-OUT. A target quietly shipping it
+    // would turn the assistant off for every fresh install of that target.
+    expect(env.ASK_AGENT_ENABLED).toBe('true');
   });
 });
 
 describe('.env.example — sources cleanly in bash', () => {
   // The AWS setup scripts `set -a; . .env`, so every uncommented line runs as
-  // shell. An unquoted multi-word value (`ASK_SCHEDULE_UP=45 7 * * 1-5`) is an
+  // shell. An unquoted multi-word value (`PLATFORM_MODEL_SCHEDULE_UP=45 7 * * 1-5`) is an
   // env-prefixed COMMAND: bash runs `7`, and the provision dies in Phase 4
   // with ".env: line 962: 7: command not found". Quote such values; the
   // ConfigMap builder (pb_split_app_env) strips one layer, as `source` does.

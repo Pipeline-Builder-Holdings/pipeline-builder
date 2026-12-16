@@ -178,6 +178,10 @@
         "types": "./lib/types/oidc-subject.d.ts",
         "default": "./lib/types/oidc-subject.js"
       },
+      "./step-exemptions": {
+        "types": "./lib/types/step-exemptions.d.ts",
+        "default": "./lib/types/step-exemptions.js"
+      },
       "./s3": {
         "types": "./lib/services/s3-client.d.ts",
         "default": "./lib/services/s3-client.js"
@@ -241,6 +245,9 @@
       ],
       "oidc-subject": [
         "lib/types/oidc-subject.d.ts"
+      ],
+      "step-exemptions": [
+        "lib/types/step-exemptions.d.ts"
       ]
     }
   },
@@ -421,6 +428,10 @@
     "./oidc-subject": {
       "types": "./lib/types/oidc-subject.d.ts",
       "default": "./lib/types/oidc-subject.js"
+    },
+    "./step-exemptions": {
+      "types": "./lib/types/step-exemptions.d.ts",
+      "default": "./lib/types/step-exemptions.js"
     },
     "./testing": {
       "types": "./lib/testing/index.d.ts",

@@ -27,13 +27,8 @@ const BODY_MAX = 5000;
 /**
  * Author and retire the canned-reply library.
  *
- * WITHOUT THIS THE FEATURE IS UNREACHABLE, which is how it shipped: the routes,
- * the store functions and the insert picker all existed, but nothing could
- * CREATE a template — so the library stayed permanently empty, and the picker
- * renders nothing on an empty list, making the whole thing invisible rather
- * than visibly broken. The tell was three api-client methods
- * (`createCannedResponse` / `updateCannedResponse` / `deleteCannedResponse`)
- * with no caller anywhere in the UI.
+ * The only place a template is created, so without it the insert picker
+ * (which renders nothing on an empty list) is invisible.
  *
  * Lives on the staff queue page, whose gate is `support_cases:write`. The
  * templates are system-wide rather than per-tenant — the vendor's own wording
@@ -69,7 +64,14 @@ function CannedResponseLibrary() {
 
   const list: CannedResponse[] = templates.data ?? [];
 
-  const run = async (label: string, fn: () => Promise<{ success: boolean; message?: string }>) => {
+  const resetForm = () => {
+    setTitle('');
+    setBody('');
+    setEditing(null);
+  };
+
+  /** Run one write; `onSaved` runs only when the server accepted it. */
+  const run = async (label: string, fn: () => Promise<{ success: boolean; message?: string }>, onSaved: () => void) => {
     setBusy(label);
     setError('');
     try {
@@ -77,9 +79,7 @@ function CannedResponseLibrary() {
       if (!res.success) {
         setError(res.message ?? 'That change was not saved');
       } else {
-        setTitle('');
-        setBody('');
-        setEditing(null);
+        onSaved();
         await templates.refetch();
       }
     } catch (err) {
@@ -94,8 +94,8 @@ function CannedResponseLibrary() {
     const b = body.trim();
     if (!t || !b) return;
     return editing
-      ? run('save', () => api.updateCannedResponse(editing, { title: t, body: b }))
-      : run('save', () => api.createCannedResponse(t, b));
+      ? run('save', () => api.updateCannedResponse(editing, { title: t, body: b }), resetForm)
+      : run('save', () => api.createCannedResponse(t, b), resetForm);
   };
 
   const edit = (tpl: CannedResponse) => {
@@ -174,7 +174,7 @@ function CannedResponseLibrary() {
               <Button
                 variant="secondary"
                 disabled={busy !== null}
-                onClick={() => { setEditing(null); setTitle(''); setBody(''); }}
+                onClick={resetForm}
               >
                 Cancel
               </Button>
@@ -190,7 +190,11 @@ function CannedResponseLibrary() {
           loading={busy !== null}
           onConfirm={() => {
             const target = retiring;
-            void run(target.id, () => api.deleteCannedResponse(target.id)).finally(() => setRetiring(null));
+            // Retiring one reply leaves an unsaved edit of ANOTHER alone; only
+            // an edit of the retired reply itself is dropped (nothing to save to).
+            void run(target.id, () => api.deleteCannedResponse(target.id), () => {
+              if (editing === target.id) resetForm();
+            }).finally(() => setRetiring(null));
           }}
           onCancel={() => setRetiring(null)}
         >

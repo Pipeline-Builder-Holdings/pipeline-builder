@@ -42,7 +42,7 @@ import { rememberReturnPath } from '@/lib/return-to';
 import { useAuth } from './useAuth';
 import { isSystemAdmin, isOrgAdmin, hasPermission, isMutationPermission } from '@/lib/auth-helpers';
 import { isSystemOrgActive } from '@/lib/ecosystem-access';
-import { resolvePageGate } from '@/lib/page-access';
+import { resolvePageGate, type PageRefusal } from '@/lib/page-access';
 import { useBillingEnabledState } from './useBillingEnabled';
 import { isEnrolmentPendingSession, ENROLMENT_PATHNAME, ENROLMENT_HREF } from '@/lib/enrolment-session';
 
@@ -62,7 +62,7 @@ interface AuthGuardOptions {
 /** Why the current viewer may not see this route. */
 export interface AccessDenial {
   /** Which requirement failed — picks the sentence `<AccessDenied>` renders. */
-  kind: 'permission' | 'admin' | 'systemAdmin';
+  kind: PageRefusal;
   /** The permission id the route needs, when `kind === 'permission'`. */
   permission?: string;
   /** The route that was denied, so the message can name it (shared links). */
@@ -102,6 +102,12 @@ export function useAuthGuard(options?: AuthGuardOptions) {
   // on). An explicit `requirePermission` replaces the route's gate, this included.
   const billingEnabled = useBillingEnabledState();
   const requireAnyOf = options?.requirePermission ? undefined : gate.anyOf;
+  // A system-org-only page (the runner fleet, signing keys, cascade, toolchain,
+  // ecosystem) outside the system org: every route behind it refuses there,
+  // superadmins included, so the page says so once instead of a Retry that can
+  // never succeed. A billing page while the billing service is off: likewise.
+  const requireSystemOrg = !!gate.systemOrgOnly;
+  const requireBilling = !!gate.requiresBillingEnabled;
   const hasRequiredPermission = (!requirePermission || hasPermission(user, requirePermission))
     && (!requireAnyOf?.length || requireAnyOf.some((g) => hasPermission(user, g.permission)
       && (!g.requiresBillingEnabled || billingEnabled !== false)));
@@ -172,11 +178,15 @@ export function useAuthGuard(options?: AuthGuardOptions) {
     ? null
     : requireSystemAdmin && !isSuperAdmin
       ? { kind: 'systemAdmin', pathname: router.pathname }
-      : requireAdmin && !isAdmin
-        ? { kind: 'admin', pathname: router.pathname }
-        : !hasRequiredPermission
-          ? { kind: 'permission', permission: requirePermission ?? requireAnyOf?.map((g) => g.permission).join(' or '), pathname: router.pathname }
-          : null;
+      : requireSystemOrg && !isSystemOrgActive(user)
+        ? { kind: 'systemOrg', pathname: router.pathname }
+        : requireAdmin && !isAdmin
+          ? { kind: 'admin', pathname: router.pathname }
+          : !hasRequiredPermission
+            ? { kind: 'permission', permission: requirePermission ?? requireAnyOf?.map((g) => g.permission).join(' or '), pathname: router.pathname }
+            : requireBilling && billingEnabled === false
+              ? { kind: 'billingDisabled', pathname: router.pathname }
+              : null;
 
   const isReady = isSettled && accessDenied === null;
 

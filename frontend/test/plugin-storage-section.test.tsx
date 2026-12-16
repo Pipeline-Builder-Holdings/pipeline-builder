@@ -27,10 +27,12 @@ jest.mock('@/lib/api', () => ({
 }));
 
 const VERSIONS = [
-  { id: 'v1', name: 'tf-plan', version: '1.0.0', sourceKind: 'zip', sourceSizeBytes: 1024 },
-  { id: 'v2', name: 'tf-plan', version: '1.1.0', sourceKind: 'none', sourceSizeBytes: null },
+  { id: 'v1', orgId: 'org-1', name: 'tf-plan', version: '1.0.0', sourceKind: 'zip', sourceSizeBytes: 1024 },
+  { id: 'v2', orgId: 'org-1', name: 'tf-plan', version: '1.1.0', sourceKind: 'none', sourceSizeBytes: null },
   // A fuzzy name match from the list route: not this plugin.
-  { id: 'x', name: 'tf-plan-extra', version: '9.0.0', sourceKind: 'zip', sourceSizeBytes: 999 },
+  { id: 'x', orgId: 'org-1', name: 'tf-plan-extra', version: '9.0.0', sourceKind: 'zip', sourceSizeBytes: 999 },
+  // The same name in the system catalog (the list route also returns public rows): another org's storage.
+  { id: 'sys', orgId: 'system', name: 'tf-plan', version: '7.0.0', sourceKind: 'zip', sourceSizeBytes: 4096 },
 ];
 const PLAN = {
   orgId: 'org-1', bytes: 0, reclaimableBytes: 0, incomplete: false, computedAt: 0, usedLabel: '', reclaimableLabel: '',
@@ -46,24 +48,26 @@ beforeEach(() => {
 
 describe('PluginStorageSection', () => {
   it('joins source and image bytes per version of this name only', () => {
-    expect(versionStorageRows('tf-plan', VERSIONS as never, PLAN as never)).toEqual([
+    expect(versionStorageRows('tf-plan', 'org-1', VERSIONS as never, PLAN as never)).toEqual([
       { id: 'v1', version: '1.0.0', sourceBytes: 1024, sourceless: false, imageBytes: null },
       { id: 'v2', version: '1.1.0', sourceBytes: null, sourceless: true, imageBytes: 2048 },
     ]);
   });
 
   it('shows bytes, the source-less state and what a purge frees', async () => {
-    render(<PluginStorageSection name="tf-plan" canWrite />);
+    render(<PluginStorageSection name="tf-plan" orgId="org-1" canWrite />);
     expect(await screen.findByText('Prebuilt image, no kept source')).toBeInTheDocument();
     expect(screen.getByText('1.0 KB')).toBeInTheDocument();
     expect(await screen.findByText('2.0 KB')).toBeInTheDocument();
     expect(screen.getByTestId('plugin-storage-freed')).toHaveTextContent('Purging every version would free about 3.0 KB.');
     expect(screen.queryByText('9.0.0')).toBeNull();
+    expect(screen.queryByText('7.0.0')).toBeNull();
+    expect(listPlugins).toHaveBeenCalledWith(expect.objectContaining({ name: 'tf-plan', orgId: 'org-1' }));
   });
 
   it('still shows source bytes when the registry cannot be read, and says the figure is partial', async () => {
     getStorageReclaim.mockRejectedValue(new Error('503'));
-    render(<PluginStorageSection name="tf-plan" canWrite />);
+    render(<PluginStorageSection name="tf-plan" orgId="org-1" canWrite />);
     expect(await screen.findByText('1.0 KB')).toBeInTheDocument();
     expect(screen.getByTestId('plugin-storage-freed')).toHaveTextContent(/could not all be measured/);
   });
@@ -74,12 +78,12 @@ describe('PluginStorageSection', () => {
       report: { mode: 'on', versions: [{ pluginId: 'v1', name: 'tf-plan', version: '1.0.0', state: 'warned', lastUsedAt: null, staleAt: '2026-11-21T00:00:00.000Z', deactivateAt: '2026-11-28T00:00:00.000Z', bytes: 10 }] },
       canEdit: true, canKeep: true,
     } });
-    const { unmount } = render(<PluginStorageSection name="tf-plan" canWrite={false} />);
+    const { unmount } = render(<PluginStorageSection name="tf-plan" orgId="org-1" canWrite={false} />);
     expect(await screen.findByTestId('plugin-tidy')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Keep 1.0.0/ })).toBeNull();
     expect(screen.getByRole('switch')).toBeDisabled();
     unmount();
-    render(<PluginStorageSection name="tf-plan" canWrite />);
+    render(<PluginStorageSection name="tf-plan" orgId="org-1" canWrite />);
     expect(await screen.findByRole('button', { name: /Keep 1.0.0/ })).toBeInTheDocument();
   });
 });

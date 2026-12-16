@@ -15,6 +15,10 @@
  *    diff as the commit payload, and off-allowlist fields reported, not dropped.
  */
 
+import { platformModelWindow } from '@pipeline-builder/ai-core';
+import { ErrorCode } from '@pipeline-builder/api-core';
+import { z } from 'zod';
+
 import { DownstreamError } from './downstream-error.js';
 
 /** Unwrap `sendSuccess`'s `{ data: … }` envelope; tolerate a bare body. */
@@ -40,19 +44,21 @@ export const AI_QUOTA_EXHAUSTED = 'The organization has no AI generation quota l
  * is the period cap ({@link AI_QUOTA_EXHAUSTED}).
  */
 const QUOTA_REFUSAL_MESSAGES = {
-  AI_MEMBER_SHARE_EXCEEDED: 'You have used your share of the organization\'s AI generation quota for this period.',
-  AI_TOKEN_BUDGET_EXCEEDED: 'The organization\'s AI token budget for this period is used up.',
-  RATE_LIMIT_EXCEEDED: 'The generator is rate-limited right now. Try again in a minute.',
-} as const satisfies Record<string, string>;
+  [ErrorCode.AI_MEMBER_SHARE_EXCEEDED]: 'You have used your share of the organization\'s AI generation quota for this period.',
+  [ErrorCode.AI_TOKEN_BUDGET_EXCEEDED]: 'The organization\'s AI token budget for this period is used up.',
+  [ErrorCode.RATE_LIMIT_EXCEEDED]: 'The generator is rate-limited right now. Try again in a minute.',
+} as const satisfies Partial<Record<ErrorCode, string>>;
 
-/** A refusal code {@link QUOTA_REFUSAL_MESSAGES} names. */
-type QuotaRefusalCode = keyof typeof QUOTA_REFUSAL_MESSAGES;
+/**
+ * `table[code]` for a code the table itself names, else undefined. Own keys
+ * only, so a peer's code like `constructor` can never read the prototype.
+ */
+function byCode<T>(table: Readonly<Partial<Record<string, T>>>, code: string | undefined): T | undefined {
+  return code !== undefined && Object.hasOwn(table, code) ? table[code] : undefined;
+}
 
 export function quotaRefusalMessage(code: string | undefined): string {
-  // Own keys only, so a code like `constructor` can never read the prototype.
-  return code !== undefined && Object.hasOwn(QUOTA_REFUSAL_MESSAGES, code)
-    ? QUOTA_REFUSAL_MESSAGES[code as QuotaRefusalCode]
-    : AI_QUOTA_EXHAUSTED;
+  return byCode<string>(QUOTA_REFUSAL_MESSAGES, code) ?? AI_QUOTA_EXHAUSTED;
 }
 
 /**
@@ -74,23 +80,27 @@ const AI_OUTPUT_UNUSABLE = 'The AI model\'s answer was not a usable draft: it wa
  *    repository URL) or the repository couldn't be analyzed.
  */
 const REPOSITORY_REFUSAL_MESSAGES = {
-  REPOSITORY_NOT_ACCESSIBLE: 'The repository is private or doesn\'t exist, so it couldn\'t be read. '
+  [ErrorCode.REPOSITORY_NOT_ACCESSIBLE]: 'The repository is private or doesn\'t exist, so it couldn\'t be read. '
     + 'If it\'s private, add an access token under Private repository token in the Ask panel\'s model settings and ask again, '
     + 'or use Create pipeline → Git URL, which can also read it with your organization\'s stored GitHub token.',
-  REPOSITORY_MOVED: 'The repository was renamed or moved. Ask again with its current URL.',
-  VALIDATION_ERROR: 'The repository URL wasn\'t accepted, or the repository couldn\'t be analyzed. '
+  [ErrorCode.REPOSITORY_MOVED]: 'The repository was renamed or moved. Ask again with its current URL.',
+  [ErrorCode.VALIDATION_ERROR]: 'The repository URL wasn\'t accepted, or the repository couldn\'t be analyzed. '
     + 'Give the repository\'s https://, ssh:// or git@ URL, without credentials.',
-} as const satisfies Record<string, string>;
+} as const satisfies Partial<Record<ErrorCode, string>>;
+
+/** A peer's 409 `AI_PROVIDER_REQUIRED`: there is no Platform model to draft on. */
+const PROVIDER_REQUIRED = 'No draft was generated: the platform model is not available right now — choose an AI provider and key in the Ask panel\'s model settings, then ask again.';
 
 /**
- * What a from-repository tool says when the peer refused the READ it was asked to
- * make (a 409) — the person chose it in the create dialog: through a
- * CodeConnections connection, or with the stored GitHub token through a runner.
+ * A peer's 503 `PLATFORM_MODEL_SCHEDULED_OFF`: the window closed mid-turn. The
+ * sentence (which names the window and when it is back) is this service's own
+ * reading of the same schedule the peer enforces — never the peer's body.
  */
-const REPOSITORY_READ_REFUSAL_MESSAGES = {
-  REPOSITORY_CONNECTION_READ_FAILED: 'The connection couldn\'t clone the repository — check that its app is installed on the repository\'s owner and that the branch exists.',
-  REPOSITORY_STORED_TOKEN_UNAVAILABLE: 'The organization\'s stored GitHub token couldn\'t be used to read the repository — pick the runner to read with under Deploy with, or paste a token.',
-} as const satisfies Record<string, string>;
+function platformModelOffRefusal(): string {
+  const window = platformModelWindow();
+  const off = window.state === 'closed' && window.message ? `${window.message}.` : 'The platform model is off right now.';
+  return `${off} No draft was generated — ask again then, or choose an AI provider and key in the Ask panel's model settings.`;
+}
 
 /**
  * A from-repository tool's peer answered 429 `REPOSITORY_RATE_LIMITED`: the Git
@@ -99,6 +109,13 @@ const REPOSITORY_READ_REFUSAL_MESSAGES = {
  */
 const REPOSITORY_READ_RATE_LIMITED = 'The Git host\'s limit on anonymous reads is used up for now. '
   + 'Try again later — or add an access token under Private repository token in the Ask panel\'s model settings, which raises the limit.';
+
+/** The refusals that read the same on every delegated call: the peer's status and code, and what the model is told. */
+const FIXED_REFUSALS: Readonly<Partial<Record<ErrorCode, { status: number; message: () => string }>>> = {
+  [ErrorCode.PLATFORM_MODEL_SCHEDULED_OFF]: { status: 503, message: platformModelOffRefusal },
+  [ErrorCode.AI_PROVIDER_REQUIRED]: { status: 409, message: () => PROVIDER_REQUIRED },
+  [ErrorCode.AI_OUTPUT_INVALID]: { status: 502, message: () => AI_OUTPUT_UNUSABLE },
+};
 
 /**
  * What a generating tool tells the user when its peer refused it, or null when
@@ -110,20 +127,21 @@ const REPOSITORY_READ_RATE_LIMITED = 'The Git host\'s limit on anonymous reads i
  *    `repository` call a REPOSITORY_RATE_LIMITED is the Git host's limit
  *    ({@link REPOSITORY_READ_RATE_LIMITED}).
  *  - 502 AI_OUTPUT_INVALID: the model's answer was unusable ({@link AI_OUTPUT_UNUSABLE}).
+ *  - 503 PLATFORM_MODEL_SCHEDULED_OFF: the Platform model's window closed while
+ *    the turn ran (a turn crossing the close) — {@link platformModelOffRefusal},
+ *    which says when it is back.
+ *  - 409 AI_PROVIDER_REQUIRED: the peer has no Platform model to run the draft on
+ *    ({@link PROVIDER_REQUIRED}).
  *  - 400, `repository` calls only: {@link REPOSITORY_REFUSAL_MESSAGES}.
  */
 export function peerRefusal(err: unknown, opts: { repository?: boolean } = {}): string | null {
   if (!(err instanceof DownstreamError)) return null;
+  const fixed = byCode(FIXED_REFUSALS, err.code);
+  if (fixed && fixed.status === err.status) return fixed.message();
   if (err.status === 429) {
-    return opts.repository && err.code === 'REPOSITORY_RATE_LIMITED' ? REPOSITORY_READ_RATE_LIMITED : quotaRefusalMessage(err.code);
+    return opts.repository && err.code === ErrorCode.REPOSITORY_RATE_LIMITED ? REPOSITORY_READ_RATE_LIMITED : quotaRefusalMessage(err.code);
   }
-  if (err.status === 502 && err.code === 'AI_OUTPUT_INVALID') return AI_OUTPUT_UNUSABLE;
-  if (opts.repository && err.status === 400 && err.code !== undefined && Object.hasOwn(REPOSITORY_REFUSAL_MESSAGES, err.code)) {
-    return REPOSITORY_REFUSAL_MESSAGES[err.code as keyof typeof REPOSITORY_REFUSAL_MESSAGES];
-  }
-  if (opts.repository && err.status === 409 && err.code !== undefined && Object.hasOwn(REPOSITORY_READ_REFUSAL_MESSAGES, err.code)) {
-    return REPOSITORY_READ_REFUSAL_MESSAGES[err.code as keyof typeof REPOSITORY_READ_REFUSAL_MESSAGES];
-  }
+  if (opts.repository && err.status === 400) return byCode<string>(REPOSITORY_REFUSAL_MESSAGES, err.code) ?? null;
   return null;
 }
 
@@ -167,7 +185,7 @@ export async function settle<T>(read: () => Promise<T>): Promise<{ ok: true; val
 }
 
 /** Structural equality for JSON-ish values (order-sensitive for arrays). */
-export function sameValue(a: unknown, b: unknown): boolean {
+function sameValue(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
   return JSON.stringify(sortKeys(a)) === JSON.stringify(sortKeys(b));
@@ -261,4 +279,37 @@ export function buildDiff(
   }
 
   return { changedFields, current, proposed, changedPaths: paths.slice(0, MAX_CHANGED_PATHS), refusedFields };
+}
+
+/** The most rows a catalog read (`list_pipelines`, `list_templates`) puts in front of the model. */
+export const CATALOG_PAGE = 20;
+/** The most characters of a catalog entry's free-text description the model is shown. */
+export const CATALOG_DESCRIPTION_CHARS = 200;
+
+/**
+ * A model-supplied catalog-list filter (`list_pipelines`, `list_templates`):
+ * optional, trimmed, and bounded so a runaway value is refused at the tool call.
+ */
+export const ListFilter = z.string().trim().min(1).max(128).optional();
+
+/**
+ * The `&key=value` suffix for the filters that are set, each value URL-encoded
+ * (a keyword with `&` must not become a second parameter).
+ */
+export function listQuery(filters: Record<string, string | undefined>): string {
+  return Object.entries(filters)
+    .filter((e): e is [string, string] => typeof e[1] === 'string' && e[1].length > 0)
+    .map(([k, v]) => `&${k}=${encodeURIComponent(v)}`)
+    .join('');
+}
+
+/**
+ * One page of a paginated list route (`{ <key>: [...], pagination: { hasMore } }`),
+ * tolerating a bare array. `hasMore` says the catalog has more than the model saw.
+ */
+export function listPage(res: unknown, key: string): { rows: Record<string, unknown>[]; hasMore: boolean } {
+  const body = unwrap<unknown>(res);
+  if (Array.isArray(body)) return { rows: body.map(asRecord), hasMore: false };
+  const rec = asRecord(body);
+  return { rows: asArray(rec[key]).map(asRecord), hasMore: asRecord(rec.pagination).hasMore === true };
 }

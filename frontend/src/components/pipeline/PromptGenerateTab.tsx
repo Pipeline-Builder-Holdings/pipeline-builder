@@ -13,8 +13,6 @@ import { aiKeySource, aiQuotaBlocked } from '@/lib/ai-quota';
 import { useAIProviders } from '@/hooks/useAIProviders';
 import { useAiStreamGeneration } from '@/hooks/useAiStreamGeneration';
 import api from '@/lib/api';
-import { routesViaAskAgent } from '@/lib/ai-constants';
-import { streamAgentDraft } from '@/lib/ask-agent-draft';
 import { AI_MAX_PROMPT_LENGTH } from '@/lib/constants';
 import { useUnmountedRef } from '@/hooks/useUnmountedRef';
 import { useAiDraftOutcome } from '@/hooks/useAiDraftOutcome';
@@ -28,6 +26,9 @@ import { codestarRepoGitUrl, draftSource, type SourcePick } from '@/lib/pipeline
 import type { SourceSummary } from '@/lib/source-options';
 import { SourceConnectionPicker } from '@/components/pipeline/SourceConnectionPicker';
 import { ConnectionArnField } from '@/components/pipeline/editors/ConnectionArnField';
+import { MissingPluginsReview, missingPluginProblems } from '@/components/pipeline/AnalysisResultPanel';
+import { useAuthGuard } from '@/hooks/useAuthGuard';
+import { useMissingPluginProposal } from '@/hooks/internal/useMissingPluginProposal';
 
 /**
  * Methods exposed to the parent modal via ref. Intentionally identical to
@@ -80,8 +81,11 @@ const PromptGenerateTab = forwardRef<PromptGenerateTabRef, PromptGenerateTabProp
     // A codestar draft's source: a listed connection, the stored GitHub token, or a pasted ARN (the Git URL tab's picker).
     const [sourcePick, setSourcePick] = useState<SourcePick>({ type: 'codestar', connectionArn: '' });
 
-    const ai = useAIProviders(() => api.getAIProviders(), { askAgent: true });
+    const ai = useAIProviders(() => api.getAIProviders());
     const { generating, error, preview: previewJson, setError, setPreview: setPreviewJson, incomplete, failed, generate } = useAiStreamGeneration();
+    const { can } = useAuthGuard();
+    // The plugins the draft needs that the org lacks (the stream's missing-plugins event).
+    const plugins = useMissingPluginProposal(setError);
     const generated = useGeneratedDraft(setPreviewJson);
     const {
       generatedProps, setGeneratedProps, stageCount, generatedDescription, generatedKeywords,
@@ -105,7 +109,9 @@ const PromptGenerateTab = forwardRef<PromptGenerateTabRef, PromptGenerateTabProp
     useEffect(() => { if (!pickerGitUrl) onSourceSummaryChange?.(null); }, [pickerGitUrl, onSourceSummaryChange]);
     const draft = generating ? null : withOverrides();
     useReportDraftName(onDraftChange, draftNameOf(draft, projectError));
-    useReportCheckDraft(onCheckDraft, draft ? { props: draft, description: generatedDescription || undefined, generatorWarnings: validationWarnings } : null);
+    // Referenced plugins the org lacks (the stream's proposal) and the draft still uses.
+    const tabProblems = missingPluginProblems(draft, plugins.missingPlugins);
+    useReportCheckDraft(onCheckDraft, draft ? { props: draft, description: generatedDescription || undefined, generatorWarnings: validationWarnings, tabProblems } : null);
     useEffect(() => { onDirtyChange?.(!!generatedProps || generating || !!prompt.trim()); }, [generatedProps, generating, prompt, onDirtyChange]);
     const editJson = () => {
       const current = withOverrides();
@@ -148,24 +154,22 @@ const PromptGenerateTab = forwardRef<PromptGenerateTabRef, PromptGenerateTabProp
         setError('Please describe the pipeline you want to generate.');
         return;
       }
-      if (!ai.selectedProvider || !ai.selectedModel) {
-        setError('Please select a provider and model.');
+      if (!ai.ready) {
+        setError(ai.missing ?? 'Choose an AI provider and model.');
         return;
       }
 
       generated.reset();
-
-      const keyToUse = ai.customApiKey.trim() || undefined;
+      plugins.reset();
 
       await generate<GeneratedDraftResult>({
-        stream: (signal) => (routesViaAskAgent(ai.selectedProvider)
-          ? streamAgentDraft('pipeline', prompt.trim(), ai.selectedModel, { signal })
-          : api.streamPipelineFromPrompt(prompt.trim(), ai.selectedProvider, ai.selectedModel, { apiKey: keyToUse, signal })),
+        stream: (signal) => api.streamPipelineFromPrompt(prompt.trim(), ai.selectedProvider, ai.selectedModel, { ...ai.credentials, signal }),
         cancelledRef,
         onPartial: generated.onPartial,
+        onEvent: plugins.onEvent,
         onDone: (data) => {
           generated.accept(data, 'generate');
-          draftOutcome.offered(routesViaAskAgent(ai.selectedProvider) ? 'agent' : 'pipeline-generate', data.props, data.draftId);
+          draftOutcome.offered('pipeline-generate', data.props, data.draftId);
         },
       });
     };
@@ -177,11 +181,15 @@ const PromptGenerateTab = forwardRef<PromptGenerateTabRef, PromptGenerateTabProp
       await generate<GeneratedDraftResult>({
         stream: (signal) => refineStream(ai, instruction.trim(), current, signal),
         cancelledRef,
+        onEvent: plugins.onEvent,
         onDone: (data) => {
+          // The proposal was for the draft this one replaces; the new draft's
+          // missing-plugins event (if it references any) follows `done`.
+          plugins.reset();
           generated.accept(data, 'refine');
           // The refined draft is a new draft: the one it replaces is reported
           // discarded and its outcome is reported under its own id.
-          draftOutcome.offered(routesViaAskAgent(ai.selectedProvider) ? 'agent' : 'pipeline-generate', data.props, data.draftId);
+          draftOutcome.offered('pipeline-generate', data.props, data.draftId);
         },
       });
     };
@@ -218,7 +226,7 @@ const PromptGenerateTab = forwardRef<PromptGenerateTabRef, PromptGenerateTabProp
             </p>
             <Button
               onClick={handleGenerate}
-              disabled={disabled || generating || ai.aiDisabled || quotaBlocked || !prompt.trim()}
+              disabled={disabled || generating || ai.aiDisabled || !ai.ready || quotaBlocked || !prompt.trim()}
             >
               {generating ? (
                 <>
@@ -244,7 +252,7 @@ const PromptGenerateTab = forwardRef<PromptGenerateTabRef, PromptGenerateTabProp
         {/* After a failed generation the error is the ONE panel, with Regenerate. */}
         <ErrorAlert
           message={error || ai.error}
-          onRetry={failed && error && !disabled && !generating && !ai.aiDisabled && !quotaBlocked && prompt.trim() ? () => { void handleGenerate(); } : undefined}
+          onRetry={failed && error && !disabled && !generating && !ai.aiDisabled && ai.ready && !quotaBlocked && prompt.trim() ? () => { void handleGenerate(); } : undefined}
           retryLabel="Regenerate"
         />
 
@@ -284,12 +292,24 @@ const PromptGenerateTab = forwardRef<PromptGenerateTabRef, PromptGenerateTabProp
           ) : undefined}
           check={check}
           generatorWarnings={validationWarnings}
+          tabProblems={tabProblems}
           incomplete={incomplete}
           onRegenerate={() => { void handleGenerate(); }}
           onEditJson={editJson}
           onRefine={(instruction) => { void handleRefine(instruction); }}
+          aiBlocked={ai.aiDisabled || !ai.ready || quotaBlocked}
           regenerateHint="or refine your prompt and regenerate."
-        />
+        >
+          <MissingPluginsReview
+            checking={plugins.checkingPlugins}
+            proposal={plugins.missingPlugins}
+            status={plugins.pluginStatus}
+            creating={plugins.creating}
+            disabled={disabled || generating}
+            canCreate={can('plugins:write')}
+            onConfirm={(names) => { void plugins.confirm(names); }}
+          />
+        </GeneratedConfigReview>
         {generatedProps && <AIServedBy servedBy={servedBy} usage={usage} />}
       </div>
     );

@@ -1,7 +1,7 @@
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { useEffect, useEffectEvent, useState } from 'react';
-import { formatError } from '@/lib/constants';
+import { formatError, ORG_NAME_MAX_LENGTH, ORG_NAME_MIN_LENGTH } from '@/lib/constants';
 import { CheckCircle, MailWarning, User, Building2, Trash2, Clock } from 'lucide-react';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
 import { canManageActiveOrg, hasPermission } from '@/lib/auth-helpers';
@@ -269,7 +269,7 @@ export default function SettingsPage() {
   return (
     <DashboardLayout title="Settings" subtitle="Account preferences and defaults">
       <div className="space-y-6">
-        <TabBar items={[...SETTINGS_TABS]} activeId={activeTab} onSelect={(id) => changeTab(id as SettingsTab)} />
+        <TabBar ariaLabel="Settings sections" items={[...SETTINGS_TABS]} activeId={activeTab} onSelect={(id) => changeTab(id as SettingsTab)} />
         {/* Profile writes are the viewer's OWN account, which isn't
             capability-gated (so `can()` doesn't catch them) — gate on `isReadOnly`. */}
         <ReadOnlyNotice show={isReadOnly && activeTab === 'profile'} />
@@ -554,8 +554,8 @@ function OrgIdentitySettings({ onSaved, readOnly = false }: { onSaved: () => Pro
       form.setError('No changes to save');
       return;
     }
-    if (trimmedName.length < 2) {
-      form.setError('Organization name must be at least 2 characters');
+    if (trimmedName.length < ORG_NAME_MIN_LENGTH) {
+      form.setError(`Organization name must be at least ${ORG_NAME_MIN_LENGTH} characters`);
       return;
     }
 
@@ -600,7 +600,7 @@ function OrgIdentitySettings({ onSaved, readOnly = false }: { onSaved: () => Pro
       submitDisabled={!loaded || readOnly}
     >
       <FormField label="Organization name">
-        <Input type="text" value={name} onChange={(e) => setName(e.target.value)} disabled={!loaded || form.loading || readOnly} />
+        <Input type="text" maxLength={ORG_NAME_MAX_LENGTH} value={name} onChange={(e) => setName(e.target.value)} disabled={!loaded || form.loading || readOnly} />
       </FormField>
       <FormField label="URL slug" hint={ORG_SLUG_FIXED_HINT}>
         <Input type="text" value={slug} readOnly placeholder={loaded ? '' : 'Loading…'} />
@@ -611,19 +611,16 @@ function OrgIdentitySettings({ onSaved, readOnly = false }: { onSaved: () => Pro
 
 /**
  * Surfaces "this session started X ago" + a link to the sessions panel.
- * Sourced from the current access token's `iat` claim — no backend
- * round trip needed, and the value matches what Security → Sessions shows
- * for the active token.
+ * Sourced from the current access token's `auth_time` claim (the sign-in, which
+ * renewal never resets) — no backend round trip needed. Not `iat`: every
+ * silent refresh re-issues the token, so `iat` is the last refresh.
  */
 function SessionStartedRow() {
   const accessToken = api.getAccessToken();
   if (!accessToken) return null;
-  const decoded = decodeJwt(accessToken);
-  const iat = decoded?.payload && typeof (decoded.payload as { iat?: number }).iat === 'number'
-    ? (decoded.payload as { iat: number }).iat
-    : null;
-  if (iat === null) return null;
-  const issuedAt = iat * 1000;
+  const authTime = decodeJwt(accessToken)?.payload.auth_time;
+  if (typeof authTime !== 'number') return null;
+  const issuedAt = authTime * 1000;
   return (
     <Callout variant="neutral" icon={Clock}>
       Current session started{' '}

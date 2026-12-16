@@ -6,24 +6,6 @@ import { ShieldAlert, Timer } from 'lucide-react';
 import api from '@/lib/api';
 import { decodeJwt } from '@/lib/jwt';
 
-/**
- * Banner shown across the dashboard while the sysadmin is in a read-only
- * impersonation session. Renders nothing for normal sessions.
- *
- * Who is being viewed comes from the impersonation token itself (it carries the
- * target's `username`, `email` and `organizationName`, like any access token),
- * so the banner names a person rather than an id. The countdown runs to the
- * token's `exp`: the session is not refreshable, so that is when it ends.
- *
- * NOT sticky itself — `DashboardLayout` stacks it inside the sticky header so
- * the two can never overlap on scroll.
- *
- * "Stop impersonating" restores the original sysadmin tokens, ENDS the session
- * on the server (so the token stops working everywhere, not just in this
- * browser), and reloads to ditch any cached state held under the impersonated
- * identity. The server-side end is best-effort and time-boxed inside
- * `api.endImpersonation` — the operator always gets out.
- */
 interface ImpersonationBannerProps {
   /** Extra classes appended to the root container. */
   className?: string;
@@ -66,6 +48,24 @@ export function formatCountdown(msLeft: number): string {
 /** Warn when the session is about to end. */
 const ENDING_SOON_MS = 2 * 60 * 1000;
 
+/**
+ * Banner shown across the dashboard while the sysadmin is in a read-only
+ * impersonation session. Renders nothing for normal sessions.
+ *
+ * Who is being viewed comes from the impersonation token itself (it carries the
+ * target's `username`, `email` and `organizationName`, like any access token),
+ * so the banner names a person rather than an id. The countdown runs to the
+ * token's `exp`: the session is not refreshable, so that is when it ends.
+ *
+ * NOT sticky itself — `DashboardLayout` stacks it inside the sticky header so
+ * the two can never overlap on scroll.
+ *
+ * "Stop impersonating" restores the original sysadmin tokens, ENDS the session
+ * on the server (so the token stops working everywhere, not just in this
+ * browser), and reloads to ditch any cached state held under the impersonated
+ * identity. The server-side end is best-effort and time-boxed inside
+ * `api.endImpersonation` — the operator always gets out.
+ */
 export function ImpersonationBanner({ className = '' }: ImpersonationBannerProps = {}) {
   const impersonating = api.isImpersonating();
   const token = impersonating ? api.getAccessToken() : null;

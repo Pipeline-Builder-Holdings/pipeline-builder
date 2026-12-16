@@ -97,6 +97,8 @@ The `/plugins/pipelines/:pipelineId/*` rows act only on a pipeline of the caller
 
 **First-event registration.** `pipeline POST /pipelines/internal/registry/first-event` is `internal(reporting)` only: event ingest calls it for `pb.pipeline-id`-tagged events whose pipeline has no registry row. The body carries the ingest credential's own allow-list (its org and descendant teams), and the route registers only a live (not soft-deleted) pipeline of an org in that list, insert-if-absent. It never overwrites a row, never registers a pipeline already registered to another org, and audits each insert as `pipeline.registry.register` by the system actor. Widening the caller list would let another service register any org's pipeline for reporting; dropping the allow-list check would let one tenant's ingest key start reporting another tenant's pipeline.
 
+**The Platform model's Bedrock proxy.** `ask-agent POST /internal/bedrock/model/:modelId/:operation` is `internal(message,plugin)` only. On aws/ec2 the plugin pod has no instance-metadata access (it shares a network namespace with buildkitd running tenant `RUN` steps), so its Platform-model drafts are sent here and ask-agent signs them to Bedrock with its own role. message sends its offers-sentiment reads here on every target, so the service that holds support-ticket text never holds an AWS credential or a Bedrock grant. It serves only `converse` and `converse-stream`, only for the inference profiles ask-agent itself is granted, with a 2 MiB body cap. Widening the caller list would let another service spend the platform's Bedrock grant; serving another operation or model would widen what that grant reaches.
+
 **Deploys through a runner.** Deploying a never-deployed pipeline into a runner's AWS account (`pipeline POST /pipelines/:pipelineId/deploys`) is `any(pipelines:write) + aal2 + step-up(any)`: it creates a CloudFormation stack in a customer account, so a stolen session alone must not do it. It is also limited to `DEPLOY_REQUESTS_PER_HOUR` per org (fail closed), re-runs the pipeline's compliance check, and is refused for any pipeline that already has a registry row. The deploy-targets listings (`/pipelines/:pipelineId/deploy-targets`, and `/pipelines/deploy-targets?project=…` for a pipeline not created yet — the create form's "Deploy with") are `pipelines:write` because they are the first step of that write. So are the Source connection listings (`/pipelines/source-options?gitUrl=…`, and `/pipelines/:pipelineId/source-options` for an existing pipeline), which name an account's connections and its account id through the same runner rule (an ancestor's runner only when its owner shared deploys with teams), limited to `SOURCE_OPTIONS_REQUESTS_PER_MINUTE` per org (fail closed); reading a deploy's progress is `pipelines:read`; cancel is `pipelines:write` (it only stops a build). The deploy job itself (`/pipelines/runner/deploys/:requestId/session|pipeline|plugin-lookup|progress|registry|result`) has no row: it carries no user identity — its single-use grant, then the session token that grant was traded for, valid for that one request id until the deploy deadline, is the authority (waivers pinned in `api/pipeline/test/route-coverage.test.ts`). Its plugin lookups go through `plugin POST /internal/plugins/orgs/:orgId/lookup`, `internal(pipeline)` only, with the session's org as the path parameter; widening that caller list would let another service resolve plugins as any org.
 
 **Toolchain fixes.** The nightly toolchain fixes' routes (`plugin GET /plugins/toolchain-fixes`, `POST …/:id/approve|reject`, `GET …/:id/export`) are `system-org + any(plugins:write)`, the Official patch export's gate; approve / reject add the Toolchain console's operator gate, `any(toolchain:operate) + aal2`, and `step-up(any)`. Approving publishes a new managed toolchain release (both halves, as system-org versions) that every org can then choose, so dropping `system-org` would let a tenant `plugins:write` holder publish the platform's toolchain; dropping `toolchain:operate` would let any system-org member (the member role holds `plugins:write`) do it; dropping `aal2` or `step-up` would let a password-only or stolen session do it. Neither decision moves an org: org defaults stay `toolchain:manage` + step-up, the platform default `toolchain:operate` + step-up. The list and the export (the deploy/toolchain/** spec patch) are reads and never step up.
@@ -154,11 +156,12 @@ Some requirements depend on the body in a way the route gate cannot express, and
 
 ### Gates that apply to only some requests
 
-`gateWhen` applies gates to only the requests a predicate selects, and the route table records them under `conditionalGates` with the route's own description of those requests. A row renders each one with its condition (`aal2(when …)`, `step-up(…when …)`), on top of what every request meets. Three routes use it:
+`gateWhen` applies gates to only the requests a predicate selects, and the route table records them under `conditionalGates` with the route's own description of those requests. A row renders each one with its condition (`aal2(when …)`, `step-up(…when …)`), on top of what every request meets. Four routes use it:
 
 - **`platform POST /users`**: a body with `isSuperAdmin: true` IS a platform-admin grant, so it also needs `aal2 + step-up(totp,webauthn)`, the same as `POST /admin/users/:id/grants`. An ordinary account create needs neither.
 - **`platform PATCH /user/profile`**: CHANGING the sign-in email also needs a step-up, because the email is where a password reset is sent. A username edit stays authenticated-only. The conditional gate is what puts this route in the table at all.
 - **`platform POST /user/generate-token`**: OPENING a new machine credential needs a step-up, the same as `POST /user/keys`, because it mints a refresh token that lives up to 365 days. Without it, a stolen 15-minute access token converts into a year-long credential. Renewal by the machine session itself (the caller's slot is already a machine slot) stays ungated so unattended renewal keeps working.
+- **`image-registry POST /api/admin/gc`**: a REAL sweep deletes tags across every repository, so it also needs a step-up; a dry run (`dryRun: true`) only lists what a sweep would delete, and stays on `registry:purge + aal2`. Which bodies are dry runs is pinned in `api/image-registry/test/admin-storage-gate.test.ts`.
 
 Dropping a `gateWhen`, or weakening what it wraps, changes these rows like any other gate. Which requests each predicate selects is pinned in `platform/test/step-up-route-gates.test.ts`, and the gates' behaviour in `platform/test/gate-when.test.ts`.
 
@@ -170,7 +173,7 @@ Dropping a `gateWhen`, or weakening what it wraps, changes these rows like any o
 | `all(a\|b)` | Caller holds **every** one of these permissions |
 | `+svc` | A service principal also passes, without holding the permission |
 | `sysadmin` | Platform administrator only (`isSuperAdmin`) |
-| `dynamic(who…)` / `dynamic(who…:perm\|perm)` | Authorization the route resolves **per request**, so no static permission id can stand for it (`dynamicAuthz`). The prose rule lives on the route — a paragraph in a table cell stops being reviewable — but the PRINCIPAL KINDS it admits and the permission ids it consults are rendered here, so a rule that quietly starts admitting the superadmin flag, or stops consulting a permission, fails this test. Principal kinds are a closed set (api-core `DYNAMIC_PRINCIPALS`): `superadmin` (the `User.isSuperAdmin` flag), `system-org` (a system-org member holding a named permission), `tenant-admin` (admin/owner of the target's org or an ancestor — several of these rules refuse the flag on purpose), `tenant-member`, `subject` (the user the request is about), `service`, `gateway` (the ingress supplies the fact). Today: `/admin/console-check` (class from the gateway) and `/admin/console-session` (class stated by the caller, which is why it is `system-org`+`superadmin` and NOT `gateway`), plus the six impersonation routes, `GET /pipelines/registry` (another org via `?orgId=` only for the superadmin flag — the `audit stacks` CLI's cross-org listing), and the six org-scoped plugin build-queue routes (`/plugins/queue/failed`, `/dlq`, `/triage`, retry, replay, and deleting one failed job: a system-org `plugin_queue:manage` holder with an aal2 session sees every org's jobs, any other `plugins:write` holder only its own org's) |
+| `dynamic(who…)` / `dynamic(who…:perm\|perm)` | Authorization the route resolves **per request**, so no static permission id can stand for it (`dynamicAuthz`). The prose rule lives on the route — a paragraph in a table cell stops being reviewable — but the PRINCIPAL KINDS it admits and the permission ids it consults are rendered here, so a rule that quietly starts admitting the superadmin flag, or stops consulting a permission, fails this test. Principal kinds are a closed set (api-core `DYNAMIC_PRINCIPALS`): `superadmin` (the `User.isSuperAdmin` flag), `system-org` (a system-org member holding a named permission), `tenant-admin` (admin/owner of the target's org or an ancestor — several of these rules refuse the flag on purpose), `tenant-member`, `subject` (the user the request is about), `service`, `gateway` (the ingress supplies the fact). Today: `/admin/console-check` (class from the gateway) and `/admin/console-session` (class stated by the caller, which is why it is `system-org`+`superadmin` and NOT `gateway`), plus the six impersonation routes, `GET /pipelines/registry` (another org via `?orgId=` only for the superadmin flag — the `audit stacks` CLI's cross-org listing), and the eight org-scoped plugin build-queue routes (`/plugins/queue/active`, `/failed`, `/dlq`, `/triage`, retry, replay, deleting one failed job, and cancelling one queued or running build: a system-org `plugin_queue:manage` holder with an aal2 session sees every org's jobs, any other `plugins:write` holder only its own org's) |
 | `system-org` | The caller's **active org** must be the system org (`requireSystemOrg`, the plugin-ecosystem governance boundary). Dropping it from a route gated on `plugins:moderate` / `publishers:verify` is a weakening — and fails api-core's `findSystemOrgGuardViolations` too |
 | `service-principal` | Any signed service token |
 | `internal(a,b)` | Peer services only, and only these callers — refuses every user token |
@@ -192,6 +195,7 @@ Dropping a `gateWhen`, or weakening what it wraps, changes these rows like any o
 | ask-agent | POST | `/ask-agent/feedback` | `any(pipelines:read|plugins:read|templates:read)` |
 | ask-agent | GET | `/ask-agent/providers` | `any(pipelines:read|plugins:read|templates:read) + feature(ai_generation)` |
 | ask-agent | POST | `/ask-agent/stream` | `any(pipelines:read|plugins:read|templates:read) + feature(ai_generation)` |
+| ask-agent | POST | `/internal/bedrock/model/:modelId/:operation` | `service-principal + internal(message,plugin)` |
 | billing | GET | `/billing/admin/campaigns` | `system-org + any(billing:operate) + aal2` |
 | billing | POST | `/billing/admin/campaigns` | `system-org + any(billing:operate) + aal2` |
 | billing | GET | `/billing/admin/campaigns/:id` | `system-org + any(billing:operate) + aal2` |
@@ -221,6 +225,7 @@ Dropping a `gateWhen`, or weakening what it wraps, changes these rows like any o
 | billing | GET | `/billing/charges` | `any(billing:read)` |
 | billing | GET | `/billing/admin/offers` | `system-org + any(subscriptions:read) + aal2` |
 | billing | GET | `/billing/admin/offers/exclusions` | `system-org + any(subscriptions:read) + aal2` |
+| billing | GET | `/billing/admin/offers/summary` | `system-org + any(subscriptions:read) + aal2` |
 | billing | PUT | `/billing/admin/offers/exclusions/:orgId` | `system-org + any(subscriptions:manage) + aal2` |
 | billing | DELETE | `/billing/admin/offers/exclusions/:orgId` | `system-org + any(subscriptions:manage) + aal2` |
 | billing | POST | `/billing/admin/offers/trigger/:orgId` | `system-org + any(subscriptions:manage) + aal2` |
@@ -320,11 +325,11 @@ Dropping a `gateWhen`, or weakening what it wraps, changes these rows like any o
 | compliance | POST | `/compliance/validate/pipeline/dry-run` | `any(compliance:read)+svc` |
 | compliance | POST | `/compliance/validate/plugin` | `service-principal` |
 | compliance | POST | `/compliance/validate/plugin/dry-run` | `any(compliance:read)+svc` |
-| image-registry | POST | `/api/admin/gc` | `any(registry:purge) + aal2` |
+| image-registry | POST | `/api/admin/gc` | `any(registry:purge) + aal2 + step-up(any when it runs a real sweep, not a dry run)` |
 | image-registry | GET | `/api/admin/gc/status` | `any(registry:purge) + aal2` |
 | image-registry | GET | `/api/admin/storage/:prefix` | `system-org + any(registry:read) + aal2` |
 | image-registry | GET | `/api/images` | `system-org + any(registry:read) + aal2` |
-| image-registry | DELETE | `/api/images/:name` | `any(registry:purge) + aal2` |
+| image-registry | DELETE | `/api/images/:name` | `any(registry:purge) + aal2 + step-up(any)` |
 | image-registry | GET | `/api/images/:name/blobs/:digest` | `system-org + any(registry:read) + aal2` |
 | image-registry | DELETE | `/api/images/:name/manifests/:reference` | `any(registry:purge) + aal2` |
 | image-registry | GET | `/api/images/:name/manifests/:reference` | `system-org + any(registry:read) + aal2` |
@@ -388,6 +393,7 @@ Dropping a `gateWhen`, or weakening what it wraps, changes these rows like any o
 | message | GET | `/messages/deleted` | `any(messages:read)` |
 | message | POST | `/messages/internal/notify` | `service-principal + internal(billing,compliance,pipeline,platform,quota,reporting)` |
 | message | GET | `/messages/internal/offers/frustration/:orgId` | `service-principal + internal(billing)` |
+| message | POST | `/messages/internal/offers/notices/recall` | `service-principal + internal(billing)` |
 | message | DELETE | `/messages/internal/org/:orgId/attachments` | `service-principal + internal(platform)` |
 | message | POST | `/messages/internal/orgs/:orgId/purge` | `service-principal + internal(platform)` |
 | message | POST | `/messages/notifications/ticket` | `any(messages:read)` |
@@ -519,7 +525,7 @@ Dropping a `gateWhen`, or weakening what it wraps, changes these rows like any o
 | ops-center | GET | `/dashboards/:id` | `any(dashboards:read)` |
 | ops-center | POST | `/dashboards/:id/clone` | `any(dashboards:write)` |
 | ops-center | GET | `/dashboards/deleted` | `any(dashboards:read)` |
-| platform | GET | `/internal/ai/access/:orgId` | `service-principal + internal(ask-agent,pipeline,plugin,reporting)` |
+| platform | GET | `/internal/ai/access/:orgId` | `service-principal + internal(ask-agent,message,pipeline,plugin,reporting)` |
 | platform | GET | `/internal/ai/keys/:orgId/:provider` | `service-principal + internal(ask-agent,pipeline,plugin,reporting)` |
 | platform | GET | `/internal/ecosystem/approvers` | `service-principal + internal(plugin)` |
 | platform | GET | `/internal/ecosystem/publisher-eligibility/:orgId` | `service-principal + internal(plugin)` |
@@ -547,7 +553,9 @@ Dropping a `gateWhen`, or weakening what it wraps, changes these rows like any o
 | ops-center | PUT | `/observability/alert-destinations/:id` | `any(observability:write)` |
 | ops-center | POST | `/observability/alert-destinations/:id/purge` | `any(observability:write) + step-up(any)` |
 | ops-center | POST | `/observability/alert-destinations/:id/restore` | `any(observability:write) + step-up(any)` |
+| ops-center | POST | `/observability/alert-destinations/:id/signing-secret/rotate` | `any(observability:write)` |
 | ops-center | POST | `/observability/alert-destinations/:id/test` | `any(observability:write)` |
+| ops-center | POST | `/observability/alert-destinations/:id/verify/resend` | `any(observability:write)` |
 | ops-center | GET | `/observability/alert-destinations/all` | `system-org + any(platform:read) + aal2` |
 | ops-center | GET | `/observability/alert-destinations/deleted` | `any(observability:read)` |
 | ops-center | GET | `/observability/alert-rules` | `any(observability:read)` |
@@ -584,8 +592,8 @@ Dropping a `gateWhen`, or weakening what it wraps, changes these rows like any o
 | platform | DELETE | `/organization/:id/support-contacts/:userId` | `any(org_settings:write)` |
 | platform | GET | `/organization/:id/domains` | `any(org_settings:write)` |
 | platform | POST | `/organization/:id/domains` | `any(org_settings:write)` |
-| platform | DELETE | `/organization/:id/domains/:domainId` | `any(org_settings:write)` |
-| platform | PATCH | `/organization/:id/domains/:domainId` | `any(org_settings:write)` |
+| platform | DELETE | `/organization/:id/domains/:domainId` | `any(org_settings:write) + step-up(any)` |
+| platform | PATCH | `/organization/:id/domains/:domainId` | `any(org_settings:write) + step-up(any) + org-admin-assurance` |
 | platform | PATCH | `/organization/:id/domains/:domainId/team-sharing` | `any(org_settings:write) + step-up(any)` |
 | platform | POST | `/organization/:id/domains/:domainId/verify` | `any(org_settings:write)` |
 | platform | GET | `/organization/:id/export` | `any(org_settings:write) + step-up(any)` |
@@ -605,7 +613,7 @@ Dropping a `gateWhen`, or weakening what it wraps, changes these rows like any o
 | platform | GET | `/organization/:id/impersonation-policy` | `any(org_impersonation:write)` |
 | platform | PATCH | `/organization/:id/impersonation-policy` | `any(org_impersonation:write) + step-up(any)` |
 | platform | GET | `/organization/:id/join-requests` | `any(org_settings:write)` |
-| platform | POST | `/organization/:id/join-requests/:reqId/:decision` | `any(org_settings:write)` |
+| platform | POST | `/organization/:id/join-requests/:reqId/:decision` | `any(org_settings:write) + org-admin-assurance` |
 | platform | DELETE | `/organization/:id/join-requests/:reqId` | `any(org_settings:write)` |
 | platform | POST | `/organization/:id/members` | `any(members:manage) + org-admin-assurance` |
 | platform | DELETE | `/organization/:id/members/:userId` | `any(members:manage) + org-admin-assurance` |
@@ -644,6 +652,7 @@ Dropping a `gateWhen`, or weakening what it wraps, changes these rows like any o
 | platform | PATCH | `/organization/:id/tier` | `system-org + any(orgs:manage) + aal2 + step-up(any)` |
 | platform | PATCH | `/organization/:id/transfer-owner` | `any(org_settings:write) + aal2 + step-up(any)` |
 | platform | PUT | `/organization/ai-config` | `any(org_settings:write) + step-up(any)` |
+| platform | POST | `/organization/ai-config/test` | `any(org_settings:write)` |
 | platform | GET | `/organization/deleted-summary` | `dynamic(superadmin,tenant-admin,tenant-member:compliance:read|dashboards:read|messages:read|observability:read|org_settings:write|pipelines:read|plugins:read|templates:read)` |
 | platform | GET | `/organizations` | `system-org + any(orgs:read) + aal2` |
 | platform | POST | `/user/generate-token` | `org-admin-assurance + step-up(any when opens a new machine credential)` |
@@ -800,6 +809,8 @@ Dropping a `gateWhen`, or weakening what it wraps, changes these rows like any o
 | plugin | PUT | `/plugins/security-notifications` | `any(org_settings:write)` |
 | plugin | POST | `/plugins/security-notifications/test` | `any(org_settings:write)` |
 | plugin | GET | `/plugins/shadowing` | `any(plugins:read)` |
+| plugin | POST | `/plugins/queue/:jobId/cancel` | `dynamic(superadmin,system-org,tenant-member:plugin_queue:manage|plugins:write)` |
+| plugin | GET | `/plugins/queue/active` | `dynamic(superadmin,system-org,tenant-member:plugin_queue:manage|plugins:write)` |
 | plugin | DELETE | `/plugins/queue/dlq` | `system-org + any(plugin_queue:manage) + aal2 + step-up(any)` |
 | plugin | GET | `/plugins/queue/dlq` | `dynamic(superadmin,system-org,tenant-member:plugin_queue:manage|plugins:write)` |
 | plugin | POST | `/plugins/queue/dlq/:jobId/replay` | `dynamic(superadmin,system-org,tenant-member:plugin_queue:manage|plugins:write)` |
@@ -840,9 +851,11 @@ Dropping a `gateWhen`, or weakening what it wraps, changes these rows like any o
 | quota | POST | `/quotas/:orgId/increment` | `service-principal + internal(ask-agent,billing,compliance,image-registry,message,ops-center,pipeline,platform,plugin,quota,reporting)` |
 | quota | GET | `/quotas/:orgId/notice-settings` | `any(quotas:read)` |
 | quota | PUT | `/quotas/:orgId/notice-settings` | `any(billing:manage)` |
+| quota | POST | `/quotas/:orgId/notice-webhook-secret` | `any(billing:manage)` |
 | quota | GET | `/quotas/:orgId/own-usage` | `service-principal + internal(billing)` |
 | quota | PUT | `/quotas/entitlement-sync/:orgId` | `service-principal + internal(billing)` |
 | quota | GET | `/quotas/internal/:orgId/profile` | `service-principal + internal(billing)` |
+| quota | POST | `/quotas/internal/:orgId/offers-opt-out` | `service-principal + internal(billing)` |
 | quota | POST | `/quotas/internal/orgs/:orgId/purge` | `service-principal + internal(platform)` |
 | quota | POST | `/quotas/:orgId/reset` | `system-org + any(quotas:manage) + aal2 + step-up(any)` |
 | quota | GET | `/quotas/:orgId/usage` | `any(quotas:read)` |

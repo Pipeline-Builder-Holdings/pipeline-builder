@@ -1,18 +1,16 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useMemo } from 'react';
-import { Lock } from 'lucide-react';
+import { useEffect } from 'react';
 import { Card } from '@/components/ui/Card';
-import { LinkButton } from '@/components/ui/LinkButton';
 import { StatCard } from '@/components/ui/StatCard';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
-import { FEATURE_METADATA } from '@/lib/feature-flags';
 import { useFetch } from '@/hooks/useFetch';
 import type { ComplianceTrendReport, VulnerabilityExposureReport } from '@/lib/api/domains/reporting-security';
+import { AdvancedReportingUpsell } from '../AdvancedReportingUpsell';
 import { ExportCSVButton, ReportEmpty, SectionCardSkeleton, SectionHeading, StatCardSkeleton, fmtDate, periodLabel } from '../ReportHelpers';
-import { useReportBucketing, type SharedFilters, type TabDataStatus } from '../useReportData';
+import { useBucketedParams, type SharedFilters, type TabDataStatus } from '../useReportData';
 
 interface SecurityTabProps {
   filters: SharedFilters;
@@ -30,38 +28,11 @@ export function fmtSeconds(s: number | null): string {
 }
 
 
-/**
- * The locked state, matching the DORA upsell: same lock, same CTA, same billing
- * highlight. Nothing behind it is real data.
- */
-function SecurityUpsell() {
-  const meta = FEATURE_METADATA.advanced_reporting;
-  return (
-    <div>
-      <SectionHeading>Security and compliance</SectionHeading>
-      <div className="relative overflow-hidden rounded-lg border border-default">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 p-4 blur-[3px] opacity-60 select-none pointer-events-none" aria-hidden="true">
-          {['Open critical', 'Known exploited', 'Median time to fix', 'Blocked checks'].map((label) => (
-            <StatCard key={label} variant="detailed" label={label} value="—" />
-          ))}
-        </div>
-        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-surface/70 backdrop-blur-[1px] px-6 py-8 text-center">
-          <span className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-info-bg text-brand">
-            <Lock className="w-5 h-5" aria-hidden="true" />
-          </span>
-          <h4 className="text-base font-semibold text-fg">{meta.label} &mdash; security reports</h4>
-          <p className="max-w-md text-sm text-fg-muted">
-            Track open vulnerabilities by severity, known-exploited findings, time to fix, expiring risk
-            acceptances, exempted scan steps, and the compliance verdict trend. {meta.description}.
-          </p>
-          <LinkButton href="/dashboard/usage?tab=billing&highlight=advanced_reporting" size="sm" className="mt-1">
-            Unlock Advanced Reporting
-          </LinkButton>
-        </div>
-      </div>
-    </div>
-  );
-}
+/** How a scan-step exemption was approved. */
+const APPROVAL_LABEL = {
+  two_person: 'Two-person',
+  sole_member: 'Sole member',
+} as const satisfies Record<VulnerabilityExposureReport['stepExemptions']['items'][number]['approval'], string>;
 
 /** Vulnerability exposure and time to fix. */
 export function VulnerabilityPanel({ loading, data }: { loading: boolean; data: VulnerabilityExposureReport | null }) {
@@ -144,7 +115,7 @@ export function VulnerabilityPanel({ loading, data }: { loading: boolean; data: 
                   {stepExemptions.items.map((i) => (
                     <tr key={`${i.pipelineId}:${i.stepKey}`}>
                       <td>{i.pipelineName ?? i.pipelineId}</td><td className="font-mono text-xs">{i.stepKey}</td><td>{i.plugin}</td><td>{i.pluginVersion}</td>
-                      <td>{fmtDate(i.expiresAt)}</td><td>{i.daysLeft}</td><td>{i.approval === 'sole_member' ? 'Sole member' : 'Two-person'}</td>
+                      <td>{fmtDate(i.expiresAt)}</td><td>{i.daysLeft}</td><td>{APPROVAL_LABEL[i.approval]}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -218,17 +189,8 @@ export function CompliancePanel({ loading, data }: { loading: boolean; data: Com
  * NO fetch fires.
  */
 export function SecurityTab({ filters, enabled, onStatus }: SecurityTabProps) {
-  const bucketing = useReportBucketing();
-  const params = useMemo(() => ({
-    ...(filters.dateFrom ? { from: filters.dateFrom } : {}),
-    ...(filters.dateTo ? { to: filters.dateTo } : {}),
-    ...(filters.includeDescendants ? { includeDescendants: true } : {}),
-    interval: filters.interval,
-    tz: bucketing.tz,
-    ...(bucketing.weekStart ? { weekStart: bucketing.weekStart } : {}),
-  }), [filters.dateFrom, filters.dateTo, filters.includeDescendants, filters.interval, bucketing.tz, bucketing.weekStart]);
-  const key = JSON.stringify(params);
-  const active = enabled && bucketing.ready;
+  const { params, key, ready } = useBucketedParams(filters);
+  const active = enabled && ready;
 
   const vulns = useFetch(
     (signal) => (active ? api.getVulnerabilityExposure(params, { signal }) : Promise.resolve(null)), [active, key],
@@ -237,7 +199,7 @@ export function SecurityTab({ filters, enabled, onStatus }: SecurityTabProps) {
     (signal) => (active ? api.getComplianceTrend(params, { signal }) : Promise.resolve(null)), [active, key],
   );
 
-  const loading = enabled && (!bucketing.ready || vulns.loading || compliance.loading);
+  const loading = enabled && (!ready || vulns.loading || compliance.loading);
   const failed = vulns.error ?? compliance.error;
   const error = failed ? formatError(failed, 'Failed to load security reports') : null;
   const { refetch: rv } = vulns;
@@ -246,7 +208,18 @@ export function SecurityTab({ filters, enabled, onStatus }: SecurityTabProps) {
     onStatus({ loading, error, refetch: () => { void rv(); void rc(); } });
   }, [loading, error, rv, rc, onStatus]);
 
-  if (!enabled) return <SecurityUpsell />;
+  if (!enabled) {
+    return (
+      <AdvancedReportingUpsell
+        heading="Security and compliance"
+        subject="security reports"
+        labels={['Open critical', 'Known exploited', 'Median time to fix', 'Blocked checks']}
+      >
+        Track open vulnerabilities by severity, known-exploited findings, time to fix, expiring risk
+        acceptances, exempted scan steps, and the compliance verdict trend.
+      </AdvancedReportingUpsell>
+    );
+  }
   return (
     <div className="space-y-8">
       <VulnerabilityPanel loading={loading} data={vulns.data} />

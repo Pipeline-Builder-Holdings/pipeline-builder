@@ -58,3 +58,10 @@ describe('Downloads page', () => {
     expect(container.textContent).toContain('setup-account');
   });
 });
+
+describe('Downloads page — help link', () => {
+  it('"CLI Reference" opens that help topic, not the Help index', () => {
+    render(<DownloadsPage />);
+    expect(screen.getByRole('link', { name: /cli reference/i })).toHaveAttribute('href', '/dashboard/help#topic-cli-reference');
+  });
+});

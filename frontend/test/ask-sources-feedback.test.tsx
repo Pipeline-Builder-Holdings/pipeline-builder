@@ -24,7 +24,7 @@ import { BookOpen } from 'lucide-react';
 jest.mock('@/hooks/useAuthGuard', () => require('./helpers/pageMocks').authGuardModule());
 jest.mock('@/hooks/useFeatures', () => ({
   __esModule: true,
-  useFeatures: () => ({ askUiMode: 'ask-agent', isLoaded: true, isEnabled: () => true }),
+  useFeatures: () => ({ askAgentEnabled: true, isLoaded: true, isEnabled: () => true }),
 }));
 
 const askAgentStream = jest.fn<AnyFn>();
@@ -33,7 +33,7 @@ jest.mock('@/lib/api', () => ({
   __esModule: true,
   default: {
     getAskAvailability: async () => ({ success: true, data: { available: true } }),
-    getAskProviders: async () => ({ success: true, data: { providers: [] } }),
+    getAskProviders: async () => require('./helpers/aiProviderFixtures').platformAvailable(),
     getOrgAIConfig: async () => ({ success: true, data: {} }),
     askAgentStream: (...a: unknown[]) => askAgentStream(...a),
     sendAskFeedback: (...a: unknown[]) => sendAskFeedback(...a),
@@ -52,13 +52,20 @@ import { AskPanel } from '../src/components/ask/AskPanel';
 import { loadTranscript, saveTranscript, clearTranscript, resetTranscriptSession } from '../src/components/ask/transcript-store';
 import { at } from './helpers/at';
 
-/** One finished turn citing two docs: one with an in-app topic, one without. */
+/**
+ * One finished turn citing three docs, as the server sends them: one entry per
+ * retrieved CHUNK (`id` = chunk id, `doc` = the file), so a doc can appear more
+ * than once. One has an in-app topic, one does not, and one is a folder README
+ * (served by the docs site at the folder URL).
+ */
 async function* answerWithSources() {
   yield {
     type: 'sources',
     data: [
-      { id: 'authentication.md', title: 'Authentication & SSO', url: 'docs/authentication' },
-      { id: 'plugins/security.md', title: 'Security plugins', url: 'docs/plugins/security' },
+      { id: 'authentication.md#setting-up-sso', doc: 'authentication.md', title: 'Setting up SSO', url: 'docs/authentication#setting-up-sso' },
+      { id: 'authentication.md#passwords', doc: 'authentication.md', title: 'Passwords', url: 'docs/authentication#passwords' },
+      { id: 'plugins/security.md#scanners', doc: 'plugins/security.md', title: 'Security plugins', url: 'docs/plugins/security#scanners' },
+      { id: 'plugins/README.md#catalog', doc: 'plugins/README.md', title: 'Plugin catalog', url: 'docs/plugins/#catalog' },
     ],
   };
   yield { type: 'token', data: 'Use SSO.' };
@@ -72,27 +79,48 @@ beforeEach(() => {
 });
 
 async function ask() {
-  render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+  await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
   const box = await screen.findByLabelText('Ask a question');
   fireEvent.change(box, { target: { value: 'how do I set up SSO?' } });
   fireEvent.submit(box.closest('form')!);
   await screen.findAllByText(/Use SSO\./); // also in the sr-only live region
 }
 
+
+/** Render the panel and wait for its AI choice to settle: Send stays disabled until it does. */
+async function renderReady(ui: Parameters<typeof render>[0]) {
+  const view = render(ui);
+  await waitFor(() => expect(screen.getByLabelText('Provider')).not.toHaveValue(''));
+  return view;
+}
+
 describe('Ask citations', () => {
-  it('links a cited doc to the in-app topic generated from it', async () => {
+  it('links a cited doc to the in-app topic generated from it, at the cited section', async () => {
     await ask();
     const link = await screen.findByRole('link', { name: /Authentication & SSO/ });
-    // The anchor the help page renders for that topic — not the docs site.
-    expect(link).toHaveAttribute('href', '/dashboard/help#topic-authentication');
+    // The help page's topic anchor plus the top-ranked chunk's section — not the docs site.
+    expect(link).toHaveAttribute('href', '/dashboard/help#topic-authentication/setting-up-sso');
   });
 
-  it('falls back to the published docs site for a doc with no topic', async () => {
+  it('shows one row per doc, however many of its chunks were cited', async () => {
+    await ask();
+    await screen.findByRole('link', { name: /Authentication & SSO/ });
+    expect(screen.getAllByRole('link', { name: /Authentication & SSO/ })).toHaveLength(1);
+    expect(screen.queryByText('Passwords')).not.toBeInTheDocument();
+  });
+
+  it('falls back to the published docs site for a doc with no topic, keeping the anchor', async () => {
     await ask();
     const link = await screen.findByRole('link', { name: /Security plugins/ });
     // Jekyll serves these at `<path>.html`; the server's url carries no extension.
-    expect(link).toHaveAttribute('href', 'https://docs.pipeline-builder.io/docs/plugins/security.html');
+    expect(link).toHaveAttribute('href', 'https://docs.pipeline-builder.io/docs/plugins/security.html#scanners');
     expect(link).toHaveAttribute('target', '_blank');
+  });
+
+  it('links a folder README to the folder URL, with no .html', async () => {
+    await ask();
+    const link = await screen.findByRole('link', { name: /Plugin catalog/ });
+    expect(link).toHaveAttribute('href', 'https://docs.pipeline-builder.io/docs/plugins/#catalog');
   });
 });
 
@@ -106,9 +134,22 @@ describe('Ask feedback', () => {
     expect(body).toEqual({
       kind: 'answer',
       rating: 'down',
-      // The actionable half: which docs produced the bad answer.
-      sources: ['authentication.md', 'plugins/security.md'],
+      // The actionable half: which docs produced the bad answer — one per doc.
+      sources: ['authentication.md', 'plugins/security.md', 'plugins/README.md'],
     });
+  });
+
+  it('sends an optional reason after a thumbs-down as its own record, and then settles', async () => {
+    await ask();
+    fireEvent.click(await screen.findByLabelText('This answer was not helpful'));
+    fireEvent.click(await screen.findByRole('button', { name: "Didn't answer" }));
+    await waitFor(() => expect(sendAskFeedback).toHaveBeenCalledTimes(2));
+    expect(at(sendAskFeedback.mock.calls, 1)[0]).toEqual({
+      kind: 'answer-reason',
+      reason: 'unanswered',
+      sources: ['authentication.md', 'plugins/security.md', 'plugins/README.md'],
+    });
+    expect(screen.queryByRole('group', { name: 'What was wrong?' })).not.toBeInTheDocument();
   });
 
   it('never sends the question', async () => {
@@ -128,7 +169,7 @@ describe('Ask feedback', () => {
 
 describe('Ask transcript', () => {
   it('survives the panel closing', async () => {
-    const { unmount } = render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    const { unmount } = await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     const box = await screen.findByLabelText('Ask a question');
     fireEvent.change(box, { target: { value: 'how do I set up SSO?' } });
     fireEvent.submit(box.closest('form')!);
@@ -136,7 +177,7 @@ describe('Ask transcript', () => {
     await waitFor(() => expect(loadTranscript().length).toBeGreaterThan(0));
 
     unmount(); // what closing the drawer does
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     expect((await screen.findAllByText(/Use SSO\./)).length).toBeGreaterThan(0);
   });
 
@@ -148,7 +189,7 @@ describe('Ask transcript', () => {
   });
 
   it('is dropped at a session boundary, and a panel still open never writes it back', async () => {
-    const { unmount } = render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    const { unmount } = await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     const box = await screen.findByLabelText('Ask a question');
     fireEvent.change(box, { target: { value: 'how do I set up SSO?' } });
     fireEvent.submit(box.closest('form')!);
@@ -167,7 +208,7 @@ describe('Ask transcript', () => {
     expect(loadTranscript()).toEqual([]);
 
     unmount();
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     await screen.findByLabelText('Ask a question');
     expect(screen.queryAllByText(/Use SSO\./)).toHaveLength(0);
   });
@@ -190,7 +231,7 @@ describe('what the transcript keeps', () => {
         },
       };
     });
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     const box = await screen.findByLabelText('Ask a question');
     fireEvent.change(box, { target: { value: 'draft me a plugin' } });
     fireEvent.submit(box.closest('form')!);
@@ -205,7 +246,7 @@ describe('what the transcript keeps', () => {
 });
 
 describe('transcript store', () => {
-  it('survives storage being unavailable', () => {
+  it('survives storage being unavailable', async () => {
     // Private windows and blocked site data make the ACCESSOR throw, not return
     // null. A panel that cannot persist must still open.
     const original = Object.getOwnPropertyDescriptor(window, 'sessionStorage')!;
@@ -222,7 +263,7 @@ describe('transcript store', () => {
     }
   });
 
-  it('drops the oldest turns rather than failing on an oversized transcript', () => {
+  it('drops the oldest turns rather than failing on an oversized transcript', async () => {
     const fat = { role: 'assistant', content: 'x'.repeat(200 * 1024) };
     saveTranscript([fat, fat, { role: 'user', content: 'keep me' }]);
     const back = loadTranscript<{ role: string; content: string }>();

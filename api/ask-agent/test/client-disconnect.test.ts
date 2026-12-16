@@ -18,6 +18,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { jest, describe, it, expect, beforeEach, afterAll, beforeAll } from '@jest/globals';
 import { stubModule } from '@pipeline-builder/api-core/testing';
+import { aiRequestMetricsOver } from './helpers/ai-request-metrics.js';
 import { apiCoreMock } from './helpers/mock-api-core.js';
 
 let seenSignal: AbortSignal | undefined;
@@ -70,11 +71,13 @@ const streamHowTo = jest.fn((opts: { abortSignal?: AbortSignal }) => {
   };
 });
 jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipeline-builder/ai-core', {
+  AI_ROUTE_TIMEOUT_MS: 135_000,
+  // Ask's own window: always on here (its behaviour is ai-core's schedule suite).
+  askWindow: jest.fn(() => ({ state: 'always-on', message: null, resumesAt: null, closesAt: null })),
   resolveOrgModelSelection: jest.fn(async () => ({ model: { id: 'model' }, provider: 'anthropic', modelId: 'claude-sonnet-5-5', keySource: 'platform' })),
   resolveModelSelection: jest.fn(() => ({ model: { id: 'model' }, provider: 'anthropic', modelId: 'claude-sonnet-5-5', keySource: 'platform' })),
   // Per-call helpers, reduced to pass-throughs (their behaviour is ai-core's suite).
   aiCallSettings: (o: { signal?: AbortSignal; maxOutputTokens?: number }) => ({ abortSignal: o.signal, maxOutputTokens: o.maxOutputTokens, maxRetries: 2 }),
-  runWithFailover: async (sel: unknown, attempt: (s: unknown) => Promise<unknown>) => ({ value: await attempt(sel), selection: sel, failedOver: [] }),
   aiUsageAuditDetails: (sel: { provider: string; modelId: string; keySource: string }, extra: { quotaSlot?: string; promptVersion?: string }) => ({ provider: sel.provider, model: sel.modelId, keySource: sel.keySource, quotaSlot: extra.quotaSlot, promptVersion: extra.promptVersion }),
   tokenUsage: () => ({ inputTokens: 0, outputTokens: 0, cachedInputTokens: 0 }),
   cachedSystemPrompt: (prompt: string) => ({ role: 'system', content: prompt }),
@@ -83,6 +86,11 @@ jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipelin
   streamHowTo,
   stepCountIs: (n: number) => n,
   getAvailableProviders: jest.fn(() => []),
+  // The turn's combined signal, as the real helper builds it (client signal OR its deadline).
+  aiCallSignal: (s: AbortSignal | undefined, ms: number) => (s ? AbortSignal.any([s, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms)),
+  // Prompt planning is ai-core's suite.
+  planHowTo: () => ({ messages: [], sources: [] }),
+  normalizeHistory: (h?: unknown[]) => h ?? [],
 }));
 
 const mockDecrementQuota = jest.fn();
@@ -110,7 +118,9 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
 let realWithAiCallReservation: (...a: any[]) => unknown;
 let realReserveAiCallSlot: (...a: any[]) => unknown;
 jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', {
-  // The /availability per-user limiter, built when the Ask routes are; not under test here.
+  extendRequestTimeout: () => (_req: unknown, _res: unknown, next: () => void) => next(),
+  ...aiRequestMetricsOver({ incCounter: () => undefined, observe: () => undefined }),
+  // The /availability per-user limiter and the per-org question limit, built when the routes are; not under test here.
   rateLimitByOrg: () => (_req: unknown, _res: unknown, next: () => void) => next(),
   withAiCallReservation: (...a: any[]) => realWithAiCallReservation(...a),
   reserveAiCallSlot: (...a: any[]) => realReserveAiCallSlot(...a),
@@ -135,6 +145,7 @@ jest.unstable_mockModule('../src/services/internal-http.js', () => ({
   reportingClient: jest.fn(),
   quotaClient: jest.fn(),
   readInstanceEmailStatus: jest.fn(async () => 'enabled' as const),
+  GENERATION_TIMEOUT_MS: 150_000,
 }));
 const auditRecord = jest.fn();
 

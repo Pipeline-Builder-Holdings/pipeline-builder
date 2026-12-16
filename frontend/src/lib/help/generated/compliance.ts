@@ -1,6 +1,6 @@
 // GENERATED FROM docs/compliance.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: da62e20297319b6cdd24b89736a567c52e729fe707f9abf78422fd46fed8ac0c
+// SOURCE-SHA256: 5fac3bf5c8b33a05fcbcafcd0ba9d02a1aa9aff74b6090754d73f6175af84548
 // SPDX-License-Identifier: Apache-2.0
 import { ShieldCheck } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -19,7 +19,8 @@ export const complianceTopic: HelpTopic = {
           "type": "text",
           "content": "Per-organization rule enforcement for plugins and pipelines. Validates entity attributes against configurable rules, blocks operations that violate policy, and notifies org admins."
         }
-      ]
+      ],
+      "anchor": "compliance-service"
     },
     {
       "id": "highlights",
@@ -38,7 +39,8 @@ export const complianceTopic: HelpTopic = {
             "Inline checks block; existing entities re-check asynchronously, so already-deployed entities stay continuously checked without slowing the request path."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -52,7 +54,8 @@ export const complianceTopic: HelpTopic = {
           "type": "text",
           "content": "Written for platform teams defining policy and for operators running the service. For why gate-time enforcement matters, see Organization Benefits → Compliance enforcement."
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "how-it-works",
@@ -109,8 +112,13 @@ export const complianceTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Inline validation on upload or create is synchronous and blocking. Existing entities are re-evaluated asynchronously: plugin and pipeline mutations enqueue events on a Redis-backed BullMQ queue that a background worker drains under each event's own tenant scope. Bulk and scheduled scans reuse the same engine to sweep an org's entire inventory."
+          "content": "Inline validation on upload or create is synchronous and blocking. Existing entities are re-evaluated asynchronously: plugin and pipeline mutations enqueue events on a Redis-backed BullMQ queue that a background worker drains under each event's own tenant scope. Bulk and scheduled scans reuse the same engine to sweep an org's entire inventory. A scan counts the org's entities first (the total, and the safety bound, come from that count), then reads and evaluates them one keyset page at a time — only the columns a rule or a derived fact reads — so memory holds one page, not the whole estate. Its duration is recorded on compliance_scan_duration_seconds{target, outcome}."
         }
+      ],
+      "anchor": "how-it-works",
+      "subAnchors": [
+        "who-enforces-what",
+        "the-two-rule-sets-and-caching"
       ]
     },
     {
@@ -126,20 +134,22 @@ export const complianceTopic: HelpTopic = {
           ]
         },
         {
-          "type": "text",
-          "content": "bash ./deploy/bin/init-platform.sh docker # prompted during init PLATFORM_TOKEN=\"$JWT\" ./deploy/bin/load-compliance.sh # standalone (rules + policies)"
+          "type": "code",
+          "content": "./deploy/bin/init-platform.sh docker                    # prompted during init\nPLATFORM_TOKEN=\"$JWT\" ./deploy/bin/load-compliance.sh   # standalone (rules + policies)",
+          "language": "bash"
         },
         {
           "type": "list",
           "items": [
             "Create or subscribe to rules. Author org-scoped rules with POST /compliance/rules, or browse GET /compliance/published-rules and subscribe. Subscriptions start inactive — activate the ones you want enforced.",
-            "Preview before enabling. POST /compliance/subscriptions/preview/impact reports how many of your existing entities a rule would fail, with samples, before it starts blocking anything. It evaluates them exactly as enforcement does, derived fields included, and also reports fieldAbsent (entities missing a field the rule reads) and notEvaluated (entities a derived field couldn't be resolved for).",
+            "Preview before enabling. POST /compliance/subscriptions/preview/impact reports how many of your existing entities a rule would fail, with samples, before it starts blocking anything. It evaluates them exactly as enforcement does, derived fields included, and also reports fieldAbsent (entities missing a field the rule reads) and notEvaluated (entities a derived field couldn't be resolved for). It is the most expensive read a member can make, so it is limited to 10 per minute per organization (429 past it) and stops evaluating when the caller disconnects; the sampleAttributes dry run on POST /compliance/subscriptions/preview has its own 60-per-minute bucket.",
             "Set the notification preference with PUT /compliance/notification-preferences (org admin/owner). notifyOnBlock is on by default; notifyOnWarning is opt-in.",
             "Add a scan schedule if you want recurring sweeps: POST /compliance/scan-schedules with a standard 5-field cron expression, read in UTC. Month and weekday names (JAN, MON) and the macros @daily, @weekly, @monthly, @yearly and @hourly are accepted.",
             "Tune the limits if the defaults don't suit — regex length, attribute depth and key count, scan concurrency, retention. See Environment Variables."
           ]
         }
-      ]
+      ],
+      "anchor": "configuration"
     },
     {
       "id": "api-endpoints",
@@ -571,6 +581,17 @@ export const complianceTopic: HelpTopic = {
           "type": "text",
           "content": "The webhook signing secret is never returned — reads expose only a hasWebhookSecret flag. On PUT, omit webhookSecret to keep the existing one; send \"\" to clear it."
         }
+      ],
+      "anchor": "rules-crud",
+      "subAnchors": [
+        "published-catalog-subscriptions",
+        "scans",
+        "scan-schedules",
+        "validation",
+        "policies",
+        "exemptions",
+        "templates-audit",
+        "notification-preferences"
       ]
     },
     {
@@ -799,6 +820,13 @@ export const complianceTopic: HelpTopic = {
             "a chain that loops back to the rule."
           ]
         }
+      ],
+      "anchor": "rule-schema",
+      "subAnchors": [
+        "operators",
+        "computed-fields",
+        "readable-fields",
+        "cross-field-conditions"
       ]
     },
     {
@@ -833,7 +861,8 @@ export const complianceTopic: HelpTopic = {
           "type": "text",
           "content": "Published rules: Only a super admin acting in the system org can create rules with scope: \"published\" (anyone else, including a super admin whose token names another org, gets 403). These appear in the published catalog for teams to browse and subscribe to. Subscriptions start inactive — the team explicitly activates the ones they want enforced. Subscribed rules can be exempted per-entity, giving teams full control over their compliance posture."
         }
-      ]
+      ],
+      "anchor": "scopes"
     },
     {
       "id": "curated-content-add-ons-standard-advanced",
@@ -925,6 +954,12 @@ export const complianceTopic: HelpTopic = {
           "type": "text",
           "content": "These add-ons gate only the curated libraries. Authoring your own rules (compliance:write) is ungated on every tier — any org can create, edit, fork, and enforce its own org-scoped rules regardless of which add-ons it holds. The paid content is the maintained curation and framework coverage, not the ability to write rules."
         }
+      ],
+      "anchor": "curated-content-add-ons-standard-advanced",
+      "subAnchors": [
+        "content-is-a-shared-reference-not-a-per-org-copy",
+        "entitlement-lifecycle-auto-subscribe-deactivate",
+        "authoring-stays-free"
       ]
     },
     {
@@ -973,7 +1008,8 @@ export const complianceTopic: HelpTopic = {
           "type": "text",
           "content": "An unreachable compliance service answers 503 COMPLIANCE_SERVICE_UNAVAILABLE (a create or upload refunds its quota slot). Each validation attempt times out after COMPLIANCE_VALIDATE_TIMEOUT_MS (default 4000) and is retried; COMPLIANCE_BYPASS=true on the calling service turns an outage into a pass (fail-open)."
         }
-      ]
+      ],
+      "anchor": "enforcement"
     },
     {
       "id": "notifications",
@@ -1019,7 +1055,7 @@ export const complianceTopic: HelpTopic = {
             [
               "Webhook",
               "When webhookUrl is set",
-              "POSTs the notification JSON; signed X-PB-Signature: sha256=<hmac> when webhookSecret is set"
+              "POSTs the notification JSON; signed when webhookSecret is set: X-PB-Timestamp (unix seconds) and X-PB-Signature: sha256=<hmac of \"timestamp.body\"> (see verifying a signed webhook)"
             ]
           ]
         },
@@ -1027,7 +1063,8 @@ export const complianceTopic: HelpTopic = {
           "type": "text",
           "content": "Digest batching — digestMode is immediate (default), daily, or weekly. Under daily/weekly, notifications are parked and a background scheduler aggregates them into a single digest per window. The scheduler uses a Redis leader lock so that with multiple compliance replicas only one pod flushes per window (the scan scheduler is guarded the same way). Tune via DIGEST_SCHEDULER_INTERVAL_MS, DIGEST_LOCK_TTL_MS, and SCAN_LOCK_TTL_MS (see Environment Variables)."
         }
-      ]
+      ],
+      "anchor": "notifications"
     },
     {
       "id": "examples",
@@ -1064,6 +1101,11 @@ export const complianceTopic: HelpTopic = {
           "content": "curl -X POST https://localhost:8443/api/compliance/subscriptions \\\n  -H \"Authorization: Bearer $TOKEN\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{ \"ruleId\": \"<published-rule-id>\" }'",
           "language": "bash"
         }
+      ],
+      "anchor": "create-an-org-scoped-rule",
+      "subAnchors": [
+        "dry-run-validation",
+        "subscribe-to-a-published-rule"
       ]
     },
     {
@@ -1150,7 +1192,8 @@ export const complianceTopic: HelpTopic = {
           "type": "text",
           "content": "Add your own by creating deploy/compliance/standard/rules/<name>/rule.json + README.md. api/compliance/test/shipped-library.test.ts checks that every rule reads only readable fields and that every policy names rules that exist (a policy links rules by name and skips names that match nothing)."
         }
-      ]
+      ],
+      "anchor": "sample-rules"
     },
     {
       "id": "database-tables",
@@ -1209,7 +1252,8 @@ export const complianceTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "database-tables"
     },
     {
       "id": "environment-variables",
@@ -1291,12 +1335,12 @@ export const complianceTopic: HelpTopic = {
             [
               "COMPLIANCE_SCAN_ENTITY_PAGE_SIZE",
               "1000",
-              "Page size when a scan reads a target's entities (every page is evaluated)"
+              "Page size when a scan reads a target's entities (each page is evaluated before the next is read; every page is evaluated)"
             ],
             [
               "COMPLIANCE_SCAN_ENTITY_MAX_TOTAL",
               "100000",
-              "Most entities one scan reads per target; over it the scan fails rather than truncating"
+              "Most entities one scan evaluates per target, checked against the up-front count; over it the scan fails before evaluating anything rather than truncating"
             ],
             [
               "COMPLIANCE_NOTIFY_TIMEOUT_MS",
@@ -1405,7 +1449,8 @@ export const complianceTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "environment-variables"
     },
     {
       "id": "deployment",
@@ -1440,7 +1485,8 @@ export const complianceTopic: HelpTopic = {
           "type": "text",
           "content": "Nginx proxies /api/compliance to the compliance service in all environments."
         }
-      ]
+      ],
+      "anchor": "deployment"
     },
     {
       "id": "related",
@@ -1457,7 +1503,8 @@ export const complianceTopic: HelpTopic = {
             "Environment Variables — full configuration reference"
           ]
         }
-      ]
+      ],
+      "anchor": "related"
     }
   ],
   "sourceDoc": "docs/compliance.md"

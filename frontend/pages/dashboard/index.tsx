@@ -30,6 +30,7 @@ import { pipelineSaveToasts } from '@/lib/pipeline-security';
 import { revealStyle } from '@/components/ui/RevealOnView';
 import { usableRunnerCount } from '@/lib/pipeline-runners';
 import { gitUrlInputProblem, normalizeGitUrlInput } from '@/lib/git-url-input';
+import { refreshUnreadCount, useUnreadCount } from '@/lib/unread-count-store';
 
 import type { CreatePipelineTab } from '@/components/pipeline/CreatePipelineModal';
 
@@ -114,10 +115,10 @@ export default function DashboardPage() {
     if (!isAuthenticated) return null;
     return (await api.getPluginSummary({ signal })).data?.summary ?? null;
   }, [isAuthenticated, orgId]);
-  const unreadQ = useFetch(async () => {
-    if (!isAuthenticated) return 0;
-    return (await api.getUnreadCount()).data?.count ?? 0;
-  }, [isAuthenticated, orgId]);
+  // The unread count is the shared store the layout polls and SSE / mark-read
+  // update — never a private copy, which was a second identical request on
+  // every load and froze at its first value while the sidebar badge moved on.
+  const { unreadCount: unreadMessageCount } = useUnreadCount();
   // Execution Trend timeline — keyed on the 7/30/90 window, so switching it
   // re-hits only the success-rate report. A failure leaves the previous
   // timeline in place (best-effort panel).
@@ -140,7 +141,6 @@ export default function DashboardPage() {
   const executions: ExecutionCountRow[] = useMemo(() => execQ.data?.data?.pipelines ?? [], [execQ.data]);
   const timeline = useMemo(() => timelineQ.data ?? [], [timelineQ.data]);
   const pluginSummary = pluginSummaryQ.data;
-  const unreadMessageCount = unreadQ.data ?? 0;
   const pipelineCount = pipelinesQ.data ? (pipelinesQ.data.data?.pagination?.total ?? 0) : null;
   const memberCount = memberQ.data?.success && memberQ.data.data
     ? (memberQ.data.data.pagination?.total ?? memberQ.data.data.members.length)
@@ -161,14 +161,13 @@ export default function DashboardPage() {
   const { refetch: refetchPipelines } = pipelinesQ;
   const { refetch: refetchMembers } = memberQ;
   const { refetch: refetchPluginSummary } = pluginSummaryQ;
-  const { refetch: refetchUnread } = unreadQ;
   const fetchData = useCallback(() => {
     refetchExec();
     refetchPipelines();
     refetchMembers();
     void refetchPluginSummary();
-    void refetchUnread();
-  }, [refetchExec, refetchPipelines, refetchMembers, refetchPluginSummary, refetchUnread]);
+    void refreshUnreadCount();
+  }, [refetchExec, refetchPipelines, refetchMembers, refetchPluginSummary]);
 
   // Read onboarding flags from localStorage once the user/org is known.
   const orgIdForOnboarding = user?.organizationId ?? '';
@@ -451,7 +450,14 @@ export default function DashboardPage() {
               {timeline.map((entry) => {
                 const total = entry.succeeded + entry.failed + entry.canceled;
                 const height = total > 0 ? Math.max(8, (total / timelineMax) * 100) : 4;
-                const failPct = total > 0 ? (entry.failed / total) * 100 : 0;
+                // Stacked from the bottom: failed, canceled, passed. Canceled
+                // runs are in the bar's height, so they get their own colour
+                // rather than reading as passed.
+                const segments = ([
+                  ['failed', entry.failed, 'bg-red-500 dark:bg-red-400/80'],
+                  ['canceled', entry.canceled, 'bg-gray-400 dark:bg-gray-500'],
+                  ['succeeded', entry.succeeded, 'bg-green-500 dark:bg-green-400/80'],
+                ] as const).filter(([, n]) => n > 0);
                 // Anchor the date-only period at local midnight (append T00:00:00)
                 // so `toLocaleDateString` doesn't shift the weekday back a day for
                 // users in negative-UTC offsets (parsing "2026-08-01" alone is UTC).
@@ -460,17 +466,13 @@ export default function DashboardPage() {
                 return (
                   <div key={entry.period} className="flex-1 flex flex-col items-center gap-1">
                     <div
-                      className="w-full rounded-md overflow-hidden relative"
+                      className="w-full rounded-md overflow-hidden flex flex-col-reverse bg-surface-muted"
                       style={{ height: `${height}%` }}
-                      title={`${entry.succeeded} passed, ${entry.failed} failed`}
+                      title={total > 0 ? `${entry.succeeded} passed, ${entry.failed} failed, ${entry.canceled} canceled` : 'No runs'}
                     >
-                      <div className="absolute inset-0 bg-green-500 dark:bg-green-400/80" />
-                      {failPct > 0 && (
-                        <div
-                          className="absolute bottom-0 inset-x-0 bg-red-500 dark:bg-red-400/80"
-                          style={{ height: `${failPct}%` }}
-                        />
-                      )}
+                      {segments.map(([kind, n, cls]) => (
+                        <div key={kind} data-segment={kind} className={cls} style={{ height: `${(n / total) * 100}%` }} />
+                      ))}
                     </div>
                     <span className="text-2xs text-fg-subtle">{day}</span>
                   </div>
@@ -481,6 +483,7 @@ export default function DashboardPage() {
             <div className="flex items-center gap-3 mt-3 text-2xs text-fg-subtle">
               <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm bg-green-500 inline-block" /> Passed</span>
               <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm bg-red-500 inline-block" /> Failed</span>
+              <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm bg-gray-400 inline-block" /> Canceled</span>
             </div>
           </Card>
         )}
@@ -510,8 +513,9 @@ export default function DashboardPage() {
 }
 
 /**
- * "My recent activity" strip — the user's own recent runs + unread messages,
- * surfaced first so the home leads with what's personally actionable. Sourced
+ * Recent activity strip — the org's most recently run pipelines (the
+ * execution report is per pipeline, not per person) + the user's unread
+ * messages, surfaced first so the home leads with what's actionable. Sourced
  * entirely from data the home already loads (no extra round trips). Links to the
  * fuller Inbox and Executions pages.
  */

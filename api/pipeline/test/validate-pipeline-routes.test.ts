@@ -51,7 +51,9 @@ jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipe
   createAuthenticatedWithOrgRoute: () => [],
   withRoute: (handler: Function) => async (req: any, res: any) => handler({ req, res, ctx: { log: () => undefined, requestId: 'r' }, orgId: 'org-1', userId: 'u-1' }),
 }));
+const mockDescribeOperations = jest.fn<AnyFn>(() => ({ errors: [], warnings: [] }));
 jest.unstable_mockModule('@pipeline-builder/pipeline-core', () => stubModule('@pipeline-builder/pipeline-core', {
+  describeOperationsMetadata: (...a: unknown[]) => mockDescribeOperations(...a),
   CoreConstants: { SECRETS_PATH_PREFIX: 'pipeline-builder', secretPath: (orgId: string, name: string) => `pipeline-builder/${orgId}/${name}` },
   replaceNonAlphanumeric: (s: string, r: string) => s.replace(/[^a-zA-Z0-9]/g, r),
   validatePipelineProps: () => [],
@@ -82,6 +84,17 @@ beforeEach(() => {
 });
 
 describe('POST /pipelines/validate', () => {
+  it('reports operations errors as `operations` problems and its warnings as `operations` warnings', async () => {
+    mockDescribeOperations.mockImplementationOnce(() => ({
+      errors: [{ key: 'schedule', message: 'Invalid schedule: "cron(0 12 * * *)" has 5 fields' }],
+      warnings: [{ key: 'aws:cdk:notifications:events', message: '"FAILURE" is not an event name' }],
+    }));
+    const data = await validate({ synth: { source: { type: 'codestar', options: { repo: 'acme/app', connectionArn: ARN } }, plugin: { name: 'cdk-synth' } } });
+    expect(data.valid).toBe(false);
+    expect(data.problems).toEqual([expect.objectContaining({ stage: 'operations', details: { code: 'PIPELINE_OPERATIONS_INVALID', key: 'schedule' } })]);
+    expect(data.warnings).toEqual(expect.arrayContaining([expect.objectContaining({ stage: 'operations', message: expect.stringContaining('FAILURE') })]));
+  });
+
   it('reports a codestar source without a connection as a `source` problem, NEXT to the contract problems', async () => {
     mockCheckPlugins.mockResolvedValue({ refusals: [{ path: 'stages[0].steps[0]', step: 's', plugin: 'p', version: '1', missing: ['x'], invalid: [] }], warnings: [] });
     const data = await validate({ synth: { source: { type: 'codestar', options: { repo: 'acme/app' } }, plugin: { name: 'cdk-synth' } } });

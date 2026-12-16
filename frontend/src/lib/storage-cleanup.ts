@@ -15,7 +15,8 @@
 import type { Permission } from '@pipeline-builder/api-core/permissions';
 import type { DeletedResource } from '@/types/storage-cleanup';
 import { PLUGIN_TIDY_ANCHOR, orgSettingsHref } from './org-settings-sections';
-import { USAGE_PATH } from './tabbed-pages';
+import { MESSAGES_HREF, USAGE_PATH } from './tabbed-pages';
+import { DAY_MS } from './relative-time';
 
 /** The overview itself. */
 export const STORAGE_CLEANUP_HREF = `${USAGE_PATH}?tab=storage`;
@@ -71,7 +72,7 @@ export const CLEANUP_LINKS = {
   toolchainCleanup: '/dashboard/toolchain?tab=cleanup',
   /** The registry page, with its manual GC dialog open (dry run first). */
   registryGc: '/dashboard/registry?tool=gc',
-  attachments: '/dashboard/inbox?tab=messages',
+  attachments: MESSAGES_HREF,
   reports: '/dashboard/reports?tab=stakeholder',
   teams: '/dashboard/members?tab=teams',
   /** The audit log, narrowed to the cleanup quick filter. */
@@ -85,14 +86,13 @@ export const DELETED_RESOURCE_LINKS: Readonly<Record<DeletedResource, { label: s
   plugin: { label: 'Plugins', href: '/dashboard/plugins?tab=mine&view=deleted' },
   'compliance-rule': { label: 'Compliance rules', href: '/dashboard/compliance?view=rules' },
   'compliance-policy': { label: 'Compliance policies', href: '/dashboard/compliance?view=policies' },
-  message: { label: 'Messages', href: '/dashboard/inbox?tab=messages' },
+  message: { label: 'Messages', href: MESSAGES_HREF },
   dashboard: { label: 'Dashboards', href: '/dashboard/observability' },
   'alert-rule': { label: 'Alert rules', href: '/dashboard/observability/alert-rules' },
   'alert-destination': { label: 'Alert destinations', href: '/dashboard/observability/alert-destinations' },
   team: { label: 'Teams', href: '/dashboard/members?tab=teams' },
 };
 
-const DAY_MS = 86_400_000;
 
 /** Whole days from `now` until `iso`, rounded up and never below 0; null for a bad date. */
 export function daysUntil(iso: string, now: number = Date.now()): number | null {

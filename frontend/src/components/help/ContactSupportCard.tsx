@@ -11,6 +11,7 @@ import { useFeatures } from '@/hooks/useFeatures';
 import type { MessagePriority } from '@/types';
 import api from '@/lib/api';
 import { aliasLocalPart } from '@/lib/support-label';
+import { MESSAGES_HREF } from '@/lib/tabbed-pages';
 
 const ComposeModal = dynamic(() => import('@/components/message/ComposeModal').then((m) => m.ComposeModal), { ssr: false });
 
@@ -84,7 +85,7 @@ export function ContactSupportCard({ canMessage }: ContactSupportCardProps) {
       </h2>
       <p className="mt-2 text-xs text-fg-muted">
         {canMessage
-          ? <>Send the <span className="font-medium">{aliasLocalPart(supportAlias)}</span> desk a message. Replies arrive in <Link href="/dashboard/inbox?tab=messages" className="action-link">Messages</Link>.</>
+          ? <>Send the <span className="font-medium">{aliasLocalPart(supportAlias)}</span> desk a message. Replies arrive in <Link href={MESSAGES_HREF} className="action-link">Messages</Link>.</>
           : <>Your account can&apos;t send messages. Ask an administrator of your organization to grant <code className="text-2xs">messages:read</code>, or to contact support for you.</>}
       </p>
       {canMessage && (
@@ -94,7 +95,7 @@ export function ContactSupportCard({ canMessage }: ContactSupportCardProps) {
       )}
       {sent && (
         <p className="mt-2 text-xs text-success" data-testid="help-support-sent">
-          Message sent — the reply arrives in <Link href="/dashboard/inbox?tab=messages" className="action-link">Messages</Link>.
+          Message sent — the reply arrives in <Link href={MESSAGES_HREF} className="action-link">Messages</Link>.
         </p>
       )}
 

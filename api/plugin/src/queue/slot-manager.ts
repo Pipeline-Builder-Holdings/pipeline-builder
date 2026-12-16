@@ -134,7 +134,7 @@ export function orgSlotWaitExempt(orgId: string): boolean {
   return isSystemOrgId(orgId);
 }
 
-export const ORG_SLOT_DELAY_MS = config.orgSlots.delayMs;
+const ORG_SLOT_DELAY_MS = config.orgSlots.delayMs;
 const ORG_SLOT_TTL_SECONDS = config.orgSlots.ttlSeconds;
 
 /**

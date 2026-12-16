@@ -22,6 +22,7 @@
 
 import { createLogger, errorMessage, OFFERS_AGENT_ACTOR_ID, type BillingInterval } from '@pipeline-builder/api-core';
 import { config } from '../config.js';
+import { priceForInterval } from './combo-pricing.js';
 import {
   chooseOffer,
   frequencyVerdict,
@@ -30,7 +31,7 @@ import {
   type OfferCandidate,
 } from './offers-gates.js';
 import { evaluateUsage, isDisengaging, type ProfileLike } from './offers-rules.js';
-import { Offer, type OfferStatus, type SuppressionReason } from '../models/offer.js';
+import { Offer, type OfferSignal, type OfferSource, type OfferStatus, type SuppressionReason } from '../models/offer.js';
 
 const logger = createLogger('offers-cycle');
 
@@ -67,6 +68,8 @@ export interface CycleDecision {
   holdUntil?: Date;
   holdout: boolean;
   expiresAt?: Date;
+  /** The frustration signal as this decision saw it, recorded on the row. */
+  signal?: OfferSignal;
 }
 
 /**
@@ -201,7 +204,7 @@ export const FRUSTRATION_CONFIDENCE_FLOOR = 0.6;
 export async function recordDecision(
   decision: CycleDecision,
   cycleKey: string,
-  source: 'agent' | 'manual' = 'agent',
+  source: OfferSource = 'agent',
   /**
    * WHO decided. Defaults to the agent, which is the only correct answer
    * for the cycle; the manual trigger passes the operator.
@@ -231,6 +234,7 @@ export async function recordDecision(
       ...(decision.reason ? { suppressedReason: decision.reason } : {}),
       ...(decision.holdUntil ? { holdUntil: decision.holdUntil } : {}),
       holdout: decision.holdout,
+      ...(decision.signal ? { signal: decision.signal } : {}),
       source,
       actorId: decidedBy,
       cycleKey,
@@ -312,6 +316,9 @@ export function candidatesFor(input: {
       const basket = pressured
         .map((p) => ({ bundleId: input.packIdForDimension?.(p) ?? null, dimension: p }))
         .filter((b): b is { bundleId: string; dimension: string } => b.bundleId !== null)
+        // `quantity` is the number of packs to ADD (the offer's "+1 pack"); the
+        // basket route takes the resulting held quantity, so the client sends
+        // held + quantity, capped at the bundle's max.
         .map((b) => ({ bundleId: b.bundleId, quantity: 1 }));
       out.push({
         offerType: 'compose',
@@ -334,6 +341,7 @@ export function candidatesFor(input: {
         valueCents,
         probability: 0.3,
         rationale: ['sustained_pressure', `pressure:${dimension}`],
+        // `quantity`: packs to ADD, not the resulting held quantity (see above).
         ...(bundleId ? { targetBundles: [{ bundleId, quantity: 1 }] } : {}),
       });
     }
@@ -372,7 +380,7 @@ export function packForDimension(
   tier: string,
   interval: BillingInterval = 'annual',
 ): PackLike | null {
-  const priceOf = (b: PackLike) => (interval === 'annual' ? b.prices.annual : b.prices.monthly);
+  const priceOf = (b: PackLike) => priceForInterval(b.prices, interval);
   const candidates = bundles.filter((b) =>
     // A feature bundle that happens to carry a grant is not "a pack of N".
     b.stackable

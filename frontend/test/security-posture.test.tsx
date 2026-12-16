@@ -203,6 +203,16 @@ describe('OrgSecurityCard', () => {
     expect(api.getOwnOrgIdpConfig).not.toHaveBeenCalled();
   });
 
+  it('names a requirement that is on but has no grace deadline as not yet enforced, never "Required from —"', async () => {
+    api.getMfaPolicy.mockResolvedValue({
+      success: true,
+      data: { requireMfa: true, enforced: false, own: true, idpEnforcesMfa: false, defaultGraceDays: 14, enrolment: { members: 10, enrolled: 7 } },
+    });
+    render(<OrgSecurityCard orgId="org-1" canReadIdp={false} />);
+    expect(await screen.findByText('Not yet enforced')).toBeInTheDocument();
+    expect(screen.queryByText(/Required from/)).not.toBeInTheDocument();
+  });
+
   it('offers a retry when the policy cannot be loaded', async () => {
     api.getMfaPolicy.mockRejectedValue(new Error('nope'));
     render(<OrgSecurityCard orgId="org-1" canReadIdp={false} />);

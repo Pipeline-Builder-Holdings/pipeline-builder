@@ -60,7 +60,7 @@
  * `X-Step-Up-Token` rides.
  */
 
-import { orgSettingRequests } from '@pipeline-builder/api-core/ask-proposals';
+import { orgSettingRequests, type OrgSettingSurface } from '@pipeline-builder/api-core/ask-proposals';
 import api from '@/lib/api';
 import { isConcurrencyConflict } from '@/lib/api/concurrency';
 import { invalidate } from '@/lib/api-cache';
@@ -82,6 +82,25 @@ export class StaleDraftError extends Error {
     ));
     this.name = 'StaleDraftError';
   }
+}
+
+/**
+ * An org-settings proposal landed on SOME of its surfaces and failed on the
+ * rest. `applied` names the surfaces that landed, so a retry can skip them —
+ * they now hold the proposed value, and re-checking them against the reviewed
+ * "from" value would refuse the retry as stale.
+ */
+export class PartialApplyError extends Error {
+  constructor(public readonly applied: OrgSettingSurface[], message: string) {
+    super(message);
+    this.name = 'PartialApplyError';
+  }
+}
+
+/** Options for {@link commitProposal}. */
+export interface CommitOptions {
+  /** Org-settings surfaces an earlier partial apply already wrote: not re-checked, not re-sent. */
+  skipSurfaces?: readonly string[];
 }
 
 /** The server's 412 for an edit whose base read is no longer current. */
@@ -160,10 +179,12 @@ async function readLiveState(p: Proposal, id: string): Promise<Row | null> {
  * a reviewed change has no route into a body.
  *
  * The three surfaces are three services with no transaction between them, so a
- * partial apply is reported as a partial apply, never as success.
+ * partial apply is reported as a partial apply ({@link PartialApplyError}),
+ * never as success. `skip` is what an earlier partial apply already wrote.
  */
-async function commitOrgSettings(p: Proposal): Promise<void> {
-  const changes = appliableOrgSettingChanges(orgSettingsReview(p).changes);
+async function commitOrgSettings(p: Proposal, skip: readonly string[] = []): Promise<void> {
+  const skipped = new Set(skip);
+  const changes = appliableOrgSettingChanges(orgSettingsReview(p).changes).filter((c) => !skipped.has(c.spec.surface));
   if (changes.length === 0) throw incomplete('nothing in this draft can be applied');
 
   const live = await readOrgSettings(changes.map((c) => c.spec.key));
@@ -173,10 +194,9 @@ async function commitOrgSettings(p: Proposal): Promise<void> {
   const { applied, failed } = await applyOrgSettingRequests(orgSettingRequests(changes));
   invalidate.organizations();
   if (failed.length > 0) {
-    throw new Error(
-      `${applied.length > 0 ? `Applied ${applied.length} of ${applied.length + failed.length} settings groups. ` : ''}`
-      + `Not applied: ${failed.map((f) => `${f.label} (${f.message})`).join('; ')}.`,
-    );
+    const message = `${applied.length > 0 ? `Applied ${applied.length} of ${applied.length + failed.length} settings groups. ` : ''}`
+      + `Not applied: ${failed.map((f) => `${f.label} (${f.message})`).join('; ')}.`;
+    throw new PartialApplyError(applied, message);
   }
 }
 
@@ -259,10 +279,10 @@ async function commitCreate(p: Proposal): Promise<boolean> {
  * Commit a proposal. The caller has already re-checked the kind's permissions —
  * a refused proposal must never look like a failed draft.
  */
-export async function commitProposal(p: Proposal): Promise<void> {
+export async function commitProposal(p: Proposal, opts: CommitOptions = {}): Promise<void> {
   if (await commitCreate(p)) return;
 
-  if (p.kind === 'org-settings-edit') return commitOrgSettings(p);
+  if (p.kind === 'org-settings-edit') return commitOrgSettings(p, opts.skipSurfaces);
 
   const diff = proposalDiff(p);
   const payload = commitPayload(proposalSides(p).proposed, diff.rows);

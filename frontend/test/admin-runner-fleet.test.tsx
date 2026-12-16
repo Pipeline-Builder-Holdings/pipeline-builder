@@ -56,8 +56,8 @@ beforeEach(() => {
 const row = (label: string) => screen.getByText(label, { selector: 'td *, td' }).closest('tr')!;
 
 describe('Runner fleet (operators)', () => {
-  it('is gated on orgs:read in the nav', () => {
-    expect(resolvePageGate('/dashboard/admin/runners')).toEqual({ permission: 'orgs:read' });
+  it('is gated on orgs:read, in the system org only', () => {
+    expect(resolvePageGate('/dashboard/admin/runners')).toEqual({ permission: 'orgs:read', systemOrgOnly: true });
   });
 
   it('shows the fleet totals', async () => {

@@ -69,7 +69,7 @@ jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@p
   runWithTenantContext: (_ctx: unknown, fn: () => unknown) => fn(),
 }));
 
-jest.unstable_mockModule('../src/helpers/audit.js', () => ({ audit: mockAudit }));
+jest.unstable_mockModule('../src/helpers/audit.js', () => ({ audit: mockAudit, recordAuditEvent: jest.fn() }));
 jest.unstable_mockModule('../src/config/index.js', () => mockConfig({
   observability: {
     dashboardMaxName: 150,

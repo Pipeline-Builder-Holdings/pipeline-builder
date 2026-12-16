@@ -195,7 +195,7 @@ export async function buildAndPush(req: BuildRequest, opts?: { buildkitAddr?: st
       ...flagBuildArgs(req.buildArgs),
       '--output', outputSpec(image, req.registry),
       '--metadata-file', metadataFile,
-    ], timeoutMs, { DOCKER_CONFIG: dockerConfigDir }, { onLine: opts?.onLine });
+    ], timeoutMs, { DOCKER_CONFIG: dockerConfigDir }, { onLine: opts?.onLine, signal: opts?.signal });
 
     const digest = readBuildDigest(metadataFile);
     await attachSupplyChain({ repository, digest, registry: req.registry, orgId: req.orgId, dockerConfigDir, platform: PUBLISH_PLATFORM }, opts);
@@ -234,7 +234,7 @@ export async function loadAndPush( tarPath: string, name: string, version: strin
     const stdout = await run('crane', [
       ...(registry.http ? ['--insecure']: []),
       'push', tarPath, image,
-    ], cfg.pushTimeoutMs, { DOCKER_CONFIG: dockerConfigDir }, { onLine: opts?.onLine, captureStdout: true });
+    ], cfg.pushTimeoutMs, { DOCKER_CONFIG: dockerConfigDir }, { onLine: opts?.onLine, signal: opts?.signal, captureStdout: true });
 
     const digest = parseCranePushDigest(stdout);
     await attachSupplyChain({ repository, digest, registry, orgId, dockerConfigDir }, opts);

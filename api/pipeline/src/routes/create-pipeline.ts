@@ -4,7 +4,7 @@
 import { AppError, extractDbError, ErrorCode, createLogger, errorMessage, requirePermission, sendBadRequest, sendError, sendInternalError, sendSuccess, validateBody, PipelineCreateSchema, audited, proposable } from '@pipeline-builder/api-core';
 import type { QuotaService, Visibility } from '@pipeline-builder/api-core';
 import { createAuthenticatedWithOrgRoute, withQuotaReservation, withRoute } from '@pipeline-builder/api-server';
-import { describeDeployAttribution, previewStructure } from '@pipeline-builder/pipeline-core';
+import { describeDeployAttribution, describeOperationsMetadata, previewStructure } from '@pipeline-builder/pipeline-core';
 import { Router } from 'express';
 import { createElectionRefusal, createOnePipeline, pluginWarningsField, preparePipelineCreate, validatePipelineWrite } from '../helpers/pipeline-write.js';
 
@@ -121,12 +121,16 @@ export function createCreatePipelineRoutes( quotaService: QuotaService,
         // wrong — surfaced at write time, before the reports attribute deploys
         // to the wrong stage. Derived without synthesizing — see describeDeployAttribution.
         const attribution = describeDeployAttribution(body.props);
+        // Operations metadata that deploys but likely not as meant (an unknown
+        // notification event, an alarm with no topic). Its errors were refused above.
+        const responseWarnings = [
+          ...attribution.warnings.map((w) => w.message),
+          ...describeOperationsMetadata(body.props as Parameters<typeof describeOperationsMetadata>[0]).warnings.map((w) => w.message),
+        ];
 
         return sendSuccess(res, inserted ? 201 : 200, {
           inserted,
-          ...(attribution.warnings.length > 0
-            ? { warnings: attribution.warnings.map((w) => w.message) }
-            : {}),
+          ...(responseWarnings.length > 0 ? { warnings: responseWarnings } : {}),
           deploys: attribution.deploys,
           ...pluginWarningsField(check.pluginWarnings),
           // What was actually built: stages, plugin versions and how the IAM role

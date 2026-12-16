@@ -108,7 +108,7 @@ export interface DiscountBreakdown {
 
 /** A subscription-shaped view of the fields a breakdown reads (real or projected). */
 type BreakdownState = {
-  interval: string;
+  interval: BillingInterval;
   creditBalanceCents?: number;
 };
 
@@ -120,7 +120,7 @@ type BreakdownState = {
  * future cycles.
  */
 function computeDiscountBreakdown(planName: string, prices: { monthly: number; annual: number }, sub: BreakdownState): DiscountBreakdown {
-  const interval: BillingInterval = sub.interval === 'annual' ? 'annual' : 'monthly';
+  const { interval } = sub;
   const base = prices[interval];
   const items = [{ label: planName, cents: base }];
   const balance = sub.creditBalanceCents ?? 0;
@@ -147,7 +147,7 @@ function redemptionCents(discount: Pick<DiscountDocument, 'kind' | 'unit' | 'val
 
 /** Hypothetical breakdown if a credit of `cents` were redeemed now (adds it to the balance). */
 function projectDiscountBreakdown(planName: string, prices: { monthly: number; annual: number }, sub: BreakdownState, cents: number): DiscountBreakdown {
-  const interval: BillingInterval = sub.interval === 'annual' ? 'annual' : 'monthly';
+  const { interval } = sub;
   const projected: BreakdownState = { interval, creditBalanceCents: (sub.creditBalanceCents ?? 0) + cents };
   return computeDiscountBreakdown(planName, prices, projected);
 }

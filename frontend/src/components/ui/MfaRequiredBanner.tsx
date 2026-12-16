@@ -7,14 +7,12 @@ import { ShieldAlert, ShieldCheck } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { formatDateLong } from '@/lib/format';
 import { PASSKEY_ENROLMENT_HREF } from '@/lib/security-links';
-
-/** Where enrolment lives. Both anchors exist on the security tab. */
-const ENROL_HREF = PASSKEY_ENROLMENT_HREF;
+import { DAY_MS } from '@/lib/relative-time';
 
 /** Whole days between now and `iso`, floored at 0. */
 function daysUntil(iso: string): number {
   const ms = new Date(iso).getTime() - Date.now();
-  return ms <= 0 ? 0 : Math.ceil(ms / (24 * 60 * 60 * 1000));
+  return ms <= 0 ? 0 : Math.ceil(ms / DAY_MS);
 }
 
 /**
@@ -42,10 +40,8 @@ function daysUntil(iso: string): number {
 export function MfaRequiredBanner() {
   const { user } = useAuth();
   const policy = user?.mfaPolicy;
-  // A just-enrolled passkey doesn't raise THIS session's `aal` (only a fresh
-  // sign-in does), so re-reading the profile on mount is what makes the banner
-  // disappear after the person signs back in rather than lingering for the life
-  // of the tab.
+  // Rendered only after mount: the policy comes from the client-side profile,
+  // so the server render and the first client render agree (no banner).
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
 
@@ -94,7 +90,7 @@ export function MfaRequiredBanner() {
             </>
           )}
         </span>
-        <Link href={ENROL_HREF} className="font-medium underline underline-offset-2 whitespace-nowrap">
+        <Link href={PASSKEY_ENROLMENT_HREF} className="font-medium underline underline-offset-2 whitespace-nowrap">
           Set it up now
         </Link>
       </div>

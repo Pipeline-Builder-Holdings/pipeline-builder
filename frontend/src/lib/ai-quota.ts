@@ -12,6 +12,7 @@
  * and lock the button on an org that is about to use its own key.
  */
 
+import type { AIRequestCredentials } from '@/hooks/useAIProviders';
 import type { QuotaSummary, PlanTier } from '@/types';
 
 /** Whose key serves an AI call — mirrors ai-core's `ModelSelection.keySource`. */
@@ -20,17 +21,18 @@ export type AIKeySource = 'platform' | 'org' | 'request';
 /**
  * The key source a call WILL use, from the picker state the AI surfaces share
  * (`useAIProviders`). Precedence matches the backend: the caller's own key >
- * the org's key > the platform's.
+ * the org's key; the Platform model is the platform's.
  *
- * The "Local model" entry takes no key override (the Ask agent's delegated
- * generation cannot forward one, and the local provider is keyless), so a key
- * left typed in the hidden override field is ignored there.
+ * Read from the `credentials` the request forwards — never the raw key field:
+ * the "Platform model" takes no key, and a key left in a COLLAPSED field of an
+ * org-key provider is not sent (the org's key is). A BYOK provider with no org
+ * key is served on the key the user types (the request cannot be sent without
+ * one), so it is never `platform`.
  */
-export function aiKeySource(ai: { customApiKey: string; currentSource?: string }): AIKeySource {
-  if (ai.currentSource === 'local') return 'platform';
-  if (ai.customApiKey.trim()) return 'request';
-  if (ai.currentSource === 'org') return 'org';
-  return 'platform';
+export function aiKeySource(ai: { credentials: AIRequestCredentials; currentSource?: string }): AIKeySource {
+  if (ai.currentSource === 'platform' || ai.currentSource === undefined) return 'platform';
+  if (ai.credentials.apiKey || ai.currentSource === 'none') return 'request';
+  return 'org';
 }
 
 /**

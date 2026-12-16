@@ -16,6 +16,8 @@
  * every page is server-rendered (`App.getInitialProps` in `_app.tsx` opts the
  * whole app out of static optimization). A statically prerendered page would be
  * served with the build-time HTML — no nonce — and none of its scripts would run.
+ * For the same reason nonce-stamped HTML is never put in a SHARED cache: the
+ * public directory pages cache it `private` (`public-directory/server.ts`).
  *
  * This is the ONLY policy app documents carry: the gateway's nginx adds its own
  * (strict, script-free) fallback only to responses whose upstream sent none, so
@@ -87,6 +89,13 @@ export function buildContentSecurityPolicy(nonce: string, { dev = false, https =
     // never the collector directly. The app calls no third-party origin.
     "connect-src 'self'",
     "frame-ancestors 'none'",
+    // The app frames nothing and embeds nothing. Without these, frames and the
+    // manifest fell back to `default-src 'self'`, so an HTML injection that can
+    // run no script could still frame any same-origin page (an authenticated
+    // dashboard, `/api/*` JSON) for UI redress inside the origin.
+    "frame-src 'none'",
+    "child-src 'none'",
+    "manifest-src 'self'",
     "base-uri 'self'",
     // Every form submits through a JS handler to the same origin; there is no
     // cross-origin form target (IdP and Checkout hand-offs are navigations).

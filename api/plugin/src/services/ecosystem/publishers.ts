@@ -35,7 +35,7 @@ import { listingView, publisherView } from './views.js';
 
 /** Publisher display-name / description caps (mirror the columns). */
 const DISPLAY_NAME_MAX = 255;
-export const DESCRIPTION_MAX = 2000;
+const DESCRIPTION_MAX = 2000;
 
 /** A listing with its publisher, resolved together (404 when either is gone). */
 export async function listingWithPublisher(listingId: unknown): Promise<{ listing: PluginListing; publisher: Publisher }> {

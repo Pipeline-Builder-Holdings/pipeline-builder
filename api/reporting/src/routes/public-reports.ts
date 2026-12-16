@@ -380,13 +380,7 @@ export function createPublicReportRoutes(): Router {
       return sendError(res, 503, 'PDF download is not available on this instance.', ErrorCode.SERVICE_UNAVAILABLE);
     }
 
-    // Counted like a page view, and excluded for the same bots — somebody saving the PDF
-    // has read the report, and a scanner fetching it has not.
     const preview = isPreviewFetch(req);
-    if (!preview) {
-      await countView(link);
-      emitCounter('report_pdf_downloaded_total', { source: 'share_link' });
-    }
     logger.info('Shared report PDF accessed', {
       linkId: link.id, runId: run.id, orgId: link.orgId, counted: !preview,
     });
@@ -408,8 +402,15 @@ export function createPublicReportRoutes(): Router {
       renderedAt: new Date().toISOString(),
     });
 
-    const result = await renderPdf(html);
+    const result = await renderPdf(html, { source: 'share_link' });
     if (!result.ok) return sendPdfRefusal(res, result);
+    // Counted like a page view, and excluded for the same bots — somebody saving the PDF
+    // has read the report, and a scanner fetching it has not. Only once the file exists,
+    // like the member download: a refused render handed nobody anything.
+    if (!preview) {
+      await countView(link);
+      emitCounter('report_pdf_downloaded_total', { source: 'share_link' });
+    }
     ctx.log('COMPLETED', 'Served shared report PDF', { runId: run.id, ms: result.ms, bytes: result.pdf.length });
     sendPdf(res, result.pdf, reportFileName('delivery-report', run.periodLabel, run.version));
   }, { requireOrgId: false }));

@@ -9,36 +9,10 @@ import { Modal } from '@/components/ui/Modal';
 import { Button } from '@/components/ui/Button';
 import { OrgPicker } from '@/components/ui/OrgPicker';
 import api from '@/lib/api';
-import { formatCents } from '@/lib/format';
 import type { DiscountPriceBreakdown } from '@/lib/api/domains/billing';
 import type { Discount } from '@/types';
+import { DiscountPriceBreakdownList } from '@/components/billing/DiscountPriceBreakdownList';
 import { formatDiscount } from './formatDiscount';
-
-/** Render the itemized discount price breakdown: one row per line item plus the
- *  period total, all money in cents formatted with `formatCents`. */
-function PriceBreakdown({ breakdown }: { breakdown: DiscountPriceBreakdown }) {
-  if (!breakdown?.items?.length) return null;
-  return (
-    <dl className="mt-2 space-y-1">
-      {breakdown.items.map((item, i) => (
-        <div key={i} className="flex items-center justify-between gap-3 text-xs">
-          <dt className="text-fg-muted">{item.label}</dt>
-          <dd className="font-mono text-fg-muted text-right tabular-nums">{formatCents(item.cents, breakdown.currency)}</dd>
-        </div>
-      ))}
-      <div className="flex items-center justify-between gap-3 text-xs border-t border-default pt-1 mt-1 font-medium">
-        <dt className="text-fg-muted">Total ({breakdown.interval})</dt>
-        <dd className="font-mono text-fg text-right tabular-nums">{formatCents(breakdown.totalCents, breakdown.currency)}</dd>
-      </div>
-      {breakdown.creditRemainingCents > 0 && (
-        <div className="flex items-center justify-between gap-3 text-xs text-fg-muted">
-          <dt>Credit remaining</dt>
-          <dd className="font-mono text-right tabular-nums">{formatCents(breakdown.creditRemainingCents, breakdown.currency)}</dd>
-        </div>
-      )}
-    </dl>
-  );
-}
 
 interface ApplyDiscountModalProps {
   discount: Discount;
@@ -136,7 +110,7 @@ export function ApplyDiscountModal({ discount, onClose, onApplied }: ApplyDiscou
         <div className="mt-4 rounded-md border border-blue-200/70 dark:border-blue-800/60 bg-blue-50/70 dark:bg-blue-900/20 p-3">
           <div className="text-xs font-semibold text-info-strong">Preview (not applied)</div>
           <div className="mt-1 text-sm text-fg-muted">{applyPreview.applied}</div>
-          <PriceBreakdown breakdown={applyPreview.priceBreakdown} />
+          <DiscountPriceBreakdownList breakdown={applyPreview.priceBreakdown} dense />
         </div>
       )}
       {applyForm.error && <p className="text-sm text-danger mt-3">{applyForm.error}</p>}

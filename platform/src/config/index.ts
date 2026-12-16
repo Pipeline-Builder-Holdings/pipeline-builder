@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { BILLING_PROVIDERS, DEFAULT_BILLING_PROVIDER, envBool, envFloat, envInt, MAX_TIMER_MS, envOneOf, envParsed, envStr, PLAN_TIERS, type PlanTier, type PlanTierLimits, VALID_TIERS, QUOTA_RESET_DAYS } from '@pipeline-builder/api-core';
+import { BILLING_PROVIDERS, DEFAULT_BILLING_PROVIDER, envBool, envBoolExact, envFloat, envInt, MAX_TIMER_MS, envOneOf, envParsed, envStr, PLAN_TIERS, type PlanTier, type PlanTierLimits, VALID_TIERS, QUOTA_RESET_DAYS } from '@pipeline-builder/api-core';
 import { assertWebAuthnConfig, resolveWebAuthnConfig } from './webauthn-validate.js';
 import type { OAuthProviderName } from '../types/oauth-provider.js';
 
@@ -192,24 +192,30 @@ export const config = {
   // ungated), so `true` is the right answer there as well as the AWS default.
   adminConsolesEnabled: envBool('ADMIN_CONSOLES_ENABLED', true),
 
-  // Which assistant surface the dashboard offers: the Ask agent (default) or
-  // help topics alone. Served by the public /config endpoint, because the
-  // frontend ships as ONE prebuilt image across every target and a
-  // NEXT_PUBLIC_* inline could not differ per deployment.
+  // Whether the dashboard offers the Ask agent (ASK_AGENT_ENABLED, default
+  // true) or help topics alone (false: no question box, no model calls). Served
+  // by the public /config endpoint, because the frontend ships as ONE prebuilt
+  // image across every target and a NEXT_PUBLIC_* inline could not differ per
+  // deployment.
   //
-  // `help-topics` is for a deployment that does not want to run the assistant at
-  // all — no GPU node, no provider key, or a policy against sending questions to
-  // a model. It is NOT the switch for the business-hours window: that is
-  // ASK_SCHEDULE_* on the ask-agent service, and the panel falls back to help topics on
-  // its own via GET /ask-agent/availability.
+  // `false` is for a deployment that does not want to run the assistant at all:
+  // no Bedrock access, no provider key, or a policy against sending questions
+  // to a model. ask-agent reads the same setting and refuses every question
+  // with 503 ASK_DISABLED, so hiding the box is not the only gate. It is NOT a
+  // schedule switch: Ask's own window is
+  // ASK_AGENT_SCHEDULE_* on ask-agent, the Platform model's is
+  // PLATFORM_MODEL_SCHEDULE_* on the services that use it, and the panel falls
+  // back to help topics on its own via GET /ask-agent/availability. The
+  // ask-agent service still runs either way: it also hosts the Bedrock proxy
+  // that message and plugin use.
   //
-  // Case-insensitive; any other value falls back to the Ask agent and is
-  // recorded, so the boot refuses it like every other mistyped setting.
-  askUiMode: envOneOf('ASK_UI_MODE', ['ask-agent', 'help-topics'] as const, 'ask-agent'),
+  // Exactly `true` or `false`, the same as PLATFORM_MODEL_ENABLED; anything else
+  // falls back to true and is recorded, so the boot refuses it.
+  askAgentEnabled: envBoolExact('ASK_AGENT_ENABLED', true),
 
   // The CLI the onboarding step tells a new org to install, and where to read
   // about it. Served by the public /config endpoint for the same reason as
-  // `deployTarget` and `askUiMode`: the frontend is ONE prebuilt image across
+  // `deployTarget` and `askAgentEnabled`: the frontend is ONE prebuilt image across
   // every target, so a build-time inline could not be set from a deployment's
   // .env at all. An air-gapped or white-labelled install republishes the CLI
   // under its own name and registry, and both the install command and the link

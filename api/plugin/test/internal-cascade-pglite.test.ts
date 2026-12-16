@@ -113,6 +113,35 @@ describe('POST /internal/plugins/orgs/:orgId/purge', () => {
     expect(left.rows).toHaveLength(2);
   });
 
+  it('suspends the org\'s publisher (owner_org_deleted) and reports it, leaving other publishers alone', async () => {
+    await owner((q) => q.exec('DELETE FROM publishers'));
+    await owner((q) => q.query(
+      'INSERT INTO publishers (owner_org_id, handle, display_name) VALUES ($1, \'gone-pub\', \'Gone\'), ($2, \'kept-pub\', \'Kept\')', [ORG, OTHER]));
+    const res = await purge(ORG);
+    expect(res.statusCode).toBe(200);
+    expect((res.body?.data?.tables as Record<string, number>).publishers_suspended).toBe(1);
+    const rows = await owner((q) => q.query<{ handle: string; suspended: boolean; suspend_reason: string | null }>(
+      'SELECT handle, suspended_at IS NOT NULL AS suspended, suspend_reason FROM publishers ORDER BY handle'));
+    expect(rows.rows).toEqual([
+      { handle: 'gone-pub', suspended: true, suspend_reason: 'owner_org_deleted' },
+      { handle: 'kept-pub', suspended: false, suspend_reason: null },
+    ]);
+    // A redelivered leg is a no-op for the already-suspended publisher.
+    expect(((await purge(ORG)).body?.data?.tables as Record<string, number>).publishers_suspended).toBe(0);
+    await owner((q) => q.exec('DELETE FROM publishers'));
+  });
+
+  it('deletes notifications queued for the purged org, and no other org\'s', async () => {
+    await owner((q) => q.exec('DELETE FROM ecosystem_notification_queue'));
+    await owner((q) => q.query(
+      'INSERT INTO ecosystem_notification_queue (recipient_org_id, event) VALUES ($1, \'N1\'), ($1, \'N2\'), ($2, \'N1\')', [ORG, OTHER]));
+    const res = await purge(ORG);
+    expect(res.statusCode).toBe(200);
+    expect((res.body?.data?.tables as Record<string, number>).ecosystem_notification_queue).toBe(2);
+    const rest = await owner((q) => q.query<{ recipient_org_id: string }>('SELECT recipient_org_id FROM ecosystem_notification_queue'));
+    expect(rest.rows.map((r) => r.recipient_org_id)).toEqual([OTHER]);
+  });
+
   it('400s a missing org id and purges nothing', async () => {
     await owner((q) => q.query('INSERT INTO plugin_install_policies (org_id) VALUES ($1), ($2)', [ORG, OTHER]));
     const res = await purge('');

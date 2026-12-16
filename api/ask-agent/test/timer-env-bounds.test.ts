@@ -13,8 +13,6 @@ import { afterEach, describe, expect, it, jest } from '@jest/globals';
 const TIMERS = [
   'ASK_HTTP_TIMEOUT_MS',
   'ASK_DRAFT_OUTCOME_TIMEOUT_MS',
-  'ASK_MODEL_PROBE_TIMEOUT_MS',
-  'ASK_MODEL_PROBE_CACHE_MS',
 ];
 
 afterEach(() => { for (const name of TIMERS) delete process.env[name]; });

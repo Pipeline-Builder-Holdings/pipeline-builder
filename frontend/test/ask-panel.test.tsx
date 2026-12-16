@@ -13,6 +13,7 @@ import type { AnyFn } from './helpers/mock-fn';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { mockAuthGuard } from './helpers/pageMocks';
 import { AskPanel } from '../src/components/ask/AskPanel';
+import { platformAvailable, platformDisabled } from './helpers/aiProviderFixtures';
 
 // The panel gates each proposal's Create on the permission its create route
 // wants (`plugins:write` for POST /plugins/deploy-generated, `pipelines:write`
@@ -64,6 +65,14 @@ function ask(question: string) {
   fireEvent.click(screen.getByLabelText('Send'));
 }
 
+
+/** Render the panel and wait for its AI choice to settle: Send stays disabled until it does. */
+async function renderReady(ui: Parameters<typeof render>[0]) {
+  const view = render(ui);
+  await waitFor(() => expect(screen.getByLabelText('Provider')).not.toHaveValue(''));
+  return view;
+}
+
 describe('AskPanel', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -73,14 +82,12 @@ describe('AskPanel', () => {
     window.sessionStorage.clear();
     // A viewer holding every write permission, unless a test says otherwise.
     mockAuthGuard({ can: () => true });
-    getAskProviders.mockResolvedValue({
-      data: { providers: [{ id: 'anthropic', name: 'Anthropic', models: [{ id: 'claude-x', name: 'Claude X' }, { id: 'claude-y', name: 'Claude Y' }] }], default: { provider: 'anthropic', model: 'claude-x', available: true, configured: false } },
-    });
+    getAskProviders.mockResolvedValue(platformAvailable([{ id: 'claude-x', name: 'Claude X' }, { id: 'claude-y', name: 'Claude Y' }]));
     getOrgAIConfig.mockResolvedValue({ data: { providers: {} } });
   });
 
   it('shows example prompts in the empty state', async () => {
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     expect(screen.getByText(/in-cluster Alertmanager/i)).toBeInTheDocument();
     // Settle the provider fetch the picker kicks off on mount.
     await screen.findByLabelText('Provider');
@@ -88,13 +95,13 @@ describe('AskPanel', () => {
 
   it('streams a grounded answer: sources up-front, then tokens', async () => {
     askAgentStream.mockReturnValue(gen([
-      { type: 'sources', data: [{ id: 'deployment.md#alertmanager', title: 'Alertmanager' }] },
+      { type: 'sources', data: [{ id: 'deployment.md#alertmanager', doc: 'deployment.md', title: 'Alertmanager', url: 'docs/deployment#alertmanager' }] },
       { type: 'token', data: 'Point your ' },
       { type: 'token', data: 'tooling there.' },
       { type: 'done' },
     ]));
 
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
 
     fireEvent.change(screen.getByPlaceholderText(/Ask a question/i), { target: { value: 'how do I wire alertmanager' } });
     fireEvent.click(screen.getByLabelText('Send'));
@@ -122,12 +129,35 @@ describe('AskPanel', () => {
         slotsCharged: 2,
       } },
     ]));
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     fireEvent.change(screen.getByPlaceholderText(/Ask a question/i), { target: { value: 'draft a pipeline' } });
     fireEvent.click(screen.getByLabelText('Send'));
     const footer = await screen.findByTestId('ai-served-by');
     expect(footer.textContent).toContain('2,000 tokens');
     expect(footer.textContent).toContain('2 AI calls');
+  });
+
+  it('says when an answer was cut short (incomplete on the done event), and not otherwise', async () => {
+    askAgentStream.mockReturnValue(gen([
+      { type: 'token', data: 'Half an ans' },
+      { type: 'done', data: { incomplete: 'length' } },
+    ]));
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    fireEvent.change(screen.getByPlaceholderText(/Ask a question/i), { target: { value: 'explain everything' } });
+    fireEvent.click(screen.getByLabelText('Send'));
+    expect(await screen.findByText(/Answer cut short\. Ask a narrower question/i)).toBeInTheDocument();
+  });
+
+  it('says a step-limited turn was cut short too', async () => {
+    askAgentStream.mockReturnValue(gen([
+      { type: 'tool-call', data: { toolName: 'list_pipelines' } },
+      { type: 'tool-error', data: { toolName: 'list_pipelines' } },
+      { type: 'done', data: { incomplete: 'step-limit' } },
+    ]));
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    fireEvent.change(screen.getByPlaceholderText(/Ask a question/i), { target: { value: 'audit every pipeline' } });
+    fireEvent.click(screen.getByLabelText('Send'));
+    expect(await screen.findByText(/Answer cut short\. Ask a narrower question/i)).toBeInTheDocument();
   });
 
   it('announces the finished answer to screen readers', async () => {
@@ -138,7 +168,7 @@ describe('AskPanel', () => {
       { type: 'done' },
     ]));
 
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     fireEvent.change(screen.getByPlaceholderText(/Ask a question/i), { target: { value: 'where are alerts' } });
     fireEvent.click(screen.getByLabelText('Send'));
 
@@ -148,11 +178,20 @@ describe('AskPanel', () => {
   it('surfaces an error event and drops the empty pending bubble', async () => {
     askAgentStream.mockReturnValue(gen([{ type: 'error', message: 'model unavailable' }]));
 
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     fireEvent.change(screen.getByPlaceholderText(/Ask a question/i), { target: { value: 'anything at all' } });
     fireEvent.click(screen.getByLabelText('Send'));
 
-    await waitFor(() => expect(screen.getByText(/model unavailable/i)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/model unavailable/i));
+    // Announced once, by the alert: the screen-reader status line does not repeat it.
+    expect(screen.getAllByRole('status').map((s) => s.textContent).join(' ')).not.toMatch(/model unavailable/i);
+  });
+
+  it('says the assistant only reads and drafts, not that nothing is changed', async () => {
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    expect(screen.queryByText(/nothing is changed/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/docs · read-only/i)).not.toBeInTheDocument();
+    expect(screen.getAllByText(/The assistant only reads and drafts — you apply changes yourself/).length).toBeGreaterThan(0);
   });
 
   it('renders a pipeline proposal and commits it as a proper create envelope on confirm', async () => {
@@ -165,7 +204,7 @@ describe('AskPanel', () => {
     ]));
     createPipeline.mockResolvedValue({ success: true, data: { pipeline: { id: 'p1' } } });
 
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     fireEvent.change(screen.getByPlaceholderText(/Ask a question/i), { target: { value: 'create a lint+deploy pipeline' } });
     fireEvent.click(screen.getByLabelText('Send'));
 
@@ -195,7 +234,7 @@ describe('AskPanel', () => {
       } },
       { type: 'done' },
     ]));
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     fireEvent.change(screen.getByPlaceholderText(/Ask a question/i), { target: { value: 'a trivy scan plugin' } });
     fireEvent.click(screen.getByLabelText('Send'));
 
@@ -214,7 +253,7 @@ describe('AskPanel', () => {
       { type: 'done' },
     ]));
     createPipeline.mockResolvedValue({ success: true, data: { pipeline: { id: 'p1' } } });
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     fireEvent.change(screen.getByPlaceholderText(/Ask a question/i), { target: { value: 'make a pipeline' } });
     fireEvent.click(screen.getByLabelText('Send'));
     await waitFor(() => expect(screen.getByRole('button', { name: /Create pipeline/i })).toBeEnabled());
@@ -228,7 +267,7 @@ describe('AskPanel', () => {
       { type: 'proposal', data: { kind: 'pipeline', props: { pipelineName: 'x' } } },
       { type: 'done' },
     ]));
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     fireEvent.change(screen.getByPlaceholderText(/Ask a question/i), { target: { value: 'make a pipeline' } });
     fireEvent.click(screen.getByLabelText('Send'));
 
@@ -241,7 +280,7 @@ describe('AskPanel', () => {
     askAgentStream.mockReturnValue(gen([{ type: 'proposal', data: PLUGIN_PROPOSAL }, { type: 'done' }]));
     deployGeneratedPlugin.mockResolvedValue({ success: true, data: { plugin: { id: 'pl1' } } });
 
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     ask('a trivy scan plugin');
 
     await waitFor(() => expect(screen.getByRole('button', { name: /Create plugin/i })).toBeEnabled());
@@ -260,7 +299,7 @@ describe('AskPanel', () => {
     mockAuthGuard({ can: (p: string) => p !== 'plugins:write' });
     askAgentStream.mockReturnValue(gen([{ type: 'proposal', data: PLUGIN_PROPOSAL }, { type: 'done' }]));
 
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     ask('a trivy scan plugin');
 
     await waitFor(() => expect(screen.getByText('Proposed plugin')).toBeInTheDocument());
@@ -284,7 +323,7 @@ describe('AskPanel', () => {
       { type: 'done' },
     ]));
 
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     ask('a pipeline please');
 
     await waitFor(() => expect(screen.getByText('Proposed pipeline')).toBeInTheDocument());
@@ -306,15 +345,13 @@ describe('AskPanel model + repository controls', () => {
     // the same proposal card on screen. Each test starts from no history.
     window.sessionStorage.clear();
     mockAuthGuard({ can: () => true });
-    getAskProviders.mockResolvedValue({
-      data: { providers: [{ id: 'anthropic', name: 'Anthropic', models: [{ id: 'claude-x', name: 'Claude X' }, { id: 'claude-y', name: 'Claude Y' }] }], default: { provider: 'anthropic', model: 'claude-x', available: true, configured: false } },
-    });
+    getAskProviders.mockResolvedValue(platformAvailable([{ id: 'claude-x', name: 'Claude X' }, { id: 'claude-y', name: 'Claude Y' }]));
     getOrgAIConfig.mockResolvedValue({ data: { providers: {} } });
     askAgentStream.mockReturnValue(gen([{ type: 'token', data: 'ok' }, { type: 'done' }]));
   });
 
   it('offers the ask-agent service\'s providers and models', async () => {
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     const provider = await screen.findByLabelText('Provider');
     expect(await within(provider).findByRole('option', { name: /Anthropic/ })).toBeInTheDocument();
     const model = await screen.findByLabelText('Model');
@@ -322,17 +359,17 @@ describe('AskPanel model + repository controls', () => {
   });
 
   it('sends the chosen model with the turn', async () => {
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     fireEvent.change(await screen.findByLabelText('Model'), { target: { value: 'claude-y' } });
     ask('which model are you?');
     await waitFor(() => expect(askAgentStream).toHaveBeenCalledWith(
       'which model are you?',
-      expect.objectContaining({ provider: 'anthropic', model: 'claude-y' }),
+      expect.objectContaining({ provider: 'platform-bedrock', model: 'claude-y' }),
     ));
   });
 
   it('sends a private-repo token when one is supplied, and omits it when not', async () => {
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     await screen.findByLabelText('Provider');
 
     ask('public repo please');
@@ -347,14 +384,30 @@ describe('AskPanel model + repository controls', () => {
     expect(screen.queryByText(/ghp_secret/)).not.toBeInTheDocument();
   });
 
-  it('a BYO key is forwarded as `apiKey`, not stored in the message', async () => {
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
-    fireEvent.click(await screen.findByRole('button', { name: /custom API key|Enter API key/i }));
-    fireEvent.change(screen.getByPlaceholderText(/Leave empty to use server key|Enter API key for this provider/i), {
-      target: { value: 'sk-mine' },
-    });
+  it('a BYO key is forwarded as `apiKey` with its provider, not stored in the message', async () => {
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'anthropic' } });
+    fireEvent.change(screen.getByLabelText('API key for Anthropic'), { target: { value: 'sk-mine' } });
     ask('hello');
-    await waitFor(() => expect(askAgentStream).toHaveBeenCalledWith('hello', expect.objectContaining({ apiKey: 'sk-mine' })));
+    await waitFor(() => expect(askAgentStream).toHaveBeenCalledWith('hello', expect.objectContaining({ provider: 'anthropic', apiKey: 'sk-mine' })));
+    expect(screen.queryByText(/sk-mine/)).not.toBeInTheDocument();
+  });
+
+  it('opens "Model and repository access" when providers arrive after mount with no default', async () => {
+    let resolveProviders: (v: unknown) => void = () => {};
+    getAskProviders.mockReturnValue(new Promise((r) => { resolveProviders = r; }));
+    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    const details = screen.getByText('Model and repository access').closest('details') as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+    resolveProviders(platformDisabled());
+    await waitFor(() => expect(details.open).toBe(true));
+  });
+
+  it('says why there is no provider once, in the conversation, not again in the picker', async () => {
+    getAskProviders.mockResolvedValue(platformDisabled());
+    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    await screen.findByText(/Choose an AI provider under/);
+    expect(screen.getAllByText(/This platform has no model of its own/)).toHaveLength(1);
   });
 
   describe('draft outcomes (the AI usage report\'s acceptance rate)', () => {
@@ -365,7 +418,7 @@ describe('AskPanel model + repository controls', () => {
 
     it('a proposal that came without a draft id reports nothing (the server would refuse it)', async () => {
       askAgentStream.mockReturnValue(gen([{ type: 'proposal', data: PLUGIN_PROPOSAL }, { type: 'done' }]));
-      const { unmount } = render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+      const { unmount } = await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
       ask('a trivy scan plugin');
       fireEvent.click(await screen.findByRole('button', { name: /Dismiss/i }));
       unmount();
@@ -375,7 +428,7 @@ describe('AskPanel model + repository controls', () => {
     it('records an applied proposal as accepted, once, under the agent feature', async () => {
       askAgentStream.mockReturnValue(gen([{ type: 'proposal', data: PLUGIN_PROPOSAL, draftId: DRAFT_1 }, { type: 'done' }]));
       deployGeneratedPlugin.mockResolvedValue({ success: true, data: { plugin: { id: 'pl1' } } });
-      const { unmount } = render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+      const { unmount } = await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
       ask('a trivy scan plugin');
       await waitFor(() => expect(screen.getByRole('button', { name: /Create plugin/i })).toBeEnabled());
       expect(recordAiDraftOutcome).not.toHaveBeenCalled();
@@ -392,7 +445,7 @@ describe('AskPanel model + repository controls', () => {
     it('a failed apply records nothing, and the draft is still pending', async () => {
       askAgentStream.mockReturnValue(gen([{ type: 'proposal', data: PLUGIN_PROPOSAL, draftId: DRAFT_1 }, { type: 'done' }]));
       deployGeneratedPlugin.mockRejectedValue(new Error('boom'));
-      const { unmount } = render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+      const { unmount } = await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
       ask('a trivy scan plugin');
       await waitFor(() => expect(screen.getByRole('button', { name: /Create plugin/i })).toBeEnabled());
       fireEvent.click(screen.getByRole('button', { name: /Create plugin/i }));
@@ -405,7 +458,7 @@ describe('AskPanel model + repository controls', () => {
 
     it('Dismiss removes the proposal and records it discarded, once', async () => {
       askAgentStream.mockReturnValue(gen([{ type: 'proposal', data: PLUGIN_PROPOSAL, draftId: DRAFT_1 }, { type: 'done' }]));
-      const { unmount } = render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+      const { unmount } = await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
       ask('a trivy scan plugin');
       fireEvent.click(await screen.findByRole('button', { name: /Dismiss/i }));
       expect(recordAiDraftOutcome.mock.calls).toEqual([['agent', 'discarded', DRAFT_1]]);
@@ -418,7 +471,7 @@ describe('AskPanel model + repository controls', () => {
 
     it('closing the panel with a proposal pending records it discarded', async () => {
       askAgentStream.mockReturnValue(gen([{ type: 'proposal', data: PLUGIN_PROPOSAL, draftId: DRAFT_1 }, { type: 'done' }]));
-      const { unmount } = render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+      const { unmount } = await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
       ask('a trivy scan plugin');
       await screen.findByRole('button', { name: /Create plugin/i });
       unmount();
@@ -428,7 +481,7 @@ describe('AskPanel model + repository controls', () => {
 
     it('a newer proposal replaces a pending one: the older is discarded, applying it later records nothing', async () => {
       askAgentStream.mockReturnValueOnce(gen([{ type: 'proposal', data: PLUGIN_PROPOSAL, draftId: DRAFT_1 }, { type: 'done' }]));
-      render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+      await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
       ask('a trivy scan plugin');
       await screen.findByRole('button', { name: /Create plugin/i });
       askAgentStream.mockReturnValueOnce(gen([{ type: 'proposal', data: { ...PLUGIN_PROPOSAL, config: { ...PLUGIN_PROPOSAL.config, name: 'trivy-two' } }, draftId: DRAFT_2 }, { type: 'done' }]));

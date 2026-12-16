@@ -7,15 +7,9 @@ import type { PaginationState } from '@/components/ui/Pagination';
 /**
  * ONE server-pagination convention for every list behind `<Pagination>`.
  *
- * There used to be five: `useListPage`, `useServerPagination`, loose
- * `[offset] + [limit]` pairs, a `[page: {offset, limit}]` object, and a full
- * `[{limit, offset, total}]` — with the "clamp the offset when the total shrank"
- * rule written four times (three of them differently) and `DEFAULT_PAGE_SIZE`
- * declared three times with two values.
- *
  * The convention is this hook — the page triple, the page-size default and the
- * clamp rule — and nothing else. It is deliberately NOT `useListPage`, the
- * widest-adopted of the five: that hook also owns the filter model, debouncing,
+ * clamp rule — and nothing else. It is deliberately NOT `useListPage`: that
+ * hook also owns the filter model, debouncing,
  * URL sync, the sort and the FETCH, while the surfaces on the other four shapes
  * fetch through `useFetch` / `useQuery` / `useCrudResource`, each with its own
  * cancellation, caching and stale-response guard. Moving them would have meant

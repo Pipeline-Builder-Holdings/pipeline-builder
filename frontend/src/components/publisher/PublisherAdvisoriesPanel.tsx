@@ -21,7 +21,7 @@ import {
 } from '@/lib/advisories';
 import { formatError } from '@/lib/constants';
 import type { AdvisoryView } from '@/types/ecosystem';
-import { describePublishError } from './publish-errors';
+import { explainPublishError } from './publish-errors';
 
 /**
  * The publisher's security advisories. Readable with `plugins:read`
@@ -97,7 +97,8 @@ export function PublisherAdvisoriesPanel({ canManage }: { canManage: boolean }) 
                   </div>
                   <p className="text-sm text-fg">{a.summary}</p>
                 </div>
-                {canManage && a.state === 'draft' && a.requestId && (
+                {/* Only a draft the publisher submitted is its to withdraw; a rescan's or a moderator's is the system org's. */}
+                {canManage && a.state === 'draft' && a.source === 'publisher' && a.requestId && (
                   <Button variant="ghost" size="xs" onClick={() => setWithdrawing(a)} aria-label={`Withdraw the advisory request for ${a.listingName}`}>
                     Withdraw request
                   </Button>
@@ -125,11 +126,7 @@ export function PublisherAdvisoriesPanel({ canManage }: { canManage: boolean }) 
           onRetryListings={() => { void listingsQ.refetch(); }}
           intro={<p>The advisory is a private draft until the ecosystem team publishes it. Publishing notifies every organization that installed an affected version.</p>}
           onSubmit={async ({ listingId, advisory }) => {
-            try {
-              await api.submitPublishRequest({ kind: 'advisory', listingId, advisory });
-            } catch (err) {
-              throw new Error(describePublishError(err).message);
-            }
+            await explainPublishError(() => api.submitPublishRequest({ kind: 'advisory', listingId, advisory }));
             toast.success('Advisory submitted. The ecosystem team will review it.');
             setComposing(false);
             void advisoriesQ.refetch();

@@ -466,31 +466,6 @@ describe('buildEnhancedPrompt — branch, directory, file contents and the sourc
   it('says when the host was not inspected', () => {
     expect(buildEnhancedPrompt({ ...analysis, provider: 'unknown', inspected: false })).toContain('not inspected');
   });
-
-  describe('with maxChars (a small model context window)', () => {
-    const files = Array.from({ length: 8 }, (_, i) => ({ path: `file-${i}.yml`, content: `${'x'.repeat(5_900)}\nEND-${i}` }));
-
-    it('shortens the file contents to fit, keeping every file and the source guidance', () => {
-      const full = buildEnhancedPrompt({ ...analysis, files });
-      const fitted = buildEnhancedPrompt({ ...analysis, files }, { maxChars: 12_000 });
-      expect(full.length).toBeGreaterThan(40_000);
-      expect(fitted.length).toBeLessThanOrEqual(12_000);
-      for (let i = 0; i < 8; i++) expect(fitted).toContain(`<<<END FILE file-${i}.yml>>>`);
-      expect(fitted).toContain('type "codestar"');
-    });
-
-    it('drops the last files when even a short excerpt of each cannot fit', () => {
-      const bare = buildEnhancedPrompt(analysis).length;
-      const fitted = buildEnhancedPrompt({ ...analysis, files }, { maxChars: bare + 1_500 });
-      expect(fitted.length).toBeLessThanOrEqual(bare + 1_500);
-      expect(fitted).toContain('FILE file-0.yml');
-      expect(fitted).not.toContain('FILE file-7.yml');
-    });
-
-    it('is the full prompt when it already fits', () => {
-      expect(buildEnhancedPrompt({ ...analysis, files }, { maxChars: 1_000_000 })).toBe(buildEnhancedPrompt({ ...analysis, files }));
-    });
-  });
 });
 
 describe('languageShares', () => {

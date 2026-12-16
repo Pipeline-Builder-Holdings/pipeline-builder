@@ -17,12 +17,18 @@
 
 import { describe, it, expect, jest } from '@jest/globals';
 import type { AnyFn } from '@pipeline-builder/api-core/testing';
+import { stubModule } from '@pipeline-builder/api-core/testing';
 
 const mockLaunch = jest.fn<AnyFn>();
 
 jest.unstable_mockModule('puppeteer-core', () => ({
   __esModule: true,
   default: { launch: (...a: unknown[]) => mockLaunch(...a) },
+}));
+
+const mockObserve = jest.fn<AnyFn>();
+jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', {
+  observe: (...a: unknown[]) => mockObserve(...a),
 }));
 
 const { renderPdf, resetPdfAvailability, setPdfLauncher } = await import('../src/services/report-pdf.js');
@@ -48,13 +54,15 @@ describe('the default launcher', () => {
       process: () => null,
     });
 
-    const result = await renderPdf('<html></html>');
+    const result = await renderPdf('<html></html>', { source: 'member' });
     expect(result.ok).toBe(true);
 
     const opts = mockLaunch.mock.calls[0]?.[0] as { executablePath?: string; args?: string[] };
     // The whole point: never puppeteer's own browser resolution.
     expect(opts.executablePath).toBe(process.execPath);
     expect(opts.args).toContain('--no-sandbox');
+    // The render time is filed by who asked for it.
+    expect(mockObserve).toHaveBeenCalledWith('report_pdf_render_duration_seconds', { source: 'member' }, expect.any(Number));
 
     delete process.env.REPORT_PDF_CHROMIUM_PATH;
     resetPdfAvailability();

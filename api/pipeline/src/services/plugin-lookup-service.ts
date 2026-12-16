@@ -129,6 +129,26 @@ export async function findExistingPluginNames(names: string[], orgId: string): P
 }
 
 /**
+ * The subset of `names` whose visible plugin is an auto-created PLACEHOLDER
+ * (its keywords carry {@link PLACEHOLDER_PLUGIN_KEYWORD}, set by
+ * `buildPlaceholderPluginRequest`): a step using one fails by design until the
+ * plugin is implemented.
+ */
+export async function findPlaceholderPluginNames(names: string[], orgId: string): Promise<Set<string>> {
+  if (names.length === 0) return new Set();
+  const rows = await withTenantTx(async (tx) => tx
+    .select({ name: schema.plugin.name, keywords: schema.plugin.keywords })
+    .from(schema.plugin)
+    .where(and(inArray(schema.plugin.name, names), ...availablePluginConditions(orgId))));
+  return new Set(rows
+    .filter((r) => Array.isArray(r.keywords) && (r.keywords as unknown[]).includes(PLACEHOLDER_PLUGIN_KEYWORD))
+    .map((r) => r.name));
+}
+
+/** The keyword every auto-created placeholder plugin carries (see auto-plugin-service). */
+export const PLACEHOLDER_PLUGIN_KEYWORD = 'placeholder';
+
+/**
  * The subset of `names` that are LISTED by any publisher (live listings): an
  * auto-created placeholder must never take such a name — the listing
  * is the plugin, and the org should install it instead.

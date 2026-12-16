@@ -18,7 +18,9 @@ function parsePluginUri(uri: string | undefined): { repo: string; tag: string } 
     const head = repo.slice(0, firstSlash);
     if (head.includes('.') || head.includes(':')) repo = repo.slice(firstSlash + 1);
   }
-  if (!repo || !tag) return null;
+  // A tag never holds a `/`: such a "tag" is the path after a registry port
+  // (`host:5000/repo`, no tag at all).
+  if (!repo || !tag || tag.includes('/')) return null;
   return { repo, tag };
 }
 

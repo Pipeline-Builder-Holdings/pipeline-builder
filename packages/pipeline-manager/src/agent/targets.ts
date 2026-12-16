@@ -14,7 +14,8 @@
 import { assertShellSafe, shellQuoteIfNeeded } from '../config/cli.constants.js';
 import { resolveAwsRegion } from '../utils/aws-env.js';
 
-export type TargetId = 'docker' | 'minikube' | 'ec2' | 'eks';
+export const TARGET_IDS = ['docker', 'minikube', 'ec2', 'eks'] as const;
+export type TargetId = (typeof TARGET_IDS)[number];
 
 /** A single input the underlying deploy script accepts. */
 export interface InputSpec {
@@ -190,8 +191,6 @@ export const TARGETS: Readonly<Record<TargetId, TargetSpec>> = {
     hostPorts: [], // remote (AWS) — binds nothing on the operator's machine
   },
 };
-
-export const TARGET_IDS: readonly TargetId[] = ['docker', 'minikube', 'ec2', 'eks'];
 
 export function isTargetId(value: unknown): value is TargetId {
   return typeof value === 'string' && (TARGET_IDS as readonly string[]).includes(value);

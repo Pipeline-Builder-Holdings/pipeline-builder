@@ -17,7 +17,8 @@
  *               Said plainly; calling that "stale" would invent a regression
  *               that never happened, and on a fresh install it is simply the
  *               forwarder not being wired up yet.
- *  - `dropping` the forwarder reports dropped events — reports are missing data
+ *  - `dropping` the forwarder reports dropped events (its DLQ depth) or events
+ *               the ingest REFUSED and it dropped — reports are missing data
  *               regardless of how fresh the heartbeat is, so this outranks
  *               everything below.
  *  - `stale`    nothing has reached the ingest pipeline since the reported time.
@@ -32,6 +33,7 @@
 import { Activity, AlertTriangle, CircleSlash, Clock } from 'lucide-react';
 import { RelativeTime } from '@/components/ui/RelativeTime';
 import type { IngestHealthResponse } from '@/lib/api/domains/reporting';
+import { DAY_MS } from '@/lib/relative-time';
 
 /**
  * How long without a heartbeat before ingestion is called stale. The forwarder
@@ -39,7 +41,7 @@ import type { IngestHealthResponse } from '@/lib/api/domains/reporting';
  * sized for "a whole working day with no pipeline activity at all", not for the
  * heartbeat interval — a tighter bound would flag every quiet weekend.
  */
-export const INGEST_STALE_AFTER_MS = 24 * 60 * 60 * 1000;
+export const INGEST_STALE_AFTER_MS = DAY_MS;
 
 type IngestState = 'never' | 'flowing' | 'stale' | 'dropping';
 
@@ -49,6 +51,8 @@ export interface IngestStatus {
   since: string | null;
   /** Events the forwarder reports dropping (only meaningful for `dropping`). */
   dropped: number;
+  /** Events the ingest refused and the forwarder dropped (only meaningful for `dropping`). */
+  refused: number;
 }
 
 /**
@@ -59,19 +63,20 @@ export function classifyIngestHealth(
   res: IngestHealthResponse | null | undefined,
   staleAfterMs = INGEST_STALE_AFTER_MS,
 ): IngestStatus {
-  if (!res || !res.health) return { state: 'never', since: null, dropped: 0 };
+  if (!res || !res.health) return { state: 'never', since: null, dropped: 0, refused: 0 };
   const { health, now } = res;
   const dropped = health.dropped ?? 0;
-  if (dropped > 0) return { state: 'dropping', since: health.updatedAt, dropped };
+  const refused = health.refused ?? 0;
+  if (dropped > 0 || refused > 0) return { state: 'dropping', since: health.updatedAt, dropped, refused };
   const nowMs = Date.parse(now);
   const beatMs = Date.parse(health.updatedAt);
   // An unparsable timestamp on either side is not evidence of staleness —
   // report what we have rather than manufacturing an alarm.
   const age = Number.isFinite(nowMs) && Number.isFinite(beatMs) ? nowMs - beatMs : 0;
   if (age > staleAfterMs) {
-    return { state: 'stale', since: health.lastEventAt ?? health.updatedAt, dropped };
+    return { state: 'stale', since: health.lastEventAt ?? health.updatedAt, dropped, refused };
   }
-  return { state: 'flowing', since: health.lastEventAt ?? health.updatedAt, dropped };
+  return { state: 'flowing', since: health.lastEventAt ?? health.updatedAt, dropped, refused };
 }
 
 const TONE: Record<IngestState, { icon: typeof Activity; className: string }> = {
@@ -125,8 +130,10 @@ export function IngestFreshness({ data, loading, error }: {
       )}
       {status.state === 'dropping' && (
         <span>
-          The ingest pipeline reports {status.dropped.toLocaleString()} dropped event
-          {status.dropped === 1 ? '' : 's'} (last heard <RelativeTime value={status.since} live />).
+          The ingest pipeline reports {[
+            status.dropped > 0 ? `${status.dropped.toLocaleString()} dropped event${status.dropped === 1 ? '' : 's'}` : null,
+            status.refused > 0 ? `${status.refused.toLocaleString()} event${status.refused === 1 ? '' : 's'} refused (dropped)` : null,
+          ].filter(Boolean).join(' and ')} (last heard <RelativeTime value={status.since} live />).
           These reports are missing data until that clears.
         </span>
       )}

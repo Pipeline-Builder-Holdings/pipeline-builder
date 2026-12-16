@@ -68,3 +68,33 @@ export async function purgeAgedNotifications(now: Date, limit = 500): Promise<nu
   }
   return removed.length;
 }
+
+/**
+ * Take named SYSTEM notifications back out of ONE org's inbox (billing
+ * recalling the notice of an offer it withdrew or expired). The predicate is
+ * the age-out's notification shape plus the recipient: an id that is not a
+ * system notice addressed to `recipientOrgId` — a conversation, a support case,
+ * another org's notice, one somebody replied to — is left alone. Hard delete,
+ * like the age-out: a recalled offer notice has nothing worth restoring.
+ */
+export async function recallNotifications(recipientOrgId: string, ids: readonly string[]): Promise<number> {
+  if (ids.length === 0) return 0;
+  const m = schema.message;
+  const removed = await withTenantTx(async (tx) => tx.delete(m)
+    .where(and(
+      inArray(m.id, [...ids]),
+      eq(m.orgId, SYSTEM_ORG_ID),
+      eq(m.createdBy, SYSTEM_ACTOR_ID),
+      eq(m.channel, 'notifications'),
+      eq(m.recipientOrgId, recipientOrgId),
+      isNull(m.threadId),
+      sql`NOT EXISTS (SELECT 1 FROM messages r WHERE r.thread_id = ${m.id})`,
+    ))
+    .returning({ id: m.id, orgId: m.orgId, recipientOrgId: m.recipientOrgId }));
+  if (removed.length > 0) {
+    await messageService.invalidateRemovedMessages(removed).catch((err: unknown) => {
+      logger.warn('Notification cache invalidation failed after recall', { removed: removed.length, error: errorMessage(err) });
+    });
+  }
+  return removed.length;
+}

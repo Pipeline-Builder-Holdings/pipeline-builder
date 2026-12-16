@@ -188,7 +188,7 @@ jest.unstable_mockModule('../src/models/index.js', () => ({
   MfaRecoveryCodes, MfaResetRequest, User, UserOrganization, UserTotp, WebAuthnCredential,
 }));
 // A factor reset is a hard revocation: access keys don't follow tokenVersion,
-// so the reset revokes them explicitly (G7).
+// so the reset revokes them explicitly.
 const mockRevokeAllKeys = jest.fn<(...a: unknown[]) => Promise<number>>(async () => 2);
 jest.unstable_mockModule('../src/services/api-key-service.js', () => ({
   apiKeyService: { revokeAllForUser: (...a: unknown[]) => mockRevokeAllKeys(...a) },

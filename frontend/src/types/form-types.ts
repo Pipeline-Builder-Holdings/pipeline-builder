@@ -60,6 +60,14 @@ export interface FormPluginOptions {
   metadata: MetadataEntry[];
 }
 
+/** How a step's VPC/network is specified (`none` = no network config). */
+export const FORM_NETWORK_TYPES = ['none', 'subnetIds', 'vpcId', 'vpcLookup'] as const;
+export type FormNetworkType = (typeof FORM_NETWORK_TYPES)[number];
+
+/** How the defaults' security group is specified (`none` = no security group config). */
+export const FORM_SECURITY_GROUP_TYPES = ['none', 'securityGroupIds', 'securityGroupLookup'] as const;
+export type FormSecurityGroupType = (typeof FORM_SECURITY_GROUP_TYPES)[number];
+
 /**
  * Superset of fields for all three network config variants (subnetIds, vpcId, vpcLookup).
  * Only fields relevant to the selected `networkType` are assembled into the API payload.
@@ -114,7 +122,7 @@ export interface FormStep {
   id: string;
   plugin: FormPluginOptions;
   metadata: MetadataEntry[];
-  networkType: 'none' | 'subnetIds' | 'vpcId' | 'vpcLookup';
+  networkType: FormNetworkType;
   network: FormNetworkConfig;
   installCommands: CommandGroup;
   buildCommands: CommandGroup;
@@ -187,9 +195,9 @@ export interface FormBuilderState {
   defaults: {
     /** Whether the defaults section is active in the form. */
     enabled: boolean;
-    networkType: 'none' | 'subnetIds' | 'vpcId' | 'vpcLookup';
+    networkType: FormNetworkType;
     network: FormNetworkConfig;
-    securityGroupType: 'none' | 'securityGroupIds' | 'securityGroupLookup';
+    securityGroupType: FormSecurityGroupType;
     securityGroup: FormSecurityGroupConfig;
     metadata: MetadataEntry[];
   };
@@ -223,7 +231,7 @@ export interface FormBuilderState {
     codecommit: { repositoryName: string; branch: string; trigger: string; schedule: string };
     plugin: FormPluginOptions;
     metadata: MetadataEntry[];
-    networkType: 'none' | 'subnetIds' | 'vpcId' | 'vpcLookup';
+    networkType: FormNetworkType;
     network: FormNetworkConfig;
     /** Custom install commands injected before/after the synth plugin's install commands. */
     installCommands: CommandGroup;

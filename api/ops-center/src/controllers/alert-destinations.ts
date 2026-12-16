@@ -13,6 +13,10 @@
  *   DELETE /api/observability/alert-destinations/:id      — delete
  *   POST   /api/observability/alert-destinations/:id/restore — undo a delete (step-up)
  *   POST   /api/observability/alert-destinations/:id/purge   — permanent delete (step-up)
+ *   POST   /api/observability/alert-destinations/:id/test    — send a test (60 s cooldown)
+ *   POST   /api/observability/alert-destinations/:id/verify/resend — new confirmation link (email)
+ *   POST   /api/observability/alert-destinations/:id/signing-secret/rotate — new HMAC secret (webhook)
+ *   POST   /api/observability/alert-destinations/verify  — PUBLIC: confirm an email address by token
  *   POST   /api/observability/alert-webhook           — relay endpoint (called by Alertmanager)
  *
  * The relay is the only path with a non-JWT auth gate: it's called server-to-
@@ -26,20 +30,39 @@
  * create/update/delete (org admins own their notification surface).
  */
 
-import { assertSafeUrl, createLogger, ErrorCode, errorMessage, sendError, sendSuccess } from '@pipeline-builder/api-core';
+import {
+  ANONYMOUS_ACTOR_ID,
+  assertSafeUrl,
+  createLogger,
+  ErrorCode,
+  errorMessage,
+  HASHED_TOKEN_PATTERN,
+  hashToken,
+  mintSigningSecret,
+  sendError,
+  sendSuccess,
+} from '@pipeline-builder/api-core';
 import { ALERT_CHANNELS, type AlertChannel } from '@pipeline-builder/api-core/wire-vocabulary';
 import { runWithTenantContext } from '@pipeline-builder/pipeline-data';
 import { config } from '../config/index.js';
+import { mintVerifyToken, verifyUrlFor } from '../helpers/alert-destination-secrets.js';
 import { authenticateAlertmanager } from '../helpers/alertmanager-auth.js';
-import { audit } from '../helpers/audit.js';
+import { audit, recordAuditEvent } from '../helpers/audit.js';
 import { requireAuthContext, requireOrgMembership, withController } from '../helpers/controller-helper.js';
 import { releaseFeatureQuota, withFeatureQuota } from '../middleware/quota.js';
 import { deliveryStatusesFor, type DeliveryStatusView } from '../services/alert-delivery-status.js';
-import { alertDestinationService, DestinationNotFoundError, toApiDestination } from '../services/alert-destination-service.js';
+import {
+  alertDestinationService,
+  DestinationNotFoundError,
+  toApiDestination,
+  type DestinationSecrets,
+} from '../services/alert-destination-service.js';
 import { relayWebhook, type AlertmanagerWebhook } from '../services/alert-relay.js';
+import { sendAlertVerifyEmail, type AlertVerifyOutcome } from '../services/platform-client.js';
+import { claimCooldown } from '../utils/cooldown.js';
 import { isValidEmail } from '../utils/email-address.js';
 import { isMaskedTarget } from '../utils/target-mask.js';
-import { createAlertDestinationSchema, updateAlertDestinationSchema } from '../utils/validation-observability.js';
+import { confirmAlertDestinationSchema, createAlertDestinationSchema, updateAlertDestinationSchema } from '../utils/validation-observability.js';
 import { validateBody } from '../utils/validation.js';
 
 const logger = createLogger('alert-destinations-controller');
@@ -113,6 +136,71 @@ async function checkWebhookTargetSafe(channel: string | undefined, target: strin
   }
 }
 
+/**
+ * Minimum gap between two sends a person can trigger for one destination (a
+ * test, or a fresh confirmation link). The general limiter is per ORG and
+ * generous; without this one `/test` on an email destination was a mail cannon.
+ */
+const DESTINATION_SEND_COOLDOWN_SECONDS = 60;
+
+/** Fallback windows when Redis is unavailable: per replica, but never unbounded. */
+const localSendWindows = new Map<string, number>();
+
+/**
+ * Claim the per-destination send window for one kind of send. Redis `SET NX EX`
+ * shared by the replicas; with no Redis the window is kept in-process (per
+ * replica) rather than refusing every test, since what it bounds is volume, not
+ * a mutation. Keyed by the CALLER's org as well as the id, so a caller who
+ * names another org's destination (and is then refused it) cannot spend that
+ * destination's window.
+ */
+async function claimSendWindow(kind: 'test' | 'verify', orgId: string, id: string, now: number = Date.now()): Promise<boolean> {
+  const key = `ops-center:alert-dest-${kind}:${orgId}:${id}`;
+  const claim = await claimCooldown(key, DESTINATION_SEND_COOLDOWN_SECONDS);
+  if (claim.status === 'won') return true;
+  if (claim.status === 'held') return false;
+  for (const [k, exp] of localSendWindows) if (exp <= now) localSendWindows.delete(k);
+  if (localSendWindows.has(key)) return false;
+  localSendWindows.set(key, now + DESTINATION_SEND_COOLDOWN_SECONDS * 1000);
+  return true;
+}
+
+/** Test seam: forget the in-process send windows. */
+export function resetSendWindowsForTests(): void {
+  localSendWindows.clear();
+}
+
+type Destination = NonNullable<Awaited<ReturnType<typeof alertDestinationService.findById>>>;
+
+/**
+ * Mail the one confirmation an unverified address may receive. When platform
+ * says the address is an active member's, the destination is verified at once
+ * and nothing is mailed. Returns the destination as it now stands.
+ */
+async function startVerification(
+  dest: Destination,
+  token: string,
+  caller: { orgId: string; userId: string },
+): Promise<{ dest: Destination; verificationEmail: AlertVerifyOutcome }> {
+  const outcome = await sendAlertVerifyEmail({ orgId: dest.orgId, to: dest.target, verifyUrl: verifyUrlFor(token) });
+  if (outcome === 'member') {
+    const verified = await alertDestinationService.update(
+      dest.id,
+      { verifiedAt: new Date(), verifyTokenHash: null, verifyExpiresAt: null },
+      caller,
+    );
+    return { dest: verified ?? dest, verificationEmail: outcome };
+  }
+  if (outcome === 'failed') logger.warn('Alert destination confirmation mail not sent', { destinationId: dest.id, orgId: dest.orgId });
+  return { dest, verificationEmail: outcome };
+}
+
+/** Fresh confirmation-token fields for a row (and the token to mail). */
+function pendingVerification(): { token: string; fields: DestinationSecrets } {
+  const t = mintVerifyToken();
+  return { token: t.token, fields: { verifiedAt: null, verifyTokenHash: t.hash, verifyExpiresAt: t.expiresAt } };
+}
+
 /** GET /api/observability/alert-destinations — list this org's destinations. */
 export const listAlertDestinations = withController('List alert destinations', async (req, res) => {
   const orgId = requireOrgMembership(req, res);
@@ -182,18 +270,36 @@ export const createAlertDestination = withController('Create alert destination',
 
   // Per-org cap on alert destinations. Reserve atomically before insert so
   // two concurrent creates at the limit can't both succeed.
+  // An email address receives nothing until it is confirmed; a webhook is
+  // signed from its first delivery, with a secret shown in this response only.
+  const pending = channel === 'email' ? pendingVerification() : null;
+  const signing = channel === 'webhook' ? await mintSigningSecret(orgId) : null;
+
   await withFeatureQuota(res, orgId, 'alertDestinations', async () => {
     const created = await alertDestinationService.create(
-      { channel, target, label, minSeverity, enabled: enabled ?? true },
+      {
+        channel,
+        target,
+        label,
+        minSeverity,
+        enabled: enabled ?? true,
+        ...(pending ? pending.fields : {}),
+        ...(signing ? { signingSecret: signing.stored } : {}),
+      },
       { orgId, userId },
     );
+    const started = pending ? await startVerification(created, pending.token, { orgId, userId }) : null;
 
     audit(req, 'alert.destination.create', {
       targetType: 'alert-destination',
       targetId: created.id,
       details: { channel: created.channel, label: created.label, minSeverity: created.minSeverity },
     });
-    sendSuccess(res, 201, { destination: toApiDestination(created) });
+    sendSuccess(res, 201, {
+      destination: toApiDestination(started?.dest ?? created),
+      ...(started ? { verificationEmail: started.verificationEmail } : {}),
+      ...(signing ? { signingSecret: signing.secret } : {}),
+    });
   });
 });
 
@@ -211,38 +317,44 @@ export const updateAlertDestination = withController('Update alert destination',
   // A masked target is the GET's read-back sent back unchanged: keep the stored
   // target (as for an empty one), so a round-trip never overwrites the secret.
   const body = isMaskedTarget(parsed.target) ? { ...parsed, target: undefined } : parsed;
+  const newTarget = body.target !== undefined && body.target !== '' ? body.target : undefined;
 
-  if (body.target !== undefined && body.target !== '') {
-    // Validate against the new channel if supplied, otherwise look up the existing channel.
-    let channel: string;
-    if (body.channel !== undefined) {
-      channel = body.channel;
-    } else {
-      const existing = await alertDestinationService.findById(orgId, id);
-      if (!existing) return sendError(res, 404, 'Destination not found');
-      channel = existing.channel;
-    }
-    const err = validateChannelTarget(channel, body.target);
-    if (err) return sendError(res, 400, err);
-    const ssrfErr = await checkWebhookTargetSafe(channel, body.target);
-    if (ssrfErr) return sendError(res, 400, ssrfErr);
-  } else if (body.channel !== undefined) {
-    // Channel changed but no new target supplied — re-validate the STORED target
-    // against the new channel's rules, else a webhook target (e.g. an internal
-    // URL) could be relabeled as slack/email and bypass the channel allowlist.
+  let pending: ReturnType<typeof pendingVerification> | null = null;
+  let signing: Awaited<ReturnType<typeof mintSigningSecret>> | null = null;
+  if (newTarget !== undefined || body.channel !== undefined) {
     const existing = await alertDestinationService.findById(orgId, id);
     if (!existing) return sendError(res, 404, 'Destination not found');
-    const err = validateChannelTarget(body.channel, existing.target);
+    // Validate against the new channel if supplied, otherwise the stored one.
+    // A channel change with no new target re-validates the STORED target, else
+    // a webhook target (e.g. an internal URL) could be relabeled as slack/email
+    // and bypass the channel allowlist.
+    const channel = body.channel ?? existing.channel;
+    const target = newTarget ?? existing.target;
+    const err = validateChannelTarget(channel, target);
     if (err) return sendError(res, 400, err);
-    const ssrfErr = await checkWebhookTargetSafe(body.channel, existing.target);
+    const ssrfErr = await checkWebhookTargetSafe(channel, target);
     if (ssrfErr) return sendError(res, 400, ssrfErr);
+    // A different email address — or a destination that becomes email — must be
+    // confirmed again before it receives anything.
+    if (channel === 'email' && (existing.channel !== 'email' || target !== existing.target)) pending = pendingVerification();
+    // A destination that becomes a webhook gets a signing secret, shown once.
+    if (channel === 'webhook' && !existing.signingSecret) signing = await mintSigningSecret(orgId);
   }
 
-  const updated = await alertDestinationService.update(id, body, { orgId, userId });
+  const updated = await alertDestinationService.update(
+    id,
+    { ...body, ...(pending ? pending.fields : {}), ...(signing ? { signingSecret: signing.stored } : {}) },
+    { orgId, userId },
+  );
   if (!updated) return sendError(res, 404, 'Destination not found');
+  const started = pending ? await startVerification(updated, pending.token, { orgId, userId }) : null;
 
   audit(req, 'alert.destination.update', { targetType: 'alert-destination', targetId: id });
-  sendSuccess(res, 200, { destination: toApiDestination(updated) });
+  sendSuccess(res, 200, {
+    destination: toApiDestination(started?.dest ?? updated),
+    ...(started ? { verificationEmail: started.verificationEmail } : {}),
+    ...(signing ? { signingSecret: signing.secret } : {}),
+  });
 });
 
 /** DELETE /api/observability/alert-destinations/:id — soft delete. */
@@ -340,12 +452,20 @@ export const testAlertDestination = withController('Test alert destination', asy
 
   const id = req.params.id as string;
 
+  // One test per destination per minute, across replicas.
+  if (!(await claimSendWindow('test', orgId, id))) {
+    return sendError(res, 429, `Wait ${DESTINATION_SEND_COOLDOWN_SECONDS} seconds between test notifications`, ErrorCode.RATE_LIMIT_EXCEEDED);
+  }
+
   let result;
   try {
     result = await alertDestinationService.sendTestNotification(orgId, id, { userId, email: req.user?.email });
   } catch (err) {
     if (err instanceof DestinationNotFoundError) return sendError(res, 404, 'Destination not found');
     throw err;
+  }
+  if (result.unverified) {
+    return sendError(res, 409, 'Confirm this email address first: it receives nothing until the emailed link is used', ErrorCode.CONFLICT);
   }
 
   audit(req, 'alert.destination.test', {
@@ -365,6 +485,90 @@ export const testAlertDestination = withController('Test alert destination', asy
     return sendError(res, 502, 'Test notification failed to send');
   }
   sendSuccess(res, 200, { delivered: true }, 'Test notification sent');
+});
+
+/**
+ * POST /api/observability/alert-destinations/:id/verify/resend — mail a fresh
+ * confirmation link to an unconfirmed email destination (the old link stops
+ * working). Same write gate as update, and the same per-destination minute
+ * window as `/test`, so it cannot be used to mail an address repeatedly.
+ */
+export const resendAlertDestinationVerification = withController('Resend alert destination confirmation', async (req, res) => {
+  const ctx = requireAuthContext(req, res);
+  if (!ctx) return;
+  const { userId, orgId } = ctx;
+  const id = req.params.id as string;
+
+  const existing = await alertDestinationService.findById(orgId, id);
+  if (!existing) return sendError(res, 404, 'Destination not found');
+  if (existing.channel !== 'email') return sendError(res, 400, 'Only email destinations are confirmed', ErrorCode.VALIDATION_ERROR);
+  if (existing.verifiedAt) return sendError(res, 409, 'This address is already confirmed', ErrorCode.CONFLICT);
+  if (!(await claimSendWindow('verify', orgId, id))) {
+    return sendError(res, 429, `Wait ${DESTINATION_SEND_COOLDOWN_SECONDS} seconds before sending another confirmation`, ErrorCode.RATE_LIMIT_EXCEEDED);
+  }
+
+  const pending = pendingVerification();
+  const updated = await alertDestinationService.update(id, pending.fields, { orgId, userId });
+  if (!updated) return sendError(res, 404, 'Destination not found');
+  const started = await startVerification(updated, pending.token, { orgId, userId });
+
+  audit(req, 'alert.destination.verify.resend', {
+    targetType: 'alert-destination',
+    targetId: id,
+    outcome: started.verificationEmail === 'failed' ? 'failure' : 'success',
+    details: { verificationEmail: started.verificationEmail },
+  });
+  sendSuccess(res, 200, { destination: toApiDestination(started.dest), verificationEmail: started.verificationEmail });
+});
+
+/**
+ * POST /api/observability/alert-destinations/verify — PUBLIC. The confirm page
+ * posts the emailed token here when its owner presses Confirm (a GET never
+ * consumes it, so a mail scanner opening the link confirms nothing). The token
+ * is single-use, 24-hour, and stored hashed; it, not a session, names the row.
+ */
+export const confirmAlertDestination = withController('Confirm alert destination address', async (req, res) => {
+  const body = validateBody(confirmAlertDestinationSchema, req.body, res);
+  if (!body) return;
+  if (!HASHED_TOKEN_PATTERN.test(body.token)) {
+    return sendError(res, 400, 'This confirmation link is invalid, already used or expired', ErrorCode.VALIDATION_ERROR);
+  }
+  const row = await alertDestinationService.confirmByTokenHash(hashToken(body.token));
+  if (!row) return sendError(res, 400, 'This confirmation link is invalid, already used or expired', ErrorCode.VALIDATION_ERROR);
+
+  recordAuditEvent({
+    action: 'alert.destination.verify',
+    actorId: ANONYMOUS_ACTOR_ID,
+    orgId: row.orgId,
+    targetType: 'alert-destination',
+    targetId: row.id,
+    details: { channel: row.channel, label: row.label },
+  });
+  sendSuccess(res, 200, { verified: true });
+});
+
+/**
+ * POST /api/observability/alert-destinations/:id/signing-secret/rotate — replace
+ * a webhook destination's HMAC signing secret. The new secret is in this
+ * response ONLY; deliveries are signed with it from now on and the old one
+ * stops verifying.
+ */
+export const rotateAlertDestinationSigningSecret = withController('Rotate alert destination signing secret', async (req, res) => {
+  const ctx = requireAuthContext(req, res);
+  if (!ctx) return;
+  const { userId, orgId } = ctx;
+  const id = req.params.id as string;
+
+  const existing = await alertDestinationService.findById(orgId, id);
+  if (!existing) return sendError(res, 404, 'Destination not found');
+  if (existing.channel !== 'webhook') return sendError(res, 400, 'Only webhook destinations are signed', ErrorCode.VALIDATION_ERROR);
+
+  const signing = await mintSigningSecret(orgId);
+  const updated = await alertDestinationService.update(id, { signingSecret: signing.stored }, { orgId, userId });
+  if (!updated) return sendError(res, 404, 'Destination not found');
+
+  audit(req, 'alert.destination.secret.rotate', { targetType: 'alert-destination', targetId: id });
+  sendSuccess(res, 200, { destination: toApiDestination(updated), signingSecret: signing.secret });
 });
 
 /**
@@ -433,5 +637,10 @@ export const alertWebhook = withController('Alertmanager webhook relay', async (
     () => relayWebhook(body as AlertmanagerWebhook),
   );
   logger.info('Alert relay processed', { ...result, instance: instance?.id });
+  // Any failed delivery answers 503 so Alertmanager retries the group; the
+  // per-destination claims make that retry send only what is still missing.
+  if (result.failed > 0) {
+    return sendError(res, 503, `${result.failed} alert deliveries failed; retry`, ErrorCode.SERVICE_UNAVAILABLE, result);
+  }
   sendSuccess(res, 200, result);
 });

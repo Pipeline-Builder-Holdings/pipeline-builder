@@ -6,13 +6,9 @@ import { Check, Pencil, Undo2 } from 'lucide-react';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { FormField } from '@/components/ui/FormField';
-import { Input } from '@/components/ui/Input';
-import { Select } from '@/components/ui/Select';
-import { Textarea } from '@/components/ui/Textarea';
-import { catalogDisplayValue } from '@/components/plugin/CatalogFieldEditor';
-import { CATEGORY_DISPLAY_NAMES, PLUGIN_CATEGORIES } from '@/lib/plugin-categories';
+import { CatalogFieldInput, catalogDisplayValue } from '@/components/plugin/CatalogFieldEditor';
 import {
-  CATALOG_FIELD_EDITOR, CATALOG_FIELD_HINTS, CATALOG_FIELD_LABELS, catalogValueToText, parseCatalogText,
+  CATALOG_FIELD_HINTS, CATALOG_FIELD_LABELS, catalogValueToText, parseCatalogText,
 } from '@/lib/plugin-catalog';
 import type { PluginCatalogEdits, PluginCatalogField, PluginIcon } from '@/types';
 import type { ListingUpdateOfferField } from '@/types/ecosystem';
@@ -105,16 +101,7 @@ export function ListingUpdateOffer({ offer, edits, onEditsChange, disabled = fal
             {editing === f.field && (
               <div className="space-y-2">
                 <FormField label={`New ${label.toLowerCase()}`} error={draftError ?? undefined} hint={CATALOG_FIELD_HINTS[f.field]}>
-                  {CATALOG_FIELD_EDITOR[f.field] === 'textarea' ? (
-                    <Textarea value={draft} onChange={(e) => setDraft(e.target.value)} rows={4} disabled={disabled} />
-                  ) : CATALOG_FIELD_EDITOR[f.field] === 'select' ? (
-                    <Select value={draft} onChange={(e) => setDraft(e.target.value)} disabled={disabled}>
-                      <option value="">— None —</option>
-                      {PLUGIN_CATEGORIES.map((c) => <option key={c} value={c}>{CATEGORY_DISPLAY_NAMES[c]}</option>)}
-                    </Select>
-                  ) : (
-                    <Input type="text" value={draft} onChange={(e) => setDraft(e.target.value)} disabled={disabled} />
-                  )}
+                  <CatalogFieldInput field={f.field} value={draft} onChange={setDraft} rows={4} disabled={disabled} />
                 </FormField>
                 <div className="flex justify-end gap-2">
                   <Button variant="secondary" size="xs" onClick={() => setEditing(null)}>Cancel</Button>

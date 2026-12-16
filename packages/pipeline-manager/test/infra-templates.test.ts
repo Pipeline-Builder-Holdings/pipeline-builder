@@ -193,3 +193,75 @@ describe('reporting: the events Lambda environment', () => {
     expect(vars.EVENT_DLQ_ARN).toEqual({ 'Fn::GetAtt': ['EventDeadLetterQueue', 'Arn'] });
   });
 });
+
+/**
+ * The events code promised an alarm would catch drops and poison: a refused
+ * event is logged with a stable message "so a log metric filter can count and
+ * alarm on it", and an over-age DLQ is "left for an alarm". The stack now
+ * creates them, so a connector cannot silently lose 14 days of events.
+ */
+describe('reporting: alarms', () => {
+  const R = account.Resources;
+  const actions = { 'Fn::If': ['ReportingAlarmTopic', [{ Ref: 'AlarmTopicArn' }], { Ref: 'AWS::NoValue' }] };
+
+  it('counts the events Lambda\'s refused-event log line, exactly as pipeline-events writes it', () => {
+    const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'pipeline-events', 'src', 'index.ts'), 'utf-8');
+    const f = R.RefusedEventsMetricFilter;
+    expect(f).toMatchObject({ Type: 'AWS::Logs::MetricFilter', Condition: 'ReportingOn' });
+    expect(f.Properties.LogGroupName).toEqual({ Ref: 'EventsLogGroup' });
+    const phrase = JSON.parse(f.Properties.FilterPattern) as string;
+    expect(src).toContain(`log.error('${phrase}`);
+    expect(f.Properties.MetricTransformations[0]).toMatchObject({ MetricNamespace: 'PipelineBuilder/Events', MetricValue: '1' });
+  });
+
+  it('alarms on refused events, Lambda errors (3 of 3 five-minute periods) and an over-age DLQ, all under ReportingOn', () => {
+    expect(R.RefusedEventsAlarm.Properties).toMatchObject({ Namespace: 'PipelineBuilder/Events', Threshold: 1, ComparisonOperator: 'GreaterThanOrEqualToThreshold' });
+    expect(R.RefusedEventsAlarm.Properties.MetricName).toEqual(R.RefusedEventsMetricFilter.Properties.MetricTransformations[0].MetricName);
+    expect(R.EventsErrorsAlarm.Properties).toMatchObject({
+      Namespace: 'AWS/Lambda',
+      MetricName: 'Errors',
+      Period: 300,
+      EvaluationPeriods: 3,
+      DatapointsToAlarm: 3,
+      Threshold: 1,
+      Dimensions: [{ Name: 'FunctionName', Value: { Ref: 'EventsFunction' } }],
+    });
+    expect(R.EventDlqAgeAlarm.Properties).toMatchObject({
+      Namespace: 'AWS/SQS',
+      MetricName: 'ApproximateAgeOfOldestMessage',
+      ComparisonOperator: 'GreaterThanThreshold',
+      Dimensions: [{ Name: 'QueueName', Value: { 'Fn::GetAtt': ['EventDeadLetterQueue', 'QueueName'] } }],
+    });
+    for (const id of ['RefusedEventsAlarm', 'EventsErrorsAlarm', 'EventDlqAgeAlarm']) {
+      expect(R[id]).toMatchObject({ Type: 'AWS::CloudWatch::Alarm', Condition: 'ReportingOn' });
+      expect(R[id].Properties.AlarmActions).toEqual(actions);
+      expect(R[id].Properties.TreatMissingData).toBe('notBreaching');
+    }
+  });
+
+  it('fires the DLQ alarm at the events Lambda\'s own redrive ceiling', async () => {
+    const { EVENTS_CONFIG_DEFAULTS } = await import('../../pipeline-events/lib/config.js');
+    expect(R.EventDlqAgeAlarm.Properties.Threshold).toBe(EVENTS_CONFIG_DEFAULTS.redriveMaxAgeSec);
+  });
+
+  it('takes an optional SNS topic for the alarm actions', () => {
+    expect(account.Parameters.AlarmTopicArn).toMatchObject({ Type: 'String', Default: '' });
+    const re = new RegExp(account.Parameters.AlarmTopicArn.AllowedPattern);
+    expect(re.test('')).toBe(true);
+    expect(re.test('arn:aws:sns:us-east-1:123456789012:ops-pages')).toBe(true);
+    expect(re.test('arn:aws:sqs:us-east-1:123456789012:q')).toBe(false);
+  });
+
+  it('lets a self-upgrade create and remove them, scoped to this connector\'s names', () => {
+    const st = R.UpgradeRole.Properties.Policies[0].PolicyDocument.Statement;
+    const alarms = st.find((s: Json) => s.Sid === 'ConnectorAlarms');
+    expect(alarms.Action).toEqual(expect.arrayContaining(['cloudwatch:PutMetricAlarm', 'cloudwatch:DeleteAlarms']));
+    expect(alarms.Resource['Fn::Sub']).toBe('arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:pipeline-builder-events${NameSuffix}-*');
+    // The metric filter sits on the events Lambda's log group, which ConnectorLogGroups already scopes.
+    const filters = st.find((s: Json) => s.Sid === 'ConnectorLogGroups');
+    expect(filters.Action).toEqual(expect.arrayContaining(['logs:PutMetricFilter', 'logs:DeleteMetricFilter']));
+    for (const id of ['RefusedEventsAlarm', 'EventsErrorsAlarm', 'EventDlqAgeAlarm']) {
+      expect(R[id].Properties.AlarmName['Fn::Sub']).toMatch(/^pipeline-builder-events\$\{NameSuffix\}-/);
+    }
+  });
+});

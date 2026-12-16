@@ -16,7 +16,7 @@ export interface SemaphoreRedis {
 }
 
 export const SEMAPHORE_KEYS = { tenant: 'plugin:remediation:running', base: 'plugin:remediation:base-running' } as const;
-export const SEMAPHORE_LEASE_MS = 15 * 60_000;
+const SEMAPHORE_LEASE_MS = 15 * 60_000;
 
 /** Drop expired leases, then admit `member` when fewer than `cap` hold one (or it already does). */
 const ACQUIRE = `

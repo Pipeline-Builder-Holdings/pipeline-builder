@@ -87,6 +87,15 @@ export const config = {
   apiRequestTimeoutMs: positiveInt('NEXT_PUBLIC_API_REQUEST_TIMEOUT_MS', process.env.NEXT_PUBLIC_API_REQUEST_TIMEOUT_MS, 30_000),
 
   /**
+   * `NEXT_PUBLIC_STREAM_IDLE_TIMEOUT_MS` (default 2 minutes): how long a streamed
+   * AI response (Ask, pipeline and plugin generation) may go without sending a
+   * byte before the client gives up on it. The wait for the response headers is
+   * bounded by `apiRequestTimeoutMs`. Generous on purpose: a slow model's first
+   * token, or a repository read, can be quiet for a minute.
+   */
+  streamIdleTimeoutMs: positiveInt('NEXT_PUBLIC_STREAM_IDLE_TIMEOUT_MS', process.env.NEXT_PUBLIC_STREAM_IDLE_TIMEOUT_MS, 120_000),
+
+  /**
    * `NEXT_PUBLIC_QUERY_CACHE_STALE_MS` (default 30 s): how long a read cached in
    * the tab (`lib/query-cache.ts`) is served before the next use re-reads it.
    */

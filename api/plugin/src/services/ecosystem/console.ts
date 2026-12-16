@@ -426,7 +426,8 @@ async function listingOr404(id: string): Promise<{ listing: PluginListing; publi
 
 /**
  * POST /ecosystem/listings/:id/state — `unmaintained` / `suspended` / `listed`.
- * Lifting a suspension is two-person; everything else applies at once. A
+ * Lifting a suspension is two-person (a suspended listing cannot be marked
+ * `unmaintained`, which would lift it); everything else applies at once. A
  * suspension is never refused for being in use: the answer carries an in-use
  * `warnings` entry, the audit records it, and each org whose pipelines
  * reference the listing is told (N14).
@@ -440,6 +441,7 @@ export async function setListingState(moderator: Caller, id: string, body: Recor
   }
   if (listing.state === state) throw new EcosystemError(ErrorCode.CONFLICT, `The listing is already ${state}.`);
   if (listing.state === 'transferred') throw new EcosystemError(ErrorCode.CONFLICT, 'A transferred listing cannot change state.');
+  if (listing.state === 'suspended' && state === 'unmaintained') throw new EcosystemError(ErrorCode.CONFLICT, 'Lift the suspension first: relisting is two-person.');
   if (listing.state === 'suspended' && state === 'listed') {
     return { request: await openModeration(moderator, publisher, 'relist', { listing, reason }) };
   }

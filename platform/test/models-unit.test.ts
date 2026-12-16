@@ -182,9 +182,15 @@ describe('Organization model — AI provider keys stay out of default projection
 
   it('excludes every aiProviderKeys slot from an unprojected read', () => {
     const fields = fieldsOf(Organization.find({}));
-    for (const provider of ['anthropic', 'openai', 'google', 'xai']) {
+    for (const provider of ['anthropic', 'openai', 'google', 'xai', 'amazon-bedrock']) {
       expect(fields[`aiProviderKeys.${provider}`]).toBe(0);
     }
+  });
+
+  it('stores the Bedrock region in plaintext beside the keys, in the default projection', () => {
+    const paths = (Organization as unknown as { schema: { path: (p: string) => unknown } }).schema;
+    expect(paths.path('aiProviderRegions.amazon-bedrock')).toBeDefined();
+    expect(fieldsOf(Organization.find({}))['aiProviderRegions.amazon-bedrock']).toBeUndefined();
   });
 
   it('still returns them to a reader that selects aiProviderKeys explicitly', () => {

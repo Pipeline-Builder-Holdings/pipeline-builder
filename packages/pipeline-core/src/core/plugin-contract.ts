@@ -22,11 +22,13 @@
  *     `| json` filters accept after stringification.
  */
 
+import type { PluginContractValueType } from '@pipeline-builder/api-core';
 import { merge } from './metadata-helpers.js';
 import type { MetaDataType } from './pipeline-types.js';
+import { parseBoolWord } from '../template/evaluator.js';
 
 /** Declared coercion type of a contract key. */
-export type ContractValueType = 'string' | 'number' | 'bool' | 'json';
+export type ContractValueType = PluginContractValueType;
 
 /** The contract fields of a plugin record (as `plugins` stores them). */
 export interface PluginContract {
@@ -109,7 +111,7 @@ export function isContractValueOfType(value: unknown, type: ContractValueType): 
     case 'number':
       return Number.isFinite(Number(raw));
     case 'bool':
-      return ['true', '1', 'yes', 'false', '0', 'no', ''].includes(raw.trim().toLowerCase());
+      return parseBoolWord(raw) !== undefined;
     case 'json':
       try {
         JSON.parse(raw);

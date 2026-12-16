@@ -360,7 +360,7 @@ function RuleModal(props: {
             value={expr}
             onChange={(e) => setExpr(e.target.value)}
             rows={3}
-            placeholder={'rate(plugin_build_failures_total[5m]) > 0.1'}
+            placeholder={'sum(rate(plugin_builds_total{status="failed"}[5m])) > 0.1'}
             className="font-mono"
           />
           <div className="text-xs text-fg-subtle mt-1">

@@ -21,7 +21,7 @@ import { formatError } from '@/lib/constants';
 import {
   connectorSecondary, isUpgradeInFlight, runnerLabelProblem, runnerTestFailureCopy, type RunnerUpgradeControl,
 } from '@/lib/pipeline-runners';
-import { connectorMove, deploysEnabled, pipelinesCount, type PendingWrite } from './connector-writes';
+import { connectorMove, connectorNewLocation, deploysEnabled, pipelinesCount, type PendingWrite } from './connector-writes';
 import { RunnerUpgradeDetails } from './RunnerUpgradeAction';
 
 /** Version · regions · last delivery, and "Deploys enabled" when its stack deploys. */
@@ -269,7 +269,7 @@ export function OwnConnectorDetails({
         <div className="mt-2" data-testid={`runner-account-changed-${runner.id}`}>
           <Callout variant="danger" title={`${runner.label}'s ${move.what} changed`}>
             <p>
-              It answered from {connectorSecondary({ awsAccountId: runner.accountMismatchId ?? runner.awsAccountId, awsHomeRegion: runner.homeRegionMismatch ?? runner.awsHomeRegion })}, not {connectorSecondary(runner)}, so the platform stopped delivering to it.
+              It answered from {connectorNewLocation(runner)}, not {connectorSecondary(runner)}, so the platform stopped delivering to it.
               If you redeployed it there on purpose, accept the new account; otherwise revoke it.
             </p>
             {!readOnly && (

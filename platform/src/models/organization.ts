@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { DEFAULT_TIER, PLAN_TIERS, type PlanTier, type PlanTierLimits, VALID_TIERS, nextQuotaResetDate, quotaPeriodDays } from '@pipeline-builder/api-core';
+import { AI_KEY_PROVIDER_IDS, AMAZON_BEDROCK_PROVIDER_ID, type AIKeyProviderId, DEFAULT_TIER, PLAN_TIERS, type PlanTier, type PlanTierLimits, VALID_TIERS, nextQuotaResetDate, quotaPeriodDays } from '@pipeline-builder/api-core';
 import { Schema, model, Types, Model, type HydratedDocument } from 'mongoose';
 import { ORG_SLUG_MAX, ORG_SLUG_PATTERN, ORG_SLUG_PATTERN_MESSAGE } from '../constants/org-slug.js';
 import { IMPERSONATION_POLICIES, type ImpersonationPolicy } from '../constants/vocabulary.js';
@@ -157,24 +157,36 @@ export interface OrganizationData {
   usage: QuotaUsageTracking;
   /**
    * The org's AI switch. `false` turns EVERY AI entry point off for this org — Ask,
-   * the agent, pipeline/plugin generation, report summaries — enforced by each
+   * the agent, pipeline/plugin generation, report summaries, the offers sentiment
+   * read of its support tickets — enforced by each
    * service through `requireOrgAIEnabled` / `resolveOrgModelSelection`, which read it
    * via `GET /internal/ai/access/:orgId`. Admin-editable (`PUT /organization/ai-config`,
    * step-up, audited). Absent = enabled.
    */
   aiEnabled?: boolean;
   /**
-   * The org's own provider API keys, encrypted at rest. Key-based providers only
-   * (api-core `AI_KEY_PROVIDER_IDS`) — Amazon Bedrock authenticates with the
-   * deployment's IAM role, so there is no org key to store. Hidden from default
+   * The org's own provider API keys, encrypted at rest — one slot per BYOK
+   * provider (api-core `AI_KEY_PROVIDER_IDS`). Amazon Bedrock's slot holds a
+   * long-term Bedrock API key (`ABSK…`); the deployment's own Bedrock access
+   * (the Platform model, `platform-bedrock`) never reads it. Hidden from default
    * queries: a reader must `.select('aiProviderKeys')` explicitly.
    */
-  aiProviderKeys?: {
-    anthropic?: string;
-    openai?: string;
-    google?: string;
-    xai?: string;
-  };
+  aiProviderKeys?: Partial<Record<string, string>>;
+  /**
+   * The region each region-scoped BYOK key is used in — Amazon Bedrock only.
+   * PLAINTEXT (a region is not a secret), so key re-encryption never touches it.
+   * Present exactly when the Bedrock key is: the PUT refuses a Bedrock key
+   * without a region from api-core's `BEDROCK_BYOK_REGIONS`, and clearing the
+   * key clears the region.
+   */
+  aiProviderRegions?: Partial<Record<typeof AMAZON_BEDROCK_PROVIDER_ID, string>>;
+  /**
+   * Per saved BYOK key: when it was set and by whom (written with the key,
+   * removed with it), and when an AI service last read it (`GET
+   * /internal/ai/keys`, recorded at most once an hour). Lets admins run a
+   * rotation policy and spot an unused key. Plaintext: none of it is secret.
+   */
+  aiProviderKeyMeta?: Partial<Record<string, AIProviderKeyMeta>>;
   /**
    * Per-org AWS IAM role for build / runtime AWS API calls. When set,
    * services that need AWS credentials for this org call `sts:AssumeRole`
@@ -319,6 +331,28 @@ export interface OrganizationData {
 }
 
 export type OrganizationDocument = HydratedDocument<OrganizationData>;
+
+/** One saved BYOK key's record ({@link OrganizationData.aiProviderKeyMeta}). */
+export interface AIProviderKeyMeta {
+  setAt: Date;
+  /** The user id that saved the key. */
+  setBy?: string;
+  lastReadAt?: Date;
+}
+
+const aiProviderKeyMetaSchema = new Schema<AIProviderKeyMeta>(
+  {
+    setAt: { type: Date, required: true },
+    setBy: { type: String, default: undefined },
+    lastReadAt: { type: Date, default: undefined },
+  },
+  { _id: false },
+);
+
+/** One schema path per BYOK provider (api-core `AI_KEY_PROVIDER_IDS`, the one list). */
+function perAIKeyProvider<T extends object>(path: T): Record<AIKeyProviderId, T> {
+  return Object.fromEntries(AI_KEY_PROVIDER_IDS.map((p) => [p, { ...path }])) as Record<AIKeyProviderId, T>;
+}
 
 const quotaUsageSchema = new Schema<QuotaUsage>(
   {
@@ -646,12 +680,13 @@ const organizationSchema = new Schema<OrganizationData>(
     aiEnabled: { type: Boolean, default: true },
     // Encrypted provider keys — never in a default projection (see interface
     // docs). Every reader selects `aiProviderKeys` explicitly.
-    aiProviderKeys: {
-      anthropic: { type: String, default: undefined, select: false },
-      openai: { type: String, default: undefined, select: false },
-      google: { type: String, default: undefined, select: false },
-      xai: { type: String, default: undefined, select: false },
+    aiProviderKeys: perAIKeyProvider({ type: String, default: undefined, select: false }),
+    // Plaintext, beside the encrypted keys (see interface docs).
+    aiProviderRegions: {
+      [AMAZON_BEDROCK_PROVIDER_ID]: { type: String, default: undefined },
     },
+    // Set/used record per key slot (see interface docs).
+    aiProviderKeyMeta: perAIKeyProvider({ type: aiProviderKeyMetaSchema, default: undefined }),
     awsConfig: {
       assumeRoleArn: { type: String, default: undefined },
       externalId: { type: String, default: undefined },

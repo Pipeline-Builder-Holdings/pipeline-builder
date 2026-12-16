@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { createLogger, isSystemAdmin, setLogContextProvider } from '@pipeline-builder/api-core';
+import { createLogger, errorMessage, isSystemAdmin, setLogContextProvider } from '@pipeline-builder/api-core';
 import { getTenantContext, runWithTenantContext, type TenantContext } from '@pipeline-builder/pipeline-data';
 import type { Request, Response, NextFunction } from 'express';
 import { getContext } from './get-context.js';
@@ -120,7 +120,7 @@ export function withTenantContext(resolve: TenantScopeResolver = identityScope) 
           // Defensive: applyWritePin is written not to reject.
           scope.mayHaveWritten = true;
           logger.warn('Write-pin pre-check threw; assuming a recent write and reading from the primary', {
-            error: err instanceof Error ? err.message : String(err),
+            error: errorMessage(err),
           });
           next();
         },

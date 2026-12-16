@@ -562,6 +562,12 @@ export async function listEligibleReleasesWith(deps: ManagedToolchainDeps, orgId
       nearestOnChain(db, schema.toolchainRollout, chain),
       nearestOnChain(db, schema.orgToolchainDefault, chain),
     ]);
+    // One lookup per release half, not a scan of every row per release.
+    const halfOf = new Map<string, Plugin>();
+    for (const p of rows) {
+      const key = `${p.name}@${p.version}`;
+      if (!halfOf.has(key)) halfOf.set(key, p);
+    }
     const promoted = new Set(history.map((h) => h.releaseVersion));
     if (platformDefault) promoted.add(platformDefault);
     const out: EligibleToolchainRelease[] = [];
@@ -571,8 +577,8 @@ export async function listEligibleReleasesWith(deps: ManagedToolchainDeps, orgId
       const halves: ReleaseHalves = {
         releaseVersion: v,
         release,
-        bootstrap: rows.find((p) => p.name === BOOTSTRAP && p.version === v) ?? null,
-        synth: rows.find((p) => p.name === SYNTH && p.version === v) ?? null,
+        bootstrap: halfOf.get(`${BOOTSTRAP}@${v}`) ?? null,
+        synth: halfOf.get(`${SYNTH}@${v}`) ?? null,
       };
       if (!releaseExists(halves)) continue;
       const problems = releaseLifecycleProblems(halves);

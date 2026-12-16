@@ -36,13 +36,20 @@ import { pollUnreadCount, useUnreadCount } from '@/lib/unread-count-store';
 import { isEnrolmentPendingSession } from '@/lib/enrolment-session';
 import { preloadWhenIdle } from '@/lib/preload';
 import { StepUpModal } from '@/components/admin/StepUpModal';
+import { MESSAGES_HREF } from '@/lib/tabbed-pages';
+
+const maxWidthClasses = {
+  '3xl': 'max-w-3xl',
+  '4xl': 'max-w-4xl',
+  '7xl': 'max-w-7xl',
+} as const;
 
 interface DashboardLayoutProps {
   title: string;
   children: React.ReactNode;
   titleExtra?: React.ReactNode;
   actions?: React.ReactNode;
-  maxWidth?: '3xl' | '4xl' | '7xl';
+  maxWidth?: keyof typeof maxWidthClasses;
   mainClassName?: string;
   breadcrumbs?: BreadcrumbItem[];
   subtitle?: React.ReactNode;
@@ -67,12 +74,6 @@ const AskPanel = dynamic(
   { ssr: false, loading: () => null },
 );
 
-const maxWidthClasses = {
-  '3xl': 'max-w-3xl',
-  '4xl': 'max-w-4xl',
-  '7xl': 'max-w-7xl',
-};
-
 /** The dashboard shell: sidebar, top bar, banners, the page header and the global overlays. */
 export function DashboardLayout({
   title,
@@ -88,23 +89,15 @@ export function DashboardLayout({
   const toast = useToast();
   // Ask rides the ai_generation entitlement (the ask-agent service enforces it too).
   const askGate = useFeatureGate('ai_generation');
-  // On a `help-topics` deployment the drawer shows DOCS — no model is called and
-  // no AI entitlement applies. Gating the launcher on ai_generation there sold an
-  // upsell for an assistant the deployment does not run, AND left the help topics
-  // the mode exists to provide unreachable for anyone without the entitlement.
-  const { askUiMode } = useFeatures();
-  const askIsHelpOnly = askUiMode === 'help-topics';
+  // On an ASK_AGENT_ENABLED=false deployment the drawer shows DOCS — no model is
+  // called and no AI entitlement applies, so the launcher is not gated there.
+  const { askAgentEnabled } = useFeatures();
+  const askIsHelpOnly = !askAgentEnabled;
   const featuresLoaded = askGate.isLoaded;
   // Finish an in-flight AWS Marketplace registration wherever the purchaser
-  // lands, not only on /dashboard.
-  //
-  // This used to be mounted on pages/dashboard/index.tsx alone, which assumed
-  // sign-up ends there. It does not: `register` routes to a saved return path,
-  // or to passkey enrolment for a session that must enrol first. A purchaser
-  // taken to either one never ran the claim, and the stash is good for only 30
-  // minutes (the cookie max-age AND the server-side pending TTL), after which
-  // they must go back to AWS and click "Set up your account" again — having
-  // already paid.
+  // lands: `register` may route to a saved return path or to passkey
+  // enrolment, not /dashboard, and the stash is good for only 30 minutes (the
+  // cookie max-age AND the server-side pending TTL).
   //
   // The layout is the right scope rather than _app: every dashboard page
   // renders it, including while the MFA enrolment nudge is up, so any landing
@@ -315,11 +308,9 @@ export function DashboardLayout({
               banner rides under the header instead of both pinning to top:0
               and overlapping on scroll. */}
           <div className="sticky top-0 z-30">
-          {/* GLOBAL bar: which org you are in, and the three things reachable
-              from every page (search, messages, Ask). The page's own identity —
-              title, description, actions — is NOT here; it moved into the page
-              header below, where a title can be a real 24px heading instead of
-              a truncated line competing with the org pill for width. */}
+          {/* GLOBAL bar: which org you are in, and the things reachable from
+              every page (search, messages, Ask). The page's own identity —
+              title, description, actions — is in the page header below. */}
           <header className="bg-surface/90 backdrop-blur-sm border-b border-default">
             <div className="px-4 sm:px-6 lg:px-8 h-12 flex justify-between items-center gap-2">
               {/* min-w-0 + flex-1 let the org pill shrink (truncate) on a phone
@@ -339,10 +330,8 @@ export function DashboardLayout({
               </div>
               <div className="flex items-center gap-0 sm:gap-2 shrink-0">
                 {/* Search / command palette (⌘K). On a wide screen it reads as
-                    a search FIELD — the thing people look for when they want to
-                    jump somewhere — and says its own shortcut; the bare icon was
-                    discoverable only by hovering it. Below `sm` it falls back to
-                    the icon, where a 256px pill would not fit. */}
+                    a search FIELD and says its own shortcut; below `sm` it falls
+                    back to the icon, where a 256px pill would not fit. */}
                 <button
                   type="button"
                   onClick={() => cmdkRef.current?.()}
@@ -371,7 +360,7 @@ export function DashboardLayout({
                     the Inbox sidebar badge but stays visible on every page
                     (and when the sidebar is collapsed). */}
                 <Link
-                  href="/dashboard/inbox?tab=messages"
+                  href={MESSAGES_HREF}
                   aria-label={unreadCount > 0 ? `Messages — ${unreadCount} unread` : 'Messages'}
                   className="relative p-1.5 max-sm:p-3 rounded-lg text-fg-muted hover:text-fg hover:bg-surface-muted transition-colors"
                 >
@@ -387,8 +376,7 @@ export function DashboardLayout({
                     colored (brand-blue) call-to-action in the otherwise-neutral
                     topbar. Gated on the ai_generation entitlement (the ask-agent service
                     enforces it too). Without it the entry stays visible but
-                    locked, leading to the plan that includes it — hiding it left
-                    people unaware the assistant exists. */}
+                    locked, leading to the plan that includes it. */}
                 {askGate.entitled || askIsHelpOnly ? (
                   <button
                     type="button"
@@ -424,16 +412,11 @@ export function DashboardLayout({
           {!enrolmentLimited && <SetupGuidePopup user={user} />}
 
           <main id="main-content" tabIndex={-1} className={`page-reveal ${maxWidthClasses[maxWidth]} mx-auto w-full py-6 px-4 sm:px-6 lg:px-8 ${mainClassName}`}>
-            {/* PAGE HEADER. One block, rendered for every route from the props
-                pages already pass: breadcrumbs, the h1 (+ any status chip), the
+            {/* PAGE HEADER: breadcrumbs, the h1 (+ any status chip), the
                 one-line description, and the page's primary actions on the
-                right. Pages keep passing `title`/`subtitle`/`actions` exactly as
-                before — the change is where those land. */}
-            {/* `sm:flex-wrap` + a title column that never shrinks below ~18rem:
-                a wide actions bar (Reports' presets + date pickers) wraps onto
-                its own line instead of crushing the title — with `shrink-0`
-                actions the h1 truncated to nothing and the subtitle wrapped
-                one word per line at tablet widths. */}
+                right. `sm:flex-wrap` + a title column that never shrinks below
+                ~18rem: a wide actions bar (Reports' presets + date pickers)
+                wraps onto its own line instead of crushing the title. */}
             <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
               <div className="min-w-0 sm:flex-1 sm:basis-72">
                 {breadcrumbs && <div className="mb-1.5"><Breadcrumb items={breadcrumbs} /></div>}

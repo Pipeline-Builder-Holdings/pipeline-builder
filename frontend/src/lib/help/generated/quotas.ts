@@ -1,6 +1,6 @@
 // GENERATED FROM docs/quotas.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: f28f55b38034d952e4f8ad0bc3561b2e2a2a7604915fb48819b1a3591addd033
+// SOURCE-SHA256: 50c17e9b08a75c1a013f845602643090864f4ff318c641db1fc0b35da19b0aca
 // SPDX-License-Identifier: Apache-2.0
 import { Gauge } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -19,7 +19,8 @@ export const quotasTopic: HelpTopic = {
           "type": "text",
           "content": "How every service meters and enforces the per-period call budgets — apiCalls for people, automationCalls for automation — which routes count, which deliberately don't, and what a client sees when a budget runs out."
         }
-      ]
+      ],
+      "anchor": "api-quotas"
     },
     {
       "id": "highlights",
@@ -34,12 +35,13 @@ export const quotasTopic: HelpTopic = {
             "Cheap on the hot path. Checks are cached per pod for a few seconds and time out fast (fail open); increments are summed per pod and sent once a second; the usage ledger stores hourly buckets, not one row per call.",
             "The console doesn't spend your budget by itself. A short, fixed list of polling reads (session bootstrap, the unread badge, SSE tickets…) is exempt — see Exempt routes.",
             "Machine ingest is metered, never refused. CI telemetry and incident webhooks count toward automationCalls but are never dropped for quota.",
-            "AI calls are charged only on the platform's key. A call served by the org's own provider key or the caller's request key (BYOK) spends no aiCalls — it is still recorded, with its model and tokens. See AI calls.",
+            "AI calls are charged only on the Platform model. A call served by the org's own provider key or the caller's request key (BYOK) spends no aiCalls — it is still recorded, with its model and tokens. See AI calls.",
             "Registry storage is the one quota that does not reset. It is a level, not a per-period allowance: it stays used until you free space or add capacity, and at the cap docker push is refused while existing images stay pullable. Usage counts each distinct image layer once, so publishing another version of a plugin costs little. See Registry storage.",
             "Coverage is enforced by a test, not a convention. Each service's route-coverage test fails on an unmetered or unchecked user route, and on any route metered twice."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -79,7 +81,8 @@ export const quotasTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "how-it-works",
@@ -127,7 +130,8 @@ export const quotasTopic: HelpTopic = {
           "items": [
             "Check cache. Each pod reuses a check reading per (org, quota type): an allowed reading for QUOTA_CHECK_CACHE_TTL_MS (5 s), and only while the pod has passed fewer requests on it than the reading had headroom for; a denied reading until the period resets, capped at QUOTA_CHECK_DENIED_CACHE_MS (60 s) so an upgrade, a bundle or an operator reset is honoured within a minute. The trade is bounded staleness: a few requests per pod per TTL may pass after the counter fills. They are served, recorded as overshoot, and never counted past the cap.",
             "Fast timeout. A check read gets QUOTA_CHECK_TIMEOUT_MS (300 ms) and no retry, then fails open (counted on quota_fail_open_total, which alerts). storageBytes keeps the longer budget — it is a measured read behind the registry's fail-closed push gate.",
-            "Batched increments. The meter does not call the quota service per request. Each pod sums units per (org, quota type, principal, key, route, pipeline) and every QUOTA_INCREMENT_FLUSH_MS (1 s) sends one metered increment per (org, quota type). The quota service applies it atomically against the (pooled) cap with partial admission: the counter moves by as much as fits and never past the cap; the remainder is recorded as overshoot. The counter can lag real usage by up to one flush interval. The buffer is bounded (QUOTA_INCREMENT_BUFFER_MAX groups — reaching it flushes early; only while a flush is in flight is a new group dropped, counted on quota_increment_dropped_total). A failed flush is counted on quota_increment_failures_total and not retried (it may have landed). Graceful shutdown flushes after the HTTP server drains. Reservations (aiCalls, pipelines, plugins, …) stay synchronous — they need the answer before the work runs."
+            "Batched increments. The meter does not call the quota service per request. Each pod sums units per (org, quota type, principal, key, route, pipeline) and every QUOTA_INCREMENT_FLUSH_MS (1 s) sends one metered increment per (org, quota type). The quota service applies it atomically against the (pooled) cap with partial admission: the counter moves by as much as fits and never past the cap; the remainder is recorded as overshoot. The counter can lag real usage by up to one flush interval. The buffer is bounded (QUOTA_INCREMENT_BUFFER_MAX groups — reaching it flushes early; only while a flush is in flight is a new group dropped, counted on quota_increment_dropped_total). A failed flush is counted on quota_increment_failures_total and not retried (it may have landed). Graceful shutdown flushes after the HTTP server drains. Reservations (aiCalls, pipelines, plugins, …) stay synchronous — they need the answer before the work runs.",
+            "Refunds are retried once and never silent. When the work a reservation gated fails, the slot is given back with POST /quotas/:orgId/decrement. Each refund carries its own Idempotency-Key, so the client retries it once on no answer or a 5xx and the quota service replays the first answer to a retry whose original landed (one refund, never two). A refund that still fails is counted on quota_decrement_failures_total{reason,quotaType} (alert QuotaDecrementFailures); the slot then stays charged until the period resets."
           ]
         },
         {
@@ -276,6 +280,14 @@ export const quotasTopic: HelpTopic = {
             [
               "POST /reports/execution/stream/ticket",
               "SSE ticket, re-minted on every reconnect"
+            ],
+            [
+              "GET /ask-agent/providers",
+              "The Ask panel's provider picker, read every time the drawer opens; no model call"
+            ],
+            [
+              "GET /ask-agent/availability",
+              "The Ask panel's availability probe, every drawer open; no model call (capped per user)"
             ]
           ]
         },
@@ -610,11 +622,11 @@ export const quotasTopic: HelpTopic = {
         {
           "type": "list",
           "items": [
-            "Resolves the model first. Whose key serves the call decides the charge, so the selection (request key › org key › platform key) happens before any reservation; an AI-off org or an unloadable org key fails here with nothing reserved.",
+            "Resolves the model first. Whose key serves the call decides the charge, so the selection happens before any reservation: a request that names a provider uses the key it sends or else the organization's saved key for that provider, and a request that names none uses the Platform model. An AI-off org, an unloadable org key, a request naming no provider while the Platform model is disabled or outside its window (409 AI_PROVIDER_REQUIRED), or one naming the Platform model outside its window (503 PLATFORM_MODEL_SCHEDULED_OFF) fails here with nothing reserved.",
             "Waives the slot when the call costs the platform nothing — the call is still audited (quota.slot: \"waived\", waived: byok | impersonation | unweighted), counted on ai_quota_waived_total{feature,reason}, and recorded in the usage ledger with zero units, its model, key source and tokens:",
             "BYOK — keySource org or request: the customer pays the provider. The route's ordinary apiCalls is still charged.",
             "Impersonation — a sysadmin impersonation session (impersonatorId), mirroring the apiCalls exemption.",
-            "Weight 0 — the model's AI_MODEL_WEIGHTS weight is 0. By default that is the self-hosted OpenAI-compatible provider (ask-model), which runs on hardware the operator already pays for.",
+            "Weight 0 — the model's AI_MODEL_WEIGHTS weight is 0. No model weighs 0 unless an operator sets it.",
             "Otherwise reserves the model's weight in units — 1 unless AI_MODEL_WEIGHTS says otherwise — attributed to the route, principal, feature, model and key source. The slot is consumed the moment the request is sent to the provider — an abort, a timeout or a provider error after the send keeps it, because the provider bills the tokens it processed — and refunded (with the same attribution) only when the call failed before the send.",
             "Reports the tokens after the call (slot.reportUsage): a zero-unit report write on the quota service's internal increment route that adds tokensIn / tokensOut to the call's hourly bucket. A lost report is counted on quota_usage_report_failures_total; enforcement is unaffected."
           ]
@@ -651,7 +663,7 @@ export const quotasTopic: HelpTopic = {
             ],
             [
               "AI_MODEL_WEIGHTS (env)",
-              "Model-class weighting: JSON key → integer weight (0–100), e.g. {\"opus\":3,\"sonnet\":1,\"haiku\":1}. A key equal to the provider id wins, else the longest key contained in the model id; no match = 1. Built-in: {\"openai-compatible\":0} (override it to meter the self-hosted model).",
+              "Model-class weighting: JSON key → integer weight (0–100), e.g. {\"opus\":3,\"sonnet\":1,\"haiku\":1}. A key equal to the provider id wins, else the longest key contained in the model id; no match = 1. There are no built-in weights. Every deploy target's .env.example ships {\"sonnet\":3}.",
               "— (a heavier call reserves more units of the same cap)"
             ]
           ]
@@ -659,6 +671,10 @@ export const quotasTopic: HelpTopic = {
         {
           "type": "text",
           "content": "Both 429s carry Retry-After (time to the period reset) and details.quota (limit = the share or budget, used, remaining, resetAt). The two controls are soft pre-checks in front of the atomic counter reservation — two concurrent calls from one member at the edge of the share can both pass, but the account cap itself stays exact. A failed read of either fails open (quota_ai_controls_fail_open_total)."
+        },
+        {
+          "type": "text",
+          "content": "What the Platform model costs. With the shipped AI_MODEL_WEIGHTS={\"sonnet\":3}, a Bedrock Haiku call reserves 1 unit and a Sonnet call 3. A how-to answer is one call. An agent-routed draft reserves the turn plus each delegated generation: on Haiku, the default Bedrock model, a turn that drafts once costs 2 units and one that drafts twice (ASK_MAX_TURN_GENERATIONS = 2) costs 3, so the Developer tier's 20 aiCalls is about 10 drafts a period. A call on an organization's own key (org or request) is waived, whatever the model. AiCallsQuotaDenialsHigh fires when more than 20 requests an hour are refused for this quota fleet-wide."
         },
         {
           "type": "text",
@@ -696,6 +712,27 @@ export const quotasTopic: HelpTopic = {
             "Costs. Reading the report is free. A draft-outcome ping costs nothing: it is mounted outside the /ask-agent apiCalls meter and check and outside the per-org Ask rate limit (an exhausted org still records outcomes, and they never use up its Asks); it keeps auth, the Ask access check, ai_generation, the org's AI switch and its per-user cap (ASK_DRAFT_OUTCOME_RATE_LIMIT_PER_MIN, default 20). It is counted on ai_draft_outcomes_total{feature,outcome} (lost forwards: ai_draft_outcome_forward_failures_total)."
           ]
         }
+      ],
+      "anchor": "where-it-is-mounted",
+      "subAnchors": [
+        "what-is-not-counted",
+        "hot-path-cost-check-cache-fast-timeout-batched-increments",
+        "automation-calls",
+        "machine-ingest-metered-never-refused",
+        "exempt-routes",
+        "when-a-budget-runs-out",
+        "cpu-credits",
+        "what-is-charged-and-what-is-not",
+        "build-capacity-is-separate-and-is-not-a-budget",
+        "registry-storage",
+        "how-the-number-is-calculated-and-why-it-is-in-your-favour",
+        "what-happens-at-the-cap",
+        "how-to-free-space",
+        "the-storage-cleanup-overview",
+        "threshold-notices",
+        "ai-calls",
+        "usage-ledger",
+        "ai-assistant-usage-report"
       ]
     },
     {
@@ -751,7 +788,7 @@ export const quotasTopic: HelpTopic = {
             ],
             [
               "AI_MODEL_WEIGHTS",
-              "aiCalls units per model class (default: every model 1, the self-hosted provider 0) — see AI calls"
+              "aiCalls units per model class (default: every model 1) — see AI calls"
             ]
           ]
         },
@@ -759,7 +796,8 @@ export const quotasTopic: HelpTopic = {
           "type": "text",
           "content": "Adding a route. Put it under a prefix that already mounts apiCallsQuota, or mount it for the new prefix. Never add a per-route meterQuotaOnSuccess(…, 'apiCalls') under a covered prefix — the route-coverage test fails a route metered twice. A route that genuinely must not be metered or checked needs a QUOTA_EXCEPTIONS entry with its reason in that service's test/route-coverage.test.ts; a new console-polling read belongs in QUOTA_EXEMPT_ROUTES. The generated route tables (frontend/src/generated/route-table/*.json) show each route's quota: { metered, checked, exempt }."
         }
-      ]
+      ],
+      "anchor": "configuration"
     },
     {
       "id": "related",
@@ -773,7 +811,8 @@ export const quotasTopic: HelpTopic = {
             "Service Mesh — the internal routes the quota service calls (and is called on)"
           ]
         }
-      ]
+      ],
+      "anchor": "related"
     }
   ],
   "sourceDoc": "docs/quotas.md"

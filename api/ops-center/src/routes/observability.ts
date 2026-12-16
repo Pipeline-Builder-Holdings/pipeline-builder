@@ -13,6 +13,9 @@ import {
   restoreAlertDestination,
   purgeAlertDestination,
   testAlertDestination,
+  resendAlertDestinationVerification,
+  confirmAlertDestination,
+  rotateAlertDestinationSigningSecret,
   alertWebhook,
 } from '../controllers/alert-destinations.js';
 import {
@@ -69,7 +72,7 @@ const machine = [observabilityLimiter];
 // superadmin flag, which is the whole point of that helper.
 
 /**
- * POST /observability/query/batch  a dashboard's catalog queries (Prometheus,
+ * POST /observability/query/batch — a dashboard's catalog queries (Prometheus,
  * or the MongoDB AUDIT trail with `audit: true`) in ONE request — one apiCalls
  * per refresh tick instead of one per panel. A READ carried on POST for its
  * body; each entry runs under the per-key catalog gate in the controller.
@@ -77,7 +80,7 @@ const machine = [observabilityLimiter];
 router.post('/query/batch', ...authed, requirePermission('observability:read'), observabilityQueryBatch);
 
 // ---------------------------------------------------------------------------
-// Logs  Loki-backed application logs. Tenancy is the Loki tenant header,
+// Logs — Loki-backed application logs. Tenancy is the Loki tenant header,
 // resolved from the VERIFIED token (never nginx's injected `x-org-id`), so an
 // org physically cannot read another org's lines.
 //
@@ -141,9 +144,18 @@ router.post('/alert-destinations/:id/restore', ...authed, requirePermission('obs
 router.post('/alert-destinations/:id/purge', ...authed, requirePermission('observability:write'), requireStepUp, audited('alert.destination.purge'), purgeAlertDestination);
 // Send a labeled test notification to a destination (org-scoped, observability:write).
 router.post('/alert-destinations/:id/test', ...authed, requirePermission('observability:write'), audited('alert.destination.test'), testAlertDestination);
+// Mail a fresh confirmation link to an unconfirmed email destination (same
+// per-destination minute window as /test).
+router.post('/alert-destinations/:id/verify/resend', ...authed, requirePermission('observability:write'), audited('alert.destination.verify.resend'), resendAlertDestinationVerification);
+// Replace a webhook destination's HMAC signing secret; the new one is returned once.
+router.post('/alert-destinations/:id/signing-secret/rotate', ...authed, requirePermission('observability:write'), audited('alert.destination.secret.rotate'), rotateAlertDestinationSigningSecret);
+// PUBLIC: the confirm page posts an email destination's single-use token. No
+// session (the address's owner may have no account); the 256-bit token is the
+// authorization. Per-IP bucket here, and nginx strips credentials and adds its own.
+router.post('/alert-destinations/verify', ...machine, audited('alert.destination.verify'), confirmAlertDestination);
 
 /**
- * Alertmanager webhook relay  shared-secret auth, not JWT. Rate-limited by its
+ * Alertmanager webhook relay — shared-secret auth, not JWT. Rate-limited by its
  * own per-IP burst bucket (`alertWebhookLimiter`, mounted ahead of this router
  * in app-routes.ts) so it never shares a tenant budget; the per-destination
  * delivery timeout in alert-relay.ts is the real backpressure.

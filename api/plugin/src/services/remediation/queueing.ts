@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Queueing remediations at the end of a COMPLETED rescan pass (plan "End-to-end
- * flow" step 1, "Order and grouping", "Credits and quota"):
+ * Queueing remediations at the end of a COMPLETED rescan pass:
  *
  *  - targeted findings: every Critical/High at the configured severities with a
  *    fixed version, plus every KEV-listed one (isRemediationTarget), minus what
@@ -36,8 +35,8 @@ import {
   isRemediationTarget,
   isSystemOrgId,
   MANAGED_TOOLCHAIN,
+  pluginRemediationApprovedJobId,
   pluginRemediationJobId,
-  PLUGIN_REMEDIATION_JOB_NAME,
   REMEDIATION_ROLLOUT_START_FAILED,
   remediationFindingsHash,
   remediationQueuePriority,
@@ -85,7 +84,7 @@ const unknownPipelines = (remediationId: string) => (err: unknown): [] => {
 };
 
 /** A tenant plugin row the pass rescanned. */
-export interface PluginCandidate {
+interface PluginCandidate {
   kind: 'plugin';
   id: string;
   orgId: string;
@@ -99,7 +98,7 @@ export interface PluginCandidate {
 }
 
 /** A listed version the pass rescanned. */
-export interface ListedCandidate {
+interface ListedCandidate {
   kind: 'listing_version';
   listingId: string;
   version: string;
@@ -110,7 +109,7 @@ export interface ListedCandidate {
 export type RemediationCandidate = PluginCandidate | ListedCandidate;
 
 /** The findings a remediation targets in one summary. */
-export function targetedFindings(summary: PluginScanSummary, severities: readonly ('critical' | 'high')[]): PluginScanFinding[] {
+function targetedFindings(summary: PluginScanSummary, severities: readonly ('critical' | 'high')[]): PluginScanFinding[] {
   const waived = new Set(summary.waived ?? []);
   return (summary.findings ?? []).filter((f) => !waived.has(scanFindingKey(f)) && isRemediationTarget(f, severities));
 }
@@ -137,9 +136,9 @@ export interface QueueDeps {
 }
 
 /** A queued / building / approved row untouched this long with no live job is STRANDED (a lost enqueue, a crashed worker). */
-export const STRANDED_REMEDIATION_AFTER_MS = 3 * 3_600_000;
+const STRANDED_REMEDIATION_AFTER_MS = 3 * 3_600_000;
 /** How many times the sweep re-enqueues one stranded remediation before failing it `STRANDED`. */
-export const MAX_STRANDED_REQUEUES = 3;
+const MAX_STRANDED_REQUEUES = 3;
 const STRANDED_MARK = 'STRANDED_REQUEUE:';
 const LIVE_STATES: ReadonlySet<string> = new Set(LIVE_JOB_STATES);
 
@@ -150,13 +149,13 @@ function strandedJob(row: PluginRemediation): { jobId: string; priority: number 
     return { jobId: pluginRemediationJobId(row.id), priority: queuePriority(row.orgId, { kev, maxEpss: 0, pipelineCount: 0 }) };
   }
   // A toolchain candidate's approved publish has its own lease and resume scheduler.
-  if (row.stage === 'awaiting_approval' && row.decidedAt && row.kind !== 'toolchain') return { jobId: `${pluginRemediationJobId(row.id)}-approved`, priority: 1 };
+  if (row.stage === 'awaiting_approval' && row.decidedAt && row.kind !== 'toolchain') return { jobId: pluginRemediationApprovedJobId(row.id), priority: 1 };
   return null;
 }
 
 async function liveHasJob(row: PluginRemediation): Promise<boolean> {
   const { getAllTierQueues } = await import('../../queue/connections.js');
-  const ids = [pluginRemediationJobId(row.id), `${pluginRemediationJobId(row.id)}-approved`];
+  const ids = [pluginRemediationJobId(row.id), pluginRemediationApprovedJobId(row.id)];
   for (const { queue } of getAllTierQueues()) {
     for (const id of ids) {
       const job = await queue.getJob(id);
@@ -198,7 +197,7 @@ async function recoverStranded(row: PluginRemediation, result: QueuePassResult, 
 }
 
 /** A published tenant fix untouched this long whose rollout never started is started again (its publish is long past its own attempt). */
-export const ROLLOUT_START_RETRY_AFTER_MS = 15 * 60_000;
+const ROLLOUT_START_RETRY_AFTER_MS = 15 * 60_000;
 
 /**
  * A TENANT fix stays `published` only when its publish's rollout start was
@@ -555,4 +554,3 @@ export async function deactivateIfUnreferenced(row: Pick<PluginRemediation, 'plu
   return true;
 }
 
-export { PLUGIN_REMEDIATION_JOB_NAME };

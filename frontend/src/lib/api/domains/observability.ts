@@ -365,6 +365,22 @@ export function observabilityApi(core: ApiCore) {
       );
     },
 
+    /** Mail a fresh confirmation link to an unconfirmed email destination (once a minute). */
+    resendAlertDestinationVerification: async (id: string) => {
+      return core.request<ApiResponse<AlertDestinationResponse>>(
+        `/api/observability/alert-destinations/${encodeURIComponent(id)}/verify/resend`,
+        { method: 'POST' },
+      );
+    },
+
+    /** Replace a webhook destination's signing secret; the new one is in this response only. */
+    rotateAlertDestinationSigningSecret: async (id: string) => {
+      return core.request<ApiResponse<AlertDestinationResponse>>(
+        `/api/observability/alert-destinations/${encodeURIComponent(id)}/signing-secret/rotate`,
+        { method: 'POST' },
+      );
+    },
+
     // ==========================================================================
     // Alert rules (per-org operator-authored PromQL alert rules)
     //

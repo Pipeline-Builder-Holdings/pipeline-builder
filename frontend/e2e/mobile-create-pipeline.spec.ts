@@ -12,6 +12,7 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { OWNER, signedInPage } from './support/backend';
 import { fitsWidth as fitsWidthAt, noHorizontalScroll as noHorizontalScrollAt } from './support/layout';
+import { platformModelAvailable } from './support/fixtures/ai-providers';
 
 test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
@@ -36,13 +37,9 @@ const noHorizontalScroll = (page: Page, dialog: Locator) => noHorizontalScrollAt
 async function openGitUrlTab(page: Page, stream?: Array<Record<string, unknown>>) {
   const api = await signedInPage(page, { ...OWNER, features: ['ai_generation'] });
   api.on('GET /api/pipelines/identity', ok({ organization: 'acme' }));
-  // As the deployment the defect was seen on: the self-hosted model (the "Local
-  // model" default) beside a hosted one. The Ask agent's model is not answering,
-  // so Local model goes straight to the local provider: the from-URL stream.
-  const local = { id: 'openai-compatible', name: 'Local model (OpenAI-compatible)', models: [{ id: 'qwen2.5:7b-instruct-ctx8k', name: 'Qwen 2.5 7B Instruct' }] };
-  api.on('GET /api/pipelines/providers', ok({ providers: [local, { id: 'anthropic', name: 'Anthropic', models: [{ id: 'claude-sonnet-5', name: 'Claude Sonnet 5' }] }] }));
-  api.on('GET /api/ask-agent/providers', ok({ providers: [local] }));
-  api.on('GET /api/ask-agent/availability', ok({ available: false, message: 'The self-hosted model is not responding.' }));
+  // The Platform model (the default) beside an org-saved Anthropic key; a draft
+  // goes to the pipeline service's from-URL stream.
+  api.on('GET /api/pipelines/providers', ok(platformModelAvailable()));
   api.on('GET /api/organization/ai-config', ok({ aiEnabled: true, providers: { anthropic: { configured: true } } }));
   if (stream) {
     await page.route('**/api/pipelines/generate/from-url/stream', (route) => route.fulfill({
@@ -108,7 +105,7 @@ test('Git URL tab at 390 px, a generation that failed: one error with Regenerate
   const { api, dialog } = await openGitUrlTab(page, [
     { type: 'analyzing' },
     { type: 'analyzed', data: ANALYZED },
-    { type: 'error', message: "The answer from the AI model (qwen2.5:7b-instruct-ctx8k) didn't match the pipeline format. Choose a larger or more capable model and try again.", code: 'AI_OUTPUT_INVALID', status: 502 },
+    { type: 'error', message: "The answer from the AI model (us.anthropic.claude-haiku-5-5) didn't match the pipeline format. Choose a larger or more capable model and try again.", code: 'AI_OUTPUT_INVALID', status: 502 },
   ]);
   await generate(dialog);
   const error = dialog.getByRole('alert').filter({ hasText: "didn't match the pipeline format" });

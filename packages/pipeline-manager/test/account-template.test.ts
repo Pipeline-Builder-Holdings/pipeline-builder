@@ -353,7 +353,7 @@ describe('accountStackParameters', () => {
     })).toEqual([
       'RunnerId=r-1', 'PlatformBaseUrl=https://p.example', 'EntryPoint=api-gateway', 'AllowedRegions=us-east-1,eu-west-2',
       'AllowedPipelinePrefixes=acme-', 'PipelinePrefix=acme-', 'NameSuffix=-r-1', 'PipelineManagerVersion=1.2.3',
-      'EnableRunner=true', 'EnableReporting=false', 'OrgId=org-1', 'ReportingSecretName=', 'DoraEnabled=false', 'RenewSecretNames=', 'PermissionsBoundaryArn=',
+      'EnableRunner=true', 'EnableReporting=false', 'OrgId=org-1', 'ReportingSecretName=', 'DoraEnabled=false', 'AlarmTopicArn=', 'RenewSecretNames=', 'PermissionsBoundaryArn=',
       'AllowedIps=203.0.113.0/24,198.51.100.7/32', 'EnableWaf=true', 'WafRateLimit=1000', 'EnableDeploy=false',
       'EnableSelfUpgrade=false', 'TemplateBucket=', 'UpgradeJobKey=', 'UpgradeJobSha256=', 'SelfUpgradeMinReleaseAgeHours=24',
     ]);
@@ -643,7 +643,9 @@ describe('account-stack.json: deploys (opt-in)', () => {
   });
 
   it('the runner sends exactly the CodeBuild and KMS commands its role / the key policy allow', () => {
-    const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'lambda', 'runner-deploy.ts'), 'utf-8');
+    // runner-deploy.ts and the CodeBuild reads it shares with the upgrade action.
+    const src = ['runner-deploy.ts', 'codebuild-job.ts']
+      .map((f) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'lambda', f), 'utf-8')).join('\n');
     const used = [...new Set([...src.matchAll(/new (\w+)Command\(/g)].map((m) => m[1]!))].sort();
     const codebuild = used.filter((n) => n !== 'Encrypt' && n !== 'GetResources').map((n) => `codebuild:${n}`).sort();
     expect(codebuild).toEqual([...RUNNER_DEPLOY_BUILD_ACTIONS].sort());

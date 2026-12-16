@@ -21,6 +21,8 @@ const dismissedJobs: unknown[] = [];
 const audits: unknown[] = [];
 
 jest.unstable_mockModule('../src/queue/connections.js', () => ({
+  // The cancel flag a running build polls (routes/queue-status.ts → queue/build-cancel.ts).
+  getConnectionForTier: () => ({ set: async () => 'OK', exists: async () => 0 }),
   getBuildCfg: () => ({ orgBuildSlots: { standard: 5, flexible: 8 } }),
   getConnectionForDb: () => ({ hgetall: async () => ({}), get: async () => null, eval: async () => 1, decr: async () => 0, hdel: async () => 0 }),
   getAllTierQueues: () => [{ tier: 'developer', queue: { name: 'plugin-build', add: jest.fn<AnyFn>(), getJobs: jest.fn<AnyFn>(), getJobCounts: jest.fn<AnyFn>() } }],

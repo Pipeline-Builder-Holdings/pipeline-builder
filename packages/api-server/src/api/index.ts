@@ -40,6 +40,9 @@ export {
   type QuotaSlotReservation,
 } from './quota-reservation.js';
 export * from './ai-call-reservation.js';
+// One AI generation's settle (metrics, usage ledger, audit row), shared by pipeline and plugin.
+export * from './ai-generation-run.js';
+export * from './ai-request-metrics.js';
 
 // Idempotency — only the store accessor is public; the middleware, the store
 // factories and the store setter are wired by `createApp`/`middleware-factory`
@@ -49,7 +52,7 @@ export { getIdempotencyStore, idempotencyMiddleware, isIdempotentReplay, type Id
 // Observability. `shutdownTracing` is called by this package's own
 // `graceful-shutdown.js`, and the metrics middleware/handler are mounted by `createApp`.
 export { withSpan, currentTraceId } from './tracing.js';
-export { registerSecretRotationGauge, incCounter, observe, setGauge, resetGauge, createMetricHelpers, type MetricHelpers } from './metrics.js';
+export { registerSecretRotationGauge, incCounter, observe, recordAiRequest, recordAiRequestTokens, setGauge, resetGauge, createMetricHelpers, type MetricHelpers } from './metrics.js';
 
 // Server utilities
 export * from './server.js';

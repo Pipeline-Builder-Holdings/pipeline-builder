@@ -3,8 +3,9 @@
 
 import Link from 'next/link';
 import { Card } from '@/components/ui/Card';
-import { fmtDate, ReportEmpty, SectionHeading, ExportCSVButton } from './ReportHelpers';
-import { pipelineRunsHref } from './report-copy';
+import { fmtDate, PipelineLink, ReportEmpty, SectionHeading, ExportCSVButton } from './ReportHelpers';
+import { ADVANCED_REPORTING_HREF } from './AdvancedReportingUpsell';
+import { SPARKLINE_MIN_BAR_PCT, SPARKLINE_ZERO_BAR_PCT } from './constants';
 import type { FlakyStageRow, FlakyTrendPoint } from './types';
 
 interface FlakyStagesProps {
@@ -44,9 +45,7 @@ export function FlakyStages({ stages, trend, trendEnabled }: FlakyStagesProps) {
               <div className="flex justify-between text-sm mb-1 gap-2">
                 <span className="flex items-baseline gap-2 min-w-0">
                   <span className="text-fg truncate">{s.stage_name}</span>
-                  <Link href={pipelineRunsHref(s.pipeline_id)} className="text-xs text-fg-subtle hover:text-brand hover:underline truncate" title="Open this pipeline's runs">
-                    {s.pipeline_name || s.pipeline_id}
-                  </Link>
+                  <PipelineLink id={s.pipeline_id} name={s.pipeline_name} />
                   {s.flaky_actions.length > 0 && (
                     <span className="text-2xs text-fg-subtle font-mono truncate">{s.flaky_actions.join(', ')}</span>
                   )}
@@ -68,14 +67,14 @@ export function FlakyStages({ stages, trend, trendEnabled }: FlakyStagesProps) {
         {!trendEnabled ? (
           <p className="text-xs text-fg-subtle">
             The flake rate per period is part of Advanced Reporting.{' '}
-            <Link href="/dashboard/usage?tab=billing&highlight=advanced_reporting" className="action-link">Unlock it</Link>
+            <Link href={ADVANCED_REPORTING_HREF} className="action-link">Unlock it</Link>
           </p>
         ) : trend.length === 0 ? <ReportEmpty text="No stage runs in this window" /> : (
           <>
             <div className="flex items-end gap-1 h-12" role="img" aria-label={`Flake rate over ${trend.length} period${trend.length === 1 ? '' : 's'}`}>
               {trend.map((p) => (
                 <div key={p.period} className="flex-1 flex flex-col justify-end" title={`${fmtDate(p.period)}: ${p.flaky_runs}/${p.runs} flaky (${p.flake_pct}%)`}>
-                  <div className="w-full rounded-sm bg-amber-500/70" style={{ height: `${Math.max((p.flake_pct / max) * 100, p.flaky_runs > 0 ? 8 : 2)}%` }} />
+                  <div className="w-full rounded-sm bg-amber-500/70" style={{ height: `${Math.max((p.flake_pct / max) * 100, p.flaky_runs > 0 ? SPARKLINE_MIN_BAR_PCT : SPARKLINE_ZERO_BAR_PCT)}%` }} />
                 </div>
               ))}
             </div>

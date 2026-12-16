@@ -500,7 +500,10 @@ export function testDeps(over: Partial<RunnerDeps> = {}): TestDeps {
       acquire: async (p) => { if (locks.has(p)) return null; locks.add(p); return `tok-${p}`; },
       release: async (p) => { locks.delete(p); },
     },
-    limiter: { hit: async (key, max) => { const n = (hits.get(key) ?? 0) + 1; hits.set(key, n); return n <= max; } },
+    limiter: {
+      hit: async (key, max) => { const n = (hits.get(key) ?? 0) + 1; hits.set(key, n); return n <= max; },
+      refund: async (key) => { const n = hits.get(key) ?? 0; if (n > 0) hits.set(key, n - 1); },
+    },
     hierarchy: { ancestors: async () => [...ancestors], descendants: async () => [], names: async (ids) => Object.fromEntries(ids.map((i) => [i, `Org ${i.slice(-2)}`])) },
     ancestors,
     notify: async (n) => { notified.push(n); return true; },

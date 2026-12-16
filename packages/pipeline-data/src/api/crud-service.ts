@@ -8,7 +8,7 @@ import type { PgTable } from 'drizzle-orm/pg-core';
 import { CURSOR_SORT_KEY, decodeCursor, encodeCursor, isCastableTo, keysetAfter } from './keyset-cursor.js';
 import { pipelineDataConfig } from '../config.js';
 import { resultRows } from '../database/pg-result.js';
-import { withTenantTx, runWithTenantContext, getTenantContext } from '../database/tenancy.js';
+import { withTenantTx, withTenantTxRead, runAsSysadminRead, getTenantContext } from '../database/tenancy.js';
 
 
 /**
@@ -452,7 +452,9 @@ export abstract class CrudService<
    * re-checking the WHERE is still fully server-built.
    */
   private runRead<T>(parentOrgId: string | undefined, fn: () => Promise<T>): Promise<T> {
-    return parentOrgId ? runWithTenantContext({ isSuperAdmin: true }, fn) : fn();
+    // runAsSysadminRead carries the request's `mayHaveWritten` into the widened
+    // scope, so a parent-widened read after a write still stays on the primary.
+    return parentOrgId ? runAsSysadminRead(fn) : fn();
   }
 
   /**
@@ -464,7 +466,7 @@ export abstract class CrudService<
   async find(filter: Partial<TFilter>, orgId?: string, parentOrgId?: string): Promise<TEntity[]> {
     const conditions = this.buildConditions(filter, orgId, parentOrgId);
 
-    return this.runRead(parentOrgId, () => withTenantTx(async (tx) => tx
+    return this.runRead(parentOrgId, () => withTenantTxRead(async (tx) => tx
       .select()
       .from(this.schema)
       .where(and(...conditions)).then(r => drizzleRows<TEntity>(r))));
@@ -491,7 +493,7 @@ export abstract class CrudService<
     const conditions = this.buildConditions(filter, orgId, parentOrgId);
     const orderBy = this.findFirstOrderBy(filter, orgId, parentOrgId);
 
-    const results = await this.runRead(parentOrgId, () => withTenantTx(async (tx) => tx
+    const results = await this.runRead(parentOrgId, () => withTenantTxRead(async (tx) => tx
       .select()
       .from(this.schema)
       .where(and(...conditions))
@@ -552,7 +554,7 @@ export abstract class CrudService<
     // and pinning them to a single tx keeps the `app.org_id` GUC stable
     // between them. When widening to a parent org, the whole read runs under
     // sysadmin context (see runRead) so the access-control WHERE is the gate.
-    return this.runRead(parentOrgId, () => withTenantTx(async (tx) => {
+    return this.runRead(parentOrgId, () => withTenantTxRead(async (tx) => {
       // Projection: the sparse fieldset (always includes `id`) or every column,
       // plus the sort column's exact text for the next cursor.
       const baseSelect = (fields ? this.buildFieldSelect(fields) : undefined) ?? getTableColumns(this.schema);
@@ -635,7 +637,7 @@ export abstract class CrudService<
   async count(filter: Partial<TFilter>, orgId?: string, parentOrgId?: string): Promise<number> {
     const conditions = this.buildConditions(filter, orgId, parentOrgId);
 
-    const [result] = await this.runRead(parentOrgId, () => withTenantTx(async (tx) => tx
+    const [result] = await this.runRead(parentOrgId, () => withTenantTxRead(async (tx) => tx
       .select({ count: sql<number>`count(*)::int` })
       .from(this.schema)
       .where(and(...conditions)).then(r => drizzleCount(r))));
@@ -661,6 +663,11 @@ export abstract class CrudService<
     // partial id; pin it to exact so a malformed id returns null.
     conditions.push(this.exactIdCondition(id));
 
+    // Deliberately on the PRIMARY (`withTenantTx`), unlike the list reads above,
+    // which go through `withTenantTxRead` and may be served by the replica:
+    // findById is the read half of read-modify-write (update/delete/restore
+    // routes load the row, check access, then write), so it must see the latest
+    // committed state rather than a replica that may be behind.
     const results = await this.runRead(parentOrgId, () => withTenantTx(async (tx) => tx
       .select()
       .from(this.schema)
@@ -1186,7 +1193,7 @@ export abstract class CrudService<
 
     const conditions = this.tombstoneConditions(orgId);
 
-    return withTenantTx(async (tx) => tx
+    return withTenantTxRead(async (tx) => tx
       .select()
       .from(this.schema)
       .where(and(...conditions))

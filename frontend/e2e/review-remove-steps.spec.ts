@@ -11,6 +11,7 @@
 import { test, expect } from '@playwright/test';
 import { fakeJwt, OWNER, signedInPage } from './support/backend';
 import { PIPELINE_ID, RUNNER_PROD, TARGETS, stubDeployablePipeline } from './support/fixtures/deploys';
+import { platformModelAvailable } from './support/fixtures/ai-providers';
 
 const ok = (data: unknown) => ({ json: { success: true, data } });
 const ACCOUNT = '123456789012';
@@ -25,7 +26,7 @@ test('remove a step, Undo it, remove a stage, and create without it', async ({ p
   const api = await signedInPage(page, { ...OWNER, features: ['ai_generation'] });
   api.on('POST /api/auth/refresh', ok({ accessToken: fakeJwt({ aal: 2 }), expiresIn: 3600 }));
   api.on('GET /api/pipelines/identity', ok({ organization: 'acme' }));
-  api.on('GET /api/pipelines/providers', ok({ providers: [{ id: 'anthropic', name: 'Anthropic', models: [{ id: 'claude', name: 'Claude' }] }] }));
+  api.on('GET /api/pipelines/providers', ok(platformModelAvailable()));
   api.on('GET /api/organization/ai-config', ok({ aiEnabled: true, providers: { anthropic: { configured: true } } }));
   await page.route('**/api/pipelines/generate/from-url/stream', (route) => route.fulfill({
     status: 200,

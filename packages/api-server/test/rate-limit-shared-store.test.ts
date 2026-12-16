@@ -19,6 +19,7 @@ import { jest, describe, it, expect, beforeEach, afterEach } from '@jest/globals
 import { apiCoreMock } from './helpers/mock-api-core.js';
 
 const createEnvRedisClient = jest.fn<(label: string) => unknown>();
+const emitCounter = jest.fn<(name: string, labels?: Record<string, string>) => void>();
 
 // Spread the REAL api-core (createApp links against a lot of it) and override
 // only the factory under test, mirroring `logs-ticket-route.test.ts`.
@@ -27,6 +28,7 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   ...actualApiCore,
   createLogger: () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }),
   createEnvRedisClient,
+  emitCounter,
 }));
 
 const ORIGINAL = { ...process.env };
@@ -109,6 +111,8 @@ describe('Redis-backed global rate limiter', () => {
     const { createApp } = await import('../src/api/app-factory.js');
     const { app } = createApp({ enableOpenApi: false, enableHelmet: false });
     expect(await hitOnce(app)).toBe(200);
+    // Failing open is never silent: counted for the ApiRateLimitStoreFailingOpen alert.
+    expect(emitCounter).toHaveBeenCalledWith('api_rate_limit_store_errors_total', { limiter: 'global' });
   });
 });
 

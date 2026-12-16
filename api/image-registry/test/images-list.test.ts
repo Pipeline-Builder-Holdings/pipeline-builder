@@ -65,7 +65,7 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
 
 const express = (await import('express')).default;
 const { createImageRoutes } = await import('../src/routes/images.js');
-const { encodeCatalogCursor, decodeCatalogCursor } = await import('../src/routes/images/images-list.js');
+const { encodeCatalogCursor, decodeCatalogCursor, CATALOG_FILL_MAX_PAGES } = await import('../src/routes/images/images-list.js');
 
 let server: Server;
 let baseUrl: string;
@@ -176,6 +176,35 @@ describe('GET /api/images — opaque cursor', () => {
     const { status } = await list('?cursor=org-zzz/secret');
     expect(status).toBe(400);
     expect(listRepositories).not.toHaveBeenCalled();
+  });
+
+  it('FILLS the page from further upstream pages when filtering empties the first one', async () => {
+    // Page 1: two empty shells (filtered by nonEmpty); page 2: the real images.
+    listRepositories
+      .mockResolvedValueOnce({ repositories: ['a/empty1', 'a/empty2'], next: 'a/empty2' })
+      .mockResolvedValueOnce({ repositories: ['b/app', 'b/web'] });
+    listTags.mockImplementation(async (name: string) => ({ name, tags: name.includes('empty') ? [] : ['1.0'] }));
+    const { body } = await list('?limit=2&nonEmpty=true');
+    expect(body.data!.repositories).toEqual(['b/app', 'b/web']);
+    // The catalog ended: no cursor promising more.
+    expect(body.data!.next).toBeUndefined();
+    expect(listRepositories).toHaveBeenNthCalledWith(2, expect.objectContaining({ last: 'a/empty2' }));
+  });
+
+  it('resumes AFTER the last upstream entry used when it stops mid-page', async () => {
+    listRepositories.mockResolvedValueOnce({ repositories: ['r/a', 'r/b', 'r/c'], next: 'r/c' });
+    const { body } = await list('?limit=2');
+    expect(body.data!.repositories).toEqual(['r/a', 'r/b']);
+    expect(body.data!.next).toBe(encodeCatalogCursor('r/b'));
+  });
+
+  it('stops after CATALOG_FILL_MAX_PAGES upstream reads, with a cursor to continue', async () => {
+    listRepositories.mockImplementation(async (o) => ({ repositories: [`x/${o?.last ?? 0}-empty`], next: `x/${(o?.last ?? '').length + 1}` }));
+    listTags.mockResolvedValue({ name: 'x', tags: [] });
+    const { body } = await list('?limit=5&nonEmpty=true');
+    expect(listRepositories).toHaveBeenCalledTimes(CATALOG_FILL_MAX_PAGES);
+    expect(body.data!.repositories).toEqual([]);
+    expect(body.data!.next).toBeDefined();
   });
 
   it('round-trips names and rejects a forged payload', () => {

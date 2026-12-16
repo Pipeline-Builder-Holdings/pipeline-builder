@@ -16,8 +16,10 @@ import { useFetch } from '@/hooks/useFetch';
 import { useMutation } from '@/hooks/useMutation';
 import api from '@/lib/api';
 import { MfaRequiredError } from '@/lib/api/errors';
+import { MFA_RESET_GRACE_HOURS } from './mfa-reset';
 import { formatError } from '@/lib/constants';
 import type { MfaResetRequest } from '@/types';
+import { formatDateTime } from '@/lib/format';
 
 const STATUS_COLOR: Record<MfaResetRequest['status'], BadgeColor> = {
   pending: 'yellow',
@@ -190,7 +192,7 @@ export function MfaResetPanel({
                     {r.decidedAt && <RelativeTime value={r.decidedAt} />}
                     {r.result && (
                       <span className="text-xs text-fg-muted">
-                        (enrolment grace until {new Date(r.result.graceUntil).toLocaleString()})
+                        (enrolment grace until {formatDateTime(r.result.graceUntil)})
                       </span>
                     )}
                   </li>
@@ -209,7 +211,7 @@ export function MfaResetPanel({
           details={(
             <p>
               Their passkeys, authenticator app and recovery codes are removed and every session of theirs
-              ends. They get 72 hours to sign in with their password and set up a new factor. Requested by{' '}
+              ends. They get {MFA_RESET_GRACE_HOURS} hours to sign in with their password and set up a new factor. Requested by{' '}
               {approving.requestedByEmail}: &ldquo;{approving.reason}&rdquo;
             </p>
           )}

@@ -369,7 +369,11 @@ export function StakeholderTab({
                 {selectedId === definition.id && (
                   <div className="mt-3 border-t border-default pt-3">
                     {runs.loading && !runs.data && <p className="text-sm text-fg-muted">Loading the run history…</p>}
-                    {!runs.loading && (runs.data ?? []).length === 0 && (
+                    {/* A failed read is not an empty history: say it failed. */}
+                    {!runs.loading && runs.error && (
+                      <ErrorAlert message={runs.error.message} onRetry={() => { void runs.refetch(); }} />
+                    )}
+                    {!runs.loading && !runs.error && (runs.data ?? []).length === 0 && (
                       <p className="text-sm text-fg-muted">
                         No periods have been reported yet. Generate one to see what a recipient would read.
                       </p>
@@ -411,6 +415,9 @@ export function StakeholderTab({
 
             {/* Keyed by run: the review holds per-run state (the notes draft, the
                 share-link panel's one-time token), none of which may carry over. */}
+            {selectedRunId && !run.loading && run.error && (
+              <ErrorAlert message={run.error.message} onRetry={() => { void run.refetch(); }} />
+            )}
             {run.data && (
               <ReportReview
                 key={run.data.id}

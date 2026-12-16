@@ -903,6 +903,62 @@ describe('pipeline-events handler', () => {
       expect(ingestBodies()).toEqual([['bad']]);
     });
 
+    it('posts health with refused: N and forwarded: 0 when the ingest refuses EVERY event', async () => {
+      ingestRefusing('bad');
+      const res = await handler(createSQSEvent([withExecution('bad')]));
+      expect(res.batchItemFailures).toEqual([]);
+      expect(ingestHealthBody()).toMatchObject({ forwarded: 0, refused: 1 });
+    });
+
+    it('counts each refused event of a fanned-out batch, and only those', async () => {
+      ingestRefusing('bad');
+      await handler(createSQSEvent([withExecution('good-1'), withExecution('bad')]));
+      expect(ingestHealthBody()).toMatchObject({ forwarded: 1, refused: 1 });
+    });
+
+    it('keeps the refused count until a health post is accepted', async () => {
+      process.env.EVENT_HEALTH_INTERVAL_MS = '1';
+      const tick = () => new Promise((r) => setTimeout(r, 5));
+      try {
+        let healthOk = false;
+        mockFetch.mockImplementation((url: string) => {
+          if (url.includes('/auth/token/exchange')) return exchangeResponse();
+          if (url.endsWith('/api/reports/events')) return Promise.resolve({ ok: false, status: 422, text: () => Promise.resolve('bad') });
+          if (url.includes('/api/reports/ingest-health')) return Promise.resolve({ ok: healthOk, status: healthOk ? 200 : 503, json: () => Promise.resolve({}) });
+          return Promise.resolve({ ok: false, status: 404, text: () => Promise.resolve('x') });
+        });
+        await handler(createSQSEvent([withExecution('a')]));
+        healthOk = true;
+        mockFetch.mockClear();
+        await tick();
+        await handler(createSQSEvent([withExecution('b')]));
+        expect(ingestHealthBody()).toMatchObject({ refused: 2 });
+        mockFetch.mockClear();
+        await tick();
+        await handler(createSQSEvent([withExecution('c')]));
+        expect(ingestHealthBody()).toMatchObject({ refused: 1 });
+      } finally {
+        delete process.env.EVENT_HEALTH_INTERVAL_MS;
+      }
+    });
+
+    it('a refused fan-out whose resends all hit an expired token shares ONE re-exchange', async () => {
+      let exchangesSoFar = 0;
+      mockFetch.mockImplementation((url: string, opts?: any) => {
+        if (url.includes('/auth/token/exchange')) { exchangesSoFar += 1; return exchangeResponse(`tok-${exchangesSoFar}`); }
+        if (url.endsWith('/api/reports/events')) {
+          const { events } = JSON.parse(opts.body);
+          if (events.length > 1) return Promise.resolve({ ok: false, status: 400, text: () => Promise.resolve('too big') });
+          if (opts.headers.Authorization === 'Bearer tok-1') return Promise.resolve({ ok: false, status: 401, text: () => Promise.resolve('expired') });
+          return Promise.resolve({ ok: true, json: () => Promise.resolve({ data: {} }) });
+        }
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+      });
+      const res = await handler(createSQSEvent([withExecution('a'), withExecution('b'), withExecution('c')]));
+      expect(res.batchItemFailures).toEqual([]);
+      expect(exchangesSoFar).toBe(2);
+    });
+
     it('still retries an event whose single resend fails transiently', async () => {
       ingestRefusing('bad', 503);
       const res = await handler(createSQSEvent([withExecution('good-1'), withExecution('bad')]));

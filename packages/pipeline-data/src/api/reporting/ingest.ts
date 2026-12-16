@@ -9,12 +9,12 @@
  * durable persistence boundary — everything else in the service only reads.
  */
 
-import { computeCreditsFor, createLogger, errorMessage, normalizeComputeType, scrubAwsIdentifiers } from '@pipeline-builder/api-core';
+import { CODEPIPELINE_TERMINAL_STATES, computeCreditsFor, createLogger, errorMessage, normalizeComputeType, scrubAwsIdentifiers } from '@pipeline-builder/api-core';
 import { inArray } from 'drizzle-orm';
 import { invalidateOrgReports } from './caches.js';
 import { upsertDeployments } from './deploy-rollup.js';
 import { classifyFailure } from './failure-classifier.js';
-import { scrubOptional, TERMINAL_EVENT_STATUSES } from './sql-helpers.js';
+import { scrubOptional } from './sql-helpers.js';
 import {
   deployedToolchainOf, readPlatformDefaultRelease, SELF_MUTATION_ACTION, SELF_MUTATION_STAGE, toolchainActionOf,
   toolchainOutcomeOf, type DeployedToolchain,
@@ -284,7 +284,7 @@ function emitIngestMetrics(
  * one terminal list the forwarder and the report SQL share. A CANCELED or
  * ABANDONED action ran before it ended, so it consumed compute too.
  */
-const TERMINAL_ACTION_STATES: ReadonlySet<string> = new Set(TERMINAL_EVENT_STATUSES);
+const TERMINAL_ACTION_STATES: ReadonlySet<string> = new Set(CODEPIPELINE_TERMINAL_STATES);
 
 /**
  * Resolve incoming events against the pipeline registry, batch-insert the

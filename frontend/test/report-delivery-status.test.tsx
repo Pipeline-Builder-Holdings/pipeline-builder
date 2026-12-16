@@ -32,7 +32,7 @@ const outcome = (over: Partial<DeliveryOutcome> = {}): DeliveryOutcome => ({
 });
 const run = (over: Partial<ReportRun> = {}): ReportRun => ({
   id: 'run-1', definitionId: 'd1', periodStart: '2026-11-03', periodEnd: '2026-11-10', periodLabel: '2026-W45',
-  version: 1, status: 'published', leadNotes: null, aiDraft: null, failureReason: null,
+  version: 1, status: 'published', leadNotes: null, aiDraft: null, aiDraftRefusal: null, failureReason: null,
   publishedAt: '2026-11-13T11:00:00Z', publishedBy: 'u1', supersededBy: null, createdAt: '2026-11-13T10:00:00Z',
   delivery: outcome(), ...over,
 });
@@ -75,6 +75,12 @@ describe('<DeliveryStatus>', () => {
   it('renders nothing before publish', () => {
     const { container } = render(<DeliveryStatus run={run({ status: 'ready_for_review', delivery: null })} canShare onChanged={jest.fn<AnyFn>()} />);
     expect(container).toBeEmptyDOMElement();
+  });
+
+  it('an unreadable attempt time reads "—", not "Invalid Date"', () => {
+    render(<DeliveryStatus run={run({ delivery: outcome({ attemptedAt: 'not-a-date' }) })} canShare onChanged={jest.fn<AnyFn>()} />);
+    expect(screen.getByTestId('delivery-line')).not.toHaveTextContent(/Invalid Date/);
+    expect(screen.getByTestId('delivery-line')).toHaveTextContent(/· —$/);
   });
 
   it('a complete delivery: the line, no Redeliver', () => {

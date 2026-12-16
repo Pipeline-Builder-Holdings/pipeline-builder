@@ -642,6 +642,7 @@ export const keyRevokeSchema = z.object({
  */
 export {
   notifyAlertEmailSchema,
+  notifyAlertVerifyEmailSchema,
   notifyEmailSchema,
   notifyOfferEmailSchema,
   notifyQuotaEmailSchema,

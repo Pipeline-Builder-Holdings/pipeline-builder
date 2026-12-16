@@ -64,7 +64,7 @@ const SYNTAX_HINT = 'level:error service:platform "connection refused" -healthz 
 
 export default function LogsPage() {
   // Viewing rides `observability:read`, which is in the built-in member bundle.
-  const { accessDenied, isReady, isAuthenticated, user, can } = useAuthGuard();
+  const { accessDenied, isReady, user, can } = useAuthGuard();
 
   const [queryInput, setQueryInput] = useState('');
   // Applied separately from the input so typing doesn't fire a query per keystroke.
@@ -98,8 +98,10 @@ export default function LogsPage() {
     [window, applied, limit, isSysadmin, orgs],
   );
 
-  const { data, loading, error, refresh } = useLogSearch(params, isAuthenticated);
-  const { data: volume, loading: volumeLoading, error: volumeError } = useLogVolume(params, isAuthenticated);
+  // `isReady`, not `isAuthenticated`: a viewer the page gate refuses must not
+  // fire two reads that can only 403 behind the access-denied card.
+  const { data, loading, error, refresh } = useLogSearch(params, isReady);
+  const { data: volume, loading: volumeLoading, error: volumeError } = useLogVolume(params, isReady);
 
   const entries = data?.entries ?? [];
   const served = data?.window;
@@ -165,7 +167,7 @@ export default function LogsPage() {
   const closeContext = () => { contextReqRef.current += 1; setContext(null); };
 
   if (accessDenied) return <AccessDenied denial={accessDenied} />;
-  if (!isReady || !isAuthenticated) return <LoadingPage />;
+  if (!isReady) return <LoadingPage />;
 
   return (
     <DashboardLayout

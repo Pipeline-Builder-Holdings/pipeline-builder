@@ -234,15 +234,13 @@ export const pipelineRegistry = pgTable('pipeline_registry', {
   pipelineIdUnique: uniqueIndex('registry_pipeline_id_idx').on(table.pipelineId),
 }));
 
-/**
- * Event source identifiers for pipeline_events.
- */
-export type EventSource = 'codepipeline' | 'codebuild' | 'plugin-build';
+/** Event source identifiers for pipeline_events. */
+export const PIPELINE_EVENT_SOURCES = ['codepipeline', 'codebuild', 'plugin-build'] as const;
+export type EventSource = (typeof PIPELINE_EVENT_SOURCES)[number];
 
-/**
- * Event type granularity levels for pipeline_events.
- */
-export type EventType = 'PIPELINE' | 'STAGE' | 'ACTION' | 'BUILD';
+/** Event type granularity levels for pipeline_events (the ingest body's `eventType`). */
+export const PIPELINE_EVENT_TYPES = ['PIPELINE', 'STAGE', 'ACTION', 'BUILD'] as const;
+export type EventType = (typeof PIPELINE_EVENT_TYPES)[number];
 
 /**
  * Pipeline execution and build events.
@@ -457,6 +455,7 @@ export const ingestHealth = pgTable('ingest_health', {
   orgId: varchar('org_id', { length: 255 }).primaryKey(),
   lastEventAt: timestamp('last_event_at', { withTimezone: true }),
   forwarded: bigint('forwarded', { mode: 'number' }),
+  refused: bigint('refused', { mode: 'number' }),
   dropped: bigint('dropped', { mode: 'number' }),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });

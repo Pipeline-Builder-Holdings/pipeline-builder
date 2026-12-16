@@ -1038,13 +1038,14 @@ export class ReportingService {
    */
   async recordIngestHealth(
     orgId: string,
-    input: { forwarded?: number; dropped?: number; lastEventAt?: string },
+    input: { forwarded?: number; refused?: number; dropped?: number; lastEventAt?: string },
   ): Promise<void> {
     const lastEventAt = input.lastEventAt ? new Date(input.lastEventAt) : undefined;
     await runWithTenantContext({ orgId, isSuperAdmin: false }, () =>
       withTenantTx((tx) => tx.insert(schema.ingestHealth).values({
         orgId,
         forwarded: input.forwarded,
+        refused: input.refused,
         dropped: input.dropped,
         lastEventAt,
         updatedAt: new Date(),
@@ -1052,6 +1053,7 @@ export class ReportingService {
         target: schema.ingestHealth.orgId,
         set: {
           forwarded: input.forwarded,
+          refused: input.refused,
           dropped: input.dropped,
           lastEventAt,
           updatedAt: new Date(),
@@ -1080,6 +1082,7 @@ export class ReportingService {
       updatedAt: row.updatedAt.toISOString(),
       lastEventAt: isoOrNull(row.lastEventAt),
       forwarded: row.forwarded ?? null,
+      refused: row.refused ?? null,
       dropped: row.dropped ?? null,
     };
   }

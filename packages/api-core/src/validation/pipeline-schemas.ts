@@ -2,10 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { z } from 'zod';
-import { BaseFilterSchema, BooleanQuerySchema, VisibilitySchema, CatalogMetadataShape } from './common-schemas.js';
+import {
+  BaseFilterSchema, BooleanQuerySchema, VisibilitySchema, CatalogMetadataShape, PipelineDescriptionSchema, PipelineKeywordsSchema,
+} from './common-schemas.js';
 import { PUBLISHER_HANDLE_PATTERN } from '../types/ecosystem.js';
 import { isUnscopedOidcSubjectCondition, UNSCOPED_OIDC_SUBJECT_REASON } from '../types/oidc-subject.js';
-import { PIPELINE_DESCRIPTION_MAX, PIPELINE_KEYWORD_MAX_LENGTH, PIPELINE_KEYWORDS_MAX, stageNameError } from '../types/pipeline-naming.js';
+import {
+  CODEPIPELINE_MAX_ACTIONS_PER_STAGE, CODEPIPELINE_MAX_STAGES,
+  PIPELINE_MAX_STAGES, PIPELINE_MAX_STEPS_PER_STAGE, stageNameError,
+} from '../types/pipeline-naming.js';
 import { PIPELINE_REMEDIATION_ELECTIONS } from '../types/plugin-remediation.js';
 import { isReservedTagKey, RESERVED_TAG_KEYS, RESERVED_TAG_PREFIXES } from '../types/reserved-tags.js';
 
@@ -118,7 +123,9 @@ const StageSchema = z.object({
   alias: z.string().optional(),
   /** Deploy environment this stage targets (DORA deploy attribution, `pb.deploys`). */
   environment: z.string().min(1).max(64).optional(),
-  steps: z.array(StageStepSchema).min(1),
+  steps: z.array(StageStepSchema).min(1).max(PIPELINE_MAX_STEPS_PER_STAGE, {
+    message: `A stage may have at most ${PIPELINE_MAX_STEPS_PER_STAGE} steps: CodePipeline allows ${CODEPIPELINE_MAX_ACTIONS_PER_STAGE} actions per stage, and the builder may add one. Split it into two stages`,
+  }),
 }).passthrough().superRefine((stage, ctx) => {
   // The stage deploys as `alias ?? <stageName>-alias`: a name CodePipeline refuses must stop here, not at synth.
   const nameProblem = stageNameError(stage);
@@ -327,7 +334,9 @@ const BuilderPropsSchema = z.object({
     source: z.record(z.string(), z.unknown()).optional(),
     plugin: PluginOptionsSchema,
   }).passthrough(),
-  stages: z.array(StageSchema).optional(),
+  stages: z.array(StageSchema).max(PIPELINE_MAX_STAGES, {
+    message: `A pipeline may have at most ${PIPELINE_MAX_STAGES} stages: CodePipeline allows ${CODEPIPELINE_MAX_STAGES}, and the builder adds its own Source, Build, UpdatePipeline and Assets stages`,
+  }).optional(),
   /** Toolchain release pin (see {@link PipelineToolchainPinSchema}). */
   toolchain: PipelineToolchainPinSchema.optional(),
 }).passthrough().superRefine((props, ctx) => {
@@ -355,16 +364,6 @@ const BuilderPropsSchema = z.object({
     });
   }
 });
-
-/**
- * A pipeline's description and keywords ride on every list row, so they carry
- * the same bounds as a pipeline template's (which instantiates into one).
- */
-const PipelineDescriptionSchema = z.string()
-  .max(PIPELINE_DESCRIPTION_MAX, `Description must be at most ${PIPELINE_DESCRIPTION_MAX} characters`);
-const PipelineKeywordsSchema = z.array(
-  z.string().max(PIPELINE_KEYWORD_MAX_LENGTH, `Each keyword must be at most ${PIPELINE_KEYWORD_MAX_LENGTH} characters`),
-).max(PIPELINE_KEYWORDS_MAX, `At most ${PIPELINE_KEYWORDS_MAX} keywords`);
 
 /**
  * Pipeline creation schema

@@ -38,6 +38,8 @@ jest.unstable_mockModule('../src/database/tenancy.js', () => ({
   },
   getTenantContext: () => undefined,
   tenantContext: { run: <T>(_ctx: unknown, fn: () => T) => fn(), getStore: () => undefined },
+  withTenantTxRead: (fn: (t: unknown) => unknown) => fn(tx.tx),
+  runAsSysadminRead: <T>(fn: () => T) => fn(),
 }));
 
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock());
@@ -196,11 +198,13 @@ describe('StakeholderReportStore', () => {
         autoSend: false,
         ownerId: 'user-lead',
         createdBy: 'user-lead',
+        aiProvider: 'anthropic',
       });
       expect(created.id).toBe('def-1');
       const values = tx.of('insert')[0].arg('values') as Record<string, unknown>;
       expect(values.ownerId).toBe('user-lead');
       expect(values.orgId).toBe(ORG);
+      expect(values.aiProvider).toBe('anthropic');
       expect(typeof values.id).toBe('string');
       expect((values.id as string).length).toBeGreaterThan(10);
     });
@@ -226,6 +230,14 @@ describe('StakeholderReportStore', () => {
       expect(set.name).toBe('Renamed');
       expect('cadence' in set).toBe(false);
       expect(set.updatedBy).toBe('user-2');
+    });
+
+    it('clears the AI provider with an explicit null', async () => {
+      tx.queue([definition()]);
+      await store.updateDefinition(ORG, 'def-1', { aiProvider: null }, 'user-2');
+      const set = tx.of('update')[0].arg('set') as Record<string, unknown>;
+      expect('aiProvider' in set).toBe(true);
+      expect(set.aiProvider).toBeNull();
     });
 
     it('throws when the update matches nothing', async () => {
@@ -299,11 +311,6 @@ describe('StakeholderReportStore', () => {
       // Only the ones that are still on — re-pausing an already-paused definition
       // would overwrite the reason it was paused for the first time.
       expect(tx.of('update')[0].whereSql()).toContain('"is_active" =');
-    });
-
-    it('lists the definitions an owner holds', async () => {
-      tx.queue([definition(), definition({ id: 'def-2' })]);
-      expect(await store.listOwnedDefinitions(ORG, 'user-lead')).toHaveLength(2);
     });
 
     it('lists definitions by name and hides tombstones', async () => {
@@ -485,6 +492,16 @@ describe('StakeholderReportStore', () => {
       const set = tx.of('update')[0].arg('set') as Record<string, unknown>;
       expect(set.aiDraft).toBe('draft');
       expect('leadNotes' in set).toBe(false);
+    });
+
+    it('records a draft refusal, and clears it (or discards the draft) with null', async () => {
+      tx.queue([run()], [run()]);
+      await store.setRunNotes(ORG, 'run-1', { aiDraftRefusal: { reason: 'over_quota', message: 'm' } });
+      expect(tx.of('update')[0].arg('set')).toMatchObject({ aiDraftRefusal: { reason: 'over_quota', message: 'm' } });
+      tx.reset();
+      tx.queue([run()], [run()]);
+      await store.setRunNotes(ORG, 'run-1', { aiDraft: null, aiDraftRefusal: null });
+      expect(tx.of('update')[0].arg('set')).toMatchObject({ aiDraft: null, aiDraftRefusal: null });
     });
 
     /**
@@ -804,15 +821,6 @@ describe('StakeholderReportStore', () => {
     it('returns null for a token that matched nothing', async () => {
       tx.queue([]);
       expect(await store.verifyRecipientByToken('nope', NOW)).toBeNull();
-    });
-
-    it('unsubscribes by address, once', async () => {
-      tx.queue([{ id: 'rec-1' }]);
-      expect(await store.unsubscribeByEmail(ORG, ' Manager@ACME.test ', NOW)).toBe(true);
-      expect(tx.of('update')[0].whereSql()).toContain('"unsubscribed_at" is null');
-      tx.reset();
-      tx.queue([]);
-      expect(await store.unsubscribeByEmail(ORG, 'manager@acme.test', NOW)).toBe(false);
     });
 
     it('records a bounce and returns the running count', async () => {

@@ -2,11 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import Head from 'next/head';
 import { useRouter } from 'next/router';
 import { XCircle } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
-import { Card } from '@/components/ui/Card';
+import { AuthPageShell } from '@/components/auth/AuthPageShell';
 import { LinkButton } from '@/components/ui/LinkButton';
 import { LoadingSpinner } from '@/components/ui/Loading';
 import api from '@/lib/api';
@@ -141,37 +140,30 @@ export default function SamlLandingPage() {
   }, [router.isReady, router.query, complete]);
 
   return (
-    <>
-      <Head><title>Signing in… - Pipeline Builder</title></Head>
-      <div className="min-h-screen px-6 py-10">
-        <div className="page-reveal max-w-sm mx-auto">
-          <Card className="p-8 text-center" role="status" aria-live="polite">
-            {error ? (
-              <>
-                <XCircle className="w-10 h-10 text-danger mx-auto mb-3" />
-                <p className="font-bold">Single sign-on failed</p>
-                <p className="text-sm text-fg-muted mt-1">{error}</p>
-                <LinkButton href="/" variant="primary" fullWidth className="text-sm mt-4">
-                  Back to sign in
-                </LinkButton>
-              </>
-            ) : testDone ? (
-              <>
-                <p className="font-bold">Test complete</p>
-                <p className="text-sm text-fg-muted mt-1">The result is shown in the settings page. You can close this window.</p>
-              </>
-            ) : (
-              <>
-                <LoadingSpinner />
-                <p className="font-bold mt-3">Completing single sign-on…</p>
-                <p className="text-sm text-fg-muted mt-1">
-                  Verifying the response from your identity provider.
-                </p>
-              </>
-            )}
-          </Card>
-        </div>
-      </div>
-    </>
+    <AuthPageShell title="Signing in…" cardClassName="p-8 text-center" status>
+      {error ? (
+        <>
+          <XCircle className="w-10 h-10 text-danger mx-auto mb-3" />
+          <AuthPageShell.Heading>Single sign-on failed</AuthPageShell.Heading>
+          <p className="text-sm text-fg-muted mt-1">{error}</p>
+          <LinkButton href="/" variant="primary" fullWidth className="text-sm mt-4">
+            Back to sign in
+          </LinkButton>
+        </>
+      ) : testDone ? (
+        <>
+          <AuthPageShell.Heading>Test complete</AuthPageShell.Heading>
+          <p className="text-sm text-fg-muted mt-1">The result is shown in the settings page. You can close this window.</p>
+        </>
+      ) : (
+        <>
+          <LoadingSpinner />
+          <AuthPageShell.Heading className="mt-3">Completing single sign-on…</AuthPageShell.Heading>
+          <p className="text-sm text-fg-muted mt-1">
+            Verifying the response from your identity provider.
+          </p>
+        </>
+      )}
+    </AuthPageShell>
   );
 }

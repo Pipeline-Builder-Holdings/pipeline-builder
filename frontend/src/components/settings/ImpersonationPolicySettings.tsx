@@ -16,6 +16,7 @@ import { useFetch } from '@/hooks/useFetch';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
 import type { EffectiveImpersonationPolicyDto, ImpersonationPolicy } from '@/lib/api/domains/organizations-policies';
+import { useResetOnChange } from '@/hooks/useResetOnChange';
 
 /** Plain-language options, from most to least permissive. */
 const OPTIONS: { value: ImpersonationPolicy; label: string; description: string }[] = [
@@ -58,14 +59,12 @@ export function ImpersonationPolicySettings({ orgId, readOnly }: { orgId: string
   // place: drop the previous org's policy and draft at once, rather than show
   // (and offer to save) them as this org's until — or, if its read fails,
   // instead of — the new read.
-  const [seededFor, setSeededFor] = useState(orgId);
-  if (seededFor !== orgId) {
-    setSeededFor(orgId);
+  useResetOnChange(orgId, () => {
     setPolicy(null);
     setDraft(null);
     setError(null);
     setConfirmingSave(false);
-  }
+  });
 
   const read = useFetch(
     async (signal): Promise<EffectiveImpersonationPolicyDto | null> => (await api.getImpersonationPolicy(orgId, { signal })).data ?? null,

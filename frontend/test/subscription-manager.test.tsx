@@ -373,10 +373,76 @@ describe('SubscriptionManager activate vs deactivate gating', () => {
     expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
   });
 
+  it('a read-only session disables Preview impact — both preview reads are POSTs the session is refused', async () => {
+    render(<SubscriptionManager sessionReadOnly />);
+    await screen.findByText('Inactive rule');
+    const preview = screen.getAllByRole('button', { name: 'Preview impact' })[0]!;
+    expect(preview).toBeDisabled();
+    fireEvent.click(preview);
+    expect(previewSubscription).not.toHaveBeenCalled();
+    expect(previewRuleImpact).not.toHaveBeenCalled();
+  });
+
   it('a read-only session without write disables Activate and offers no Deactivate', async () => {
     // What ComplianceDashboard actually passes in a session: canManage is false there too.
     render(<SubscriptionManager readOnly sessionReadOnly />);
     expect(await screen.findByRole('button', { name: 'Activate' })).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Deactivate' })).not.toBeInTheDocument();
+  });
+});
+
+describe('SubscriptionManager preview failure', () => {
+  it('says the preview failed when both reads fail, instead of opening an empty panel', async () => {
+    getComplianceSubscriptions.mockResolvedValue({
+      success: true,
+      data: {
+        subscriptions: [{
+          id: 's-a', orgId: 'org-1', ruleId: 'rule-a', isActive: true, subscribedAt: '2026-01-01', subscribedBy: 'me',
+          rule: { ...rule({ id: 'rule-a', name: 'Rule A' }) },
+        }],
+        pagination: { total: 1, limit: 10, offset: 0, hasMore: false },
+      },
+    });
+    previewSubscription.mockRejectedValue(new Error('preview down'));
+    previewRuleImpact.mockRejectedValue(new Error('impact down'));
+    render(<SubscriptionManager />);
+    await screen.findByText('Rule A');
+    fireEvent.click(screen.getByRole('button', { name: 'Preview impact' }));
+    expect(await screen.findByText(/preview down/)).toBeInTheDocument();
+  });
+});
+
+describe('SubscriptionManager catalog filters', () => {
+  it('a filter change from a later catalog page asks for page 1 only', async () => {
+    getPublishedRules.mockResolvedValue({
+      success: true,
+      data: { rules: [rule({})], pagination: { total: 60, limit: 25, offset: 0, hasMore: true } },
+    });
+    await openCatalog();
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    await waitFor(() => expect(getPublishedRules).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 25 })));
+    await waitFor(() => expect(screen.queryByLabelText('Loading catalog')).not.toBeInTheDocument());
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Filter catalog by target' }), { target: { value: 'pipeline' } });
+    await waitFor(() => expect(getPublishedRules).toHaveBeenLastCalledWith(expect.objectContaining({ target: 'pipeline', offset: 0 })));
+    const pipelineCalls = getPublishedRules.mock.calls.filter((c) => (c[0] as { target?: string }).target === 'pipeline');
+    expect(pipelineCalls).toHaveLength(1);
+  });
+
+  // The filter bar used to sit inside the loaded branch: a filter whose read
+  // failed left only Retry (of the same failing filter), with no way to undo it,
+  // and every filter change unmounted the select mid-keyboard-use.
+  it('keeps the filters on screen through a reload and a failed filtered read', async () => {
+    mockCatalog([rule({})]);
+    await openCatalog();
+    let fail!: (e: Error) => void;
+    getPublishedRules.mockReturnValueOnce(new Promise((_res, rej) => { fail = rej; }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Filter catalog by target' }), { target: { value: 'pipeline' } });
+    expect(await screen.findByLabelText('Loading catalog')).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Filter catalog by target' })).toBeInTheDocument();
+    fail(new Error('boom'));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Filter catalog by target' }), { target: { value: '' } });
+    expect(await screen.findByText('Rule')).toBeInTheDocument();
   });
 });

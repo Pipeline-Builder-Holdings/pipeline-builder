@@ -16,6 +16,7 @@ type BuildConfig = typeof import('../src/lib/config').config;
 const BUILD_VARS: Record<string, [keyof BuildConfig, number]> = {
   NEXT_PUBLIC_PLUGIN_BUILD_TIMEOUT_MS: ['pluginBuildTimeoutMs', 300_000],
   NEXT_PUBLIC_API_REQUEST_TIMEOUT_MS: ['apiRequestTimeoutMs', 30_000],
+  NEXT_PUBLIC_STREAM_IDLE_TIMEOUT_MS: ['streamIdleTimeoutMs', 120_000],
   NEXT_PUBLIC_QUERY_CACHE_STALE_MS: ['queryCacheStaleMs', 30_000],
   NEXT_PUBLIC_QUERY_CACHE_LONG_STALE_MS: ['queryCacheLongStaleMs', 300_000],
   NEXT_PUBLIC_DASHBOARD_REFRESH_MS: ['dashboardRefreshMs', 60_000],

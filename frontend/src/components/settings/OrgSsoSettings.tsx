@@ -19,6 +19,7 @@ import { useFormState } from '@/hooks/useFormState';
 import { useToast } from '@/components/ui/Toast';
 import { showIdpSaveWarnings } from '@/lib/idp-save-warnings';
 import type { OrgIdpConfigDto, OrgIdpConfigCreate, IdpProvider } from '@/types';
+import { IDP_PROVIDER_GROUP_CLAIMS, IDP_PROVIDER_LABEL } from '@/components/sso/providers';
 import { formatDateTime } from '@/lib/format';
 import { changedIdpFields } from './idp-diff';
 
@@ -83,11 +84,10 @@ export function OrgSsoSettings({
   // The validated write, held while the step-up dialog is open.
   const [pendingWrite, setPendingWrite] = useState<((stepUpToken: string) => ReturnType<typeof api.putOwnOrgIdpConfig>) | null>(null);
 
-  // Google (and GitHub, which isn't an OpenID provider at all) issue no group
-  // claim, so just-in-time Role mapping cannot work there — the field is hidden
-  // and the limitation stated, rather than letting an admin configure a rule set
-  // that would silently never fire. The server refuses it independently.
-  const supportsGroups = provider !== 'google' && provider !== 'github';
+  // Without a group claim just-in-time Role mapping cannot work — the field is
+  // hidden and the limitation stated, rather than letting an admin configure a
+  // rule set that would silently never fire.
+  const supportsGroups = IDP_PROVIDER_GROUP_CLAIMS[provider];
   // A secret is needed until one is on file — a new connection, or a SAML org
   // filling in its OIDC side for the first time.
   const needsSecret = !config?.hasClientSecret;
@@ -207,10 +207,7 @@ export function OrgSsoSettings({
               onChange={(e) => setProvider(e.target.value as IdpProvider)}
               disabled={form.loading}
             >
-              <option value="generic-oidc">Generic OIDC</option>
-              <option value="cognito">AWS Cognito</option>
-              <option value="google">Google</option>
-              <option value="github">GitHub</option>
+              {Object.entries(IDP_PROVIDER_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </Select>
           </div>
 

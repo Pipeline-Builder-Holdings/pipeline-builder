@@ -44,7 +44,8 @@ describe('buildContentSecurityPolicy', () => {
   it('pins every other directive', () => {
     expect(buildContentSecurityPolicy('n').split('; ').filter((d) => !d.startsWith('script-src'))).toEqual([
       "default-src 'self'", "worker-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:",
-      "font-src 'self'", "connect-src 'self'", "frame-ancestors 'none'", "base-uri 'self'",
+      "font-src 'self'", "connect-src 'self'", "frame-ancestors 'none'",
+      "frame-src 'none'", "child-src 'none'", "manifest-src 'self'", "base-uri 'self'",
       "form-action 'self'", "object-src 'none'", 'report-uri /client-errors', 'report-to csp',
     ]);
   });
@@ -52,6 +53,13 @@ describe('buildContentSecurityPolicy', () => {
   it('adds upgrade-insecure-requests only over HTTPS', () => {
     expect(buildContentSecurityPolicy('n')).not.toContain('upgrade-insecure-requests');
     expect(buildContentSecurityPolicy('n', { https: true }).split('; ')).toContain('upgrade-insecure-requests');
+  });
+
+  it('frames nothing, so frame-src does not fall back to default-src', () => {
+    const csp = buildContentSecurityPolicy('n');
+    expect(directive(csp, 'frame-src')).toBe("frame-src 'none'");
+    expect(directive(csp, 'child-src')).toBe("child-src 'none'");
+    expect(directive(csp, 'manifest-src')).toBe("manifest-src 'self'");
   });
 
   it('reports to the same-origin relay the Reporting-Endpoints header names', () => {

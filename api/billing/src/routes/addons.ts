@@ -552,7 +552,7 @@ export function createAddonRoutes(): Router {
     // settle. Matters most on the free (developer) tier, which may have no card
     // yet. Providers that don't manage cards (stub) expose no check → allowed.
     const currentQty = current.find((a) => a.bundleId === bundleId)?.quantity ?? 0;
-    const unitPrice = subscription.interval === 'annual' ? bundle.prices.annual : bundle.prices.monthly;
+    const unitPrice = priceForInterval(bundle.prices, subscription.interval);
     if (qty > currentQty && unitPrice > 0) {
       const provider = getPaymentProvider();
       const chargeable = provider.hasPaymentMethod
@@ -590,8 +590,13 @@ export function createAddonRoutes(): Router {
     // Credit an open offer, if this purchase plausibly answers one.
     // The purchase routes are the ONLY place a conversion is observable — an
     // offer records what we said, not what they then did — and it is best
-    // effort: a measurement row must never fail a completed purchase.
-    void attributeConversion(orgId, { kind: 'bundle', sku: bundleId });
+    // effort: a measurement row must never fail a completed purchase. Only a
+    // PAID INCREASE is a purchase: a decrease (this route sets the resulting
+    // quantity, so "reduce a pack" lands here too) or a free bundle is not a
+    // conversion, and crediting it would inflate the lift.
+    if (qty > currentQty && unitPrice > 0) {
+      void attributeConversion(orgId, { kind: 'bundle', sku: bundleId });
+    }
 
     // A combo can end even on an ADD when the new packing drops a lower-value combo
     // that shared a member. Record combo_expired for any combo the change lost.
@@ -611,6 +616,10 @@ export function createAddonRoutes(): Router {
   /**
    * POST /billing/subscriptions/:id/addons/basket — buy several add-ons as ONE
    * change.
+   *
+   * Each item's `quantity` is the RESULTING held quantity (it replaces the held
+   * one, as `applyAddon` does), not a number of packs to add; the payment gate
+   * and the provider's proration price only the increase over what is held.
    *
    * **Atomic because a half-applied basket must not be a reachable state.** A
    * compose offer is sized to the dimensions actually under pressure, so three
@@ -647,9 +656,9 @@ export function createAddonRoutes(): Router {
     const bundles = getBundleCatalog();
     const current = (subscription.addons ?? []) as Addon[];
     let next = current;
-    // The quantity each item will actually HOLD (a boolean bundle is always 1),
-    // which is what the payment gate below must compare against.
-    const appliedQty = new Map<string, number>();
+    // The quantity each item will actually HOLD (a boolean bundle is always 1)
+    // and its unit price, which is what the payment gate below compares against.
+    const applied = new Map<string, { qty: number; unitPrice: number }>();
     for (const item of items) {
       const resolved = resolvePurchasableBundle(bundles, item.bundleId, plan.tier);
       if ('error' in resolved) return sendError(res, 400, resolved.error, ErrorCode.VALIDATION_ERROR);
@@ -657,7 +666,7 @@ export function createAddonRoutes(): Router {
       const qty = bundle.stackable ? Math.max(1, Math.trunc(item.quantity)) : 1;
       const capError = bundleQuantityCapError(bundle, qty);
       if (capError) return sendError(res, 400, capError, ErrorCode.VALIDATION_ERROR);
-      appliedQty.set(item.bundleId, qty);
+      applied.set(item.bundleId, { qty, unitPrice: priceForInterval(bundle.prices, subscription.interval) });
       next = applyAddon(next, item.bundleId, qty);
     }
 
@@ -677,16 +686,12 @@ export function createAddonRoutes(): Router {
     // The payment gate, once, on whether the basket costs anything MORE than
     // what is held today. A basket of eight free bundles needs no card; a basket
     // with one paid increase does.
-    const priceOf = (bundleId: string) => {
-      const b = bundles.find((x) => x.id === bundleId);
-      if (!b) return 0;
-      return subscription.interval === 'annual' ? b.prices.annual : b.prices.monthly;
-    };
-    const increases = items.some((i) => {
-      const held = current.find((a) => a.bundleId === i.bundleId)?.quantity ?? 0;
-      return (appliedQty.get(i.bundleId) ?? 0) > held && priceOf(i.bundleId) > 0;
+    const heldQty = new Map(current.map((a) => [a.bundleId, a.quantity]));
+    const paidIncreases = items.filter((i) => {
+      const a = applied.get(i.bundleId);
+      return !!a && a.qty > (heldQty.get(i.bundleId) ?? 0) && a.unitPrice > 0;
     });
-    if (increases) {
+    if (paidIncreases.length > 0) {
       const provider = getPaymentProvider();
       const chargeable = provider.hasPaymentMethod
         ? await provider.hasPaymentMethod(subscription.externalCustomerId ?? '').catch(() => false)
@@ -719,7 +724,10 @@ export function createAddonRoutes(): Router {
     }
 
     logger.info('Add-on basket applied', { orgId, items: items.length });
-    void attributeConversion(orgId, { kind: 'bundle', sku: items.map((i) => i.bundleId).join(',') });
+    // Only the items the basket INCREASED at a price are a purchase; a basket
+    // that only lowers quantities (or adds free bundles) converts nothing.
+    const bought = paidIncreases.map((i) => i.bundleId);
+    if (bought.length > 0) void attributeConversion(orgId, { kind: 'bundle', sku: bought.join(',') });
 
     const delta = comboDelta(current, next, bundles, committed.interval);
     await recordLostCombos(orgId, delta.lostCombos, committed._id.toString(), req.user?.sub);

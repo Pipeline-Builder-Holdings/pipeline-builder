@@ -14,6 +14,7 @@ import { subscriptionService } from './subscription-service.js';
 import { validateRuleRegexPatterns } from '../engine/rule-operators.js';
 import { knownSetTags, unknownSetTag } from '../helpers/content-set-tags.js';
 import { notifyPublishedRuleChange } from '../helpers/rule-change-notifier.js';
+import { RULE_TARGET_SOURCES } from '../helpers/rule-target-sources.js';
 
 /**
  * A live catalog rule: published BY THE SYSTEM ORG. Every published-rule read
@@ -149,7 +150,7 @@ const logger = createLogger('compliance-rule-service');
  * per call, so concurrent mutations on the shared service never see each
  * other's state.
  */
-const previousStateCtx = new AsyncLocalStorage<{ id: string; previousState: unknown }>();
+const previousStateCtx = new AsyncLocalStorage<{ id: string; previousState: ComplianceRule | null }>();
 
 /** Shared `.catch` sink for the fire-and-forget side effects (cache /
  *  scan-trigger) in create/update/delete/restore. */
@@ -206,7 +207,7 @@ const RULE_TIMESTAMP_FIELDS = ['effectiveFrom', 'effectiveUntil', 'createdAt', '
  * Revive a subscription's `pinnedVersion` jsonb snapshot into rule-row shape.
  * JSON round-trips `Date` columns to strings, and the rule engine compares
  * `effectiveFrom`/`effectiveUntil` against a `Date` — a string compares as NaN
- * (always false), so a pinned rule's effective window was silently ignored.
+ * (always false), which would silently ignore a pinned rule's effective window.
  */
 function hydratePinnedSnapshot(pinned: Record<string, unknown>): Partial<ComplianceRule> {
   const out: Record<string, unknown> = { ...pinned };
@@ -697,22 +698,18 @@ export class ComplianceRuleService extends CrudService<
     orgId: string,
     limit: number,
   ): Promise<Array<{ id: string; name: string | null; raw: Record<string, unknown> }>> {
-    if (target === 'plugin') {
-      const rows = await withTenantTx(async (tx) => tx
-        .select()
-        .from(schema.plugin)
-        .where(and(eq(schema.plugin.isActive, true), eq(schema.plugin.orgId, orgId)))
-        .orderBy(asc(schema.plugin.id))
-        .limit(limit));
-      return rows.map((r: typeof schema.plugin.$inferSelect) => ({ id: r.id, name: r.name, raw: toComplianceAttributes(r) as Record<string, unknown> }));
-    }
+    const { table, nameColumn } = RULE_TARGET_SOURCES[target];
     const rows = await withTenantTx(async (tx) => tx
       .select()
-      .from(schema.pipeline)
-      .where(and(eq(schema.pipeline.isActive, true), eq(schema.pipeline.orgId, orgId)))
-      .orderBy(asc(schema.pipeline.id))
-      .limit(limit));
-    return rows.map((r: typeof schema.pipeline.$inferSelect) => ({ id: r.id, name: r.pipelineName, raw: toComplianceAttributes(r) as Record<string, unknown> }));
+      .from(table)
+      .where(and(eq(table.isActive, true), eq(table.orgId, orgId)))
+      .orderBy(asc(table.id))
+      .limit(limit)) as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      id: r.id as string,
+      name: typeof r[nameColumn] === 'string' ? r[nameColumn] : null,
+      raw: toComplianceAttributes(r) as Record<string, unknown>,
+    }));
   }
 
   /**
@@ -733,7 +730,7 @@ export class ComplianceRuleService extends CrudService<
       ruleId: entity.id,
       orgId: entity.orgId,
       changeType,
-      previousState: previousState as Record<string, unknown>,
+      previousState,
       changedBy: ctx.userId,
     });
   }
@@ -770,7 +767,7 @@ export class ComplianceRuleService extends CrudService<
         ruleId: id,
         orgId: tombstone.orgId,
         changeType: 'restored',
-        previousState: null as unknown as Record<string, unknown>,
+        previousState: null,
         changedBy: userId ?? SYSTEM_ACTOR_ID,
       });
     }

@@ -27,6 +27,7 @@ import {
   createLogger, createScheduler, type Scheduler, leaderLockKey,
   recordAudit, runWithAuditContext, SYSTEM_ACTOR_ID, SYSTEM_ORG_ID, type RemoteAuditAction,
 } from '@pipeline-builder/api-core';
+import type { OrgDataOwner } from './org-data-ownership.js';
 import { pipelineDataConfig } from '../config.js';
 import { runWithTenantContext } from '../database/tenancy.js';
 
@@ -48,12 +49,13 @@ export interface PurgeableEntity {
 }
 
 /**
- * The services that run a soft-delete purge. A closed union, not a `string`,
- * because the value becomes the LOCK KEY: two services passing the same string
- * would silently share one lock, and whichever lost it would simply never sweep —
- * a typo that stops a purge with no error anywhere.
+ * The services that run a soft-delete purge: every org-data owner but platform,
+ * which owns no soft-deleted rows. A closed union, not a `string`, because the
+ * value becomes the LOCK KEY: two services passing the same string would
+ * silently share one lock, and whichever lost it would simply never sweep — a
+ * typo that stops a purge with no error anywhere.
  */
-export type SoftDeleteSweepService = 'pipeline' | 'plugin' | 'message' | 'compliance' | 'ops-center' | 'reporting';
+export type SoftDeleteSweepService = Exclude<OrgDataOwner, 'platform'>;
 
 export interface SoftDeletePurgeOptions {
   /** Rows per batch per table (default 500). */

@@ -8,20 +8,22 @@ The Ask assistant: documentation-grounded how-to answers, and a tool-calling age
 - Runs the agent: diagnosis tools (pipeline runs, plugin builds, notification delivery, plugin installs, quota headroom, DORA drivers), a compliance dry-run, and `propose_*` tools that return reviewable drafts — new pipelines/plugins/templates, edits, install changes, compliance exemptions and allowlisted org settings. Nothing is written here; the user applies a draft through their own session.
 - Every agent tool forwards the CALLER's bearer token (plus a signed on-behalf marker so peers do not bill the hop as extra apiCalls), so the owning service re-checks permissions, tenancy, compliance and quota. The one exception is the instance-wide email switch, read on ask-agent's own service identity.
 - Meters AI spend: each turn resolves its model first, then reserves its `aiCalls` slot (the model's weight; nothing for a BYOK key, an impersonation session or a weight-0 model), keeps it once the request is sent to the provider (an abort, a timeout or a provider error afterwards does not refund) and refunds it only on a failure before the send. Secret values in tool results (pipeline `env`/`buildArgs`, source tokens, secret-named fields) never reach the model: they are replaced with `[REDACTED:<tag>]` placeholders, and an edit draft restores the real values behind them — a placeholder that matches no current secret, or a model-written value over an existing secret, declines the draft. Delegated and in-process generations pay their own slots, capped per turn.
-- Explains a self-hosted model that is off on its business-hours schedule instead of surfacing a raw connection error.
+- Explains a Platform model that is off on its schedule window instead of surfacing a raw connection error.
+- On aws/ec2, relays plugin's Platform-model Bedrock calls (plugin has no instance-metadata access) and signs them with its own role.
 
 ## Endpoints
 
-All routes require auth + org and any of `pipelines:read` / `plugins:read` / `templates:read`, are rate-limited per org, and meter one apiCall per 2xx.
+All `/ask-agent` routes require auth + org and any of `pipelines:read` / `plugins:read` / `templates:read`, are rate-limited per org, and meter one apiCall per 2xx.
 
 | Method | Path | Purpose |
 |--------|------|---------|
 | GET | `/ask-agent/providers` | Configured AI providers (`ai_generation`) |
-| GET | `/ask-agent/availability` | Whether the assistant can answer right now — a prediction, no provider is contacted (`ai_generation`) |
+| GET | `/ask-agent/availability` | Whether a turn naming no provider can be answered right now (the Platform model's window: `own-key-only` / `scheduled-off` with `requiresProvider`) — a prediction, no provider is contacted (`ai_generation`) |
 | POST | `/ask-agent/feedback` | Rate an answer, or count a help search that found nothing. No free text by construction |
 | POST | `/ask-agent` | Grounded how-to answer (`ai_generation`, org AI enabled) |
 | POST | `/ask-agent/stream` | The same, as SSE: `sources`, `token`…, `done` |
 | POST | `/ask-agent/agent/stream` | The agent turn as SSE: `token`, `tool-call`, `sources`, `proposal`, `done` |
+| POST | `/internal/bedrock/model/:modelId/:operation` | Internal, plugin only (`internal(plugin)`): the Platform model's Bedrock proxy on aws/ec2. Only `converse` / `converse-stream` for a profile in `AI_BEDROCK_PROFILES`, SigV4-signed with ask-agent's credentials |
 
 ## Configuration
 
@@ -32,9 +34,8 @@ All routes require auth + org and any of `pipelines:read` / `plugins:read` / `te
 | `ASK_MAX_TURN_GENERATIONS` | Charged generations one agent turn may start | `2` |
 | `ASK_HTTP_TIMEOUT_MS` | Timeout for an agent tool's downstream call (delegated generations get the AI budget plus a margin) | `30000` |
 | `ASK_DOCS_DIR` | Grounding corpus location | `./docs` |
-| `ASK_SCHEDULE_ENABLED` / `ASK_SCHEDULE_UP` / `ASK_SCHEDULE_DOWN` / `ASK_SCHEDULE_TIMEZONE` | The self-hosted model's business-hours schedule, used only to explain an outage | off / — / — / `America/New_York` |
 
-Provider keys, model selection and the AI request timeout come from `@pipeline-builder/ai-core`; service discovery, JWT and quota settings from the shared core packages.
+The Platform model (`PLATFORM_MODEL_*`, `AI_BEDROCK_PROFILES`), its schedule window and the AI request timeout come from `@pipeline-builder/ai-core`; service discovery, JWT and quota settings from the shared core packages.
 
 ## Development
 

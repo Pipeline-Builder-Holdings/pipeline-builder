@@ -20,12 +20,12 @@ import { Pagination } from '@/components/ui/Pagination';
 import { RelativeTime } from '@/components/ui/RelativeTime';
 import { ApiError } from '@/lib/api/errors';
 import { formatError } from '@/lib/constants';
-import { formatCents } from '@/lib/format';
+import { formatCents, formatDate } from '@/lib/format';
 import api from '@/lib/api';
 import type { Campaign } from '@/types';
 
 /**
- * Campaigns page (system admin only) — the identity a set of discount codes and
+ * Campaigns page (`billing:operate`) — the identity a set of discount codes and
  * promotions belongs to, with the budget, window and one-per-account rule that
  * cannot be expressed on an individual code.
  *
@@ -34,7 +34,10 @@ import type { Campaign } from '@/types';
  * an error banner the operator cannot act on — same as the Discounts page.
  */
 export default function CampaignsPage() {
-  const { accessDenied, isReady, isAuthenticated, can } = useAuthGuard();
+  const { accessDenied, isReady, can } = useAuthGuard();
+  // The page gate is `billing:operate`, so every viewer here holds it; `can()`
+  // is false only in a read-only session, where reads work and writes 403.
+  const canOperate = can('billing:operate');
   const toast = useToast();
   const [notEnabled, setNotEnabled] = useState(false);
 
@@ -64,7 +67,8 @@ export default function CampaignsPage() {
         throw err;
       }
     },
-    enabled: isAuthenticated && can('billing:operate'),
+    // Gated on the page's read gate, not `can()`: a read-only session may list.
+    enabled: isReady,
   });
 
   const [createOpen, setCreateOpen] = useState(false);
@@ -139,8 +143,8 @@ export default function CampaignsPage() {
       render: (c) => (
         <div className="flex flex-wrap gap-1">
           {c.exclusive && <Badge color="blue">One per account</Badge>}
-          {c.startsAt && <Badge color="gray">From {new Date(c.startsAt).toLocaleDateString()}</Badge>}
-          {c.endsAt && <Badge color="gray">Until {new Date(c.endsAt).toLocaleDateString()}</Badge>}
+          {c.startsAt && <Badge color="gray">From {formatDate(c.startsAt)}</Badge>}
+          {c.endsAt && <Badge color="gray">Until {formatDate(c.endsAt)}</Badge>}
           {!c.exclusive && !c.startsAt && !c.endsAt && <span className="text-fg-subtle">—</span>}
         </div>
       ),
@@ -155,7 +159,7 @@ export default function CampaignsPage() {
           <Button variant="ghost" size="sm" onClick={() => setEditTarget(c)} aria-label={`Inspect or edit campaign ${c.name}`}>
             <Pencil className="h-4 w-4" /> Details
           </Button>
-          {c.isActive && (
+          {c.isActive && canOperate && (
             <Button variant="ghost" size="sm" onClick={() => setEndTarget(c)} aria-label={`End campaign ${c.name}`}>
               <Ban className="h-4 w-4" /> End
             </Button>
@@ -163,7 +167,7 @@ export default function CampaignsPage() {
         </div>
       ),
     },
-  ], []);
+  ], [canOperate]);
 
   if (!isReady) return <LoadingPage />;
   if (accessDenied) return <AccessDenied denial={accessDenied} />;
@@ -173,7 +177,7 @@ export default function CampaignsPage() {
       title="Campaigns"
       subtitle="One budget, window and per-account rule across a set of discount codes"
       actions={
-        <Button onClick={() => setCreateOpen(true)} disabled={notEnabled}>
+        <Button onClick={() => setCreateOpen(true)} disabled={notEnabled} readOnly={!canOperate}>
           <Plus className="h-4 w-4" /> Create campaign
         </Button>
       }
@@ -232,6 +236,7 @@ export default function CampaignsPage() {
       {editTarget && (
         <EditCampaignModal
           campaign={editTarget}
+          readOnly={!canOperate}
           onClose={() => setEditTarget(null)}
           onSaved={() => {
             setEditTarget(null);

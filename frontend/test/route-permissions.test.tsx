@@ -51,6 +51,7 @@ import { resolveViewGate } from '../src/lib/page-access';
 import { FEATURE_GATES } from '../src/lib/feature-gates';
 import { ALL_FEATURE_FLAGS, type FeatureFlag } from '../src/lib/feature-flags';
 import { at } from './helpers/at';
+import { platformAvailable } from './helpers/aiProviderFixtures';
 
 // ── The page shell every dashboard page needs ──────────────────────────────
 // Deliberately uniform, so a control's row supplies only the API payloads and
@@ -77,7 +78,7 @@ jest.mock('@/hooks/useFeatures', () => ({
     isEnabled: () => (globalThis as unknown as { __pbEntitled: boolean }).__pbEntitled !== false,
     isLoaded: true, isSuperAdmin: false, features: [],
     supportAlias: 'support@pipeline.test', supportAliases: ['support@pipeline.test'],
-    deployTarget: 'local', tierPresets: undefined,
+    deployTarget: 'local', tierPresets: undefined, askAgentEnabled: true,
   }),
 }));
 // Billing probes a module-level `/config` endpoint outside the API client; the
@@ -357,6 +358,11 @@ const SSO_CONFIG = {
   allowedEmailDomains: [], issuer: 'https://idp.test', clientId: 'cid',
 };
 const API_DEFAULTS: Record<string, unknown> = {
+  // The Platform model, available: THE default in every AI picker,
+  // so the Ask panel and the AI tabs can send without a pick.
+  getAskProviders: platformAvailable().data,
+  getAIProviders: platformAvailable().data,
+  getPluginAIProviders: platformAvailable().data,
   listPipelines: { pipelines: [], pagination: EMPTY_PAGE },
   listAllPipelines: { pipelines: [], pagination: EMPTY_PAGE },
   listPlugins: { plugins: [], pagination: EMPTY_PAGE },
@@ -758,6 +764,20 @@ const CONTROLS: Control[] = [
     // 404), so a tenant sees and retries only its own.
     permissions: ['plugins:write'],
     routes: ['plugin POST /plugins/queue/failed/:jobId/retry', 'plugin DELETE /plugins/queue/failed/:jobId', 'plugin POST /plugins/queue/dlq/:jobId/replay'],
+    behaviour: {
+      mount: page('../pages/dashboard/plugins'),
+      find: byRole('tab', /^builds$/i),
+    },
+  },
+  {
+    control: 'Cancel one of the org\'s queued or running plugin builds',
+    file: 'pages/dashboard/plugins.tsx',
+    // The Active builds section of the same Builds tab (OrgFailedBuildsPanel
+    // renders ActiveBuildsSection), so the same plugins:write gate; the server
+    // scopes the cancel to the caller's own org's builds like retry.
+    gateFiles: ['src/components/plugin/OrgFailedBuildsPanel.tsx', 'src/components/plugin/ActiveBuildsSection.tsx'],
+    permissions: ['plugins:write'],
+    routes: ['plugin POST /plugins/queue/:jobId/cancel'],
     behaviour: {
       mount: page('../pages/dashboard/plugins'),
       find: byRole('tab', /^builds$/i),
@@ -3214,7 +3234,7 @@ const ROUTE_DISPOSITIONS: Record<string, Disposition> = {
   'pipeline POST /pipelines/generate/missing-plugins': {
     category: 'same-control',
     coveredBy: 'Generate a plugin with AI (AI Builder tab)',
-    why: '"Create N placeholder plugins" in the Referenced plugins panel of the pipeline Git URL tab (src/components/pipeline/AnalysisResultPanel.tsx MissingPluginsPanel, api.createMissingPlugins) — the explicit confirmation of a from-URL generation\'s missing-plugins proposal. Disabled with a reason unless can(\'plugins:write\'), the gate of the AI Builder row; no AI call, and each plugin is created through the plugin service as the user (audited plugin.deploy).',
+    why: '"Create N placeholder plugins" in the Referenced plugins panel of the pipeline Git URL and Prompt tabs (src/components/pipeline/AnalysisResultPanel.tsx MissingPluginsPanel; useRepoAnalysis and useMissingPluginProposal call api.createMissingPlugins) — the explicit confirmation of a generation\'s missing-plugins proposal. Disabled with a reason unless can(\'plugins:write\'), the gate of the AI Builder row; no AI call, and each plugin is created through the plugin service as the user (audited plugin.deploy).',
   },
   'pipeline POST /pipelines/plugin-upgrades/apply': {
     category: 'same-control',
@@ -3315,6 +3335,10 @@ const ROUTE_DISPOSITIONS: Record<string, Disposition> = {
     category: 'pre-session',
     why: 'Anonymous plugin submission: the not-signed-in submit and verify pages (src/lib/api/domains/plugin-submissions.ts) drive them with a proof-of-work and a magic link; there is no session, so no permission applies. Quarantine only — nothing is published without the two-person console decision.',
   }),
+  'ops-center POST /observability/alert-destinations/verify': {
+    category: 'pre-session',
+    why: 'The not-signed-in /alerts/confirm page (pages/alerts/confirm.tsx via src/lib/api/domains/alert-confirm.ts) POSTs the emailed single-use token only on its Confirm button; the address\'s owner may have no account, so no permission applies. Audited alert.destination.verify.',
+  },
   'plugin POST /public/plugin-security-notifications/confirm': {
     category: 'pre-session',
     why: 'The not-signed-in /notifications/confirm page (pages/notifications/confirm.tsx via src/lib/api/domains/plugin-security.ts) POSTs the emailed single-use token only on its Confirm button; the address\'s owner may have no account, so no permission applies.',
@@ -3485,6 +3509,7 @@ const ROUTE_DISPOSITIONS: Record<string, Disposition> = {
   'quota POST /quotas/internal/orgs/:orgId/purge': { category: 'machine-only', why: 'Internal route (callers: platform): the cascade outbox\'s org-purge leg (drops the org\'s quota document); no user token is admitted, and no person should drop a live org\'s enforcement record.' },
   'billing POST /billing/internal/orgs/:orgId/purge': { category: 'machine-only', why: 'Internal route (callers: platform): the cascade outbox\'s org-purge leg (provider-cancels, then drops, the org\'s subscriptions + billing events); no user token is admitted. The admin page\'s "Purge" is the separate `DELETE /billing/subscriptions/by-org/:orgId`.' },
   'ops-center POST /ops/internal/orgs/:orgId/purge': { category: 'machine-only', why: 'Internal route (callers: platform): the cascade outbox\'s org-purge leg (dashboards, alert rules/destinations); no user token is admitted, and nginx does not proxy /ops at all.' },
+  'ask-agent POST /internal/bedrock/model/:modelId/:operation': { category: 'machine-only', why: 'Internal route (callers: plugin): the Platform model on Amazon Bedrock for plugin on aws/ec2, which has no AWS credentials of its own — only converse / converse-stream for a profile ask-agent\'s own Platform model offers, SigV4-signed with ask-agent\'s credentials; no user token is admitted.' },
   'platform POST /internal/ops/audit-activity': { category: 'machine-only', why: 'Internal route (callers: ops-center): a READ on POST — one audit-trail aggregation for an Audit Activity panel, scoped to the identity ops-center verified; no user token is admitted.' },
   ...group('platform', [
     'POST /audit/events',
@@ -3525,10 +3550,27 @@ const ROUTE_DISPOSITIONS: Record<string, Disposition> = {
     category: 'sysadmin-console',
     why: 'The do-not-offer list, the "Evaluate now" trigger and the "Recall recent offers" control on pages/dashboard/admin/offers.tsx (setOfferExclusion / clearOfferExclusion / triggerOffer / withdrawOffers), all rendered only when the viewer holds subscriptions:manage — the system-org gate the routes enforce. The trigger runs the same decision the cycle runs and can answer "no offer"; it never forces one. The recall is bounded to a window and touches only unanswered offers.',
   }),
-  ...group('billing', ['GET /billing/admin/offers', 'GET /billing/admin/offers/exclusions'], {
+  ...group('billing', ['GET /billing/admin/offers', 'GET /billing/admin/offers/exclusions', 'GET /billing/admin/offers/summary'], {
     category: 'sysadmin-console',
-    why: 'listAdminOffers and listOfferExclusions in pages/dashboard/admin/offers.tsx — the Offers tab of Billing admin, both behind subscriptions:read.',
+    why: 'listAdminOffers, getAdminOfferSummary and listOfferExclusions in pages/dashboard/admin/offers.tsx — the Offers tab of Billing admin, all behind subscriptions:read.',
   }),
+  'billing POST /billing/offers/unsubscribe': {
+    category: 'external-callback',
+    why: 'RFC 8058 one-click unsubscribe from an offer EMAIL: the mail client posts the List-Unsubscribe URL with no session, so no permission applies. A random single-account token stored hashed on the offer row is the authorization; it can only switch the account\'s offers OFF. No UI calls it.',
+  },
+  'message POST /messages/internal/offers/notices/recall': {
+    category: 'machine-only',
+    why: 'Internal route (callers: billing): deletes the unread inbox notice of an offer that was withdrawn or expired — only system-authored notification rows it names by id, and only those with no replies. No user token is admitted and no UI calls it.',
+  },
+  'quota POST /quotas/internal/:orgId/offers-opt-out': {
+    category: 'machine-only',
+    why: 'Internal route (callers: billing): an offer email\'s one-click unsubscribe switches the account\'s offersEnabled OFF here (never on). Audited quota.notice_settings.update with via: email-unsubscribe. No user token is admitted.',
+  },
+  'quota POST /quotas/:orgId/notice-webhook-secret': {
+    category: 'same-control',
+    coveredBy: 'Add / remove a billing add-on',
+    why: '"Rotate signing secret" in src/components/quotas/QuotaNoticeSettingsCard.tsx (api.rotateQuotaWebhookSecret), rendered beside the webhook Save under the same `billing:manage`-on-a-ROOT gate as PUT notice-settings. Audited quota.notice_settings.update.',
+  },
   'message GET /messages/internal/offers/frustration/:orgId': {
     category: 'machine-only',
     why: 'Internal route (callers: billing): the derived expansion-offers frustration signal (api/billing/src/helpers/downstream-client.ts → fetchFrustrationSignal). No user token is admitted, and no UI reads it — the route exists so support-case TEXT never leaves the message service; only a boolean and a confidence cross the boundary.',
@@ -3852,10 +3894,13 @@ const ROUTE_DISPOSITIONS: Record<string, Disposition> = {
     coveredBy: 'Create / edit a custom dashboard',
     why: 'Save on pages/dashboard/observability/[id]/edit.tsx (`disabled={!can(\'dashboards:write\')}`) and Delete on [id].tsx. The route table shows no permission because the gate is deliberately in the HANDLER: `dashboardService.canWrite` is dynamic — it also admits the dashboard\'s own creator — so it cannot move to a route middleware (platform/src/routes/dashboards.ts says so).',
   }),
-  ...group('ops-center', ['POST /observability/silences', 'DELETE /observability/silences/:id', 'POST /observability/alert-destinations/:id/test'], {
+  ...group('ops-center', [
+    'POST /observability/silences', 'DELETE /observability/silences/:id', 'POST /observability/alert-destinations/:id/test',
+    'POST /observability/alert-destinations/:id/verify/resend', 'POST /observability/alert-destinations/:id/signing-secret/rotate',
+  ], {
     category: 'same-control',
     coveredBy: 'Create / edit / delete an alert rule',
-    why: '"Silence" / "Expire" on pages/dashboard/observability/alerts.tsx and "Send test" on the destinations row, each wrapped in `canWrite = can(\'observability:write\')` — the same gate the mapped row proves.',
+    why: '"Silence" / "Expire" on pages/dashboard/observability/alerts.tsx, and "Send test" / "Resend confirmation" / "Rotate secret" on the destinations row, each wrapped in `canWrite = can(\'observability:write\')` — the same gate the mapped row proves.',
   }),
   ...group('platform', [
     'POST /organization/:id/support-contacts', 'DELETE /organization/:id/support-contacts/:userId',
@@ -3876,6 +3921,7 @@ const ROUTE_DISPOSITIONS: Record<string, Disposition> = {
   }),
   'platform PATCH /organization/:id/domains/:domainId/team-sharing': { category: 'same-control', coveredBy: 'Edit organization identity / AI settings', why: 'The per-row "Share with teams" switch in src/components/settings/DomainJoinSettings.tsx (setOrgDomainSharing), shown only on a ROOT org\'s verified domains. Same mount site as the rest of that card — `{canSeeOrgSettings && …}` in pages/dashboard/settings.tsx, the org_settings:write gate the mapped row renders with and without; the switch opens a StepUpModal and the PATCH carries its token (never replayed by the global dialog).' },
   'platform PUT /organization/ai-config': { category: 'same-control', coveredBy: 'Edit organization identity / AI settings', why: 'src/components/settings/AIProviderConfig.tsx, mounted with `canEdit={can(\'org_settings:write\')}`: the provider-key add/update/remove AND the org\'s "AI features" switch (aiEnabled), which is disabled without that permission. Every write is additionally step-up gated (StepUpModal before the PUT).' },
+  'platform POST /organization/ai-config/test': { category: 'same-control', coveredBy: 'Edit organization identity / AI settings', why: 'src/components/settings/AIProviderConfig.tsx: the per-key "Test key" button and the automatic test before Add/Update, all rendered only when `canEdit` (= `can(\'org_settings:write\')`, the route\'s own permission). Stores nothing, so no step-up.' },
   'platform PATCH /organization/:id/transfer-owner': { category: 'same-control', coveredBy: "Change a member's role / remove a member", why: 'Transfer ownership on the Members page; owner-gated + step-up on an MFA-grade session.' },
   ...group('pipeline', ['POST /pipelines/registry', 'DELETE /pipelines/registry/:id'], {
     category: 'same-control',
@@ -3892,7 +3938,7 @@ const ROUTE_DISPOSITIONS: Record<string, Disposition> = {
       + '(src/components/ask/AskPanel.tsx) and the automatic help-search-miss count '
       + '(src/lib/help/use-search-miss.ts, used by the panel\'s topics view and the Help page). '
       + 'Deliberately carries NO feature gate while the launcher does: a reader on a '
-      + 'help-topics deployment, or an org without ai_generation, is exactly whose unmet '
+      + 'deployment with ASK_AGENT_ENABLED=false (help topics only), or an org without ai_generation, is exactly whose unmet '
       + 'searches it exists to count. Nothing is bypassed — a rating can only follow a turn '
       + 'that was itself gated, and requireAskAccess still applies.',
     coveredBy: 'Ask assistant (AI Q&A launcher)',
@@ -4603,7 +4649,7 @@ describe('MFA refusals are handled app-wide', () => {
     const read = (f: string) => readFileSync(resolve(dir, f), 'utf8');
     expect(readdirSync(dir).filter((f) => /\bfetch\(/.test(read(f)))).toEqual([]);
     expect(readdirSync(dir).filter((f) => read(f).includes("from '../anonymous'")).sort())
-      .toEqual(['passkey-telemetry.ts', 'plugin-security.ts', 'plugin-submissions.ts', 'stakeholder-reports-public.ts']);
+      .toEqual(['alert-confirm.ts', 'passkey-telemetry.ts', 'plugin-security.ts', 'plugin-submissions.ts', 'stakeholder-reports-public.ts']);
   });
 });
 
@@ -4618,6 +4664,9 @@ const CONDITIONAL_STEP_UP_CONTROLS: Record<string, { file: string; when: string 
   'platform PATCH /user/profile': { file: 'pages/dashboard/settings.tsx', when: 'changes the sign-in email' },
   'platform POST /user/generate-token': { file: 'pages/dashboard/security.tsx', when: 'opens a new machine credential' },
   'platform POST /users': { file: 'pages/dashboard/users.tsx', when: 'creates a platform super-admin' },
+  // Run GC's real sweep: any factor will do, so the control hands the refusal to the
+  // global step-up dialog (useMutation `onStepUpResumed`) after its own in-app confirm.
+  'image-registry POST /api/admin/gc': { file: 'src/components/registry/RegistryGcModal.tsx', when: 'it runs a real sweep, not a dry run' },
 };
 
 describe('conditional step-ups are handled by the control that sends them', () => {
@@ -4631,7 +4680,11 @@ describe('conditional step-ups are handled by the control that sends them', () =
     const gate = entry.conditionalGates.find((c) => c.stepUp && c.when === when);
     expect({ route, when, onTable: !!gate }).toEqual({ route, when, onTable: true });
     const source = readFileSync(resolve(FRONTEND_DIR, file), 'utf8');
-    expect({ file, handlesStepUp: source.includes('StepUpModal') }).toEqual({ file, handlesStepUp: true });
+    // Asked for in place (StepUpModal), or — only when any factor will do — handed to
+    // the global step-up dialog and resumed by the control (useMutation onStepUpResumed).
+    const anyFactor = !!gate && gate.stepUpMethods.length === 0;
+    const handlesStepUp = source.includes('StepUpModal') || (anyFactor && source.includes('onStepUpResumed'));
+    expect({ file, handlesStepUp }).toEqual({ file, handlesStepUp: true });
     if (gate && gate.stepUpMethods.length > 0) {
       expect({ file, asksForStrongFactor: source.includes('requireStrongFactor') })
         .toEqual({ file, asksForStrongFactor: true });

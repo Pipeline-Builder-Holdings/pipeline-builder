@@ -37,6 +37,7 @@ import { invalidate } from '@/lib/api-cache';
 import { ALL_TIER_KEYS, getTierMeta } from '@/lib/tiers';
 import { Organization, type PlanTier } from '@/types';
 import type { OrganizationListItem } from '@/lib/api/domains/organizations-lifecycle';
+import { adminOrgHref } from '@/lib/admin-org-href';
 
 /**
  * Trash / "Deleted items" resources exposed in the admin restore view. Keys are
@@ -253,7 +254,7 @@ export default function OrganizationsPage() {
           // actions are moot on a tombstoned org).
           <div className="flex justify-end gap-3">
             <Link
-              href={`/dashboard/admin/orgs/${org.id}`}
+              href={adminOrgHref(org.id)}
               className="action-link inline-flex items-center gap-1"
               title="Open org details"
             >
@@ -281,7 +282,7 @@ export default function OrganizationsPage() {
           // so the row reads cleanly.
           <div className="flex justify-end items-center gap-2">
             <Link
-              href={`/dashboard/admin/orgs/${org.id}`}
+              href={adminOrgHref(org.id)}
               className="action-link inline-flex items-center gap-1"
               title="Open org details"
             >
@@ -315,7 +316,9 @@ export default function OrganizationsPage() {
     <DashboardLayout
       title="Organizations"
       subtitle="Manage organizations and access"
-      titleExtra={<Badge color="red">System Admin</Badge>}
+      // A scope fact, not a role label: `orgs:read` (Support Agent, Console
+      // Administrator…) reaches this page, not only a system admin.
+      titleExtra={<Badge color="red">All organizations</Badge>}
       actions={
         // `POST /organization` is `org_settings:write`; reaching this page is
         // only `orgs:read`, so the read-only job Roles see the action locked.
@@ -329,7 +332,7 @@ export default function OrganizationsPage() {
     >
       <ErrorAlert message={list.error} onRetry={list.refresh} onDismiss={() => list.setError(null)} />
 
-      <TabBar items={PAGE_TABS} activeId={tab} onSelect={(id) => setTab(id as PageTab)} />
+      <TabBar ariaLabel="Organization admin views" items={PAGE_TABS} activeId={tab} onSelect={(id) => setTab(id as PageTab)} />
 
       {tab === 'sso' ? (
         // The fleet SSO roster reads `GET /admin/org-idp`, which is

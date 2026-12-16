@@ -7,8 +7,6 @@ import {
   asPromptData,
   cachedSystemPrompt,
   getAvailableProviders,
-  getProviderModels,
-  modelContextWindow,
   outputFailure,
   streamText,
   tokenUsage,
@@ -21,7 +19,7 @@ import { z } from 'zod';
 
 import type { SimilarPlugin } from '../helpers/similar-plugins.js';
 
-export { getAvailableProviders, getProviderModels };
+export { getAvailableProviders };
 
 const logger = createLogger('ai-plugin-generation');
 
@@ -61,28 +59,24 @@ export interface PluginGenerationRequest {
 
 /** HOW one generation call runs: on which resolved model, under which signal. */
 export interface PluginGenerationCall {
-  /** The selection serving this attempt (`resolveOrgModelSelection`, or a failover's). */
+  /** The selection serving this call (`resolveOrgModelSelection`). */
   selection: ResolvedModelSelection;
   /** The request's own signal (client disconnect); the per-call timeout is added to it. */
-  signal?: AbortSignal;
-  /**
-   * Called once, on the provider's FIRST response chunk. Gates platform failover
-   * only (an attempt that already streamed output is never re-run elsewhere); the
-   * `aiCalls` slot was already consumed when the request was sent.
+  signal?: AbortSignal; /**
+   * Handed the call's usage promise as soon as the call starts, so a failure or
+   * an abort still settles with the tokens spent (`AiGenerationRun.trackUsage`).
    */
-  onProviderResponse?: () => void;
+  onUsage?: (usage: PromiseLike<GenerationUsage>) => void;
 }
 
-/** Which provider/model actually served a generation (after org-key selection and any failover). */
-export interface ServedBy {
+/** Which provider/model served a generation. */
+interface ServedBy {
   provider: string;
   model: string;
-  /** Set when a platform failover answered: the provider originally resolved. */
-  fallbackFrom?: string;
 }
 
 /** Token usage of one generation, as returned to the client. */
-export type GenerationUsage = AITokenUsage & { totalTokens: number };
+type GenerationUsage = AITokenUsage & { totalTokens: number };
 
 /** Who served a generation, what it cost, and which prompt ran — returned with every result. */
 export interface GenerationProvenance {
@@ -256,7 +250,7 @@ For a "Python test plugin":
 - Dockerfile: \`FROM ${baseImage('python')}\`, \`RUN pip install --no-cache-dir pytest==8.3.3\`, \`WORKDIR /app\`, \`USER 1000:1000\``;
 
 /** The system messages for one generation: the cacheable static prompt, then (when any) the similar plugins. */
-export function buildSystemMessages(similar?: readonly SimilarPlugin[]): SystemModelMessage[] {
+function buildSystemMessages(similar?: readonly SimilarPlugin[]): SystemModelMessage[] {
   const section = buildSimilarPluginsSection(similar);
   return [
     cachedSystemPrompt(STATIC_SYSTEM_PROMPT),
@@ -273,7 +267,7 @@ export function buildSystemMessages(similar?: readonly SimilarPlugin[]): SystemM
  * `done` frame go through here, so a client can't see the same generation
  * described two different ways depending on which route produced it.
  */
-export function toPluginGenerationResult(output: z.infer<typeof PluginGenerationSchema>): PluginGenerationResult {
+function toPluginGenerationResult(output: z.infer<typeof PluginGenerationSchema>): PluginGenerationResult {
   const { dockerfile, ...config } = output;
   return {
     config: {
@@ -328,19 +322,14 @@ function withTotal(usage: AITokenUsage): GenerationUsage {
  */
 export function streamPluginConfig(request: PluginGenerationRequest, call: PluginGenerationCall): StreamingPluginGenerationResult {
   const { selection } = call;
-  const servedBy: ServedBy = {
-    provider: selection.provider,
-    model: selection.modelId,
-    ...(selection.fallbackFrom ? { fallbackFrom: selection.fallbackFrom } : {}),
-  };
+  const servedBy: ServedBy = { provider: selection.provider, model: selection.modelId };
 
-  // The SERVED provider/model (after org-key selection and failover), never the requested one.
+  // The SERVED provider/model and whose key pays, never the requested one.
   logger.info('Generating plugin config via AI', {
     orgId: request.orgId,
     provider: servedBy.provider,
     model: servedBy.model,
     keySource: selection.keySource,
-    ...(servedBy.fallbackFrom ? { fallbackFrom: servedBy.fallbackFrom } : {}),
     promptLength: request.prompt.length,
     promptVersion: PLUGIN_PROMPT_VERSION,
   });
@@ -351,21 +340,14 @@ export function streamPluginConfig(request: PluginGenerationRequest, call: Plugi
     provider: selection.provider,
     model: selection.modelId,
     format: 'plugin',
-    contextWindow: modelContextWindow(selection.provider),
   };
   let failure: unknown;
-  let responded = false;
   const result = streamText({
     model: selection.model,
     system: buildSystemMessages(request.similarPlugins),
     prompt: request.prompt,
     output: Output.object({ schema: PluginGenerationSchema }),
     ...aiCallSettings({ selection, signal: call.signal, temperature: PLUGIN_TEMPERATURE }),
-    onChunk: () => {
-      if (responded) return;
-      responded = true;
-      call.onProviderResponse?.();
-    },
     onError: ({ error }) => { failure = outputFailure(error, failureContext) ?? error; },
   });
 
@@ -380,10 +362,13 @@ export function streamPluginConfig(request: PluginGenerationRequest, call: Plugi
   // surfacing as an unhandled one (the route's own await still sees it).
   final.catch(() => undefined);
 
+  const usage = Promise.resolve(result.totalUsage).then((u) => withTotal(tokenUsage(u)), () => withTotal(tokenUsage(undefined)));
+  call.onUsage?.(usage);
+
   return {
     partialOutputStream: surfacingErrors(result.partialOutputStream as AsyncIterable<Record<string, unknown>>, () => failure),
     final,
-    usage: Promise.resolve(result.totalUsage).then((u) => withTotal(tokenUsage(u)), () => withTotal(tokenUsage(undefined))),
+    usage,
     servedBy,
     promptVersion: PLUGIN_PROMPT_VERSION,
   };
@@ -394,8 +379,7 @@ export function streamPluginConfig(request: PluginGenerationRequest, call: Plugi
 /**
  * Generate a plugin configuration from a natural language description (the JSON
  * route). Built on the stream rather than a one-shot `generateText`, so the JSON
- * and SSE routes share one path and the same first-response signal that gates
- * failover. The generated Dockerfile is checked
+ * and SSE routes share one path. The generated Dockerfile is checked
  * against the catalog's rules; violations are returned in `dockerfileViolations`.
  *
  * @throws AIEmptyOutputError if the provider responded but produced no config
@@ -406,7 +390,7 @@ export async function generatePluginConfig(
 ): Promise<PluginGenerationResult & GenerationProvenance> {
   const stream = streamPluginConfig(request, call);
   for await (const _partial of stream.partialOutputStream) {
-    // Drained only for the first-response signal and error surfacing.
+    // Drained only for error surfacing; the final output is read below.
   }
   const result = await stream.final;
   if (!result) {

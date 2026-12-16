@@ -1,9 +1,9 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// Filter / refresh / skeleton / empty / error / "Load more" affordances are
-// now provided by <ResourceList> (src/components/ui/ResourceList.tsx). This
-// file only owns the grouped-namespace body + keyboard-nav imperative handle.
+// The filter, refresh, skeleton, empty, error and "Load more" affordances come
+// from <ResourceList>; this file owns the grouped-namespace body and the
+// keyboard-nav imperative handle.
 
 import { forwardRef, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { ChevronRight, ChevronDown, Boxes, Trash2 } from 'lucide-react';
@@ -71,10 +71,8 @@ export const RepositoryList = forwardRef<RepositoryListHandle, RepositoryListPro
   function isOpen(ns: string) { return !!filter || !collapsed.has(ns); }
 
   // Flat list of currently-visible repos — used to step the selection by
-  // keyboard. The open-test is inlined rather than calling `isOpen`: a function
-  // declared in the component body gets a new identity every render, so
-  // depending on it would recompute this memo every time — and NOT depending on
-  // it is what needed a suppression here.
+  // keyboard. The open-test is inlined rather than calling `isOpen`, whose
+  // identity changes every render and would recompute this memo each time.
   const visibleRepoNames = useMemo(
     () => filteredGroups.flatMap((g) => (!!filter || !collapsed.has(g.namespace) ? g.repos.map((r) => r.name) : [])),
     [filteredGroups, filter, collapsed],

@@ -104,9 +104,26 @@ spec:
             # Credentials (DB_PASSWORD, MONGODB_URI, API keys, …) split out of app-env.
             - secretRef:
                 name: app-secrets
+            # Platform model settings: offers sentiment runs on the Platform model
+            # as internal platform usage. message holds no AWS credentials: it
+            # calls Bedrock through ask-agent's Bedrock proxy.
+            - configMapRef:
+                name: platform-model-env
+            # message's own (last): OFFERS_SENTIMENT_* and, with the Platform
+            # model on, PLATFORM_MODEL_BEDROCK_PROXY_URL (ask-agent /internal/bedrock).
+            - configMapRef:
+                name: platform-model-message-env
           env:
             - name: SERVICE_NAME
               value: "message"
+            # No AWS credentials in message, whatever app-env/app-secrets carry:
+            # Bedrock goes through ask-agent's proxy.
+            - name: AWS_ACCESS_KEY_ID
+              value: ""
+            - name: AWS_SECRET_ACCESS_KEY
+              value: ""
+            - name: AWS_SESSION_TOKEN
+              value: ""
             - name: SUPPORT_ALIASES
               value: "support@pipeline-builder,help@pipeline-builder"
             # Message attachments — S3-compatible object storage (RustFS).

@@ -6,14 +6,16 @@
  * plugin generation, report summaries).
  *
  * The backend already answers with a sentence of its own (`handleAIError` never
- * forwards a provider's raw error body), so this only adds the two things a
- * generic `formatError` cannot: a busy provider's wait time ("retry in N s",
- * from its `Retry-After`), the org's AI switch being off, a member's share of
- * the org's AI calls being used up, and a model answer that was not usable. An org quota refusal is
- * not handled here — `QuotaExceededError` raises the global notice already.
+ * forwards a provider's raw error body), so this only adds what a generic
+ * `formatError` cannot: a busy provider's wait time ("retry in N s", from its
+ * `Retry-After`), the org's AI switch being off, a member's share of the org's
+ * AI calls or the org's token budget being used up, a model answer that was not
+ * usable, and the Platform model being unavailable (choose a provider and key).
+ * An org quota refusal is not handled here — `QuotaExceededError` raises the
+ * global notice already.
  */
 
-import type { StreamEvent } from '@/lib/api/client/stream';
+import { STREAM_TIMEOUT_CODE, STREAM_TRUNCATED_CODE, type StreamEvent } from '@/lib/api/client/stream';
 import { ApiError, QuotaExceededError } from '@/lib/api/errors';
 import { formatError } from '@/lib/constants';
 
@@ -43,6 +45,30 @@ const AI_TOKEN_BUDGET_CODE = 'AI_TOKEN_BUDGET_EXCEEDED';
  */
 const AI_OUTPUT_INVALID_CODE = 'AI_OUTPUT_INVALID';
 const AI_OUTPUT_INVALID_MESSAGE = 'The AI model\'s answer was not a usable result. Choose a larger or more capable model and try again.';
+
+/**
+ * A request named no provider while the Platform model cannot serve (disabled,
+ * or outside its window: `details.resumesAt`) — 409. There is no
+ * default then, so the user must choose a provider and key.
+ */
+const AI_PROVIDER_REQUIRED_CODE = 'AI_PROVIDER_REQUIRED';
+
+/** The Platform model was named outside its schedule window — 503, `details.resumesAt`. */
+const PLATFORM_MODEL_SCHEDULED_OFF_CODE = 'PLATFORM_MODEL_SCHEDULED_OFF';
+
+/** Ask was used outside its own schedule window (`ASK_AGENT_SCHEDULE_*`) — 503, `details.resumesAt`. */
+const ASK_SCHEDULED_OFF_CODE = 'ASK_SCHEDULED_OFF';
+
+/** "<What> is back <local time>.", from `details.resumesAt`; '' without one. */
+function backAt(err: ApiError, what = 'The platform model'): string {
+  const resumesAt = typeof err.details?.resumesAt === 'string' ? Date.parse(err.details.resumesAt) : NaN;
+  return Number.isFinite(resumesAt) ? ` ${what} is back ${new Date(resumesAt).toLocaleString()}.` : '';
+}
+
+/** True for a turn refused because Ask is outside its own schedule window. */
+export function isAskScheduledOffError(err: unknown): boolean {
+  return err instanceof ApiError && err.code === ASK_SCHEDULED_OFF_CODE;
+}
 
 /** True for a refusal because this member used up their share of the org's AI calls. */
 export function isAIMemberShareError(err: unknown): boolean {
@@ -78,7 +104,8 @@ export function isAIDisabledError(err: unknown): boolean {
  * that arrives mid-stream reads exactly like one that arrived as an HTTP status.
  */
 export function streamEventError(event: StreamEvent, fallback = 'The AI request failed'): ApiError {
-  const error = new ApiError(event.message || fallback, event.status ?? 500, event.code);
+  const details = event.details && typeof event.details === 'object' ? event.details as Record<string, unknown> : undefined;
+  const error = new ApiError(event.message || fallback, event.status ?? 500, event.code, details);
   if (typeof event.retryAfterSeconds === 'number') error.retryAfter = event.retryAfterSeconds;
   return error;
 }
@@ -92,8 +119,27 @@ export function streamEventError(event: StreamEvent, fallback = 'The AI request 
  */
 export function formatAIError(err: unknown, fallback: string): string {
   if (isAIDisabledError(err)) return AI_DISABLED_MESSAGE;
+  // The client gave up on a stream that went quiet, or the connection was cut
+  // before the answer finished: the request itself may well work a second time.
+  if (err instanceof ApiError && err.code === STREAM_TIMEOUT_CODE) return 'The assistant stopped responding. Try again.';
+  if (err instanceof ApiError && err.code === STREAM_TRUNCATED_CODE) return 'The answer was cut off before it finished. Try again.';
   if (isAIMemberShareError(err)) return memberShareMessage(err as ApiError);
   if (err instanceof ApiError && err.code === AI_OUTPUT_INVALID_CODE) return err.message || AI_OUTPUT_INVALID_MESSAGE;
+  if (err instanceof ApiError && err.code === AI_PROVIDER_REQUIRED_CODE) {
+    return err.message || `Choose an AI provider and key.${backAt(err)}`;
+  }
+  // Not a busy provider: "try again in a moment" would be wrong until the window
+  // reopens, and a BYOK provider works meanwhile.
+  // Ask itself is off: no provider or key opens it, and retrying will not help
+  // until the window reopens — so neither is suggested.
+  if (err instanceof ApiError && err.code === ASK_SCHEDULED_OFF_CODE) {
+    const base = err.message || `Ask is off right now.${backAt(err, 'Ask')}`;
+    return /[.!?]$/.test(base) ? base : `${base}.`;
+  }
+  if (err instanceof ApiError && err.code === PLATFORM_MODEL_SCHEDULED_OFF_CODE) {
+    const base = err.message || `The platform model is off right now.${backAt(err)}`;
+    return `${/[.!?]$/.test(base) ? base : `${base}.`} Choose an AI provider and key to continue now.`;
+  }
   // The server's sentence already says what was spent and who can raise it;
   // it must just not fall into the busy-provider branch below ("try again in a
   // moment" — it will not work again until the period resets).

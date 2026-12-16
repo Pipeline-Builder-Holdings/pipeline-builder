@@ -13,6 +13,7 @@
  * 400 is mapped onto the fields it names.
  */
 import { ApiError } from '@/lib/api/errors';
+import { isEmailShaped } from '@/lib/constants';
 import { PLUGIN_CATALOG_FIELDS, type PluginCatalogEdits, type PluginCatalogField } from '@/types';
 import type { SubmissionInspectResult } from '@/types/plugin-submissions';
 
@@ -84,9 +85,6 @@ export const initialSubmitFlowState: SubmitFlowState = {
   submissionId: null,
 };
 
-// Deliberately loose: the server validates properly. This only catches typos.
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
 /** Why a chosen file can't be submitted, or null. */
 export function fileProblem(file: File): string | null {
   if (!/\.zip$/i.test(file.name)) return 'Choose a .zip plugin package.';
@@ -100,7 +98,7 @@ export function formProblems(state: Pick<SubmitFlowState, 'email' | 'acceptTerms
   const errors: SubmissionFieldErrors = {};
   const email = state.email.trim();
   if (!email) errors.email = 'Enter the email address to confirm the submission with.';
-  else if (!EMAIL_RE.test(email)) errors.email = 'Enter a valid email address.';
+  else if (!isEmailShaped(email)) errors.email = 'Enter a valid email address.';
   if (!state.acceptTerms) errors.acceptTerms = 'Accept the submission terms to continue.';
   return errors;
 }

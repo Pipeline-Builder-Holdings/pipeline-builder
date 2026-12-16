@@ -57,6 +57,8 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
 }));
 
 jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', {
+  // The preview-impact limiters are built when the router is (pass-through here).
+  rateLimitByOrg: () => (_req: unknown, _res: unknown, next: () => void) => next(),
   incCounter: () => undefined,
   withRoute: (h: Function) => async (req: any, res: any) => {
     await h({ req, res, ctx: { log: jest.fn<AnyFn>() }, orgId: req.__orgId, userId: req.user?.sub });
@@ -108,7 +110,8 @@ function handlerFor(method: 'patch' | 'post', path: string) {
 function makeRes() {
   const json = jest.fn<AnyFn>();
   const status = jest.fn<AnyFn>().mockReturnValue({ json });
-  return { res: { status, json } as any, status, json };
+  // `on` because the impact preview listens for the client going away.
+  return { res: { status, json, on: jest.fn<AnyFn>() } as any, status, json };
 }
 
 const RULE_ID = '11111111-1111-4111-8111-111111111111';

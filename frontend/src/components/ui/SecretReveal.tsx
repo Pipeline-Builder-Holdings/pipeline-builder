@@ -25,9 +25,8 @@ interface SecretRevealProps {
 /**
  * A one-time "copy your secret now" box for a freshly-minted token/key — the
  * value in a monospace field, plus copy / download / acknowledge, wrapped in a
- * warning that it won't be shown again. Replaces the amber box duplicated
- * verbatim in the PAT section, incident webhook-token section, and the tokens
- * page; the action row is shared with {@link RecoveryCodes} via SecretActions.
+ * warning that it won't be shown again. The action row is shared with
+ * {@link RecoveryCodes} via SecretActions.
  */
 export function SecretReveal({
   value,

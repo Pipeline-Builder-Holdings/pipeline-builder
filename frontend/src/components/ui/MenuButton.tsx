@@ -14,6 +14,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import Link from 'next/link';
 import type { LucideIcon } from 'lucide-react';
+import { handleMenuKey } from './menu-keys';
 
 interface MenuButtonProps {
   /** The menu's accessible name (and the trigger's, unless `triggerLabel` says otherwise). */
@@ -76,26 +77,10 @@ export function MenuButton({
       }
       return;
     }
-    const items = menuItems();
-    const index = items.indexOf(document.activeElement as HTMLElement);
-    if (e.key === 'Escape') {
-      e.stopPropagation();
-      setOpen(false);
-      triggerRef.current?.focus();
-    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      if (items.length === 0) return;
-      const next = e.key === 'ArrowDown'
-        ? (index < 0 ? 0 : (index + 1) % items.length)
-        : (index <= 0 ? items.length - 1 : index - 1);
-      items[next]?.focus();
-    } else if (e.key === 'Home' || e.key === 'End') {
-      e.preventDefault();
-      (e.key === 'Home' ? items[0] : items[items.length - 1])?.focus();
-    } else if (e.key === 'Tab') {
-      // Tabbing out of a menu is a dismissal, not navigation within it.
-      setOpen(false);
-    }
+    handleMenuKey(e, menuItems(), {
+      onEscape: () => { setOpen(false); triggerRef.current?.focus(); },
+      onTab: () => setOpen(false),
+    });
   };
 
   const edge = align === 'right' ? 'right-0' : 'left-0';

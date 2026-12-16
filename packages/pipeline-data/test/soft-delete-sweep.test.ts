@@ -30,6 +30,8 @@ jest.unstable_mockModule('../src/database/tenancy.js', () => ({
   withTenantTx: (fn: (tx: unknown) => unknown) => fn({}),
   getTenantContext: () => undefined,
   tenantContext: { run: <T>(_c: unknown, fn: () => T) => fn(), getStore: () => undefined },
+  withTenantTxRead: (fn: (tx: unknown) => unknown) => fn({}),
+  runAsSysadminRead: <T>(fn: () => T) => fn(),
 }));
 
 const { runSoftDeletePurge, createSoftDeletePurgeScheduler, isSoftDeletePurgeEnabled } =

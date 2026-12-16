@@ -34,8 +34,7 @@ interface ChainVerifyStripProps {
 
 /**
  * Audit hash-chain tamper-verify (sysadmin only): a button plus an inline
- * result badge. Owns its own request/result/error state — the audit page kept
- * three `useState`s and a reset effect for it, none of which anything else read.
+ * result badge. Owns its own request/result/error state, which nothing else reads.
  */
 export function ChainVerifyStrip({ orgId, renderOrgRef }: ChainVerifyStripProps) {
   const [result, setResult] = useState<AuditChainVerification | null>(null);

@@ -1,23 +1,30 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { CheckCircle2, Circle, CircleDot, XCircle } from 'lucide-react';
+import { CheckCircle2, Circle, CircleDot, XCircle, type LucideIcon } from 'lucide-react';
 import type { RunnerUpgradeDto } from '@pipeline-builder/api-core/pipeline-runners';
-import { RUNNER_UPGRADE_STAGE_LABEL, runnerUpgradeSteps } from '@/lib/pipeline-runners';
+import { RUNNER_UPGRADE_STAGE_LABEL, runnerUpgradeSteps, type UpgradeStepState } from '@/lib/pipeline-runners';
+
+const STEP_ICON = {
+  done: { Icon: CheckCircle2, className: 'text-success' },
+  current: { Icon: CircleDot, className: 'text-brand' },
+  pending: { Icon: Circle, className: 'text-fg-subtle' },
+  failed: { Icon: XCircle, className: 'text-danger' },
+} satisfies Record<UpgradeStepState, { Icon: LucideIcon; className: string }>;
 
 /** The upgrade's stages as steps: done, current (`aria-current="step"`), pending, or where it failed. */
 export function RunnerUpgradeSteps({ upgrade }: { upgrade: Pick<RunnerUpgradeDto, 'stage' | 'status'> }) {
   return (
     <ol className="space-y-1 text-sm" aria-label="Upgrade steps">
-      {runnerUpgradeSteps(upgrade).map((s) => (
-        <li key={s.stage} className="flex items-center gap-2" aria-current={s.state === 'current' ? 'step' : undefined}>
-          {s.state === 'done' && <CheckCircle2 className="w-4 h-4 text-success" aria-hidden="true" />}
-          {s.state === 'current' && <CircleDot className="w-4 h-4 text-brand" aria-hidden="true" />}
-          {s.state === 'pending' && <Circle className="w-4 h-4 text-fg-subtle" aria-hidden="true" />}
-          {s.state === 'failed' && <XCircle className="w-4 h-4 text-danger" aria-hidden="true" />}
-          <span className={s.state === 'pending' ? 'text-fg-subtle' : 'text-fg'}>{s.label}</span>
-        </li>
-      ))}
+      {runnerUpgradeSteps(upgrade).map((s) => {
+        const { Icon, className } = STEP_ICON[s.state];
+        return (
+          <li key={s.stage} className="flex items-center gap-2" aria-current={s.state === 'current' ? 'step' : undefined}>
+            <Icon className={`w-4 h-4 ${className}`} aria-hidden="true" />
+            <span className={s.state === 'pending' ? 'text-fg-subtle' : 'text-fg'}>{s.label}</span>
+          </li>
+        );
+      })}
     </ol>
   );
 }

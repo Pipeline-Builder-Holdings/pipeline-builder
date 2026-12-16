@@ -29,8 +29,9 @@ interface TabBarProps {
    * pair. Without it the tabs still work; they just can't point at a panel.
    */
   idPrefix?: string;
-  /** Accessible name for the tab list (e.g. "Report sections"). */
-  ariaLabel?: string;
+  /** Accessible name for the tab list (e.g. "Report sections"). Required: an
+   *  unnamed bar is announced as an anonymous "tab list". */
+  ariaLabel: string;
   /**
    * `underline` (default): the page-level tab bar. `pill`: a compact, wrapping
    * row of rounded tabs for a SECOND level under an underline bar (the
@@ -97,9 +98,8 @@ export function TabBar({ items, activeId, onSelect, disabledIds, className = '',
     }${disabled ? ' opacity-50 cursor-not-allowed' : ''}`;
 
   const classFor = (active: boolean, disabled: boolean) =>
-    // Same missing-focus-ring problem as IconButton: tabs were keyboard
-    // reachable but gave no visible focus. `rounded-sm` keeps the ring
-    // tight to the label without disturbing the underline.
+    // Keyboard focus is visible; `rounded-sm` keeps the ring tight to the
+    // label without disturbing the underline.
     // Brand tokens, not a raw blue: the selected tab is the same colour as every
     // other "this is current" signal in the app (sidebar row, focus ring).
     // Labels never wrap or shrink: on a phone the bar scrolls sideways inside

@@ -105,6 +105,11 @@ export const REMOTE_AUDIT_ACTIONS = [
   // failed/:jobId`): drops the job and hands back what it still held (quota
   // slot, retained build context). `affectedOrgId` is the job's owning org.
   'plugin.build.dismiss',
+  // A tenant cancelled one of its own queued or running plugin builds
+  // (`POST /plugins/queue/:jobId/cancel`): a waiting job is removed and its
+  // `plugins` slot and staged context handed back; a running one is stopped.
+  // `details` carry jobId, pluginName, version and the state it was in.
+  'plugin.build.cancel',
   // Pipeline mutations — emitted by api/pipeline's route handlers
   // (create/update/delete + CodePipeline execution trigger/cancel) and
   // posted to platform's `POST /audit/events` ingest.
@@ -310,6 +315,10 @@ export const REMOTE_AUDIT_ACTIONS = [
   // A SYSTEM notification dropped into an org's inbox by an internal service
   // (POST /messages/internal/notify); `details.caller` names the service.
   'message.notify.internal',
+  // SYSTEM notifications taken back out of an org's inbox by an internal
+  // service (billing recalling a withdrawn or expired offer's notice);
+  // `details.caller`, `requested`, `recalled`.
+  'message.notify.recalled',
   // The platform org-delete cascade reclaiming an org's attachment BLOBS —
   // `details.blobsDeleted`, or a failure row when the reclaim did not complete.
   'message.org.purge',
@@ -558,12 +567,19 @@ export const REMOTE_AUDIT_ACTIONS = [
   // One AI generation of a pipeline / plugin draft (`/pipelines/generate*`,
   // `/plugins/generate*`), success or failure (incl. client abort). `details` carry
   // SAFE METADATA ONLY: the route, the prompt LENGTH, the shared AI usage block
-  // (`ai`: the provider and model that ANSWERED after any failover, `fallbackFrom`,
+  // (`ai`: the provider and model that served it,
   // whose key paid — `keySource` request/org/platform — tokens in/out/cached, the
   // prompt version, how the `aiCalls` slot settled) and the reservation's
   // `quota` view — never the prompt, the generated output, or a key.
   'pipeline.ai.generate',
   'plugin.ai.generate',
+  // One repository read for an AI draft (`/pipelines/analyze/from-url`, and the
+  // from-URL generators), success or failure. `details` carry how it was read
+  // (`repoRead`: anonymous, pasted_token, stored_token — the org's stored GitHub
+  // token through a runner — connection, or skip), the host, owner, repo,
+  // branch, subdirectory, runnerId / connectionArn when used, and the outcome
+  // code — never a token.
+  'pipeline.repository.analyze',
   // Plugin ecosystem (docs/runbooks/ecosystem-moderation.md). Governance actions
   // are recorded with `orgId` = the system org; `affectedOrgId` is the
   // publisher's org (listing/version/review/advisory/publisher moderation) or
@@ -791,6 +807,12 @@ export const REMOTE_AUDIT_ACTIONS = [
   'alert.destination.restore',
   'alert.destination.purge',
   'alert.destination.test',
+  // An email destination's address confirmed through its emailed link (no
+  // session: recorded for the destination's org), and a fresh link re-sent.
+  'alert.destination.verify',
+  'alert.destination.verify.resend',
+  // A webhook destination's HMAC signing secret replaced (the old one stops working).
+  'alert.destination.secret.rotate',
   // per-org operator-authored alert rules (ops-center controllers/alert-rules.ts).
   'alert.rule.create',
   'alert.rule.update',

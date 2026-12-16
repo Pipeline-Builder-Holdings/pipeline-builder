@@ -11,7 +11,7 @@ import type { Message, SupportCaseSummary } from '@/types';
 import { LiveStatusIndicator } from './LiveStatusIndicator';
 import { MessageBulkBar, SelectAllCheckbox } from './MessageBulkBar';
 import { MessageList } from './MessageList';
-import type { MessageFilter } from './messages-tab-shared';
+import { MESSAGE_FILTERS, type MessageFilter } from './messages-tab-shared';
 import type { useInboxBulkActions } from './useInboxBulkActions';
 
 interface MessagesThreadListProps {
@@ -35,8 +35,8 @@ interface MessagesThreadListProps {
   /** The search box and filters, rendered under the heading. */
   filters: ReactNode;
   livePaused: boolean;
+  /** The server's total for the active tab + search + filters (not the pages loaded so far). */
   total: number | null;
-  headingCount: number | null;
   noun: string;
   messageFilter: MessageFilter;
   removedView: boolean;
@@ -50,7 +50,7 @@ interface MessagesThreadListProps {
 /** The inbox's left panel: heading and compose, filters, live status, bulk bar, and the message list. */
 export function MessagesThreadList({
   messages, loading, error, selectedMessage, onSelect, currentOrgId, resolveOrgName, onDelete, canDeleteMessage,
-  hasMore, loadingMore, loadMore, fetchMessages, casesByThread, bulk, filters, livePaused, total, headingCount, noun,
+  hasMore, loadingMore, loadMore, fetchMessages, casesByThread, bulk, filters, livePaused, total, noun,
   messageFilter, removedView, filtersActive, debouncedSearch, canWrite, isReadOnly, onCompose,
 }: MessagesThreadListProps) {
   return (
@@ -70,8 +70,8 @@ export function MessagesThreadList({
           )}
         <h2 className="text-sm font-semibold text-fg-muted capitalize">
           {removedView ? `Removed ${noun}` : noun}
-          {headingCount !== null && (
-            <span className="ml-1.5 font-normal text-fg-subtle">{headingCount}</span>
+          {total !== null && (
+            <span className="ml-1.5 font-normal text-fg-subtle">{total}</span>
           )}
         </h2>
         </div>
@@ -152,9 +152,7 @@ export function MessagesThreadList({
             removedView ? 'Messages you remove from your inbox show up here, and can be restored.'
             : debouncedSearch ? `No ${noun} match "${debouncedSearch}"`
               : filtersActive ? `No ${noun} match these filters — clear them to see everything.`
-                : messageFilter === 'announcements' ? 'No announcements have been sent to your organization.'
-                  : messageFilter === 'conversations' ? 'No conversations yet — start one with the + button.'
-                    : undefined
+                : MESSAGE_FILTERS[messageFilter].emptyDescription
           }
         />
       )}

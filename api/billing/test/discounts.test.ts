@@ -371,7 +371,7 @@ describe('POST /admin/discounts/:id/apply (Mode A)', () => {
     expect(subDoc.creditLedger).toHaveLength(1);
   });
 
-  // #18: a ONE-TIME bundle-scoped dollar code is capped at the scoped subtotal
+  // A ONE-TIME bundle-scoped dollar code is capped at the scoped subtotal
   // at redemption, exactly as a recurring one is — a $50 code scoped to a $19.99
   // add-on must not bank $50 — and the preview projects the same capped figure.
   it('caps a one-time bundle-scoped dollar redemption (and its preview) at the scoped subtotal', async () => {
@@ -924,7 +924,7 @@ describe('DELETE /subscriptions/:id/discounts/:discountId (stop recurring)', () 
     expect(mockAuditRecord).toHaveBeenCalledWith(expect.objectContaining({ action: 'billing.discount.remove' }));
   });
 
-  // #20: the stop is ONE atomic write guarded on the discount being removed. A
+  // The stop is ONE atomic write guarded on the discount being removed. A
   // read-then-save cleared whatever rule the row held at save time, so a
   // different recurring discount applied between the read and the save was
   // erased by a request that named another id.

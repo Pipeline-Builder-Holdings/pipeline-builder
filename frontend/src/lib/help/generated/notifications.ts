@@ -1,6 +1,6 @@
 // GENERATED FROM docs/notifications.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 4b9dbbeca96b27141b253a3a93dd5c6d7555907f0f0d2c9b410f4361c0ef7764
+// SOURCE-SHA256: 26438259f7519a5f3b643b604c8bbc167df234ff95b93b13c9f6a61618661fcc
 // SPDX-License-Identifier: Apache-2.0
 import { Bell } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -19,7 +19,8 @@ export const notificationsTopic: HelpTopic = {
           "type": "text",
           "content": "Every way Pipeline Builder tells a human something: email, Slack, outbound webhooks, and the in-app inbox."
         }
-      ]
+      ],
+      "anchor": "notifications"
     },
     {
       "id": "highlights",
@@ -38,7 +39,8 @@ export const notificationsTopic: HelpTopic = {
             "DKIM verification is asynchronous. The stack reaches CREATE_COMPLETE before email actually works."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -69,7 +71,8 @@ export const notificationsTopic: HelpTopic = {
           "type": "note",
           "content": "Read this first. The two halves are not connected in the product. The one place the platform switch surfaces to an org admin is the Send test button on an email alert destination, which reports email-disabled. If you operate an instance, tell your org admins which channels actually work."
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "how-it-works",
@@ -86,7 +89,8 @@ export const notificationsTopic: HelpTopic = {
             "The in-app inbox is always on, so it is the one channel that cannot be misconfigured into silence."
           ]
         }
-      ]
+      ],
+      "anchor": "how-it-works"
     },
     {
       "id": "configuration",
@@ -107,8 +111,9 @@ export const notificationsTopic: HelpTopic = {
           ]
         },
         {
-          "type": "text",
-          "content": "bash SMOKE_EMAIL_TO=you@example.com bash deploy/bin/post-provision-smoke.sh k8s"
+          "type": "code",
+          "content": "SMOKE_EMAIL_TO=you@example.com bash deploy/bin/post-provision-smoke.sh k8s",
+          "language": "bash"
         },
         {
           "type": "list",
@@ -138,7 +143,8 @@ export const notificationsTopic: HelpTopic = {
             "Check Order of operations before assuming a missing notification is a bug; Symptoms lists what each misconfiguration looks like."
           ]
         }
-      ]
+      ],
+      "anchor": "configuration"
     },
     {
       "id": "the-channels",
@@ -188,7 +194,8 @@ export const notificationsTopic: HelpTopic = {
           "type": "text",
           "content": "In-app is the source of truth for ecosystem notices; email is the courtesy copy. Turning email off never loses an in-app message."
         }
-      ]
+      ],
+      "anchor": "the-channels"
     },
     {
       "id": "platform-outbound-email",
@@ -412,6 +419,12 @@ export const notificationsTopic: HelpTopic = {
           "type": "text",
           "content": "It skips when EMAIL_ENABLED is not true, and skips when neither SMOKE_EMAIL_TO nor ALERT_EMAIL is set. A failure points at EMAIL_* in .env and at the platform egress NetworkPolicy."
         }
+      ],
+      "anchor": "platform-outbound-email",
+      "subAnchors": [
+        "where-it-is-off-and-where-it-is-on",
+        "ses-on-the-aws-targets",
+        "verifying-it"
       ]
     },
     {
@@ -524,6 +537,12 @@ export const notificationsTopic: HelpTopic = {
           "type": "text",
           "content": "With no instances configured the relay answers 503 and no per-org alert destination ever fires. An unknown instance id or a mismatched token is rejected. ALERT_WEBHOOK_INSTANCE_TOKEN_PREVIOUS exists only for a rotation overlap — ops-center accepts both while it is set, so Alertmanager can be restarted on the new token without dropping alerts. See Secret Rotation."
         }
+      ],
+      "anchor": "platform-alertmanager-and-ops-team-slack",
+      "subAnchors": [
+        "the-two-slack-webhooks",
+        "the-provision-fails-on-a-placeholder-webhook-on-purpose",
+        "the-alert-relay-token"
       ]
     },
     {
@@ -554,7 +573,7 @@ export const notificationsTopic: HelpTopic = {
             [
               "webhook",
               "any HTTPS endpoint",
-              "Receives the Alertmanager payload unchanged"
+              "Receives the Alertmanager payload unchanged, signed (see below)"
             ],
             [
               "in-app",
@@ -564,7 +583,7 @@ export const notificationsTopic: HelpTopic = {
             [
               "email",
               "an address",
-              "ops-center hands it to platform's relay (the alert-email leg) — only works when EMAIL_ENABLED=true. A retried webhook does not re-send an identical (alert, recipient) email inside the dedupe window"
+              "ops-center hands it to platform's relay (the alert-email leg) — only works when EMAIL_ENABLED=true, and only to a confirmed address (see below)"
             ]
           ]
         },
@@ -578,7 +597,39 @@ export const notificationsTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Send test delivers a real info-severity test alert to one destination with a bounded timeout (ALERT_DELIVERY_TIMEOUT_MS, 5 s). This is the only place in the product where the platform email switch is visible to an org admin: an email destination reports the skip reason email-disabled rather than claiming success."
+          "content": "Send test delivers a real info-severity test alert to one destination with a bounded timeout (ALERT_DELIVERY_TIMEOUT_MS, 5 s). This is the only place in the product where the platform email switch is visible to an org admin: an email destination reports the skip reason email-disabled rather than claiming success. One test per destination per 60 seconds (shared by the replicas through Redis); a second one inside the minute answers 429."
+        },
+        {
+          "type": "text",
+          "content": "Email addresses are confirmed before they receive anything. Adding an email destination, or changing its address, mails ONE confirmation link to the address (platform writes the mail; the destination's admin chooses only the address). The link opens /alerts/confirm, which confirms only when its owner presses the button — a mail scanner opening the link confirms nothing — and it works once, for 24 hours. Until then the row reads Pending confirmation (or Confirmation link expired), no alert and no test is sent to it (a test answers 409), and Resend confirmation mails a fresh link (once a minute). An address that belongs to an active member of the org is confirmed at once, with no mail. Confirmation is audited alert.destination.verify, a resend alert.destination.verify.resend."
+        },
+        {
+          "type": "text",
+          "content": "Webhook deliveries are signed. A webhook destination gets an HMAC signing secret when it is created; the dashboard shows it once, and Rotate secret replaces it (shown once again; audited alert.destination.secret.rotate). Every delivery carries two headers:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "X-PB-Timestamp: the send time in unix seconds;",
+            "X-PB-Signature: sha256= and the hex HMAC-SHA256, under the secret, of"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "<X-PB-Timestamp>.<raw request body>."
+        },
+        {
+          "type": "text",
+          "content": "To verify, recompute the HMAC over the timestamp, a ., and the raw body exactly as received, compare it with the header in constant time, and reject a timestamp more than five minutes from your clock: the timestamp is inside the HMAC, so a replayed delivery cannot be given a fresh one. The same scheme signs the quota quota.threshold webhook, compliance notification webhooks and plugin security notice webhooks."
+        },
+        {
+          "type": "code",
+          "content": "const expected = 'sha256=' + crypto.createHmac('sha256', secret)\n  .update(`${req.headers['x-pb-timestamp']}.${rawBody}`).digest('hex');\nconst fresh = Math.abs(Date.now() / 1000 - Number(req.headers['x-pb-timestamp'])) <= 300;\nconst ok = fresh && crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(req.headers['x-pb-signature']));",
+          "language": "js"
+        },
+        {
+          "type": "text",
+          "content": "Delivery is at most once per episode, and a failure is retried. The relay delivers up to 8 destinations at a time and claims each (alert fingerprint, status, startsAt, destination) in Redis before sending, keeping the claim only on success. When any delivery fails it answers Alertmanager 503, so the group is retried, and the retry sends only what failed. A resolve followed by a re-fire is a new episode (new startsAt) and pages again. The window is ALERT_DELIVERY_DEDUPE_TTL_MS (10 minutes)."
         },
         {
           "type": "text",
@@ -596,6 +647,10 @@ export const notificationsTopic: HelpTopic = {
           "type": "text",
           "content": "Be aware of the gap: those authored rules are rendered by GET /observability/alert-rules/materialized.yml (platform:read), and no shipped deploy target fetches that document into Prometheus. Every target's prometheus.yml lists exactly one rule_files entry, /etc/prometheus/alert-rules.yml. Until an operator wires the materialized document in, org-authored rules are stored and previewable but never evaluated."
         }
+      ],
+      "anchor": "organization-alert-destinations",
+      "subAnchors": [
+        "what-actually-fires-per-org"
       ]
     },
     {
@@ -757,7 +812,7 @@ export const notificationsTopic: HelpTopic = {
               "Webhook signing secret",
               "webhook_secret",
               "none",
-              "Encrypted under the org's key, never returned — the UI shows only \"set\" / \"not set\". Each delivery is signed X-PB-Signature: sha256=…"
+              "Encrypted under the org's key, never returned — the UI shows only \"set\" / \"not set\". Each delivery is signed with X-PB-Timestamp and X-PB-Signature: sha256=… over timestamp.body (see verifying a signed webhook)"
             ],
             [
               "External address",
@@ -779,7 +834,8 @@ export const notificationsTopic: HelpTopic = {
           "type": "text",
           "content": "Send test fires one notice on every configured channel and reports per channel: the relay (in-app + email), the webhook (with the HTTP code on failure), and the external address — which is reported as pending, and skipped, when it has not been confirmed. The button is disabled while you have unsaved changes."
         }
-      ]
+      ],
+      "anchor": "organization-plugin-security-notifications"
     },
     {
       "id": "organization-compliance-notifications",
@@ -842,7 +898,8 @@ export const notificationsTopic: HelpTopic = {
           "type": "text",
           "content": "Compliance owns no SMTP or SES stack. Its email channel posts to platform's /internal/notify-email with a service token scoped to the tenant the email is for; platform resolves targetUsers (intersected with active membership) or falls back to every active admin/owner, and sends."
         }
-      ]
+      ],
+      "anchor": "organization-compliance-notifications"
     },
     {
       "id": "organization-paid-plan-could-not-be-set-up",
@@ -865,7 +922,8 @@ export const notificationsTopic: HelpTopic = {
           "type": "text",
           "content": "It is sent once per refusal, since a refused signup is never retried. A failure to send is logged and never changes the signup or the provisioning outcome. No preference turns it off."
         }
-      ]
+      ],
+      "anchor": "organization-paid-plan-could-not-be-set-up"
     },
     {
       "id": "per-user-preferences",
@@ -987,6 +1045,10 @@ export const notificationsTopic: HelpTopic = {
           "type": "text",
           "content": "To: line."
         }
+      ],
+      "anchor": "per-user-preferences",
+      "subAnchors": [
+        "the-ecosystem-notice-catalog"
       ]
     },
     {
@@ -1107,7 +1169,8 @@ export const notificationsTopic: HelpTopic = {
           "type": "text",
           "content": "ecosystem email never turns off the in-app copy."
         }
-      ]
+      ],
+      "anchor": "order-of-operations"
     },
     {
       "id": "symptoms",
@@ -1193,7 +1256,8 @@ export const notificationsTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "symptoms"
     },
     {
       "id": "limits-worth-knowing",
@@ -1249,7 +1313,8 @@ export const notificationsTopic: HelpTopic = {
           "type": "text",
           "content": "repeat_interval 4 h. A test alert can take up to two minutes to appear."
         }
-      ]
+      ],
+      "anchor": "limits-worth-knowing"
     },
     {
       "id": "see-also",
@@ -1287,7 +1352,8 @@ export const notificationsTopic: HelpTopic = {
           "type": "text",
           "content": "bearer with an overlap window."
         }
-      ]
+      ],
+      "anchor": "see-also"
     }
   ],
   "sourceDoc": "docs/notifications.md"

@@ -92,7 +92,7 @@ export {
   type PluginTemplateEngine,
   type PluginTemplateIssue,
 } from './plugin-template-contract.js';
-export { lintPluginDockerfile, lintPluginSpec, type PluginLintFinding } from './plugin-lint.js';
+export { lintGeneratedPlugin, lintPluginDockerfile, lintPluginSpec, type PluginLintFinding } from './plugin-lint.js';
 export * from './plugin-base-images.js';
 export {
   shannonEntropy,

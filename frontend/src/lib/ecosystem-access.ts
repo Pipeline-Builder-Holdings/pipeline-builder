@@ -13,7 +13,6 @@
  */
 
 import { SEED_BUNDLES } from '@pipeline-builder/api-core/permissions';
-import type { Permission } from '@pipeline-builder/api-core/permissions';
 import { SYSTEM_ORG_ID } from './constants';
 import type { User } from '@/types';
 
@@ -42,12 +41,4 @@ export const PUBLISHER_VERIFIER_ROLE_NAME = SEED_BUNDLES.publisher_verifier.name
 /** Is the viewer's ACTIVE org the system org? */
 export function isSystemOrgActive(user: Pick<User, 'organizationId'> | null | undefined): boolean {
   return !!user?.organizationId && user.organizationId.toLowerCase() === SYSTEM_ORG_ID;
-}
-
-/** System org AND one of the ecosystem permissions. */
-export function canSeeEcosystemConsole(
-  user: Pick<User, 'organizationId'> | null | undefined,
-  can: (permission: Permission) => boolean,
-): boolean {
-  return isSystemOrgActive(user) && ECOSYSTEM_CONSOLE_PERMISSIONS.some((p) => can(p));
 }

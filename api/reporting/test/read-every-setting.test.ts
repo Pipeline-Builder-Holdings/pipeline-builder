@@ -13,7 +13,7 @@ const BAD: Array<[string, string]> = [
   ['REPORT_SCHEDULER_BATCH', 'lots'], // own getter, read when the report scheduler is built
   ['REPORT_PDF_TIMEOUT_MS', '20s'], // own getter, read per PDF render
   ['REPORTING_ROLLUP_BATCH_DAYS', '0'], // pipeline-data, read per rollup pass
-  ['OPENAI_COMPATIBLE_CONTEXT_TOKENS', '32k'], // ai-core, read per AI summary
+  ['PLATFORM_MODEL_SCHEDULE_TIMEZONE', 'Mars/Olympus'], // ai-core
 ];
 
 afterEach(() => { for (const [name] of BAD) delete process.env[name]; });

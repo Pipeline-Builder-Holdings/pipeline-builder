@@ -1,3 +1,6 @@
+// Copyright 2026 Pipeline Builder Contributors
+// SPDX-License-Identifier: Apache-2.0
+
 import { Users } from 'lucide-react';
 import api from '@/lib/api';
 import { Card } from '@/components/ui/Card';
@@ -12,20 +15,18 @@ import { quotaLabelPlural } from '@pipeline-builder/api-core/quota-catalog';
 import { formatQuotaValue } from '@/lib/quota-helpers';
 import { formatError } from '@/lib/constants';
 import type { TeamUsageRow } from '@/lib/api/domains/billing';
+import type { QuotaType } from '@/types';
 
 /**
  * The quota dimensions worth breaking down per team — a deliberate subset, not
  * every quota type: an alert-destination count per team tells nobody anything.
  *
- * Keys only. The labels and the number formatting come from api-core's quota
- * catalog, which is why this list no longer carries its own `label`/`fmt`: it
- * used to, and had already drifted into Title Case ("API Calls") against the
- * sentence case the billing page and the quotas page both show for the same
- * dimensions, with "Storage" against their "Registry storage".
+ * Keys only: the labels and the number formatting come from api-core's quota
+ * catalog, the same ones the billing and quotas pages show.
  */
-const DIMENSIONS: readonly string[] = [
+const DIMENSIONS = [
   'pipelines', 'apiCalls', 'automationCalls', 'aiCalls', 'storageBytes', 'plugins',
-];
+] as const satisfies readonly QuotaType[];
 
 const cell = (v: number | null | undefined, fmt: (n: number) => string) => (v == null ? '—' : fmt(v));
 

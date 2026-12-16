@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useToast } from '@/components/ui/Toast';
 import { useFetch } from '@/hooks/useFetch';
 import { useMutation } from '@/hooks/useMutation';
@@ -58,10 +58,8 @@ export function useMemberRoles({ orgId, canManageRoles, isAuthenticated, onRoles
     (m: OrganizationMember) => m.roles ?? [],
     [],
   );
-  const roleDisplayById = useCallback(
-    (id: string) => roles.find(r => r.id === id)?.name ?? id,
-    [roles],
-  );
+  const roleNameById = useMemo(() => new Map(roles.map((r) => [r.id, r.name])), [roles]);
+  const roleDisplayById = useCallback((id: string) => roleNameById.get(id) ?? id, [roleNameById]);
 
   const openManageRoles = useCallback((m: OrganizationMember) => {
     setRolesTarget(m);
@@ -113,7 +111,7 @@ export function useMemberRoles({ orgId, canManageRoles, isAuthenticated, onRoles
       }
       // Rebase the target on the applied state so a re-save diffs correctly and
       // re-attempts only the failures (never a role that was already added/removed).
-      const nextRoles = [...nextRoleIds].map((id) => ({ id, name: roles.find(r => r.id === id)?.name ?? id }));
+      const nextRoles = [...nextRoleIds].map((id) => ({ id, name: roleDisplayById(id) }));
       setRolesTarget({ ...member, roles: nextRoles });
       const applied = ops.length - failures.length;
       setRolesError(

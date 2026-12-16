@@ -6,11 +6,10 @@
  * plugins each one runs, the deploys, and how its IAM role is obtained —
  * WITHOUT importing `aws-cdk-lib` or synthesizing anything.
  *
- * Exists so a reviewer approves something concrete. `POST /pipelines/validate`
- * and the create response previously answered only "valid/invalid": a reviewer
- * asked to sign off on a pipeline had to read raw `props` JSON and work out what
- * it would build, and an update gave no indication of what it CHANGED. This is
- * the summary those responses carry, plus {@link diffStructure} for the update
+ * Exists so a reviewer approves something concrete: "valid/invalid" alone would
+ * leave a reviewer reading raw `props` JSON to work out what a pipeline builds,
+ * with no indication of what an update CHANGED. This is the summary
+ * `POST /pipelines/validate` and the create response carry, plus {@link diffStructure} for the update
  * case.
  *
  * It is a projection of the config, not a CloudFormation diff: the API has no CDK

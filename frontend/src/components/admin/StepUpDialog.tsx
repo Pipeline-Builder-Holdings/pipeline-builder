@@ -31,9 +31,8 @@ export interface StepUpModalProps {
   title?: string;
   /**
    * What the action costs, stated here rather than in a separate ConfirmDialog
-   * ahead of it. ONE dialog confirms and steps up: the double modal it replaces
-   * asked the same person the same question twice, and taught them to click
-   * through both without reading either.
+   * ahead of it: ONE dialog confirms and steps up, so the same person is never
+   * asked the same question twice.
    */
   details?: ReactNode;
   /** Called with the short-lived step-up token once the user re-verifies.
@@ -77,6 +76,11 @@ function optionLabel(option: ReauthProvider): string {
     return option.orgName ? `${option.orgName} single sign-on` : 'single sign-on';
   }
   return providerLabel(option.provider);
+}
+
+/** A provider option's identity: its pending marker and its list key. */
+function optionId(option: ReauthProvider): string {
+  return option.type === 'sso' ? `sso:${option.orgId}` : `oauth:${option.provider}`;
 }
 
 /**
@@ -135,6 +139,10 @@ export function StepUpDialog({ action, title, details, onConfirmed, requireStron
     [],
   );
   const factors = profile.loading ? null : profile.data ?? PASSWORD_ONLY;
+  // The fallback above is a guess, not the account: no "this account has no
+  // factor" claim is made from a failed read — the dialog says the read failed
+  // and offers it again.
+  const factorsUnknown = !profile.loading && !profile.data && !!profile.error;
 
   // Abandoning the dialog must also stop a popup round trip that's in flight.
   useEffect(() => () => abortRef.current?.abort(), []);
@@ -219,7 +227,7 @@ export function StepUpDialog({ action, title, details, onConfirmed, requireStron
   const handleProvider = useCallback(async (option: ReauthProvider) => {
     const controller = new AbortController();
     abortRef.current = controller;
-    setPendingProvider(option.type === 'sso' ? option.orgId : option.provider);
+    setPendingProvider(optionId(option));
     setError(null);
     try {
       await finish(await runProviderReauth(option, controller.signal));
@@ -386,11 +394,10 @@ export function StepUpDialog({ action, title, details, onConfirmed, requireStron
                     : 'Sign in again with your provider to confirm. A window opens for the sign-in.'}
                 </p>
                 {providers.map((option, index) => {
-                  const key = option.type === 'sso' ? `sso:${option.orgId}` : `oauth:${option.provider}`;
-                  const pending = pendingProvider === (option.type === 'sso' ? option.orgId : option.provider);
+                  const id = optionId(option);
                   return (
                     <Button
-                      key={key}
+                      key={id}
                       type="button"
                       variant="secondary"
                       fullWidth
@@ -399,12 +406,22 @@ export function StepUpDialog({ action, title, details, onConfirmed, requireStron
                       disabled={busy}
                       onClick={() => void handleProvider(option)}
                     >
-                      {pending ? <LoadingSpinner size="sm" /> : <LogIn className="w-4 h-4" />}
+                      {pendingProvider === id ? <LoadingSpinner size="sm" /> : <LogIn className="w-4 h-4" />}
                       Sign in again with {optionLabel(option)}
                     </Button>
                   );
                 })}
               </div>
+            )}
+
+            {factorsUnknown && (
+              <p className="text-xs text-fg-muted" role="status">
+                Couldn&apos;t check how you can confirm
+                {requireStrongFactor ? ' — this action needs a passkey or an authenticator app' : ''}.{' '}
+                <button type="button" className="action-link" onClick={() => void profile.refetch()}>
+                  Retry
+                </button>
+              </p>
             )}
 
             {passkeyRefused && noOtherFactor && (
@@ -419,7 +436,7 @@ export function StepUpDialog({ action, title, details, onConfirmed, requireStron
               </p>
             )}
 
-            {!passkeyRefused && requireStrongFactor && !hasPasskeys && !hasTotp && (
+            {!factorsUnknown && !passkeyRefused && requireStrongFactor && !hasPasskeys && !hasTotp && (
               <p className="text-xs text-fg-muted">
                 This account has neither a passkey nor an authenticator app, so there is no
                 way to confirm this action yet. Add one from{' '}
@@ -430,7 +447,7 @@ export function StepUpDialog({ action, title, details, onConfirmed, requireStron
               </p>
             )}
 
-            {!passkeyRefused && !requireStrongFactor && noOtherFactor && (
+            {!factorsUnknown && !passkeyRefused && !requireStrongFactor && noOtherFactor && (
               <p className="text-xs text-fg-muted">
                 This account has no way to confirm sensitive actions. Add a passkey
                 from{' '}

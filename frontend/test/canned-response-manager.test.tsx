@@ -55,6 +55,35 @@ describe('CannedResponseManager retire', () => {
   });
 });
 
+describe('CannedResponseManager retire while editing', () => {
+  // Retiring one reply must not throw away an unsaved edit of another.
+  it('keeps an in-progress edit of a different reply', async () => {
+    getCannedResponses.mockResolvedValue({ success: true, data: { responses: [
+      { id: 'c1', title: 'Rotate a key', body: 'Go to settings…' },
+      { id: 'c2', title: 'Reset MFA', body: 'Ask an admin' },
+    ] } });
+    render(<CannedResponseManager />);
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Edit' }))[1]!);
+    fireEvent.change(screen.getByLabelText('Canned reply body'), { target: { value: 'Ask an org admin to reset it' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Retire Rotate a key' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Retire reply' }));
+    await waitFor(() => expect(getCannedResponses).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.getByLabelText('Canned reply body')).toHaveValue('Ask an org admin to reset it');
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeInTheDocument();
+  });
+
+  it('drops the edit when the reply being edited is the one retired', async () => {
+    render(<CannedResponseManager />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retire Rotate a key' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Retire reply' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.getByLabelText('Canned reply body')).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Add canned reply' })).toBeInTheDocument();
+  });
+});
+
 describe('CannedResponseManager gate', () => {
   // The support queue page is a Support Agent's (`support_cases:write`); the
   // library is `support_content:write`, which an agent need not hold.

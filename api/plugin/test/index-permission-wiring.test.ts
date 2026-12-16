@@ -113,6 +113,7 @@ jest.unstable_mockModule('../src/queue/vuln-rescan.js', () => ({ createVulnResca
 jest.unstable_mockModule('../src/services/ecosystem-notifications.js', () => ({
   createEcosystemNotificationScheduler: () => ({ start: () => undefined, stop: () => undefined }),
   enqueueEcosystemNotification: async () => 'sent',
+  pruneDeliveredNotifications: async () => 0,
 }));
 jest.unstable_mockModule('../src/queue/connections.js', () => ({ getHealthRedisConnection: jest.fn() }));
 

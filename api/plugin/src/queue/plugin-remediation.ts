@@ -45,7 +45,7 @@ import {
   createQuotaService,
   getServiceAuthHeader,
   PLUGIN_REMEDIATION_JOB_NAME,
-  pluginRemediationJobId,
+  pluginRemediationApprovedJobId,
   type QuotaService,
   errorMessage,
   isSystemOrgId,
@@ -420,5 +420,5 @@ export async function enqueueRemediationJob(
 export async function enqueueApprovedRun(row: PluginRemediation): Promise<void> {
   await enqueueRemediationJob(row.orgId, {
     kind: 'plugin-remediation', remediationId: row.id, orgId: row.orgId, pluginId: row.pluginId, pluginName: row.pluginName, fromVersion: row.fromVersion,
-  }, { jobId: `${pluginRemediationJobId(row.id)}-approved`, priority: 1 });
+  }, { jobId: pluginRemediationApprovedJobId(row.id), priority: 1 });
 }

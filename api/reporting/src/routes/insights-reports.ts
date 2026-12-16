@@ -7,7 +7,7 @@
  *   GET /reports/insights?from&to&tz&weekStart&includeDescendants&sections
  *
  * Needs-attention, failure analysis, promotion, resource consumption, outdated
- * plugins and adoption — the panels that used to exist only inside a saved report.
+ * plugins and adoption — the same panels a saved report carries.
  * They are computed by pipeline-data's `computeInsights`, which calls each
  * REGISTERED SECTION's own `run`, so the tab and a report over the same window and
  * timezone show the same numbers. Every one reads the daily rollups, not raw events.

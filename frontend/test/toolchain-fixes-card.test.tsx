@@ -16,6 +16,8 @@ import type { AnyFn } from './helpers/mock-fn';
 import { ToolchainFixesCard } from '../src/components/toolchain/ToolchainFixesCard';
 import type { ToolchainFixDto } from '../src/types/toolchain';
 import { key } from './helpers/at';
+import { pageToast } from './helpers/pageMocks';
+import { StepUpRequiredError } from '../src/lib/api/errors';
 
 jest.mock('@/components/ui/Toast', () => require('./helpers/pageMocks').toastModule());
 jest.mock('@/components/admin/StepUpModal', () => ({
@@ -202,5 +204,18 @@ describe('Toolchain fixes card', () => {
     render(<ToolchainFixesCard allowed={false} canWrite={false} onPublished={jest.fn<() => void>()} />);
     expect(screen.getByTestId('toolchain-fixes')).toHaveTextContent('plugins:write');
     expect(fns.listToolchainFixes).not.toHaveBeenCalled();
+  });
+
+  it('an approve the step-up dialog replays reports no failure, and publishes once the replay lands', async () => {
+    const err = new StepUpRequiredError('Confirm it is you', 'STEP_UP_REQUIRED');
+    err.attachResume(Promise.resolve({ success: true }));
+    fns.approveToolchainFix.mockImplementation(() => Promise.reject(err));
+    const onPublished = jest.fn<() => void>();
+    await card({ onPublished });
+    fireEvent.click(screen.getByRole('button', { name: 'Approve 1.1.32' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'step-up' })).getByRole('button', { name: 'Confirm identity' }));
+    await waitFor(() => expect(onPublished).toHaveBeenCalled());
+    expect(pageToast.error).not.toHaveBeenCalled();
+    expect(pageToast.success).toHaveBeenCalledWith('Toolchain release 1.1.32 published');
   });
 });

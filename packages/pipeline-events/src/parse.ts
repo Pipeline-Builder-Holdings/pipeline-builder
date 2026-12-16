@@ -1,6 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { CODEPIPELINE_TERMINAL_STATES } from '@pipeline-builder/api-core/pipeline-source';
 import type { SQSRecord } from 'aws-lambda';
 import { loadEventsConfig } from './config.js';
 import { codeBuildIdOf, readBuildCompute, readSynthFailure, type BuildPhases } from './failure-reason.js';
@@ -102,13 +103,8 @@ const MAX_DETAIL_BYTES = 7500;
 
 /** A deploy STAGE in one of these states shipped its sha (mirrors reporting's deploy rollup). */
 const DEPLOY_SUCCEEDED_STATES: ReadonlySet<string> = new Set(['SUCCEEDED', 'SUCCESS']);
-/**
- * The CodePipeline states that end an execution, stage or action: each gets a
- * `completedAt`. `SUPERSEDED` (a newer execution overtook this one) and
- * `ABANDONED` (an action left unfinished when its execution moved on) end it as
- * surely as `STOPPED` does — without them, those rows read as still running.
- */
-const TERMINAL_STATES: ReadonlySet<string> = new Set(['SUCCEEDED', 'FAILED', 'CANCELED', 'STOPPED', 'SUPERSEDED', 'ABANDONED']);
+/** The CodePipeline states that end an execution, stage or action: each gets a `completedAt`. */
+const TERMINAL_STATES: ReadonlySet<string> = new Set(CODEPIPELINE_TERMINAL_STATES);
 
 /** First non-empty string among the candidates, capped to the ingest max. */
 function firstAttr(...vals: unknown[]): string | undefined {
@@ -173,19 +169,28 @@ function extractCommit(detail: Record<string, unknown>): { commitSha?: string; c
   };
 }
 
+/**
+ * EventBridge `detail-type` (matched by substring) → the event's type and source.
+ * CodeBuild "Build State" events identify a build *project*, not a pipeline, so
+ * parseRecord drops them on the `eventSource !== 'codepipeline'` check below —
+ * the 'BUILD' eventType is never persisted here (plugin BUILD events are
+ * recorded directly by the plugin service). The 'codebuild' source is what
+ * routes the drop; keep that entry only for that.
+ */
+const DETAIL_TYPE_KINDS = [
+  ['Pipeline Execution', { eventType: 'PIPELINE', eventSource: 'codepipeline' }],
+  ['Stage Execution', { eventType: 'STAGE', eventSource: 'codepipeline' }],
+  ['Action Execution', { eventType: 'ACTION', eventSource: 'codepipeline' }],
+  ['Build State', { eventType: 'BUILD', eventSource: 'codebuild' }],
+] as const;
+
+/**
+ * The event's type and source, or null for a detail-type that is not a state
+ * change this forwarder understands (classifying it as a PIPELINE event recorded
+ * a row with whatever `state` it carried).
+ */
 function classifyEvent(detailType: string): { eventType: string; eventSource: string } | null {
-  if (detailType.includes('Pipeline Execution')) return { eventType: 'PIPELINE', eventSource: 'codepipeline' };
-  if (detailType.includes('Stage Execution')) return { eventType: 'STAGE', eventSource: 'codepipeline' };
-  if (detailType.includes('Action Execution')) return { eventType: 'ACTION', eventSource: 'codepipeline' };
-  // CodeBuild "Build State" events identify a build *project*, not a pipeline, so
-  // parseRecord drops them on the `eventSource !== 'codepipeline'` check below —
-  // the 'BUILD' eventType is never persisted here (plugin BUILD events are
-  // recorded directly by the plugin service). The 'codebuild' source is what
-  // routes the drop; keep this branch only for that.
-  if (detailType.includes('Build State')) return { eventType: 'BUILD', eventSource: 'codebuild' };
-  // Anything else is not a state change this forwarder understands: classifying
-  // it as a PIPELINE event recorded a row with whatever `state` it carried.
-  return null;
+  return DETAIL_TYPE_KINDS.find(([match]) => detailType.includes(match))?.[1] ?? null;
 }
 
 /** An AWS region (`us-east-1`, `us-gov-west-1`, `cn-north-1`) — the forwarder stack's HomeRegion pattern. */

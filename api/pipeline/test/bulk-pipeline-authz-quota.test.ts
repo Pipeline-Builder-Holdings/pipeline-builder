@@ -108,6 +108,7 @@ jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipe
 }));
 
 jest.unstable_mockModule('@pipeline-builder/pipeline-core', () => stubModule('@pipeline-builder/pipeline-core', {
+  describeOperationsMetadata: () => ({ errors: [], warnings: [] }),
   // The derivation's SHAPE (its rules have their own tests in api-core /
   // pipeline-core): the props' explicit name, else <org>-<project>-pipeline.
   resolvePipelineProps: (p: unknown) => p,

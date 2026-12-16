@@ -134,7 +134,7 @@ export class CompliancePolicyService extends CrudService<
             ruleId: r.id,
             orgId: r.orgId,
             changeType: 'updated',
-            previousState: r as unknown as Record<string, unknown>,
+            previousState: r,
             changedBy: actor,
           })));
           linkedAny = true;

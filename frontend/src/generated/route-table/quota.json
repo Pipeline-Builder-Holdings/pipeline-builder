@@ -297,6 +297,33 @@
     ]
   },
   {
+    "method": "POST",
+    "path": "/quotas/:orgId/notice-webhook-secret",
+    "auth": true,
+    "permissions": [
+      {
+        "mode": "any",
+        "permissions": [
+          "billing:manage"
+        ],
+        "allowService": false
+      }
+    ],
+    "systemAdmin": false,
+    "servicePrincipal": false,
+    "dynamicAuthz": [],
+    "internalCallers": [],
+    "stepUp": false,
+    "stepUpMethods": [],
+    "minAssurance": 0,
+    "conditionalGates": [],
+    "features": [],
+    "scopes": [],
+    "audit": [
+      "quota.notice_settings.update"
+    ]
+  },
+  {
     "method": "GET",
     "path": "/quotas/:orgId/own-usage",
     "auth": true,
@@ -439,6 +466,27 @@
     "scopes": [],
     "audit": [
       "quota.limit.update"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/quotas/internal/:orgId/offers-opt-out",
+    "auth": true,
+    "permissions": [],
+    "systemAdmin": false,
+    "servicePrincipal": true,
+    "dynamicAuthz": [],
+    "internalCallers": [
+      "billing"
+    ],
+    "stepUp": false,
+    "stepUpMethods": [],
+    "minAssurance": 0,
+    "conditionalGates": [],
+    "features": [],
+    "scopes": [],
+    "audit": [
+      "quota.notice_settings.update"
     ]
   },
   {

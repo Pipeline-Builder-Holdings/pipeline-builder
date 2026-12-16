@@ -186,6 +186,14 @@ export interface EditProposal extends ProposalBase {
    * refused outright — see the edit tools.)
    */
   addedSecrets?: string[];
+  /**
+   * Secret positions (dotted paths, e.g. `props.stages[1].steps[0].env.NPM_TOKEN`)
+   * whose value was restored from a placeholder the CURRENT document holds at a
+   * different path — the model moved it. Legitimate when a step moved; worth a
+   * look when it did not, because the secret now reaches a different step. Absent
+   * when nothing moved.
+   */
+  relocatedSecrets?: string[];
 }
 
 /**
@@ -286,9 +294,9 @@ export interface DeclinedProposal {
   error: string;
   /**
    * The peer's ErrorCode when a REPOSITORY read was refused (REPOSITORY_NOT_ACCESSIBLE,
-   * REPOSITORY_RATE_LIMITED, REPOSITORY_CONNECTION_READ_FAILED, …) and its
-   * allowlisted details (the stored-token offer, a reason): what the create
-   * dialog needs to ask how to read the repository. Absent otherwise.
+   * REPOSITORY_RATE_LIMITED, …) and its allowlisted details (the stored-token
+   * offer, a reason), so the card can say how the repository could be read.
+   * Absent otherwise.
    */
   code?: string;
   details?: DownstreamErrorDetails;

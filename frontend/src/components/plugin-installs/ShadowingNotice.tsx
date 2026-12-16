@@ -8,9 +8,11 @@ import { OFFICIAL_PUBLISHER_HANDLE } from '@/lib/plugin-installs';
  * A plugin whose NAME overrides something the org would otherwise resolve, in
  * either of the two shapes the resolver allows:
  *
- *   listing     an own-org plugin over a catalog listing — unqualified
- *               references (`plugin: { name }`) take the org's, not the
- *               listing's. Naming the publisher matters, so it is shown.
+ *   listing     an own-org plugin over a catalog listing from ANY publisher
+ *               (the server's shadowing check is not Official-only) —
+ *               unqualified references (`plugin: { name }`) take the org's,
+ *               not the listing's. Naming the publisher matters, so it is
+ *               shown, and the listing is called Official only when it is.
  *   parent-org  a TEAM's plugin over its parent org's plugin of the same name.
  *               There is no listing and no publisher here, so the Official
  *               wording would be simply false — hence the separate copy.
@@ -21,6 +23,7 @@ import { OFFICIAL_PUBLISHER_HANDLE } from '@/lib/plugin-installs';
 export function ShadowingNotice({
   name, publisher = OFFICIAL_PUBLISHER_HANDLE, kind = 'listing', compact = false,
 }: { name: string; publisher?: string; kind?: 'listing' | 'parent-org'; compact?: boolean }) {
+  const official = publisher === OFFICIAL_PUBLISHER_HANDLE;
   const text = kind === 'parent-org' ? (
     <>
       Shadows the parent organization&apos;s <code className="font-mono">{name}</code>: pipelines in this team that
@@ -28,7 +31,7 @@ export function ShadowingNotice({
     </>
   ) : (
     <>
-      Shadows the Official listing <span className="font-mono">{publisher}/{name}</span>: pipelines that reference{' '}
+      Shadows the {official ? 'Official ' : ''}listing <span className="font-mono">{publisher}/{name}</span>: pipelines that reference{' '}
       <code className="font-mono">{name}</code> use this plugin.
     </>
   );
@@ -49,7 +52,7 @@ export function ShadowingNotice({
           // No publisher-qualified form reaches the parent's plugin — a rename
           // is the only way out, so don't offer a reference that cannot work.
           ? 'Rename one of them if both are meant to stay.'
-          : <>Reference <code className="font-mono">{`{ publisher: ${publisher}, name: ${name} }`}</code> to use the Official one.</>}
+          : <>Reference <code className="font-mono">{`{ publisher: ${publisher}, name: ${name} }`}</code> to use {official ? 'the Official one' : 'the listing'}.</>}
       </span>
     </div>
   );

@@ -38,12 +38,10 @@ export interface QuotaPressure {
  * "API calls usage at 95%". The singular (`quotaLabel`) belongs to the 429
  * bodies, which address a single denied call.
  *
- * It used to be a hand-maintained map, and the reason it existed is worth
- * keeping: `highestPressure` scans EVERY quota on the response, and so do the
- * quota service's at-risk endpoints, so a partial map left the newer kinds
- * unlabelled (the sysadmin banner printed the raw `storageBytes` / `idpConfigs`
- * keys for exactly that reason). Deriving it from the catalog makes that
- * impossible: a quota type cannot exist without a label.
+ * Derived from the catalog because `highestPressure` scans EVERY quota on the
+ * response, and so do the quota service's at-risk endpoints: a partial map
+ * would leave a kind unlabelled (a banner printing a raw `storageBytes` key).
+ * A quota type cannot exist without a label.
  */
 export const QUOTA_TYPE_LABEL: Record<QuotaType, string> = Object.fromEntries(
   (Object.keys(QUOTA_CATALOG) as QuotaType[]).map((t) => [t, QUOTA_CATALOG[t].labelPlural]),

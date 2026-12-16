@@ -19,7 +19,8 @@ export const billingDiscountsTopic: HelpTopic = {
           "type": "text",
           "content": "Price-only adjustments an operator grants on top of an account's subscription: a temporary reduction (one-time or recurring) or a standing balance, both realized as a usage credit that offsets future costs."
         }
-      ]
+      ],
+      "anchor": "billing-discounts"
     },
     {
       "id": "highlights",
@@ -38,7 +39,8 @@ export const billingDiscountsTopic: HelpTopic = {
             "Marketplace withholding offsets metered add-on usage only, never the base plan line. The un-drawable surplus is surfaced as a metric, not silently lost."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -52,7 +54,8 @@ export const billingDiscountsTopic: HelpTopic = {
           "type": "text",
           "content": "Written for operators minting discounts and for admins redeeming them. Two things it is not about: the caps and tiers themselves (see feature tiers and add-on bundles), and the automatic composition-based credits earned from add-on combos — those share the same credit machinery but are not operator-granted."
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "how-it-works",
@@ -72,7 +75,8 @@ export const billingDiscountsTopic: HelpTopic = {
           "type": "text",
           "content": "A subscription may hold one standing recurring rule at a time; credits themselves accumulate freely."
         }
-      ]
+      ],
+      "anchor": "how-it-works"
     },
     {
       "id": "configuration",
@@ -157,7 +161,8 @@ export const billingDiscountsTopic: HelpTopic = {
           "type": "text",
           "content": "See Environment Variables → Billing."
         }
-      ]
+      ],
+      "anchor": "configuration"
     },
     {
       "id": "discount-codes",
@@ -224,6 +229,11 @@ export const billingDiscountsTopic: HelpTopic = {
           "type": "text",
           "content": "A customer never sees the authoring form. Mode-B issuance seals the discount into an opaque AES-256-GCM token (v1.<base64url>), non-deterministic — a fresh token every time — and unforgeable: only a holder of the signing key can mint one that decodes, so a guessed or hand-crafted string is rejected."
         }
+      ],
+      "anchor": "discount-codes",
+      "subAnchors": [
+        "authoring-form",
+        "issued-token"
       ]
     },
     {
@@ -291,6 +301,10 @@ export const billingDiscountsTopic: HelpTopic = {
           "type": "note",
           "content": "Combo discounts are a second, automatic source of usage credits: holding a qualifying set of add-ons (for example the Analytics Suite or Team Growth Bundle) grants a recurring credit for the bundled saving, using the same balance mechanism. They are composition-based rather than operator-granted — see Combo pricing."
         }
+      ],
+      "anchor": "everything-is-a-usage-credit",
+      "subAnchors": [
+        "scoping-a-percent-discount-to-add-ons"
       ]
     },
     {
@@ -370,6 +384,12 @@ export const billingDiscountsTopic: HelpTopic = {
           "type": "text",
           "content": "The discount lives entirely in AWS, so no in-app discount record is created and it does not surface as a discount/credit line in the billing dashboard, which reads the local ledger rather than AWS pricing."
         }
+      ],
+      "anchor": "applying-a-discount-by-provider",
+      "subAnchors": [
+        "stripe-in-app-discounts-fully-supported",
+        "aws-marketplace-withheld-metered-usage",
+        "aws-marketplace-private-offers-handled-in-aws-not-in-app"
       ]
     },
     {
@@ -427,6 +447,10 @@ export const billingDiscountsTopic: HelpTopic = {
           "type": "text",
           "content": "Revoking (isActive: false) invalidates every token for that discount at once, since redemption always validates the live record rather than the string. Revoking does not strip a discount already applied to a subscription — remove those explicitly."
         }
+      ],
+      "anchor": "who-grants-a-discount-and-how",
+      "subAnchors": [
+        "re-issue-and-revoke"
       ]
     },
     {
@@ -491,7 +515,8 @@ export const billingDiscountsTopic: HelpTopic = {
           "type": "text",
           "content": "Ending a campaign deactivates the campaign and every code in it in one call. The read side could always filter by campaign while the write side made you edit each code — and miss one."
         }
-      ]
+      ],
+      "anchor": "campaigns"
     },
     {
       "id": "promotions",
@@ -617,6 +642,15 @@ export const billingDiscountsTopic: HelpTopic = {
           "type": "text",
           "content": "Guards: no self-referral; a referee is referred at most once (unique); the referrer must be a real subscribed org; and both grants flow through the shared budget and idempotency machinery — referee keyed per org, referrer keyed per pair. A referral whose referrer grant can't be funded still marks qualified, so it won't retry forever."
         }
+      ],
+      "anchor": "promotions",
+      "subAnchors": [
+        "triggers",
+        "budget-and-safety",
+        "value-and-cadence",
+        "batch-activation-and-backfill",
+        "clawback",
+        "referrals"
       ]
     },
     {
@@ -770,7 +804,8 @@ export const billingDiscountsTopic: HelpTopic = {
           "type": "text",
           "content": "Tokens, signing keys and aliases are never logged or audited — only the discount id, kind and value. An account can review its own credit movement via GET /billing/events (billing:read)."
         }
-      ]
+      ],
+      "anchor": "api"
     },
     {
       "id": "security-and-governance",
@@ -786,7 +821,8 @@ export const billingDiscountsTopic: HelpTopic = {
             "Key loss makes previously issued Mode-B tokens undecodable, but discounts already applied to subscriptions are unaffected. Provision BILLING_DISCOUNT_KEYS as a sealed secret."
           ]
         }
-      ]
+      ],
+      "anchor": "security-and-governance"
     },
     {
       "id": "availability",
@@ -800,7 +836,8 @@ export const billingDiscountsTopic: HelpTopic = {
             "Billing dashboard — the account's Billing page summarizes the period as gross billed → discounts + usage credits → net, with a per-period bar chart and an invoice table showing the discount or credit applied to each invoice (GET /billing/summary). This is where an account sees the effect of its discounts. Totals are kept per currency (totalsByCurrency, one entry per currency the account was billed in; timeline points, invoice rows, cost-by-team rows and the admin per-account breakdown each name their currency): amounts in different currencies are never added together, and an account billed in one currency sees one set of totals."
           ]
         }
-      ]
+      ],
+      "anchor": "availability"
     },
     {
       "id": "related",
@@ -816,7 +853,8 @@ export const billingDiscountsTopic: HelpTopic = {
             "Environment Variables → Billing"
           ]
         }
-      ]
+      ],
+      "anchor": "related"
     }
   ],
   "sourceDoc": "docs/billing-discounts.md"

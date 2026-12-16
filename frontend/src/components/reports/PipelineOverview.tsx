@@ -5,10 +5,17 @@ import { Card } from '@/components/ui/Card';
 import type { ExecutionCountRow } from '@/types';
 import {
   fmtDate, ReportEmpty, SectionHeading,
-  StatCardSkeleton, SectionCardSkeleton, StackedTimelineBar,
+  StatCardSkeleton, SectionCardSkeleton, StackedTimelineBar, successBand, type SuccessBand,
 } from './ReportHelpers';
 import { StatCard } from '@/components/ui/StatCard';
 import type { TimelineEntry } from './types';
+
+/** The success-rate trend's bar and figure colours per band. */
+const BAND_CLASS: Record<SuccessBand, { bar: string; text: string }> = {
+  good: { bar: 'bg-green-500', text: 'text-success' },
+  fair: { bar: 'bg-yellow-500', text: 'text-warning' },
+  poor: { bar: 'bg-red-500', text: 'text-danger' },
+};
 
 interface PipelineOverviewProps {
   loading: boolean;
@@ -24,7 +31,7 @@ export function PipelineOverview({
   const totalExec = executions.reduce((s, p) => s + p.total, 0);
   const totalPass = executions.reduce((s, p) => s + p.succeeded, 0);
   const totalFail = executions.reduce((s, p) => s + p.failed, 0);
-  const successRate = totalExec > 0 ? ((totalPass / totalExec) * 100).toFixed(1) : '—';
+  const successRate = totalExec > 0 ? `${((totalPass / totalExec) * 100).toFixed(1)}%` : '—';
   const hasOverviewData = executions.length > 0 || timeline.length > 0;
 
   if (loading && !hasOverviewData) return <><StatCardSkeleton count={4} /><SectionCardSkeleton lines={5} /></>;
@@ -35,7 +42,7 @@ export function PipelineOverview({
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
         {[
           { label: 'Executions', value: totalExec },
-          { label: 'Success rate', value: successRate === '—' ? '—' : `${successRate}%` },
+          { label: 'Success rate', value: successRate },
           { label: 'Failures', value: totalFail },
           { label: 'Pipelines', value: executions.length },
         ].map((s) => (
@@ -65,13 +72,13 @@ export function PipelineOverview({
           <div className="space-y-1.5">
             {timeline.map((entry) => {
               const pct = Math.round(entry.success_pct);
-              const color = pct >= 90 ? 'bg-green-500' : pct >= 70 ? 'bg-yellow-500' : 'bg-red-500';
+              const band = BAND_CLASS[successBand(pct)];
               return (
                 <div key={entry.period} className="flex items-center gap-3">
                   <span className="text-xs text-fg-subtle w-16 shrink-0 tabular-nums">{fmtDate(entry.period)}</span>
                   {/* Decorative: the percentage beside it carries the value in text. */}
-                  <div className="flex-1 h-4 bg-surface-muted rounded overflow-hidden" aria-hidden="true" title={`${pct}% succeeded`}><div className={`h-full ${color} rounded`} style={{ width: `${pct}%` }} /></div>
-                  <span className={`text-xs tabular-nums w-10 text-right font-medium ${pct >= 90 ? 'text-success' : pct >= 70 ? 'text-warning' : 'text-danger'}`}>{pct}%</span>
+                  <div className="flex-1 h-4 bg-surface-muted rounded overflow-hidden" aria-hidden="true" title={`${pct}% succeeded`}><div className={`h-full ${band.bar} rounded`} style={{ width: `${pct}%` }} /></div>
+                  <span className={`text-xs tabular-nums w-10 text-right font-medium ${band.text}`}>{pct}%</span>
                 </div>
               );
             })}

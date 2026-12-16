@@ -988,6 +988,14 @@ describe('PATCH /support/:id/satisfaction — the one write staff may NOT make',
     expect((await rate({ satisfaction: 4, comment: 7 })).status).toBe(400);
   });
 
+  it('rejects unknown keys with the shared validation error shape (strict schema)', async () => {
+    mockFindCaseByThread.mockResolvedValue({ ...CASE, status: 'closed' });
+    const out = await rate({ satisfaction: 4, staffOverride: true });
+    expect(out.status).toBe(400);
+    expect(out.body.code).toBe('VALIDATION_ERROR');
+    expect(mockRateCase).not.toHaveBeenCalled();
+  });
+
   it('409s an OPEN case, naming the reason', async () => {
     // "Not closed yet" is the usual reason and is entirely the customer's to
     // fix by waiting, so it has to be said rather than returned as a 400.

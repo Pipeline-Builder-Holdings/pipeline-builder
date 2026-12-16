@@ -67,10 +67,8 @@ const MIN_USABLE_WIDTH = 1024;
 export default function RegistryPage() {
   // The page gate is declared once, in page-access.ts (nav entry): browsing the
   // registry needs `registry:read`, which a Platform Operator and a Platform
-  // Observer now hold. The three write affordances each carry their own rung,
-  // because the page was previously drawn for a superadmin who held all of
-  // them — a flag check here would have rendered a nav item that resolves to a
-  // permanent loading spinner.
+  // Observer hold. The three write affordances each carry their own rung: a
+  // viewer may hold some of them and not others.
   const { accessDenied, isReady, can } = useAuthGuard();
   /** May copy/promote a tag (additive). */
   const canCopy = can('registry:write');

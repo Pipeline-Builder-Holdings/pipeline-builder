@@ -16,11 +16,11 @@ import { useMutation } from '@/hooks/useMutation';
 import api from '@/lib/api';
 import { showIdpSaveWarnings } from '@/lib/idp-save-warnings';
 import type { IdpProtocol, OrgIdpConfigDto, SsoTestReport } from '@/types';
-import { findPreset, presetsFor, type SsoProviderPreset } from './providers';
+import { IDP_PROTOCOL_LABEL, findPreset, presetsFor, type SsoProviderPreset } from './providers';
 import { SpValues } from './SpValues';
 import { SsoEnableToggle } from './SsoEnableToggle';
 import { SsoRequiredToggle } from './SsoRequiredToggle';
-import { SsoTestConnection } from './SsoTestConnection';
+import { SsoTestConnection, withTestReport } from './SsoTestConnection';
 import { DOMAIN_SETTINGS_HREF, useVerifiedDomains, VerifiedDomainPicker } from './VerifiedDomainPicker';
 
 /** The six steps, in order. */
@@ -169,7 +169,7 @@ export function SsoSetupWizard({
 
       {step === 2 && (
         <div className="space-y-3">
-          <Callout variant="neutral" title={`${preset.label} (${protocol === 'saml' ? 'SAML 2.0' : 'OpenID Connect'})`}>
+          <Callout variant="neutral" title={`${preset.label} (${IDP_PROTOCOL_LABEL[protocol]})`}>
             {preset.hint}
           </Callout>
           <SpValues orgId={orgId} protocol={protocol} />
@@ -228,6 +228,12 @@ export function SsoSetupWizard({
   );
 }
 
+/** What each protocol suits, under its choice in step 1. */
+const PROTOCOL_BLURB = {
+  oidc: 'Okta, Entra ID, Google, Cognito, Keycloak… — a client ID and secret.',
+  saml: 'Okta, Entra ID, Google Workspace, ADFS, Shibboleth… — metadata and certificates.',
+} as const satisfies Record<IdpProtocol, string>;
+
 function StepProtocol({
   protocol,
   presetId,
@@ -246,14 +252,11 @@ function StepProtocol({
       <fieldset>
         <legend className="text-sm font-medium mb-2">Protocol</legend>
         <div className="grid gap-2 sm:grid-cols-2">
-          {([
-            ['oidc', 'OpenID Connect', 'Okta, Entra ID, Google, Cognito, Keycloak… — a client ID and secret.'],
-            ['saml', 'SAML 2.0', 'Okta, Entra ID, Google Workspace, ADFS, Shibboleth… — metadata and certificates.'],
-          ] as const).map(([value, label, blurb]) => (
+          {(Object.entries(PROTOCOL_BLURB) as Array<[IdpProtocol, string]>).map(([value, blurb]) => (
             <label key={value} className={`flex gap-2 rounded-lg border p-3 cursor-pointer ${protocol === value ? 'border-brand' : 'border-default'}`}>
               <input type="radio" name="sso-protocol" value={value} checked={protocol === value} onChange={() => onProtocol(value)} />
               <span>
-                <span className="flex items-center gap-1 font-medium text-sm">{value === 'saml' && <KeyRound className="w-3.5 h-3.5" />}{label}</span>
+                <span className="flex items-center gap-1 font-medium text-sm">{value === 'saml' && <KeyRound className="w-3.5 h-3.5" />}{IDP_PROTOCOL_LABEL[value]}</span>
                 <span className="block text-xs text-fg-muted">{blurb}</span>
               </span>
             </label>
@@ -301,6 +304,13 @@ function StepDomains({
   const verified = useVerifiedDomains(orgId);
   useEffect(() => { setDomains(config.allowedEmailDomains); }, [config.allowedEmailDomains]);
 
+  type IdpPatchResult = Awaited<ReturnType<typeof api.patchOwnOrgIdpConfig>>;
+  const saved = (res: IdpPatchResult | undefined) => {
+    if (res?.data?.config) onSaved(res.data.config);
+    if (res) showIdpSaveWarnings(res, toast);
+    onContinue();
+  };
+
   // The step-up modal closes the moment it hands the token over, so without a
   // busy flag the button is live again while the PATCH is still on the wire —
   // a second click re-opens step-up and sends the write twice. `useMutation`
@@ -310,11 +320,10 @@ function StepDomains({
     fn: (next: string[], stepUpToken: string) => api.patchOwnOrgIdpConfig(orgId, { allowedEmailDomains: next }, stepUpToken),
     scopeKey: orgId,
     errorFallback: 'Could not save the domains',
-    onSuccess: (res) => {
-      if (res.data?.config) onSaved(res.data.config);
-      showIdpSaveWarnings(res, toast);
-      onContinue();
-    },
+    onSuccess: (res) => saved(res),
+    // A token that raced its expiry is refused again and the global dialog
+    // replays the PATCH: the domains were saved all the same, so move on.
+    onStepUpResumed: (replay) => saved(replay as IdpPatchResult | undefined),
   });
   const saving = saveM.pending;
   const error = saveM.error;
@@ -374,12 +383,7 @@ function StepTest({
   onSaved: (config: OrgIdpConfigDto) => void;
 }) {
   const onReport = (report: SsoTestReport) => {
-    if (report.recorded) {
-      onSaved({
-        ...config,
-        lastTest: { at: report.testedAt, ok: report.ok, protocol: report.protocol, ...(report.reason ? { reason: report.reason } : {}) },
-      });
-    }
+    if (report.recorded) onSaved(withTestReport(config, report));
   };
   return (
     <div className="space-y-3">

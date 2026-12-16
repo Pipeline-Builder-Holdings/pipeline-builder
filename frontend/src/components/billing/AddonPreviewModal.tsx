@@ -6,6 +6,7 @@ import { ModalFooter } from '@/components/ui/ModalFooter';
 import { InlineLoading } from '@/components/ui/Loading';
 import { formatCents } from '@/lib/format';
 import type { AddonResult } from '@/types';
+import { intervalUnit } from './helpers';
 
 interface AddonPreviewModalProps {
   pendingAddon: { bundleId: string; name: string; quantity: number };
@@ -66,7 +67,7 @@ export function AddonPreviewModal({
         <div className="space-y-4">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wider text-fg-muted mb-2">
-              New {addonPreview.priceBreakdown.interval === 'annual' ? 'annual' : 'monthly'} total
+              New {addonPreview.priceBreakdown.interval} total
             </p>
             <ul className="text-sm divide-y divide-default">
               {addonPreview.priceBreakdown.items.map((item, i) => (
@@ -81,7 +82,7 @@ export function AddonPreviewModal({
             <div className="flex justify-between border-t border-default mt-1 pt-2 text-sm font-semibold">
               <span className="text-fg">Total</span>
               <span className="tabular-nums text-fg">
-                {formatCents(addonPreview.priceBreakdown.totalCents, addonPreview.priceBreakdown.currency)}/{addonPreview.priceBreakdown.interval === 'annual' ? 'yr' : 'mo'}
+                {formatCents(addonPreview.priceBreakdown.totalCents, addonPreview.priceBreakdown.currency)}/{intervalUnit(addonPreview.priceBreakdown.interval).short}
               </span>
             </div>
           </div>
@@ -96,7 +97,7 @@ export function AddonPreviewModal({
             <div className="rounded-md bg-warning-bg px-3 py-2 text-xs text-warning-strong">
               {addonPreview.lostCombos.map((c) => (
                 <p key={c.comboId}>
-                  Ends your {c.name} discount — {formatCents(c.creditCents, addonPreview.priceBreakdown.currency)}/{addonPreview.priceBreakdown.interval === 'annual' ? 'yr' : 'mo'} off.
+                  Ends your {c.name} discount — {formatCents(c.creditCents, addonPreview.priceBreakdown.currency)}/{intervalUnit(addonPreview.priceBreakdown.interval).short} off.
                 </p>
               ))}
             </div>

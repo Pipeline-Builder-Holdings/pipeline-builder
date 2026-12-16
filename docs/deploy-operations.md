@@ -447,7 +447,7 @@ See [Service Mesh](service-mesh.md) for the full troubleshooting table.
 
 ### Lean deploy (`LEAN=1`)
 
-When the full stack **plus the Istio mesh** exceeds ~8 vCPU — an ~8-core laptop, or a smaller EC2 instance — `LEAN=1` brings up the core stack and mesh only. It omits the optional observability and admin services (prometheus, thanos, loki, alloy, jaeger, alertmanager, mongo-express, pgadmin, grafana, kiali; on ec2 also ask-model) and collapses every workload to a single replica.
+When the full stack **plus the Istio mesh** exceeds ~8 vCPU — an ~8-core laptop, or a smaller EC2 instance — `LEAN=1` brings up the core stack and mesh only. It omits the optional observability and admin services (prometheus, thanos, loki, alloy, jaeger, alertmanager, mongo-express, pgadmin, grafana, kiali) and collapses every workload to a single replica.
 
 Supported on:
 
@@ -736,14 +736,11 @@ In `alert-rules.yml` on the three Kubernetes targets. Fed by **kube-state-metric
 | `CronJobRunFailed` | a Job in the namespace reached its `Failed` condition in the last 6 h (5 min) | warning |
 | `CronJobNotScheduled` | an **unsuspended** CronJob's next scheduled run is over 2 h in the past (30 min) | critical |
 
-**Why an exporter was needed at all.** A CronJob's outcome lives in the API server, not in any pod's `/metrics`, so nothing in the stack could see it. The two scheduled jobs here each fail in a direction nothing noticed:
-
-- `db-backup` POSTs to Alertmanager when it *runs and fails*, which leaves the worse case uncovered — a job that is suspended, deleted or never scheduled posts nothing, because nothing is left running to post. `DatabaseBackupStale` partly covers that through Pushgateway, but only once a backup has succeeded at least once to establish a series that can go stale.
-- `ask-model-up` could not self-report at all: its image is `registry.k8s.io/kubectl`, which is distroless and ships no shell and no HTTP client, so there was nothing to run a `curl` from. A GPU node that could not be provisioned (no capacity, a vCPU quota) left Ask unavailable for the day with the first signal being a user's question failing.
+**Why an exporter was needed at all.** A CronJob's outcome lives in the API server, not in any pod's `/metrics`, so nothing in the stack could see it. The nightly `db-backup` job fails in a direction nothing noticed: it POSTs to Alertmanager when it *runs and fails*, which leaves the worse case uncovered — a job that is suspended, deleted or never scheduled posts nothing, because nothing is left running to post. `DatabaseBackupStale` partly covers that through Pushgateway, but only once a backup has succeeded at least once to establish a series that can go stale.
 
 Both rules are keyed on CronJobs in the namespace rather than on job names, so anything scheduled later is covered without a new rule.
 
-**Suspended CronJobs are deliberately excluded** from `CronJobNotScheduled`. Setting `ASK_SCHEDULE_ENABLED=false` legitimately applies both `ask-model` scalers suspended, and paging for a supported configuration is how an alert gets permanently muted.
+**Suspended CronJobs are deliberately excluded** from `CronJobNotScheduled`. Setting `BACKUP_ENABLED=false` legitimately applies the backup CronJob suspended, and paging for a supported configuration is how an alert gets permanently muted.
 
 **Least privilege.** Unlike the upstream deployment, this one watches a single namespace (`--namespaces=pipeline-builder`), which makes a namespaced **Role** sufficient rather than a cluster-wide ClusterRole over every object kind. It is granted `list`/`watch` only, and **not** `secrets` or `configmaps` — kube-state-metrics does not export their values but does export their names and metadata, and Grafana here applies no org scoping. The `--resources` flag and the Role must stay in exact lockstep: a resource watched without permission logs `failed to list` on every resync and its metric family is silently absent, so an alert built on it never fires. A contract test enforces both the lockstep and that every `kube_*` family the rules read is actually exported.
 
@@ -884,7 +881,7 @@ accepts writes at all, because RustFS exposes no Prometheus endpoint of its own.
 
 #### Inhibition: suppressing consequences, and what cannot be suppressed
 
-At 266 rules one root cause is a pager flood, and a flood is functionally the same
+At 274 rules one root cause is a pager flood, and a flood is functionally the same
 as no alert. The inhibition tree in `alertmanager.yml` suppresses the consequences
 of DNS failure, a dead waypoint, Redis at its cap, node saturation, and a service
 being down.

@@ -35,11 +35,8 @@ export interface SystemOrgRoleRosterProps {
 /**
  * The roster of one built-in SYSTEM-ORG Role: who holds it, and add/remove.
  *
- * ONE implementation for every job Role rather than a panel each. It began as
- * `EcosystemManagersPanel`, and when the system org grew from two Roles to six
- * the choice was six near-identical copies or this: the only thing that differed
- * between them was the Role's name and its prose, and a copy per Role is a copy
- * per Role to keep in step with the assignment rules below.
+ * ONE implementation for every job Role: only the Role's name and its prose
+ * differ between them, and the assignment rules below stay in one place.
  *
  * WHY IT READS THE ROLE BY NAME. The Role ids are per-install (seeded when the
  * system org is created), so there is nothing stable to reference. The seeded
@@ -65,16 +62,12 @@ export function SystemOrgRoleRoster({
   const toast = useToast();
   const canAssign = isSuperAdmin && canWrite;
   /**
-   * WHY the controls are locked, when they are. The Callout below explains the
-   * `!isSuperAdmin` case; a SUPERADMIN under read-only impersonation just lost
-   * Add and Remove with nothing said, because `canWrite` is false for every
-   * mutation in that session. Same information, stated rather than implied.
+   * WHY a superadmin's Remove is locked, when it is. A non-superadmin sees no
+   * controls at all (the Callout below says why); a SUPERADMIN under read-only
+   * impersonation would otherwise lose Add and Remove with nothing said,
+   * because `canWrite` is false for every mutation in that session.
    */
-  const lockedReason = !isSuperAdmin
-    ? 'Only a platform superadmin can change this roster'
-    : !canWrite
-      ? 'Read-only session: staffing changes are disabled while viewing as another user'
-      : undefined;
+  const lockedReason = canWrite ? undefined : 'Read-only session: staffing changes are disabled while viewing as another user';
 
   const rolesQ = useFetch(async (signal): Promise<OrganizationRole | null> => {
     const res = await api.getOrganizationRoles(SYSTEM_ORG_ID, undefined, { signal });

@@ -578,7 +578,7 @@ export async function yankRelease(input: ReleaseLifecycleInput & { reason: strin
 }
 
 /** Why a release can't be deleted: every reference, by kind. */
-export interface ReleaseReferences {
+interface ReleaseReferences {
   platformDefault: boolean;
   orgDefaults: number;
   canaryOrgs: number;

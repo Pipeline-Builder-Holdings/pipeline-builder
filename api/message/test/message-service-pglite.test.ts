@@ -5,7 +5,7 @@
  * MessageService's per-participant read / hidden state, against a REAL Postgres.
  *
  * The read/unread/hide paths are hand-written jsonb fragments —
- * `coalesce(read_by, '{}') || {key: now}`, `hidden_by - key`, `read_by ? key` —
+ * `read_by || {key: now}`, `hidden_by - key`, `read_by ? key` —
  * composed with the shared visibility builder. The mock-based suite
  * (message-service.test.ts) can only check that a fragment was BUILT; this one
  * runs the service's real code, through pipeline-data's real `withTenantTx`, as

@@ -31,12 +31,14 @@
  */
 
 import {
+  AI_PROVIDER_NAMES,
   ErrorCode,
   WEEK_STARTS,
   actorId,
   audited,
   clientAbortSignal,
   emitCounter,
+  fetchOrgAIAccess,
   recordAudit,
   requirePermission,
   sendBadRequest,
@@ -72,7 +74,7 @@ import { z } from 'zod';
 import { config } from '../config.js';
 import { resolveOrgSubtree, sendPdf, sendPdfRefusal, shareLinkUrl } from '../helpers/report-helpers.js';
 import { retentionOrgIdFor } from '../helpers/retention-cap.js';
-import { attachExecutiveSummary } from '../services/report-ai-summary.js';
+import { attachExecutiveSummary, savedOrgKeyProviders } from '../services/report-ai-summary.js';
 import {
   deliverAndRecord,
   deliveryIncomplete,
@@ -82,9 +84,17 @@ import {
   startDelivery,
 } from '../services/report-delivery.js';
 import { reportIdentity } from '../services/report-identity.js';
+import { missingOwnerPermission, type OwnerPermission } from '../services/report-owner.js';
 import { pdfAvailable, renderPdf } from '../services/report-pdf.js';
 import { composeRun } from '../services/report-runner.js';
 import { nextRunFor } from '../services/report-schedule.js';
+
+/** Why a user cannot take over a definition, by the owner permission they lack. */
+const OWNER_PERMISSION_REFUSALS = {
+  'reports:write': 'That user cannot own a report in this organization — they need to be an active member with permission to author reports.',
+  'reports:rollup': 'That user cannot own a rollup report — they need the "Roll up team reports" permission.',
+  'reports:publish': 'That user cannot own an auto-send report — they need the "Publish reports" permission.',
+} as const satisfies Record<OwnerPermission, string>;
 
 /** The redeliver refusal while another attempt holds the run's delivery. */
 const STILL_DELIVERING = 'This report is still being delivered — check back in a few minutes';
@@ -114,6 +124,17 @@ const definitionBody = z.object({
   scope: scopeSchema,
   recipients: z.array(z.string().min(1).max(255)).max(50).optional(),
   autoSend: z.boolean().optional(),
+  /**
+   * The saved org-key provider a scheduled run's AI draft uses (its catalog default
+   * model); null or omitted → no scheduled draft. Checked against the org's saved
+   * keys on create and update ({@link aiProviderProblem}).
+   */
+  aiProvider: z.string().trim().min(1).max(64).nullable().optional(),
+}).strict();
+
+/** `POST /runs/:id/summary`: the provider is always named; nothing picks one. */
+const summaryBody = z.object({
+  provider: z.string().trim().min(1).max(64),
 }).strict();
 
 const definitionPatch = definitionBody.partial().extend({
@@ -126,6 +147,11 @@ const transferBody = z.object({
 
 const notesBody = z.object({
   leadNotes: z.string().max(10_000).optional(),
+  /**
+   * Only `null`: the lead DISMISSES the stored AI draft. A draft is never written
+   * through this route — only `POST /runs/:id/summary` produces one.
+   */
+  aiDraft: z.null().optional(),
 }).strict();
 
 const runBody = z.object({
@@ -156,6 +182,25 @@ const policyBody = z.object({
   defaultWeekStart: z.enum(WEEK_STARTS).nullable().optional(),
 }).strict();
 
+/**
+ * Why `provider` cannot draft this org's report summaries, or null when it can: it
+ * must be a provider the org has a saved key for (never a Platform model id).
+ * Read from platform's saved-key list whether or not AI is switched on, so a report
+ * can be set up before the switch is.
+ */
+async function aiProviderProblem(orgId: string, provider: string): Promise<string | null> {
+  return savedKeyProblem(savedOrgKeyProviders((await fetchOrgAIAccess(orgId)).providers), provider);
+}
+
+/** {@link aiProviderProblem} over an already-read saved-key list. */
+function savedKeyProblem(saved: readonly string[], provider: string): string | null {
+  if (saved.includes(provider)) return null;
+  const name = AI_PROVIDER_NAMES[provider] ?? provider;
+  return saved.length === 0
+    ? `Your organization has no saved AI provider key, so "${name}" cannot draft its report summaries. Save one in Settings > AI Providers.`
+    : `Your organization has no saved ${name} key. Choose one of its saved keys (${saved.map((p) => AI_PROVIDER_NAMES[p] ?? p).join(', ')}), or save one in Settings > AI Providers.`;
+}
+
 /** The public half of a definition. No internal ids a manager cannot use. */
 function definitionView(d: ReportDefinition) {
   return {
@@ -169,6 +214,7 @@ function definitionView(d: ReportDefinition) {
     scope: d.scope,
     recipients: d.recipients,
     autoSend: d.autoSend,
+    aiProvider: d.aiProvider,
     isActive: d.isActive,
     pausedReason: d.pausedReason,
     ownerId: d.ownerId,
@@ -190,6 +236,8 @@ function runView(r: ReportRun, opts: { snapshot?: boolean } = {}) {
     status: r.status,
     leadNotes: r.leadNotes,
     aiDraft: r.aiDraft,
+    // Why the last draft attempt produced none (a scheduled one included), or null.
+    aiDraftRefusal: r.aiDraftRefusal ?? null,
     failureReason: r.failureReason,
     publishedAt: r.publishedAt?.toISOString() ?? null,
     publishedBy: r.publishedBy,
@@ -277,6 +325,10 @@ export function createStakeholderReportRoutes(): Router {
     if (autoSendRefused) return sendError(res, 403, autoSendRefused, ErrorCode.INSUFFICIENT_PERMISSIONS);
     const badRecipients = await unknownRecipients(orgId, body.recipients ?? []);
     if (badRecipients) return sendBadRequest(res, badRecipients, ErrorCode.VALIDATION_ERROR);
+    if (body.aiProvider) {
+      const problem = await aiProviderProblem(orgId, body.aiProvider);
+      if (problem) return sendBadRequest(res, problem, ErrorCode.VALIDATION_ERROR);
+    }
 
     const definition = await stakeholderReportStore.createDefinition({
       orgId,
@@ -289,6 +341,7 @@ export function createStakeholderReportRoutes(): Router {
       scope: body.scope,
       recipients: body.recipients ?? [],
       autoSend: body.autoSend ?? false,
+      aiProvider: body.aiProvider ?? null,
       // The CREATOR owns it. A scheduled run is authorized as the owner, so
       // accepting an ownerId here would let anyone with `reports:write` schedule
       // a report that runs with someone else's access.
@@ -340,6 +393,13 @@ export function createStakeholderReportRoutes(): Router {
     if (body.name !== undefined) patch.name = body.name;
     if (body.cadence !== undefined) patch.cadence = body.cadence;
     if (body.autoSend !== undefined) patch.autoSend = body.autoSend;
+    if (body.aiProvider !== undefined) {
+      if (body.aiProvider !== null) {
+        const problem = await aiProviderProblem(orgId, body.aiProvider);
+        if (problem) return sendBadRequest(res, problem, ErrorCode.VALIDATION_ERROR);
+      }
+      patch.aiProvider = body.aiProvider;
+    }
     if (body.scope !== undefined) {
       const rollupRefused = refuseUnauthorizedRollup(req, body.scope.kind);
       if (rollupRefused) return sendError(res, 403, rollupRefused, ErrorCode.INSUFFICIENT_PERMISSIONS);
@@ -445,33 +505,10 @@ export function createStakeholderReportRoutes(): Router {
 
     const authority = await reportIdentity().authority(orgId, newOwnerId);
     // Fail closed on a null: an unreachable platform must not be a way to park a
-    // definition on an unverified owner.
-    if (!authority?.active || !authority.permissions.includes('reports:write')) {
-      return sendBadRequest(
-        res,
-        'That user cannot own a report in this organization — they need to be an active member with permission to author reports.',
-        ErrorCode.VALIDATION_ERROR,
-      );
-    }
-    // A ROLLUP definition's scheduled run also needs the owner to hold
-    // `reports:rollup` — without this check the transfer succeeded and the very
-    // next run paused the definition as `permission_lost`.
-    if (previous.scope.kind === 'rollup' && !authority.permissions.includes('reports:rollup')) {
-      return sendBadRequest(
-        res,
-        'That user cannot own a rollup report — they need the "Roll up team reports" permission.',
-        ErrorCode.VALIDATION_ERROR,
-      );
-    }
-    // An AUTO-SEND definition publishes as its owner, so the scheduler also requires
-    // `reports:publish` of them — the same transfer-then-pause trap as above.
-    if (previous.autoSend && !authority.permissions.includes('reports:publish')) {
-      return sendBadRequest(
-        res,
-        'That user cannot own an auto-send report — they need the "Publish reports" permission.',
-        ErrorCode.VALIDATION_ERROR,
-      );
-    }
+    // definition on an unverified owner. Then the scheduler's own owner check, so the
+    // transfer cannot succeed only for the very next run to pause as `permission_lost`.
+    const missing = authority?.active ? missingOwnerPermission(previous, authority.permissions) : 'reports:write';
+    if (missing) return sendBadRequest(res, OWNER_PERMISSION_REFUSALS[missing], ErrorCode.VALIDATION_ERROR);
 
     const definition = await stakeholderReportStore.transferOwner(orgId, id, newOwnerId, userId);
     ctx.log('COMPLETED', 'Transferred report ownership', { definitionId: id });
@@ -527,6 +564,7 @@ export function createStakeholderReportRoutes(): Router {
         definition,
         ...(label ? { periodLabel: label } : {}),
         ...(regenerate ? { regenerate } : {}),
+        trigger: 'manual',
         features: req.user?.features ?? [],
         // The STRICT subtree read rather than the request-driven `rollupIds`: the
         // scope lives on the DEFINITION, not in a query parameter, and an
@@ -585,10 +623,14 @@ export function createStakeholderReportRoutes(): Router {
    * that saving a copy for yourself is the same decision as sending it outside the company,
    * and it is not — the sharing boundary is the LINK, which has its own permission.
    *
-   * THE INTERNAL COPY IS THE FULL ONE: real names, and the executive summary. A member
-   * already sees both on the review page, so withholding them from the file would make the
-   * download strictly less useful than the screen without protecting anything. The shared
-   * copy, which is the one that leaves, is rendered separately and carries less.
+   * THE INTERNAL COPY HAS REAL NAMES. A member already sees them on the review page, so
+   * withholding them from the file would make the download strictly less useful than the
+   * screen without protecting anything. The shared copy, which is the one that leaves, is
+   * rendered separately and carries less.
+   *
+   * NEVER THE AI DRAFT. The lead's saved notes are the approved narrative; the raw draft is
+   * unreviewed model text that can contradict the lead's edit (or repeat it word for word
+   * once accepted), and a downloaded file gets forwarded as if it were the report.
    */
   router.get('/runs/:id/pdf',
     requirePermission('reports:read'),
@@ -614,11 +656,10 @@ export function createStakeholderReportRoutes(): Router {
         version: run.version,
         publishedAt: run.publishedAt?.toISOString() ?? null,
         leadNotes: run.leadNotes,
-        executiveSummary: run.aiDraft,
         snapshot: run.snapshot as unknown as Parameters<typeof renderReportHtml>[0]['snapshot'],
         renderedAt: new Date().toISOString(),
       });
-      const result = await renderPdf(html);
+      const result = await renderPdf(html, { source: 'member' });
       if (!result.ok) return sendPdfRefusal(res, result);
       emitCounter('report_pdf_downloaded_total', { source: 'member' });
       ctx.log('COMPLETED', 'Served report PDF', { runId: run.id, ms: result.ms, bytes: result.pdf.length });
@@ -656,6 +697,10 @@ export function createStakeholderReportRoutes(): Router {
   /**
    * `POST /runs/:id/summary` — (re)draft the executive summary for an unpublished run.
    *
+   * Body `{ provider }` (required): the AI provider whose saved ORG key drafts it, at
+   * that provider's catalog default model. It must be one of the org's saved keys,
+   * never a Platform model id (400 otherwise); nothing picks a provider for the lead.
+   *
    * `reports:write`, because writing the summary IS the authoring act and this is a
    * shortcut to a first version of it. Refused (409) after publish, before any AI call,
    * which is the right boundary: rewriting a published summary would change what a
@@ -671,6 +716,9 @@ export function createStakeholderReportRoutes(): Router {
     rateLimitByOrg({ name: 'report-ai-summary', max: 10, windowMs: 60_000, message: 'Too many summary drafts — wait a moment.' }),
     audited('reporting.report.run.summary'),
     withRoute(async ({ req, res, ctx, orgId, userId }) => {
+      const validation = validateBody(req, summaryBody);
+      if (!validation.ok) return sendBadRequest(res, validation.error, ErrorCode.VALIDATION_ERROR);
+      const { provider } = validation.value;
       const run = await stakeholderReportStore.requireRun(orgId, getParam(req.params, 'id') ?? '');
       if (!run.snapshot) {
         return sendBadRequest(res, 'This run has no snapshot to summarize yet.', ErrorCode.VALIDATION_ERROR);
@@ -686,9 +734,31 @@ export function createStakeholderReportRoutes(): Router {
           ErrorCode.CONFLICT,
         );
       }
+      // A version a regenerate replaced can never be published (the publish route
+      // refuses it), so a draft for it is a paid call nobody can use.
+      if (run.supersededBy) {
+        return sendError(res, 409, 'A newer version of this report exists — draft the summary on that one instead.', ErrorCode.CONFLICT);
+      }
+      // The rollup grant could have been withdrawn since the run was composed: its
+      // snapshot carries the descendant teams' figures, and sending them to a provider
+      // is reading them. The same re-check the compose route makes.
+      const definition = await stakeholderReportStore.requireDefinition(orgId, run.definitionId);
+      const rollupRefused = refuseUnauthorizedRollup(req, definition.scope.kind);
+      if (rollupRefused) return sendError(res, 403, rollupRefused, ErrorCode.INSUFFICIENT_PERMISSIONS);
+      // The named provider must be one of the org's saved keys (400 otherwise). With AI
+      // switched off, or no saved key at all, the draft answers its own refusal
+      // (`ai_disabled` first, then `no_org_key`) as a 200 like every other refusal —
+      // and so it does when the settings cannot be read (`unavailable`).
+      const access = await fetchOrgAIAccess(orgId).catch(() => null);
+      const saved = access ? savedOrgKeyProviders(access.providers) : [];
+      if (access?.aiEnabled && saved.length > 0) {
+        const problem = savedKeyProblem(saved, provider);
+        if (problem) return sendBadRequest(res, problem, ErrorCode.VALIDATION_ERROR);
+      }
       const result = await attachExecutiveSummary(run, {
         snapshot: run.snapshot as never,
         orgId,
+        provider,
         features: req.user?.features ?? [],
         // A lead who navigates away stops the provider call (and its spend).
         signal: clientAbortSignal(res),
@@ -792,9 +862,9 @@ export function createStakeholderReportRoutes(): Router {
    * Re-send a published run whose delivery left someone out — a relay outage, a
    * destination that was down, or a pod that died mid-fan-out.
    *
-   * WITHOUT A CORRECTION. The only recovery used to be minting v2 of the period,
-   * which reads in the audit trail as "the numbers a manager acted on were
-   * superseded" when nothing about the numbers changed. This resends the SAME run
+   * WITHOUT A CORRECTION. Minting v2 of the period would read in the audit trail as
+   * "the numbers a manager acted on were superseded" when nothing about the numbers
+   * changed. This resends the SAME run
    * to the recipients and destinations that do not have it yet (the run's own
    * delivery record says who does), so nobody gets it twice.
    *

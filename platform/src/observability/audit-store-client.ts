@@ -25,7 +25,6 @@ import { buildAuditQuery } from '../services/audit-service.js';
 const BUCKET_SECONDS: Record<RangeKey, number> = { '1h': 300, '6h': 1800, '24h': 3600 };
 /** Lookback per range (the observability catalog's presets). */
 const RANGE_SECONDS: Record<RangeKey, number> = { '1h': 3600, '6h': 21_600, '24h': 86_400 };
-const rangeSeconds = (range: RangeKey): number => RANGE_SECONDS[range];
 const TOP_ACTORS_WINDOW_SECONDS = 86_400;
 const TOP_ACTORS_LIMIT = 10;
 
@@ -87,7 +86,7 @@ export async function queryAuditStore(
     case 'events_by_action': {
       const bucket = BUCKET_SECONDS[params.range];
       const step = `${bucket}s`;
-      const match = scopedQuery(scope, new Date(endMs - rangeSeconds(params.range) * 1000), new Date(endMs));
+      const match = scopedQuery(scope, new Date(endMs - RANGE_SECONDS[params.range] * 1000), new Date(endMs));
       if (!match) return { kind: 'matrix', series: [], step };
       const rows = await AuditEvent.aggregate<{ _id: { action: string; bucket: Date }; count: number }>([
         { $match: match },
@@ -100,7 +99,7 @@ export async function queryAuditStore(
       ]);
       // Zero-fill every bucket in the window so the chart's time axis is
       // truthful (empty intervals render as gaps, not as missing bars).
-      const first = Math.floor((params.end - rangeSeconds(params.range)) / bucket) * bucket;
+      const first = Math.floor((params.end - RANGE_SECONDS[params.range]) / bucket) * bucket;
       const times: number[] = [];
       for (let t = first; t <= params.end; t += bucket) times.push(t);
       const byAction = new Map<string, Map<number, number>>();
@@ -135,7 +134,7 @@ export async function queryAuditStore(
     }
 
     case 'recent_events': {
-      const match = scopedQuery(scope, new Date(endMs - rangeSeconds(params.range) * 1000), new Date(endMs));
+      const match = scopedQuery(scope, new Date(endMs - RANGE_SECONDS[params.range] * 1000), new Date(endMs));
       if (!match) return { kind: 'stream', entries: [] };
       const { event, actor, requestId } = params.vars;
       if (event) match.action = event;

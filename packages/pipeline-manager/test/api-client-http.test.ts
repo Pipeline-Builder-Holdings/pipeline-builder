@@ -207,6 +207,13 @@ describe('ApiClient', () => {
     expect((await new ApiClient(config()).getBinary('/x')).filename).toBeUndefined();
   });
 
+  it('refuses a binary download larger than its bound instead of buffering it whole', async () => {
+    handler = (_req, _body, res) => { res.writeHead(200, { 'Content-Type': 'application/pdf' }); res.end(Buffer.alloc(64)); };
+    const c = new ApiClient(config());
+    await expect(c.getBinary('/x', undefined, { maxBytes: 16 })).rejects.toThrow();
+    await expect(c.getBinary('/x', undefined, { maxBytes: 64 })).resolves.toMatchObject({ data: expect.any(Buffer) });
+  });
+
   it('omits the file name when the server sent no disposition, rather than inventing one', async () => {
     handler = (_req, _body, res) => { res.writeHead(200, { 'content-type': 'application/pdf' }); res.end(Buffer.from([1, 2])); };
     const r = await new ApiClient(config()).getBinary('/x');
@@ -238,6 +245,55 @@ describe('ApiClient', () => {
     const slow = await new ApiClient(config({ timeout: 50 })).get('/x').catch((e: unknown) => e);
     expect((slow as { timeout?: number }).timeout).toBe(50);
     expect(reportError(slow, ERROR_CODES.API_REQUEST, { logToConsole: false })).toBe(ERROR_CODES.TIMEOUT);
+  });
+
+  describe('transient-failure retries', () => {
+    const flaky = (failures: number, status: number, extra: Record<string, string> = {}): Handler => {
+      let left = failures;
+      return (_req, _body, res) => {
+        if (left-- > 0) { res.writeHead(status, { 'Content-Type': 'application/json', ...extra }); res.end('{}'); return; }
+        json(res, 200, { ok: true });
+      };
+    };
+
+    it('a GET retries a 503 (honouring Retry-After) then succeeds', async () => {
+      handler = flaky(2, 503, { 'Retry-After': '0' });
+      expect(await new ApiClient(config()).get('/x')).toEqual({ ok: true });
+      expect(seen).toHaveLength(3);
+    });
+
+    it('a GET gives up after 3 attempts and warns', async () => {
+      handler = flaky(5, 503, { 'Retry-After': '0' });
+      await expect(new ApiClient(config()).get('/x')).rejects.toMatchObject({ status: 503 });
+      expect(seen).toHaveLength(3);
+      expect(logged.join('\n')).toContain('still failing after 3 attempts');
+    });
+
+    it('a POST is not retried unless it opts in as idempotent', async () => {
+      handler = flaky(1, 502);
+      await expect(new ApiClient(config()).post('/x', { a: 1 })).rejects.toMatchObject({ status: 502 });
+      expect(seen).toHaveLength(1);
+
+      seen.length = 0;
+      handler = flaky(1, 504);
+      expect(await new ApiClient(config()).post('/api/plugins/lookup', { a: 1 }, undefined, { idempotent: true })).toEqual({ ok: true });
+      expect(seen).toHaveLength(2);
+    });
+
+    it('a 429 (and any 4xx) is never retried', async () => {
+      handler = flaky(1, 429);
+      await expect(new ApiClient(config()).get('/x')).rejects.toMatchObject({ status: 429 });
+      expect(seen).toHaveLength(1);
+    });
+
+    it('backs off with full jitter, capped at 5 s, and honours a Retry-After within the cap', async () => {
+      const { retryDelayMs } = await import('../src/utils/api-client.js');
+      expect(retryDelayMs(1, undefined, () => 0.999)).toBe(499);
+      expect(retryDelayMs(2, undefined, () => 0.999)).toBe(999);
+      expect(retryDelayMs(10, undefined, () => 0.999)).toBe(4995);
+      expect(retryDelayMs(1, '2')).toBe(2000);
+      expect(retryDelayMs(1, '120')).toBe(5000);
+    });
   });
 
   it('warns (advisory) on an expired JWT and when certificate validation is off', () => {

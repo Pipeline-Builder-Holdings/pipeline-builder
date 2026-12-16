@@ -304,7 +304,7 @@ export async function resolvePluginsForProps(
         filter,
         ...(managed && releasePin ? { releasePin } : {}),
         ...(pipelineId && stepKeys.has(key) ? { context: { pipelineId, stepKeys: stepKeys.get(key) } } : {}),
-      });
+      }, undefined, { idempotent: true });
       const { plugin, warnings, toolchain } = unwrapLookup(res);
       for (const warning of warnings) {
         printLookupWarning(label, warning);

@@ -1,3 +1,6 @@
+// Copyright 2026 Pipeline Builder Contributors
+// SPDX-License-Identifier: Apache-2.0
+
 import { useEffect, useEffectEvent, useRef, useState, useMemo } from 'react';
 import { QUOTA_WARNING_THRESHOLD } from '@/lib/constants';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
@@ -13,7 +16,7 @@ import { useToast } from '@/components/ui/Toast';
 import { overallHealth, type QuotaHealthLevel } from '@/lib/quota-helpers';
 import { DISPLAYED_QUOTA_TYPES } from '@/types';
 import type { OrgQuotaResponse, PlanTier, DisplayedQuotaType } from '@/types';
-import { QUOTA_KEYS, buildTierPresets } from '@/components/quotas/constants';
+import { buildTierPresets } from '@/components/quotas/constants';
 import { QuotasReadOnly, type AtRiskDimension } from '@/components/quotas/QuotasReadOnly';
 import { QuotasAdmin } from '@/components/quotas/QuotasAdmin';
 import api from '@/lib/api';
@@ -39,13 +42,10 @@ export default function QuotasTab() {
   const { accessDenied, user, isReady, isAdmin, can } = useAuthGuard();
   // The FLEET view (every org's quotas, the at-risk list) rides `orgs:read` and
   // editing rides `quotas:manage` — both system-org-only, so no tenant Role
-  // reaches them, and a superadmin holds both implicitly. Previously this was the
-  // superadmin FLAG, which meant a Platform Operator saw the tenant view of their
-  // own org instead of the fleet.
+  // reaches them, and a superadmin holds both implicitly.
   //
   // `orgs:read` rather than `platform:read`: this view reads other
-  // ORGANIZATIONS' rows, not the deploy's own configuration, and the two used to
-  // share one permission.
+  // ORGANIZATIONS' rows, not the deploy's own configuration.
   const isFleetOperator = can('orgs:read');
   const canEditQuotas = can('quotas:manage');
   const toast = useToast();
@@ -79,7 +79,7 @@ export default function QuotasTab() {
 
   // Effective per-tier presets: the hardcoded fallback overlaid with the server's
   // env-override-aware values from /config (already loaded by FeaturesProvider),
-  // so the tier-preset prefill stays honest under `PLAN_TIER_*` overrides (pkg#9).
+  // so the tier-preset prefill stays honest under `PLAN_TIER_*` overrides.
   const serverTierPresets = useFeatures().tierPresets;
   const tierPresets = useMemo(() => buildTierPresets(serverTierPresets), [serverTierPresets]);
 
@@ -200,15 +200,12 @@ export default function QuotasTab() {
     const slug = d.slug || opts?.sidebarSlug || name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || d.orgId;
     // The quota service's update / reset-usage responses are built straight from
     // the org row (`buildOrgQuotaResponse`) and carry NO `pool` block — only the
-    // reads overlay it. Re-applying one verbatim therefore dropped the pooling
-    // banner (and the root's name with it) the moment a sysadmin saved or reset.
+    // reads overlay it, so the current one is kept across a save or reset.
     const pool = d.pool ?? opts?.keepPool;
     const resolved: OrgQuotaResponse = { ...d, orgId: opts?.orgId ?? d.orgId, name, slug, ...(pool ? { pool } : {}) };
     setOrgData(resolved);
-    // DERIVED from the displayed list rather than hand-enumerated: this was a
-    // sixth place naming every quota type, so adding one meant finding it, and
-    // the hand-written version threw on a response missing a dimension —
-    // blanking the page an organization opens when something is already wrong.
+    // A response missing a dimension seeds 0 rather than throwing, so the page
+    // still opens when something is already wrong.
     setEditValues(Object.fromEntries(
       DISPLAYED_QUOTA_TYPES.map((type) => [type, resolved.quotas[type]?.limit ?? 0]),
     ) as Record<DisplayedQuotaType, number>);
@@ -264,8 +261,8 @@ export default function QuotasTab() {
     if (editTier !== (orgData.tier || 'developer')) body.tier = editTier;
 
     const qc: Record<string, number> = {};
-    for (const k of QUOTA_KEYS) {
-      if (editValues[k] !== orgData.quotas[k].limit) qc[k] = editValues[k];
+    for (const k of DISPLAYED_QUOTA_TYPES) {
+      if (editValues[k] !== (orgData.quotas[k]?.limit ?? 0)) qc[k] = editValues[k];
     }
     if (Object.keys(qc).length > 0) body.quotas = qc;
     if (Object.keys(body).length === 0) {

@@ -129,10 +129,10 @@ export function editTools(deps: AgentToolDeps): ToolSet {
     payload: PayloadSchema;
     label: (current: Record<string, unknown>) => string;
   }): Promise<EditProposal | DeclinedProposal> {
-    const read = await settle(opts.read);
-    if (!read.ok) return declined(opts.kind, `Could not read the current ${opts.kind.replace('-edit', '')}: ${read.reason}`);
-    const current = read.value;
     const noun = opts.kind.replace('-edit', '');
+    const read = await settle(opts.read);
+    if (!read.ok) return declined(opts.kind, `Could not read the current ${noun}: ${read.reason}`);
+    const current = read.value;
 
     // Put the real secrets back where the model left placeholders — before the
     // diff, so an untouched secret is not a change and a placeholder is never
@@ -147,6 +147,11 @@ export function editTools(deps: AgentToolDeps): ToolSet {
       return declined(opts.kind,
         `A redacted secret value can only stay where a secret belongs (${secrets.misplacedPlaceholders.join(', ')}). `
         + 'Leave each [REDACTED:…] placeholder in a secret field (env, buildArgs, a token/secret/password key); it is never copied into another field.');
+    }
+    if (secrets.duplicatedPlaceholders.length > 0) {
+      return declined(opts.kind,
+        `A redacted secret value was copied into more places than it occurs in the current ${noun} (${secrets.duplicatedPlaceholders.join(', ')}). `
+        + 'Each [REDACTED:…] placeholder may stay where it was or move with its step, never be duplicated into another field; the user adds a secret in the editor.');
     }
     if (secrets.overwrittenSecrets.length > 0) {
       return declined(opts.kind,
@@ -185,6 +190,7 @@ export function editTools(deps: AgentToolDeps): ToolSet {
       description: opts.reason,
       refusedFields: diff.refusedFields,
       ...(secrets.addedSecrets.length > 0 ? { addedSecrets: secrets.addedSecrets } : {}),
+      ...(secrets.relocatedSecrets.length > 0 ? { relocatedSecrets: secrets.relocatedSecrets } : {}),
       ...baseUpdatedAtOf(current),
       provenance: ASK_PROVENANCE,
     };

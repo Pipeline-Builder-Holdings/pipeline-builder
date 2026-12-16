@@ -17,8 +17,18 @@ export interface GroundingDoc {
   text: string;
   /** Human-readable section title, for source attribution. */
   title?: string;
-  /** Deep-link the answer can cite (dashboard path or docs URL). */
+  /** Deep-link base the answer can cite: the PAGE's docs URL, without an anchor. */
   url?: string;
+  /** The file the chunk came from, relative to `docs/` (e.g. `plugins/README.md`). */
+  doc?: string;
+  /** The section's page anchor (GitHub-style). Absent for an intro chunk, which links to the page itself. */
+  anchor?: string;
+  /**
+   * `DocTitle > parent > heading` — where the chunk sits. The first line of
+   * `text`, and indexed a second time so a section ABOUT a term outranks one that
+   * merely mentions it.
+   */
+  breadcrumb?: string;
 }
 
 /** A scored retrieval result. */
@@ -57,13 +67,108 @@ function slugify(heading: string): string {
 }
 
 /**
+ * Target size of one chunk's BODY, in characters. A section longer than this is
+ * split (see {@link splitSection}) so one huge reference table cannot take a
+ * whole retrieval slot — or a small context window — on its own.
+ */
+export const CHUNK_TARGET_CHARS = 1500;
+
+/** A table row: a line that starts (after indentation) with `|`. */
+const isTableRow = (line: string): boolean => /^\s*\|/.test(line);
+/** A table's delimiter row: `| --- | :-: |`. */
+const isTableDelimiter = (line: string): boolean => /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/.test(line);
+
+/**
+ * Split one section body into units that may be cut BETWEEN: paragraphs
+ * (blank-line separated, a fenced block kept whole) and, inside a table, single
+ * rows. A table row unit carries its table's header (`head`) so a part that
+ * starts mid-table can repeat it.
+ */
+function sectionUnits(lines: string[]): Array<{ text: string; head?: string }> {
+  const units: Array<{ text: string; head?: string }> = [];
+  let para: string[] = [];
+  let fence: string | undefined;
+  let head: string | undefined;
+  const flushPara = () => {
+    const text = para.join('\n').trim();
+    para = [];
+    if (text) units.push({ text });
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const marker = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
+    if (marker && (!fence || (marker[0] === fence[0] && marker.length >= fence.length))) {
+      fence = fence ? undefined : marker;
+      para.push(line);
+      continue;
+    }
+    if (fence) { para.push(line); continue; }
+    if (isTableRow(line)) {
+      // A header row + delimiter starts a table: it is the head every later row carries.
+      if (head === undefined && i + 1 < lines.length && isTableDelimiter(lines[i + 1])) {
+        flushPara();
+        head = `${line}\n${lines[i + 1]}`;
+        i++;
+        continue;
+      }
+      if (head !== undefined) {
+        units.push({ text: line, head });
+        continue;
+      }
+    } else {
+      head = undefined;
+    }
+    if (line.trim() === '') flushPara();
+    else para.push(line);
+  }
+  flushPara();
+  return units;
+}
+
+/**
+ * Pack a section's units into parts of at most {@link CHUNK_TARGET_CHARS}
+ * characters. A unit is never cut: one larger than the target (a long code
+ * block) becomes a part of its own. A part that starts inside a table repeats
+ * the table's header row.
+ */
+function splitSection(body: string): string[] {
+  if (body.length <= CHUNK_TARGET_CHARS) return [body];
+  const parts: string[] = [];
+  let cur = '';
+  let curHead: string | undefined;
+  for (const unit of sectionUnits(body.split('\n'))) {
+    const sep = unit.head !== undefined && unit.head === curHead ? '\n' : '\n\n';
+    const lead = unit.head !== undefined && unit.head !== curHead ? `${unit.head}\n` : '';
+    if (cur && cur.length + sep.length + lead.length + unit.text.length > CHUNK_TARGET_CHARS) {
+      parts.push(cur);
+      cur = '';
+      curHead = undefined;
+    }
+    if (!cur) {
+      cur = unit.head !== undefined ? `${unit.head}\n${unit.text}` : unit.text;
+    } else {
+      cur += unit.head !== undefined && unit.head === curHead ? `\n${unit.text}` : `\n\n${lead}${unit.text}`;
+    }
+    curHead = unit.head;
+  }
+  if (cur) parts.push(cur);
+  return parts;
+}
+
+/**
  * Split a Markdown document into heading-scoped chunks. Content before the first
  * heading becomes an intro chunk; each subsequent chunk spans a heading and its body
  * up to the next heading of any level. Front-matter (`--- ... ---`) is stripped.
  *
+ * Every chunk's text starts with its breadcrumb — `DocTitle > parent > heading`,
+ * the document title being its first H1 (else the file id) — and a section longer
+ * than {@link CHUNK_TARGET_CHARS} is split on paragraph or table-row boundaries,
+ * each part repeating the breadcrumb. Parts share their section's `anchor` (the
+ * page link) and get unique ids (`#anchor-part-2`, …).
+ *
  * @param markdown - Raw Markdown source
  * @param meta - `id` prefix (e.g. the file's base name) and optional base `url`
- * @returns One GroundingDoc per section (empty sections skipped)
+ * @returns One or more GroundingDocs per section (empty sections skipped)
  */
 export function chunkMarkdown(markdown: string, meta: { id: string; url?: string }): GroundingDoc[] {
   // Normalize CRLF, then strip YAML front-matter if present.
@@ -72,6 +177,10 @@ export function chunkMarkdown(markdown: string, meta: { id: string; url?: string
 
   const chunks: GroundingDoc[] = [];
   const usedAnchors = new Set<string>();
+  const usedIds = new Set<string>();
+  let docTitle: string | undefined;
+  // The open headings, outermost first, below the document's H1.
+  const stack: Array<{ level: number; text: string }> = [];
   let heading = '';
   let buf: string[] = [];
 
@@ -88,11 +197,24 @@ export function chunkMarkdown(markdown: string, meta: { id: string; url?: string
     let anchor = base;
     for (let n = 1; usedAnchors.has(anchor); n++) anchor = `${base}-${n}`;
     usedAnchors.add(anchor);
-    chunks.push({
-      id: `${meta.id}#${anchor}`,
-      text: heading ? `${heading}\n${text}` : text,
-      title: heading || meta.id,
-      url: meta.url,
+    const title = docTitle ?? meta.id;
+    const trail = [title, ...stack.map((h) => h.text)];
+    // The H1 itself is the document title: never repeated in its own breadcrumb.
+    if (heading && trail[trail.length - 1] !== heading) trail.push(heading);
+    const breadcrumb = trail.join(' > ');
+    splitSection(text).forEach((part, i) => {
+      let id = i === 0 ? `${meta.id}#${anchor}` : `${meta.id}#${anchor}-part-${i + 1}`;
+      for (let n = 1; usedIds.has(id); n++) id = `${meta.id}#${anchor}-part-${i + 1}-${n}`;
+      usedIds.add(id);
+      chunks.push({
+        id,
+        text: `${breadcrumb}\n${part}`,
+        title: heading || meta.id,
+        url: meta.url,
+        doc: meta.id,
+        ...(heading ? { anchor } : {}),
+        breadcrumb,
+      });
     });
   };
 
@@ -109,10 +231,19 @@ export function chunkMarkdown(markdown: string, meta: { id: string; url?: string
       buf.push(line);
       continue;
     }
-    const m = fence ? null : /^#{1,6}\s+(.*)$/.exec(line);
+    const m = fence ? null : /^(#{1,6})\s+(.*)$/.exec(line);
     if (m) {
       flush();
-      heading = m[1].trim();
+      const level = m[1].length;
+      heading = m[2].trim();
+      if (level === 1 && docTitle === undefined) {
+        docTitle = heading;
+        stack.length = 0;
+      } else {
+        while (stack.length > 0 && stack[stack.length - 1].level >= level) stack.pop();
+        // The open headings, this one included (flush reads the trail from here).
+        stack.push({ level, text: heading });
+      }
     } else {
       buf.push(line);
     }
@@ -145,8 +276,19 @@ export function buildDocsIndexFromFiles(files: DocFile[]): GroundingIndex {
 }
 
 /**
+ * A hit scoring below this share of the TOP hit is dropped: BM25 always ranks
+ * something, and a chunk matching one common word of a long question is noise
+ * that crowds the context window and the citation list.
+ */
+export const RELATIVE_SCORE_FLOOR = 0.35;
+
+/**
  * Build a BM25 index over the given chunks. BM25 params are the standard
- * k1=1.5, b=0.75. Search is case-insensitive and stopword-filtered.
+ * k1=1.5, b=0.75. Search is case-insensitive and stopword-filtered; repeated
+ * query terms count once; a chunk's breadcrumb is indexed twice (it is already
+ * the first line of its text), so a section whose heading names a term outranks
+ * one whose body mentions it; and hits below {@link RELATIVE_SCORE_FLOOR} of the
+ * top score are dropped.
  *
  * @param docs - Chunks to index
  * @returns A queryable {@link GroundingIndex}
@@ -156,7 +298,7 @@ export function buildGroundingIndex(docs: GroundingDoc[]): GroundingIndex {
   const b = 0.75;
 
   const postings = docs.map((doc) => {
-    const terms = tokenize(doc.text);
+    const terms = doc.breadcrumb ? [...tokenize(doc.text), ...tokenize(doc.breadcrumb)] : tokenize(doc.text);
     const freq = new Map<string, number>();
     for (const t of terms) freq.set(t, (freq.get(t) ?? 0) + 1);
     return { doc, freq, length: terms.length };
@@ -181,11 +323,11 @@ export function buildGroundingIndex(docs: GroundingDoc[]): GroundingIndex {
   return {
     size: N,
     search(query: string, k = 5): GroundingHit[] {
-      const qterms = tokenize(query);
+      const qterms = Array.from(new Set(tokenize(query)));
       if (qterms.length === 0 || N === 0) return [];
       // Compute idf once per distinct query term (not once per posting).
       const qidf = new Map<string, number>();
-      for (const term of qterms) if (!qidf.has(term)) qidf.set(term, idf(term));
+      for (const term of qterms) qidf.set(term, idf(term));
       const hits: GroundingHit[] = [];
       for (const p of postings) {
         let score = 0;
@@ -198,7 +340,8 @@ export function buildGroundingIndex(docs: GroundingDoc[]): GroundingIndex {
         if (score > 0) hits.push({ doc: p.doc, score });
       }
       hits.sort((a, b2) => b2.score - a.score);
-      return hits.slice(0, k);
+      const floor = (hits[0]?.score ?? 0) * RELATIVE_SCORE_FLOOR;
+      return hits.filter((h) => h.score >= floor).slice(0, k);
     },
   };
 }

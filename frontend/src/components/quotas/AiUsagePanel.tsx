@@ -19,6 +19,7 @@ import { fmtNum, formatDate } from '@/lib/format';
 import api from '@/lib/api';
 import { AI_CALLER_TYPE_LABELS, AI_REPORT_FEATURES, type AiUsageInterval } from '@pipeline-builder/api-core/ai-catalog';
 import type { AiUsageReport, AiUsageReportParams } from '@/types/ai-usage';
+import { DAY_MS } from '@/lib/relative-time';
 
 const RANGES = [7, 30, 90] as const;
 
@@ -85,7 +86,7 @@ export function AiUsagePanel({ orgId, isTeam }: {
 
   const rollup = canRollup && includeTeams;
   const params: AiUsageReportParams = {
-    from: new Date(Date.now() - rangeDays * 86_400_000).toISOString(),
+    from: new Date(Date.now() - rangeDays * DAY_MS).toISOString(),
     interval,
     tz: bucketing.tz,
     ...(bucketing.weekStart ? { weekStart: bucketing.weekStart } : {}),

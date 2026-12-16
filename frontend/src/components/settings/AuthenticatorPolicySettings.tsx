@@ -17,6 +17,7 @@ import { useFetch } from '@/hooks/useFetch';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
 import type { OrgAuthenticatorPolicy } from '@/types';
+import { useResetOnChange } from '@/hooks/useResetOnChange';
 
 const AAGUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ZERO_AAGUID = '00000000-0000-0000-0000-000000000000';
@@ -53,6 +54,16 @@ export function AuthenticatorPolicySettings({ orgId, readOnly }: { orgId: string
   const [rawAaguid, setRawAaguid] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [confirmingSave, setConfirmingSave] = useState(false);
+  // The settings page stays mounted across an org switch, so a new `orgId`
+  // arrives in place: drop the previous org's draft, error and open
+  // confirmation at once — confirming that would save its draft to this org.
+  useResetOnChange(orgId, () => {
+    setDraft(null);
+    setSearch('');
+    setRawAaguid('');
+    setError(null);
+    setConfirmingSave(false);
+  });
 
   const read = useFetch(
     async (signal): Promise<OrgAuthenticatorPolicy | null> => (await api.getAuthenticatorPolicy(orgId, { signal })).data ?? null,

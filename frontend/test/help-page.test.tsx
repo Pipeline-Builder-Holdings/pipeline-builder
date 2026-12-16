@@ -13,6 +13,7 @@
 import { describe, it, expect, jest } from '@jest/globals';
 import type { AnyFn } from './helpers/mock-fn';
 import { WHATS_NEW } from '../src/lib/help/whats-new';
+import { releaseNotesTopic } from '../src/lib/help/generated/release-notes';
 import { render, screen, fireEvent, within } from '@testing-library/react';
 import HelpPage from '../pages/dashboard/help';
 import { at } from './helpers/at';
@@ -127,20 +128,29 @@ describe('Help page — keyboard', () => {
 });
 
 describe('Help page — what\'s new', () => {
-  it('renders the feed with dates', async () => {
-    await renderHelp();
+  it('renders each entry\'s month ONCE, as a machine-readable <time>', async () => {
+    // The month and its ISO form are the same fact: printing both read
+    // "DECEMBER 2026 · 2026-12". The ISO form belongs in `dateTime`.
+    const { container } = await renderHelp();
     const feed = screen.getByText(/what's new/i).closest('div')!;
     for (const entry of WHATS_NEW) {
-      expect(within(feed).getAllByText(new RegExp(entry.date)).length).toBeGreaterThan(0);
       expect(within(feed).getByText(entry.title)).toBeInTheDocument();
+      expect(within(feed).queryByText(new RegExp(`·\\s*${entry.date}`))).toBeNull();
     }
+    const times = [...container.querySelectorAll('time')].map((t) => t.getAttribute('dateTime'));
+    for (const entry of WHATS_NEW) expect(times).toContain(entry.date);
   });
 });
 
 describe('what\'s new links', () => {
-  it('point at canonical tab keys, not the pre-regroup ones', () => {
-    expect(WHATS_NEW.find((e) => e.title.startsWith('Plugin runs report'))?.href).toBe('/dashboard/reports?tab=overview&section=plugins&sub=runs');
-    for (const e of WHATS_NEW) expect(e.href).not.toMatch(/reports\?tab=plugins|plugins\?tab=(remediations|vulnerabilities)|ecosystem\?tab=retention/);
+  it('open THEIR OWN entry in the release notes topic, not just the topic', () => {
+    // Each entry links to its section's anchor — the same anchor Ask's citations
+    // use — so a click lands on the entry instead of the top of a long topic.
+    const anchors = new Set(releaseNotesTopic.sections.map((s) => s.anchor));
+    for (const e of WHATS_NEW) {
+      const m = /^\/dashboard\/help#topic-release-notes\/(.+)$/.exec(e.href ?? '');
+      expect([e.title, m !== null && anchors.has(m[1] ?? '')]).toEqual([e.title, true]);
+    }
   });
 });
 

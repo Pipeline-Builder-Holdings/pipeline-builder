@@ -13,6 +13,8 @@ import { formatError } from '@/lib/constants';
 import api from '@/lib/api';
 import { OfferBasketModal } from './OfferBasketModal';
 import type { Bundle, BillingInterval } from '@/types';
+import { formatDate } from '@/lib/format';
+import { billingHref } from '@/lib/tabbed-pages';
 
 /**
  * Where an expansion offer APPEARS.
@@ -30,16 +32,16 @@ import type { Bundle, BillingInterval } from '@/types';
  * work depends on that banner being believed.
  *
  * **Two verbs, not one.** "No" and "not now" are different answers: a decline
- * lengthens the quiet period, a dismissal only hides the card. Before this,
- * redemption was the only action, so "never saw it" and "said no" were the same
- * row — the single most valuable distinction the outcome log measures.
+ * lengthens the quiet period, a dismissal only hides the card — so "never saw
+ * it" and "said no" are different rows, the single most valuable distinction
+ * the outcome log measures.
  *
  * Renders NOTHING when there is no live offer, which is the normal state of an
  * account. The copy shown is the copy as SENT, read back from the record rather
  * than re-derived, so the card cannot restate last month's offer at this
  * month's price.
  */
-export function OfferCard({ canRespond, subscriptionId, bundles, interval = 'monthly', onApplied }: {
+export function OfferCard({ canRespond, subscriptionId, heldAddons, bundles, interval = 'monthly', onApplied }: {
   /**
    * Whether this viewer may answer — `billing:manage`, the gate the routes
    * actually enforce. Without it the card still SHOWS (the offer is about the
@@ -49,8 +51,11 @@ export function OfferCard({ canRespond, subscriptionId, bundles, interval = 'mon
   canRespond: boolean;
   /** Needed only to BUY a basket; absent ⇒ the basket button is not offered. */
   subscriptionId?: string;
+  /** What the subscription holds now: the basket adds to it. */
+  heldAddons?: ReadonlyArray<{ bundleId: string; quantity: number }>;
   /** The account's tier-filtered catalogue, for pricing the basket. */
   bundles?: readonly Bundle[];
+  /** The SUBSCRIPTION's billing interval — what a basket is charged at. */
   interval?: BillingInterval;
   /** Called after a basket is applied, so the page can refetch its figures. */
   onApplied?: () => void;
@@ -108,7 +113,7 @@ export function OfferCard({ canRespond, subscriptionId, bundles, interval = 'mon
 
           <div className="mt-3 flex flex-wrap items-center gap-3">
             <Link
-              href={offer.offerType === 'upgrade' ? '/dashboard/usage?tab=billing&section=plans' : '/dashboard/usage?tab=billing&section=addons'}
+              href={billingHref({ section: offer.offerType === 'upgrade' ? 'plans' : 'addons' })}
               className="action-link text-sm font-medium"
             >
               {offer.offerType === 'upgrade' ? 'Compare plans' : 'See the add-on'}
@@ -135,7 +140,7 @@ export function OfferCard({ canRespond, subscriptionId, bundles, interval = 'mon
           </div>
 
           {expires && (
-            <p className="mt-2 text-xs text-fg-subtle">Available until {expires.toLocaleDateString()}.</p>
+            <p className="mt-2 text-xs text-fg-subtle">Available until {formatDate(expires)}.</p>
           )}
         </div>
       </div>
@@ -145,6 +150,7 @@ export function OfferCard({ canRespond, subscriptionId, bundles, interval = 'mon
           offer={offer}
           subscriptionId={subscriptionId}
           bundles={bundles}
+          heldAddons={heldAddons}
           interval={interval}
           onClose={() => setBasketOpen(false)}
           onApplied={() => {
@@ -160,6 +166,12 @@ export function OfferCard({ canRespond, subscriptionId, bundles, interval = 'mon
   );
 }
 
+const SIGNAL_LABEL: ReadonlyMap<string, string> = new Map([
+  ['crossover', 'your add-ons costing more than the next plan'],
+  ['co_occurrence', 'several limits under pressure at once'],
+  ['sustained_pressure', 'sustained use near a limit'],
+]);
+
 /**
  * The signals, in the account's own terms.
  *
@@ -169,9 +181,6 @@ export function OfferCard({ canRespond, subscriptionId, bundles, interval = 'mon
  * nothing instead of leaking an internal name.
  */
 export function readableSignal(token: string): string {
-  if (token === 'crossover') return 'your add-ons costing more than the next plan';
-  if (token === 'co_occurrence') return 'several limits under pressure at once';
-  if (token === 'sustained_pressure') return 'sustained use near a limit';
   // `pressure:<dim>`, `candidate_tier:<tier>` and anything unknown are internal.
-  return '';
+  return SIGNAL_LABEL.get(token) ?? '';
 }

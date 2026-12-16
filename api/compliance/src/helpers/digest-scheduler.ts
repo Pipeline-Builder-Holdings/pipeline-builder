@@ -72,9 +72,9 @@ export function buildDigest(orgId: string, entries: PendingDigestEntry[]): Notif
  *
  * The queue is walked in pages of `config.digest.pageSize`, one digest per
  * page, at most `config.digest.maxPagesPerFlush` pages per sweep: loading every
- * parked row at once held them all in memory, built one unbounded message, and
- * — past Postgres's 65535 bind parameters — made `markDigestsSent`'s `IN (...)`
- * throw AFTER the delivery, so the same digest was re-sent on every sweep.
+ * parked row at once would hold them all in memory, build one unbounded message,
+ * and — past Postgres's 65535 bind parameters — make `markDigestsSent`'s `IN (...)`
+ * throw AFTER the delivery, re-sending the same digest on every sweep.
  */
 export async function flushOrg(orgId: string, preference: ComplianceNotificationPreference | null, now: Date): Promise<void> {
   const { pageSize, maxPagesPerFlush } = config.digest;

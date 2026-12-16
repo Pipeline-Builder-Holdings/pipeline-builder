@@ -18,8 +18,7 @@ export function WhatsNewPanel() {
         {WHATS_NEW.map((entry) => (
           <li key={entry.title} className="border-l-2 border-warning-border pl-2">
             <div className="text-2xs uppercase tracking-wider text-warning flex items-center gap-1.5">
-              <span>{entry.when}</span>
-              <span className="text-fg-subtle font-mono normal-case tracking-normal">· {entry.date}</span>
+              <time dateTime={entry.date}>{entry.when}</time>
             </div>
             <div className="text-fg">
               {entry.href

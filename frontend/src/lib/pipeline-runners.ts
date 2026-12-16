@@ -723,23 +723,23 @@ export const CONNECTOR_FILTERS = [
 ] as const;
 export type ConnectorFilter = (typeof CONNECTOR_FILTERS)[number]['value'];
 
+type FilterableConnector = Pick<PipelineRunner, 'status' | 'health' | 'accountMismatchId' | 'homeRegionMismatch' | 'reporting' | 'enableDeploy' | 'updateAvailable'> & { fromOrgId?: string };
+
+const CONNECTOR_FILTER_MATCH = {
+  all: () => true,
+  attention: (r) => connectorStatus(r).needsAttention,
+  update: (r) => r.updateAvailable,
+  shared: (r) => !!r.fromOrgId,
+} satisfies Record<ConnectorFilter, (r: FilterableConnector) => boolean>;
+
 /**
  * Whether a connector is listed under `filter`. A revoked one is listed (greyed)
  * only under All with `showRevoked`: it needs no attention and has nothing to
  * upgrade. `fromOrgId` marks a parent's connector shared with this team.
  */
-export function connectorMatchesFilter(
-  r: Pick<PipelineRunner, 'status' | 'health' | 'accountMismatchId' | 'homeRegionMismatch' | 'reporting' | 'enableDeploy' | 'updateAvailable'> & { fromOrgId?: string },
-  filter: ConnectorFilter,
-  showRevoked: boolean,
-): boolean {
+export function connectorMatchesFilter(r: FilterableConnector, filter: ConnectorFilter, showRevoked: boolean): boolean {
   if (r.status === 'revoked') return showRevoked && filter === 'all';
-  switch (filter) {
-    case 'attention': return connectorStatus(r).needsAttention;
-    case 'update': return r.updateAvailable;
-    case 'shared': return !!r.fromOrgId;
-    default: return true;
-  }
+  return CONNECTOR_FILTER_MATCH[filter](r);
 }
 
 /** The own connectors one click can upgrade now (Upgrade all offers them all at once). */

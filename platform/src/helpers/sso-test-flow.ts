@@ -28,7 +28,7 @@
  */
 
 import crypto from 'crypto';
-import { safeEqual, type IdpProtocol } from '@pipeline-builder/api-core';
+import { safeEqual, type IdpProtocol, type SsoRefusalReason } from '@pipeline-builder/api-core';
 import type { Response } from 'express';
 import type { z } from 'zod';
 import { createPendingStateStore } from './pending-state-store.js';
@@ -113,7 +113,7 @@ export interface SsoTestReport {
   protocol: IdpProtocol;
   testedAt: string;
   /** Stable failure code (e.g. `invalid_assertion`, `domain_not_verified`). */
-  reason?: string;
+  reason?: SsoRefusalReason;
   /** Human explanation of the failure. */
   message?: string;
   /** What the IdP asserted — present whenever it got as far as a verified identity. */

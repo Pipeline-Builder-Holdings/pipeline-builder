@@ -613,6 +613,13 @@ describe('notifyReadyForReview', () => {
     mockPost.mockRejectedValue(new Error('smtp down'));
     await expect(delivery.notifyReadyForReview(definition(), run())).resolves.toBeUndefined();
   });
+  it('says whether an AI draft is attached, or why there is none', async () => {
+    await delivery.notifyReadyForReview(definition(), run(), { drafted: true });
+    expect(String((mockSystemNotification.mock.calls[0]?.[0] as Record<string, unknown>).content)).toContain('AI draft attached.');
+    mockSystemNotification.mockClear();
+    await delivery.notifyReadyForReview(definition(), run(), { drafted: false, message: 'Over quota.' });
+    expect(String((mockSystemNotification.mock.calls[0]?.[0] as Record<string, unknown>).content)).toContain('No AI draft: Over quota.');
+  });
 });
 
 describe('notifyRunFailed', () => {

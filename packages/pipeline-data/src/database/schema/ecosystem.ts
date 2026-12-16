@@ -26,6 +26,7 @@
 // out of the aggregate `schema` object, which lists tables only.
 //
 
+import { DEFAULT_INSTALL_VERSION_POLICY } from '@pipeline-builder/api-core';
 import type {
   PublisherTier,
   ListingState,
@@ -698,6 +699,8 @@ export const ecosystemNotificationQueue = pgTable('ecosystem_notification_queue'
   // The dispatcher's scan: undelivered rows that are due.
   dueIdx: index('ecosystem_notification_due_idx').on(table.deliverAfter).where(sql`delivered_at IS NULL`),
   digestIdx: index('ecosystem_notification_digest_idx').on(table.digestKey).where(sql`delivered_at IS NULL`),
+  // The retention prune's scan (plugin maintenance): delivered rows by age.
+  deliveredIdx: index('ecosystem_notification_delivered_idx').on(table.deliveredAt).where(sql`delivered_at IS NOT NULL`),
   eventCheck: check('ecosystem_notification_queue_event_check', sql`${table.event} ~ '^N([1-9][0-9]?)$'`),
 }));
 
@@ -808,7 +811,7 @@ export const pluginInstall = pgTable('plugin_installs', {
   id: uuid('id').primaryKey().defaultRandom(),
   orgId: varchar('org_id', { length: 255 }).notNull(),
   listingId: uuid('listing_id').notNull().references(() => pluginListing.id, { onDelete: 'cascade' }),
-  versionPolicy: varchar('version_policy', { length: 10 }).$type<InstallVersionPolicy>().default('minor').notNull(),
+  versionPolicy: varchar('version_policy', { length: 10 }).$type<InstallVersionPolicy>().default(DEFAULT_INSTALL_VERSION_POLICY).notNull(),
   pinnedVersion: varchar('pinned_version', { length: 50 }),
   resolvedVersion: varchar('resolved_version', { length: 50 }),
   status: varchar('status', { length: 20 }).$type<InstallStatus>().default('active').notNull(),

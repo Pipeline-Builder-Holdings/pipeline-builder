@@ -200,7 +200,7 @@ describe.each(K8S_TARGETS)('runner mesh policy — %s', (target) => {
  */
 const RUNNER_TUNABLES: Record<string, string> = (() => {
   const src = read('api/pipeline/src/runners/vocabulary.ts');
-  const body = /export const RUNNER_SETTING_DEFAULTS = \{([\s\S]*?)\} as const;/.exec(src)?.[1] ?? '';
+  const body = /(?:export )?const RUNNER_SETTING_DEFAULTS = \{([\s\S]*?)\} as const;/.exec(src)?.[1] ?? '';
   return Object.fromEntries([...body.matchAll(/^\s*([A-Z0-9_]+): '([^']*)',?\s*$/gm)].map((m) => [m[1]!, m[2]!]));
 })();
 

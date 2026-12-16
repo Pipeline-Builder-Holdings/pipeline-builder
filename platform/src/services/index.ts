@@ -8,7 +8,7 @@ export type { AccessKeyView, ExchangeResult, ExchangeRefusal } from './api-key-s
 export { auditService } from './audit-service.js';
 export type { AuditFilter, AuditCreateInput, PaginatedAuditResult } from './audit-service.js';
 export { organizationService } from './organization-service.js';
-export { changedAiProviderFields } from './organization-ai-secrets.js';
+export { changedAiProviderFields, changedAiProviderRegions } from './organization-ai-secrets.js';
 export { authService } from './auth-service.js';
 export { userProfileService, type PreferencesPatch, type UserPreferencesView } from './user-profile-service.js';
 export { userAdminService } from './user-admin-service.js';

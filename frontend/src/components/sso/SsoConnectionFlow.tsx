@@ -12,13 +12,9 @@ import type { OrgIdpConfigDto } from '@/types';
  * existing connection is being edited), and the STATUS SUMMARY otherwise —
  * with Edit / Resume / Change routing back into the wizard at the right step.
  *
- * Extracted because the org settings page and the TEAM settings drawer were two
- * different products for the same job: the page had the wizard, SP values,
- * metadata import, test connection and the "SSO required" switch, while a team
- * got the two protocol editors STACKED, no SP values, no test and no way to
- * require SSO. An admin who learned one could not use the other. Both now mount
- * this, handed the org id they administer — teams included, since every part
- * below takes `orgId` as a prop and none reads the active org from context.
+ * The org settings page and the TEAM settings drawer both mount this, handed
+ * the org id they administer — every part below takes `orgId` as a prop and
+ * none reads the active org from context.
  *
  * `config` is owned by the CALLER, because what sits around this (group → role
  * mappings, SCIM, Disconnect) describes the same record and must see a save

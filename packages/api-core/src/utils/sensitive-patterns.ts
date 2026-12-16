@@ -158,6 +158,55 @@ export const SENSITIVE_VALUE_PATTERNS: readonly SensitiveValuePattern[] = [
     re2Replacement: REDACTED,
   },
   {
+    // AI provider keys: a tenant's bring-your-own key reaches a log in a
+    // provider's error text or a pasted body. Bedrock long-term keys are `ABSK`
+    // + base64 (`+`, `/`, `=` included); short-term ones `bedrock-api-key-` + base64.
+    name: 'bedrock_long_term_key',
+    js: /\bABSK[A-Za-z0-9+/]{20,}={0,2}/g,
+    re2: '\\b(ABSK[A-Za-z0-9+/]{20,}={0,2})',
+    replacement: REDACTED,
+    re2Replacement: REDACTED,
+  },
+  {
+    name: 'bedrock_short_term_key',
+    js: /\bbedrock-api-key-[A-Za-z0-9+/=_-]{20,}/g,
+    re2: '\\b(bedrock-api-key-[A-Za-z0-9+/=_-]{20,})',
+    replacement: REDACTED,
+    re2Replacement: REDACTED,
+  },
+  {
+    // Before `openai_key`, whose `sk-` would also match it.
+    name: 'anthropic_key',
+    js: /\bsk-ant-[A-Za-z0-9_-]{20,}/g,
+    re2: '\\b(sk-ant-[A-Za-z0-9_-]{20,})',
+    replacement: REDACTED,
+    re2Replacement: REDACTED,
+  },
+  {
+    // `sk-proj-…`, `sk-svcacct-…` and the legacy bare `sk-…` (20+ characters,
+    // so a word like `sk-learn` stays readable). Stripe's `sk_live_` uses `_`.
+    name: 'openai_key',
+    js: /\bsk-[A-Za-z0-9_-]{20,}/g,
+    re2: '\\b(sk-[A-Za-z0-9_-]{20,})',
+    replacement: REDACTED,
+    re2Replacement: REDACTED,
+  },
+  {
+    name: 'xai_key',
+    js: /\bxai-[A-Za-z0-9]{20,}/g,
+    re2: '\\b(xai-[A-Za-z0-9]{20,})',
+    replacement: REDACTED,
+    re2Replacement: REDACTED,
+  },
+  {
+    // Google API keys: `AIza` + 35 characters.
+    name: 'google_api_key',
+    js: /\bAIza[0-9A-Za-z_-]{35}/g,
+    re2: '\\b(AIza[0-9A-Za-z_-]{35})',
+    replacement: REDACTED,
+    re2Replacement: REDACTED,
+  },
+  {
     // `scheme://user:pass@host` — keep the scheme so the line stays readable.
     name: 'url_credentials',
     js: /([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)[^:@/\s]+:[^@/\s]+@/g,

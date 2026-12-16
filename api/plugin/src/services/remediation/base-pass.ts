@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The system-org shared-base pass (plan "Shared base images"): when a targeted
+ * The system-org shared-base pass: when a targeted
  * finding sits in a layer of a shared platform base (api-core
  * PLUGIN_BASE_IMAGES — plugin-base, plugin-go-base, …), that base is rebuilt
  * ONCE per base and findings set — the first dependant to need it rebuilds it,
@@ -52,7 +52,7 @@ export interface BasePassRedis extends SemaphoreRedis {
 }
 
 /** The base's identity for one findings set (the "once per pass" key). */
-export function basePassKey(base: PluginBaseImage, findings: readonly PluginScanFinding[]): string {
+function basePassKey(base: PluginBaseImage, findings: readonly PluginScanFinding[]): string {
   const set = [...new Set(findings.map((f) => `${f.id}|${f.purl}|${f.packageVersion}`))].sort().join('\n');
   return `plugin:remediation:base:${base.image}:${createHash('sha256').update(set).digest('hex').slice(0, 16)}`;
 }

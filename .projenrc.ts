@@ -609,8 +609,8 @@ const apiCore = new PackageProject({
     // NOTE: `@aws-sdk/client-sts` + `@aws-sdk/credential-providers` were removed here.
     // They were declared for a "per-org IAM role assumption helper" that does not exist in
     // this package — no assumeRole, no STSClient, no credential chain, static or lazy. The
-    // one real user of the credential chain is ai-core (Bedrock's keyless auth), which
-    // declares it itself.
+    // one real user of the credential chain is ai-core (the platform-bedrock Platform
+    // model, which signs with the deployment's IAM role), which declares it itself.
     // Redis client for the env-based token-revocation READER
     // (createEnvRedisTokenRevocationStore). Loaded via a guarded dynamic require
     // only when a service configures REDIS_URL/REDIS_SENTINELS, so it stays optional
@@ -693,6 +693,9 @@ setPublicSurface(apiCore, {
   // The OIDC role trust rule (is a `:sub` condition scoped?), so the role form
   // refuses the subjects the API and the synth refuse.
   './oidc-subject': entry('lib/types/oidc-subject'),
+  // Step-exemption limits and statuses, so the exemption form enforces the
+  // bounds the service enforces.
+  './step-exemptions': entry('lib/types/step-exemptions'),
   './testing': entry('lib/testing/index'),
   './s3': entry('lib/services/s3-client'),
   // The env readers (envInt/envBool/envStr) as a LEAF: utils/env.ts has no
@@ -723,6 +726,7 @@ apiCore.package.addField('typesVersions', {
     'pipeline-source': ['lib/types/pipeline-source.d.ts'],
     'sensitive-keys': ['lib/types/sensitive-keys.d.ts'],
     'oidc-subject': ['lib/types/oidc-subject.d.ts'],
+    'step-exemptions': ['lib/types/step-exemptions.d.ts'],
   },
 });
 // Test helpers are workspace-only: `pnpm deploy --prod` (every service image)
@@ -878,12 +882,16 @@ const aiCore = new PackageProject({
     `@pipeline-builder/api-core@${pkg.apiCore}`,
     'ai@7.0.187',
     '@ai-sdk/anthropic@4.0.113', '@ai-sdk/openai@4.0.127', '@ai-sdk/google@4.0.130',
-    '@ai-sdk/xai@5.0.54', '@ai-sdk/amazon-bedrock@5.0.152', '@ai-sdk/openai-compatible@3.0.98',
-    // Bedrock is the one KEYLESS provider: it authenticates with the runtime's
-    // IAM role (EKS Pod Identity / IRSA / EC2 instance profile). The ai-sdk
-    // provider only reads static keys unless it is handed a credential provider,
-    // so the AWS default chain has to be passed in explicitly.
+    '@ai-sdk/xai@5.0.54', '@ai-sdk/amazon-bedrock@5.0.152',
+    // The Platform model on Bedrock authenticates with the runtime's IAM role
+    // (EKS Pod Identity / IRSA / EC2 instance profile / SSO / profiles): the
+    // ai-sdk provider only reads static keys unless it is handed a credential
+    // provider, so the AWS default chain is passed in explicitly.
     `@aws-sdk/credential-providers@${awsSdkVersion}`,
+    // platformBedrockSignedFetch (ask-agent's Bedrock proxy): the AWS SDK's own
+    // SigV4 signer and its Node SHA-256 (`@smithy/core/checksum`), at the versions
+    // the @aws-sdk ${awsSdkVersion} tree already resolves.
+    '@smithy/signature-v4@5.7.5', '@smithy/core@3.41.1',
   ],
   devDeps: [typesNode, `typescript@${typescriptVersion}`],
 });
@@ -974,6 +982,8 @@ const manager = new ManagerProject({
     // `infra redrive-events` calls SQS StartMessageMoveTask (DLQ → main queue) —
     // the manual fallback for the events Lambda's self-healing redrive.
     `@aws-sdk/client-sqs@${awsSdkVersion}`,
+    // `infra redrive-events` reads the DLQ's ApproximateAgeOfOldestMessage.
+    `@aws-sdk/client-cloudwatch@${awsSdkVersion}`,
     // `pipeline run` / `pipeline stop` call CodePipeline with the operator's own
     // credentials, and the cross-account runner Lambda (src/lambda/runner-handler.ts)
     // finds a pipeline by its `pb.pipeline-id` tag through the tagging API.
@@ -1191,6 +1201,10 @@ const frontend = new FrontEndProject({
     'web-vitals@6.2.3',
   ],
   devDeps: [
+    // Build-time only: scripts/generate-help.mjs (and its drift / section-id
+    // tests) runs ai-core's built `chunkMarkdown` so every help section's anchor
+    // is the one Ask's citations use. Declared so nx builds ai-core first.
+    `@pipeline-builder/ai-core@${pkg.aiCore}`,
     typesNode, '@types/react@19.3.3', '@types/react-dom@19.3.0',
     // No autoprefixer: Tailwind 4's @tailwindcss/postcss does the vendor
     // prefixing itself (postcss.config.mjs loads nothing else).
@@ -1388,6 +1402,20 @@ frontendEslint.addRules({
 // Test files mock with jest.requireActual / require() inside factories, and
 // mount anonymous component factories.
 frontendEslint.addOverride({ files: ['test/**'], rules: { '@typescript-eslint/no-require-imports': 'off', 'react/display-name': 'off' } });
+// Components and pages format dates through src/lib/format.ts (`formatDateTime`,
+// `formatDate`, `formatTime`, …): one format across the dashboard, and "—" for a
+// missing or invalid date where a bare `new Date(x).toLocaleString()` renders
+// "Invalid Date". Only the argument-less call is banned — a call with options
+// (a time zone, hour12) is a deliberate, specific format.
+frontendEslint.addOverride({
+  files: ['src/components/**', 'pages/**'],
+  rules: {
+    'no-restricted-syntax': ['error', ...restrictedModuleMocks, ...restrictedLogFields, {
+      selector: "CallExpression[arguments.length=0][callee.property.name=/^toLocale(Date|Time)?String$/][callee.object.type='NewExpression'][callee.object.callee.name='Date']",
+      message: "Format dates with formatDateTime / formatDate / formatTime from '@/lib/format' (null-safe, one format, '—' for a missing date), not a bare new Date(x).toLocale*String().",
+    }],
+  },
+});
 // The component catalogue is linted with everything else. Its files live in
 // tsconfig.catalog.json, not tsconfig.json (see `catalog:build`), so the
 // type-aware parser is given both projects; `.storybook` is a dot-directory,
@@ -1449,6 +1477,7 @@ if (frontend.jest) {
     '^@pipeline-builder/api-core/pipeline-source$': '<rootDir>/../packages/api-core/src/types/pipeline-source.ts',
     '^@pipeline-builder/api-core/sensitive-keys$': '<rootDir>/../packages/api-core/src/types/sensitive-keys.ts',
     '^@pipeline-builder/api-core/oidc-subject$': '<rootDir>/../packages/api-core/src/types/oidc-subject.ts',
+    '^@pipeline-builder/api-core/step-exemptions$': '<rootDir>/../packages/api-core/src/types/step-exemptions.ts',
     // plugin-scan.ts is the one mapped subpath with RELATIVE imports — its two
     // dependency-free leaves, written with the `.js` extension the compiled lib
     // needs. Mapped to source, those specifiers name files that do not exist
@@ -1460,8 +1489,9 @@ if (frontend.jest) {
     // ./toolchain-remediation.js (the nightly toolchain fixes' wire shapes) rides it too,
     // and ./wire-vocabulary.js (ask-proposals.ts imports its digest modes), and
     // ./pipeline-runners.js (pipeline-source.ts reads the region pattern and the
-    // source-options reasons from the runner contract).
-    '^\\./(plugin-remediation|toolchain-remediation|package-version-order|wire-vocabulary|pipeline-runners)\\.js$': '<rootDir>/../packages/api-core/src/types/$1.ts',
+    // source-options reasons from the runner contract), and ./tier-limits.js
+    // (build-catalog.ts reads the plan tier ids).
+    '^\\./(plugin-remediation|toolchain-remediation|package-version-order|wire-vocabulary|pipeline-runners|tier-limits)\\.js$': '<rootDir>/../packages/api-core/src/types/$1.ts',
     '^\\.\\./utils/semver\\.js$': '<rootDir>/../packages/api-core/src/utils/semver.ts',
     '^@pipeline-builder/pipeline-core/template$': '<rootDir>/../packages/pipeline-core/src/template/tokenizer.ts',
   };

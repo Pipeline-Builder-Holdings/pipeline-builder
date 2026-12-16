@@ -4,7 +4,7 @@
 import { createSafeClient } from './http-client.js';
 import { serviceIdentity } from './service-keys.js';
 import { callInternal } from '../contracts/call.js';
-import { MESSAGE_INTERNAL } from '../contracts/message.js';
+import { MESSAGE_INTERNAL, RECALL_MAX_IDS } from '../contracts/message.js';
 import { getServiceAuthHeader } from '../middleware/service-tokens.js';
 import type { ServiceConfig } from '../types/common.js';
 import type { MessagePriority } from '../types/wire-vocabulary.js';
@@ -41,6 +41,19 @@ export async function sendSystemNotification(
   notification: SystemNotification,
   opts: { service?: ServiceConfig; serviceName?: string } = {},
 ): Promise<boolean> {
+  return (await postSystemNotification(notification, opts)).delivered;
+}
+
+/**
+ * {@link sendSystemNotification}, also answering the new message's id, for a
+ * caller that may need to take the notice back later (billing recalling a
+ * withdrawn offer's notice). `id` is null when the message was not persisted,
+ * or when a 2xx came back without a readable `{ id }`.
+ */
+export async function postSystemNotification(
+  notification: SystemNotification,
+  opts: { service?: ServiceConfig; serviceName?: string } = {},
+): Promise<{ delivered: boolean; id: string | null }> {
   try {
     const client = createSafeClient(opts.service ?? serviceEndpoint('message'));
     // The contract validates (and normalizes) the body before it is sent; a
@@ -60,14 +73,48 @@ export async function sendSystemNotification(
     // Any 2xx means the row was persisted — an unreadable `{ id }` does not
     // undo that. The safe client resolves null (`unreachable`) on a transport
     // failure rather than throwing.
-    if (result.ok || result.reason === 'invalid-response') return true;
+    if (result.ok) return { delivered: true, id: result.data.id };
+    if (result.reason === 'invalid-response') return { delivered: true, id: null };
     logger.warn('System notification not delivered', {
       recipientOrgId: notification.recipientOrgId,
       statusCode: result.reason === 'status' ? result.status : 'unreachable',
     });
-    return false;
+    return { delivered: false, id: null };
   } catch (err) {
     logger.warn('System notification failed', { recipientOrgId: notification.recipientOrgId, error: errorMessage(err) });
-    return false;
+    return { delivered: false, id: null };
   }
+}
+
+/**
+ * Take SYSTEM notifications back out of one org's inbox
+ * (`MESSAGE_INTERNAL.recallNotifications`). Batched at {@link RECALL_MAX_IDS}.
+ * Answers how many were removed; never throws (a failed recall leaves a stale
+ * notice, which the notification age-out still removes in time).
+ */
+export async function recallSystemNotifications(
+  recipientOrgId: string,
+  ids: readonly string[],
+  opts: { service?: ServiceConfig; serviceName?: string } = {},
+): Promise<number> {
+  if (ids.length === 0) return 0;
+  const client = createSafeClient(opts.service ?? serviceEndpoint('message'));
+  let recalled = 0;
+  for (let i = 0; i < ids.length; i += RECALL_MAX_IDS) {
+    try {
+      const result = await callInternal(client, MESSAGE_INTERNAL.recallNotifications, {
+        body: { recipientOrgId, ids: ids.slice(i, i + RECALL_MAX_IDS) },
+        options: {
+          headers: {
+            authorization: getServiceAuthHeader({ serviceName: opts.serviceName ?? serviceIdentity(), orgId: recipientOrgId, role: 'member' }),
+          },
+        },
+      });
+      if (result.ok) recalled += result.data.recalled;
+      else logger.warn('System notification recall refused', { recipientOrgId, statusCode: result.reason === 'status' ? result.status : result.reason });
+    } catch (err) {
+      logger.warn('System notification recall failed', { recipientOrgId, error: errorMessage(err) });
+    }
+  }
+  return recalled;
 }

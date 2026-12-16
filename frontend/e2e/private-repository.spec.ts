@@ -11,6 +11,7 @@
 
 import { test, expect, type Route } from '@playwright/test';
 import { OWNER, signedInPage } from './support/backend';
+import { platformModelAvailable } from './support/fixtures/ai-providers';
 
 const ok = (data: unknown) => ({ json: { success: true, data } });
 const sse = (events: unknown[]) => events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('') + 'data: [DONE]\n\n';
@@ -27,7 +28,7 @@ const NOT_ACCESSIBLE = {
 async function setUp(page: import('@playwright/test').Page) {
   const api = await signedInPage(page, { ...OWNER, features: ['ai_generation'] });
   api.on('GET /api/pipelines/identity', ok({ organization: 'acme' }));
-  api.on('GET /api/pipelines/providers', ok({ providers: [{ id: 'anthropic', name: 'Anthropic', models: [{ id: 'claude', name: 'Claude' }] }] }));
+  api.on('GET /api/pipelines/providers', ok(platformModelAvailable()));
   api.on('GET /api/organization/ai-config', ok({ aiEnabled: true, providers: { anthropic: { configured: true } } }));
   api.on('GET /api/pipelines/deploy-targets', ok({ available: false, unavailableReason: 'no_runner', runners: [], preferred: null, defaultSkipped: null, pipelineName: 'acme-web-pipeline' }));
   api.on('GET /api/pipelines/source-options', ok({ available: false, reason: 'no_runner' }));

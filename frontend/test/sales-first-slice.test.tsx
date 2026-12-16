@@ -18,7 +18,7 @@
 
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import type { AnyFn } from './helpers/mock-fn';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 
 const getPlanPreview = jest.fn<AnyFn>();
 jest.mock('@/lib/api', () => ({ __esModule: true, default: { getPlanPreview: (...a: unknown[]) => getPlanPreview(...a) } }));
@@ -186,7 +186,29 @@ describe('F1 — the modal prices the change', () => {
     await waitFor(() => expect(getPlanPreview).toHaveBeenCalledWith('business', 'monthly'));
     expect(screen.queryByTestId('plan-change-discount')).not.toBeInTheDocument();
     // The list price, which is what this modal always showed.
-    expect(screen.getByText(/\$249\.00/)).toBeInTheDocument();
+    expect(await screen.findByText(/\$249\.00/)).toBeInTheDocument();
+  });
+
+  it('shows no price and holds Confirm while the preview loads, so a discounted account never sees the list price flip', async () => {
+    getPlanPreview.mockReturnValue(new Promise(() => {}));
+    render(<PlanChangeModal {...props} />);
+    expect(screen.queryByText(/\$249\.00/)).not.toBeInTheDocument();
+    expect(screen.getByTestId('plan-change-price-loading')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Switch plan' })).toBeDisabled();
+  });
+
+  it('fails open after about 3s of waiting: the list price, and Confirm enabled', async () => {
+    jest.useFakeTimers();
+    try {
+      getPlanPreview.mockReturnValue(new Promise(() => {}));
+      render(<PlanChangeModal {...props} />);
+      expect(screen.getByRole('button', { name: 'Switch plan' })).toBeDisabled();
+      await act(async () => { jest.advanceTimersByTime(3000); });
+      expect(screen.getByRole('button', { name: 'Switch plan' })).toBeEnabled();
+      expect(screen.getByText(/\$249\.00/)).toBeInTheDocument();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('requests the selected interval and ignores a preview priced at another one', async () => {
@@ -201,6 +223,15 @@ describe('F1 — the modal prices the change', () => {
     await waitFor(() => expect(getPlanPreview).toHaveBeenCalledWith('business', 'annual'));
     await waitFor(() => expect(screen.getByText(/\$2,490\.00/)).toBeInTheDocument());
     expect(screen.queryByTestId('plan-change-discount')).not.toBeInTheDocument();
+  });
+
+  it('words a same-plan change as a billing-interval switch', async () => {
+    getPlanPreview.mockResolvedValue({ data: { preview: null } });
+    render(<PlanChangeModal {...props} currentPlanName="Business" interval="annual" cadenceOnly />);
+    await waitFor(() => expect(getPlanPreview).toHaveBeenCalledWith('business', 'annual'));
+    expect(screen.getByRole('heading', { name: 'Switch to annual billing?' })).toBeInTheDocument();
+    expect(screen.getByText(/moving your/i)).toHaveTextContent('moving your Business plan to annual billing at $2,490.00 per year');
+    expect(screen.getByRole('button', { name: 'Switch billing' })).toBeInTheDocument();
   });
 
   it('quotes no discount line when there is no discount', async () => {

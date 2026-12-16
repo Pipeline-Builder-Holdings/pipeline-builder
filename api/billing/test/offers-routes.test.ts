@@ -55,7 +55,7 @@ jest.unstable_mockModule('../src/helpers/offers-run.js', () => ({
 }));
 
 jest.unstable_mockModule('../src/helpers/offers-outcome.js', () => ({
-  measureLift: async () => ({
+  measureLift: async () => (mockMeasureLift(), {
     offered: { accounts: 10, sent: 10, conversions: 2, conversionRate: 0.2 },
     holdout: { accounts: 2, sent: 0, conversions: 0, conversionRate: 0 },
     lift: 0.2,
@@ -71,14 +71,30 @@ jest.unstable_mockModule('../src/helpers/root-org-guard.js', () => ({
 const mockOfferUpdate = jest.fn<(...a: unknown[]) => unknown>();
 const mockOfferFindOne = jest.fn<(...a: unknown[]) => unknown>();
 const mockUpdateMany = jest.fn<(...a: unknown[]) => Promise<unknown>>();
+const mockOfferFind = jest.fn<(...a: unknown[]) => void>();
+const mockOfferCount = jest.fn<(...a: unknown[]) => void>();
+const mockOfferAggregate = jest.fn<(...a: unknown[]) => void>();
+const mockMeasureLift = jest.fn<() => void>();
+/** The withdrawn offers' notices, as the recall's read returns them. */
+let noticeRows: Array<{ orgId: string; inboxMessageId: string }> = [];
+const mockRecallNotices = jest.fn<(...a: unknown[]) => Promise<number>>(async () => 0);
+jest.unstable_mockModule('../src/helpers/offers-notify.js', () => ({ recallOfferNotices: mockRecallNotices }));
+const mockFetchUsageProfile = jest.fn<(...a: unknown[]) => Promise<unknown>>(async () => ({ offersEnabled: true }));
+jest.unstable_mockModule('../src/helpers/downstream-client.js', () => ({ fetchUsageProfile: mockFetchUsageProfile }));
 jest.unstable_mockModule('../src/models/offer.js', () => ({
   Offer: {
     findOneAndUpdate: mockOfferUpdate,
     findOne: mockOfferFindOne,
     updateMany: mockUpdateMany,
-    find: () => ({ sort: () => ({ skip: () => ({ limit: () => ({ lean: async () => [] }) }) }) }),
-    countDocuments: async () => 0,
-    aggregate: async () => [],
+    find: (...a: unknown[]) => {
+      mockOfferFind(...a);
+      return {
+        sort: () => ({ skip: () => ({ limit: () => ({ lean: async () => [] }) }) }),
+        select: () => ({ lean: async () => noticeRows }),
+      };
+    },
+    countDocuments: async (...a: unknown[]) => { mockOfferCount(...a); return 0; },
+    aggregate: async (...a: unknown[]) => { mockOfferAggregate(...a); return []; },
   },
 }));
 
@@ -116,7 +132,13 @@ jest.unstable_mockModule('../src/models/subscription.js', () => ({
   Subscription: { findOne: mockSubFindOne },
 }));
 
+const mockRedeem = jest.fn<(...a: unknown[]) => Promise<string>>(async () => 'done');
+jest.unstable_mockModule('../src/helpers/offers-unsubscribe.js', () => ({
+  redeemUnsubscribeToken: mockRedeem,
+}));
+
 const { createOfferRoutes } = await import('../src/routes/offers.js');
+const { config: billingConfig } = await import('../src/config.js');
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const router: any = createOfferRoutes();
@@ -259,6 +281,20 @@ describe('the manual trigger', () => {
     expect(mockSubFindOne).toHaveBeenCalledWith({ orgId: 'acct-1', status: { $in: ['active', 'trialing', 'past_due'] } });
   });
 
+  it('answers 503 SERVICE_UNAVAILABLE while offers are switched off, as billing-off does', async () => {
+    // The code is SERVICE_UNAVAILABLE, so the status must be the one it means:
+    // a 409 would read as a conflict the operator could resolve by retrying.
+    const was = billingConfig.offersEnabled;
+    (billingConfig as { offersEnabled: boolean }).offersEnabled = false;
+    try {
+      await call(handler('post', '/admin/offers/trigger/:orgId'), { params: { orgId: 'acct-1' } });
+    } finally {
+      (billingConfig as { offersEnabled: boolean }).offersEnabled = was;
+    }
+    expect(mockSendError).toHaveBeenCalledWith({}, 503, 'Offers are disabled on this deployment', 'SERVICE_UNAVAILABLE');
+    expect(mockRunForAccount).not.toHaveBeenCalled();
+  });
+
   it('distinguishes "could not be evaluated" from "refused"', async () => {
     // No plan, no profile: deliberately NOT a suppression, which would mean the
     // rules had considered it and inflate the metric that says they are too tight.
@@ -324,6 +360,36 @@ describe('the account\'s own read', () => {
     await call(handler('get', '/offers'), {});
     const body = mockSendSuccess.mock.calls[0]![2] as { quietUntil: unknown };
     expect(body.quietUntil).toBeNull();
+  });
+});
+
+describe('withdraw and opt-out leave nothing visible (BILL-9)', () => {
+  it('takes back the inbox notices of the offers it withdrew', async () => {
+    noticeRows = [{ orgId: 'acct-1', inboxMessageId: 'm-1' }];
+    await call(handler('post', '/admin/offers/withdraw'), { body: { sinceMinutes: 60 } });
+    expect(mockOfferFind).toHaveBeenCalledWith(expect.objectContaining({ actorId: 'offers-agent', status: 'sent', inboxMessageId: { $exists: true } }));
+    expect(mockRecallNotices).toHaveBeenCalledWith(noticeRows);
+    noticeRows = [];
+  });
+
+  it('hides the live offer once the account has turned offers off', async () => {
+    mockOfferFindOne.mockReturnValue({ sort: () => ({ lean: async () => ({ ...OPEN_OFFER }) }) });
+    mockFetchUsageProfile.mockResolvedValueOnce({ offersEnabled: false });
+    await call(handler('get', '/offers'), {});
+    expect(mockSendSuccess).toHaveBeenCalledWith({}, 200, expect.objectContaining({ offer: null }));
+  });
+
+  it('hides it too when consent cannot be read (fails closed, like the cycle)', async () => {
+    mockOfferFindOne.mockReturnValue({ sort: () => ({ lean: async () => ({ ...OPEN_OFFER }) }) });
+    mockFetchUsageProfile.mockRejectedValueOnce(new Error('quota down'));
+    await call(handler('get', '/offers'), {});
+    expect(mockSendSuccess).toHaveBeenCalledWith({}, 200, expect.objectContaining({ offer: null }));
+  });
+
+  it('shows it while the account still consents', async () => {
+    mockOfferFindOne.mockReturnValue({ sort: () => ({ lean: async () => ({ ...OPEN_OFFER }) }) });
+    await call(handler('get', '/offers'), {});
+    expect(mockSendSuccess).toHaveBeenCalledWith({}, 200, expect.objectContaining({ offer: expect.objectContaining({ id: 'offer-1' }) }));
   });
 });
 
@@ -394,5 +460,71 @@ describe('the do-not-offer veto', () => {
     mockExclusionDelete.mockReturnValue({ lean: async () => null });
     await call(handler('delete', '/admin/offers/exclusions/:orgId'), { params: { orgId: 'acct-9' } });
     expect(mockSendError).toHaveBeenCalledWith({}, 404, expect.any(String), 'NOT_FOUND');
+  });
+});
+
+describe('GET /admin/offers — filtered, and the totals fetched once (BILL-10)', () => {
+  it('filters by org, status, reason, source and a date range', async () => {
+    await call(handler('get', '/admin/offers'), {
+      query: { orgId: ' ACCT-7 ', status: 'suppressed', reason: 'quiet_period', source: 'manual', from: '2026-11-01T00:00:00Z', to: '2026-11-30T00:00:00Z' },
+    });
+    expect(mockOfferFind).toHaveBeenCalledWith({
+      orgId: 'acct-7',
+      status: 'suppressed',
+      suppressedReason: 'quiet_period',
+      source: 'manual',
+      createdAt: { $gte: new Date('2026-11-01T00:00:00Z'), $lte: new Date('2026-11-30T00:00:00Z') },
+    });
+  });
+
+  it('refuses an unknown filter or a bad value', async () => {
+    await call(handler('get', '/admin/offers'), { query: { status: 'nope' } });
+    expect(mockSendBadRequest).toHaveBeenCalled();
+    mockSendBadRequest.mockClear();
+    await call(handler('get', '/admin/offers'), { query: { colour: 'red' } });
+    expect(mockSendBadRequest).toHaveBeenCalled();
+  });
+
+  it('does not recompute the counts or the lift on every page', async () => {
+    await call(handler('get', '/admin/offers'), { query: {} });
+    expect(mockOfferAggregate).not.toHaveBeenCalled();
+    expect(mockMeasureLift).not.toHaveBeenCalled();
+  });
+
+  it('serves the counts and the lift from /admin/offers/summary, with sends on a degraded signal counted', async () => {
+    await call(handler('get', '/admin/offers/summary'), { query: {} });
+    expect(mockMeasureLift).toHaveBeenCalledTimes(1);
+    expect(mockOfferCount).toHaveBeenCalledWith({ 'sentAt': { $exists: true, $ne: null }, 'signal.consulted': true, 'signal.degraded': true });
+    const body = mockSendSuccess.mock.calls[0]![2] as { counts: Record<string, unknown>; lift: unknown };
+    expect(body.counts).toMatchObject({ sentWithDegradedSignal: 0, holdout: 0 });
+    expect(body.lift).toBeDefined();
+  });
+});
+
+describe('POST /offers/unsubscribe — the offer email\'s one-click unsubscribe (BILL-12)', () => {
+  const TOKEN = 'a'.repeat(43);
+
+  it('redeems the token from the query string (RFC 8058 fixes the body) and answers success', async () => {
+    await call(handler('post', '/offers/unsubscribe'), { query: { token: TOKEN }, body: { 'List-Unsubscribe': 'One-Click' }, user: {} });
+    expect(mockRedeem).toHaveBeenCalledWith(TOKEN);
+    expect(mockSendSuccess).toHaveBeenCalledWith({}, 200, { unsubscribed: true });
+  });
+
+  it('answers the same for an unknown token: no oracle, and a second click is still "done"', async () => {
+    mockRedeem.mockResolvedValueOnce('unknown');
+    await call(handler('post', '/offers/unsubscribe'), { query: { token: TOKEN }, user: {} });
+    expect(mockSendSuccess).toHaveBeenCalledWith({}, 200, { unsubscribed: true });
+  });
+
+  it('400s a missing or malformed token without a lookup', async () => {
+    await call(handler('post', '/offers/unsubscribe'), { query: { token: 'short' }, user: {} });
+    expect(mockSendError).toHaveBeenCalledWith({}, 400, expect.any(String), 'VALIDATION_ERROR');
+    expect(mockRedeem).not.toHaveBeenCalled();
+  });
+
+  it('503s when quota could not be told, so a person retrying from the page can', async () => {
+    mockRedeem.mockResolvedValueOnce('failed');
+    await call(handler('post', '/offers/unsubscribe'), { query: { token: TOKEN }, user: {} });
+    expect(mockSendError).toHaveBeenCalledWith({}, 503, expect.any(String), 'SERVICE_UNAVAILABLE');
   });
 });

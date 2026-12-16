@@ -12,6 +12,7 @@ import { formatCents } from '@/lib/format';
 import api, { ApiError } from '@/lib/api';
 import type { DiscountPriceBreakdown } from '@/lib/api/domains/billing';
 import type { Subscription } from '@/types';
+import { DiscountPriceBreakdownList } from './DiscountPriceBreakdownList';
 
 interface DiscountRedeemProps {
   subscription: Subscription;
@@ -160,24 +161,7 @@ export function DiscountRedeem({ subscription, canManage, onApplied }: DiscountR
           <p className="text-sm text-fg">
             Applies as: <span className="font-medium">{preview.applied}</span>
           </p>
-          <dl className="mt-2 space-y-1">
-            {(preview.priceBreakdown.items ?? []).map((item, i) => (
-              <div key={i} className="flex items-center justify-between gap-4 text-sm">
-                <dt className="text-fg-muted">{item.label}</dt>
-                <dd className="text-fg tabular-nums text-right">{formatCents(item.cents, preview.priceBreakdown.currency)}</dd>
-              </div>
-            ))}
-            <div className="flex items-center justify-between gap-4 text-sm border-t border-default pt-1 mt-1 font-medium">
-              <dt className="text-fg">Total ({preview.priceBreakdown.interval})</dt>
-              <dd className="text-fg tabular-nums text-right">{formatCents(preview.priceBreakdown.totalCents, preview.priceBreakdown.currency)}</dd>
-            </div>
-            {preview.priceBreakdown.creditRemainingCents > 0 && (
-              <div className="flex items-center justify-between gap-4 text-xs text-fg-muted">
-                <dt>Credit remaining</dt>
-                <dd className="tabular-nums text-right">{formatCents(preview.priceBreakdown.creditRemainingCents, preview.priceBreakdown.currency)}</dd>
-              </div>
-            )}
-          </dl>
+          <DiscountPriceBreakdownList breakdown={preview.priceBreakdown} />
         </div>
       )}
 

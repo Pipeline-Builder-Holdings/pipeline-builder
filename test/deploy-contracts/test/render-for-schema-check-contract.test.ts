@@ -7,7 +7,7 @@
  * apply them: kustomize, THEN the deploy-time `${TOKEN}` substitution.
  *
  * It validated the raw kustomize output instead, so a token in a typed field
- * reached kubeconform as a literal string — `suspend: ${ASK_SCHEDULE_SUSPEND}`
+ * reached kubeconform as a literal string — `suspend: ${BACKUP_SUSPEND}`
  * is not a boolean — and every change under deploy/ failed that step from the
  * day those tokens landed. deploy/bin/render-for-schema-check.sh now does the
  * substitution with representative values; this holds its token list to the
@@ -44,6 +44,11 @@ describe('render-for-schema-check covers every deploy-time token', () => {
     expect(deployed.size).toBeGreaterThan(0); // guards an empty parse
     const missing = [...deployed].filter((t) => !rendered.has(t));
     expect({ script, missing }).toEqual({ script, missing: [] });
+  });
+
+  it('substitutes no token that no deploy script substitutes (a removed token leaves no stale value)', () => {
+    const deployed = new Set(DEPLOY_SCRIPTS.flatMap((s) => [...substitutedTokens(read(s))]));
+    expect([...rendered].filter((t) => !deployed.has(t))).toEqual([]);
   });
 
   it('keeps BACKUP_RETENTION_DAYS a string where it is a whole YAML value, as setup.sh does', () => {

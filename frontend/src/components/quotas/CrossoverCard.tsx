@@ -4,9 +4,10 @@
 import Link from 'next/link';
 import { TrendingDown } from 'lucide-react';
 import { Card } from '@/components/ui/Card';
-import { formatPrice } from '@/components/billing/helpers';
+import { formatPrice, intervalUnit } from '@/components/billing/helpers';
 import { getTierMeta } from '@/lib/tiers';
 import type { CrossoverVerdict } from '@/types';
+import { USAGE_BILLING_HREF } from '@/lib/tabbed-pages';
 
 /**
  * "Your packs already cost more than the next plan".
@@ -31,7 +32,7 @@ import type { CrossoverVerdict } from '@/types';
 export function CrossoverCard({ crossover, currency }: { crossover: CrossoverVerdict | null; currency: string }) {
   if (!crossover?.crossover || !crossover.candidateTier) return null;
 
-  const per = crossover.interval === 'annual' ? 'year' : 'month';
+  const per = intervalUnit(crossover.interval).long;
   const target = getTierMeta(crossover.candidateTier).label;
   const drops = crossover.dropRequiredAddons.length;
 
@@ -60,7 +61,7 @@ export function CrossoverCard({ crossover, currency }: { crossover: CrossoverVer
           )}
 
           <p className="mt-3">
-            <Link href="/dashboard/usage?tab=billing" className="action-link text-sm font-medium">
+            <Link href={USAGE_BILLING_HREF} className="action-link text-sm font-medium">
               Compare plans
             </Link>
           </p>

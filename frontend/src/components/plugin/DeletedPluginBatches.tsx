@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Layers, RotateCcw, Trash2 } from 'lucide-react';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -58,7 +58,7 @@ export function DeletedPluginBatches({ onChanged }: { onChanged?: () => void }) 
     }
     return groupDeletedBatches(rows);
   }, []);
-  const batches = useMemo(() => data ?? [], [data]);
+  const batches = data ?? [];
   const [pending, setPending] = useState<{ kind: 'restore' | 'purge'; batch: DeletedPluginBatch } | null>(null);
 
   if (batches.length === 0) return null;

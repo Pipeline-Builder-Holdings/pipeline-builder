@@ -1,3 +1,6 @@
+// Copyright 2026 Pipeline Builder Contributors
+// SPDX-License-Identifier: Apache-2.0
+
 import { useState, useEffect, useEffectEvent, useId } from 'react';
 import { Sparkles, Rocket } from 'lucide-react';
 import { LoadingSpinner } from '@/components/ui/Loading';
@@ -21,9 +24,9 @@ import { useAIProviders } from '@/hooks/useAIProviders';
 import { useAiStreamGeneration } from '@/hooks/useAiStreamGeneration';
 import { useBuildStatus } from '@/hooks/useBuildStatus';
 import { BuildFailureMessage } from './BuildFailureMessage';
+import { BuildLog } from './BuildLog';
 import api from '@/lib/api';
-import { routesViaAskAgent } from '@/lib/ai-constants';
-import { streamAgentDraft } from '@/lib/ask-agent-draft';
+import { ApiError } from '@/lib/api/errors';
 import { AI_MAX_PROMPT_LENGTH, formatError, formatJSON } from '@/lib/constants';
 import type { PluginGenerationDone, SimilarPlugin, Visibility } from '@/types';
 import { useAutoCloseTimer } from '@/hooks/useAutoCloseTimer';
@@ -33,8 +36,6 @@ import { useAiDraftOutcome } from '@/hooks/useAiDraftOutcome';
 interface AIPluginBuilderTabProps {
   /** `plugins:publish` — required for the `public` rung of the visibility ladder. */
   canPublish: boolean;
-  /** Whether the tab inputs should be disabled. */
-  disabled?: boolean;
   /** Callback when a plugin is successfully deployed. */
   onCreated: () => void;
   /** Callback to close the parent modal. */
@@ -108,7 +109,7 @@ export function DockerfileViolationsNotice({ violations }: { violations: string[
 }
 
 /** AI-powered plugin builder that generates config and Dockerfile from a natural language prompt. */
-export default function AIPluginBuilderTab({ canPublish, disabled, onCreated, onClose, onBuildingChange }: AIPluginBuilderTabProps) {
+export default function AIPluginBuilderTab({ canPublish, onCreated, onClose, onBuildingChange }: AIPluginBuilderTabProps) {
   const uid = useId();
   const [prompt, setPrompt] = useState('');
   const [deploying, setDeploying] = useState(false);
@@ -119,6 +120,8 @@ export default function AIPluginBuilderTab({ canPublish, disabled, onCreated, on
   const [generatedDockerfile, setGeneratedDockerfile] = useState<string | null>(null);
   const [similarPlugins, setSimilarPlugins] = useState<SimilarPlugin[]>([]);
   const [dockerfileViolations, setDockerfileViolations] = useState<string[]>([]);
+  /** The Dockerfile was edited since generation: its rules are checked again on deploy. */
+  const [dockerfileEdited, setDockerfileEdited] = useState(false);
   const [served, setServed] = useState<Pick<PluginGenerationDone<GeneratedConfig>, 'servedBy' | 'usage'> | null>(null);
 
   // Visibility — `org` is the backend's create default for plugins; `private` is opt-in.
@@ -136,7 +139,7 @@ export default function AIPluginBuilderTab({ canPublish, disabled, onCreated, on
 
   const { status: buildStatus, events, lastEvent } = useBuildStatus(requestId);
 
-  const ai = useAIProviders(() => api.getPluginAIProviders(), { askAgent: true });
+  const ai = useAIProviders(() => api.getPluginAIProviders());
   const { generating, error, preview: streamPreview, setError, setPreview: setStreamPreview, generate } = useAiStreamGeneration();
   // Read on open and after each generation — "N AI calls left" before the click.
   const { quota } = useAIQuota(generating);
@@ -162,23 +165,22 @@ export default function AIPluginBuilderTab({ canPublish, disabled, onCreated, on
       setError('Please enter a description of your plugin.');
       return;
     }
-    if (!ai.selectedProvider || !ai.selectedModel) {
-      setError('Please select a provider and model.');
+    if (!ai.ready) {
+      setError(ai.missing ?? 'Choose an AI provider and model.');
       return;
     }
     setSuccess(null);
+    // A new draft starts over: the last deploy's build (its log, its failure) is not this one's.
+    setRequestId(null);
     setGeneratedConfig(null);
     setGeneratedDockerfile(null);
     setSimilarPlugins([]);
     setDockerfileViolations([]);
+    setDockerfileEdited(false);
     setServed(null);
 
-    const keyToUse = ai.customApiKey.trim() || undefined;
-
     await generate<PluginGenerationDone<GeneratedConfig>>({
-      stream: (signal) => (routesViaAskAgent(ai.selectedProvider)
-        ? streamAgentDraft('plugin', prompt.trim(), ai.selectedModel, { signal })
-        : api.streamPluginGeneration(prompt.trim(), ai.selectedProvider, ai.selectedModel, { apiKey: keyToUse, signal })),
+      stream: (signal) => api.streamPluginGeneration(prompt.trim(), ai.selectedProvider, ai.selectedModel, { ...ai.credentials, signal }),
       onDone: (data) => {
         setGeneratedConfig(data.config);
         setGeneratedDockerfile(data.dockerfile);
@@ -186,7 +188,7 @@ export default function AIPluginBuilderTab({ canPublish, disabled, onCreated, on
         setDockerfileViolations(data.dockerfileViolations ?? []);
         setServed({ servedBy: data.servedBy, usage: data.usage });
         setStreamPreview(null);
-        draftOutcome.offered(routesViaAskAgent(ai.selectedProvider) ? 'agent' : 'plugin-generate', { config: data.config, dockerfile: data.dockerfile }, data.draftId);
+        draftOutcome.offered('plugin-generate', { config: data.config, dockerfile: data.dockerfile }, data.draftId);
       },
       onSettled: () => setStreamPreview(null),
     });
@@ -223,8 +225,15 @@ export default function AIPluginBuilderTab({ canPublish, disabled, onCreated, on
         autoClose.schedule(onClose, 2000);
       }
     } catch (err: unknown) {
-      const message = formatError(err, 'Deployment failed');
-      setError(message);
+      // The server lints the Dockerfile and commands again before it reserves
+      // anything: a 422 names each broken rule, shown where the generator's were.
+      const violations = err instanceof ApiError && err.code === 'PLUGIN_LINT_FAILED' ? err.details?.violations : undefined;
+      if (Array.isArray(violations)) {
+        setDockerfileViolations(violations.map(String));
+        setError('The Dockerfile or commands break the plugin rules listed above. Edit the Dockerfile and deploy again.');
+      } else {
+        setError(formatError(err, 'Deployment failed'));
+      }
     } finally {
       setDeploying(false);
     }
@@ -250,7 +259,7 @@ export default function AIPluginBuilderTab({ canPublish, disabled, onCreated, on
 
   return (
     <div className="space-y-4">
-      <AiProviderModelPicker ai={ai} disabled={disabled || isWorking} />
+      <AiProviderModelPicker ai={ai} disabled={isWorking} />
 
       {/* Prompt Input */}
       <div>
@@ -262,7 +271,7 @@ export default function AIPluginBuilderTab({ canPublish, disabled, onCreated, on
           placeholder={'Example: "A Node.js 20 build plugin that runs npm ci and npm run build. Should support TypeScript and output to the dist directory."'}
           rows={4}
           className="text-sm"
-          disabled={disabled || isWorking}
+          disabled={isWorking}
           maxLength={AI_MAX_PROMPT_LENGTH}
         />
         <div className="flex items-center justify-between mt-2">
@@ -271,7 +280,7 @@ export default function AIPluginBuilderTab({ canPublish, disabled, onCreated, on
           </p>
           <Button
             onClick={handleGenerate}
-            disabled={disabled || isWorking || ai.aiDisabled || quotaBlocked || !prompt.trim()}
+            disabled={isWorking || ai.aiDisabled || !ai.ready || quotaBlocked || !prompt.trim()}
           >
             {generating ? (
               <>
@@ -299,25 +308,7 @@ export default function AIPluginBuilderTab({ canPublish, disabled, onCreated, on
       {buildStatus === 'failed' && lastEvent && <BuildFailureMessage event={lastEvent} />}
 
       {/* Build progress log */}
-      {requestId && events.length > 0 && (
-        <div className="rounded-lg border border-default bg-canvas p-3 max-h-48 overflow-y-auto">
-          <p className="text-xs font-medium text-fg-muted mb-2">Build log</p>
-          {events.map((event, i) => (
-            <div key={i} className={`text-xs font-mono py-0.5 ${
-              event.type === 'ERROR' ? 'text-danger' :
-              event.type === 'COMPLETED' ? 'text-success' :
-              'text-fg-muted'
-            }`}>
-              {event.message}
-            </div>
-          ))}
-          {isBuilding && (
-            <div role="status" className="flex items-center gap-2 mt-1 text-xs text-brand">
-              <LoadingSpinner size="sm" label={null} /> Building Docker image...
-            </div>
-          )}
-        </div>
-      )}
+      {requestId && <BuildLog events={events} building={isBuilding} buildingLabel="Building Docker image..." />}
 
       {/* Streaming Preview */}
       {generating && streamPreview && (
@@ -366,12 +357,23 @@ export default function AIPluginBuilderTab({ canPublish, disabled, onCreated, on
             </pre>
           </div>
 
-          {/* Dockerfile Preview */}
+          {/* Dockerfile: editable, so a broken rule can be fixed without regenerating */}
           <div>
-            <span className="label" id={`${uid}-generated-dockerfile`}>Generated Dockerfile</span>
-            <pre aria-labelledby={`${uid}-generated-dockerfile`} className="input font-mono text-xs overflow-x-auto max-h-60 overflow-y-auto whitespace-pre">
-              {generatedDockerfile}
-            </pre>
+            <label className="label" htmlFor={`${uid}-generated-dockerfile`}>Generated Dockerfile</label>
+            <Textarea
+              id={`${uid}-generated-dockerfile`}
+              className="font-mono text-xs"
+              rows={Math.min(16, Math.max(6, generatedDockerfile.split('\n').length + 1))}
+              spellCheck={false}
+              value={generatedDockerfile}
+              disabled={isWorking}
+              onChange={(e) => { setGeneratedDockerfile(e.target.value); setDockerfileEdited(true); }}
+            />
+            {dockerfileEdited && (
+              <p className="mt-1 text-xs text-fg-muted" data-testid="dockerfile-edited">
+                Edited — the plugin rules are checked again when you deploy.
+              </p>
+            )}
           </div>
 
           {/* Access Level + Deploy */}
@@ -394,7 +396,8 @@ export default function AIPluginBuilderTab({ canPublish, disabled, onCreated, on
 
               <Button
                 onClick={handleDeploy}
-                disabled={disabled || isWorking || buildCreditsBlocked(creditQuota?.summary)}
+                // Deployed (the modal is waiting out its close): a second click would build it again.
+                disabled={isWorking || !!success || buildCreditsBlocked(creditQuota?.summary)}
               >
                 {deploying || isBuilding ? (
                   <>

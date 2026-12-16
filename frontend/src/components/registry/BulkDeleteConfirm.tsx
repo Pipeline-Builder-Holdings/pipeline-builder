@@ -9,15 +9,16 @@ import { useMutation } from '@/hooks/useMutation';
 import api from '@/lib/api';
 import { ApiError } from '@/lib/api/errors';
 import { mapInWaves, PARALLEL_MANIFEST_DELETES, PARALLEL_MANIFEST_READS } from '@/lib/registry-scan';
+import { deleteRefusalOf } from './DeleteTagConfirm';
 
 interface BulkDeleteConfirmProps {
   repo: string;
   refs: string[];
   onClose: () => void;
   /**
-   * Fires per-deletion as each tag completes so the parent can update the
-   * recent-actions panel + toast incrementally. The final boolean indicates
-   * whether ALL tags succeeded.
+   * Fires per-tag as each one settles so the parent can update the
+   * recent-actions panel + toast incrementally: the digest on success, the
+   * error on failure.
    */
   onProgress: (ref: string, digest?: string, error?: Error) => void;
   /** Fires once after the entire batch finishes (success or with partial failures). */
@@ -141,10 +142,9 @@ export function BulkDeleteConfirm({ repo, refs, onClose, onProgress, onDone }: B
           // (409 `digest-shared-by-tags`). When this selection holds every one of
           // them, deleting the digest is exactly what was asked; otherwise an
           // unselected tag would go too, so the refusal stands.
-          const d = err instanceof ApiError && err.statusCode === 409 ? err.details : undefined;
-          if (d?.reason === 'digest-shared-by-tags' && typeof d.digest === 'string' && Array.isArray(d.otherTags)
-            && d.otherTags.every((t) => groupRefs.includes(t as string))) {
-            return api.deleteImageManifest(repo, d.digest);
+          const refusal = deleteRefusalOf(err);
+          if (refusal?.reason === 'digest-shared-by-tags' && refusal.otherTags.every((t) => groupRefs.includes(t))) {
+            return api.deleteImageManifest(repo, refusal.digest);
           }
           throw err;
         });

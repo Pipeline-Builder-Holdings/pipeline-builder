@@ -30,7 +30,7 @@
  * string to migrate.
  */
 
-import type { PlanTier } from './plan-tiers.js';
+import { PLAN_TIER_IDS, type PlanTier } from './tier-limits.js';
 
 // ---------------------------------------------------------------------------
 // Scheduling class — WHEN a build starts
@@ -163,17 +163,8 @@ export const BUILD_SIZE_CATALOG: Readonly<Record<BuildSize, BuildSizeMeta>> = {
   '8x': { label: 'X-Large', multiplier: 8, minTier: 'enterprise', defaultClass: 'standard', envSuffix: '8X' },
 };
 
-/**
- * The tier ladder, ascending, for evaluating {@link BuildSizeMeta.minTier}.
- *
- * Declared here because a dependency-free module cannot import `VALID_TIERS` (it
- * is derived from the env-reading tier table). `unlimited` sits at the top so
- * the no-billing install gates nothing — a gate there would invent a limit the
- * operator never bought into. Pinned against the `PlanTier` union by a test.
- */
-export const BUILD_TIER_LADDER: readonly PlanTier[] = [
-  'developer', 'pro', 'team', 'business', 'enterprise', 'unlimited',
-];
+/** The tier ladder, ascending ({@link PLAN_TIER_IDS}), for evaluating {@link BuildSizeMeta.minTier}. */
+export const BUILD_TIER_LADDER: readonly PlanTier[] = PLAN_TIER_IDS;
 
 /**
  * How many of a tier's builds run AT ONCE, across every org on that tier
@@ -286,11 +277,6 @@ export function buildSizeMultiplier(size: string): number {
 /** `Small` … `X-Large`; the raw id for anything unrecognised. */
 export function buildSizeLabel(size: string): string {
   return BUILD_SIZE_CATALOG[size as BuildSize]?.label ?? size;
-}
-
-/** `Standard` / `Flexible`; the raw id for anything unrecognised. */
-export function buildClassLabel(buildClass: string): string {
-  return BUILD_CLASS_CATALOG[buildClass as BuildClass]?.label ?? buildClass;
 }
 
 /**

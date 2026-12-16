@@ -1,5 +1,4 @@
 import { useState, useEffect, useMemo } from 'react';
-import type { Permission } from '@pipeline-builder/api-core/permissions';
 import Link from 'next/link';
 import {
   PanelLeftClose,
@@ -7,14 +6,10 @@ import {
   ChevronDown,
   Lock,
 } from 'lucide-react';
-import { hasPermission, isMutationPermission } from '@/lib/auth-helpers';
-import { useAuth } from '@/hooks/useAuth';
 import { type User } from '@/types';
-import { useBillingEnabled } from '@/hooks/useBillingEnabled';
-import { useFeatures } from '@/hooks/useFeatures';
 import { SIDEBAR_SECTIONS, QUICK_ACTIONS, activeNavItem, groupNavItems, isNavItemVisible, navItemLockedFeature, type NavItem } from '@/lib/nav';
-import { isSystemOrgActive } from '@/lib/ecosystem-access';
 import { Tooltip } from './Tooltip';
+import { useNavContext } from './useNavContext';
 
 /** localStorage key for which nav sections and sub-groups the user has collapsed. */
 const NAV_SECTIONS_KEY = 'pb-nav-collapsed-sections:v1';
@@ -47,15 +42,7 @@ export function Sidebar({
   collapsed = false,
   onToggleCollapsed,
 }: SidebarProps) {
-  const billingEnabled = useBillingEnabled();
-  const { isEnabled: isFeatureEnabled } = useFeatures();
-  const { isReadOnly } = useAuth();
-  // A quick action is available only if permitted AND not a write blocked by a
-  // read-only impersonation session (matches nav.ts's documented `can()` intent).
-  const quickActionAllowed = (perm?: Permission) =>
-    !perm || (hasPermission(user, perm) && !(isReadOnly && isMutationPermission(perm)));
-
-  const navCtx = { isAdmin, isSuperAdmin, hasPermission: (p: Permission) => hasPermission(user, p), billingEnabled, isFeatureEnabled, isSystemOrg: isSystemOrgActive(user) };
+  const { navCtx, quickActionAllowed } = useNavContext(user, isAdmin, isSuperAdmin);
 
   // `paletteOnly` entries are sub-pages of a listed item: ⌘K finds them by
   // name, the sidebar leaves them to their parent's row.
@@ -199,9 +186,7 @@ export function Sidebar({
 
   return (
     <div className={`sidebar transition-all duration-200 ${collapsed ? 'w-16' : 'w-64'}`}>
-      {/* Brand row. The collapse control lives here rather than in the footer:
-          it belongs with the rail it resizes, and moving it up returned a row of
-          vertical space to the nav — which is what the footer was spending it on. */}
+      {/* Brand row, with the collapse control: it belongs with the rail it resizes. */}
       <div className={`flex h-12 items-center border-b border-default ${collapsed ? 'justify-center px-2' : 'gap-2 px-4'}`}>
         <Link
           href="/"
@@ -231,8 +216,7 @@ export function Sidebar({
 
       {/* Navigation */}
       <nav className="flex-1 overflow-y-auto py-2">
-        {/* Quick actions — a compact icon row (was a chunky labelled card that
-            duplicated nav and pushed the rail down). Tooltips name each. */}
+        {/* Quick actions — a compact icon row; tooltips name each. */}
         {!collapsed && (
           <div className="px-3 pt-1 pb-2 flex items-center gap-1.5">
             {QUICK_ACTIONS.filter((qa) => quickActionAllowed(qa.requiredPermission)).map(({ href, label, icon: Icon, color }) => (

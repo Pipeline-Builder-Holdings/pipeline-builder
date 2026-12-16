@@ -6,7 +6,7 @@ import { correlationHeaders } from '@pipeline-builder/pipeline-core/runtime';
 import type { Context, SQSBatchResponse, SQSEvent, SQSRecord } from 'aws-lambda';
 import { _resetAuthForTests, getAuthToken, invalidateCredential } from './auth.js';
 import { loadEventsConfig } from './config.js';
-import { _resetHealthForTests, recordForwarded, reportHealthAndRedrive, stampLastEvent } from './health.js';
+import { _resetHealthForTests, recordForwarded, recordRefused, reportHealthAndRedrive, stampLastEvent } from './health.js';
 import { parseRecord, type ParsedEvent } from './parse.js';
 import { _resetScmForTests } from './scm.js';
 import { _resetTagsForTests } from './tags.js';
@@ -49,10 +49,9 @@ export const handler = async (event: SQSEvent, context?: Pick<Context, 'awsReque
   // malformed record BODY is handled inside parseRecord (logged + skipped).
   //
   // PARTIAL BATCH FAILURE. A record whose resolution THROWS — AccessDenied on the
-  // tag lookup, a transient SCM error — used to propagate and fail the whole
-  // batch, so nine healthy events were redelivered because of one. The mapping
-  // now declares `ReportBatchItemFailures`, so only the failed messageIds are
-  // returned: the rest are deleted from the queue and, critically, are not held
+  // tag lookup, a transient SCM error — must not fail the whole batch and
+  // redeliver nine healthy events because of one. The mapping declares
+  // `ReportBatchItemFailures`, so only the failed messageIds are returned: the rest are deleted from the queue and, critically, are not held
   // past the reporting settle window waiting on a neighbour's retries.
   const settled = await Promise.all(event.Records.map(async (record) => {
     try {
@@ -89,10 +88,13 @@ export const handler = async (event: SQSEvent, context?: Pick<Context, 'awsReque
       headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}`, ...correlationHeaders({ requestId }) },
       body,
     }).catch((err: unknown) => { throw new IngestUnreachableError(err); });
-    let res = await post(await getAuthToken());
+    const token = await getAuthToken();
+    let res = await post(token);
     if (res.status === 401 || res.status === 403) {
       log.warn('Reporting API auth failed; re-reading the stored key and retrying once', { status: res.status });
-      invalidateCredential();
+      // Names the token that failed: concurrent per-event resends that all hit the
+      // same expired token then share one re-exchange instead of one each.
+      invalidateCredential(token);
       res = await post(await getAuthToken());
     }
     return res;
@@ -125,7 +127,7 @@ export const handler = async (event: SQSEvent, context?: Pick<Context, 'awsReque
     }
     // The ingest REFUSED the batch (validation, too large). That is about the
     // events, not the moment, so retrying the batch would fail the same way —
-    // one oversized event used to hold every neighbour in the queue until the
+    // one oversized event would hold every neighbour in the queue until the
     // whole batch reached the DLQ. Send each event on its own: the good ones
     // land, a refused one is dropped (logged), a transient failure retries.
     delivered = [];
@@ -153,7 +155,13 @@ export const handler = async (event: SQSEvent, context?: Pick<Context, 'awsReque
         else if (outcomes[i] === 'retry') failures.push(pair.record);
       });
     }
-    if (delivered.length === 0) return batchResponse(failures);
+    if (delivered.length === 0) {
+      // Every event was refused (or must retry): the ingest WAS reached, so post
+      // health anyway — a connector whose events are all refused must read as
+      // dropping, not as stale. No last-event stamp: nothing landed.
+      await reportHealthAndRedrive(baseUrl, event.Records[0]?.eventSourceARN, requestId);
+      return batchResponse(failures);
+    }
     log.info(`Ingested ${delivered.length} of ${carried.length} events one at a time`);
   } else {
     // The insert already succeeded (2xx). The parsed body is only used for a log
@@ -198,11 +206,13 @@ function isRefusal(status: number): boolean {
 
 /**
  * Drop one event the ingest refused on its own. Not returned for redelivery —
- * it would be refused again on every attempt. Logged as an error with a stable
- * message (`Reporting ingest refused an event`) so a log metric filter can count
- * and alarm on it.
+ * it would be refused again on every attempt. Counted toward the org's health
+ * report (`refused`), and logged as an error with a stable message
+ * (`Reporting ingest refused an event`) that the account stack's
+ * `RefusedEventsMetricFilter` counts and alarms on.
  */
 function logRefused(pair: { record: SQSRecord; parsed: ParsedEvent }, status: number, body: string): void {
+  recordRefused([pair.parsed]);
   log.error('Reporting ingest refused an event; dropping it', {
     messageId: pair.record.messageId,
     status,

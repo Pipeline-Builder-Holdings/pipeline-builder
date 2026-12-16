@@ -108,4 +108,15 @@ describe('initSSEStream writer', () => {
     sse.done();
     expect(write).not.toHaveBeenCalled();
   });
+
+  it('writes a keepalive comment while the stream waits, and stops at done()', async () => {
+    const port = await start((req, res) => {
+      const sse = initSSEStream(req, res, 60_000, { keepaliveMs: 20 });
+      setTimeout(() => { sse.done({ type: 'done' }); res.end(); }, 120);
+    });
+    const resp = await fetch(`http://127.0.0.1:${port}/stream`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    const text = await resp.text();
+    expect(text).toContain(': keepalive\n\n');
+    expect(text.endsWith('data: {"type":"done"}\n\ndata: [DONE]\n\n')).toBe(true);
+  });
 });

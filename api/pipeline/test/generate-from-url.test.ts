@@ -12,6 +12,8 @@ const mockAnalyzeRepository = jest.fn<AnyFn>();
 const mockBuildEnhancedPrompt = jest.fn<AnyFn>();
 const mockStreamPipelineConfig = jest.fn<AnyFn>();
 const mockGetAvailableProviders = jest.fn<AnyFn>();
+const mockPlatformDefault = jest.fn<AnyFn>(() => null);
+const mockPlatformModelWindow = jest.fn<AnyFn>(() => ({ state: 'disabled', message: 'm', resumesAt: null, closesAt: null }));
 const mockValidateBody = jest.fn<AnyFn>();
 const mockSendBadRequest = jest.fn<AnyFn>();
 const mockSendError = jest.fn<AnyFn>();
@@ -52,6 +54,8 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
     };
   }),
   recordAudit: (...args: unknown[]) => mockRecordAudit(...args),
+  // Its own function (the shared mock's passthrough is one object for every gate), so a route's stack can be checked for it.
+  requireOrgAIEnabled: function requireOrgAIEnabled(_req: unknown, _res: unknown, next: () => void) { next(); },
   handleAIError: jest.fn((res: any, error: unknown, fallbackMessage: string) => {
     const message = error instanceof Error ? error.message : String(error);
     if (!res.headersSent) {
@@ -116,7 +120,10 @@ const mockExtendRequestTimeout = (ms: number) => {
   deadlineLayers.push({ ms, handle });
   return handle;
 };
-jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', {
+jest.unstable_mockModule('@pipeline-builder/api-server', async () => stubModule('@pipeline-builder/api-server', {
+  // The REAL shared generation run.
+  AiGenerationRun: (await import('@pipeline-builder/api-server/lib/api/ai-generation-run.js')).AiGenerationRun,
+  createAiRequestMetrics: (await import('@pipeline-builder/api-server/lib/api/ai-request-metrics.js')).createAiRequestMetrics,
   extendRequestTimeout: mockExtendRequestTimeout,
   withAiCallReservation: (...a: any[]) => realWithAiCallReservation(...a),
   incCounter: () => undefined,
@@ -236,12 +243,12 @@ const mockResolveOrgModelSelection = jest.fn<AnyFn>(async () => SELECTION);
 jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipeline-builder/ai-core', {
   AI_ROUTE_TIMEOUT_MS: 135_000,
   getAvailableProviders: mockGetAvailableProviders,
+  platformDefault: () => mockPlatformDefault(),
+  platformModelWindow: () => mockPlatformModelWindow(),
   resolveOrgModelSelection: (...a: unknown[]) => mockResolveOrgModelSelection(...a),
-  // No failover in these suites (covered by ai-byo-key-no-fallback): run once on the selection.
-  runWithFailover: async (selection: unknown, attempt: (s: unknown) => Promise<unknown>) => ({ value: await attempt(selection), selection, failedOver: [] }),
   aiUsageAuditDetails: (sel: any, extra: any) => ({ provider: sel.provider, model: sel.modelId, keySource: sel.keySource, quotaSlot: extra.quotaSlot, promptVersion: extra.promptVersion, tokens: extra.usage }),
 }));
-const mockGetFilteredPlugins = jest.fn<(...args: any[]) => any>(async () => []);
+const mockGetFilteredPlugins = jest.fn<(...args: any[]) => any>(async () => ({ plugins: [], availablePlugins: [] }));
 const mockPipelineOrganizationOf = jest.fn(async (_orgId: string) => 'acme');
 jest.unstable_mockModule('../src/helpers/pipeline-organization.js', () => ({
   pipelineOrganizationOf: mockPipelineOrganizationOf,
@@ -301,6 +308,7 @@ jest.unstable_mockModule('../src/runners/deps.js', () => ({ runnerDeps: () => RU
 
 ({ withAiCallReservation: realWithAiCallReservation } = await import('@pipeline-builder/api-server/lib/api/ai-call-reservation.js'));
 const { createGeneratePipelineRoutes } = await import('../src/routes/generate-pipeline.js');
+const { handleAIError } = await import('@pipeline-builder/api-core');
 
 // A deployment shares one Redis draft store across services (ask-agent redeems
 // what this service issues); a process-local memory store would issue no id here.
@@ -530,7 +538,8 @@ describe('POST /generate/from-url/stream', () => {
     expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'no-cache');
     expect(res.setHeader).toHaveBeenCalledWith('Connection', 'keep-alive');
     expect(res.setHeader).toHaveBeenCalledWith('X-Accel-Buffering', 'no');
-    expect(res.setTimeout).toHaveBeenCalledWith(300000);
+    // Outlasts a runner's clone (INSPECT_CONNECTION_DEADLINE_MS) plus the model call (AI_ROUTE_TIMEOUT_MS).
+    expect(res.setTimeout).toHaveBeenCalledWith(6 * 60_000 + 135_000);
     expect(res.flushHeaders).toHaveBeenCalled();
 
     const events = parseSseEvents(res.chunks);
@@ -584,7 +593,7 @@ describe('POST /generate/from-url/stream', () => {
     expect(mockResolveOrgModelSelection).toHaveBeenCalledWith(expect.objectContaining({ orgId: 'test-org', provider: 'anthropic', model: 'claude-sonnet-5' }));
     expect(mockStreamPipelineConfig).toHaveBeenCalledWith(
       expect.objectContaining({ prompt: 'Generated prompt for test/app', orgId: 'test-org' }),
-      expect.objectContaining({ selection: SELECTION, signal: expect.any(AbortSignal), onProviderResponse: expect.any(Function) }),
+      expect.objectContaining({ selection: SELECTION, signal: expect.any(AbortSignal) }),
     );
 
     // One audit row: who served it, whose key paid, tokens, prompt version, slot kept.
@@ -811,9 +820,9 @@ describe('POST /generate/from-url/stream', () => {
 
   it('KEEPS the slot when the client leaves AFTER the provider responded', async () => {
     const { req, close } = closableReq();
-    mockStreamPipelineConfig.mockImplementation((_request: unknown, call: { onProviderResponse: () => void }) => ({
+    mockStreamPipelineConfig.mockImplementation(() => ({
       ...createMockStreamResult([]),
-      partialOutputStream: (async function* () { call.onProviderResponse(); close(); yield { project: 'x' }; })(),
+      partialOutputStream: (async function* () { close(); yield { project: 'x' }; })(),
     }));
 
     await handler(req, mockSseRes());
@@ -895,9 +904,9 @@ describe('POST /generate/from-url/stream', () => {
   it('logs an unusable answer\'s diagnostics with the request id — never the model\'s text', async () => {
     const { AIOutputInvalidError } = jest.requireActual('@pipeline-builder/api-core') as typeof import('@pipeline-builder/api-core');
     mockStreamPipelineConfig.mockImplementation(() => {
-      throw new AIOutputInvalidError('schema-mismatch', "The answer from the AI model (qwen) didn't match the pipeline format.", {
-        provider: 'openai-compatible',
-        model: 'qwen',
+      throw new AIOutputInvalidError('schema-mismatch', "The answer from the AI model (claude-haiku-5-5) didn't match the pipeline format.", {
+        provider: 'platform-bedrock',
+        model: 'us.anthropic.claude-haiku-5-5',
         finishReason: 'stop',
         outputLength: 812,
         issues: [{ path: 'synth.source', code: 'invalid_union' }],
@@ -909,8 +918,8 @@ describe('POST /generate/from-url/stream', () => {
     const call = mockRouteLogger.error.mock.calls.find((c) => c[0] === 'AI pipeline generation from URL failed');
     expect(call?.[1]).toEqual(expect.objectContaining({
       requestId: expect.anything(),
-      provider: 'openai-compatible',
-      model: 'qwen',
+      provider: 'platform-bedrock',
+      model: 'us.anthropic.claude-haiku-5-5',
       finishReason: 'stop',
       outputLength: 812,
       issues: [{ path: 'synth.source', code: 'invalid_union' }],
@@ -1049,7 +1058,7 @@ describe('POST /generate/from-url/stream', () => {
     expect(await getAiDraftStore().redeem(done.data.draftId!, { orgId: 'test-org', userId: 'test-user', feature: 'pipeline-generate' })).toBe('ok');
   });
 
-  it('skips done event but sends [DONE] when AI returns null output', async () => {
+  it('an empty final output ends the stream with an error event, settled as a failure — never a success with nothing in it', async () => {
     mockStreamPipelineConfig.mockReturnValue(createMockStreamResult( [{ project: 'app' }],
       null,
     ));
@@ -1059,23 +1068,17 @@ describe('POST /generate/from-url/stream', () => {
     await handler(req, res);
 
     const events = parseSseEvents(res.chunks);
-
-    // Should have analyzing, analyzed, partial events
     expect(events[0]).toEqual({ type: 'analyzing' });
     expect(events[1]).toEqual(expect.objectContaining({ type: 'analyzed' }));
     expect(events[2]).toEqual({ type: 'partial', data: { project: 'app' } });
+    expect(events.find((e: any) => e.type === 'done')).toBeUndefined();
+    expect(events).not.toContain('[DONE]');
+    // The same answer the JSON route gives for an empty output (AIEmptyOutputError).
+    expect(handleAIError).toHaveBeenCalledWith(res, expect.objectContaining({ name: 'AIEmptyOutputError' }), expect.any(String), 'platform');
+    expect(auditRows()).toEqual([expect.objectContaining({ outcome: 'failure', details: expect.objectContaining({ errorCode: 'AIEmptyOutputError' }) })]);
 
-    // Should NOT have a done event
-    const doneEvent = events.find((e: any) => e.type === 'done');
-    expect(doneEvent).toBeUndefined();
-
-    // But should still have [DONE] sentinel
-    expect(events[events.length - 1]).toBe('[DONE]');
-    expect(res.end).toHaveBeenCalled();
-
-    // Quota policy: a COMPLETED stream KEEPS the reserved aiCalls slot even when
-    // finalOutput is empty — the provider round-trip cost was incurred. No refund.
-    // (generate-plugin.ts is aligned to this same policy.)
+    // Quota policy: the request was SENT, so the slot is kept — the provider
+    // round-trip cost was incurred. No refund.
     expect(mockDecrementQuota).not.toHaveBeenCalled();
   });
 
@@ -1293,8 +1296,7 @@ describe('POST /generate (aiCalls refund policy)', () => {
   });
 
   it('keeps the slot when the provider responded and then failed', async () => {
-    mockGeneratePipelineConfig.mockImplementation(async (_request: unknown, call: { onProviderResponse: () => void }) => {
-      call.onProviderResponse();
+    mockGeneratePipelineConfig.mockImplementation(async () => {
       throw new Error('stream broke mid-body');
     });
 
@@ -1563,8 +1565,50 @@ describe('POST /generate/from-url (JSON) — BYOK spends no aiCalls unit', () =>
   });
 });
 
+describe('Platform model selection on the generate routes', () => {
+  const handler = getHandler('post', '/generate');
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockReserveQuota.mockResolvedValue({ exceeded: false, quota: { type: 'aiCalls', limit: 1000, used: 1, remaining: 999, resetAt: '2026-01-01T00:00:00Z' } });
+    mockGetFilteredPlugins.mockResolvedValue({ plugins: [], availablePlugins: [] });
+  });
+
+  it('GET /providers answers the providers, the Platform model default and its window', async () => {
+    const window = { state: 'closed', message: 'The platform model runs 07:45-17:00 EST and is off right now; back at 07:45', resumesAt: '2026-12-15T12:45:00.000Z', closesAt: null };
+    mockGetAvailableProviders.mockReturnValueOnce([{ id: 'platform-bedrock', name: 'Platform model', models: [] }]);
+    mockPlatformModelWindow.mockReturnValueOnce(window);
+    const res = mockSseRes();
+    await getHandler('get', '/providers')(mockReq(), res);
+    expect(mockSendSuccess).toHaveBeenCalledWith(res, 200, {
+      providers: [{ id: 'platform-bedrock', name: 'Platform model', models: [] }],
+      default: null,
+      window,
+    });
+  });
+
+  it('forwards the body\'s providerRegion to model selection', async () => {
+    mockValidateBody.mockReturnValue({ ok: true, value: { prompt: 'p', provider: 'amazon-bedrock', apiKey: 'k', providerRegion: 'eu-west-1' } });
+    mockGeneratePipelineConfig.mockResolvedValue({ props: { project: 'a' }, usage: USAGE, servedBy: { provider: 'amazon-bedrock', model: 'm' }, promptVersion: 'p' });
+    await handler(mockReq({ body: {} }), mockSseRes());
+    expect(mockResolveOrgModelSelection).toHaveBeenCalledWith(expect.objectContaining({ provider: 'amazon-bedrock', apiKey: 'k', region: 'eu-west-1' }));
+  });
+
+  it('hands handleAIError whose key failed (platform), and undefined before a model was resolved', async () => {
+    mockValidateBody.mockReturnValue({ ok: true, value: { prompt: 'p' } });
+    mockGeneratePipelineConfig.mockRejectedValueOnce(Object.assign(new Error('forbidden'), { statusCode: 403 }));
+    await handler(mockReq({ body: {} }), mockSseRes());
+    expect(handleAIError).toHaveBeenLastCalledWith(expect.anything(), expect.any(Error), expect.any(String), 'platform');
+
+    mockResolveOrgModelSelection.mockRejectedValueOnce(Object.assign(new Error('choose an AI provider and key'), { code: 'AI_PROVIDER_REQUIRED', statusCode: 409 }));
+    await handler(mockReq({ body: {} }), mockSseRes());
+    expect(handleAIError).toHaveBeenLastCalledWith(expect.anything(), expect.any(Error), expect.any(String), undefined);
+    expect(mockReserveQuota).toHaveBeenCalledTimes(1);
+  });
+});
+
 // The JSON generate routes answer once the whole model call is done; the
-// server-wide 25s deadline answered 503 while a self-hosted model was still
+// server-wide 25s deadline answered 503 while a slower model was still
 // working (the generation then completed with nobody listening).
 describe('AI route deadline', () => {
   const layerFor = (path: string) => (router as any).stack.find((l: any) => l.route?.path === path && l.route?.methods.post);
@@ -1745,7 +1789,7 @@ describe('from-URL generation: branch, subdirectory, the repository source and a
   });
 });
 
-describe('from-URL review fixes: a rate limit, and a runner lookup that fails', () => {
+describe('from-URL: a rate limit, and a runner lookup that fails', () => {
   const streamHandler = getHandler('post', '/generate/from-url/stream');
   const jsonHandler = getHandler('post', '/generate/from-url');
   const analyzeHandler = getHandler('post', '/analyze/from-url');
@@ -1921,5 +1965,155 @@ describe('repoRead connection', () => {
     await jsonHandler(mockReq(), res);
     expect(mockSendBadRequest).toHaveBeenCalledWith(res, expect.stringContaining('connection'), 'VALIDATION_ERROR');
     expect(mockConnectionReadRoute).not.toHaveBeenCalled();
+  });
+});
+
+// -- Repository reads are audited (PIPE-2), the AI switch gates the analysis (PIPE-14) --
+
+/** The `pipeline.repository.analyze` rows recorded so far. */
+const repositoryReadRows = (): any[] => mockRecordAudit.mock.calls.map((c: any[]) => c[0]).filter((e: any) => e.action === 'pipeline.repository.analyze');
+
+describe('repository reads leave an audit row', () => {
+  const analyzeHandler = getHandler('post', '/analyze/from-url');
+  const jsonHandler = getHandler('post', '/generate/from-url');
+  const RUNNER = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
+  const ARN = 'arn:aws:codeconnections:eu-west-2:123456789012:connection/0a1b2c3d-4e5f-6789-abcd-ef0123456789';
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockParseGitUrl.mockReturnValue(VALID_PARSED_URL);
+    mockAnalyzeRepository.mockResolvedValue(MOCK_ANALYSIS);
+    mockBuildEnhancedPrompt.mockReturnValue('prompt');
+    mockReserveQuota.mockResolvedValue({ exceeded: false, quota: { type: 'aiCalls', limit: 1000, used: 1, remaining: 999, resetAt: '2026-01-01T00:00:00Z' } });
+    mockGeneratePipelineConfig.mockResolvedValue({
+      props: { project: 'app', organization: 'test', stages: [] },
+      usage: USAGE,
+      servedBy: { provider: 'anthropic', model: 'claude-sonnet-5' },
+      promptVersion: 'pipeline-generate@test',
+    });
+  });
+
+  it('a read with the ORG\'s stored GitHub token records who read which repository, through which runner — never a token', async () => {
+    mockStoredTokenRoute.mockResolvedValue({ available: true, runner: { id: RUNNER }, region: 'eu-west-2' });
+    mockValidateBody.mockReturnValue({ ok: true, value: { gitUrl: 'https://github.com/test/app', repoRead: 'stored_token', runnerId: RUNNER, branch: 'dev' } });
+    await analyzeHandler(mockReq({ body: {} }), mockSseRes());
+    expect(repositoryReadRows()).toEqual([expect.objectContaining({
+      orgId: 'test-org',
+      actorId: expect.stringContaining('test-user'),
+      details: { route: 'analyze', repoRead: 'stored_token', host: 'github.com', owner: 'test', repo: 'app', branch: 'dev', runnerId: RUNNER, outcome: 'analyzed' },
+    })]);
+  });
+
+  it('a read through a connection records the connection, and a failed one its outcome code', async () => {
+    mockConnectionReadRoute.mockResolvedValue({ available: true, runner: { id: 'r-1' }, region: 'eu-west-2' });
+    mockAnalyzeRepository.mockRejectedValueOnce(new ConnectionReadError('clone_failed'));
+    mockValidateBody.mockReturnValue({ ok: true, value: { gitUrl: 'https://github.com/test/app', repoRead: 'connection', connectionArn: ARN } });
+    await analyzeHandler(mockReq({ body: {} }), mockSseRes());
+    expect(repositoryReadRows()).toEqual([expect.objectContaining({
+      outcome: 'failure',
+      details: expect.objectContaining({ repoRead: 'connection', connectionArn: ARN, outcome: 'REPOSITORY_CONNECTION_READ_FAILED' }),
+    })]);
+  });
+
+  it('a stored-token read that could not run is recorded too', async () => {
+    mockStoredTokenRoute.mockResolvedValue({ available: false, reason: 'no_runner' });
+    mockValidateBody.mockReturnValue({ ok: true, value: { gitUrl: 'https://github.com/test/app', repoRead: 'stored_token' } });
+    await analyzeHandler(mockReq({ body: {} }), mockSseRes());
+    expect(repositoryReadRows()).toEqual([expect.objectContaining({ outcome: 'failure', details: expect.objectContaining({ repoRead: 'stored_token', outcome: 'REPOSITORY_STORED_TOKEN_UNAVAILABLE' }) })]);
+  });
+
+  it('a pasted token is recorded as such, and the generation row carries how the repository was read', async () => {
+    mockValidateBody.mockReturnValue({ ok: true, value: { gitUrl: 'https://github.com/test/app', provider: 'anthropic', model: 'claude-sonnet-5', repoToken: 'x'.repeat(24) } });
+    await jsonHandler(mockReq({ body: {} }), mockSseRes());
+    const [row] = repositoryReadRows();
+    expect(row.details).toEqual(expect.objectContaining({ route: 'from-url', repoRead: 'pasted_token', outcome: 'analyzed' }));
+    expect(JSON.stringify(row)).not.toContain('x'.repeat(24));
+    expect(auditRows()[0].details).toEqual(expect.objectContaining({ repoRead: 'pasted_token' }));
+  });
+
+  it('the analysis route is declared audited and honours the org\'s AI switch', async () => {
+    const { requireOrgAIEnabled } = await import('@pipeline-builder/api-core');
+    const layer = (router as any).stack.find((l: any) => l.route?.path === '/analyze/from-url' && l.route?.methods.post);
+    expect(layer.route.stack.map((l: any) => l.handle)).toContain(requireOrgAIEnabled);
+    // …and is no one else's gate: the generators carry the same one.
+    const generate = (router as any).stack.find((l: any) => l.route?.path === '/generate' && l.route?.methods.post);
+    expect(generate.route.stack.map((l: any) => l.handle)).toContain(requireOrgAIEnabled);
+  });
+});
+
+// -- Every generation route reports missing plugins (PIPE-12) --
+
+describe('missing plugins on every generation route', () => {
+  const PROPS = { project: 'app', organization: 'test', stages: [{ stageName: 'Build', steps: [{ plugin: { name: 'brand-new-plugin' } }] }] };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockDbChain.then.mockImplementation((resolve: Function) => resolve([]));
+    mockReserveQuota.mockResolvedValue({ exceeded: false, quota: { type: 'aiCalls', limit: 1000, used: 1, remaining: 999, resetAt: '2026-01-01T00:00:00Z' } });
+    mockGeneratePipelineConfig.mockResolvedValue({
+      props: PROPS, usage: USAGE, servedBy: { provider: 'anthropic', model: 'claude-sonnet-5' }, promptVersion: 'pipeline-generate@test',
+    });
+    mockParseGitUrl.mockReturnValue(VALID_PARSED_URL);
+    mockAnalyzeRepository.mockResolvedValue(MOCK_ANALYSIS);
+    mockBuildEnhancedPrompt.mockReturnValue('prompt');
+  });
+
+  it('POST /generate answers missingPlugins', async () => {
+    mockValidateBody.mockReturnValue({ ok: true, value: { prompt: 'build a node app', provider: 'anthropic', model: 'claude-sonnet-5' } });
+    await getHandler('post', '/generate')(mockReq({ body: {} }), mockSseRes());
+    expect(mockSendSuccess.mock.calls[0][2]).toEqual(expect.objectContaining({ missingPlugins: { existing: [], proposed: ['brand-new-plugin'], refused: [] } }));
+  });
+
+  it('POST /generate/from-url answers missingPlugins with the analysis', async () => {
+    mockValidateBody.mockReturnValue({ ok: true, value: { gitUrl: 'https://github.com/test/app', provider: 'anthropic', model: 'claude-sonnet-5' } });
+    await getHandler('post', '/generate/from-url')(mockReq({ body: {} }), mockSseRes());
+    expect(mockSendSuccess.mock.calls[0][2]).toEqual(expect.objectContaining({ analysis: expect.any(Object), missingPlugins: { existing: [], proposed: ['brand-new-plugin'], refused: [] } }));
+  });
+
+  it('POST /generate/stream sends the missing-plugins event before [DONE]', async () => {
+    mockValidateBody.mockReturnValue({ ok: true, value: { prompt: 'build a node app', provider: 'anthropic', model: 'claude-sonnet-5' } });
+    mockStreamPipelineConfig.mockImplementation(() => createMockStreamResult([], { ...PROPS, description: 'd', keywords: [] }));
+    const res = mockSseRes();
+    await getHandler('post', '/generate/stream')(mockReq({ body: {} }), res);
+    const events = parseSseEvents(res.chunks);
+    const missing = events.findIndex((e: any) => e?.type === 'missing-plugins');
+    expect(events[missing]).toEqual({ type: 'missing-plugins', data: { existing: [], proposed: ['brand-new-plugin'], refused: [] } });
+    expect(missing).toBeLessThan(events.indexOf('[DONE]'));
+  });
+
+  it('a prompt generation is validated against every available plugin, not only the offered subset', async () => {
+    const offered = [{ name: 'nodejs-build' }];
+    const available = [{ name: 'nodejs-build' }, { name: 'go-build' }];
+    mockGetFilteredPlugins.mockResolvedValueOnce({ plugins: offered, availablePlugins: available });
+    mockValidateBody.mockReturnValue({ ok: true, value: { prompt: 'build a node app', provider: 'anthropic', model: 'claude-sonnet-5' } });
+    await getHandler('post', '/generate')(mockReq({ body: {} }), mockSseRes());
+    expect(mockGeneratePipelineConfig).toHaveBeenCalledWith(expect.objectContaining({ plugins: offered, availablePlugins: available }), expect.anything());
+  });
+});
+
+// -- Placeholder confirmation is idempotent and burst-capped (PIPE-6) --
+
+describe('placeholder confirmation', () => {
+  const handler = getHandler('post', '/generate/missing-plugins');
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockDbChain.then.mockImplementation((resolve: Function) => resolve([]));
+    mockValidateBody.mockReturnValue({ ok: true, value: { plugins: ['new-plugin'] } });
+    mockPluginClientPost.mockResolvedValue({ statusCode: 202, body: { data: { requestId: 'r' } } });
+  });
+
+  it('two confirmations with different request ids send the SAME Idempotency-Key: one build per name', async () => {
+    await handler(mockReq({ body: {} }), mockSseRes());
+    await handler(mockReq({ body: {}, context: { identity: { orgId: 'TEST-ORG' }, requestId: 'another-req' } }), mockSseRes());
+    const keys = mockPluginClientPost.mock.calls.map((c: any[]) => c[2].headers['Idempotency-Key']);
+    expect(keys).toEqual(['placeholder:test-org:new-plugin:1.0.0', 'placeholder:test-org:new-plugin:1.0.0']);
+  });
+
+  it('is burst-capped per org', () => {
+    const confirm = limiterCalls.filter((c) => c.opts.name === 'pipeline-placeholder-confirm');
+    expect(confirm).toHaveLength(1);
+    const layer = (router as any).stack.find((l: any) => l.route?.path === '/generate/missing-plugins' && l.route?.methods.post);
+    expect(layer.route.stack.map((l: any) => l.handle)).toContain(confirm[0].limiter);
   });
 });

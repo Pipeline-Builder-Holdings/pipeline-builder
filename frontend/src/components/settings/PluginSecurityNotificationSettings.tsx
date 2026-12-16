@@ -21,13 +21,14 @@ import { useFetch } from '@/hooks/useFetch';
 import { useMutation } from '@/hooks/useMutation';
 import api from '@/lib/api';
 import { queries } from '@/lib/api-cache';
-import { DIGEST_MODE_LABELS, formatError } from '@/lib/constants';
+import { DIGEST_MODE_LABELS, formatError, isEmailShaped } from '@/lib/constants';
 import { runQuery } from '@/lib/query-cache';
 import type { OrganizationMember } from '@/types';
 import { PLUGIN_SECURITY_DIGEST_MODES, type PluginSecurityDigestMode, type PluginSecurityRecipientMode } from '@pipeline-builder/api-core/wire-vocabulary';
 import type {
   PluginSecurityNotificationPrefs, PluginSecurityNotificationPrefsWrite, PluginSecurityTestResult,
 } from '@/types/plugin-security-notifications';
+import { useResetOnChange } from '@/hooks/useResetOnChange';
 
 const NO_MEMBERS: OrganizationMember[] = [];
 
@@ -76,9 +77,6 @@ function testProblems(result: PluginSecurityTestResult | undefined): string[] {
   return out;
 }
 
-/** Loose address check; the server validates and sends the confirmation. */
-const looksLikeEmail = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim());
-
 /**
  * Settings → Organization → "Plugin security": the nightly CVE remediation
  * settings ({@link PluginRemediationSettings}, "Security fixes") and, below
@@ -107,6 +105,17 @@ export function PluginSecurityNotificationSettings({ orgId, canEdit, readOnly }:
   const [secret, setSecret] = useState('');
   const [clearSecret, setClearSecret] = useState(false);
   const [newEmail, setNewEmail] = useState('');
+  // The settings page stays mounted across an org switch, so a new `orgId`
+  // arrives in place: drop the previous org's preferences and unsaved edits at
+  // once rather than show (and offer to save) them as this org's until — or,
+  // if its read fails, instead of — the new read.
+  useResetOnChange(orgId, () => {
+    setPrefs(null);
+    setDraft(null);
+    setSecret('');
+    setClearSecret(false);
+    setNewEmail('');
+  });
 
   const apply = useCallback((p: PluginSecurityNotificationPrefs) => {
     setPrefs(p);
@@ -138,7 +147,7 @@ export function PluginSecurityNotificationSettings({ orgId, canEdit, readOnly }:
   const webhookMasked = !!prefs?.webhookUrl && prefs.canEdit === false;
 
   const urlProblem = draft ? webhookUrlProblem(draft.webhookUrl) : null;
-  const emailProblem = newEmail.trim() && !looksLikeEmail(newEmail) ? 'Enter an email address' : null;
+  const emailProblem = newEmail.trim() && !isEmailShaped(newEmail.trim()) ? 'Enter an email address' : null;
   const usersMissing = draft?.recipientMode === 'users' && draft.targetUsers.length === 0;
 
   const dirty = !!prefs && !!draft && (

@@ -106,6 +106,11 @@ export {
   PerOrgKmsKeyProvider,
   PER_ORG_KMS_CACHE_TTL_MS,
   PER_ORG_KMS_INVALIDATION_PREFIX,
+  mintSigningSecret,
+  readSigningSecret,
+  HASHED_TOKEN_PATTERN,
+  hashToken,
+  mintHashedToken,
 } from './secret-encryption.js';
 export * from './secret-rotation.js';
 export {

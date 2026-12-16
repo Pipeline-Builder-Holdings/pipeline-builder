@@ -47,7 +47,6 @@ interface CreatableInput extends EditableInput {
   replaces: string;
 }
 
-
 /** The source's repository identity — the value the pipeline actually builds:
  *  `synth.source.options.repo` (GitHub / CodeStar, `owner/name`) or
  *  `options.repositoryName` (CodeCommit). Null for a source without one (S3).
@@ -76,11 +75,15 @@ function parameterizeProps(props: BuilderProps, rows: CreatableInput[]): Builder
   return JSON.parse(json) as BuilderProps;
 }
 
-
 const BLANK_CREATABLE_INPUT: CreatableInput = { ...BLANK_EDITABLE_INPUT, replaces: '' };
 
 /** The input "Parameterize repository" declares (its `replaces` is the source's repository). */
 const REPO_INPUT: Omit<CreatableInput, 'replaces'> = { name: 'repo', label: 'Repository', type: 'string', required: true, default: '', options: '', description: '' };
+
+/** `rows` with the `repo` input added (replacing `repo`), unless one is already declared. */
+function withRepoInput(rows: CreatableInput[], repo: string): CreatableInput[] {
+  return rows.some((r) => r.name === REPO_INPUT.name) ? rows : [...rows, { ...REPO_INPUT, replaces: repo }];
+}
 
 interface CreateTemplateModalProps {
   /** Pre-selected pipeline (the "Save as template" flow). When omitted, the modal
@@ -137,14 +140,10 @@ export function CreateTemplateModal({ pipeline, draft, canPublish, onClose, onCr
   // The config the template is saved from: the draft's (already parameterized), else the chosen pipeline's.
   const sourceProps = fromDraft?.props ?? source?.props;
 
-
   // One-click: declare a `repo` input pre-filled with the source's repository as
   // its `replaces` value, so the template can target ANY repo on instantiate.
   const parameterizeRepo = () => {
-    const repo = detectRepo(sourceProps);
-    setInputs((rows) => (rows.some((r) => r.name === REPO_INPUT.name)
-      ? rows
-      : [...rows, { ...REPO_INPUT, replaces: repo ?? '' }]));
+    setInputs((rows) => withRepoInput(rows, detectRepo(sourceProps) ?? ''));
   };
 
   const [error, setError] = useState<string | null>(null);
@@ -159,10 +158,11 @@ export function CreateTemplateModal({ pipeline, draft, canPublish, onClose, onCr
   // Monotonic token guarding selectPipeline's async fetch: rapid re-selection
   // (or unmount) must not let an older response overwrite the current source.
   const selectGenRef = useRef(0);
-  // Which source we've already auto-parameterized the repo for. Keyed by id so
-  // (a) we add the repo input at most once per source and (b) removing it
-  // doesn't get undone, while selecting a DIFFERENT pipeline re-triggers.
-  const autoRepoRef = useRef<string | null>(null);
+  // Which source we've already auto-parameterized the repo for, and the
+  // repository detected there. Keyed by id so (a) we add the repo input at most
+  // once per source and (b) removing it doesn't get undone, while selecting a
+  // DIFFERENT pipeline re-triggers.
+  const autoRepoRef = useRef<{ id: string; repo: string | null } | null>(null);
 
   const pickerError = pickerQ.error;
   useEffect(() => {
@@ -187,13 +187,16 @@ export function CreateTemplateModal({ pipeline, draft, canPublish, onClose, onCr
   // the input is respected; picking a different pipeline re-triggers. The
   // "Parameterize repository" button remains for the no-detected-URL / re-add case.
   useEffect(() => {
-    if (!source?.props || autoRepoRef.current === source.id) return;
-    autoRepoRef.current = source.id;
+    if (!source?.props || autoRepoRef.current?.id === source.id) return;
+    const previous = autoRepoRef.current?.repo ?? null;
     const repo = detectRepo(source.props);
-    if (!repo) return;
-    setInputs((rows) => (rows.some((r) => r.name === REPO_INPUT.name)
-      ? rows
-      : [...rows, { ...REPO_INPUT, replaces: repo }]));
+    autoRepoRef.current = { id: source.id, repo };
+    setInputs((rows) => {
+      // A repo input still replacing the previous source's repository follows the
+      // new source: left as it was, it would match nothing in the new props.
+      const moved = previous === null ? rows : rows.map((r) => (r.name === REPO_INPUT.name && r.replaces === previous ? { ...r, replaces: repo ?? '' } : r));
+      return repo ? withRepoInput(moved, repo) : moved;
+    });
   }, [source]);
 
   // Fetch the full pipeline (with props) when one is selected.

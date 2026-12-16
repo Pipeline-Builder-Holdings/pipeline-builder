@@ -10,7 +10,18 @@ import type { AnyFn } from '../src/testing/any-fn.js';
  * the per-org key binding, the auth-tag tamper check, and the env validation.
  */
 
-import { decryptSecret, encryptSecret, EnvKeyProvider, isEncryptedBlob, resetDefaultKeyProvider } from '../src/utils/secret-encryption.js';
+import {
+  decryptSecret,
+  encryptSecret,
+  EnvKeyProvider,
+  HASHED_TOKEN_PATTERN,
+  hashToken,
+  isEncryptedBlob,
+  mintHashedToken,
+  mintSigningSecret,
+  readSigningSecret,
+  resetDefaultKeyProvider,
+} from '../src/utils/secret-encryption.js';
 
 // Each test gets a fresh, valid env so we don't leak state across cases.
 const ORIGINAL_ENV = process.env.SECRET_ENCRYPTION_KEY;
@@ -84,6 +95,32 @@ describe('encryptSecret / decryptSecret', () => {
     buf[0] = (buf[0] + 1) % 256;
     const tampered = { ...blob, ciphertext: buf.toString('base64') };
     await expect(decryptSecret(tampered, 'org-acme')).rejects.toThrow();
+  });
+});
+
+describe('mintSigningSecret / readSigningSecret', () => {
+  it('mints a whsec_ secret, stores only its encrypted form, and reads it back', async () => {
+    const { secret, stored } = await mintSigningSecret('org-acme');
+    expect(secret).toMatch(/^whsec_[A-Za-z0-9_-]{43}$/);
+    expect(stored).toContain('aes-256-gcm-v1');
+    expect(stored).not.toContain(secret);
+    await expect(readSigningSecret(stored, 'org-acme')).resolves.toBe(secret);
+  });
+
+  it('refuses a stored value that is not an encrypted blob', async () => {
+    await expect(readSigningSecret(JSON.stringify({ secret: 'x'.repeat(24) }), 'org-acme')).rejects.toThrow('not an encrypted blob');
+  });
+});
+
+describe('mintHashedToken / hashToken', () => {
+  it('mints a pattern-shaped token, its sha256 hash and an expiry ttl after now', () => {
+    const now = new Date('2026-12-01T00:00:00Z');
+    const a = mintHashedToken(60_000, now);
+    expect(a.token).toMatch(HASHED_TOKEN_PATTERN);
+    expect(a.hash).toBe(hashToken(a.token));
+    expect(a.hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(a.expiresAt).toEqual(new Date(now.getTime() + 60_000));
+    expect(mintHashedToken(60_000, now).token).not.toBe(a.token);
   });
 });
 

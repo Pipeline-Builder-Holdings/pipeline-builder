@@ -58,6 +58,7 @@ const ORG_HANDLERS = [
 jest.unstable_mockModule('../src/controllers/index.js', () => recorders(ORG_HANDLERS));
 jest.unstable_mockModule('../src/controllers/org-idp-self.js', () => recorders(['getOwnOrgIdpConfig', 'putOwnOrgIdpConfig', 'patchOwnOrgIdpConfig', 'deleteOwnOrgIdpConfig', 'getOwnOrgIdpSpInfo', 'importOwnOrgIdpMetadata']));
 jest.unstable_mockModule('../src/controllers/deleted-summary.js', () => recorders(['getDeletedSummary']));
+jest.unstable_mockModule('../src/controllers/org-ai-key-test.js', () => recorders(['testOrgAIKey']));
 jest.unstable_mockModule('../src/controllers/sso-test.js', () => recorders(['startSsoTest', 'completeSsoTest']));
 jest.unstable_mockModule('../src/controllers/org-idp-mappings.js', () => recorders([
   'listOrgIdpGroupMappings', 'createOrgIdpGroupMapping', 'updateOrgIdpGroupMapping', 'deleteOrgIdpGroupMapping',

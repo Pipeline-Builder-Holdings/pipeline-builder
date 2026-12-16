@@ -211,5 +211,7 @@ describe('the transfer dialog', () => {
     renderTab();
     fireEvent.click(await screen.findByTestId('report-transfer-def-1'));
     expect(await screen.findByText(/Could not load the member list/i)).toBeTruthy();
+    // A roster that failed to load is not an org with nobody else in it.
+    expect(screen.queryByTestId('report-transfer-empty')).toBeNull();
   });
 });

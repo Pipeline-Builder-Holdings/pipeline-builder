@@ -143,6 +143,32 @@ describe('DoraReport — headline fallback + retention truncation', () => {
     expect(screen.getByText(/limited by your DORA retention/i)).toBeInTheDocument();
   });
 
+  it('reads the requested from in the reporting timezone the server cut it in', () => {
+    // East of UTC: the server read "2026-06-26" as Tokyo midnight (Jun 25 15:00Z)
+    // and floored it one day, to Tokyo midnight Jun 27 (Jun 26 15:00Z) — only 15h
+    // after UTC midnight, but a whole day lost.
+    const { unmount } = render(
+      <DoraReport
+        {...baseProps}
+        dora={{ ...doraWithData, window: { ...doraWithData.window, from: '2026-06-26T15:00:00.000Z' } }}
+        requestedFrom="2026-06-26"
+        windowTz="Asia/Tokyo"
+      />,
+    );
+    expect(screen.getByText(/limited by your DORA retention/i)).toBeInTheDocument();
+    unmount();
+    // Chicago midnight Jun 26 is the requested day itself: not truncated.
+    render(
+      <DoraReport
+        {...baseProps}
+        dora={{ ...doraWithData, window: { ...doraWithData.window, from: '2026-06-26T05:00:00.000Z' } }}
+        requestedFrom="2026-06-26"
+        windowTz="America/Chicago"
+      />,
+    );
+    expect(screen.queryByText(/limited by your DORA retention/i)).not.toBeInTheDocument();
+  });
+
   it('does NOT show the truncation banner when the window matches the request', () => {
     render(
       <DoraReport

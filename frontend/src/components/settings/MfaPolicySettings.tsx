@@ -20,6 +20,7 @@ import { MfaRequiredError } from '@/lib/api/errors';
 import { formatError } from '@/lib/constants';
 import { formatDateLong } from '@/lib/format';
 import type { OrgMfaPolicy } from '@/types';
+import { useResetOnChange } from '@/hooks/useResetOnChange';
 
 /** What the admin is editing, before it is saved. */
 interface Draft {
@@ -56,6 +57,14 @@ export function MfaPolicySettings({ orgId, readOnly }: { orgId: string; readOnly
   const [draft, setDraft] = useState<Draft | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmingSave, setConfirmingSave] = useState(false);
+  // The settings page stays mounted across an org switch, so a new `orgId`
+  // arrives in place: drop the previous org's draft, error and open
+  // confirmation at once — confirming that would save its draft to this org.
+  useResetOnChange(orgId, () => {
+    setDraft(null);
+    setError(null);
+    setConfirmingSave(false);
+  });
 
   const read = useFetch(
     async (signal): Promise<OrgMfaPolicy | null> => (await api.getMfaPolicy(orgId, { signal })).data ?? null,

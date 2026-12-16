@@ -5,7 +5,6 @@
 
 import type { MessagePriority, MessageType } from '@pipeline-builder/api-core';
 
-/** Attachment metadata (the blob is fetched separately, auth-gated). */
 /**
  * The workflow half of a support thread, as a tenant may see it.
  *
@@ -40,13 +39,6 @@ export interface SupportCaseSummary {
 }
 
 /**
- * One row of the staff support queue.
- *
- * Distinct from {@link SupportCaseSummary}: this is the STAFF view, so it
- * carries `orgId` (whose case it is) and `assignedTo` (which engineer holds it)
- * — both of which the tenant-facing summary deliberately omits.
- */
-/**
  * A reusable staff reply template.
  *
  * System-wide, not per-tenant: the vendor's own wording for recurring
@@ -74,6 +66,13 @@ export interface SupportCaseNote {
   createdAt: string;
 }
 
+/**
+ * One row of the staff support queue.
+ *
+ * Distinct from {@link SupportCaseSummary}: this is the STAFF view, so it
+ * carries `orgId` (whose case it is) and `assignedTo` (which engineer holds it)
+ * — both of which the tenant-facing summary deliberately omits.
+ */
 export interface SupportQueueRow {
   threadId: string;
   /** The tenant the case belongs to. */
@@ -95,6 +94,7 @@ export interface SupportQueueRow {
   waitingSeconds: number;
 }
 
+/** Attachment metadata (the blob is fetched separately, auth-gated). */
 export interface MessageAttachment {
   id: string;
   filename: string;

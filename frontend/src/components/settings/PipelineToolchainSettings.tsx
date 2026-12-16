@@ -30,6 +30,7 @@ import {
 import type {
   ToolchainEligibleView, ToolchainOrgDefaultHistoryEntry, ToolchainOrgDefaultView,
 } from '@/types/toolchain';
+import { useResetOnChange } from '@/hooks/useResetOnChange';
 
 /** `''` = no org default of its own (follow the platform default, or inherit the root org's). */
 const FOLLOW = '';
@@ -117,9 +118,7 @@ export function PipelineToolchainSettings({ canEdit, readOnly }: { canEdit: bool
   const orgId = user?.organizationId;
   // Releases are platform-wide; managing them is the Toolchain console's, shown where the nav shows it.
   const canManageReleases = isNavPageVisibleTo(TOOLCHAIN_CONSOLE, user ?? null);
-  const [seededFor, setSeededFor] = useState(orgId);
-  if (seededFor !== orgId) {
-    setSeededFor(orgId);
+  useResetOnChange(orgId, () => {
     setDraft(FOLLOW);
     setReason('');
     setPending(null);
@@ -127,7 +126,7 @@ export function PipelineToolchainSettings({ canEdit, readOnly }: { canEdit: bool
     setShowOlder(false);
     setListedSelection(FOLLOW);
     setOlderLimit(OLDER_PAGE);
-  }
+  });
 
   const read = useFetch(async (signal): Promise<Loaded | null> => {
     const [viewRes, eligibleRes, historyRes] = await Promise.all([

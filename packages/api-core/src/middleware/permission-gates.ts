@@ -9,6 +9,7 @@
 import type { Request, Response, NextFunction } from 'express';
 import { tagRouteGate } from './route-table.js';
 import { isServicePrincipal, serviceNameOf } from './service-tokens.js';
+import { isSafeHttpMethod } from '../constants/http-methods.js';
 import { HttpStatus } from '../constants/http-status.js';
 import { auditAuthBlock, currentAuditContext, sanitizeCorrelationId, sanitizeUserAgent, type AuditAuthBlock } from '../services/audit-context.js';
 import { serviceIdentity } from '../services/service-keys.js';
@@ -89,7 +90,7 @@ export function recordAuthzDenial(req: Request, required: string): void {
   // No method is no HTTP request to audit (a hand-built caller); reading it
   // unguarded threw out of a gate that must never throw.
   const method = req.method?.toUpperCase();
-  if (!method || method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return;
+  if (!method || isSafeHttpMethod(method)) return;
   try {
     auditor({
       actorId: req.user?.sub,

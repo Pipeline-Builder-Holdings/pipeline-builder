@@ -345,8 +345,7 @@ export async function sendPublisherFixRequest(input: { listingId: string; versio
 }
 
 /**
- * Who may fix a flagged version automatically (plan "Safety, ownership and
- * limits"): an org's own plugin row and the system org's (Official) rows are
+ * Who may fix a flagged version automatically: an org's own plugin row and the system org's (Official) rows are
  * remediated; a listing version is never rebuilt — the Official listing is
  * fixed through its system-org row, a third-party listing gets a fix request.
  */

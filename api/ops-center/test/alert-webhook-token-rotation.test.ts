@@ -42,7 +42,7 @@ jest.unstable_mockModule('mongoose', () => {
   return { Types: { ObjectId: class {} }, Schema, models: {}, model: jest.fn() };
 });
 
-jest.unstable_mockModule('../src/helpers/audit.js', () => ({ audit: jest.fn() }));
+jest.unstable_mockModule('../src/helpers/audit.js', () => ({ audit: jest.fn(), recordAuditEvent: jest.fn() }));
 jest.unstable_mockModule('../src/helpers/controller-helper.js', () => controllerHelperMock());
 jest.unstable_mockModule('../src/middleware/quota.js', () => featureQuotaMock({
   reserveFeatureQuota: jest.fn(),
@@ -135,5 +135,20 @@ describe('alert-relay instance org allowlist', () => {
     await (alertWebhook as unknown as (rq: Request, rs: Response) => Promise<void>)(rq as unknown as Request, r);
     expect(r._status).toBe(403);
     expect(mockRelay).not.toHaveBeenCalled();
+  });
+});
+
+describe('alert-relay outcome', () => {
+  it('answers 503 when any delivery failed, so Alertmanager retries the group', async () => {
+    instances.push({ id: 'alertmanager', token: 'tok' });
+    mockRelay.mockResolvedValue({ delivered: 1, skipped: 0, failed: 1 });
+    const r = await call('tok');
+    expect(r._status).toBe(503);
+  });
+
+  it('answers 200 when nothing failed (skips included)', async () => {
+    instances.push({ id: 'alertmanager', token: 'tok' });
+    mockRelay.mockResolvedValue({ delivered: 1, skipped: 2, failed: 0 });
+    expect((await call('tok'))._status).toBe(200);
   });
 });

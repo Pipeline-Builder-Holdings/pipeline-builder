@@ -3,7 +3,7 @@
 
 import type { ApiCore } from '../core';
 import { buildQuery } from '../util';
-import type { ApiResponse, Plan, Subscription, SubscriptionStatus, Bundle, ComboDiscount, AddonResult, AddonPriceBreakdown, BillingEvent, BillingInterval, CrossoverVerdict, PlanChangePreview, UsageRollup, Discount, Campaign, AccountOffer, OfferState, AdminOfferSummary, AdminOfferDecision, OfferExclusion, SupportFloorAgreement } from '@/types';
+import type { ApiResponse, Plan, Subscription, SubscriptionStatus, Bundle, ComboDiscount, AddonResult, AddonPriceBreakdown, BillingEvent, BillingInterval, CrossoverVerdict, PlanChangePreview, UsageRollup, Discount, Campaign, AccountOffer, OfferState, AdminOfferSummary, AdminOfferPage, AdminOfferFilter, AdminOfferDecision, OfferExclusion, SupportFloorAgreement } from '@/types';
 
 /** Itemized, display-only price breakdown returned by a discount preview/apply.
  *  Concrete mirror of the billing service's `DiscountBreakdown`
@@ -91,18 +91,13 @@ export function billingApi(core: ApiCore) {
     // Billing endpoints (billing service — nginx proxies /api/billing → billing:3000/billing)
     // ============================================
 
-    /** Deployment-config probe: whether the billing service is enabled (and which
-     *  provider). Answers in BOTH enabled and disabled mode, so the sidebar can
-     *  auto-hide the Billing link when the service is off instead of showing a
-     *  link that dead-ends at a 503. */
     /**
      * What the account is paying RIGHT NOW, itemized.
      *
-     * The standing counterpart to the add-on preview. Every adjustment the
+     * The standing counterpart to the add-on preview: every adjustment the
      * product makes — volume discounts, combo credits, the support size floor —
-     * was previously visible only for the duration of a preview modal, so a
-     * customer could see the cost of a CHANGE but never the itemization of
-     * their own bill. That matters most for the floor, which is derived from
+     * itemized on the customer's own bill, not only on the cost of a CHANGE.
+     * That matters most for the floor, which is derived from
      * the seat count and can therefore move without the customer touching
      * add-ons at all.
      *
@@ -240,13 +235,19 @@ export function billingApi(core: ApiCore) {
       );
     },
 
-    /** What the agent has been doing, fleet-wide (`GET /billing/admin/offers`, F8). */
-    listAdminOffers: async (params?: { limit?: number; offset?: number }, opts?: { signal?: AbortSignal }) => {
+    /** What the agent has been doing, one filtered page (`GET /billing/admin/offers`). */
+    listAdminOffers: async (params?: AdminOfferFilter, opts?: { signal?: AbortSignal }) => {
       const qs = new URLSearchParams();
-      if (params?.limit !== undefined) qs.set('limit', String(params.limit));
-      if (params?.offset !== undefined) qs.set('offset', String(params.offset));
+      for (const [k, v] of Object.entries(params ?? {})) {
+        if (v !== undefined && v !== '') qs.set(k, String(v));
+      }
       const suffix = qs.toString() ? `?${qs.toString()}` : '';
-      return core.request<ApiResponse<AdminOfferSummary>>(`/api/billing/admin/offers${suffix}`, { signal: opts?.signal });
+      return core.request<ApiResponse<AdminOfferPage>>(`/api/billing/admin/offers${suffix}`, { signal: opts?.signal });
+    },
+
+    /** The fleet-wide counts and the lift (`GET /billing/admin/offers/summary`), read once per visit. */
+    getAdminOfferSummary: async (opts?: { signal?: AbortSignal }) => {
+      return core.request<ApiResponse<AdminOfferSummary>>('/api/billing/admin/offers/summary', { signal: opts?.signal });
     },
 
     /**
@@ -505,8 +506,8 @@ export function billingApi(core: ApiCore) {
       });
     },
 
-    /** Edit a campaign, or end it with `isActive: false`. */
-    /** `null` on budget / start / end CLEARS it (unlimited, open now, open-ended); omitted leaves it. */
+    /** Edit a campaign, or end it with `isActive: false`. `null` on budget / start / end
+     *  CLEARS it (unlimited, open now, open-ended); omitted leaves it. */
     updateCampaign: async (id: string, body: { name?: string; budgetCents?: number | null; exclusive?: boolean; startsAt?: string | null; endsAt?: string | null; isActive?: boolean }) => {
       return core.request<ApiResponse<{ campaign: Campaign }>>(`/api/billing/admin/campaigns/${encodeURIComponent(id)}`, {
         method: 'PUT',
@@ -730,7 +731,6 @@ export interface AdminSubscriptionUpdate {
   cancelAtPeriodEnd?: boolean;
 }
 
-/** Cross-account finance aggregate (GET /billing/admin/summary). */
 /** One currency's ledger totals (lower-case ISO 4217 code). Currencies are never summed together. */
 interface CurrencyTotals {
   currency: string;
@@ -738,6 +738,7 @@ interface CurrencyTotals {
   invoiceCount: number;
 }
 
+/** Cross-account finance aggregate (GET /billing/admin/summary). */
 export interface AdminBillingSummary {
   /** One entry per currency, sorted by code; empty for a window with no invoices. */
   totalsByCurrency: CurrencyTotals[];

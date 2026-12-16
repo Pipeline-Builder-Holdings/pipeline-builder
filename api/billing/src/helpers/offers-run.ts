@@ -29,6 +29,7 @@
  * realistic failure mode of a feature built this cautiously.
  */
 
+import { createHash } from 'node:crypto';
 import {
   createLogger,
   createScheduler,
@@ -50,6 +51,7 @@ import { getBillingConfig } from '../config/billing-config.js';
 import { config } from '../config.js';
 import type { Addon } from './addon-catalog.js';
 import { getBundleCatalog } from './billing-helpers.js';
+import { priceForInterval } from './combo-pricing.js';
 import { evaluateCrossover } from './crossover.js';
 import { fetchFrustrationSignal, fetchUsageProfile } from './downstream-client.js';
 import {
@@ -58,16 +60,18 @@ import {
   decideForAccount,
   packForDimension,
   recordDecision,
+  type AccountFacts,
   type CycleDecision,
   type PackLike,
 } from './offers-cycle.js';
 import { deliverOffer, offerEmailText, type OfferEmailFacts, type PressurePoint } from './offers-notify.js';
 import { sweepExpiredOffers } from './offers-outcome.js';
 import { PRESSURE_RATIO, type ProfileLike } from './offers-rules.js';
+import { mintUnsubscribeToken, offerUnsubscribeUrl } from './offers-unsubscribe.js';
 import { ENTITLED_SUBSCRIPTION_STATUSES } from './subscription-status.js';
 import { OfferExclusion } from '../models/offer-exclusion.js';
-import { Offer } from '../models/offer.js';
-import { Subscription } from '../models/subscription.js';
+import { Offer, type OfferSignal, type OfferSource } from '../models/offer.js';
+import { Subscription, type SubscriptionDocument } from '../models/subscription.js';
 import { UsageProfile } from '../models/usage-profile.js';
 
 const logger = createLogger('offers-run');
@@ -123,12 +127,12 @@ export async function runOfferCycle(now: Date = new Date()): Promise<OfferCycleR
   // Accounts in GOOD STANDING only. `past_due` is in dunning (and past its grace
   // holds only the developer baseline), and an account cancelling at period end
   // has already churned: an expansion offer to either is the wrong conversation.
-  const cursor = Subscription.find({
+  const filter = {
     status: { $in: [...ENTITLED_SUBSCRIPTION_STATUSES] },
     cancelAtPeriodEnd: { $ne: true },
-  }).cursor();
+  };
 
-  for await (const sub of cursor) {
+  for await (const sub of accountsInRotation(filter, now)) {
     const orgId = sub.orgId;
     try {
       const outcome = await runForAccount({
@@ -148,6 +152,9 @@ export async function runOfferCycle(now: Date = new Date()): Promise<OfferCycleR
         emitCounter('billing_offers_total', {
           outcome: 'sent',
           type: outcome.decision.chosen?.offerType ?? 'unknown',
+          // What the send went out on: a real reading, an absence (model down,
+          // capped, unreachable), or none at all.
+          signal: signalLabel(outcome.decision.signal),
         });
         if (outcome.delivered === false) result.undelivered += 1;
       } else if (outcome.decision.reason) {
@@ -178,6 +185,53 @@ export async function runOfferCycle(now: Date = new Date()): Promise<OfferCycleR
     suppressed: JSON.stringify(result.suppressed),
   });
   return result;
+}
+
+/** The signal recorded on a decision the model was not asked about. */
+const NOT_CONSULTED: OfferSignal = { consulted: false, degraded: false, frustrated: false, confidence: 0, promptVersion: null };
+
+/** `billing_offers_total{outcome="sent"}`'s `signal` label. */
+function signalLabel(signal: OfferSignal | undefined): 'ok' | 'degraded' | 'skipped' {
+  if (!signal?.consulted) return 'skipped';
+  return signal.degraded ? 'degraded' : 'ok';
+}
+
+/**
+ * Where today's walk starts, in `[0, total)`: a hash of the UTC day.
+ *
+ * The frustration read is capped per hour, so the accounts walked LAST are the
+ * ones that find the cap spent and get no signal. A fixed order would make that
+ * the same accounts every day; a start that moves daily spreads it.
+ */
+export function rotationOffset(now: Date, total: number): number {
+  if (total <= 1) return 0;
+  const day = now.toISOString().slice(0, 10);
+  const digest = createHash('sha256').update(`offers-cycle:${day}`).digest();
+  return digest.readUInt32BE(0) % total;
+}
+
+/**
+ * The cycle's accounts in `_id` order, starting at today's rotation offset and
+ * wrapping round: `_id >= pivot`, then `_id < pivot`. Two cursors on the `_id`
+ * index, so nothing is loaded into memory; an account created mid-walk may be
+ * seen in either half or not at all, as with any cursor.
+ */
+async function* accountsInRotation(
+  filter: Record<string, unknown>,
+  now: Date,
+): AsyncGenerator<SubscriptionDocument> {
+  const total = await Subscription.countDocuments(filter);
+  if (total === 0) return;
+  const offset = rotationOffset(now, total);
+  const pivotRow = offset === 0
+    ? null
+    : (await Subscription.find(filter).sort({ _id: 1 }).skip(offset).limit(1).select({ _id: 1 }).lean())[0];
+  if (!pivotRow) {
+    yield* Subscription.find(filter).sort({ _id: 1 }).cursor();
+    return;
+  }
+  yield* Subscription.find({ ...filter, _id: { $gte: pivotRow._id } }).sort({ _id: 1 }).cursor();
+  yield* Subscription.find({ ...filter, _id: { $lt: pivotRow._id } }).sort({ _id: 1 }).cursor();
 }
 
 export interface AccountOutcome {
@@ -213,7 +267,7 @@ export async function runForAccount(
    * matters", so a hand-triggered offer must never be counted as the agent's in
    * the outcome log or in the lift comparison.
    */
-  source: 'agent' | 'manual' = 'agent',
+  source: OfferSource = 'agent',
   /**
    * WHO decided. The cycle leaves this alone and the agent's own actor id
    * is used; the operator trigger passes the person who asked.
@@ -266,20 +320,12 @@ export async function runForAccount(
     packIdForDimension: (dimension) => packForDimension(dimension, bundles, tier, sub.interval)?.id ?? null,
   });
 
-  const [excluded, lastSent, frustration] = await Promise.all([
+  const [excluded, lastSent] = await Promise.all([
     OfferExclusion.exists({ orgId: rootOrgId }),
     Offer.findOne({ orgId: rootOrgId, sentAt: { $exists: true, $ne: null } }).sort({ sentAt: -1 }).lean(),
-    // The frustration signal. Read for every account the cycle reaches rather than
-    // only for the ones a rule matched — it is a SUPPRESSION, so skipping it for
-    // the accounts that are about to be offered to is skipping it exactly where
-    // it matters. Null (unreachable) is no signal, never contentment.
-    fetchFrustrationSignal(
-      rootOrgId,
-      getServiceAuthHeader({ serviceName: 'billing', orgId: rootOrgId, role: 'member' }),
-    ).catch(() => null),
   ]);
 
-  const decision = decideForAccount({
+  const accountFacts: AccountFacts = {
     orgId: rootOrgId,
     profiles,
     accountOptIn: consent.accountOptIn,
@@ -287,8 +333,29 @@ export async function runForAccount(
     lastSentAt: lastSent?.sentAt ?? null,
     lastWasDeclined: lastSent?.status === 'declined',
     candidates,
-    frustration,
-  }, { now });
+  };
+  // Decided once WITHOUT the signal. The signal can only SUPPRESS, so the only
+  // decision it can change is one about to be sent: every refusal (the gates,
+  // `no_rule_matched`, `negative_ev`, `held_better_offer`, a disengaging
+  // account, a preflight refusal) stands whatever it says. Each read is a
+  // Platform model call under a fleet-wide hourly cap, so spending it on those
+  // would starve the accounts the rules are about to offer to, which then get a
+  // degraded read and no suppression exactly where it matters.
+  const unsignalled = decideForAccount(accountFacts, { now });
+  let decision: CycleDecision;
+  if (unsignalled.status !== 'sent') {
+    decision = { ...unsignalled, signal: NOT_CONSULTED };
+  } else {
+    // Null (unreachable) is no signal, never contentment.
+    const read = await fetchFrustrationSignal(
+      rootOrgId,
+      getServiceAuthHeader({ serviceName: 'billing', orgId: rootOrgId, role: 'member' }),
+    ).catch(() => null);
+    const signal: OfferSignal = read
+      ? { consulted: true, degraded: read.degraded, frustrated: read.frustrated, confidence: read.confidence, promptVersion: read.promptVersion ?? null }
+      : { consulted: true, degraded: true, frustrated: false, confidence: 0, promptVersion: null };
+    decision = { ...decideForAccount({ ...accountFacts, frustration: read }, { now }), signal };
+  }
 
   const facts = decision.status === 'sent'
     ? emailFactsFor({ decision, profiles, crossover, bundles, tier, interval: sub.interval })
@@ -327,7 +394,31 @@ export async function runForAccount(
     },
   });
 
-  const delivery = await deliverOffer({ rootOrgId, consent, facts });
+  // The one-click unsubscribe (RFC 8058) for this mail: its HASH on the row
+  // before anything is sent, so the link works the moment the mail lands.
+  // No public URL on this deployment ⇒ no header rather than a dead link.
+  let unsubscribeUrl: string | undefined;
+  const unsub = mintUnsubscribeToken();
+  const url = offerUnsubscribeUrl(unsub.token);
+  if (url) {
+    const stored = await Offer.updateOne(
+      { orgId: rootOrgId, cycleKey },
+      { $set: { unsubscribeTokenHash: unsub.hash, unsubscribeExpiresAt: unsub.expiresAt } },
+    ).then(() => true).catch((err: unknown) => {
+      logger.warn('Could not store the offer unsubscribe token', { orgId: rootOrgId, error: errorMessage(err) });
+      return false;
+    });
+    if (stored) unsubscribeUrl = url;
+  }
+
+  const delivery = await deliverOffer({ rootOrgId, consent, facts, ...(unsubscribeUrl ? { unsubscribeUrl } : {}) });
+  // The notice's id on the row it announced, so a withdraw or the expiry sweep
+  // can take it back. Best effort: a missing id only means the notice ages out
+  // on its own rather than being recalled.
+  if (delivery.inboxMessageId) {
+    await Offer.updateOne({ orgId: rootOrgId, cycleKey }, { $set: { inboxMessageId: delivery.inboxMessageId } })
+      .catch((err: unknown) => logger.warn('Could not record the offer notice id', { orgId: rootOrgId, error: errorMessage(err) }));
+  }
   return { decision, recorded: true, delivered: delivery.inApp || delivery.email === 'sent' };
 }
 
@@ -429,7 +520,7 @@ export function emailFactsFor(input: {
     pressure,
     pack: {
       name: pack.name,
-      priceCents: input.interval === 'annual' ? pack.prices.annual : pack.prices.monthly,
+      priceCents: priceForInterval(pack.prices, input.interval),
       grantDisplay: formatGrant(first.dimension, grant),
     },
   };

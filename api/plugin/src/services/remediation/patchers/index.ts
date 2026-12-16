@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The patcher table (docs/plugin-publishing.md "Scan gates", plan "Two ways to
- * apply a fix"): a SOURCE patcher per package type, and the OVERLAY command for
+ * The patcher table (docs/plugin-publishing.md "Scan gates"): a SOURCE patcher
+ * per package type, and the OVERLAY command for
  * the types an in-place upgrade can fix. api-core GRYPE_PACKAGE_TYPE_CATALOG
  * says which are possible; this module is the implementation.
  */
@@ -16,7 +16,7 @@ import { apkPatcher, debPatcher, rpmPatcher } from './os.js';
 import { pythonPatcher } from './python.js';
 import { isSafeToken, type FixTarget, type SourcePatcher } from './types.js';
 
-export type { FixTarget, SourcePatch, SourcePatcher, SourceTree, ToolRun, PatchContext } from './types.js';
+export type { FixTarget, SourcePatch, SourcePatcher, ToolRun } from './types.js';
 
 export const SOURCE_PATCHERS: Readonly<Record<GrypePackageType, SourcePatcher | null>> = {
   'deb': debPatcher,
@@ -53,40 +53,50 @@ function sitePackagesDir(path: string): string | null {
 
 const STANDARD_SITE = /^\/usr(?:\/local)?\/lib\/python3[^/]*\/(?:site|dist)-packages$/;
 
+/** What an overlay command is built from: the fix and the package's reported paths. */
+interface OverlayInput { pkg: string; v: string; old: string; paths: string[] }
+
+/**
+ * The overlay RUN fragment per package type — null for a type no overlay can
+ * fix (compiled), matching the catalog's `overlay` flag; a builder answers null
+ * when the locations give it nothing to upgrade.
+ */
+const OVERLAY_COMMANDS: Readonly<Record<GrypePackageType, ((i: OverlayInput) => string | null) | null>> = {
+  'deb': ({ pkg, v }) => `apt-get update && apt-get install --only-upgrade -y --no-install-recommends ${q(`${pkg}=${v}`)} && rm -rf /var/lib/apt/lists/*`,
+  'apk': ({ pkg, v }) => `apk add --no-cache --upgrade ${q(`${pkg}=${v}`)}`,
+  'rpm': ({ pkg, v }) => `(dnf upgrade -y ${q(`${pkg}-${v}`)} || microdnf update -y ${q(`${pkg}-${v}`)} || yum update -y ${q(`${pkg}-${v}`)}) && (dnf clean all || microdnf clean all || yum clean all || true)`,
+  'npm': ({ pkg, v, paths }) => {
+    const dirs = [...new Set(paths.map(npmProjectDir))];
+    if (dirs.length === 0) return null;
+    return dirs.map((d) => (d === null
+      ? `npm install -g --ignore-scripts --no-audit --no-fund ${q(`${pkg}@${v}`)}`
+      : `(cd ${q(d)} && npm install --no-save --ignore-scripts --no-audit --no-fund ${q(`${pkg}@${v}`)})`)).join(' && ');
+  },
+  'python': ({ pkg, v, paths }) => {
+    const sites = [...new Set(paths.map(sitePackagesDir).filter((s): s is string => s !== null))];
+    const base = 'PIP_BREAK_SYSTEM_PACKAGES=1 python3 -m pip install --no-deps --no-cache-dir --upgrade';
+    if (sites.length === 0 || sites.every((s) => STANDARD_SITE.test(s))) return `${base} ${q(`${pkg}==${v}`)}`;
+    return sites.map((s) => `${base} --target ${q(s)} ${q(`${pkg}==${v}`)}`).join(' && ');
+  },
+  'gem': ({ pkg, v, old }) => `gem install ${q(pkg)} -v ${q(v)} --no-document${isSafeToken(old) ? ` && (gem uninstall ${q(pkg)} -v ${q(old)} -x -I --force || true)` : ''}`,
+  'go-module': null,
+  'java-archive': null,
+  'rust-crate': null,
+  'dotnet': null,
+  'binary': null,
+  'other': null,
+};
+
 /**
  * The overlay RUN fragment that upgrades one package in place, or null when no
  * overlay can fix this type (compiled) or the inputs are not safe to put in a
  * shell command. `locations` are grype's (where the package was found).
  */
 export function overlayCommand(target: FixTarget, locations: readonly PluginScanFindingLocation[]): string | null {
-  const spec = GRYPE_PACKAGE_TYPE_CATALOG[target.packageType];
-  if (!spec.overlay) return null;
+  const build = OVERLAY_COMMANDS[target.packageType];
+  if (!GRYPE_PACKAGE_TYPE_CATALOG[target.packageType].overlay || !build) return null;
   const { packageName: pkg, fixVersion: v, installedVersion: old } = target;
   if (!isSafeToken(pkg) || !isSafeToken(v)) return null;
   const paths = locations.map((l) => l.path).filter((p) => /^\/[A-Za-z0-9._@+/-]+$/.test(p) && !p.split('/').includes('..'));
-  switch (target.packageType) {
-    case 'deb':
-      return `apt-get update && apt-get install --only-upgrade -y --no-install-recommends ${q(`${pkg}=${v}`)} && rm -rf /var/lib/apt/lists/*`;
-    case 'apk':
-      return `apk add --no-cache --upgrade ${q(`${pkg}=${v}`)}`;
-    case 'rpm':
-      return `(dnf upgrade -y ${q(`${pkg}-${v}`)} || microdnf update -y ${q(`${pkg}-${v}`)} || yum update -y ${q(`${pkg}-${v}`)}) && (dnf clean all || microdnf clean all || yum clean all || true)`;
-    case 'npm': {
-      const dirs = [...new Set(paths.map(npmProjectDir))];
-      if (dirs.length === 0) return null;
-      return dirs.map((d) => (d === null
-        ? `npm install -g --ignore-scripts --no-audit --no-fund ${q(`${pkg}@${v}`)}`
-        : `(cd ${q(d)} && npm install --no-save --ignore-scripts --no-audit --no-fund ${q(`${pkg}@${v}`)})`)).join(' && ');
-    }
-    case 'python': {
-      const sites = [...new Set(paths.map(sitePackagesDir).filter((s): s is string => s !== null))];
-      const base = 'PIP_BREAK_SYSTEM_PACKAGES=1 python3 -m pip install --no-deps --no-cache-dir --upgrade';
-      if (sites.length === 0 || sites.every((s) => STANDARD_SITE.test(s))) return `${base} ${q(`${pkg}==${v}`)}`;
-      return sites.map((s) => `${base} --target ${q(s)} ${q(`${pkg}==${v}`)}`).join(' && ');
-    }
-    case 'gem':
-      return `gem install ${q(pkg)} -v ${q(v)} --no-document${isSafeToken(old) ? ` && (gem uninstall ${q(pkg)} -v ${q(old)} -x -I --force || true)` : ''}`;
-    default:
-      return null;
-  }
+  return build({ pkg, v, old, paths });
 }

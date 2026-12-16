@@ -196,7 +196,7 @@ describe('RepoReadPrompt', () => {
   });
 
   it('offers the stored token, a pasted token and no read — whichever route generates (QA 2026-12-07)', () => {
-    // Through the Ask agent ("Local model") only a pasted token used to be offered,
+    // Through the Ask agent ("Platform model") only a pasted token used to be offered,
     // so a private repository could not be read with the org's stored token.
     render(<RepoReadPrompt {...base} mode="token" />);
     expect(screen.getAllByRole('radio').map((r) => r.getAttribute('value'))).toEqual(expect.arrayContaining(['stored_token', 'token', 'skip']));

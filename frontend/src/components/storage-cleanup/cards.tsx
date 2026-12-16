@@ -22,7 +22,7 @@ import { RetryError } from '@/components/ui/RetryError';
 import { READ_ONLY_REASON } from '@/components/ui/ReadOnlyNotice';
 import { useToast } from '@/components/ui/Toast';
 import { formatError } from '@/lib/constants';
-import { formatBytes } from '@/lib/format';
+import { formatBytes, plural } from '@/lib/format';
 import {
   CLEANUP_LINKS, DELETED_RESOURCE_LINKS, STORAGE_CLEANUP_HREF, estimateAfterCleanup, purgeCountdown,
 } from '@/lib/storage-cleanup';
@@ -70,7 +70,6 @@ function statusOf(loading: boolean, error: Error | null, hasWork: boolean | null
   return hasWork ? 'work' : 'empty';
 }
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
 // ---------------------------------------------------------------------------
 // Storage used (header)

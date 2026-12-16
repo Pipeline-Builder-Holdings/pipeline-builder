@@ -16,6 +16,7 @@ import { FormField } from '@/components/ui/FormField';
 import { Input } from '@/components/ui/Input';
 import { usePolling } from '@/hooks/usePolling';
 import api from '@/lib/api';
+import { formatDate, formatDateTime } from '@/lib/format';
 
 /** How often the card re-reads while a rotation or a key-mode switch is in
  *  progress, so a promotion shows without a reload. */
@@ -31,7 +32,7 @@ export type KeyWrite =
   | { kind: 'key-revoke'; key: RunnerSigningKeyDto; confirm: string }
   | { kind: 'key-mode'; key: RunnerSigningKeyDto; mode: RunnerKeyMode };
 
-export type KeyWriteKind = KeyWrite['kind'];
+type KeyWriteKind = KeyWrite['kind'];
 
 export function isKeyWrite(p: { kind: string }): p is KeyWrite {
   return p.kind.startsWith('key-');
@@ -43,12 +44,6 @@ function localTime(iso: string | null | undefined): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '—';
   return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-}
-
-function localDate(iso: string | null | undefined): string {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? '—' : d.toLocaleDateString();
 }
 
 /** The parent's name where the DTO carries it, else a generic phrase. (In own
@@ -319,17 +314,17 @@ export function RunnerSigningKeyCard({ signingKey: k, readOnly, locked, hasRunne
     <>
       {active && (
         <KeyLine label="Active key" k={active} testId="key-active">
-          Created {localDate(active.createdAt)}{active.createdBy ? <> by <code>{active.createdBy}</code></> : null} · {active.ageDays} {active.ageDays === 1 ? 'day' : 'days'} old
+          Created {formatDate(active.createdAt)}{active.createdBy ? <> by <code>{active.createdBy}</code></> : null} · {active.ageDays} {active.ageDays === 1 ? 'day' : 'days'} old
         </KeyLine>
       )}
       {next && (
         <KeyLine label="New key" k={next} testId="key-next">
-          <span title={new Date(next.activatesAt).toLocaleString()}>Starts signing around {localTime(next.activatesAt)}</span>
+          <span title={formatDateTime(next.activatesAt)}>Starts signing around {localTime(next.activatesAt)}</span>
         </KeyLine>
       )}
       {retiring && (
         <KeyLine label="Retiring key" k={retiring} testId="key-retiring">
-          <span title={retiring.retireAfter ? new Date(retiring.retireAfter).toLocaleString() : undefined}>Old key removed at {localTime(retiring.retireAfter)}</span>
+          <span title={retiring.retireAfter ? formatDateTime(retiring.retireAfter) : undefined}>Old key removed at {localTime(retiring.retireAfter)}</span>
         </KeyLine>
       )}
       {transition}

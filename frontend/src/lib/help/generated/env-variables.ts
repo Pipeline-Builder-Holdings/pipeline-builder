@@ -1,6 +1,6 @@
 // GENERATED FROM docs/environment-variables.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 1e1b3609e16cf862dd758c3e8f236c9482427490ef511f90406b593157351a3a
+// SOURCE-SHA256: beda3c261e293aad0d896b346b21d6cf7a068078d3bcd4895e9b0e76fc3540a4
 // SPDX-License-Identifier: Apache-2.0
 import { FileCode } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -19,7 +19,8 @@ export const envVariablesTopic: HelpTopic = {
           "type": "text",
           "content": "Complete reference for every environment variable across the Pipeline Builder services."
         }
-      ]
+      ],
+      "anchor": "environment-variables"
     },
     {
       "id": "highlights",
@@ -38,7 +39,8 @@ export const envVariablesTopic: HelpTopic = {
             "A malformed or out-of-range value refuses to start, it is never silently replaced by the default. The api services check every variable read by the time they start listening and exit naming each bad one. Every service — platform included — reads every one of its knobs at boot for that check, including those it otherwise reads per request, per sweep or on first use: its own settings (a read-every-setting / readEvery…Setting function called before it listens) and those of the shared packages it uses (api-core, api-server, pipeline-core, pipeline-data, ai-core — read by api-server's startServer, or by the service's own read-all). So a bad value refuses the boot even for a knob that is first used long after start-up; the pipeline service's connector settings (see Scaling & multi-replica) included. (Only a value changed in a running process's environment, which no deployment does, could still be read after the check: it logs Invalid environment variable … once and uses the default.) A few settings fall back instead, and their rows say so. The CLI, the Lambdas and the CDK app refuse immediately; the frontend fails next build for a bad NEXT_PUBLIC_* value and checks its server-side values when the server starts. Booleans accept true/false, 1/0, yes/no and on/off (any case); an unset or blank variable takes its default."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -65,7 +67,8 @@ export const envVariablesTopic: HelpTopic = {
           "type": "note",
           "content": "Security: generate JWT secrets with openssl rand -base64 32. Never commit .env files to version control."
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "how-it-works",
@@ -81,7 +84,8 @@ export const envVariablesTopic: HelpTopic = {
             "Secrets should not travel as plain env. Provision them as sealed secrets or from SSM, and mount them."
           ]
         }
-      ]
+      ],
+      "anchor": "how-it-works"
     },
     {
       "id": "configuration",
@@ -102,7 +106,8 @@ export const envVariablesTopic: HelpTopic = {
           "type": "text",
           "content": "Use the Table of Contents below to jump to a section."
         }
-      ]
+      ],
+      "anchor": "configuration"
     },
     {
       "id": "table-of-contents",
@@ -129,12 +134,13 @@ export const envVariablesTopic: HelpTopic = {
             "SSE -- Server-sent events configuration",
             "Admin consoles -- pgAdmin, Mongo Express credentials, and the gateway switch",
             "Pagination & Limits -- API response limits",
-            "AI Providers -- API keys for AI-powered generation",
+            "AI Providers -- the Platform model and the keys tenants bring",
             "Frontend -- Build-time and runtime frontend settings",
             "CLI (pipeline-manager) -- Environment the CLI reads"
           ]
         }
-      ]
+      ],
+      "anchor": "table-of-contents"
     },
     {
       "id": "core",
@@ -200,7 +206,8 @@ export const envVariablesTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "core"
     },
     {
       "id": "authentication",
@@ -1248,6 +1255,20 @@ export const envVariablesTopic: HelpTopic = {
             ]
           ]
         }
+      ],
+      "anchor": "authentication",
+      "subAnchors": [
+        "user-token-signing-es256-platform-only",
+        "multi-team-secret-encryption",
+        "audit-tamper-evidence",
+        "multi-team-rls-context",
+        "multi-team-alert-webhook-relay",
+        "ops-team-slack-alert-delivery",
+        "oauth-social-login-optional",
+        "device-authorization-cli-sign-in",
+        "cli-version-pipeline-manager",
+        "passkeys-webauthn",
+        "authenticator-app-totp"
       ]
     },
     {
@@ -1432,6 +1453,16 @@ export const envVariablesTopic: HelpTopic = {
               "Per-transaction statement_timeout set with the RLS context; a runaway query is cancelled instead of pinning a pooled connection. 0 disables it; a negative or non-integer value refuses startup. At most 2147483647; a larger value refuses startup."
             ],
             [
+              "DB_IDLE_IN_TX_TIMEOUT_MS",
+              "60000",
+              "Per-transaction idle_in_transaction_session_timeout set with the RLS context: a tenant transaction left open while its handler awaits something that is not SQL is ended instead of holding a pooled connection and its locks. 0 disables it; a negative or non-integer value refuses startup. At most 2147483647. The application role also carries a 120s baseline from postgres-init.sql for sessions outside a tenant transaction."
+            ],
+            [
+              "DB_LOCK_TIMEOUT_MS",
+              "10000",
+              "Per-transaction lock_timeout set with the RLS context: a lock wait (FOR UPDATE, advisory locks) gives up after this long and the request is answered 503 SERVICE_UNAVAILABLE with Retry-After: 2. 0 disables it; a negative or non-integer value refuses startup. At most 2147483647."
+            ],
+            [
               "DB_SSL",
               "—",
               "true/1/yes forces TLS to Postgres on, false/0/no off; anything else refuses startup. Unset → PGSSLMODE, else ON in production and OFF elsewhere"
@@ -1581,6 +1612,11 @@ export const envVariablesTopic: HelpTopic = {
           "type": "text",
           "content": "Impersonation needs Redis on every service. A service that cannot read Redis rejects impersonation tokens, because it could not tell whether the session was ended. Ordinary sessions are unaffected."
         }
+      ],
+      "anchor": "postgresql",
+      "subAnchors": [
+        "mongodb",
+        "redis"
       ]
     },
     {
@@ -1960,6 +1996,11 @@ export const envVariablesTopic: HelpTopic = {
             ]
           ]
         }
+      ],
+      "anchor": "docker-registry",
+      "subAnchors": [
+        "registry-garbage-collection",
+        "plugin-image-signing-cosign-image-registry-signs-plugin-verifies"
       ]
     },
     {
@@ -2598,6 +2639,12 @@ export const envVariablesTopic: HelpTopic = {
             ]
           ]
         }
+      ],
+      "anchor": "plugin-builds",
+      "subAnchors": [
+        "how-the-build-runs",
+        "why-rootless-buildkit",
+        "build-queue"
       ]
     },
     {
@@ -2873,6 +2920,16 @@ export const envVariablesTopic: HelpTopic = {
               "The priced cost (cents, 0 or more) of an unwanted offer in the expected-value check: an offer is made only when value × probability exceeds it. Near zero turns the EV check into a rubber stamp."
             ],
             [
+              "OFFERS_SENTIMENT_ENABLED",
+              "true",
+              "message. Whether the offers frustration signal reads an account's recent support tickets with the Platform model. When on, masked support-ticket text is sent to the Platform model: Bedrock inside the platform's own AWS account (through ask-agent's proxy). It is never sent to an organization's key, and no customer's aiCalls are spent. Each call counts ai_requests_total with route=\"offers-sentiment\" and key_source=\"platform\". Set false and no ticket text is read or sent: the signal degrades (disabled), and the offers rules read that as \"no signal\". The signal only ever suppresses an offer, so turning it off can never cause one. Read on each request, so a change takes effect on the next read."
+            ],
+            [
+              "OFFERS_SENTIMENT_MAX_PER_HOUR",
+              "200",
+              "message. Fleet-wide cap on offers-sentiment model calls per clock hour (at least 1), because they are the platform's own spend. The count is held in Redis when message has Redis (REDIS_URL / REDIS_SENTINELS, the connection its SSE tickets use), so it is one count for every replica. Without Redis it is in-process, per replica, and it falls back to that per-replica count while Redis errors. Over the cap, the signal degrades with reason rate_capped."
+            ],
+            [
               "SUPPORT_PREMIUM_ENABLED",
               "true",
               "Whether the 24×7 level (support_premium) is offered. Still gated on SUPPORT_ENABLED — \"premium only, no ladder\" is the one combination with nothing coherent behind it. Operational note: premium sells a first response within 8 hours on a clock that does not stop for nights or weekends, which is a staffing rota rather than a code path. Pair it with on-call paging (ONCALL_ENABLED, off by default) so the target has a pager behind it — the per-case sweep pages two hours ahead of each deadline, and OnCallCasesBreachingUnpaged reports the combination of premium sold with no pager configured. See On-call Paging and Support."
@@ -2880,7 +2937,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "SUPPORT_BUSINESS_HOURS_TZ",
               "America/New_York",
-              "The single IANA zone the BUSINESS CALENDAR is read in — the one platform calendar, not the tenant's. Per-tenant zones would give the same case raised at the same instant a different deadline per customer, and the staff queue could not be ordered by \"most at risk\" without computing per-tenant business time for every row. A customer who cannot live with a business calendar at all is the premium customer, which is a cleaner upsell than silently running two dozen clocks. Must be an IANA zone, never a fixed abbreviation like EST: EST is permanently UTC−5, so it would put the desk an hour out for the eight months of the year that are EDT — the same reason ASK_SCHEDULE_TIMEZONE takes an IANA zone. An unrecognised value falls back to UTC rather than throwing, because a bad timezone must not stop a case being opened. Every stored timestamp stays UTC; the zone is applied only to derive a deadline."
+              "The single IANA zone the BUSINESS CALENDAR is read in — the one platform calendar, not the tenant's. Per-tenant zones would give the same case raised at the same instant a different deadline per customer, and the staff queue could not be ordered by \"most at risk\" without computing per-tenant business time for every row. A customer who cannot live with a business calendar at all is the premium customer, which is a cleaner upsell than silently running two dozen clocks. Must be an IANA zone, never a fixed abbreviation like EST: EST is permanently UTC−5, so it would put the desk an hour out for the eight months of the year that are EDT — the same reason PLATFORM_MODEL_SCHEDULE_TIMEZONE takes an IANA zone. An unrecognised value falls back to UTC rather than throwing, because a bad timezone must not stop a case being opened. Every stored timestamp stays UTC; the zone is applied only to derive a deadline."
             ],
             [
               "SUPPORT_BUSINESS_HOURS_DAYS",
@@ -2960,7 +3017,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "ASK_RATE_LIMIT_PER_MIN",
               "30",
-              "Per-org ceiling on the Ask agent's routes. These run an LLM per request, so the cap is about model spend and latency, not abuse. Minimum 1."
+              "Per-org ceiling on Ask questions (POST /ask-agent, /ask-agent/stream, /ask-agent/agent/stream, one shared bucket). These run an LLM per request, so the cap is about model spend and latency, not abuse. The panel's probes (GET /ask-agent/providers, /availability) and POST /ask-agent/feedback call no model and never draw from it. Minimum 1."
             ],
             [
               "ASK_DRAFT_OUTCOME_RATE_LIMIT_PER_MIN",
@@ -2990,7 +3047,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "PLUGIN_UPLOAD_RATE_LIMIT_PER_MIN",
               "30",
-              "Per-org ceiling on plugin ZIP uploads (POST /plugins); each accepted upload starts a build. Minimum 1."
+              "Per-org ceiling on plugin ZIP uploads (POST /plugins); each accepted upload starts a build. The same figure caps AI-generated plugin deploys (POST /plugins/deploy-generated, its own bucket). Minimum 1."
+            ],
+            [
+              "PIPELINE_PLACEHOLDER_CONFIRMS_PER_MIN",
+              "5",
+              "Per-org ceiling on confirming placeholder plugins for a generated pipeline (POST /pipelines/generate/missing-plugins). Each confirm can create up to 25 placeholder plugins, and each one starts a build. At least 1, at most 100; a value outside that refuses startup."
             ],
             [
               "PLUGIN_INSPECT_RATE_LIMIT_PER_MIN",
@@ -3189,7 +3251,8 @@ export const envVariablesTopic: HelpTopic = {
           "type": "text",
           "content": "Per-call increments to /quotas/:orgId/increment cap amount at 1000 — bounds the per-request blast radius from a buggy or malicious caller."
         }
-      ]
+      ],
+      "anchor": "quotas-rate-limiting"
     },
     {
       "id": "plugin-ecosystem",
@@ -3343,6 +3406,11 @@ export const envVariablesTopic: HelpTopic = {
               "Send attempts (1–50) before a queued notice is dropped"
             ],
             [
+              "ECOSYSTEM_NOTIFICATION_RETENTION_DAYS",
+              "30",
+              "Days a DELIVERED ecosystem notification row (its payload names the recipients) is kept before the plugin maintenance pass deletes it, in batches. Undelivered rows are never pruned. At least 1; a smaller value refuses startup"
+            ],
+            [
               "PLUGIN_SUBMISSIONS_PER_DAY",
               "3",
               "Anonymous plugin submissions per rolling 24 h, per verified email and per client IP. Minimum 1."
@@ -3423,7 +3491,8 @@ export const envVariablesTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "plugin-ecosystem"
     },
     {
       "id": "service-discovery",
@@ -3618,7 +3687,8 @@ export const envVariablesTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "service-discovery"
     },
     {
       "id": "messaging-attachments",
@@ -3716,7 +3786,8 @@ export const envVariablesTopic: HelpTopic = {
           "type": "text",
           "content": "Attachments are validated against a MIME allow-list (common images + documents; no executables/scripts/HTML). Downloads are auth-gated and inherit the parent message's visibility, so a per-user targeted message's attachment stays private to its target. Blobs are reclaimed when a message is hard-purged by the retention sweep."
         }
-      ]
+      ],
+      "anchor": "messaging-attachments"
     },
     {
       "id": "compliance",
@@ -3782,7 +3853,8 @@ export const envVariablesTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "compliance"
     },
     {
       "id": "email",
@@ -3852,7 +3924,8 @@ export const envVariablesTopic: HelpTopic = {
           "type": "text",
           "content": "For AWS SES: set EMAIL_PROVIDER=ses with SES_REGION (and SES_CONFIGURATION_SET for bounce tracking). On the AWS targets leave SES_ACCESS_KEY_ID / SES_SECRET_ACCESS_KEY blank so the instance role or Pod Identity signs; set them only for static-credential SES elsewhere. See Notifications → SES on the AWS targets."
         }
-      ]
+      ],
+      "anchor": "email"
     },
     {
       "id": "billing",
@@ -4170,6 +4243,12 @@ export const envVariablesTopic: HelpTopic = {
           "type": "note",
           "content": "Money-movement caution: the credit drawdown is real billing behavior. Keep BILLING_METERING_ENABLED=false until AWS_MARKETPLACE_DIMENSION_PRICE_MAP is validated (use the dry-run), and note that withholding offsets metered add-on usage only — plan-level reductions belong to AWS Marketplace private offers."
         }
+      ],
+      "anchor": "billing",
+      "subAnchors": [
+        "stripe-billing-provider-stripe",
+        "discounts",
+        "aws-marketplace-metering-credit-realization"
       ]
     },
     {
@@ -4503,7 +4582,8 @@ export const envVariablesTopic: HelpTopic = {
           "type": "text",
           "content": "Billing computes the effective window (tierBase + Σ pack grant, -1 = unlimited passthrough) and pushes it to the reporting service (PUT /reports/internal/retention-sync/:orgId, writing dora_settings). The per-org report-query window tracks this effective retention (min(730, orgRetentionDays), absolute ceiling 730 days); an unlimited-tier org queries up to the 730-day ceiling."
         }
-      ]
+      ],
+      "anchor": "reporting-dora"
     },
     {
       "id": "aws-cdk-codebuild",
@@ -4544,7 +4624,8 @@ export const envVariablesTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "aws-cdk-codebuild"
     },
     {
       "id": "scaling-multi-replica-optional",
@@ -4704,6 +4785,11 @@ export const envVariablesTopic: HelpTopic = {
               "Max keys in the per-process (no-Redis) idempotency store. At least 1; a smaller value refuses startup."
             ],
             [
+              "IDEMPOTENCY_MAX_BODY_BYTES",
+              "262144",
+              "Largest response body (bytes, as stored) the Idempotency-Key replay cache keeps. A larger one is stored as status and Location only; a retry gets that status with Idempotency-Replayed: body-omitted and no body, and the mutation still does not run twice. Counted on idempotency_body_omitted_total. At least 1; a smaller value refuses startup."
+            ],
+            [
               "IDEMPOTENCY_CLEANUP_INTERVAL_MS",
               "60000",
               "Sweep interval for expired keys in the per-process idempotency store. At least 1, at most 2147483647; a value outside that refuses startup."
@@ -4760,7 +4846,8 @@ export const envVariablesTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "scaling-multi-replica-optional"
     },
     {
       "id": "timeouts",
@@ -4817,7 +4904,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "REQUEST_TIMEOUT_MS",
               "25000",
-              "Request deadline (ms) every api service applies before answering 503. Keep it below the gateway's proxy read timeout; individual routes (plugin upload) override it. Minimum 1, maximum 2147483647."
+              "Request deadline (ms) every api service, platform included, applies before answering 503 (platform also sets Node's server.requestTimeout from it; its two data exports run up to 120s). Keep it below the gateway's proxy read timeout; individual routes (plugin upload) override it. Minimum 1, maximum 2147483647."
             ],
             [
               "REDIS_REQUEST_READY_TIMEOUT_MS",
@@ -4897,6 +4984,11 @@ export const envVariablesTopic: HelpTopic = {
           "type": "text",
           "content": "No browser or loader request waits for that call. An approval returns once the publish finishes or after about 20 seconds, whichever is first; a longer publish carries on in the background and the request shows as publishing until it completes. A timeout or a 5xx from image-registry is retried with the approval kept; only a refusal (a conflict, a failed check, a missing image) hands the request back for a decision. registry_public_publish_duration_seconds{step} shows how long each step takes."
         }
+      ],
+      "anchor": "timeouts",
+      "subAnchors": [
+        "plugin-upload-timeout-chain",
+        "plugin-publication-timeout"
       ]
     },
     {
@@ -4973,7 +5065,8 @@ export const envVariablesTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "caching"
     },
     {
       "id": "server-sent-events",
@@ -5005,7 +5098,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "SSE_KEEPALIVE_MS",
               "25000",
-              "How often every open SSE stream gets a : keepalive comment. Keep it under the gateway read timeout (nginx 60 s) and any load balancer idle timeout, or idle streams are cut mid-response (browsers report ERR_HTTP2_PROTOCOL_ERROR). At least 1000, at most 55000; a value outside that refuses startup."
+              "How often every open SSE stream gets a : keepalive comment. Keep it under the gateway read timeout (nginx 60 s) and any load balancer idle timeout, or idle streams are cut mid-response (browsers report ERR_HTTP2_PROTOCOL_ERROR). Applies to the build-log streams and to the AI generation streams (pipeline and plugin …/stream routes), which can sit silent while a repository is inspected or the model thinks. At least 1000, at most 55000; a value outside that refuses startup."
             ],
             [
               "SSE_STREAM_TIMEOUT_MS",
@@ -5054,7 +5147,8 @@ export const envVariablesTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "server-sent-events"
     },
     {
       "id": "observability-logs",
@@ -5163,7 +5257,8 @@ export const envVariablesTopic: HelpTopic = {
           "type": "text",
           "content": "Loki itself runs with auth_enabled: true so each organization is a tenant — see Logs: Operating for the Loki-side settings that go with it."
         }
-      ]
+      ],
+      "anchor": "observability-logs"
     },
     {
       "id": "admin-consoles-infrastructure",
@@ -5297,7 +5392,8 @@ export const envVariablesTopic: HelpTopic = {
           "type": "text",
           "content": "The RustFS console is the one console that is not a path on the gateway, and cannot be made into one: its UI resolves the S3/admin API from window.location and then calls ROOT paths (GET / for ListBuckets, /<bucket>/... for objects, and /rustfs/admin/v3/* for the admin API), so it only works on an origin whose whole path space belongs to RustFS. Grafana (GF_SERVER_SERVE_FROM_SUB_PATH) and Kiali (server.web_root) rewrite their own API URLs; RustFS has no equivalent, and RUSTFS_CONSOLE_PREFIX=/rustfs is refused at startup (overlaps a reserved server route — /rustfs/* is its internode RPC namespace). So nginx fronts it on :9001, where the console lives at /rustfs/console/."
         }
-      ]
+      ],
+      "anchor": "admin-consoles-infrastructure"
     },
     {
       "id": "pagination-limits",
@@ -5353,12 +5449,29 @@ export const envVariablesTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "pagination-limits"
     },
     {
       "id": "ai-providers-optional",
       "title": "AI Providers (Optional)",
       "blocks": [
+        {
+          "type": "text",
+          "content": "A service runs AI on exactly two kinds of model. The first is the Platform model: the deployment's one model, Amazon Bedrock on the deployment's AWS role (provider platform-bedrock), metered as the platform's. The second is the keys tenants bring: the key sent with a request, or the organization's saved key (Settings → AI providers). Nothing else is used."
+        },
+        {
+          "type": "text",
+          "content": "A request that names no provider goes to the Platform model while it is available. While the Platform model is disabled, or outside its schedule window, such a request is answered 409 AI_PROVIDER_REQUIRED, with details.resumesAt when the model is only scheduled off. The client must then name a provider and a key. An organization's saved key is never picked implicitly. A request that names the Platform model outside its window is answered 503 PLATFORM_MODEL_SCHEDULED_OFF, with details.resumesAt."
+        },
+        {
+          "type": "text",
+          "content": "Env cloud keys are refused. ANTHROPIC_API_KEY, OPENAI_API_KEY, GOOGLE_GENERATIVE_AI_API_KEY, XAI_API_KEY and AWS_BEARER_TOKEN_BEDROCK would each serve tenants on a provider nobody chose, unmetered. A service (pipeline, plugin, ask-agent, reporting, message) therefore refuses to start while any of them is set, whether or not the Platform model is enabled, and the deploy refuses them first. Only the CLI reads them (below)."
+        },
+        {
+          "type": "text",
+          "content": "The Platform model's settings reach pipeline, plugin, ask-agent and message only: the deploy keeps them out of the shared app-env. message uses the Platform model for one thing, the offers sentiment read. It sends masked support-ticket text to the Platform model, metered as ai_requests_total with route=\"offers-sentiment\" and key_source=\"platform\", and charges no customer. Turn it off with OFFERS_SENTIMENT_ENABLED=false. reporting never uses the Platform model. Report summaries are drafted on the organization's saved key for the provider the report names (provider on a manual draft, the definition's aiProvider on a scheduled run), with that provider's catalog default model. They are refused with no_ai_provider when none is named and with no_org_key when its key is gone."
+        },
         {
           "type": "table",
           "headers": [
@@ -5368,63 +5481,139 @@ export const envVariablesTopic: HelpTopic = {
           ],
           "rows": [
             [
-              "ANTHROPIC_API_KEY",
-              "—",
-              "Anthropic API key"
+              "PLATFORM_MODEL_ENABLED",
+              "true in every .env.example",
+              "Whether the deployment runs the Platform model: provider platform-bedrock, on the deployment's AWS role through the standard credential chain (Pod Identity, IRSA, the EC2 instance profile, SSO, static env keys), in AWS_REGION (which it requires), on the AI_BEDROCK_PROFILES profiles. Must be exactly true or false; any other value refuses the boot. The deploy requires it in .env. On docker and minikube, true needs AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and AWS_REGION in .env, and those credentials must allow bedrock:InvokeModel* on the profiles themselves; setup.sh stops with one message naming them until they are set, or until you set PLATFORM_MODEL_ENABLED=false to run without the Platform model. false means every AI request must name a provider and a key (409 AI_PROVIDER_REQUIRED otherwise)."
             ],
             [
-              "OPENAI_API_KEY",
-              "—",
-              "OpenAI API key"
+              "AI_BEDROCK_PROFILES",
+              "Haiku 5.5 and Sonnet 5.5 of AWS_REGION's geography",
+              "Comma-separated Bedrock inference profile ids for the Platform model, e.g. us.anthropic.claude-haiku-5-5,us.anthropic.claude-sonnet-5-5. The first entry is the default model. Exactly these are offered, so a picker can never offer a profile the role cannot invoke. When it is empty, the profiles are derived from AWS_REGION (us., eu. or apac.). A region outside those geographies must list them; otherwise the boot is refused. A global. profile is refused, because it may route data to any region. On aws/eks, setup.sh phase 5 (deploy/aws/eks/bin/bedrock-grant.sh) grants pipeline, plugin and ask-agent a Pod Identity role. That role allows only bedrock:InvokeModel / bedrock:InvokeModelWithResponseStream on these profiles, and on the foundation models behind them only through the profiles. Enable the Anthropic models once in the Bedrock console."
             ],
             [
-              "GOOGLE_GENERATIVE_AI_API_KEY",
-              "—",
-              "Google AI API key"
+              "PLATFORM_MODEL_BEDROCK_PROXY_URL",
+              "— (call Bedrock directly)",
+              "Set by the deploy when PLATFORM_MODEL_ENABLED=true: on aws/ec2's plugin, and on message on every target. Never set it yourself. plugin on ec2 has no AWS credentials of its own: it shares a network namespace with buildkitd, which runs tenant RUN steps, so it never gets IMDS. message holds support-ticket text, so it is given no AWS credential or Bedrock grant at all. Their platform-bedrock calls therefore go to ask-agent's internal proxy (http://ask-agent.pipeline-builder.svc.cluster.local:3000/internal/bedrock). Each call carries the caller's own short-lived service token, and the caller never signs anything itself. The proxy admits only plugin and message, and only POST /model/{profile}/converse and /converse-stream for a profile in ask-agent's own AI_BEDROCK_PROFILES. It caps the request body, strips the token, and SigV4-signs the call to bedrock-runtime.<AWS_REGION> with ask-agent's credential chain. It streams the response back unchanged. The URL must be http(s). It is refused unless PLATFORM_MODEL_ENABLED=true."
             ],
             [
-              "XAI_API_KEY",
-              "—",
-              "xAI API key"
+              "PLATFORM_MODEL_SCHEDULE_ENABLED",
+              "false in every .env.example (available 24/7)",
+              "Whether the Platform model runs in a weekly window; false = available 24/7. Must be exactly true or false. The deploy resolves an empty value to false and hands the result to the services. A service with the Platform model enabled refuses to start without the setting, and also refuses true while the model is disabled. Outside the window, a request naming no provider gets 409 AI_PROVIDER_REQUIRED with resumesAt; one naming the Platform model gets 503 PLATFORM_MODEL_SCHEDULED_OFF. An organization's own key keeps working. Nothing is scaled: Bedrock bills per token, so the window limits when the model may be used."
+            ],
+            [
+              "PLATFORM_MODEL_SCHEDULE_TIMEZONE",
+              "America/New_York (also the commented example in .env.example)",
+              "The IANA zone the services read the window in. Read only while the schedule is enabled. Daylight saving is therefore handled: 07:45 stays 07:45 locally on both sides of the switch. It must be an IANA name (Area/Location) or UTC. An abbreviation like EST is a fixed offset and is refused."
+            ],
+            [
+              "PLATFORM_MODEL_SCHEDULE_UP",
+              "— (required while the schedule is enabled; commented example 45 7 * * 1-5)",
+              "When the window opens, as M H * * <dow> in the zone above (the example is Mon-Fri 07:45). There is no default window: with the schedule enabled and _UP unset, the deploy stops with an error naming it and the services refuse to start."
+            ],
+            [
+              "PLATFORM_MODEL_SCHEDULE_DOWN",
+              "— (required while the schedule is enabled; commented example 0 17 * * 1-5)",
+              "When the window closes, as M H * * <dow>. It must use the same day field as _UP, and a later time of day."
+            ],
+            [
+              "PLATFORM_MODEL_MONTHLY_BUDGET_USD",
+              "— (no budget)",
+              "Only with PLATFORM_MODEL_ENABLED=true. A positive number of US dollars, e.g. 150. aws/eks setup.sh phase 5 creates an AWS Budget on the account's Bedrock spend at this amount, alerting ALERT_EMAIL (removed when unset, and by shutdown.sh). On aws/ec2 the budget is the stack parameter PlatformModelMonthlyBudgetUsd (setup.sh --platform-model-budget)."
+            ],
+            [
+              "AI_MODEL_WEIGHTS",
+              "(unset: every model weighs 1)",
+              "Model-class weighting of aiCalls: a JSON object of key → integer weight (0–100), e.g. {\"opus\":3,\"sonnet\":1,\"haiku\":1}. A key equal to the provider id wins, else the longest key contained in the model id; no match weighs 1. There are no built-in weights; the shipped .env.example files set {\"sonnet\":3}. A weight of 0 reserves no unit (the call is still recorded). A malformed value is ignored (and logged). Read by every AI service. See API Quotas → AI calls."
             ],
             [
               "AWS_REGION",
               "—",
-              "The AWS region this deployment operates in, and the fallback every AWS client resolves through: the KMS region for secret encryption, AWS_MARKETPLACE_REGION's default, and a pipeline execution's region when its own record carries none. It is also one of the three conditions that advertise Bedrock, and the region Bedrock is called in (see BEDROCK_ENABLED): clearing it withdraws that provider even with credentials present, and aws/eks setup.sh phase 5 resolves AI_BEDROCK_PROFILES in this region. All four targets set it; on the local targets it additionally backs SES_REGION. When it is unset the platform's own code falls back to AWS_DEFAULT_REGION (and ops-center's node-disk expansion then to us-east-1)"
-            ],
-            [
-              "AI_PROVIDER",
-              "anthropic",
-              "(CLI infra provision) Provider to use: anthropic, openai, google, xai, bedrock"
-            ],
-            [
-              "BEDROCK_ENABLED",
-              "false",
-              "Opt AWS Bedrock in with its full model catalog. Bedrock is keyless — it authenticates with the runtime's AWS credentials — and is offered only when all three hold: a region (AWS_REGION or AWS_DEFAULT_REGION, which is also the region Bedrock is called in); an explicit opt-in (this flag, or AI_BEDROCK_PROFILES); and a credential source (any of AWS_ACCESS_KEY_ID, AWS_CONTAINER_CREDENTIALS_FULL_URI, AWS_CONTAINER_CREDENTIALS_RELATIVE_URI, AWS_WEB_IDENTITY_TOKEN_FILE, AWS_PROFILE — or this flag, for an EC2 instance profile, whose credentials come from IMDS with no environment marker). Holding AWS credentials is not an opt-in: on aws/eks a service gets a Pod Identity role for unrelated grants (KMS secret encryption, SES), and Bedrock used to appear — first in every list — on a role never granted it. Refused on the AWS targets: aws/eks setup.sh phase 4 refuses it (use AI_BEDROCK_PROFILES, which phase 5 grants), and the aws/ec2 bootstrap / startup refuse it because that target has no Bedrock grant (the instance role carries no bedrock:* permission). On the local targets the credentials behind it must allow bedrock:InvokeModel* themselves. For the CLI, --ai-provider bedrock (or AI_PROVIDER=bedrock) counts as the opt-in for that run."
-            ],
-            [
-              "AI_BEDROCK_PROFILES",
-              "—",
-              "Comma-separated Bedrock inference profile ids, e.g. us.anthropic.claude-haiku-5-5,us.anthropic.claude-sonnet-5-5. Two effects. Services (via app-env): it is the explicit opt-in for Bedrock (see BEDROCK_ENABLED) and Bedrock's model list — exactly these profiles, in this order, so a picker can never offer a model the role cannot invoke. aws/eks setup.sh phase 5 (deploy/aws/eks/bin/bedrock-grant.sh): grants the pipeline, plugin and ask-agent service accounts a Pod Identity role allowing only bedrock:InvokeModel / bedrock:InvokeModelWithResponseStream on these profiles, and on the foundation models behind them only through them (bedrock:InferenceProfileArn). The ARNs come from aws bedrock get-inference-profile, resolved in .env's AWS_REGION (the region the services call Bedrock in), so a us. profile's every destination region is covered. A global. profile (or one whose model ARNs carry no region) is refused and the phase stops. ARNs use the caller's partition. Phase 5 reads this value from .env itself, never from the shell, so --only-phase 5 works and a stale exported variable cannot grant anything. A changed list updates the policy (a new default version, dropping the oldest of IAM's five when needed). Removing it detaches and deletes the earlier grant on the next phase 5, and shutdown.sh deletes it too. Change it with --from-phase 4 --to-phase 5, then restart those three services. No Marketplace permissions: enable the Anthropic models (accept the agreement) once in the Bedrock console, and check the account's per-model tokens-per-minute quota is above 0. setup.sh refuses the grant unless each of the three manifests pins AI_DEFAULT_PROVIDER and AI_FAILOVER_PROVIDERS to a non-empty value (an empty pin leaves the choice to the implicit default and failover chain instead of pinning it) and carries the AI_DEFAULT_MODEL pin. aws/ec2 has no Bedrock grant: its bootstrap / startup refuse this key."
-            ],
-            [
-              "AI_MODEL",
-              "claude-sonnet-5-5 for anthropic; else the provider's first model",
-              "(CLI infra provision) Model id override"
+              "The AWS region this deployment operates in. Every AWS client falls back to it: the KMS region for secret encryption, AWS_MARKETPLACE_REGION's default, and a pipeline execution's region when its own record carries none. It is also the region the platform-bedrock Platform model is called in, and the one its default profiles are derived from. All four targets set it. On the local targets it also backs SES_REGION. When it is unset, the platform's own code falls back to AWS_DEFAULT_REGION (and ops-center's node-disk expansion then to us-east-1)."
             ]
           ]
         },
         {
           "type": "text",
-          "content": "At least one provider key is required for AI-powered pipeline and plugin generation. The same keys (plus the optional AI_PROVIDER / AI_MODEL) enable the pipeline-manager infra provision advisor's natural-language goal parsing and failure diagnosis; without a key, infra provision falls back to its deterministic prereq-check + command-assembly path. See the AI plugins documentation for supported providers and models."
+          "content": "The Bedrock proxy's AWS credential (ask-agent). The proxy signs with ask-agent's own credential, which it reads from these sources, in this order. Each is set by the runtime, never by an operator, so none appears in .env:"
+        },
+        {
+          "type": "table",
+          "headers": [
+            "Variable",
+            "Description"
+          ],
+          "rows": [
+            [
+              "AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_SESSION_TOKEN",
+              "Static keys (a local target's own credentials)."
+            ],
+            [
+              "AWS_CONTAINER_CREDENTIALS_FULL_URI / AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE",
+              "EKS Pod Identity: the agent's credential URL, and the file holding the token that authorizes it."
+            ],
+            [
+              "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI / AWS_CONTAINER_AUTHORIZATION_TOKEN",
+              "ECS-style container credentials, read relative to 169.254.170.2, with an inline token."
+            ]
+          ]
         },
         {
           "type": "text",
-          "content": "Per-call limits, failover and org keys"
+          "content": "With none of them set, the proxy uses the EC2 instance profile through IMDSv2 (aws/ec2). A temporary credential is reused until five minutes before it expires."
         },
         {
           "type": "text",
-          "content": "Every AI call (Ask, the agent, report summaries, pipeline/plugin generation) runs under the same per-call policy from @pipeline-builder/ai-core."
+          "content": "Every service's GET …/providers returns { providers, default, window }. providers lists the Platform model. default is the Platform model when it can serve right now, and otherwise null, in which case the client must name a provider and key. window is { state, message, resumesAt, closesAt }, where state is one of disabled, always-on, open or closed."
+        },
+        {
+          "type": "text",
+          "content": "The CLI (pipeline-manager infra provision)"
+        },
+        {
+          "type": "text",
+          "content": "The CLI is not a service. It reads its key from the environment, for the advisor's goal parsing and failure diagnosis. Without one, infra provision falls back to its deterministic prereq-check and command-assembly path."
+        },
+        {
+          "type": "table",
+          "headers": [
+            "Variable",
+            "Default",
+            "Description"
+          ],
+          "rows": [
+            [
+              "ANTHROPIC_API_KEY / OPENAI_API_KEY / GOOGLE_GENERATIVE_AI_API_KEY / XAI_API_KEY",
+              "—",
+              "CLI only; refused by every service (above). The key for the provider AI_PROVIDER names."
+            ],
+            [
+              "AI_PROVIDER",
+              "anthropic",
+              "(CLI) The provider: anthropic, openai, google, xai or bedrock. bedrock is the Platform model on Amazon Bedrock (platform-bedrock), running on your own AWS credentials through the standard chain in AWS_REGION (or CDK_DEFAULT_REGION). For that run, the CLI sets PLATFORM_MODEL_ENABLED=true unless the environment already states it."
+            ],
+            [
+              "AI_MODEL",
+              "claude-sonnet-5-5 for anthropic, us.anthropic.claude-sonnet-5-5 for bedrock (else the first granted profile); otherwise the provider's first model",
+              "(CLI) Model id override."
+            ],
+            [
+              "AI_TIMEOUT_MS",
+              "60000",
+              "(CLI) Limit on one infra provision advisor AI call (goal parsing or failure diagnosis), in ms. Each call also allows at most one SDK retry and a capped answer length. When the limit passes, the advisor warns and carries on without AI help. A value that is not a positive whole number uses the default."
+            ]
+          ]
+        },
+        {
+          "type": "text",
+          "content": "See the AI plugins documentation for supported providers and models."
+        },
+        {
+          "type": "text",
+          "content": "Per-call limits and org keys"
+        },
+        {
+          "type": "text",
+          "content": "Every AI call (Ask, the agent, report summaries, pipeline/plugin generation) runs under the same per-call policy from @pipeline-builder/ai-core. A call is one attempt on one provider: there is no failover to another provider."
         },
         {
           "type": "table",
@@ -5437,7 +5626,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "AI_REQUEST_TIMEOUT_MS",
               "120000",
-              "Wall-clock bound on one AI call, SDK retries included. A stalled provider aborts with a timeout (answered 504) instead of holding the request — or a scheduled report run — open. Minimum 1000, maximum 2147483647."
+              "Wall-clock bound on one AI call, SDK retries included. A stalled provider aborts with a timeout (answered 504) instead of holding the request, or a scheduled report run, open. Minimum 1000, maximum 2147483647."
             ],
             [
               "AI_MAX_OUTPUT_TOKENS",
@@ -5445,111 +5634,35 @@ export const envVariablesTopic: HelpTopic = {
               "Platform ceiling on output tokens per model call. Callers may ask for less (Ask caps at ASK_MAX_OUTPUT_TOKENS, report summaries at 400), never more. Minimum 64."
             ],
             [
-              "PIPELINE_GENERATE_ANSWER_RESERVE_TOKENS",
-              "4096",
-              "Pipeline service. Tokens a declared model context window (OPENAI_COMPATIBLE_CONTEXT_TOKENS) keeps free for the generated pipeline, at most a quarter of the window; the prompt is fitted to the rest. Integer, minimum 256; a smaller or non-integer value refuses startup (the pipeline service reads it at boot)"
-            ],
-            [
               "AI_MAX_RETRIES",
               "2",
               "SDK same-provider retries per call (408/409/429/5xx, connection errors). Minimum 0."
             ],
             [
-              "AI_FAILOVER_PROVIDERS",
-              "(implicit — see description)",
-              "Comma-separated platform providers to fail over to, in order, when a provider fails retryably (5xx/529 or a connection failure, including after the SDK's own retries are spent) before responding. Only providers configured in the service count. Unset, the chain is implicit and only goes where an operator already sends requests: empty (no failover) when AI_DEFAULT_PROVIDER is set, otherwise every configured key-based or self-hosted provider in registry order — never a keyless one (Bedrock), which is a failover target only when listed here. Set, it also bounds a request's own fallback providers: a request may narrow where its data goes, never widen it past this list. The call's own timeout (AI_REQUEST_TIMEOUT_MS) is not failed over: it bounds the whole call. Applies only to calls on the platform's keys — a bring-your-own or organization key is never retried on another provider. The aws/eks and aws/ec2 manifests pin it to openai-compatible on pipeline, plugin and ask-agent."
-            ],
-            [
-              "AI_DEFAULT_PROVIDER",
-              "(unset — the first configured provider)",
-              "The provider that serves an AI request naming none: a catalog provider id (anthropic, openai, google, xai, amazon-bedrock) or openai-compatible (the self-hosted model). Matched case-insensitively; any other value refuses the boot. When set, there is no fallback: if that provider is not configured in the service (no key, no AWS role and opt-in for Bedrock, no OPENAI_COMPATIBLE_BASE_URL), each request naming no provider fails with a configuration error that names only the setting (the details go to the server log), instead of going to another provider. The service also logs a WARN at boot when the configured default cannot serve. Unset, the first configured provider in registry order serves: the self-hosted model first, then the catalog order (Anthropic, OpenAI, Google, xAI, Bedrock). Set it whenever a service can have more than one provider, so the choice is explicit. On aws/eks and aws/ec2, set it in k8s/pipeline.yaml, k8s/plugin.yaml and k8s/ask-agent.yaml, not .env. Those manifests pin it to openai-compatible, together with AI_DEFAULT_MODEL and AI_FAILOVER_PROVIDERS, and a container entry wins over app-env. .env also reaches message and reporting, which have no Bedrock route. So eks setup.sh phase 4 and the ec2 bootstrap / startup refuse it in .env. On aws/ec2, LEAN=1 … ask-model strips this pin (with the AI_DEFAULT_MODEL pin) only when its value is exactly openai-compatible (any case), and the AI_FAILOVER_PROVIDERS pin under the same rule. A pin to another provider, or a multi-provider chain, is kept. Each service's GET …/providers reports the effective default as default ({ provider, model, available, configured }): configured: true when it comes from this setting, false for the registry's implicit first provider. default is null only when no provider is available. The dashboard's AI pickers select it and never swap in another platform provider when it cannot serve (an organization's own key may stand in). Requests that name a provider, an organization's own key, and bring-your-own keys are unaffected."
-            ],
-            [
-              "AI_DEFAULT_MODEL",
-              "(unset — the default provider's first model)",
-              "The model of AI_DEFAULT_PROVIDER to serve, e.g. us.anthropic.claude-haiku-5-5. Must be one the provider lists; otherwise every default request fails (and the boot WARN names the models it does offer). Ignored without AI_DEFAULT_PROVIDER. For amazon-bedrock the first model is Claude Haiku 5.5, the lowest-cost current Claude. On aws/eks and aws/ec2 the three AI manifests pin it to \"\" (the provider's first model) so a .env value cannot apply. Set it there, next to AI_DEFAULT_PROVIDER, never in .env (refused, as for AI_DEFAULT_PROVIDER)."
-            ],
-            [
-              "AI_MODEL_WEIGHTS",
-              "(unset — every model weighs 1; openai-compatible weighs 0)",
-              "Model-class weighting of aiCalls: a JSON object of key → integer weight (0–100), e.g. {\"opus\":3,\"sonnet\":1,\"haiku\":1}. A key equal to the provider id wins, else the longest key contained in the model id; no match weighs 1. Built in: the self-hosted OpenAI-compatible provider weighs 0 (no unit reserved, still recorded) — set {\"openai-compatible\":1} to meter it. A malformed value is ignored (logged). Read by every AI service (ask, pipeline, plugin, reporting). See API Quotas → AI calls."
-            ],
-            [
               "ORG_AI_ACCESS_TTL_MS",
               "30000",
-              "How long a service reuses an org's AI switch + configured-provider list read from platform. Minimum 0, maximum 300000 (an admin switching AI off takes effect within 5 minutes, like a cleared key)."
+              "How long a service reuses an org's AI switch and configured-provider list, as read from platform. Minimum 0, maximum 300000. With Redis, a save on platform bumps orgai:v:<orgId> (for the org and each of its teams) and every service drops its cached switch and keys on the next request; the TTL is then only the fallback when Redis is absent or unreadable."
+            ],
+            [
+              "PIPELINE_AI_MAX_PROMPT_PLUGINS",
+              "80",
+              "Most catalog plugins listed in an AI pipeline-generation prompt (one per name, the org's default or newest version). The rest are counted in a \"(N more plugins not shown)\" line. At least 1, at most 1000; a value outside that refuses startup."
+            ],
+            [
+              "PIPELINE_AI_MAX_PROMPT_PLUGIN_CHARS",
+              "24000",
+              "Character budget for that plugin list in the prompt; the list stops at whichever of the two limits is hit first. At least 2000, at most 200000; a value outside that refuses startup."
             ],
             [
               "ORG_AI_KEY_TTL_MS",
               "60000",
-              "How long a decrypted organization provider key is held in process memory (max 300000; 0 disables). Never cached anywhere else, never logged."
+              "How long a decrypted organization provider key is held in process memory (max 300000; 0 disables). It is never cached anywhere else and never logged. A cleared or replaced key is dropped at once through the same orgai:v:<orgId> version as ORG_AI_ACCESS_TTL_MS."
             ]
           ]
         },
         {
           "type": "text",
-          "content": "Key precedence per request: the caller's bring-your-own key, then the organization's own key for that provider (Settings → AI providers), then the platform key. When the org configured a key that cannot be loaded, the request fails rather than falling back to the platform key. An org whose administrators set aiEnabled: false is refused (403 AI_DISABLED) by every AI entry point. A bring-your-own key is refused (400) for amazon-bedrock and openai-compatible: both run on the platform's own credentials or server, so the request could not be billed to the caller's key."
-        },
-        {
-          "type": "text",
-          "content": "Self-hosted / local model (OpenAI-compatible)"
-        },
-        {
-          "type": "text",
-          "content": "Point the provider registry at any OpenAI-compatible endpoint — a Docker model image (Ollama, Docker Model Runner, vLLM) or another self-hosted server — instead of, or in addition to, the cloud providers above. The provider id is openai-compatible; it registers only when a base URL is set, and its model list is deployment-defined (not part of the static catalog)."
-        },
-        {
-          "type": "table",
-          "headers": [
-            "Variable",
-            "Description"
-          ],
-          "rows": [
-            [
-              "OPENAI_COMPATIBLE_BASE_URL",
-              "Endpoint that speaks the OpenAI chat API, e.g. http://ask-model:11434/v1. Setting this enables the openai-compatible provider."
-            ],
-            [
-              "OPENAI_COMPATIBLE_MODELS",
-              "Comma-separated model list the endpoint serves, each `id[",
-              "Display Name] (e.g. qwen2.5:1.5b-instruct-ctx16k",
-              "Qwen 2.5 1.5B Instruct, llama3.1:8b). Defaults to local",
-              "Local model` when unset."
-            ],
-            [
-              "OPENAI_COMPATIBLE_NAME",
-              "Display name for the provider (defaults to Local model (OpenAI-compatible)). Applies in the Ask panel; the create dialogs always show it as the combined Local model option."
-            ],
-            [
-              "OPENAI_COMPATIBLE_API_KEY",
-              "Optional. Most local servers ignore it; a placeholder is sent when unset."
-            ],
-            [
-              "OPENAI_COMPATIBLE_CONTEXT_TOKENS",
-              "Optional. The served model's context window in tokens. It must match the server's own window (Ollama num_ctx, e.g. OLLAMA_NUM_CTX=16384 with OPENAI_COMPATIBLE_CONTEXT_TOKENS=16384, as every shipped deploy target sets). When set, pipeline generation fits its prompt to the window, leaving PIPELINE_GENERATE_ANSWER_RESERVE_TOKENS (default 4096) tokens for the answer, at most a quarter of the window: it first shortens the repository file contents, then offers only the best-ranked plugins that fit, and it lists each shortening in the result's warnings. A request that still can't fit is refused before the model is called. An answer whose prompt filled the window is reported as AI_OUTPUT_INVALID with reason context-overflow, not as a format problem. Unset (or 0) means the window is unknown and the prompt is sent whole. This matters because Ollama doesn't refuse an over-long prompt: it keeps the end and silently drops the instructions at the start."
-            ]
-          ]
-        },
-        {
-          "type": "text",
-          "content": "The deploy targets ship an Ollama model container you can use instead of running your own endpoint. How it is enabled differs per target:"
-        },
-        {
-          "type": "list",
-          "items": [
-            "aws/eks (deploy/aws/eks/k8s/ask-model.yaml) — deployed by default (listed in kustomization.yaml) on a dedicated GPU node, running Qwen 2.5 32B Instruct (qwen2.5:32b-instruct, Q4_K_M, a ~20GB pull) served as qwen2.5:32b-instruct-ctx16k with a 16k context window. OPENAI_COMPATIBLE_BASE_URL=http://ask-model:11434/v1, OPENAI_COMPATIBLE_MODELS=qwen2.5:32b-instruct-ctx16k|Qwen 2.5 32B Instruct and OPENAI_COMPATIBLE_CONTEXT_TOKENS=16384 are set on the ask-agent, pipeline and plugin Deployments. The 32B needs one GPU with ≥24GB (A10G or L4): ~18.5GiB of weights plus a ~2.1GiB 8-bit KV cache at 16k (OLLAMA_FLASH_ATTENTION=1, OLLAMA_KV_CACHE_TYPE=q8_0), so the ask-model-gpu NodePool requires eks.amazonaws.com/instance-gpu-memory above 20000 MiB, which excludes the 16GB T4 (g4dn). This manifest is the reference for running the 32B anywhere.",
-            "aws/ec2 (deploy/aws/ec2/k8s/ask-model.yaml) — deployed by default, running Qwen 2.5 1.5B Instruct (qwen2.5:1.5b-instruct, a ~1GB pull) served as qwen2.5:1.5b-instruct-ctx16k, with the matching OPENAI_COMPATIBLE_* values on the same three Deployments — the same model, 1536Mi request / 3Gi limit and default timeouts as docker and minikube. The 32B is not an option on ec2's CPU. LEAN=1 drops the model along with the env that points at it.",
-            "local/minikube — opt-in, because even a modest request will not schedule on a laptop-sized VM: ASK_MODEL=1 deploy/local/minikube/bin/setup.sh (or the same flag on startup.sh for an already-provisioned cluster) applies the manifest and wires OPENAI_COMPATIBLE_BASE_URL / _MODELS / _CONTEXT_TOKENS into the app-env ConfigMap. It runs the 1.5B Instruct model (qwen2.5:1.5b-instruct, served as qwen2.5:1.5b-instruct-ctx16k) at a 1536Mi request.",
-            "local/docker (deploy/local/docker/docker-compose.yml) — behind the ask-model compose profile: docker compose --profile ask-model up -d, then uncomment OPENAI_COMPATIBLE_BASE_URL/OPENAI_COMPATIBLE_MODELS (and OPENAI_COMPATIBLE_CONTEXT_TOKENS) in .env and docker compose up -d ask-agent so the change reaches the service. Same 1.5B Instruct model and 16k window as minikube."
-          ]
-        },
-        {
-          "type": "text",
-          "content": "Every copy serves a derived model whose name carries the window (<OLLAMA_MODEL>-ctx16k, created at startup with PARAMETER num_ctx 16384): ollama's own default window is smaller than the Ask agent's ~3.4k-token prompt, and an overflowing prompt keeps its tail — silently dropping the system prompt and tool definitions — while the OpenAI-compatible endpoint takes no per-request num_ctx. OPENAI_COMPATIBLE_MODELS must name the served (derived) id."
-        },
-        {
-          "type": "text",
-          "content": "On the AWS targets the slower self-hosted models also raise AI_REQUEST_TIMEOUT_MS and SSE_STREAM_TIMEOUT_MS on ask-agent, pipeline and plugin (explicit container env, which wins over app-env): eks 600000 / 840000 (sized for the 32B on an L4, ~9 tokens/s: a ~3k-token draft is ~330s), ec2 840000 / 880000 (the most nginx's 900s proxy_read_timeout allows). SSE_STREAM_TIMEOUT_MS is the socket's idle bound and must outlast a delegated generation, which ask-agent waits AI_REQUEST_TIMEOUT_MS + 30s for. LEAN=1 strips them with the model."
+          "content": "Key choice per request: the caller's bring-your-own key, or else the organization's saved key, for the provider the request names. A request that names no provider gets the Platform model (above), never an org key. When the org configured a key that cannot be loaded, the request fails; it never falls back. An organization's Amazon Bedrock key is a long-term Bedrock API key (ABSK…), used in the region saved beside it, or in the request's providerRegion. An org whose administrators set aiEnabled: false is refused (403 AI_DISABLED) by every AI entry point, and so is every team under it: the switch is strictest-wins down the org tree, and a team cannot turn it back on (409 ORG_AI_DISABLED_BY_PARENT). A team without its own key for a provider uses its parent's. A saved key that no longer decrypts (a revoked per-org KMS key) answers 409 ORG_AI_KEY_UNREADABLE on platform's internal read, so the AI service reports it rather than a bare 500."
         },
         {
           "type": "text",
@@ -5570,7 +5683,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "BACKUP_SCHEDULE",
               "0 2 * * *",
-              "Five-field cron, UTC. 02:00 is clear of business hours everywhere and of the 07:45 ask-model scale-up."
+              "Five-field cron, UTC. 02:00 is clear of business hours everywhere."
             ],
             [
               "BACKUP_ENABLED",
@@ -5670,6 +5783,7 @@ export const envVariablesTopic: HelpTopic = {
           "type": "table",
           "headers": [
             "Variable",
+            "Default",
             "Description"
           ],
           "rows": [
@@ -5684,14 +5798,15 @@ export const envVariablesTopic: HelpTopic = {
               "Where the onboarding step's \"View on npm\" button points. Derived from CLI_NPM_PACKAGE when unset, so renaming the package alone keeps the link correct; set it for a private registry's package page. Rendered into an href, so a value that is not an absolute http:// or https:// URL refuses startup rather than being handed to the browser"
             ],
             [
-              "ASK_UI_MODE",
-              "ask-agent (default) offers the Ask agent, with help topics one click away. help-topics offers the help topics only — no question box and no model calls. Any other value refuses startup."
+              "ASK_AGENT_ENABLED",
+              "true",
+              "true offers the Ask agent, with help topics one click away. It is on by default and follows the Platform model's availability, which is 24/7 by default. false offers the help topics only: no question box and no model calls. Must be exactly true or false, parsed like PLATFORM_MODEL_ENABLED; any other value refuses the startup of platform and ask-agent, which both read it. With false, platform hides the question box and ask-agent refuses every question (POST /ask-agent, /ask-agent/stream, /ask-agent/agent/stream) with 503 ASK_DISABLED before anything is reserved, whatever the provider or key; GET /ask-agent/availability answers { available: false, reason: 'disabled-by-deployment', requiresProvider: false }. Help topics and POST /ask-agent/feedback stay. The ask-agent service still runs, because it also hosts the Bedrock proxy that message and plugin use, which false does not touch. Docker passes it to both services; the Kubernetes targets carry it in app-env, which both read."
             ]
           ]
         },
         {
           "type": "text",
-          "content": "For a deployment that does not want to run the assistant at all: no GPU node, no provider key, or a policy against sending questions to a model. It is not the business-hours switch — that is ASK_SCHEDULE_* below, and the panel already falls back to help topics on its own while the model is scaled down."
+          "content": "ASK_AGENT_ENABLED=false is for a deployment that does not want to run the assistant at all: no Platform model, no provider key, or a policy against sending questions to a model. It is not a schedule switch: the Platform model's is PLATFORM_MODEL_SCHEDULE_* and Ask's own is ASK_AGENT_SCHEDULE_*, both below, and the panel already offers an organization's own key or help topics on its own while the Platform model is off."
         },
         {
           "type": "text",
@@ -5699,84 +5814,91 @@ export const envVariablesTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Business-hours window (aws/ec2, aws/eks)"
+          "content": "The Platform model's schedule window (every target)"
         },
         {
           "type": "text",
-          "content": "The model is expensive to leave running: OLLAMA_KEEP_ALIVE=24h keeps the weights resident whether or not anyone is asking. Two CronJobs (deploy/aws/{ec2,eks}/k8s/ask-model-schedule.yaml) scale the ask-model Deployment to 1 at the start of a window and to 0 at the end."
+          "content": "The window is set by PLATFORM_MODEL_SCHEDULE_* (see AI Providers). The deploy resolves it once and hands it to the services (pipeline, plugin, ask-agent and message), which refuse new Platform-model requests outside the window. Nothing is scaled up or down: Bedrock bills per token, so the window limits when the Platform model may be used rather than what it costs while idle. It defaults to off."
+        },
+        {
+          "type": "text",
+          "content": "The dashboard does not wait for a failed request to find out. Opening Ask calls GET /ask-agent/availability first, a configuration-only read that contacts no provider. Its answer is either { available: true, closesAt? } (closesAt while Ask's own window is open) or { available: false, reason, message, resumesAt?, requiresProvider? }, where reason is, in order of precedence, disabled (the organization switched AI off), ask-scheduled-off (outside Ask's own window), own-key-only or scheduled-off. The panel then offers the organization's own provider and key, or help topics. The check shares its window arithmetic with the 409 and 503 above, so the two cannot disagree."
+        },
+        {
+          "type": "text",
+          "content": "Ask's schedule window (every target)"
+        },
+        {
+          "type": "text",
+          "content": "Ask has its own weekly window, independent of the Platform model's: each has its own TIMEZONE, and either can be on without the other. For example, the Platform model can run Monday to Friday 08:00-17:00 while Ask runs only on Wednesday and Friday. Only ask-agent reads these settings. They are not app-env: on eks, ec2 and minikube they reach ask-agent through the ask-agent-schedule-env ConfigMap, last in ask-agent's envFrom; on docker they are set on the ask-agent service only. The deploy validates them with the same rules as PLATFORM_MODEL_SCHEDULE_*, and ask-agent refuses to start with a malformed value."
         },
         {
           "type": "table",
           "headers": [
             "Variable",
+            "Default",
             "Description"
           ],
           "rows": [
             [
-              "ASK_SCHEDULE_ENABLED",
-              "true runs the window; false applies both CronJobs suspended, leaving the model up permanently. Must be exactly true or false — any other value fails the deploy rather than being read as false and silently suspending the schedule. Defaults to true on eks, false on ec2."
+              "ASK_AGENT_SCHEDULE_ENABLED",
+              "false in every .env.example (Ask available 24/7)",
+              "Whether Ask runs in a weekly window; false = available 24/7. Must be exactly true or false; unset or empty is false. Outside the window the question box is not offered at all, whatever the provider or key: GET /ask-agent/availability answers { available: false, reason: 'ask-scheduled-off', message, resumesAt, requiresProvider: false }, and POST /ask-agent, /ask-agent/stream and /ask-agent/agent/stream answer 503 ASK_SCHEDULED_OFF with details.resumesAt, before anything is reserved or charged. Help topics are always available (they call no model). Inside the window the Platform model's own window still applies on top. Pipeline and plugin create dialogs and offers sentiment follow only the Platform model's schedule."
             ],
             [
-              "ASK_SCHEDULE_TIMEZONE",
-              "The IANA zone both crons are read in, applied per CronJob via spec.timeZone. Default America/New_York. Use UTC for absolute times. Must be an IANA name (Area/Location) — an abbreviation like EST is a fixed offset, is rejected by Kubernetes, and is refused before the apply."
+              "ASK_AGENT_SCHEDULE_TIMEZONE",
+              "America/New_York (commented example America/New_York)",
+              "The IANA zone Ask's window is read in, the same default as PLATFORM_MODEL_SCHEDULE_TIMEZONE. It must be an IANA name (Area/Location) or UTC; an abbreviation like EST is a fixed offset and is refused. Read only while the schedule is enabled."
             ],
             [
-              "ASK_SCHEDULE_UP",
-              "Five-field cron for the scale-to-1 job. Default 45 7 * * 1-5 (Mon-Fri 07:45 local)."
+              "ASK_AGENT_SCHEDULE_UP",
+              "— (required while the schedule is enabled; commented example 0 8 * * 3,5)",
+              "When Ask's window opens, as M H * * <dow> in the zone above (the example is Wednesday and Friday 08:00)."
             ],
             [
-              "ASK_SCHEDULE_DOWN",
-              "Five-field cron for the scale-to-0 job. Default 0 17 * * 1-5 (Mon-Fri 17:00 local)."
+              "ASK_AGENT_SCHEDULE_DOWN",
+              "— (required while the schedule is enabled; commented example 0 17 * * 3,5)",
+              "When Ask's window closes, as M H * * <dow>. It must use the same day field as _UP, and a later time of day. Outside the window Ask's message reads, for example, \"Ask runs 08:00-17:00 EST on Wednesday and Friday, and is off right now; back Wednesday at 08:00\"."
             ]
           ]
         },
         {
           "type": "text",
-          "content": "The two crons are read in ASK_SCHEDULE_TIMEZONE, not UTC. Both CronJobs carry spec.timeZone, so Kubernetes resolves them in that zone and daylight saving is handled for you: 07:45 stays 07:45 locally on both sides of the switch. The defaults are therefore a real 08:00-17:00 Eastern business day, Monday to Friday — the up-job leads by fifteen minutes (below). The day field is 1-5 (Mon-Fri); use * for every day."
+          "content": "Ask metrics and alerts (every target)"
         },
         {
           "type": "text",
-          "content": "Use an IANA name, never an abbreviation. EST is a fixed -05:00 offset, so a window written with it runs an hour late for the eight months the US spends on EDT; Kubernetes rejects abbreviations outright and pb_ask_schedule_env refuses them before the apply. UTC is valid and restores absolute times."
-        },
-        {
-          "type": "text",
-          "content": "api/ask-agent reads the same variable, so the 503 and the availability check below name the window in that zone, using its current abbreviation — \"EDT\" in summer, \"EST\" in winter. A deployment that sets spec.timeZone without telling the service, or the reverse, would describe a window the cluster is not keeping."
-        },
-        {
-          "type": "text",
-          "content": "schedule, timeZone and suspend are CronJob spec fields, so no ConfigMap or Secret can reach them: the values are substituted into the manifests at apply time, after pb_ask_schedule_env (deploy/bin/k8s-resources.sh) validates them and inverts ENABLED into suspend. A malformed value therefore fails before the apply rather than as one rejected document partway through it."
-        },
-        {
-          "type": "text",
-          "content": "What the window is worth differs sharply by target:"
+          "content": "The AI routes emit ai_requests_total{route,provider,model,outcome,key_source,code}. outcome is success, error, aborted, scheduled_off (the Platform model named outside its window), ask_scheduled_off (an Ask request outside Ask's own window) or ask_disabled (ASK_AGENT_ENABLED=false); none of the last three is counted as an error. key_source is platform, org, request or unresolved, so a tenant's own key failing never pages. code is none on success, else the failure's bounded error code (RATE_LIMIT_EXCEEDED, TIMEOUT, …) or unknown; ask-agent, pipeline and plugin generation share one emitter (api-server ai-request-metrics). The Ask routes (agent, howto, howto-stream) also emit:"
         },
         {
           "type": "list",
           "items": [
-            "aws/eks — a real saving. ask-model owns a dedicated GPU node, so scaling to 0 lets Karpenter deprovision it: roughly $587/month of g6.xlarge at 24/7 down to about $162 for the default Mon-Fri 07:45-17:00 window (201 h/month against 730); ~$202 if Karpenter falls back to a g5.xlarge. Running every day instead of weekdays is ~$226 (g6). Estimates from us-east-1 on-demand prices — re-check before budgeting (deploy/aws/eks/cluster/nodepool.yaml has the table).",
-            "aws/ec2 — no money saved. One always-on instance, the model on its CPU, no autoscaler; the bill is identical either way. What it does buy is several GiB of RAM on a box shared with the databases, the mesh and plugin builds, which matters on the smaller instance sizes and little on the larger ones. The default is true to match eks, so both AWS targets keep the same business-hours behaviour; set it to false for a 24/7 model."
+            "ai_generation_duration_seconds{route,provider,model};",
+            "ai_ttft_seconds (time to the first streamed token);",
+            "ask_retrieval_hits / ask_retrieval_empty_total (docs chunks retrieved per question, and questions that retrieved none);",
+            "ask_tool_calls_total{tool,outcome} (ok, declined or error: the tool threw) and ask_tool_duration_seconds{tool,outcome} (agent turns);",
+            "ask_turn_incomplete_total{route,reason}: an answer cut at the output cap (length) or an agent turn that ran out of steps while still calling tools (step-limit);",
+            "the ask_docs_index_chunks gauge."
           ]
         },
         {
           "type": "text",
-          "content": "Two consequences worth knowing before enabling it. Outside the window ask-model has no replicas, so Ask's model calls fail — they do not queue, and nothing wakes the model on demand (ask-agent itself stays up and its non-model routes keep working). The failure is at least explained: the ask service reads these same three variables and answers 503 with \"The Ask assistant's self-hosted model runs 07:45-17:00 UTC and is switched off right now\", rather than surfacing the raw AI_APICallError: Cannot connect to API: other side closed it used to. That notice is deliberately narrow — it appears only when the self-hosted provider failed to connect and a schedule is configured, so a cloud provider's outage is never misattributed to the window, and a model that is unreachable inside its window is reported as \"scheduled to be running now ... may still be starting up\" instead."
+          "content": "The Bedrock proxy (/internal/bedrock) emits bedrock_proxy_requests_total{caller,operation,status_class} (status_class is 2xx-style, refused, scheduled_off, unreachable or aborted) and bedrock_proxy_duration_seconds."
         },
         {
           "type": "text",
-          "content": "The dashboard does not wait for that failed turn to find out. Opening Ask calls GET /ask-agent/availability first — a configuration-only read that never opens a socket to the model — and when the answer is \"scheduled off\" (or no provider is configured at all) the panel opens straight into help topics, carrying the same sentence and the time the assistant returns. The check shares its window arithmetic with the 503 above, so the two cannot disagree. It fails open: a probe that errors leaves the assistant on offer, because a transient gateway error must not quietly replace it."
-        },
-        {
-          "type": "text",
-          "content": "And ask-model.yaml deliberately declares no replicas so that re-applying the tree does not reset the count; the flip side is that a model scaled to 0 stays at 0 through re-applies, so after disabling the schedule you may need kubectl -n pipeline-builder scale deploy/ask-model --replicas=1 once."
-        },
-        {
-          "type": "text",
-          "content": "A failed scale-up is not alerted: neither tree runs kube-state-metrics, so if the GPU cannot be provisioned (no capacity, a vCPU quota) Ask is unavailable for the day and the first signal is a user's question failing. kubectl -n pipeline-builder get job is the manual check; both CronJobs retain 3 failed jobs for it."
-        },
-        {
-          "type": "text",
-          "content": "Override the model with OLLAMA_MODEL (defaults: qwen2.5:32b-instruct on eks, qwen2.5:1.5b-instruct on ec2, docker and minikube) together with OLLAMA_SERVED_MODEL (the k8s manifests; docker derives it as <OLLAMA_MODEL>-ctx16k). OPENAI_COMPATIBLE_MODELS must name that served model — advertising one the container has not pulled sends the request to a server that has never heard of it, which closes the connection mid-stream (AI_APICallError: Cannot connect to API: other side closed). Guarding that is why the workload is held NotReady/unhealthy until ollama list actually shows the model (a startupProbe in k8s, a healthcheck on docker) rather than merely until the server is listening. Model weights persist on the ask-model-models volume/PVC."
+          "content": "Quota refusals count on quota_denied_total{type=\"aiCalls\"}. Every target's alert-rules.yml alerts on Platform-model traffic (key_source=\"platform\"): AskErrorRatioHigh, AskLatencyHigh, AiCallsQuotaDenialsHigh and PlatformModelThrottled (provider 429s, code=\"RATE_LIMIT_EXCEEDED\"), plus BedrockProxyCallsRefused (proxy calls answered 4xx or refused). The Product health dashboard's \"Ask health\" row graphs the same series."
         }
+      ],
+      "anchor": "ai-providers-optional",
+      "subAnchors": [
+        "the-cli-pipeline-manager-infra-provision",
+        "per-call-limits-and-org-keys",
+        "nightly-database-backup-aws-ec2-aws-eks",
+        "assistant-surface-all-targets",
+        "the-platform-model-s-schedule-window-every-target",
+        "ask-s-schedule-window-every-target",
+        "ask-metrics-and-alerts-every-target"
       ]
     },
     {
@@ -5811,6 +5933,11 @@ export const envVariablesTopic: HelpTopic = {
               "NEXT_PUBLIC_API_REQUEST_TIMEOUT_MS",
               "30000",
               "Build-time. Abort (ms) for an ordinary API request. Positive integer"
+            ],
+            [
+              "NEXT_PUBLIC_STREAM_IDLE_TIMEOUT_MS",
+              "120000",
+              "Build-time. How long (ms) a streamed AI response (Ask, pipeline and plugin generation) may send nothing before the browser gives up with \"The assistant stopped responding\". The wait for the response to start is bounded by NEXT_PUBLIC_API_REQUEST_TIMEOUT_MS. Positive integer"
             ],
             [
               "NEXT_PUBLIC_QUERY_CACHE_STALE_MS",
@@ -5889,7 +6016,8 @@ export const envVariablesTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "frontend"
     },
     {
       "id": "cli-pipeline-manager",
@@ -5958,7 +6086,8 @@ export const envVariablesTopic: HelpTopic = {
           "type": "text",
           "content": "The CLI's per-request platform HTTP timeout comes from config.yml, not the environment: api.timeout defaults to 30000 ms and must be a positive whole number of milliseconds (anything else stops the command). Every platform call uses it — auth login, auth logout, auth pat, org export, the store-token step-up and deploy sessions included. PLATFORM_TLS_VERIFY, AI_PROVIDER / AI_MODEL and PIPELINE_MANAGER_* are documented in their own sections above."
         }
-      ]
+      ],
+      "anchor": "cli-pipeline-manager"
     },
     {
       "id": "deploy-template-settings",
@@ -6098,7 +6227,8 @@ export const envVariablesTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "deploy-template-settings"
     },
     {
       "id": "operational-tuning",
@@ -6140,9 +6270,9 @@ export const envVariablesTopic: HelpTopic = {
               "Bounded timeout for one alert-destination delivery (and for a manual test send). Minimum 1, maximum 2147483647."
             ],
             [
-              "ALERT_EMAIL_DEDUPE_TTL_MS",
+              "ALERT_DELIVERY_DEDUPE_TTL_MS",
               "600000",
-              "At-least-once dedupe window for alert email. Alertmanager retries its webhook, so an identical (alert, recipient) inside this window is suppressed. Minimum 0, maximum 2147483647."
+              "Dedupe window for alert deliveries, shared across replicas through Redis (an in-process window without it). Each (alert fingerprint, status, startsAt, destination) is delivered once inside it, so an Alertmanager retry sends only what failed, and a re-fire after a resolve (a new startsAt) is a new delivery. Minimum 0, maximum 2147483647."
             ],
             [
               "ALERT_DESTINATION_MAX_LABEL",
@@ -6935,19 +7065,9 @@ export const envVariablesTopic: HelpTopic = {
               "Model steps (tool-calling rounds) one Ask agent turn may take (1-20). With ASK_MAX_OUTPUT_TOKENS per step, this bounds what the turn's own aiCalls slot can cost; a turn that reaches it ends with what it has."
             ],
             [
-              "ASK_MODEL_PROBE_TIMEOUT_MS",
-              "2500",
-              "Timeout (min 200) for the live check GET /ask-agent/availability?probe=true makes against the self-hosted model (GET {OPENAI_COMPATIBLE_BASE_URL}/models). The AI create forms (Git URL, From prompt, plugin builder) wait on it to choose the Local model's route, so keep it short; a timeout counts as \"not responding\". At most 2147483647; a larger value refuses startup."
-            ],
-            [
               "ASK_AVAILABILITY_RATE_LIMIT_PER_MIN",
               "30",
-              "Per-user cap (min 1) on GET /ask-agent/availability, applied on top of the per-org ASK_RATE_LIMIT_PER_MIN. With ?probe=true that route reaches the self-hosted model server, so it gets a limit of its own."
-            ],
-            [
-              "ASK_MODEL_PROBE_CACHE_MS",
-              "15000",
-              "How long one live-check answer (reachable or not) is reused before the model server is asked again (min 0). Concurrent callers also share one in-flight check, so opening forms cannot flood the model server. At most 2147483647; a larger value refuses startup."
+              "Per-user cap (min 1) on GET /ask-agent/availability. The probe draws neither from the per-org ASK_RATE_LIMIT_PER_MIN (questions only) nor from apiCalls (it is a quota-exempt route)."
             ],
             [
               "ASK_DRAFT_OUTCOME_TIMEOUT_MS",
@@ -6961,6 +7081,19 @@ export const envVariablesTopic: HelpTopic = {
             ]
           ]
         }
+      ],
+      "anchor": "operational-tuning",
+      "subAnchors": [
+        "alerts-notifications",
+        "auth-sessions-audit",
+        "org-lifecycle-invitations",
+        "billing-reconciliation",
+        "compliance-1",
+        "quotas",
+        "dashboards",
+        "plugin-upload-safety",
+        "reporting-retention",
+        "service-to-service-resilience"
       ]
     }
   ],

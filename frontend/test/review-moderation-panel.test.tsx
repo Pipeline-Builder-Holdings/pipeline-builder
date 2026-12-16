@@ -166,6 +166,14 @@ describe('ReviewModerationPanel', () => {
     expect(within(item).queryAllByRole('button')).toHaveLength(0);
   });
 
+  it('offers no Release (or Remove) on a removed review: the server refuses releasing one', async () => {
+    api.listModerationReviews.mockImplementation(() => ok({ reviews: [modReview({ status: 'removed', holdReason: null, openReportCount: 1, reply: null })] }));
+    render(<ReviewModerationPanel can={canAll} />);
+    const item = await screen.findByTestId('mod-review-rv1');
+    expect(within(item).queryByRole('button', { name: /^release/i })).toBeNull();
+    expect(within(item).queryByRole('button', { name: /^remove/i })).toBeNull();
+  });
+
   it('switches to the removed queue', async () => {
     render(<ReviewModerationPanel can={canAll} />);
     await screen.findByTestId('mod-review-rv1');

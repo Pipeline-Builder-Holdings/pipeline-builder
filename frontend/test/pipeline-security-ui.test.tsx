@@ -371,6 +371,25 @@ describe('PluginUpgradePanel', () => {
   });
 });
 
+describe('PluginUpgradePanel after a failed re-preview', () => {
+  it('Apply sends (and counts) only steps the CURRENT widen setting can upgrade', async () => {
+    api.previewPluginUpgrades.mockReturnValueOnce(ok(PREVIEW));
+    api.applyPluginUpgrades.mockReturnValue(ok({ upgraded: 0, results: [{ pipelineId: 'p1', status: 'unchanged' }], releases: [], redeployRequired: false }));
+    render(<PluginUpgradePanel pipelineId="p1" canWrite />);
+    fireEvent.click(screen.getByLabelText('Widen past the pin'));
+    fireEvent.click(screen.getByRole('button', { name: 'Preview upgrades' }));
+    // Widened: both steps are drafted and selected.
+    await waitFor(() => expect(screen.getByLabelText('Upgrade deploy/lint')).toBeChecked());
+    // Widen off, and the re-preview fails: the widened preview (and its selection) stays on screen.
+    api.previewPluginUpgrades.mockReturnValueOnce(Promise.reject(new Error('boom')));
+    fireEvent.click(screen.getByLabelText('Widen past the pin'));
+    await screen.findByText('boom');
+    expect(screen.getByLabelText('Upgrade deploy/lint')).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: /apply 1 upgrade$/i }));
+    await waitFor(() => expect(api.applyPluginUpgrades).toHaveBeenCalledWith({ pipelineIds: ['p1'], widen: false, steps: ['build/scan'], redeploy: false }));
+  });
+});
+
 describe('ArtifactSecurityReportsCard', () => {
   it('lists the latest report per tool / stage with the summed counts', async () => {
     const counts = { critical: 1, high: 2, medium: 3, low: 4, kev: 1, criticalFixable: 1, highFixable: 1 };

@@ -2,21 +2,30 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { join } from 'node:path';
-import { envBool, envInt, MAX_TIMER_MS, envStr } from '@pipeline-builder/api-core';
+import { envBoolExact, envInt, MAX_TIMER_MS, envStr } from '@pipeline-builder/api-core';
+
+/** This service's identity: its service tokens, its quota reservations and its `wireServiceSecurity` name. */
+export const SERVICE_NAME = 'ask-agent';
 
 /**
  * The Ask service's env-tunable settings, in one place.
  *
- * Every value is read through api-core's `envInt` / `envStr` / `envBool` so the docs-drift
- * guard (`packages/api-core/test/env-documented.test.ts`) sees it. Plain values
- * resolve once at import time. The members declared as getters re-read the
- * environment on every access, deliberately: the schedule window and the
- * self-hosted model address are read per call (and their tests change them
- * between cases).
+ * Every value is read through api-core's `envInt` / `envStr` / `envBoolExact` so the docs-drift
+ * guard (`packages/api-core/test/env-documented.test.ts`) sees it. Values
+ * resolve once at import time. The Platform model's schedule is ai-core's
+ * (`PLATFORM_MODEL_SCHEDULE_*`).
  */
 interface AppConfig {
+  /**
+   * `ASK_AGENT_ENABLED` (exactly true|false, default true), the same setting
+   * platform serves the dashboard. False: every question route refuses with 503
+   * `ASK_DISABLED` before anything is resolved or reserved, and availability says
+   * `disabled-by-deployment`. Help topics, `/feedback`, the Bedrock proxy and
+   * `/internal/*` are unaffected. Read per access, like ai-core's switches.
+   */
+  readonly enabled: boolean;
   rateLimits: {
-    /** Ask requests per org per minute (every `/ask-agent` route). */
+    /** Ask QUESTIONS per org per minute (`POST /ask-agent`, `/stream`, `/agent/stream`). */
     askPerMin: number;
     /** `GET /ask-agent/availability` checks per user per minute. */
     availabilityPerMin: number;
@@ -39,32 +48,14 @@ interface AppConfig {
     /** Model steps (tool-calling rounds) one agent turn may take. */
     maxAgentSteps: number;
   };
-  modelProbe: {
-    /** Upper bound (ms) on one live probe of the self-hosted model. */
-    timeoutMs: number;
-    /** How long (ms) one probe answer is reused. */
-    cacheMs: number;
-    /** `OPENAI_COMPATIBLE_BASE_URL` ('' when unset). Read per call. */
-    readonly baseUrl: string;
-    /** `OPENAI_COMPATIBLE_API_KEY` ('' when unset). Read per call. */
-    readonly apiKey: string;
-  };
   /** Directory the how-to grounding corpus is loaded from. */
   docsDir: string;
-  /** The self-hosted model's scale schedule. Every member is read per call. */
-  schedule: {
-    /** `ASK_SCHEDULE_ENABLED` (any boolean spelling; an unrecognised value is reported and reads false). */
-    readonly enabled: boolean;
-    /** Scale-up cron ('' when unset). */
-    readonly up: string;
-    /** Scale-down cron ('' when unset). */
-    readonly down: string;
-    /** IANA zone the crons are read in; must match the CronJobs' `spec.timeZone`. */
-    readonly timeZone: string;
-  };
 }
 
 export const config: AppConfig = {
+  get enabled() {
+    return envBoolExact('ASK_AGENT_ENABLED', true);
+  },
   rateLimits: {
     askPerMin: envInt('ASK_RATE_LIMIT_PER_MIN', 30, { min: 1 }),
     availabilityPerMin: envInt('ASK_AVAILABILITY_RATE_LIMIT_PER_MIN', 30, { min: 1 }),
@@ -80,29 +71,5 @@ export const config: AppConfig = {
     maxTurnGenerations: envInt('ASK_MAX_TURN_GENERATIONS', 2, { min: 1, max: 10 }),
     maxAgentSteps: envInt('ASK_AGENT_MAX_STEPS', 6, { min: 1, max: 20 }),
   },
-  modelProbe: {
-    timeoutMs: envInt('ASK_MODEL_PROBE_TIMEOUT_MS', 2500, { min: 200, max: MAX_TIMER_MS }),
-    cacheMs: envInt('ASK_MODEL_PROBE_CACHE_MS', 15_000, { min: 0, max: MAX_TIMER_MS }),
-    get baseUrl() {
-      return envStr('OPENAI_COMPATIBLE_BASE_URL', '');
-    },
-    get apiKey() {
-      return envStr('OPENAI_COMPATIBLE_API_KEY', '');
-    },
-  },
   docsDir: envStr('ASK_DOCS_DIR', join(process.cwd(), 'docs')),
-  schedule: {
-    get enabled() {
-      return envBool('ASK_SCHEDULE_ENABLED', false);
-    },
-    get up() {
-      return envStr('ASK_SCHEDULE_UP', '');
-    },
-    get down() {
-      return envStr('ASK_SCHEDULE_DOWN', '');
-    },
-    get timeZone() {
-      return envStr('ASK_SCHEDULE_TIMEZONE', 'America/New_York');
-    },
-  },
 };

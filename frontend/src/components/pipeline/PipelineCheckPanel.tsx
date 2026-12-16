@@ -6,7 +6,7 @@
  * `usePipelineCheck`): the problems that would refuse the create, the
  * warnings, what the config builds, and whether its project's slot is free —
  * plus the generator's own validation warnings and the problems the tab itself
- * knows of (plugins a from-URL draft references that the org lacks).
+ * knows of (plugins an AI draft references that the org lacks).
  */
 
 import Link from 'next/link';
@@ -22,7 +22,8 @@ export type SlotStatus =
   | { kind: 'deleted'; pipelineId?: string }
   | { kind: 'collision'; pipelineId?: string; existingProject?: string };
 
-const SLOT_CODES = new Set(['PIPELINE_ALREADY_EXISTS', 'PIPELINE_PROJECT_COLLISION']);
+const COLLISION_CODE = 'PIPELINE_PROJECT_COLLISION';
+const SLOT_CODES = new Set(['PIPELINE_ALREADY_EXISTS', COLLISION_CODE]);
 
 function codeOf(f: PipelineCheckFinding): string | undefined {
   const code = f.details?.code;
@@ -32,7 +33,7 @@ function codeOf(f: PipelineCheckFinding): string | undefined {
 /** Whether the project's slot is already held, from a report. */
 export function slotStatusOf(report: PipelineValidationReport | null): SlotStatus | null {
   if (!report) return null;
-  const collision = report.problems.find((p) => codeOf(p) === 'PIPELINE_PROJECT_COLLISION');
+  const collision = report.problems.find((p) => codeOf(p) === COLLISION_CODE);
   if (collision) {
     const { pipelineId, existingProject } = collision.details ?? {};
     return {

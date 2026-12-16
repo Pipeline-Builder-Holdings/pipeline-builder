@@ -54,6 +54,12 @@ export interface ComposedSection {
   headline?: { label: string; value: number; unit?: string };
   /** Change versus the previous period, for comparable sections. */
   change?: { absolute: number; percent: number | null; direction: TrendDirection };
+  /**
+   * Observations behind this period's numbers (runs, executions, deploy attempts), when
+   * the section has a countable sample. Stored so a reader of the snapshot — the AI
+   * summary's facts, chiefly — can hedge a small sample without re-deriving it.
+   */
+  sampleSize?: number;
 }
 
 /** The frozen output of one run. */
@@ -414,6 +420,7 @@ export async function composeSnapshot(sectionIdList: readonly string[], opts: Co
       }
 
       const sample = sampleSize(current);
+      if (sample !== null) composed.sampleSize = sample;
       if (sample !== null && sample > 0 && sample < LOW_SAMPLE_THRESHOLD) {
         notes.push({
           code: 'low_sample',

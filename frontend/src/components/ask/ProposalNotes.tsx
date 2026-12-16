@@ -56,7 +56,8 @@ function Compliance({ note }: { note: ComplianceNote }) {
       </p>
       <ul className="mt-0.5 list-disc pl-5">
         {findings.slice(0, 6).map((f, i) => (
-          <li key={`${f.ruleId ?? f.ruleName ?? i}`}>{f.ruleName ? `${f.ruleName}: ` : ''}{f.message}</li>
+          // A rule can appear as both a violation and a warning, so the index keeps keys unique.
+          <li key={`${i}:${f.ruleId ?? f.ruleName ?? ''}`}>{f.ruleName ? `${f.ruleName}: ` : ''}{f.message}</li>
         ))}
       </ul>
     </div>

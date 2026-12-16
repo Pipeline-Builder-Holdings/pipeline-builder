@@ -32,6 +32,8 @@ import {
   type IdpProtocol,
   type IdpProvider,
   type SamlAttributeMapping,
+  SSO_REFUSAL_REASONS,
+  type SsoRefusalReason,
 } from '@pipeline-builder/api-core';
 import { Schema, model, type HydratedDocument, Types } from 'mongoose';
 
@@ -73,7 +75,7 @@ export interface IdpTestRecord {
   ok: boolean;
   protocol: IdpProtocol;
   /** Stable failure code when `ok` is false. */
-  reason?: string;
+  reason?: SsoRefusalReason;
   /** Who ran it. */
   actorId: string;
 }
@@ -243,7 +245,7 @@ const orgIdpConfigSchema = new Schema<OrgIdpConfigData>( {
       at: { type: Date, required: true },
       ok: { type: Boolean, required: true },
       protocol: { type: String, enum: [...IDP_PROTOCOLS], required: true },
-      reason: { type: String },
+      reason: { type: String, enum: [...SSO_REFUSAL_REASONS] },
       actorId: { type: String, required: true },
     }, { _id: false }),
   },

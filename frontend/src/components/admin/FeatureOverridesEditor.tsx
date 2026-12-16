@@ -43,7 +43,7 @@ export function FeatureOverridesEditor({
 }) {
   const [state, setState] = useState<Record<string, boolean | undefined>>(() => ({ ...initial }));
   const [savedAt, setSavedAt] = useState<number | null>(null);
-  // Granting capabilities needs a fresh password check; Save opens it.
+  // Granting capabilities is step-up gated (`PUT /users/:id/features`); Save opens it.
   const [confirming, setConfirming] = useState(false);
 
   const dirty = useMemo(() => {

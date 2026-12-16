@@ -4,7 +4,7 @@
 /** Per-org identity-provider configuration: what an administrator registers at
  *  their IdP, what a metadata document yields, and what a test connection reports. */
 
-import type { IdpProtocol, IdpProvider, SamlAttributeMapping } from '@pipeline-builder/api-core';
+import type { IdpProtocol, IdpProvider, SamlAttributeMapping, SsoRefusalReason } from '@pipeline-builder/api-core';
 
 /**
  * Everything an administrator registers AT their identity provider, computed by
@@ -45,7 +45,7 @@ export interface SsoTestReport {
   protocol: IdpProtocol;
   testedAt: string;
   /** Stable failure code, e.g. `invalid_assertion`, `domain_not_verified`. */
-  reason?: string;
+  reason?: SsoRefusalReason;
   message?: string;
   identity?: { email: string; name?: string; subject: string; issuer: string; groups: string[] };
   /** The group → role mappings that WOULD apply at sign-in. */
@@ -101,7 +101,7 @@ export interface OrgIdpConfigDto {
    *  (owners exempt). */
   ssoRequired: boolean;
   /** The last test connection against the CURRENT settings (cleared on change). */
-  lastTest?: { at: string; ok: boolean; protocol: IdpProtocol; reason?: string };
+  lastTest?: { at: string; ok: boolean; protocol: IdpProtocol; reason?: SsoRefusalReason };
   updatedAt: string;
 }
 

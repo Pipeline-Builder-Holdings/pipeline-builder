@@ -11,8 +11,7 @@ import { TabBar } from '@/components/ui/TabBar';
  *
  * Offers is a TAB rather than a page of its own because it is the same
  * audience, the same gate and the same question — what did we grant, to whom,
- * and why — for an automated granter instead of a hand-run campaign
- *.
+ * and why — for an automated granter instead of a hand-run campaign.
  */
 const TABS = [
   { id: 'admin', label: 'Overview', href: '/dashboard/admin/billing' },
@@ -25,5 +24,5 @@ const TABS = [
 export type BillingAdminTab = (typeof TABS)[number]['id'];
 
 export function BillingAdminTabs({ active }: { active: BillingAdminTab }) {
-  return <TabBar items={TABS} activeId={active} />;
+  return <TabBar items={TABS} activeId={active} ariaLabel="Billing admin views" />;
 }

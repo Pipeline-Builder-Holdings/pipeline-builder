@@ -10,6 +10,7 @@ import { SectionCard } from '@/components/ui/SectionCard';
 import { CodeBlock, EndpointChip } from '@/components/ui/CodeBlock';
 import { DataTable, type Column } from '@/components/ui/DataTable';
 import { ACCESS_KEYS_HREF } from '@/lib/security-links';
+import { helpTopicHref } from '@/components/help/section-anchor';
 
 interface ServiceRow { name: string; purpose: string; prefixes: string[] }
 
@@ -71,7 +72,7 @@ export default function ApiCatalogPage() {
           <CodeBlock className="mt-3" language="http" code="Authorization: Bearer <token>" />
           <p className="mt-3 text-sm text-fg-muted">
             Create a token on the <Link href={ACCESS_KEYS_HREF} className="action-link">Security → Access keys</Link> page. Full endpoint details are in the{' '}
-            <Link href="/dashboard/help" className="action-link">API Reference</Link>.
+            <Link href={helpTopicHref('api-reference')} className="action-link">API Reference</Link>.
           </p>
         </SectionCard>
 
@@ -93,7 +94,7 @@ export default function ApiCatalogPage() {
           <p className="text-sm text-fg-muted">
             Each service generates an OpenAPI 3.1 spec from its request schemas, served at <EndpointChip>/docs/openapi.json</EndpointChip> on the service
             (with an interactive Swagger UI at <EndpointChip>/docs</EndpointChip> in non-production deployments). Point your client generator at those specs, or
-            browse the hand-written reference in <Link href="/dashboard/help" className="action-link">Help → API Reference</Link>.
+            browse the hand-written reference in <Link href={helpTopicHref('api-reference')} className="action-link">Help → API Reference</Link>.
           </p>
         </SectionCard>
       </div>

@@ -61,6 +61,11 @@ export function connectorMove(r: Pick<PipelineRunner, 'awsAccountId' | 'accountM
   return { what: 'AWS account', short: 'account', value: r.accountMismatchId ?? '' };
 }
 
+/** Where a moved connector now answers from (its new account and region, else the recorded ones). */
+export function connectorNewLocation(r: Pick<PipelineRunner, 'awsAccountId' | 'awsHomeRegion' | 'accountMismatchId' | 'homeRegionMismatch'>): string | null {
+  return connectorSecondary({ awsAccountId: r.accountMismatchId ?? r.awsAccountId, awsHomeRegion: r.homeRegionMismatch ?? r.awsHomeRegion });
+}
+
 type WriteKind = RunnerWrite['kind'];
 type WriteOf<K extends WriteKind> = Extract<RunnerWrite, { kind: K }>;
 type Sent = { success: boolean; message?: string; data?: unknown };
@@ -120,7 +125,7 @@ const PENDING_WRITES: { [K in WriteKind]: WriteSpec<K> } = {
     action: (p) => `Accept the ${connectorMove(p.runner).what} of the account connector ${p.runner.label}`,
     details: (p) => (
       <p>
-        {p.runner.label} was set up in {connectorSecondary(p.runner)} and now answers from {connectorSecondary({ awsAccountId: p.runner.accountMismatchId ?? p.runner.awsAccountId, awsHomeRegion: p.runner.homeRegionMismatch ?? p.runner.awsHomeRegion })}.
+        {p.runner.label} was set up in {connectorSecondary(p.runner)} and now answers from {connectorNewLocation(p.runner)}.
         Accept it only if you moved or redeployed the connector there yourself: the platform then delivers to it again.
       </p>
     ),

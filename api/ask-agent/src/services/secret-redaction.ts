@@ -93,6 +93,15 @@ export interface SecretRestoreResult {
   overwrittenSecrets: string[];
   /** Secret positions the model gave a value where the current document holds none. */
   addedSecrets: string[];
+  /**
+   * Placeholders restored MORE times than their secret occurs in the current
+   * document — a copy of a secret into a second position (another step's env, a
+   * different token), which a move never produces. Every position of an
+   * over-used tag is listed.
+   */
+  duplicatedPlaceholders: string[];
+  /** Secret positions restored from a placeholder whose secret currently sits at a DIFFERENT path (a move). */
+  relocatedSecrets: string[];
 }
 
 /**
@@ -112,10 +121,17 @@ export interface SecretRestoreResult {
 export function restoreSecrets(changes: unknown, current: unknown): SecretRestoreResult {
   const byTag = new Map<string, unknown>();
   const byPath = new Map<string, unknown>();
+  // Where each tag's secret sits now: its occurrence count is the most times a
+  // placeholder for it may be restored.
+  const pathsByTag = new Map<string, Set<string>>();
   mapSecretValues(current, (secret, path) => {
     if (!isUnset(secret)) {
-      byTag.set(tagOf(secret), secret);
-      byPath.set(formatPath(path), secret);
+      const tag = tagOf(secret);
+      const at = formatPath(path);
+      byTag.set(tag, secret);
+      byPath.set(at, secret);
+      if (!pathsByTag.has(tag)) pathsByTag.set(tag, new Set());
+      pathsByTag.get(tag)!.add(at);
     }
     return secret;
   });
@@ -130,6 +146,8 @@ export function restoreSecrets(changes: unknown, current: unknown): SecretRestor
   const unknownPlaceholders: string[] = [];
   const misplacedPlaceholders: string[] = [];
   const restoredPaths = new Set<string>();
+  const restoredByTag = new Map<string, string[]>();
+  const relocatedSecrets: string[] = [];
   const restore = (v: unknown, path: Array<string | number>): unknown => {
     if (typeof v === 'string') {
       const m = PLACEHOLDER.exec(v);
@@ -142,6 +160,8 @@ export function restoreSecrets(changes: unknown, current: unknown): SecretRestor
           return v;
         }
         restoredPaths.add(at);
+        restoredByTag.set(tag, [...(restoredByTag.get(tag) ?? []), at]);
+        if (!pathsByTag.get(tag)!.has(at)) relocatedSecrets.push(at);
         return byTag.get(tag);
       }
       unknownPlaceholders.push(at);
@@ -166,5 +186,10 @@ export function restoreSecrets(changes: unknown, current: unknown): SecretRestor
     return secret;
   });
 
-  return { value, unknownPlaceholders, misplacedPlaceholders, overwrittenSecrets, addedSecrets };
+  const duplicatedPlaceholders: string[] = [];
+  for (const [tag, at] of restoredByTag) {
+    if (at.length > pathsByTag.get(tag)!.size) duplicatedPlaceholders.push(...at);
+  }
+
+  return { value, unknownPlaceholders, misplacedPlaceholders, overwrittenSecrets, addedSecrets, duplicatedPlaceholders, relocatedSecrets };
 }

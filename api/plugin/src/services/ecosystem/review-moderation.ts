@@ -27,7 +27,7 @@ import { refreshListingRating } from './stats.js';
 import { listings, publishers } from './store.js';
 
 /** How many items one queue page holds. */
-export const REVIEW_QUEUE_LIMIT = 200;
+const REVIEW_QUEUE_LIMIT = 200;
 
 
 function moderationView(

@@ -8,6 +8,7 @@
  * calls it with its own owner key; platform calls it only for `platform`.
  */
 
+import { errorMessage } from '@pipeline-builder/api-core';
 import { eq, getTableColumns, sql } from 'drizzle-orm';
 import { ORG_DATA_OWNERSHIP, type OrgDataOwner } from './org-data-ownership.js';
 import { affectedRowCount } from '../database/pg-result.js';
@@ -29,8 +30,6 @@ export interface OrgDataPurgeResult {
   /** Names of the tables that failed. Non-empty ⇒ the caller must NOT ack. */
   failed: string[];
 }
-
-const message = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 /**
  * Tombstone (`soft`) or remove (`hard`) every row `owner` holds for `orgId`.
@@ -70,7 +69,7 @@ export async function purgeOrgData(
           .where(sql`${(table as unknown as { orgId: unknown }).orgId} = ${orgId} AND deleted_at IS NULL`));
         result.tables[name] = { ok: true, rowCount: affectedRowCount(res) };
       } catch (err) {
-        result.tables[name] = { ok: false, error: message(err) };
+        result.tables[name] = { ok: false, error: errorMessage(err) };
         result.failed.push(name);
       }
     }
@@ -80,7 +79,7 @@ export async function purgeOrgData(
           .where(eq((table as unknown as { orgId: unknown }).orgId as never, orgId)));
         result.tables[name] = { ok: true, rowCount: affectedRowCount(res) };
       } catch (err) {
-        result.tables[name] = { ok: false, error: message(err) };
+        result.tables[name] = { ok: false, error: errorMessage(err) };
         result.failed.push(name);
       }
     }

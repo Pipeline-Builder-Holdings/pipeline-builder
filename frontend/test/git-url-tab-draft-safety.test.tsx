@@ -16,7 +16,7 @@
 
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import { at } from './helpers/at';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { AnyFn } from './helpers/mock-fn';
 import { mockAuthGuard } from './helpers/pageMocks';
 import { apiFn, resetApiMock } from './helpers/apiMock';
@@ -30,6 +30,7 @@ jest.mock('@/hooks/useFeatureGate', () => ({
 }));
 
 import CreatePipelineModal from '@/components/pipeline/CreatePipelineModal';
+import { platformAvailable, platformDisabled } from './helpers/aiProviderFixtures';
 
 const GENERATED = {
   project: 'web', organization: 'acme',
@@ -81,8 +82,8 @@ beforeEach(() => {
   resetApiMock();
   clearQueryCache();
   mockAuthGuard({ can: () => true });
-  apiFn('getAIProviders').mockResolvedValue({ success: true, data: { providers: [{ id: 'anthropic', name: 'Anthropic', models: [{ id: 'm1', name: 'M1' }] }], default: { provider: 'anthropic', model: 'm1', available: true, configured: false } } });
-  apiFn('getAskProviders').mockResolvedValue({ success: true, data: { providers: [] } });
+  apiFn('getAIProviders').mockResolvedValue(platformAvailable([{ id: 'm1', name: 'M1' }]));
+  apiFn('getAskProviders').mockResolvedValue(platformDisabled());
   apiFn('getOrgAIConfig').mockResolvedValue({ success: true, data: { providers: {}, aiEnabled: true } });
   apiFn('getPipelineIdentity').mockResolvedValue({ success: true, data: { organization: 'acme' } });
 });
@@ -177,6 +178,41 @@ describe('a long run can be stopped', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+});
+
+describe('a refinement replaces the missing-plugin proposal', () => {
+  it('the refined draft\'s proposal replaces the old one, and one that references none clears it', async () => {
+    apiFn('streamPipelineFromUrl').mockImplementationOnce(() => stream([
+      { type: 'analyzed', data: ANALYZED },
+      { type: 'done', data: { props: GENERATED } },
+      { type: 'checking-plugins' },
+      { type: 'missing-plugins', data: { existing: [], proposed: ['jest-runner'], refused: [] } },
+    ]));
+    renderModal();
+    fireEvent.change(await screen.findByLabelText('Git repository URL'), { target: { value: 'https://github.com/acme/web' } });
+    await waitFor(() => expect(generateButton()).toBeEnabled());
+    fireEvent.click(generateButton());
+    const proposal = await screen.findByTestId('missing-plugins-proposal');
+    expect(within(proposal).getByText('jest-runner')).toBeInTheDocument();
+
+    // The refinement references a different missing plugin: the proposal is the new draft's.
+    apiFn('streamPipelineFromPrompt').mockImplementationOnce(() => stream([
+      { type: 'done', data: { props: { ...GENERATED, stages: [{ stageName: 'Lint', steps: [{ plugin: { name: 'lint' } }] }] } } },
+      { type: 'checking-plugins' },
+      { type: 'missing-plugins', data: { existing: [], proposed: ['lint'], refused: [] } },
+    ]));
+    fireEvent.change(screen.getByLabelText('Refine'), { target: { value: 'swap the tests for a lint stage' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Refine' }));
+    await screen.findByRole('button', { name: 'Undo refinement' });
+    await waitFor(() => expect(within(screen.getByTestId('missing-plugins-proposal')).getByText('lint')).toBeInTheDocument());
+    expect(within(screen.getByTestId('missing-plugins-proposal')).queryByText('jest-runner')).not.toBeInTheDocument();
+
+    // A refinement whose draft references nothing missing leaves no stale proposal.
+    apiFn('streamPipelineFromPrompt').mockImplementationOnce(() => stream([{ type: 'done', data: { props: { ...GENERATED, stages: [] } } }]));
+    fireEvent.change(screen.getByLabelText('Refine'), { target: { value: 'drop every stage' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Refine' }));
+    await waitFor(() => expect(screen.queryByTestId('missing-plugins-proposal')).not.toBeInTheDocument());
   });
 });
 

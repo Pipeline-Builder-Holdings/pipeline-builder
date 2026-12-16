@@ -16,12 +16,9 @@
 
 import type { ReactNode } from 'react';
 import Link from 'next/link';
-import { LinkButton } from '@/components/ui/LinkButton';
-import { Lock } from 'lucide-react';
 import { Card } from '@/components/ui/Card';
 import { FilterSelect } from '@/components/ui/FilterSelect';
 import { Tooltip } from '@/components/ui/Tooltip';
-import { FEATURE_METADATA } from '@/lib/feature-flags';
 import type { DoraEnvMetrics, DoraLevel, DoraMetrics, DoraTrendPoint } from '@/lib/api/domains/reporting';
 import { StatCard } from '@/components/ui/StatCard';
 import api from '@/lib/api';
@@ -30,7 +27,8 @@ import { useFeatures } from '@/hooks/useFeatures';
 // Small shared report pieces stay in ReportHelpers — see the module note.
 import { SectionHeading, fmtDate } from './ReportHelpers';
 import { CFR_ELEVATED_PCT, SPARKLINE_MIN_BAR_PCT, SPARKLINE_ZERO_BAR_PCT } from './constants';
-import { DORA_HELP_HREF } from './report-copy';
+import { DORA_HELP_HREF } from '@/lib/pipeline-deploys';
+import { AdvancedReportingUpsell } from './AdvancedReportingUpsell';
 
 /**
  * The one-line "How these are counted" note under the DORA cards, linking to the
@@ -47,7 +45,6 @@ export function DoraCountingNote() {
   );
 }
 
-/** Format a DORA reporting window as e.g. "Jun 27 – Jul 27, 2026". Invalid dates → "". */
 /**
  * Scorecard letter-grade → badge palette (shared by ScorecardCard and the
  * org-wide ScorecardTab so the grade colors can't drift between the two views).
@@ -87,7 +84,7 @@ function windowDay(bound: string, isEnd: boolean, opts: Intl.DateTimeFormatOptio
   }
 }
 
-/** `Dec 2 – Dec 8, 2026` for a DORA window; `tz` is the reporting zone its bounds were cut in. */
+/** `Dec 2 – Dec 8, 2026` for a DORA window ('' for invalid bounds); `tz` is the reporting zone its bounds were cut in. */
 export function fmtWindow(window?: { from: string; to: string }, tz?: string): string {
   if (!window) return '';
   const fromStr = windowDay(window.from, false, { month: 'short', day: 'numeric' }, tz);
@@ -138,7 +135,6 @@ interface DoraCardProps {
   tooltip?: string;
 }
 
-/** A single DORA metric card with an optional performance-level badge + tooltip. */
 /** Shared level-badge pill for a DORA metric. Returns null for an unrated level. */
 export function DoraLevelBadge({ level, n }: { level: DoraLevel; n?: number }) {
   const badge = doraLevelBadge(level, n);
@@ -150,6 +146,7 @@ export function DoraLevelBadge({ level, n }: { level: DoraLevel; n?: number }) {
   );
 }
 
+/** A single DORA metric card with an optional performance-level badge + tooltip. */
 export function DoraCard({ label, value, sub, delta, level = null, n, tooltip }: DoraCardProps) {
   // When a tooltip is present the card becomes a focusable group so keyboard
   // and screen-reader users reach the caveat: `tabIndex` lets the shared
@@ -270,17 +267,15 @@ const SAMPLE_DORA_CARDS: { label: string; value: string; sub: string; level: Dor
 
 /**
  * Locked teaser rendered in place of the DORA section when the viewer lacks the
- * `advanced_reporting` entitlement. Shows a blurred sample of the four DORA
- * cards behind a lock + CTA that deep-links to the add-on on the billing page.
+ * `advanced_reporting` entitlement: a blurred sample of the four DORA cards.
  */
 export function DoraUpsell() {
-  const meta = FEATURE_METADATA.advanced_reporting;
   return (
-    <div>
-      <SectionHeading>DORA Metrics</SectionHeading>
-      <div className="relative overflow-hidden rounded-lg border border-default">
-        {/* Blurred, inert sample behind the overlay — decorative only. */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 p-4 blur-[3px] opacity-60 select-none pointer-events-none" aria-hidden="true">
+    <AdvancedReportingUpsell
+      heading="DORA Metrics"
+      subject="DORA metrics"
+      sample={(
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {SAMPLE_DORA_CARDS.map((c) => (
             <StatCard
               key={c.label}
@@ -292,22 +287,11 @@ export function DoraUpsell() {
             />
           ))}
         </div>
-        {/* Overlay: the real, accessible content + CTA. */}
-        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-surface/70 backdrop-blur-[1px] px-6 py-8 text-center">
-          <span className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-info-bg text-brand">
-            <Lock className="w-5 h-5" aria-hidden="true" />
-          </span>
-          <h4 className="text-base font-semibold text-fg">{meta.label} &mdash; DORA metrics</h4>
-          <p className="max-w-md text-sm text-fg-muted">
-            Track deployment frequency, change failure rate, median time to restore and measured lead time,
-            each rated against elite/high/medium/low performance bands. {meta.description}.
-          </p>
-          <LinkButton href="/dashboard/usage?tab=billing&highlight=advanced_reporting" size="sm" className="mt-1">
-            Unlock Advanced Reporting
-          </LinkButton>
-        </div>
-      </div>
-    </div>
+      )}
+    >
+      Track deployment frequency, change failure rate, median time to restore and measured lead time,
+      each rated against elite/high/medium/low performance bands.
+    </AdvancedReportingUpsell>
   );
 }
 
@@ -438,6 +422,11 @@ export function metricDelta(
   const direction = delta > 0 ? 'up' : 'down';
   const improved = better === 'higher' ? delta > 0 : delta < 0;
   return { delta, direction, tone: improved ? 'good' : 'bad' };
+}
+
+/** A delta's magnitude with its sign, e.g. "+3" / "−2" (a true minus sign; zero never reaches a chip). */
+export function signedNumber(v: number): string {
+  return `${v > 0 ? '+' : '−'}${Math.abs(v)}`;
 }
 
 const DELTA_TONE_CLASS: Record<MetricDelta['tone'], string> = {

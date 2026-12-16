@@ -52,12 +52,27 @@ function toExpiryInstant(cell: string): string | null {
   return Number.isNaN(ms) ? null : new Date(ms).toISOString();
 }
 
+type ExemptionForm = { ruleId: string; entityType: 'plugin' | 'pipeline'; entityId: string; entityName: string; reason: string };
+const EMPTY_FORM: ExemptionForm = { ruleId: '', entityType: 'plugin', entityId: '', entityName: '', reason: '' };
+
+/** CSV import: the columns every row needs, and the server's per-file row cap. */
+const REQUIRED_COLS = ['ruleId', 'entityType', 'entityId', 'reason'];
+const IMPORT_ROW_LIMIT = 500;
+/** How many offending rows an import refusal names before "and N more". */
+const ROWS_NAMED = 10;
+
+/** "row(s) 2, 5, 9 and 3 more" — the rows an import refusal points at. */
+function rowList(rows: number[]): string {
+  const more = rows.length - ROWS_NAMED;
+  return `row(s) ${rows.slice(0, ROWS_NAMED).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
+}
+
 export default function ExemptionManager({ readOnly = false, sessionReadOnly = false }: ExemptionManagerProps) {
   const canRequest = !sessionReadOnly;
   const toast = useToast();
   const [statusFilter, setStatusFilter] = useState<string>('');
   const [showForm, setShowForm] = useState(false);
-  const [form, setForm] = useState<{ ruleId: string; entityType: 'plugin' | 'pipeline'; entityId: string; entityName: string; reason: string }>({ ruleId: '', entityType: 'plugin', entityId: '', entityName: '', reason: '' });
+  const [form, setForm] = useState<ExemptionForm>(EMPTY_FORM);
   const [rejectingId, setRejectingId] = useState<string | null>(null);
   const [rejectionReason, setRejectionReason] = useState('');
   /** The exemption whose review (approve / reject) is in flight — a second
@@ -100,13 +115,15 @@ export default function ExemptionManager({ readOnly = false, sessionReadOnly = f
   );
 
   const create = useMutation({
-    fn: async (data: typeof form) => {
+    fn: async (data: ExemptionForm) => {
+      // Trimmed: the API only requires a non-empty reason, so "   " would
+      // otherwise be filed as the justification.
       const res = await api.createExemption({
-        ruleId: data.ruleId,
+        ruleId: data.ruleId.trim(),
         entityType: data.entityType,
-        entityId: data.entityId,
-        entityName: data.entityName || undefined,
-        reason: data.reason,
+        entityId: data.entityId.trim(),
+        entityName: data.entityName.trim() || undefined,
+        reason: data.reason.trim(),
       });
       if (!res.success) throw new Error(res.message || 'Failed to create exemption');
       return res;
@@ -115,15 +132,16 @@ export default function ExemptionManager({ readOnly = false, sessionReadOnly = f
     toast: { error: true },
     onSuccess: () => {
       setShowForm(false);
-      setForm({ ruleId: '', entityType: 'plugin', entityId: '', entityName: '', reason: '' });
+      setForm(EMPTY_FORM);
       toast.success('Exemption requested');
       fetchExemptions();
     },
   });
   const submitting = create.pending;
 
+  const formComplete = !!(form.ruleId.trim() && form.entityId.trim() && form.reason.trim());
   const handleCreate = async () => {
-    if (!form.ruleId || !form.entityId || !form.reason) return;
+    if (!formComplete) return;
     await create.run(form);
   };
 
@@ -145,7 +163,7 @@ export default function ExemptionManager({ readOnly = false, sessionReadOnly = f
     if (reviewingId) return;
     setReviewingId(id);
     try {
-      await api.reviewExemption(id, 'rejected', rejectionReason || undefined);
+      await api.reviewExemption(id, 'rejected', rejectionReason.trim() || undefined);
       setRejectingId(null);
       setRejectionReason('');
       toast.success('Exemption rejected');
@@ -168,8 +186,7 @@ export default function ExemptionManager({ readOnly = false, sessionReadOnly = f
   // Bulk-import exemptions from a user-uploaded CSV.
   // Required columns: ruleId, entityType, entityId, reason.
   // Optional: entityName, expiresAt (a YYYY-MM-DD day or an ISO date-time).
-  // Caps at 500 rows server-side; entityType is validated here before send.
-  const REQUIRED_COLS = ['ruleId', 'entityType', 'entityId', 'reason'];
+  // Caps at IMPORT_ROW_LIMIT rows server-side; entityType is validated here before send.
   const handleBulkImport = async (file: File) => {
     setBulkError(null);
     setBulkResult(null);
@@ -185,16 +202,16 @@ export default function ExemptionManager({ readOnly = false, sessionReadOnly = f
         setBulkError(`Missing required column(s): ${missing.join(', ')}. Required: ${REQUIRED_COLS.join(', ')}.`);
         return;
       }
-      if (parsed.rowCount > 500) {
-        setBulkError(`Row count (${parsed.rowCount}) exceeds the 500-row import limit. Split the file and retry.`);
+      if (parsed.rowCount > IMPORT_ROW_LIMIT) {
+        setBulkError(`Row count (${parsed.rowCount}) exceeds the ${IMPORT_ROW_LIMIT}-row import limit. Split the file and retry.`);
         return;
       }
 
       // entityType is VALIDATED, not coerced: coercing anything but the exact
       // string `pipeline` to `'plugin'` would turn a row saying `Pipeline` or
       // `pipeline ` (cells are not trimmed) into a PLUGIN exemption carrying the
-      // pipeline's id — reported as created, and never exempting the pipeline. Trim and case-fold, and refuse the file
-      // rather than guess.
+      // pipeline's id — reported as created, and never exempting the pipeline.
+      // Trim and case-fold, and refuse the file rather than guess.
       const badType: number[] = [];
       // expiresAt goes to `z.string().datetime()` (UTC `Z` only), so one bare
       // day or offset form failed the WHOLE file. A bare day means the END of
@@ -231,26 +248,17 @@ export default function ExemptionManager({ readOnly = false, sessionReadOnly = f
         });
 
       if (incomplete.length > 0) {
-        setBulkError(
-          `A row is missing ruleId, entityId or reason — check row(s) ${incomplete.slice(0, 10).join(', ')}`
-          + `${incomplete.length > 10 ? ` and ${incomplete.length - 10} more` : ''}. Nothing was imported.`,
-        );
+        setBulkError(`A row is missing ruleId, entityId or reason — check ${rowList(incomplete)}. Nothing was imported.`);
         return;
       }
 
       if (badType.length > 0) {
-        setBulkError(
-          `entityType must be "plugin" or "pipeline" — check row(s) ${badType.slice(0, 10).join(', ')}`
-          + `${badType.length > 10 ? ` and ${badType.length - 10} more` : ''}. Nothing was imported.`,
-        );
+        setBulkError(`entityType must be "plugin" or "pipeline" — check ${rowList(badType)}. Nothing was imported.`);
         return;
       }
 
       if (badExpiry.length > 0) {
-        setBulkError(
-          `expiresAt must be a date (YYYY-MM-DD) or an ISO date-time — check row(s) ${badExpiry.slice(0, 10).join(', ')}`
-          + `${badExpiry.length > 10 ? ` and ${badExpiry.length - 10} more` : ''}. Nothing was imported.`,
-        );
+        setBulkError(`expiresAt must be a date (YYYY-MM-DD) or an ISO date-time — check ${rowList(badExpiry)}. Nothing was imported.`);
         return;
       }
 
@@ -371,7 +379,7 @@ export default function ExemptionManager({ readOnly = false, sessionReadOnly = f
         <div className="p-4 rounded-lg border border-info-border bg-info-bg space-y-3">
           <div className="grid grid-cols-2 gap-3">
             <Input aria-label="Rule ID" placeholder="Rule ID" value={form.ruleId} onChange={e => setForm(f => ({ ...f, ruleId: e.target.value }))} />
-            <Select value={form.entityType} onChange={e => setForm(f => ({ ...f, entityType: e.target.value as 'plugin' | 'pipeline' }))}>
+            <Select aria-label="Entity type" value={form.entityType} onChange={e => setForm(f => ({ ...f, entityType: e.target.value as 'plugin' | 'pipeline' }))}>
               {RULE_TARGET_IDS.map((t) => <option key={t} value={t}>{RULE_TARGET_LABELS[t]}</option>)}
             </Select>
             <Input aria-label="Entity ID" placeholder="Entity ID" value={form.entityId} onChange={e => setForm(f => ({ ...f, entityId: e.target.value }))} />
@@ -384,7 +392,7 @@ export default function ExemptionManager({ readOnly = false, sessionReadOnly = f
               size="sm"
               onClick={handleCreate}
               loading={submitting}
-              disabled={!form.ruleId || !form.entityId || !form.reason}
+              disabled={!formComplete}
             >
               Submit Request
             </Button>
@@ -401,7 +409,7 @@ export default function ExemptionManager({ readOnly = false, sessionReadOnly = f
         <>
         <div className="space-y-2">
           {exemptions.map((ex: ComplianceExemption) => {
-            const statusColor = EXEMPTION_STATUS_META[ex.status]?.color ?? 'gray';
+            const statusMeta = EXEMPTION_STATUS_META[ex.status];
             // Only an approved exemption that has an expiry and has not lapsed
             // can be extended; anything else is a new request.
             const extendable = ex.status === 'approved' && !!ex.expiresAt && new Date(ex.expiresAt).getTime() > Date.now();
@@ -409,7 +417,7 @@ export default function ExemptionManager({ readOnly = false, sessionReadOnly = f
               <div key={ex.id} className="p-3 rounded-lg border border-default bg-surface">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
-                    <Badge color={statusColor}>{EXEMPTION_STATUS_META[ex.status]?.label ?? ex.status}</Badge>
+                    <Badge color={statusMeta.color}>{statusMeta.label}</Badge>
                     <div>
                       <div className="text-sm text-fg">{ex.entityName || ex.entityId}</div>
                       <div className="text-xs text-fg-muted">{ex.entityType} — {ex.reason.slice(0, 80)}{ex.reason.length > 80 ? '...' : ''}</div>

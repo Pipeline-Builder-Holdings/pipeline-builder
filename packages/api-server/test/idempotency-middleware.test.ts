@@ -25,6 +25,7 @@ const {
   markRequestTimedOut,
   extendIdempotencyReservation,
 } = await import('../src/api/idempotency-middleware.js');
+const { emitCounter } = await import('@pipeline-builder/api-core');
 
 function mockReq(overrides: Record<string, unknown> = {}): any {
   return {
@@ -275,7 +276,7 @@ describe('idempotencyMiddleware', () => {
     expect(nextDelete).toHaveBeenCalled();
   });
 
-  it('does NOT replay when the same key is reused with a DIFFERENT body', async () => {
+  it('refuses a key reused with a DIFFERENT body with 422 IDEMPOTENCY_KEY_REUSED, running nothing', async () => {
     const middleware = idempotencyMiddleware();
     const key = 'body-fp-' + Math.random();
 
@@ -285,13 +286,91 @@ describe('idempotencyMiddleware', () => {
     await flush();
     res1.json({ id: 'a' });
 
-    // Same key + route, different payload → distinct operation, runs the handler.
+    // Same key + route, different payload → a client bug: refused, never a second mutation.
     const req2 = mockReq({ headers: { 'idempotency-key': key }, path: '/things', body: { name: 'b' } });
     const res2 = mockRes();
     const next2 = jest.fn();
     middleware(req2, res2, next2);
     await flush();
+    expect(next2).not.toHaveBeenCalled();
+    expect(res2.status).toHaveBeenCalledWith(422);
+    expect(res2.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'IDEMPOTENCY_KEY_REUSED' }));
+  });
+
+  it('refuses a different body with 422 while the original is still in flight, too', async () => {
+    const middleware = idempotencyMiddleware();
+    const key = 'body-fp-pending-' + Math.random();
+    middleware(mockReq({ headers: { 'idempotency-key': key }, path: '/things', body: { name: 'a' } }), mockRes(), jest.fn());
+    await flush();
+
+    const res2 = mockRes();
+    const next2 = jest.fn();
+    middleware(mockReq({ headers: { 'idempotency-key': key }, path: '/things', body: { name: 'b' } }), res2, next2);
+    await flush();
+    expect(next2).not.toHaveBeenCalled();
+    expect(res2.status).toHaveBeenCalledWith(422);
+  });
+
+  it('replays the same key with the same body (key order does not matter)', async () => {
+    const middleware = idempotencyMiddleware();
+    const key = 'body-fp-same-' + Math.random();
+    const res1 = mockRes();
+    res1.statusCode = 201;
+    middleware(mockReq({ headers: { 'idempotency-key': key }, path: '/things', body: { a: 1, b: 2 } }), res1, jest.fn());
+    await flush();
+    res1.json({ id: 'x' });
+
+    const res2 = mockRes();
+    const next2 = jest.fn();
+    middleware(mockReq({ headers: { 'idempotency-key': key }, path: '/things', body: { b: 2, a: 1 } }), res2, next2);
+    await flush();
+    expect(next2).not.toHaveBeenCalled();
+    expect(res2.json).toHaveBeenCalledWith({ id: 'x' });
+  });
+
+  it('runs a different key with the same body', async () => {
+    const middleware = idempotencyMiddleware();
+    const res1 = mockRes();
+    middleware(mockReq({ headers: { 'idempotency-key': 'k-a-' + Math.random() }, path: '/things', body: { n: 1 } }), res1, jest.fn());
+    await flush();
+    res1.json({ id: 'a' });
+
+    const next2 = jest.fn();
+    middleware(mockReq({ headers: { 'idempotency-key': 'k-b-' + Math.random() }, path: '/things', body: { n: 1 } }), mockRes(), next2);
+    await flush();
     expect(next2).toHaveBeenCalled();
+  });
+
+  it('omits an over-cap body from the cache but still dedupes, replaying the status', async () => {
+    const saved = process.env.IDEMPOTENCY_MAX_BODY_BYTES;
+    process.env.IDEMPOTENCY_MAX_BODY_BYTES = '64';
+    try {
+      const store = createMemoryStore();
+      const middleware = idempotencyMiddleware({ store });
+      const key = 'big-' + Math.random();
+      const res1 = mockRes();
+      res1.statusCode = 201;
+      res1.getHeader = (name: string) => (name === 'Location' ? '/things/1' : undefined);
+      middleware(mockReq({ headers: { 'idempotency-key': key }, path: '/big' }), res1, jest.fn());
+      await flush();
+      res1.json({ data: 'x'.repeat(500) });
+      await flush();
+
+      const res2 = mockRes();
+      const next2 = jest.fn();
+      middleware(mockReq({ headers: { 'idempotency-key': key }, path: '/big' }), res2, next2);
+      await flush();
+      expect(next2).not.toHaveBeenCalled();
+      expect(res2.status).toHaveBeenCalledWith(201);
+      expect(res2.setHeader).toHaveBeenCalledWith('Idempotency-Replayed', 'body-omitted');
+      expect(res2.setHeader).toHaveBeenCalledWith('Location', '/things/1');
+      expect(res2.json).not.toHaveBeenCalled();
+      expect(res2.end).toHaveBeenCalled();
+      expect(emitCounter).toHaveBeenCalledWith('idempotency_body_omitted_total');
+    } finally {
+      if (saved === undefined) delete process.env.IDEMPOTENCY_MAX_BODY_BYTES;
+      else process.env.IDEMPOTENCY_MAX_BODY_BYTES = saved;
+    }
   });
 
   it('caches a 2xx completed via res.send (bypassing res.json) so a retry is not stuck at 409', async () => {
@@ -428,7 +507,7 @@ describe('createRedisIdempotencyStore', () => {
     };
   }
 
-  const entry = { statusCode: 201, body: { id: 'x' }, bodyKind: 'json' as const, expiresAt: Date.now() + 60000 };
+  const entry = { statusCode: 201, fingerprint: '-', body: { id: 'x' }, bodyKind: 'json' as const, expiresAt: Date.now() + 60000 };
 
   it('reserve claims a key once (SET NX); a second reserve loses', async () => {
     const store = createRedisIdempotencyStore(fakeRedis());

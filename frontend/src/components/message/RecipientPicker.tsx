@@ -52,6 +52,13 @@ interface RecipientPickerProps {
   searchTeams?: (query: string) => Promise<TeamOption[]>;
 }
 
+/** Whether `orgId` names one concrete org — not empty, the `*` broadcast or
+ *  a support alias (`aliasSet` holds the aliases lower-cased). */
+export function isConcreteOrgRecipient(orgId: string, aliasSet: ReadonlySet<string>): boolean {
+  const v = orgId.trim().toLowerCase();
+  return v !== '' && v !== '*' && !aliasSet.has(v);
+}
+
 /**
  * Two-part recipient picker for composing a message:
  *
@@ -104,11 +111,7 @@ export function RecipientPicker({
   });
 
   // Is the current recipient a CONCRETE org (eligible for per-user targeting)?
-  // Any support alias, empty, and the '*' broadcast are not.
-  const isConcreteOrg = useMemo(() => {
-    const v = recipientOrgId.trim().toLowerCase();
-    return v !== '' && v !== '*' && !aliasSet.has(v);
-  }, [recipientOrgId, aliasSet]);
+  const isConcreteOrg = useMemo(() => isConcreteOrgRecipient(recipientOrgId, aliasSet), [recipientOrgId, aliasSet]);
 
   // -- Team combobox ---------------------------------------------------------
   const team = useCombobox(setTeamText);
@@ -217,6 +220,17 @@ export function RecipientPicker({
     [onRecipientUserIdChange, user],
   );
 
+  // Typing in the user field is a new search, not an edit of the pick: drop
+  // the previous target so the "Only <name> will see this" line can never name
+  // the typed text while the send still goes to the earlier pick.
+  const handleUserInput = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      user.handleInputChange(e);
+      if (recipientUserId) onRecipientUserIdChange('');
+    },
+    [user, recipientUserId, onRecipientUserIdChange],
+  );
+
   const clearUser = useCallback(() => {
     setUserText('');
     onRecipientUserIdChange('');
@@ -285,7 +299,7 @@ export function RecipientPicker({
               ref={user.inputRef}
               type="text"
               value={userText}
-              onChange={user.handleInputChange}
+              onChange={handleUserInput}
               onFocus={() => user.setOpen(true)}
               onKeyDown={(e) => user.handleKeyDown(e, members, handleUserSelect)}
               placeholder="To a specific user (optional) — leave blank for the whole team"

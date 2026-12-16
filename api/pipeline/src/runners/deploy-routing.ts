@@ -341,14 +341,24 @@ export async function startDeploy(deps: RunnerDeps, facts: DeployPipelineFacts, 
   const { runner, region } = await chooseRunner(deps, facts, body, userId);
 
   const { deployRequestsPerHour, maxActiveDeploysPerRunner } = runnerSettings();
-  if (!(await deps.limiter.hit(`deploy:${facts.orgId.toLowerCase()}`, deployRequestsPerHour, 3_600_000, { failClosed: true }))) {
-    throw new RunnerRouteError('DEPLOY_RATE_LIMITED', `Your organization can deploy at most ${deployRequestsPerHour} pipelines per hour through runners; try again later.`, { runnerLabel: runner.label });
-  }
+  // A busy runner refuses before the hourly token is spent: nothing was queued.
   if ((await deps.store.countActiveDeploys(runner.id)) >= maxActiveDeploysPerRunner) {
     throw new RunnerRouteError('TOO_MANY_DEPLOYS', `Pipeline runner "${runner.label}" is already running ${maxActiveDeploysPerRunner} deploys; wait for one to finish.`, { runnerLabel: runner.label });
   }
+  // Counted BEFORE the source pre-check, which calls the runner: the limit protects it.
+  const limitKey = `deploy:${facts.orgId.toLowerCase()}`;
+  if (!(await deps.limiter.hit(limitKey, deployRequestsPerHour, 3_600_000, { failClosed: true }))) {
+    throw new RunnerRouteError('DEPLOY_RATE_LIMITED', `Your organization can deploy at most ${deployRequestsPerHour} pipelines per hour through runners; try again later.`, { runnerLabel: runner.label });
+  }
   // The source can be read in that account and region (a refusal throws; nothing is queued).
-  await checkDeploySource(deps, runner, facts.orgId, region, userId, facts.source);
+  // A refusal gives the hourly token back: a user fixing a source connection
+  // retries without spending the org's deploys on deploys that never queued.
+  try {
+    await checkDeploySource(deps, runner, facts.orgId, region, userId, facts.source);
+  } catch (err) {
+    await deps.limiter.refund(limitKey);
+    throw err;
+  }
 
   const deployRow = await newDeployRow(deps, facts.orgId, facts.pipelineId, {
     region, pipelineName: facts.pipelineName, stackName: facts.stackName, imageDigest: toolchain.imageDigest, toolchainRelease: toolchain.releaseVersion,

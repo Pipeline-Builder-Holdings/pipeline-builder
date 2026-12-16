@@ -60,7 +60,7 @@ const definition = (id: string, name: string) => ({
 });
 const run = (id: string, definitionId: string, periodLabel: string) => ({
   id, definitionId, periodLabel, periodStart: '', periodEnd: '', version: 1, status: 'draft',
-  leadNotes: null, aiDraft: null, failureReason: null, publishedAt: null, publishedBy: null, supersededBy: null, createdAt: '',
+  leadNotes: null, aiDraft: null, aiDraftRefusal: null, failureReason: null, publishedAt: null, publishedBy: null, supersededBy: null, createdAt: '',
 });
 
 const renderTab = () => render(
@@ -114,6 +114,24 @@ describe('StakeholderTab selection', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Delete report' })); });
     expect(deleteReportDefinition).toHaveBeenCalledWith('d1');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  // A failed read says so: "No periods have been reported yet" would tell the
+  // lead their report has never run, and a run that fails to open showed nothing.
+  it('a failed run-history read shows the error, not "no periods yet"', async () => {
+    listReportRuns.mockRejectedValue(new Error('Service unavailable'));
+    renderTab();
+    fireEvent.click(await screen.findByRole('button', { name: 'Weekly' }));
+    expect(await screen.findByText(/Service unavailable/)).toBeInTheDocument();
+    expect(screen.queryByText(/No periods have been reported yet/)).not.toBeInTheDocument();
+  });
+
+  it('a run that fails to open shows the error', async () => {
+    getReportRun.mockRejectedValue(new Error('Run read failed'));
+    renderTab();
+    fireEvent.click(await screen.findByRole('button', { name: 'Weekly' }));
+    fireEvent.click(await screen.findByRole('button', { name: '2026-W38' }));
+    expect(await screen.findByText(/Run read failed/)).toBeInTheDocument();
   });
 
   it('cancelling the delete confirm deletes nothing', async () => {

@@ -101,18 +101,15 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   // list synchronously (to dedupe and to know the id it must arm a timer for),
   // which state can't give it mid-tick, so the ref is authoritative and
   // `setToasts` simply publishes it. Every mutation below goes through
-  // `commit`: when only `addToast` wrote the ref back, a dismiss-then-toast in
-  // the same tick re-committed the list as it was BEFORE the dismiss, putting
-  // the just-removed toast back on screen.
+  // `commit`, so a dismiss-then-toast in the same tick can't re-commit a list
+  // from before the dismiss.
   const toastsRef = useRef<ToastItem[]>([]);
   const commit = useCallback((next: (prev: ToastItem[]) => ToastItem[]) => {
     toastsRef.current = next(toastsRef.current);
     setToasts(toastsRef.current);
   }, []);
   // Track every auto-dismiss timer so a manual close or provider unmount
-  // can cancel it. Without this, a closed toast's expiry timer keeps
-  // running and calls setState on an unmounted component (a leak in
-  // tests; a stale update in long-lived SPAs).
+  // can cancel it.
   const timersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   // When each running timer fires (to know what is left on pause), and — while
   // the stack is paused — the time each toast still had.
@@ -243,6 +240,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         {visible.map((t) => {
           const { Icon } = TOAST_VIEW[t.type];
           const urgent = t.type === 'error';
+          const { action } = t;
           return (
             <div
               key={t.id}
@@ -257,13 +255,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                   ×{t.count}
                 </span>
               )}
-              {t.action && (
+              {action && (
                 <button
                   type="button"
-                  onClick={() => { const run = t.action!.onClick; removeToast(t.id); run(); }}
+                  onClick={() => { removeToast(t.id); action.onClick(); }}
                   className="flex-shrink-0 text-sm font-semibold underline underline-offset-2 hover:no-underline"
                 >
-                  {t.action.label}
+                  {action.label}
                 </button>
               )}
               <button

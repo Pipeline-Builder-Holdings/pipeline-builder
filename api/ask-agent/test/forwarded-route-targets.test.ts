@@ -69,7 +69,7 @@ describe('forwarded tool calls reach a served route', () => {
       index: { size: 0, search: () => [] } as never,
       ...clients,
       emailStatus: async () => 'enabled',
-      selection: { model: { id: 'm' }, provider: 'anthropic', modelId: 'm', keySource: 'platform' } as never,
+      selection: () => ({ model: { id: 'm' }, provider: 'anthropic', modelId: 'm', keySource: 'platform' }) as never,
       defaults: {},
       orgId: 'o',
       chargeAiCall: async () => null,

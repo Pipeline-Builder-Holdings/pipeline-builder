@@ -1906,6 +1906,332 @@
     }
    },
    "description": "Field names a propose_* tool refused because they are outside its allowlist. The prompt-injection signal: a legitimate user never produces one. Alerted as AskProposalRefusedFields; the turn's ask.agent.turn audit row names the fields."
-  }
+  },
+ {
+  "id": 49,
+  "type": "row",
+  "title": "Ask health - whether people get answers",
+  "collapsed": false,
+  "gridPos": {
+   "x": 0,
+   "y": 156,
+   "w": 24,
+   "h": 1
+  },
+  "panels": []
+ },
+ {
+  "id": 50,
+  "type": "timeseries",
+  "title": "Ask turns by outcome",
+  "datasource": {
+   "type": "prometheus",
+   "uid": "${datasource}"
+  },
+  "gridPos": {
+   "x": 0,
+   "y": 157,
+   "w": 12,
+   "h": 8
+  },
+  "targets": [
+   {
+    "refId": "A",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "${datasource}"
+    },
+    "expr": "sum by (route, outcome) (rate(ai_requests_total{route=~\"agent|howto|howto-stream\"}[5m]))",
+    "legendFormat": "{{route}} {{outcome}}"
+   }
+  ],
+  "fieldConfig": {
+   "defaults": {
+    "unit": "reqps"
+   },
+   "overrides": []
+  },
+  "options": {
+   "legend": {
+    "displayMode": "list",
+    "placement": "bottom",
+    "showLegend": true
+   },
+   "tooltip": {
+    "mode": "multi",
+    "sort": "desc"
+   }
+  },
+  "description": "Ask turns per route by outcome: success, error, aborted (the reader stopped or left) scheduled_off (the Platform model outside its PLATFORM_MODEL_SCHEDULE_* window) and ask_scheduled_off (a question outside Ask's own ASK_AGENT_SCHEDULE_* window); both are supported states, not errors. AskErrorRatioHigh fires above 25% errors."
+ },
+ {
+  "id": 51,
+  "type": "timeseries",
+  "title": "AI-call quota denials",
+  "datasource": {
+   "type": "prometheus",
+   "uid": "${datasource}"
+  },
+  "gridPos": {
+   "x": 12,
+   "y": 157,
+   "w": 12,
+   "h": 8
+  },
+  "targets": [
+   {
+    "refId": "A",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "${datasource}"
+    },
+    "expr": "sum by (service) (increase(quota_denied_total{type=\"aiCalls\"}[1h]))",
+    "legendFormat": "{{service}}"
+   }
+  ],
+  "fieldConfig": {
+   "defaults": {
+    "unit": "short"
+   },
+   "overrides": []
+  },
+  "options": {
+   "legend": {
+    "displayMode": "list",
+    "placement": "bottom",
+    "showLegend": true
+   },
+   "tooltip": {
+    "mode": "multi",
+    "sort": "desc"
+   }
+  },
+  "description": "Requests refused for the aiCalls quota per hour, by the service that refused them. An Ask agent turn costs up to 3 aiCalls on a weight-1 provider (docs/quotas.md). AiCallsQuotaDenialsHigh fires above 20 an hour."
+ },
+ {
+  "id": 53,
+  "type": "timeseries",
+  "title": "Ask time to first token and retrieval",
+  "datasource": {
+   "type": "prometheus",
+   "uid": "${datasource}"
+  },
+  "gridPos": {
+   "x": 0,
+   "y": 165,
+   "w": 24,
+   "h": 8
+  },
+  "targets": [
+   {
+    "refId": "A",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "${datasource}"
+    },
+    "expr": "histogram_quantile(0.5, sum by (le) (rate(ai_ttft_seconds_bucket[30m])))",
+    "legendFormat": "TTFT p50"
+   },
+   {
+    "refId": "B",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "${datasource}"
+    },
+    "expr": "histogram_quantile(0.9, sum by (le) (rate(ai_ttft_seconds_bucket[30m])))",
+    "legendFormat": "TTFT p90"
+   },
+   {
+    "refId": "C",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "${datasource}"
+    },
+    "expr": "sum(rate(ask_retrieval_empty_total[30m]))",
+    "legendFormat": "retrieval found nothing /s"
+   },
+   {
+    "refId": "D",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "${datasource}"
+    },
+    "expr": "max(ask_docs_index_chunks)",
+    "legendFormat": "docs index chunks"
+   }
+  ],
+  "fieldConfig": {
+   "defaults": {
+    "unit": "short"
+   },
+   "overrides": []
+  },
+  "options": {
+   "legend": {
+    "displayMode": "list",
+    "placement": "bottom",
+    "showLegend": true
+   },
+   "tooltip": {
+    "mode": "multi",
+    "sort": "desc"
+   }
+  },
+  "description": "Seconds until the first streamed token (p50/p90), what a reader waits before anything appears; questions whose docs retrieval returned no chunk (the answer is ungrounded); and the size of the docs index (0 means it is empty and every answer is ungrounded)."
+ },
+ {
+  "id": 901,
+  "type": "row",
+  "title": "Stakeholder reports and compliance scans — the slow jobs, and what AI drafting produced",
+  "gridPos": {
+   "x": 0,
+   "y": 173,
+   "w": 24,
+   "h": 1
+  },
+  "collapsed": false,
+  "panels": []
+ },
+ {
+  "id": 902,
+  "type": "timeseries",
+  "title": "Report AI summaries by outcome",
+  "datasource": {
+   "type": "prometheus",
+   "uid": "${datasource}"
+  },
+  "gridPos": {
+   "x": 0,
+   "y": 174,
+   "w": 12,
+   "h": 8
+  },
+  "targets": [
+   {
+    "refId": "A",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "${datasource}"
+    },
+    "expr": "sum by (outcome, trigger) (increase(report_summary_total[1h]))",
+    "legendFormat": "{{outcome}} {{trigger}}"
+   }
+  ],
+  "fieldConfig": {
+   "defaults": {
+    "unit": "short"
+   },
+   "overrides": []
+  },
+  "options": {
+   "legend": {
+    "displayMode": "list",
+    "placement": "bottom",
+    "showLegend": true
+   },
+   "tooltip": {
+    "mode": "multi",
+    "sort": "desc"
+   }
+  },
+  "description": "One count per AI executive-summary attempt (report_summary_total), by outcome — ok, or the refusal reason — and trigger (manual or schedule). A rising `ungrounded` share means the model is restating numbers the grounding check cannot account for: a paid call with nothing to show. Alerted as ReportSummaryUngroundedHigh; prompt_version on the series says which prompt produced it."
+ },
+ {
+  "id": 903,
+  "type": "timeseries",
+  "title": "Report compose and PDF render p95",
+  "datasource": {
+   "type": "prometheus",
+   "uid": "${datasource}"
+  },
+  "gridPos": {
+   "x": 12,
+   "y": 174,
+   "w": 12,
+   "h": 8
+  },
+  "targets": [
+   {
+    "refId": "A",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "${datasource}"
+    },
+    "expr": "histogram_quantile(0.95, sum by (le, trigger) (rate(report_compose_duration_seconds_bucket[1h])))",
+    "legendFormat": "compose {{trigger}}"
+   },
+   {
+    "refId": "B",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "${datasource}"
+    },
+    "expr": "histogram_quantile(0.95, sum by (le, source) (rate(report_pdf_render_duration_seconds_bucket[1h])))",
+    "legendFormat": "pdf {{source}}"
+   }
+  ],
+  "fieldConfig": {
+   "defaults": {
+    "unit": "s"
+   },
+   "overrides": []
+  },
+  "options": {
+   "legend": {
+    "displayMode": "list",
+    "placement": "bottom",
+    "showLegend": true
+   },
+   "tooltip": {
+    "mode": "multi",
+    "sort": "desc"
+   }
+  },
+  "description": "Seconds at the 95th percentile to compose a stakeholder report (one query per section, twice) and to render one as a PDF (a Chromium pool shared by member downloads and share-link viewers). A slow section query shows up in the first; a starved pool in the second."
+ },
+ {
+  "id": 904,
+  "type": "timeseries",
+  "title": "Compliance scan duration p95",
+  "datasource": {
+   "type": "prometheus",
+   "uid": "${datasource}"
+  },
+  "gridPos": {
+   "x": 0,
+   "y": 182,
+   "w": 12,
+   "h": 8
+  },
+  "targets": [
+   {
+    "refId": "A",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "${datasource}"
+    },
+    "expr": "histogram_quantile(0.95, sum by (le, target) (rate(compliance_scan_duration_seconds_bucket[6h])))",
+    "legendFormat": "{{target}}"
+   }
+  ],
+  "fieldConfig": {
+   "defaults": {
+    "unit": "s"
+   },
+   "overrides": []
+  },
+  "options": {
+   "legend": {
+    "displayMode": "list",
+    "placement": "bottom",
+    "showLegend": true
+   },
+   "tooltip": {
+    "mode": "multi",
+    "sort": "desc"
+   }
+  },
+  "description": "Seconds at the 95th percentile for one compliance scan, by target, over completed, cancelled and failed scans alike. A tail approaching the stale-scan timeout (2h) means large orgs are about to have their scans failed as orphaned."
+ }
  ]
 }

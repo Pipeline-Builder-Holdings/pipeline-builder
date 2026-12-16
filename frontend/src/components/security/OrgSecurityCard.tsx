@@ -11,9 +11,8 @@ import { useFetch } from '@/hooks/useFetch';
 import { useFeatureGate } from '@/hooks/useFeatureGate';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
-import { formatDate } from '@/lib/format';
 import type { OrgMfaPolicy } from '@/types';
-import { ORG_MFA_SETTINGS_HREF, ORG_SSO_SETTINGS_HREF } from './SecurityPostureStrip';
+import { ORG_MFA_SETTINGS_HREF, ORG_SSO_SETTINGS_HREF, mfaRequirementLabel } from './SecurityPostureStrip';
 
 interface OrgSecurityCardProps {
   orgId: string;
@@ -31,9 +30,8 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 }
 
 function mfaRequirement(policy: OrgMfaPolicy) {
-  if (!policy.requireMfa) return <Badge color="gray">Not required</Badge>;
-  if (policy.enforced) return <Badge color="green">Required</Badge>;
-  return <Badge color="yellow">Required from {formatDate(policy.graceUntil)}</Badge>;
+  const color = !policy.requireMfa ? 'gray' : policy.enforced ? 'green' : 'yellow';
+  return <Badge color={color}>{mfaRequirementLabel(policy)}</Badge>;
 }
 
 /**

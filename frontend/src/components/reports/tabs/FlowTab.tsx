@@ -1,18 +1,16 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useMemo } from 'react';
-import { Lock } from 'lucide-react';
+import { useEffect } from 'react';
 import { Card } from '@/components/ui/Card';
-import { LinkButton } from '@/components/ui/LinkButton';
 import { StatCard } from '@/components/ui/StatCard';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
-import { FEATURE_METADATA } from '@/lib/feature-flags';
 import { useFetch } from '@/hooks/useFetch';
 import type { ApprovalWaitReport, QueueTrendPoint, QueueWaitReport } from '@/lib/api/domains/reporting-flow';
+import { AdvancedReportingUpsell } from '../AdvancedReportingUpsell';
 import { ExportCSVButton, ReportEmpty, SectionCardSkeleton, SectionHeading, StatCardSkeleton, fmtWait, periodLabel } from '../ReportHelpers';
-import { useReportBucketing, type SharedFilters, type TabDataStatus } from '../useReportData';
+import { useBucketedParams, type SharedFilters, type TabDataStatus } from '../useReportData';
 
 interface FlowTabProps {
   filters: SharedFilters;
@@ -21,34 +19,8 @@ interface FlowTabProps {
   onStatus: (status: TabDataStatus) => void;
 }
 
-
 /** Why a panel can be empty although pipelines ran: the data is new. */
 const NEW_DATA_NOTE = 'This is collected for runs after this release; earlier runs are not included.';
-
-/** The locked state, matching the DORA upsell: same lock, same CTA, same billing highlight. */
-function FlowUpsell({ title, labels, children }: { title: string; labels: string[]; children: React.ReactNode }) {
-  const meta = FEATURE_METADATA.advanced_reporting;
-  return (
-    <div>
-      <SectionHeading>{title}</SectionHeading>
-      <div className="relative overflow-hidden rounded-lg border border-default">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 p-4 blur-[3px] opacity-60 select-none pointer-events-none" aria-hidden="true">
-          {labels.map((label) => <StatCard key={label} variant="detailed" label={label} value="—" />)}
-        </div>
-        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-surface/70 backdrop-blur-[1px] px-6 py-8 text-center">
-          <span className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-info-bg text-brand">
-            <Lock className="w-5 h-5" aria-hidden="true" />
-          </span>
-          <h4 className="text-base font-semibold text-fg">{meta.label} &mdash; {title.toLowerCase()}</h4>
-          <p className="max-w-md text-sm text-fg-muted">{children} {meta.description}.</p>
-          <LinkButton href="/dashboard/usage?tab=billing&highlight=advanced_reporting" size="sm" className="mt-1">
-            Unlock Advanced Reporting
-          </LinkButton>
-        </div>
-      </div>
-    </div>
-  );
-}
 
 /** Manual approval waits (advanced). */
 export function ApprovalsPanel({ loading, data }: { loading: boolean; data: ApprovalWaitReport | null }) {
@@ -222,17 +194,7 @@ export function QueueTrendPanel({ loading, data }: { loading: boolean; data: Que
  * timezone and week start.
  */
 export function FlowTab({ filters, advancedEnabled, onStatus }: FlowTabProps) {
-  const bucketing = useReportBucketing();
-  const params = useMemo(() => ({
-    ...(filters.dateFrom ? { from: filters.dateFrom } : {}),
-    ...(filters.dateTo ? { to: filters.dateTo } : {}),
-    ...(filters.includeDescendants ? { includeDescendants: true } : {}),
-    interval: filters.interval,
-    tz: bucketing.tz,
-    ...(bucketing.weekStart ? { weekStart: bucketing.weekStart } : {}),
-  }), [filters.dateFrom, filters.dateTo, filters.includeDescendants, filters.interval, bucketing.tz, bucketing.weekStart]);
-  const key = JSON.stringify(params);
-  const ready = bucketing.ready;
+  const { params, key, ready } = useBucketedParams(filters);
   const advancedActive = advancedEnabled && ready;
 
   const queue = useFetch(
@@ -259,14 +221,14 @@ export function FlowTab({ filters, advancedEnabled, onStatus }: FlowTabProps) {
     <div className="space-y-8">
       <QueuePanel loading={loading} data={queue.data} />
       {advancedEnabled ? <QueueTrendPanel loading={loading} data={trend.data} /> : (
-        <FlowUpsell title="Queue time trend" labels={['Queue median', 'Queue p90', 'Provisioning median', 'Start to first stage']}>
+        <AdvancedReportingUpsell heading="Queue time trend" subject="queue time trend" labels={['Queue median', 'Queue p90', 'Provisioning median', 'Start to first stage']}>
           See how queue, provisioning and start-to-first-stage time move per period.
-        </FlowUpsell>
+        </AdvancedReportingUpsell>
       )}
       {advancedEnabled ? <ApprovalsPanel loading={loading} data={approvals.data} /> : (
-        <FlowUpsell title="Approval wait time" labels={['Manual approvals', 'Median wait', 'p90 wait', 'Rejected or expired']}>
+        <AdvancedReportingUpsell heading="Approval wait time" subject="approval wait time" labels={['Manual approvals', 'Median wait', 'p90 wait', 'Rejected or expired']}>
           See how long manual approvals hold pipelines, how many are rejected or expire, and which stages wait longest.
-        </FlowUpsell>
+        </AdvancedReportingUpsell>
       )}
     </div>
   );

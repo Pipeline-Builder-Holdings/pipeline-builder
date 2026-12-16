@@ -24,9 +24,9 @@ import { AccessDenied } from '@/components/ui/AccessDenied';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
 
-/** Name of the seeded dashboard we redirect to. Matches the seeder in
- * api/ops-center/src/services/dashboard-seeder.ts. */
-const TARGET_DASHBOARD_NAME = 'Audit activity';
+/** Name of the seeded dashboard we redirect to: the `name` in
+ * api/ops-center/src/observability/dashboards/audit-activity.json. */
+const TARGET_DASHBOARD_NAME = 'Audit Activity';
 
 export default function AuditActivityResolver() {
   // Admin-only (declared in page-access), matching the audit-log viewer at
@@ -44,7 +44,7 @@ export default function AuditActivityResolver() {
       const res = await api.listDashboards({ signal });
       const match = res.data?.dashboards.find((d) => d.name === TARGET_DASHBOARD_NAME);
       if (!match) {
-        throw new Error(`Could not find the seeded "${TARGET_DASHBOARD_NAME}" dashboard. Has the platform service finished its cold-start seed? Check Postgres.`);
+        throw new Error(`Could not find the seeded "${TARGET_DASHBOARD_NAME}" dashboard. Has the ops-center service finished its cold-start seed? Check Postgres.`);
       }
       return match.id;
     },

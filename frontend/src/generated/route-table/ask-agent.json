@@ -106,12 +106,9 @@
     "scopes": [],
     "audit": [],
     "quota": {
-      "metered": [
-        "apiCalls"
-      ],
-      "checked": [
-        "apiCalls"
-      ]
+      "metered": [],
+      "checked": [],
+      "exempt": true
     }
   },
   {
@@ -209,12 +206,9 @@
     "scopes": [],
     "audit": [],
     "quota": {
-      "metered": [
-        "apiCalls"
-      ],
-      "checked": [
-        "apiCalls"
-      ]
+      "metered": [],
+      "checked": [],
+      "exempt": true
     }
   },
   {
@@ -265,6 +259,26 @@
     "servicePrincipal": false,
     "dynamicAuthz": [],
     "internalCallers": [],
+    "stepUp": false,
+    "stepUpMethods": [],
+    "minAssurance": 0,
+    "conditionalGates": [],
+    "features": [],
+    "scopes": [],
+    "audit": []
+  },
+  {
+    "method": "POST",
+    "path": "/internal/bedrock/model/:modelId/:operation",
+    "auth": true,
+    "permissions": [],
+    "systemAdmin": false,
+    "servicePrincipal": true,
+    "dynamicAuthz": [],
+    "internalCallers": [
+      "message",
+      "plugin"
+    ],
     "stepUp": false,
     "stepUpMethods": [],
     "minAssurance": 0,

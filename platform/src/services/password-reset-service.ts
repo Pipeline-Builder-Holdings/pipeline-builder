@@ -30,7 +30,7 @@
  */
 
 import crypto from 'crypto';
-import { createLogger } from '@pipeline-builder/api-core';
+import { createLogger, hashToken } from '@pipeline-builder/api-core';
 import { apiKeyService } from './api-key-service.js';
 import { replacePasswordAndEndSessions } from './password-rotation.js';
 import { config } from '../config/index.js';
@@ -60,10 +60,6 @@ export interface ResetOutcome {
   email: string;
   orgId?: string;
   accessKeysRevoked: number;
-}
-
-function hashToken(raw: string): string {
-  return crypto.createHash('sha256').update(raw).digest('hex');
 }
 
 /** Mint a reset token for `email`, or say why not (see the module comment). */

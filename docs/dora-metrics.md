@@ -275,7 +275,7 @@ POST /api/reports/ingest-health
 GET  /api/reports/ingest-health
 ```
 
-Body: `{ "forwarded": <int>, "dropped": <int>, "lastEventAt": "<iso>" }`. Posted by the AWS events Lambda, using a `reporting:ingest`-scoped service-account key it exchanges per batch, with the org taken from the token identity, so the Reports UI can show flowing / stale / dropping. One row per org.
+Body: `{ "forwarded": <int>, "refused": <int>, "dropped": <int>, "lastEventAt": "<iso>" }`. Posted by the AWS events Lambda, using a `reporting:ingest`-scoped service-account key it exchanges per batch, with the org taken from the token identity, so the Reports UI can show flowing / stale / dropping. One row per org. `dropped` is the connector's DLQ depth; `refused` counts the events the ingest refused (400/413/422) since the previous accepted heartbeat, which the Lambda drops without queueing them. The Lambda posts health even when the ingest refused every event of a batch, so a connector whose events are all refused shows as **dropping** ("N events refused (dropped)"), not as stale.
 
 The `GET` is the user-facing read behind the Reports freshness strip — org-scoped, `reports:read`, not the machine scope and not `advanced_reporting`. It returns `{ health, now }`, where `health` is `null` when the org has **never** been reported on, which the UI states plainly rather than calling it stale.
 

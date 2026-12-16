@@ -159,6 +159,41 @@ export interface SharedFilters {
   systemAdmin?: boolean;
 }
 
+/** The query bag a bucketed report route takes; empty/false values are omitted. */
+interface BucketedParams {
+  from?: string;
+  to?: string;
+  includeDescendants?: boolean;
+  interval?: SharedFilters['interval'];
+  tz: string;
+  weekStart?: 'monday' | 'sunday';
+}
+
+/**
+ * The params of a time-bucketed report read, cut in the org's reporting
+ * timezone and week start, plus `key` (their identity, for a fetch's deps) and
+ * `ready` (false while the timezone is still being read — fire nothing yet).
+ * `rollup: false` drops the team rollup for a route that never takes it;
+ * `interval: false` drops the bucket size for a route that does not bucket.
+ */
+export function useBucketedParams(
+  filters: SharedFilters,
+  { rollup = true, interval = true }: { rollup?: boolean; interval?: boolean } = {},
+) {
+  const { ready, tz, weekStart } = useReportBucketing();
+  const { dateFrom, dateTo, includeDescendants } = filters;
+  const size = interval ? filters.interval : undefined;
+  const params = useMemo<BucketedParams>(() => ({
+    ...(dateFrom ? { from: dateFrom } : {}),
+    ...(dateTo ? { to: dateTo } : {}),
+    ...(rollup && includeDescendants ? { includeDescendants: true } : {}),
+    ...(size ? { interval: size } : {}),
+    tz,
+    ...(weekStart ? { weekStart } : {}),
+  }), [dateFrom, dateTo, rollup, includeDescendants, size, tz, weekStart]);
+  return { params, key: JSON.stringify(params), ready, tz };
+}
+
 /** The `{from,to,tz,includeDescendants}` query bag, omitting empty/false values. */
 interface RangeParams { from?: string; to?: string; tz?: string; includeDescendants?: boolean }
 
@@ -175,6 +210,24 @@ function rangeParamsOf({ dateFrom, dateTo, includeDescendants }: SharedFilters, 
   if (dateFrom || dateTo) p.tz = tz;
   if (includeDescendants) p.includeDescendants = true;
   return p;
+}
+
+/**
+ * The tab's range params, and whether they are final. A bound carries `tz`, and
+ * `tz` is the browser's guess until the policy read lands — so a ranged read
+ * waits for it, firing once in the org zone instead of twice (the first in the
+ * wrong zone). Without a bound nothing depends on the zone and it never waits.
+ */
+function useRange(filters: SharedFilters) {
+  const { ready: bucketReady, ...bucket } = useReportBucketing();
+  const range = rangeParamsOf(filters, bucket.tz);
+  const key = JSON.stringify(range);
+  return {
+    bucket, bucketReady, range, key,
+    /** The identity of a bucketed read: the range, the bucket size and the bucketing. */
+    bucketKey: `${key}|${filters.interval}|${JSON.stringify(bucket)}`,
+    rangeReady: bucketReady || !range.tz,
+  };
 }
 
 export interface TabDataStatus {
@@ -205,10 +258,11 @@ function useSlice<T>(active: boolean, key: string, run: (signal: AbortSignal) =>
  * ("Build duration: Internal server error"): a bare server message cannot say
  * which panel of the tab failed.
  */
-function useTabStatus(named: Readonly<Record<string, SliceStatus>>): TabDataStatus {
+function useTabStatus(named: Readonly<Record<string, SliceStatus>>, waiting = false): TabDataStatus {
   const entries = Object.entries(named);
   const slices = entries.map(([, s]) => s);
-  const loading = slices.some((s) => s.loading);
+  // Still waiting on the reporting timezone counts as loading, not as "no data".
+  const loading = waiting || slices.some((s) => s.loading);
   const failedEntry = entries.find(([, s]) => s.error);
   // The individual refetches are stable, so this list — and so `refetch` — is
   // too, which matters: tabs report it up through an effect keyed on its identity.
@@ -249,17 +303,15 @@ export interface PipelinesDataOptions {
 }
 
 export function usePipelinesData(subTab: PipelineSubTab, filters: SharedFilters, options: PipelinesDataOptions = {}): PipelinesData {
-  const { ready: bucketReady, ...bucket } = useReportBucketing();
-  const range = rangeParamsOf(filters, bucket.tz);
-  const key = JSON.stringify(range);
+  const { bucket, bucketReady, range, key, bucketKey, rangeReady } = useRange(filters);
   const { interval } = filters;
   const overview = subTab === 'overview';
-  const performance = subTab === 'performance';
-  const failures = subTab === 'failures';
+  const performance = subTab === 'performance' && rangeReady;
+  const failures = subTab === 'failures' && rangeReady;
 
   // Execution counts are shared with the executions page / DORA tab via the cache.
-  const exec = useQuery(!failures ? queries.executionCount(range) : null);
-  const timeline = useSlice(overview && bucketReady, `${key}|${interval}|${JSON.stringify(bucket)}`, async (signal) =>
+  const exec = useQuery(subTab !== 'failures' && rangeReady ? queries.executionCount(range) : null);
+  const timeline = useSlice(overview && bucketReady, bucketKey, async (signal) =>
     (await api.getSuccessRate({ interval, ...range, ...bucket }, { signal })).data?.timeline ?? []);
   const durations = useSlice(performance, key, async (signal) =>
     (await api.getPipelineDuration(range, { signal })).data?.pipelines ?? []);
@@ -277,7 +329,7 @@ export function usePipelinesData(subTab: PipelineSubTab, filters: SharedFilters,
   const flakyStages = useSlice(failures, key, async (signal) =>
     (await api.getFlakyStages({ limit: 25, ...range }, { signal })).data?.stages ?? []);
   // Bucketed like the other trends: wait for the org's reporting timezone.
-  const flakyTrend = useSlice(failures && !!options.advancedReporting && bucketReady, `${key}|${interval}|${JSON.stringify(bucket)}`, (signal) =>
+  const flakyTrend = useSlice(failures && !!options.advancedReporting && bucketReady, bucketKey, (signal) =>
     api.getFlakyStageTrend({ interval, ...range, ...bucket }, { signal }));
 
   const status = useTabStatus({
@@ -291,7 +343,7 @@ export function usePipelinesData(subTab: PipelineSubTab, filters: SharedFilters,
     'Error categories': errorCategories,
     'Flaky stages': flakyStages,
     'Flaky stage trend': quiet(flakyTrend),
-  });
+  }, !rangeReady);
 
   return {
     executions: exec.data?.data?.pipelines ?? [],
@@ -341,24 +393,22 @@ export function joinPluginRuntime(
 export function usePluginsData(subTab: PluginSubTab, filters: SharedFilters): PluginsData {
   // Build reports are rollup-aware; the inventory reports (summary /
   // distribution / versions) are single-org by design and take no range.
-  const { ready: bucketReady, ...bucket } = useReportBucketing();
-  const range = rangeParamsOf(filters, bucket.tz);
-  const key = JSON.stringify(range);
+  const { bucket, bucketReady, range, key, bucketKey, rangeReady } = useRange(filters);
   const { interval } = filters;
   const overview = subTab === 'overview';
-  const builds = subTab === 'builds';
+  const builds = subTab === 'builds' && rangeReady;
 
   const summary = useSlice(overview, '', async (signal) =>
     (await api.getPluginSummary({ signal })).data?.summary ?? null);
   const distribution = useSlice(overview, '', async (signal) =>
     (await api.getPluginDistribution({ signal })).data?.distribution ?? []);
-  const buildTimeline = useSlice(builds && bucketReady, `${key}|${interval}|${JSON.stringify(bucket)}`, async (signal) =>
+  const buildTimeline = useSlice(builds && bucketReady, bucketKey, async (signal) =>
     (await api.getBuildSuccessRate({ interval, ...range, ...bucket }, { signal })).data?.timeline ?? []);
   const buildDurations = useSlice(builds, key, async (signal) =>
     (await api.getBuildDuration(range, { signal })).data?.plugins ?? []);
   const buildFailures = useSlice(builds && !!filters.systemAdmin, key, async (signal) =>
     (await api.getBuildFailures({ limit: 10, ...range }, { signal })).data?.failures ?? []);
-  const runtime = useSlice(subTab === 'runs', key, async (signal) => {
+  const runtime = useSlice(subTab === 'runs' && rangeReady, key, async (signal) => {
     const [rates, durations] = await Promise.all([
       api.getPluginRuntimeSuccessRate(range, { signal }),
       api.getPluginRuntimeDuration(range, { signal }),
@@ -376,7 +426,7 @@ export function usePluginsData(subTab: PluginSubTab, filters: SharedFilters): Pl
     'Build failures': buildFailures,
     'Plugin runs': runtime,
     'Plugin versions': versions,
-  });
+  }, !rangeReady && (subTab === 'builds' || subTab === 'runs'));
 
   return {
     pluginSummary: summary.data ?? null,
@@ -414,10 +464,10 @@ export interface DoraData extends TabDataStatus {
 }
 
 export function useDoraData(filters: DoraFilters): DoraData {
-  const { interval, enabled, pipelineId, environmentApplied } = filters;
-  const { ready: bucketReady, ...bucket } = useReportBucketing();
-  const range = rangeParamsOf(filters, bucket.tz);
-  const key = JSON.stringify(range);
+  const { interval, pipelineId, environmentApplied } = filters;
+  const { bucket, bucketReady, range, key, bucketKey, rangeReady } = useRange(filters);
+  // Ranged reads wait for the reporting timezone (see useRange).
+  const enabled = filters.enabled && rangeReady;
   const scope: { pipelineId?: string; environment?: string } = {};
   if (pipelineId) scope.pipelineId = pipelineId;
   if (environmentApplied.trim()) scope.environment = environmentApplied.trim();
@@ -430,12 +480,12 @@ export function useDoraData(filters: DoraFilters): DoraData {
   // pointless 403), and there is nothing to load.
   const dora = useSlice(enabled, scopeKey, async (signal) =>
     (await api.getDora({ ...range, ...scope }, { signal })) ?? null);
-  const doraTrend = useSlice(enabled && bucketReady, `${scopeKey}|${interval}|${JSON.stringify(bucket)}`, (signal) =>
+  const doraTrend = useSlice(enabled && bucketReady, `${bucketKey}|${JSON.stringify(scope)}`, (signal) =>
     api.getDoraTrend({ interval, ...range, ...scope, ...bucket }, { signal }));
   const exec = useQuery(enabled ? queries.executionCount(range) : null);
   // The rest are best-effort pickers / aux panels: a failure leaves them empty
   // rather than raising the shared banner.
-  const pipelines = useQuery(enabled ? queries.listPipelines({ limit: '200' }) : null);
+  const pipelines = useQuery(filters.enabled ? queries.listPipelines({ limit: '200' }) : null);
   const environments = useSlice(enabled, key, async (signal) =>
     (await api.getReportEnvironments(range, { signal })).data?.environments ?? []);
   const deployments = useSlice(scoped, `${key}|${pipelineId}`, async (signal) =>
@@ -451,7 +501,7 @@ export function useDoraData(filters: DoraFilters): DoraData {
     Environments: quiet(environments),
     Deployments: quiet(deployments),
     'Build health': quiet(buildHealth),
-  });
+  }, filters.enabled && !rangeReady);
 
   const pipelineRows = pipelines.data?.data?.pipelines;
   const pipelineOptions = useMemo(

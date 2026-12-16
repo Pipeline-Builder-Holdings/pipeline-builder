@@ -9,6 +9,7 @@ import {
   RUNTIME_CHECK_VERDICTS,
   type RuntimeCheckResult,
   type RuntimeCheckStep,
+  type RuntimeCheckVerdict,
   type StepManifestEntry,
 } from '@pipeline-builder/pipeline-core';
 import { Command } from 'commander';
@@ -72,13 +73,17 @@ export async function runtimeCheck(client: ApiClient, pipelineId: string, steps:
   return { verdict: body.verdict, steps: Array.isArray(body.steps) ? body.steps : [] };
 }
 
-const VERDICT_STYLE: Record<string, (s: string) => string> = {
+const VERDICT_STYLE = {
   ok: (t) => t,
   info: cyan,
   warning: yellow,
   error: red,
   critical: (t) => bold(red(t)),
-};
+} satisfies Record<RuntimeCheckVerdict, (s: string) => string>;
+
+/** A reason's severity is free text from the server: an unknown one prints as a warning. */
+const severityStyle = (sev: string): ((s: string) => string) =>
+  (Object.hasOwn(VERDICT_STYLE, sev) ? VERDICT_STYLE[sev as RuntimeCheckVerdict] : yellow);
 
 /**
  * Print a run-time check result. `--json` prints the result and NOTHING else on
@@ -90,12 +95,12 @@ export function printVerdict(result: RuntimeCheckResult, json: boolean): void {
     console.log(JSON.stringify(result, null, 2));
     return;
   }
-  printSection(`Verdict: ${VERDICT_STYLE[result.verdict]!(result.verdict.toUpperCase())}`);
+  printSection(`Verdict: ${VERDICT_STYLE[result.verdict](result.verdict.toUpperCase())}`);
   for (const step of result.steps) {
     if (step.verdict === 'ok') continue;
     for (const reason of step.reasons) {
       const sev = reason.severity ?? step.verdict;
-      const tag = (VERDICT_STYLE[sev] ?? yellow)(`[${sev.toUpperCase()}]`);
+      const tag = severityStyle(sev)(`[${sev.toUpperCase()}]`);
       console.log(`  ${tag} ${step.stepKey} (${step.imageDigest.slice(0, 19)}…) ${reason.code}: ${reason.message}`);
     }
   }

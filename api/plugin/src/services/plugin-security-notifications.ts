@@ -85,13 +85,13 @@ import { DAY_MS } from '../helpers/time.js';
 const logger = createLogger('plugin-security-notifications');
 
 /** How long an external-address confirmation link stays valid. */
-export const CONFIRM_TTL_MS = DAY_MS;
+const CONFIRM_TTL_MS = DAY_MS;
 /** At most this many chosen recipients (the relay's `org_members` cap). */
-export const MAX_TARGET_USERS = 100;
+const MAX_TARGET_USERS = 100;
 /** How long a notified (version, CVE) pair is remembered for N31 dedupe. */
-export const N31_DEDUPE_TTL_MS = 180 * DAY_MS;
+const N31_DEDUPE_TTL_MS = 180 * DAY_MS;
 /** How long a (pipeline, version) block is remembered for N32 dedupe. */
-export const N32_DEDUPE_TTL_MS = DAY_MS;
+const N32_DEDUPE_TTL_MS = DAY_MS;
 
 const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex');
@@ -249,7 +249,7 @@ async function externalEmailOf(prefs: SecurityPrefs): Promise<string | null> {
 }
 
 /** The org's VERIFIED external address, or null (unverified addresses never receive notices). */
-export async function verifiedExternalEmail(prefs: SecurityPrefs): Promise<string | null> {
+async function verifiedExternalEmail(prefs: SecurityPrefs): Promise<string | null> {
   return prefs.externalEmailVerifiedAt ? externalEmailOf(prefs) : null;
 }
 
@@ -281,7 +281,7 @@ function redactedWebhookUrl(url: string): string | null {
  * settings (`canEdit` = `org_settings:write`) gets it in full; everyone else
  * sees its host (`https://host/…`).
  */
-export async function toApiPrefs(prefs: SecurityPrefs, canEdit: boolean) {
+async function toApiPrefs(prefs: SecurityPrefs, canEdit: boolean) {
   const email = await externalEmailOf(prefs);
   return {
     recipientMode: prefs.recipientMode,

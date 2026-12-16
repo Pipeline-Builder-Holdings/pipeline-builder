@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Ban, Megaphone, Play, ShieldAlert, Undo2 } from 'lucide-react';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
 import { AccessDenied } from '@/components/ui/AccessDenied';
@@ -18,7 +18,8 @@ import { useToast } from '@/components/ui/Toast';
 import { useMutation } from '@/hooks/useMutation';
 import { formatError } from '@/lib/constants';
 import api from '@/lib/api';
-import type { AdminOffer, AdminOfferSummary, OfferExclusion, OfferLiftArm } from '@/types';
+import type { AdminOffer, AdminOfferPage, AdminOfferSummary, OfferExclusion, OfferLiftArm } from '@/types';
+import { formatDateTime } from '@/lib/format';
 
 /**
  * What the expansion-offers agent has been doing.
@@ -42,7 +43,15 @@ export default function AdminOffersPage() {
   const canManage = can('subscriptions:manage');
   const toast = useToast();
 
+  /** The fleet-wide totals: read once per visit (and after an action), never per filter. */
   const [summary, setSummary] = useState<AdminOfferSummary | null>(null);
+  /** One filtered page of decisions. */
+  const [page, setPage] = useState<AdminOfferPage | null>(null);
+  /** The account filter as typed, and as last applied. */
+  const [orgFilter, setOrgFilter] = useState('');
+  // A ref, not state: `load` re-reads with the applied filter without being
+  // rebuilt (and so re-fetching the totals) whenever the filter changes.
+  const appliedOrg = useRef('');
   const [exclusions, setExclusions] = useState<OfferExclusion[]>([]);
   // The server pages this list; when it holds more than one page, say so rather
   // than present the newest page as the whole veto list.
@@ -63,10 +72,15 @@ export default function AdminOffersPage() {
   const load = useCallback(async () => {
     if (!isAuthenticated || !canRead) return;
     try {
-      const [offers, list] = await Promise.all([api.listAdminOffers({ limit: 50 }), api.listOfferExclusions()]);
+      const [offers, totals, list] = await Promise.all([
+        api.listAdminOffers({ limit: 50, ...(appliedOrg.current ? { orgId: appliedOrg.current } : {}) }),
+        api.getAdminOfferSummary(),
+        api.listOfferExclusions(),
+      ]);
       // A response without a body is a failed read, not an endless "loading".
-      if (!offers.data) throw new Error('Could not load offer decisions');
-      setSummary(offers.data);
+      if (!offers.data || !totals.data) throw new Error('Could not load offer decisions');
+      setPage(offers.data);
+      setSummary(totals.data);
       setExclusions(list.data?.exclusions ?? []);
       setExclusionsTotal(list.data?.total ?? 0);
       setError(null);
@@ -78,6 +92,20 @@ export default function AdminOffersPage() {
   }, [isAuthenticated, canRead]);
 
   useEffect(() => { void load(); }, [load]);
+
+  /** Re-read the decisions for one account (or all), leaving the totals alone. */
+  const applyFilter = async () => {
+    const orgId = orgFilter.trim().toLowerCase();
+    appliedOrg.current = orgId;
+    try {
+      const offers = await api.listAdminOffers({ limit: 50, ...(orgId ? { orgId } : {}) });
+      if (!offers.data) throw new Error('Could not load offer decisions');
+      setPage(offers.data);
+      setError(null);
+    } catch (err) {
+      setError(formatError(err, 'Could not load offer decisions'));
+    }
+  };
 
   const excludeM = useMutation({
     fn: () => api.setOfferExclusion(excludeOrg.trim(), excludeReason.trim()),
@@ -147,7 +175,7 @@ export default function AdminOffersPage() {
     { id: 'source', header: 'Source', render: (r) => r.source },
     { id: 'holdout', header: 'Holdout', render: (r) => (r.holdout ? 'yes' : '') },
     { id: 'rationale', header: 'Signals', render: (r) => <span className="text-xs text-fg-muted">{r.rationale.join(', ') || '—'}</span> },
-    { id: 'createdAt', header: 'Decided', render: (r) => new Date(r.createdAt).toLocaleString() },
+    { id: 'createdAt', header: 'Decided', render: (r) => formatDateTime(r.createdAt) },
   ];
 
   if (accessDenied) return <AccessDenied denial={accessDenied} />;
@@ -189,6 +217,11 @@ export default function AdminOffersPage() {
               <p className="mt-3 text-xs text-fg-subtle">
                 {summary.counts.holdout} in the measurement holdout — never offered to, so the lift
                 calculation has a control group.
+              </p>
+              <p className="mt-1 text-xs text-fg-subtle">
+                <span data-testid="offers-degraded-signal">{summary.counts.sentWithDegradedSignal}</span> sent while the
+                frustration read was unavailable (model down or over its hourly cap), so the
+                &ldquo;never sell to an unhappy customer&rdquo; check did not run for them.
               </p>
             </Card>
             <Card>
@@ -330,12 +363,27 @@ export default function AdminOffersPage() {
           Every outcome is a row, refusals included — that is what makes &ldquo;why did this account get
           this?&rdquo; answerable without re-running a rule set that has since changed.
         </p>
+        <form
+          className="mt-3 flex gap-2"
+          onSubmit={(e) => { e.preventDefault(); void applyFilter(); }}
+        >
+          <Input
+            placeholder="Account (root org) id"
+            value={orgFilter}
+            onChange={(e) => setOrgFilter(e.target.value)}
+            aria-label="Filter decisions by account id"
+          />
+          <Button size="sm" variant="secondary" type="submit">Filter</Button>
+        </form>
+        {page && page.total > page.offers.length && (
+          <p className="mt-2 text-xs text-fg-subtle">Showing the newest {page.offers.length} of {page.total} decisions.</p>
+        )}
         <div className="mt-3">
           <DataTable
             columns={columns}
-            data={summary?.offers ?? []}
+            data={page?.offers ?? []}
             isLoading={!loaded}
-            loadFailed={summary === null}
+            loadFailed={page === null}
             getRowKey={(r) => r.id}
             emptyState={{
               icon: Megaphone,

@@ -37,6 +37,7 @@ jest.unstable_mockModule('../src/database/tenancy.js', () => ({
   runWithTenantContext: <T>(_ctx: unknown, fn: () => T) => fn(),
   getTenantContext: () => undefined,
   tenantContext: { run: <T>(_ctx: unknown, fn: () => T) => fn(), getStore: () => undefined },
+  runAsSysadminRead: <T>(fn: () => T) => fn(),
 }));
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock());
 

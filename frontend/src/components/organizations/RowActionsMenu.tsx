@@ -22,7 +22,7 @@ export function RowActionsMenu({
   /**
    * `orgs:manage` — the org LIFECYCLE (re-tier, delete). Not what opens this
    * page: that is `orgs:read`, which four of the five job Roles hold WITHOUT
-   * the manage half, so both items used to answer 403 for a Platform Observer.
+   * the manage half.
    */
   canManage: boolean;
   /** `platform:read` — what `GET /organization/:id/namespace` requires (a

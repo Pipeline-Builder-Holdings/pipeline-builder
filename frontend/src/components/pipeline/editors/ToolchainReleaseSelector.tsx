@@ -14,6 +14,7 @@ import {
 } from '@/lib/toolchain';
 import { toolchainReleaseList, type ToolchainReleaseRow } from '@/lib/toolchain-release-list';
 import type { ToolchainEligibleView, ToolchainOrgDefaultView } from '@/types/toolchain';
+import { useResetOnChange } from '@/hooks/useResetOnChange';
 
 interface Props {
   /** The pinned release, or `''` to follow the default (no `props.toolchain`). */
@@ -43,12 +44,10 @@ export default function ToolchainReleaseSelector({ value, onChange, disabled }: 
   const [announcement, setAnnouncement] = useState('');
   // The releases are the ACTIVE org's: re-read on an org switch, and start collapsed again.
   const orgId = useAuth().user?.organizationId;
-  const [seededFor, setSeededFor] = useState(orgId);
-  if (seededFor !== orgId) {
-    setSeededFor(orgId);
+  useResetOnChange(orgId, () => {
     setShowOlder(false);
     setAnnouncement('');
-  }
+  });
   const read = useFetch(async (signal): Promise<{ view: ToolchainOrgDefaultView | null; eligible: ToolchainEligibleView | null }> => {
     const [viewRes, eligibleRes] = await Promise.all([
       api.getToolchainOrgDefault({ signal }),

@@ -30,6 +30,7 @@
 import { useEffect, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
+import { hasPermission } from '@/lib/auth-helpers';
 import { useFeatureGate } from '@/hooks/useFeatureGate';
 import { useFetch } from '@/hooks/useFetch';
 import { AccessDenied } from '@/components/ui/AccessDenied';
@@ -48,7 +49,7 @@ import { formatError } from '@/lib/constants';
 import type { OrgIdpConfigDto } from '@/types';
 
 export default function OrgSsoSettingsPage() {
-  const { accessDenied, isReady, user, isReadOnly, can } = useAuthGuard();
+  const { accessDenied, isReady, user, isReadOnly } = useAuthGuard();
   // Superadmins hold every entitlement; `useFeatureGate` applies that bypass,
   // mirroring the nav, so the link and this page can't disagree.
   const ssoGate = useFeatureGate('sso');
@@ -112,8 +113,11 @@ export default function OrgSsoSettingsPage() {
             />
             {/* Group → role mapping is governed by `roles:manage`, not `org_idp:write`:
                 it grants roles, so an org can delegate the login connection and
-                the role policy to different people. The API enforces the same. */}
-            {can('roles:manage') && (
+                the role policy to different people. The API enforces the same.
+                VISIBILITY rides the raw permission (as on Settings): `can()` is
+                false for any mutation under read-only impersonation, which hid
+                the card instead of showing it disabled. */}
+            {hasPermission(user, 'roles:manage') && (
               <SsoGroupMappings
                 orgId={orgId}
                 provider={idpConfig?.provider ?? null}
@@ -125,7 +129,7 @@ export default function OrgSsoSettingsPage() {
                 control is a MACHINE CREDENTIAL, so it is gated on the capability
                 that governs those (`service_accounts:manage`) rather than on
                 `org_idp:write`. The API enforces the same split. */}
-            {can('service_accounts:manage') && (
+            {hasPermission(user, 'service_accounts:manage') && (
               <ScimProvisioning orgId={orgId} readOnly={isReadOnly} />
             )}
             {idpConfig && (

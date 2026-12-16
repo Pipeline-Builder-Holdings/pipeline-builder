@@ -78,7 +78,7 @@ import { RELAY_RECIPIENT_CHUNK } from './ecosystem/util.js';
 const logger = createLogger('remediation-notices');
 
 /** How long a sent remediation notice is remembered for dedupe. */
-export const REMEDIATION_NOTICE_DEDUPE_TTL_MS = 90 * DAY_MS;
+const REMEDIATION_NOTICE_DEDUPE_TTL_MS = 90 * DAY_MS;
 /** At most this many findings are listed in one notice (the rest are counted). */
 export const NOTICE_FINDINGS_MAX = 25;
 
@@ -154,7 +154,7 @@ export function remediationNoticesEnabled(): boolean {
 }
 
 /** The remediation card on the plugins page. */
-export const remediationUrl = (remediationId: string): string =>
+const remediationUrl = (remediationId: string): string =>
   `${frontendBaseUrl()}/dashboard/plugins?tab=security&section=remediations&remediation=${encodeURIComponent(remediationId)}`;
 
 const sha = (s: string): string => createHash('sha256').update(s).digest('hex');

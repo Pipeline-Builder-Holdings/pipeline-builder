@@ -36,8 +36,13 @@ process.env.QUOTA_INCREMENT_FLUSH_MS = '0';
 // The handler's only dependency: a spy proves whether the route was reached.
 const mockGetAvailableProviders = jest.fn<AnyFn>(() => [{ id: 'anthropic', name: 'Anthropic', models: [] }]);
 jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipeline-builder/ai-core', {
-  // GET /providers reports the operator's default (AI_DEFAULT_PROVIDER); none here.
+  // Where ask-agent mounts the Bedrock proxy (app-routes reads it at mount).
+  BEDROCK_PROXY_PREFIX: '/internal/bedrock',
+  // Ask's own window: always on here (its behaviour is ai-core's schedule suite).
+  askWindow: jest.fn(() => ({ state: 'always-on', message: null, resumesAt: null, closesAt: null })),
+  // GET /providers reports the Platform model default (none here) and its window.
   platformDefault: jest.fn(() => null),
+  platformModelWindow: jest.fn(() => ({ state: 'disabled', message: 'm', resumesAt: null, closesAt: null })),
   getAvailableProviders: mockGetAvailableProviders,
   // Read at load by internal-http (the delegated-generation timeout).
   AI_REQUEST_TIMEOUT_MS: 120_000,
@@ -125,25 +130,57 @@ async function waitForMeteredUnits(expected: number, timeoutMs = 3000): Promise<
 /** Long enough for a `finish` listener (and an unbatched send) to have run. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
 
+/** A metered route that reaches no model and no peer: a help-search miss. */
+async function postFeedback() {
+  const res = await fetch(`${baseUrl}/ask-agent/feedback`, {
+    method: 'POST',
+    headers: { 'authorization': `Bearer ${userToken()}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ kind: 'help-search-miss' }),
+  });
+  return { status: res.status, json: await res.json() as any };
+}
+
 describe('ask-agent apiCalls quota at runtime', () => {
   it('refuses an org at its apiCalls limit with 429 QUOTA_EXCEEDED before the handler runs', async () => {
     usage.used = usage.limit;
 
-    const res = await getProviders();
+    const res = await postFeedback();
 
     expect(res.status).toBe(429);
     expect(res.json.code).toBe('QUOTA_EXCEEDED');
     expect(quotaService.check).toHaveBeenCalledWith(ORG, 'apiCalls', expect.any(String));
-    expect(mockGetAvailableProviders).not.toHaveBeenCalled();
     await settle();
     expect(meteredUnits()).toBe(0);
   });
 
   it('serves an org under its limit and meters one apiCall for it', async () => {
-    const res = await getProviders();
+    const res = await postFeedback();
 
     expect(res.status).toBe(200);
-    expect(mockGetAvailableProviders).toHaveBeenCalled();
     expect(await waitForMeteredUnits(1)).toBe(1);
+  });
+});
+
+describe('the panel\'s configuration probe is neither billed nor counted against the org\'s Ask (LLM) limit', () => {
+  it('GET /providers is served to an org at its apiCalls limit, and meters nothing', async () => {
+    usage.used = usage.limit;
+    const res = await getProviders();
+    expect(res.status).toBe(200);
+    expect(mockGetAvailableProviders).toHaveBeenCalled();
+    await settle();
+    expect(meteredUnits()).toBe(0);
+  });
+
+  it('more probes than ASK_RATE_LIMIT_PER_MIN (30) in a minute are all served, and leave the question budget untouched', async () => {
+    const statuses: number[] = [];
+    for (let i = 0; i < 40; i++) statuses.push((await getProviders()).status);
+    expect(statuses.filter((s) => s !== 200)).toEqual([]);
+    // A question afterwards is not refused by the per-org Ask limit.
+    const q = await fetch(`${baseUrl}/ask-agent`, {
+      method: 'POST',
+      headers: { 'authorization': `Bearer ${userToken()}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ query: 'how do I deploy', provider: 'not-a-provider' }),
+    });
+    expect(q.status).not.toBe(429);
   });
 });

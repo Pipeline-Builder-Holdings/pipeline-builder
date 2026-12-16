@@ -63,11 +63,9 @@ test('Billing sections render and switching tabs keeps ?tab= and ?section= in st
   await billing.getByRole('button', { name: 'Add one more 500 credits' }).click();
   await expect(billing.getByRole('button', { name: 'Add', exact: true })).toBeEnabled();
 
-  // Billing history: the event log loads on demand, from the org's own feed.
+  // Billing history: opening the section loads the org's own event feed, once.
   await sections.getByRole('tab', { name: 'Billing history' }).click();
   await expect(page).toHaveURL(/[?&]section=history/);
-  expect(api.calls('GET /api/billing/events')).toHaveLength(0);
-  await billing.getByRole('button', { name: 'View events' }).click();
   await expect(billing.getByText('Credit applied')).toBeVisible();
   expect(api.calls('GET /api/billing/events')).toHaveLength(1);
 

@@ -121,7 +121,7 @@ function parseHolidays(raw: string): Set<string> {
  * `America/New_York`, and NOT a fixed abbreviation like `EST`. `EST` is
  * permanently UTC−5, so an `EST` setting would put the desk an hour out for the
  * eight months of the year that are EDT — the same reason
- * `ASK_SCHEDULE_TIMEZONE` takes an IANA zone for its cron windows. An
+ * `PLATFORM_MODEL_SCHEDULE_TIMEZONE` takes an IANA zone for its cron windows. An
  * unrecognised zone falls back to UTC rather than throwing, because a bad
  * timezone must not stop cases being opened; it is validated here so the
  * fallback is deliberate rather than an exception thrown from `Intl` deep inside

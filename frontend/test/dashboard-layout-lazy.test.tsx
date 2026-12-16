@@ -55,7 +55,7 @@ let aiEntitled = false;
 jest.mock('@/hooks/useFeatures', () => ({
   // `canReachBilling` = this viewer can open /dashboard/billing (`billing:read`,
   // billing enabled). A lock only links there when they can; see feature-lock.test.tsx.
-  useFeatures: () => ({ isLoaded: true, isSuperAdmin: false, canReachBilling: true, isEnabled: (f: string) => f === 'ai_generation' && aiEntitled }),
+  useFeatures: () => ({ isLoaded: true, isSuperAdmin: false, canReachBilling: true, askAgentEnabled: true, isEnabled: (f: string) => f === 'ai_generation' && aiEntitled }),
 }));
 jest.mock('../src/components/ui/Sidebar', () => ({ Sidebar: () => null }));
 // A module that exports more than its namesake lists the extra names here — a

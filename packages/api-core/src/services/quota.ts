@@ -1,6 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { randomUUID } from 'node:crypto';
 import type { Request, Response } from 'express';
 
 import { currentAuditContext, sanitizeCorrelationId } from './audit-context.js';
@@ -581,19 +582,49 @@ export function createQuotaService(config: QuotaServiceConfig = {}): QuotaServic
     async decrement(orgId: string, quotaType: QuotaType, authHeader: string, amount: number = 1, resetAtSnapshot?: string, attribution?: QuotaUsageAttribution): Promise<void> {
       const path = `/quotas/${encodeURIComponent(orgId)}/decrement`;
       const attr = resolveAttribution(attribution);
-      const response = await client
-        .post(path, { quotaType, amount, ...(resetAtSnapshot && { resetAtSnapshot }), ...(attr && { attribution: attr }) }, { headers: buildHeaders(orgId, authHeader, attr?.requestId), ...QUOTA_REQUEST_OPTIONS });
-
-      if (!response || response.statusCode !== 200) {
-        // Rollback failure is logged but never propagated — the action's own
-        // failure has already been surfaced to the caller; a stuck counter
-        // resolves on the next period reset.
-        logger.warn('Failed to decrement quota (slot will reset on next period)', {
-          orgId, quotaType, amount, statusCode: response?.statusCode,
-        });
-      } else {
-        logger.debug('Quota decremented', { orgId, quotaType, amount });
+      // A failed rollback charges the org for work that never happened until the
+      // period resets, so it is retried once and never silent:
+      //  - the Idempotency-Key makes the POST retry-safe, so the HTTP client
+      //    retries it once on no response / 5xx (QUOTA_REQUEST_OPTIONS), and the
+      //    quota service's idempotency middleware replays the first answer to a
+      //    retry whose original DID land — one refund, never two. Unique per
+      //    CALL (the request id only makes it traceable): two rollbacks in one
+      //    request are two refunds;
+      //  - every failure is counted on quota_decrement_failures_total
+      //    (QuotaDecrementFailures alert) and never propagated: the action's own
+      //    failure has already been surfaced to the caller.
+      const idempotencyKey = `quota-decrement:${attr?.requestId ?? '-'}:${randomUUID()}`;
+      const fail = (reason: 'non-ok' | 'unreachable' | 'exception', fields: Record<string, unknown>): void => {
+        logger.warn('Failed to decrement quota (slot stays charged until the period resets)', { orgId, quotaType, amount, reason, ...fields });
+        emitCounter('quota_decrement_failures_total', { reason, quotaType });
+      };
+      let response: Awaited<ReturnType<typeof client.post<{ code?: string }>>>;
+      try {
+        response = await client.post<{ code?: string }>(
+          path,
+          { quotaType, amount, ...(resetAtSnapshot && { resetAtSnapshot }), ...(attr && { attribution: attr }) },
+          { headers: { ...buildHeaders(orgId, authHeader, attr?.requestId), 'Idempotency-Key': idempotencyKey }, ...QUOTA_REQUEST_OPTIONS },
+        );
+      } catch (err) {
+        fail('exception', { error: errorMessage(err) });
+        return;
       }
+
+      if (!response) {
+        fail('unreachable', {});
+        return;
+      }
+      // The retry found the first attempt still running on the quota service:
+      // that attempt is applying the refund.
+      if (response.statusCode === 409 && response.body?.code === ErrorCode.IDEMPOTENCY_IN_PROGRESS) {
+        logger.debug('Quota decrement already in flight (retry deduped)', { orgId, quotaType, amount });
+        return;
+      }
+      if (response.statusCode !== 200) {
+        fail('non-ok', { statusCode: response.statusCode });
+        return;
+      }
+      logger.debug('Quota decremented', { orgId, quotaType, amount });
     },
 
     async reportUsage(orgId: string, quotaType: QuotaType, authHeader: string, tokens: QuotaTokenUsage, attribution?: QuotaUsageAttribution): Promise<void> {

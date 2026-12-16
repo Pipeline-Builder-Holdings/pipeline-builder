@@ -2044,6 +2044,39 @@ groups:
           summary: "Quota metering increments are being lost ({{ $labels.service }})"
           description: "{{ $value | humanize }} lost increments/sec over 5m from service={{ $labels.service }}, sustained 10m. Successful requests are not being counted against their org's quota (apiCalls / automationCalls), so usage reads low and limits bind late. Check the quota service and the network path from {{ $labels.service }}."
 
+      # `quota_decrement_failures_total` — a quota ROLLBACK (the refund of a
+      # slot reserved for an action that then failed: a pipeline create, a
+      # plugin build, an AI call) that did not land, after the client's one
+      # deduped retry (packages/api-core/src/services/quota.ts `decrement`).
+      # Each one leaves the org charged for work that never happened until the
+      # period resets, which can be a month away.
+      - alert: QuotaDecrementFailures
+        expr: sum by (service, quotaType) (rate(quota_decrement_failures_total[5m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+          component: quota
+          tenancy: platform
+        annotations:
+          summary: "Quota refunds are failing ({{ $labels.service }}, {{ $labels.quotaType }})"
+          description: "{{ $value | humanize }} failed {{ $labels.quotaType }} quota rollbacks/sec over 5m from service={{ $labels.service }}, sustained 10m. Orgs stay charged for actions that failed until the period resets. Break it down by reason (unreachable / non-ok / exception) and check the quota service and the network path from {{ $labels.service }}; correct affected orgs' usage with PUT /quotas/:orgId if needed."
+
+      # `api_rate_limit_store_errors_total` — a request let through UNLIMITED
+      # because the shared rate-limit store (Redis) errored and the limiter
+      # fails open (packages/api-server/src/api/rate-limit-telemetry.ts). While
+      # it fires, the global per-IP limiter and every fail-open per-route
+      # limiter (AI generate, message send, public directory search) is lifted.
+      - alert: ApiRateLimitStoreFailingOpen
+        expr: sum by (service) (rate(api_rate_limit_store_errors_total[5m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+          component: rate-limit
+          tenancy: platform
+        annotations:
+          summary: "Rate limiting is lifted on {{ $labels.service }}: its Redis store is failing"
+          description: "{{ $value | humanize }} requests/sec on service={{ $labels.service }} passed without rate limiting over 5m, sustained 5m, because the shared rate-limit store errored. Check Redis memory (RedisMemoryNearLimit: the instance is noeviction) and failover state; sum by (limiter) (rate(api_rate_limit_store_errors_total[5m])) names the limiters affected."
+
       # `quota_increment_dropped_total` — a pod's metering buffer
       # (QUOTA_INCREMENT_BUFFER_MAX attribution groups) was full while a flush
       # was still in flight, so new units were dropped uncounted
@@ -3253,9 +3286,12 @@ groups:
 
       # ---- AI provider errors ----
       # ai_requests_total{outcome="error"} increments on a failed AI turn (provider
-      # brownout, bad key, timeout). A burst usually means a provider-side outage.
+      # brownout, bad key, timeout). Only the Platform model (key_source="platform")
+      # pages: a tenant's own bad or rate-limited key is the tenant's to fix, and
+      # must never page operators. A burst usually means a provider-side outage, or
+      # the Platform model's Bedrock grant.
       - alert: AIProviderErrorBurst
-        expr: sum by (provider) (rate(ai_requests_total{outcome="error"}[5m])) > 0.1
+        expr: sum by (provider) (rate(ai_requests_total{key_source="platform",outcome="error"}[5m])) > 0.1
         for: 10m
         labels:
           severity: warning
@@ -3263,7 +3299,7 @@ groups:
           tenancy: platform
         annotations:
           summary: "AI provider {{ $labels.provider }} erroring"
-          description: "{{ $value | humanize }} failed AI turns/sec for provider {{ $labels.provider }} over 5m sustained for 10m — likely a provider brownout or credential issue. Check the ask-agent/generation logs."
+          description: "{{ $value | humanize }} failed Platform-model AI turns/sec for provider {{ $labels.provider }} over 5m sustained for 10m — likely a provider brownout, or the Platform model's Bedrock grant. Tenants' own keys are not counted. Check the ask-agent/generation logs."
 
       # ---- Ask agent: prompt-injection signal ----
       # ask_proposal_refused_fields_total{tool} counts field names a propose_*
@@ -3282,6 +3318,29 @@ groups:
         annotations:
           summary: "Ask agent refused off-allowlist fields from {{ $labels.tool }}"
           description: "{{ $value | humanize }} field(s) named outside {{ $labels.tool }}'s allowlist in the last 15m. That is the prompt-injection signal: the refusal held and nothing was changed, but find the turn in the audit trail (action ask.agent.turn, details.refusedFields) to see which org and which input carried the instruction."
+
+      # ---- Report AI summaries discarded as ungrounded ----
+      # report_summary_total counts every executive-summary draft by outcome. A draft
+      # that restates a number the report does not hold is DISCARDED after the paid
+      # provider call (the slot and tokens are kept), so a high ungrounded share is
+      # money spent on nothing — and usually a prompt or a facts regression (the
+      # series carries prompt_version). Share of the drafts the model answered (ok +
+      # ungrounded), with a floor so one bad draft on a quiet hour stays silent.
+      - alert: ReportSummaryUngroundedHigh
+        expr: |
+          (
+            sum(increase(report_summary_total{outcome="ungrounded"}[1h]))
+              / sum(increase(report_summary_total{outcome=~"ok|ungrounded"}[1h]))
+          ) > 0.3
+          and sum(increase(report_summary_total{outcome=~"ok|ungrounded"}[1h])) >= 5
+        for: 15m
+        labels:
+          severity: warning
+          component: ai
+          tenancy: platform
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of report AI summaries were discarded as ungrounded"
+          description: "Over 30% of the stakeholder-report executive summaries the model answered in the last hour contained a number the report does not hold and were discarded after the paid call. Break it down with sum by (prompt_version, provider, trigger) (increase(report_summary_total{outcome=\"ungrounded\"}[1h])); a jump right after a prompt_version change points at the prompt, otherwise at the facts the snapshot hands the model (api/reporting report-ai-summary.ts)."
 
       # ---- AI token spend on platform keys ----
       # ai_tokens_total{key_source="platform"} is the spend the platform pays for
@@ -3306,6 +3365,108 @@ groups:
         annotations:
           summary: "Platform-key AI token spend surging on the {{ $labels.tier }} tier"
           description: "Platform-key tokens on the {{ $labels.tier }} tier have run above 3x their trailing-week rate for 30m ({{ $value | humanize }} tokens/s). Check the Product health dashboard's AI rows (tokens by route, charged tool generations) and the ask.agent.turn / ai usage audit rows for the orgs driving it; per-org AI controls (member share, token budget) are the lever."
+
+      # ---- Ask assistant health ----
+      # The routes the Ask panel serves: `agent` (the tool-using agent) and
+      # `howto` / `howto-stream` (grounded how-to answers), from
+      # api/ask-agent/src/services/ai-metrics.ts. `outcome` is success | error |
+      # aborted | scheduled_off | ask_scheduled_off. scheduled_off — the Platform
+      # model outside its PLATFORM_MODEL_SCHEDULE_* window — is a supported state,
+      # not a failure: it counts in the denominator, never the numerator.
+      # ask_scheduled_off — a question outside Ask's own ASK_AGENT_SCHEDULE_* window —
+      # is refused before a model is chosen (key_source="unresolved"), so it is
+      # in neither. Platform-model turns
+      # only (key_source="platform"): a tenant's own key failing never pages. The
+      # floor of 3 turns keeps one failed question on a quiet deployment silent.
+      - alert: AskErrorRatioHigh
+        expr: |
+          sum(rate(ai_requests_total{route=~"agent|howto|howto-stream",key_source="platform",outcome="error"}[15m]))
+            / sum(rate(ai_requests_total{route=~"agent|howto|howto-stream",key_source="platform"}[15m])) > 0.25
+          and
+          sum(increase(ai_requests_total{route=~"agent|howto|howto-stream",key_source="platform"}[15m])) >= 3
+        for: 10m
+        labels:
+          severity: warning
+          component: ai
+          tenancy: platform
+        annotations:
+          summary: "Ask is failing {{ $value | humanizePercentage }} of turns"
+          description: "More than 25% of Ask turns (agent, howto, howto-stream) have ended in an error over 15m, sustained for 10m. AIProviderErrorBurst names the provider when one is browning out; otherwise check the ask-agent logs for the error class (timeout, quota, a model that refuses tools). Scheduled-off turns are not counted as errors."
+
+      # p90 Ask latency above 300s, per provider — written as "more than 10% of
+      # successful turns took longer than 300s", which IS p90 > 300 and is exact:
+      # ai_generation_duration_seconds uses the default buckets, whose last
+      # finite boundary is 300, so histogram_quantile can never return more than
+      # 300 and a `histogram_quantile(...) > 300` rule could never fire. The
+      # le="300" bucket is pinned by prometheus-contract.test.ts.
+      - alert: AskLatencyHigh
+        expr: |
+          (
+            sum by (provider) (rate(ai_generation_duration_seconds_count{route=~"agent|howto-stream"}[30m]))
+            - sum by (provider) (rate(ai_generation_duration_seconds_bucket{route=~"agent|howto-stream",le="300"}[30m]))
+          )
+          / sum by (provider) (rate(ai_generation_duration_seconds_count{route=~"agent|howto-stream"}[30m]))
+          > 0.1
+        for: 15m
+        labels:
+          severity: warning
+          component: ai
+          tenancy: platform
+        annotations:
+          summary: "Ask p90 latency on {{ $labels.provider }} is above 5 minutes"
+          description: "{{ $value | humanizePercentage }} of successful Ask turns (agent, howto-stream) on provider {{ $labels.provider }} took longer than 300s over 30m, sustained for 15m. That is usually the provider's own latency, or a prompt near the context window. Check the Product health dashboard's Ask rows and ai_ttft_seconds."
+
+      # quota_denied_total{type="aiCalls"} counts every 429 a user got for the
+      # AI-call quota (api-core quota middleware and sendQuotaExceeded). A few
+      # are a tier working as designed; more than 20 an hour fleet-wide means
+      # the tier limits no longer fit how people use Ask (an agent turn costs
+      # up to 3 aiCalls) or one org is looping. Per-org detail is on the audit
+      # rows, not here.
+      - alert: AiCallsQuotaDenialsHigh
+        expr: sum(increase(quota_denied_total{type="aiCalls"}[1h])) > 20
+        labels:
+          severity: warning
+          component: ai
+          tenancy: platform
+        annotations:
+          summary: "{{ $value | humanize }} AI-call quota denials in the last hour"
+          description: "More than 20 requests were refused for the aiCalls quota in 1h. An Ask agent turn costs up to 3 aiCalls (docs/quotas.md), so a Developer tier's 20 runs out after about 7 turns. Check whether one org is looping (quota audit rows) or the tier limits need raising."
+
+      # ---- The Platform model throttled ----
+      # ai_requests_total{code} is the bounded code of a failed AI call
+      # (api-server recordAiRequest): RATE_LIMIT_EXCEEDED is the provider's 429,
+      # which on the Platform model is Amazon Bedrock's own quota for this
+      # deployment. Unlike AIProviderErrorBurst, the fix is named: a Bedrock
+      # service-quota increase (or a lighter model), not an outage to wait out.
+      - alert: PlatformModelThrottled
+        expr: sum by (provider) (increase(ai_requests_total{key_source="platform",code="RATE_LIMIT_EXCEEDED"}[15m])) > 5
+        for: 10m
+        labels:
+          severity: warning
+          component: ai
+          tenancy: platform
+        annotations:
+          summary: "The Platform model ({{ $labels.provider }}) is being throttled"
+          description: "{{ $value | humanize }} Platform-model AI calls were refused with a provider 429 in the last 15m, sustained for 10m. On Amazon Bedrock that is this deployment's own quota for the model: request a service-quota increase for the inference profile, or move AI_BEDROCK_PROFILES to a lighter model. Tenants' own keys are not counted."
+
+      # ---- The Bedrock proxy refusing or being refused ----
+      # bedrock_proxy_requests_total{caller,operation,status_class} counts every
+      # call plugin (aws/ec2) and message make through ask-agent's Bedrock proxy.
+      # `refused` is ask-agent refusing a profile it does not offer (the caller's
+      # AI_BEDROCK_PROFILES has drifted from ask-agent's); `4xx` is Bedrock
+      # refusing the relayed call (a 403 grant, a 429 throttle, a 400 the
+      # caller's SDK built). Either way that caller's every Platform-model call
+      # fails, and it surfaces there only as a generic AI error.
+      - alert: BedrockProxyCallsRefused
+        expr: sum by (caller, status_class) (increase(bedrock_proxy_requests_total{status_class=~"4xx|refused"}[15m])) > 3
+        for: 5m
+        labels:
+          severity: warning
+          component: ai
+          tenancy: platform
+        annotations:
+          summary: "Bedrock proxy calls from {{ $labels.caller }} are refused ({{ $labels.status_class }})"
+          description: "{{ $value | humanize }} Platform-model calls from {{ $labels.caller }} through ask-agent's Bedrock proxy were refused ({{ $labels.status_class }}) in the last 15m. `refused`: the caller asks for a profile ask-agent does not offer, so make AI_BEDROCK_PROFILES (and AWS_REGION) the same on both. `4xx`: Bedrock refused the relayed call; the ask-agent log line carries Bedrock's x-amzn-requestid beside the caller's x-request-id."
 
       # ---- Managed toolchain releases ----
       # A toolchain release whose synth / self-mutation actions fail markedly more

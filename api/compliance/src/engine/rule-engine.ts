@@ -324,9 +324,12 @@ export function evaluateRules(
   // Track which rules passed (for dependent rule evaluation)
   const passedRuleIds = new Set<string>();
 
+  // The entity's exemption per rule, first one wins.
+  const exemptionByRule = new Map<string, ActiveExemption>();
+  for (const e of exemptions) if (!exemptionByRule.has(e.ruleId)) exemptionByRule.set(e.ruleId, e);
+
   // Order so each rule's dependencies (dependsOnRule) evaluate before it,
-  // priority DESC as the tiebreak. A plain priority sort skipped dependents
-  // whose dependency happened to sort after them.
+  // priority DESC as the tiebreak.
   const sortedRules = orderRulesForEvaluation(rules);
 
   for (const rule of sortedRules) {
@@ -353,16 +356,14 @@ export function evaluateRules(
     }
 
     // Check exemptions
-    const exemption = exemptions.find((e) => e.ruleId === rule.id);
+    const exemption = exemptionByRule.get(rule.id);
     if (exemption) {
       exemptionsApplied.push(exemption.id);
       rulesSkipped++;
       // An exemption says THIS rule does not apply to THIS entity. It must not
-      // cascade: leaving the rule out of `passedRuleIds` made every rule that
-      // depends on it fail its gate and be skipped too, so exempting one rule
-      // silently switched off unrelated checks downstream — the opposite of what
-      // an operator granting a narrow exemption is asking for. An exempted rule
-      // did not FAIL, so its dependents stay enforced.
+      // cascade: left out of `passedRuleIds`, every rule that depends on it would
+      // fail its gate and be skipped too, silently switching off unrelated checks
+      // downstream. An exempted rule did not FAIL, so its dependents stay enforced.
       //
       // Deliberately different from the `isRuleEffective` skip above: a rule
       // outside its effective window is not in force at all, so a dependent

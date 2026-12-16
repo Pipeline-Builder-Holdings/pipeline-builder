@@ -53,12 +53,12 @@ import { auditRunnerScopeChange, PLATFORM_SIDE, recordRunnerFailure, recordRunne
 import { RunnerRouteError } from './routing.js';
 import type { FleetRunnerRow, RunnerRow, RunnerUpgradeRow } from './store.js';
 import { SYSTEM_RUNNER_UPGRADE } from './vocabulary.js';
+import { HOUR_MS } from '../helpers/time.js';
 
 export { upgradeDto } from './admin.js';
 
 const logger = createLogger('runner-upgrades');
 
-const HOUR_MS = 3_600_000;
 
 /** The 202 body of `POST …/runners/:id/upgrade`. */
 export function queuedUpgradeDto(row: RunnerUpgradeRow, reused: boolean): QueuedRunnerUpgradeDto {

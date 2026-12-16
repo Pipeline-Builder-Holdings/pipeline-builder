@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useState, useEffect, useRef } from 'react';
-import { Send, Paperclip, X } from 'lucide-react';
+import { Send, Paperclip } from 'lucide-react';
 import type { MessageType, MessagePriority, MessageAttachment } from '@/types';
 import { useMutation } from '@/hooks/useMutation';
 import { useFeatureGate } from '@/hooks/useFeatureGate';
@@ -12,10 +12,10 @@ import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { Textarea } from '@/components/ui/Textarea';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
-import { RecipientPicker, type MemberOption } from '@/components/message/RecipientPicker';
+import { RecipientPicker, isConcreteOrgRecipient, type MemberOption } from '@/components/message/RecipientPicker';
+import { PendingAttachmentList } from '@/components/message/MessageAttachments';
 import { aliasLocalPart } from '@/lib/support-label';
 import { DEFAULT_SUPPORT_ALIAS, SYSTEM_ORG_ID } from '@/lib/constants';
-import { formatBytes } from '@/lib/format';
 // The compose "To" field prefills the configured support alias (passed in via
 // the `supportAlias` prop, sourced from the server's SUPPORT_ALIASES). This
 // module constant is only the fallback until that config loads. A send to a
@@ -85,11 +85,14 @@ interface ComposeModalProps {
   onUploadAttachment?: (file: File) => Promise<MessageAttachment>;
 }
 
-/** Derives a subject line from message content, truncating to 60 characters. */
+/** Longest subject derived from message content before it is cut with "...". */
+const AUTO_SUBJECT_MAX = 60;
+
+/** Derives a subject line from message content, truncating to {@link AUTO_SUBJECT_MAX} characters. */
 function autoSubject(content: string): string {
   const trimmed = content.trim();
-  if (trimmed.length <= 60) return trimmed;
-  return trimmed.slice(0, 60) + '...';
+  if (trimmed.length <= AUTO_SUBJECT_MAX) return trimmed;
+  return trimmed.slice(0, AUTO_SUBJECT_MAX) + '...';
 }
 
 /** Modal for composing and sending new messages or announcements to organizations. */
@@ -182,10 +185,7 @@ export function ComposeModal({ isOpen, onClose, onSend, canWrite, isSuperAdmin, 
 
   // A concrete org recipient (not empty / support alias / broadcast) — gates the
   // optional channel selector + the recent-recipient quick-pick.
-  const isConcreteRecipient = canWrite && !isAnnouncement && (() => {
-    const v = recipientOrgId.trim().toLowerCase();
-    return v !== '' && v !== '*' && !aliasSet.has(v);
-  })();
+  const isConcreteRecipient = canWrite && !isAnnouncement && isConcreteOrgRecipient(recipientOrgId, aliasSet);
 
   /**
    * A support send, decided the same way `handleSend` decides it.
@@ -247,7 +247,7 @@ export function ComposeModal({ isOpen, onClose, onSend, canWrite, isSuperAdmin, 
       return;
     }
 
-    // #6 recipient validation (full-compose, concrete-org only): catch a typo'd
+    // Recipient validation (full-compose, concrete-org only): catch a typo'd
     // name that never resolved to an org. Accept a known team/recent org (by id)
     // or a well-formed 24-hex org id; reject anything else BEFORE the round-trip.
     if (canWrite && !isAnnouncement && !isSupportSend) {
@@ -556,28 +556,7 @@ export function ComposeModal({ isOpen, onClose, onSend, canWrite, isSuperAdmin, 
                 <Paperclip className="w-4 h-4" />
                 {uploading ? 'Uploading…' : 'Attach files'}
               </button>
-              {attachments.length > 0 && (
-                <ul className="space-y-1">
-                  {attachments.map((a) => (
-                    <li
-                      key={a.id}
-                      className="flex items-center gap-2 text-xs bg-surface-muted rounded px-2 py-1"
-                    >
-                      <Paperclip className="w-3 h-3 text-fg-subtle shrink-0" />
-                      <span className="truncate flex-1 text-fg-muted">{a.filename}</span>
-                      <span className="text-fg-subtle shrink-0">{formatBytes(a.sizeBytes)}</span>
-                      <button
-                        type="button"
-                        onClick={() => removeAttachment(a.id)}
-                        className="text-fg-subtle hover:text-danger shrink-0"
-                        aria-label={`Remove ${a.filename}`}
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
+              <PendingAttachmentList attachments={attachments} onRemove={removeAttachment} />
             </div>
           )}
         </div>

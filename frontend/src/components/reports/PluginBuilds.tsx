@@ -68,7 +68,7 @@ export function PluginBuilds({ loading, buildTimeline, buildDurations, buildFail
             <ExportCSVButton data={buildFailures.map(f => ({ plugin: f.plugin_name, error_message: f.error_message, occurrences: f.occurrences, last_seen: f.last_seen }))} filename="build-failures" />
           </div>
           {buildFailures.length > 0 ? (
-            <div className="space-y-3">{buildFailures.slice(0, MAX_BUILD_FAILURE_ROWS).map((f) => (<div key={`${f.plugin_name}-${f.last_seen}`} className="border-l-2 border-danger pl-3"><p className="text-sm text-fg">{f.plugin_name}</p><p className="text-xs text-fg-muted line-clamp-1 mt-0.5">{f.error_message}</p><p className="text-xs text-fg-subtle mt-0.5">{f.occurrences}x &middot; {fmtDate(f.last_seen)}</p></div>))}</div>
+            <div className="space-y-3">{buildFailures.slice(0, MAX_BUILD_FAILURE_ROWS).map((f) => (<div key={`${f.plugin_name}\u0000${f.error_message}`} className="border-l-2 border-danger pl-3"><p className="text-sm text-fg">{f.plugin_name}</p><p className="text-xs text-fg-muted line-clamp-1 mt-0.5">{f.error_message}</p><p className="text-xs text-fg-subtle mt-0.5">{f.occurrences}x &middot; {fmtDate(f.last_seen)}</p></div>))}</div>
           ) : <ReportEmpty text="No build failures" />}
         </Card>
         )}

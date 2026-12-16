@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useMemo } from 'react';
+import { useEffect } from 'react';
 import { TabBar } from '@/components/ui/TabBar';
 import { PipelineOverview } from '../PipelineOverview';
 import { PipelinePerformance } from '../PipelinePerformance';
@@ -10,13 +10,13 @@ import { ErrorPatterns } from '../ErrorPatterns';
 import { FlakyStages } from '../FlakyStages';
 import { useFeatures } from '@/hooks/useFeatures';
 import {
-  usePipelinesData, useReportBucketing, type PipelineSubTab, type SharedFilters, type TabDataStatus,
+  usePipelinesData, useBucketedParams, type PipelineSubTab, type SharedFilters, type TabDataStatus,
 } from '../useReportData';
 import { useUrlTab } from '@/hooks/useUrlTab';
 import { useFetch } from '@/hooks/useFetch';
 import api from '@/lib/api';
 import type { SuccessRatePoint } from '@/lib/api/domains/reporting-benchmark';
-import { DeltaChip, metricDelta } from '../DoraParts';
+import { DeltaChip, metricDelta, signedNumber } from '../DoraParts';
 
 const PIPELINE_TABS: { id: PipelineSubTab; label: string }[] = [
   { id: 'overview', label: 'Overview' },
@@ -50,7 +50,7 @@ export function PipelinesTab({ filters, onStatus }: PipelinesTabProps) {
 
   return (
     <>
-      <TabBar items={PIPELINE_TABS} activeId={subTab} onSelect={(id) => setSubTab(id as PipelineSubTab)} />
+      <TabBar items={PIPELINE_TABS} activeId={subTab} onSelect={(id) => setSubTab(id as PipelineSubTab)} ariaLabel="Pipeline report views" />
 
       {subTab === 'overview' && advancedReporting && <SuccessRateComparison filters={filters} />}
       {subTab === 'overview' && (
@@ -96,16 +96,7 @@ export function timelineSuccessPct(timeline: readonly SuccessRatePoint[]): numbe
  * runs or the previous window is past the retention horizon.
  */
 export function SuccessRateComparison({ filters }: { filters: SharedFilters }) {
-  const { ready, tz, weekStart } = useReportBucketing();
-  const params = useMemo(() => ({
-    interval: filters.interval,
-    ...(filters.dateFrom ? { from: filters.dateFrom } : {}),
-    ...(filters.dateTo ? { to: filters.dateTo } : {}),
-    ...(filters.includeDescendants ? { includeDescendants: true } : {}),
-    tz,
-    ...(weekStart ? { weekStart } : {}),
-  }), [filters.interval, filters.dateFrom, filters.dateTo, filters.includeDescendants, tz, weekStart]);
-  const key = JSON.stringify(params);
+  const { params, key, ready } = useBucketedParams(filters);
   const { data } = useFetch(
     // Best-effort: a failed (or, in a partial API stub, absent) read shows no chip.
     (signal) => (ready ? (api.getSuccessRateComparison?.(params, { signal }) ?? Promise.resolve(null)).catch(() => null) : Promise.resolve(null)),
@@ -119,7 +110,7 @@ export function SuccessRateComparison({ filters }: { filters: SharedFilters }) {
   return (
     <p className="flex flex-wrap items-center gap-2 text-xs text-fg-muted">
       <span>Success rate <span className="font-medium text-fg tabular-nums">{current}%</span> over this range</span>
-      <DeltaChip delta={delta} text={`${delta.delta > 0 ? '+' : '−'}${Math.abs(delta.delta)} pts`} previousText={`${previous}%`} />
+      <DeltaChip delta={delta} text={`${signedNumber(delta.delta)} pts`} previousText={`${previous}%`} />
     </p>
   );
 }

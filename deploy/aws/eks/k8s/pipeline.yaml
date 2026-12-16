@@ -100,52 +100,13 @@ spec:
             # Credentials (DB_PASSWORD, MONGODB_URI, API keys, …) split out of app-env.
             - secretRef:
                 name: app-secrets
+            # The Platform model's settings (deploy/bin/platform-model.sh), for
+            # pipeline, plugin and ask-agent ONLY. LAST, so it wins over app-env.
+            - configMapRef:
+                name: platform-model-env
           env:
             - name: SERVICE_NAME
               value: "pipeline"
-            # Self-hosted model (ask-model.yaml) for AI generation. Ask's drafting
-            # tools delegate here (/pipelines/generate*); without these every
-            # Ask draft fails `AI provider "openai-compatible" is not configured`.
-            # Must match ask-agent.yaml's OPENAI_COMPATIBLE_MODELS / ask-model's
-            # OLLAMA_SERVED_MODEL; ask-model-allow admits this service account.
-            - name: OPENAI_COMPATIBLE_BASE_URL
-              value: "http://ask-model:11434/v1"
-            - name: OPENAI_COMPATIBLE_MODELS
-              value: "qwen2.5:32b-instruct-ctx16k|Qwen 2.5 32B Instruct"
-            # The served model's window (ask-model.yaml's OLLAMA_NUM_CTX), so
-            # generation fits its prompt to it instead of overflowing it.
-            - name: OPENAI_COMPATIBLE_CONTEXT_TOKENS
-              value: "16384"
-            # The self-hosted model stays the DEFAULT and the ONLY failover target.
-            # setup.sh phase 5 grants this service Bedrock when .env lists
-            # AI_BEDROCK_PROFILES. Without the failover pin, a refused connection
-            # to a scaled-down ask-model could re-run the request on another
-            # platform provider; the default pin makes the choice explicit (the
-            # dashboard pickers follow it). AI_DEFAULT_MODEL "" means the
-            # provider's first model, and is pinned so a .env value cannot apply.
-            # Switch the default HERE (all three, after a quality check), never in
-            # .env — setup.sh refuses AI_DEFAULT_PROVIDER / AI_DEFAULT_MODEL there.
-            # Empty provider / failover values are refused too (= every provider).
-            - name: AI_DEFAULT_PROVIDER
-              value: "openai-compatible"
-            - name: AI_DEFAULT_MODEL
-              value: ""
-            - name: AI_FAILOVER_PROVIDERS
-              value: "openai-compatible"
-            # Sized for the 32B on the slower of the two cards the GPU pool can
-            # buy (an L4: ~9 tok/s generation, ~350 tok/s prompt eval — estimates,
-            # see ask-model.yaml). The 120s default would cut drafts off: a
-            # ~3k-token pipeline draft alone is ~330s there, a 2048-token Ask step
-            # ~230s, and a full 16k prompt adds ~45s. 600s covers a full-window
-            # prompt plus ~5k output tokens. SSE_STREAM_TIMEOUT_MS is the socket's
-            # IDLE bound and must outlast a silent delegated generation (ask-agent
-            # waits AI_REQUEST_TIMEOUT_MS + 30s for one) while staying under
-            # nginx's 900s proxy_read_timeout and the ALB's 900s idle timeout.
-            # Identical in ask-agent.yaml, pipeline.yaml and plugin.yaml.
-            - name: AI_REQUEST_TIMEOUT_MS
-              value: "600000"
-            - name: SSE_STREAM_TIMEOUT_MS
-              value: "840000"
             - name: COMPLIANCE_SERVICE_HOST
               value: "compliance"
             - name: COMPLIANCE_SERVICE_PORT

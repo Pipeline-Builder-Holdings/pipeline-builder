@@ -26,7 +26,7 @@ import { isInPublicDirectory, LISTING_STATE } from '@/lib/ecosystem';
 import { pluginPagePath } from '@/lib/public-directory/links';
 import type { ListingVersionView, ListingView } from '@/types/ecosystem';
 import { RequestListingUpdateDialog } from './RequestListingUpdateDialog';
-import { describePublishError } from './publish-errors';
+import { explainPublishError } from './publish-errors';
 
 type Pending =
   | { kind: 'pause'; listing: ListingView; version?: ListingVersionView }
@@ -88,14 +88,6 @@ export function PublisherListingsPanel({ canPublish, canManage }: Props) {
   const requested = (what: string) => {
     toast.success(`${what} requested. The ecosystem team will review it.`);
     void listingsQ.refetch();
-  };
-
-  const submitOrExplain = async (fn: () => Promise<unknown>) => {
-    try {
-      await fn();
-    } catch (err) {
-      throw new Error(describePublishError(err).message);
-    }
   };
 
   const listings = listingsQ.data ?? [];
@@ -242,7 +234,7 @@ export function PublisherListingsPanel({ canPublish, canManage }: Props) {
           reasonLabel="Reason (optional)"
           stepUp={false}
           confirmLabel="Submit request"
-          onSubmit={(reason) => submitOrExplain(async () => {
+          onSubmit={(reason) => explainPublishError(async () => {
             await api.submitPublishRequest({
               kind: 'unpause',
               listingId: pending.listing.id,
@@ -265,7 +257,7 @@ export function PublisherListingsPanel({ canPublish, canManage }: Props) {
           stepUp={false}
           tone="danger"
           confirmLabel="Submit request"
-          onSubmit={(reason) => submitOrExplain(async () => {
+          onSubmit={(reason) => explainPublishError(async () => {
             await api.submitPublishRequest({ kind: 'yank', listingId: pending.listing.id, version: pending.version.version, reason });
             requested('Yank');
           })}
@@ -285,7 +277,7 @@ export function PublisherListingsPanel({ canPublish, canManage }: Props) {
           confirmLabel="Deprecate"
           onSubmit={async (message) => {
             if (message.length > DEPRECATION_MESSAGE_MAX) throw new Error(`The message can be at most ${DEPRECATION_MESSAGE_MAX} characters.`);
-            await submitOrExplain(() => api.deprecateListingVersion(pending.listing.id, pending.version.version, message));
+            await explainPublishError(() => api.deprecateListingVersion(pending.listing.id, pending.version.version, message));
             toast.success(`Deprecated ${pending.listing.name} v${pending.version.version}`);
             void listingsQ.refetch();
           }}
@@ -308,7 +300,7 @@ export function PublisherListingsPanel({ canPublish, canManage }: Props) {
           reasonLabel="Reason (optional)"
           stepUp={false}
           confirmLabel="Submit request"
-          onSubmit={(reason) => submitOrExplain(async () => {
+          onSubmit={(reason) => explainPublishError(async () => {
             const handle = targetHandle.trim();
             if (!handle) throw new Error('Enter the receiving publisher handle.');
             await api.submitPublishRequest({

@@ -237,7 +237,7 @@ describe('handleNotifyEmail — ecosystem notices (plugin)', () => {
     expect(mockDeliver).not.toHaveBeenCalled();
   });
 
-  it('SECURITY: admits a raw address only on the plugin security notices (N30/N31), never on other events', async () => {
+  it('SECURITY: admits a raw address only on the plugin security notices, never on other events', async () => {
     mockDeliver.mockResolvedValue({ recipientCount: 1, inApp: 0, emailed: 1, suppressed: 0, failed: 0 });
     const address = [{ kind: 'address', email: 'sec@example.com' }];
     const ok = mockRes();
@@ -390,6 +390,92 @@ describe('handleNotifyEmail — alert email (ops-center)', () => {
     const res = mockRes();
     await handleNotifyEmail({ body, user: ops } as any, res);
     expect(res.status).toHaveBeenCalledWith(500);
+  });
+});
+
+describe('handleNotifyEmail — offer email one-click unsubscribe (billing)', () => {
+  const billing = { sub: 'service:billing', principalType: 'service', organizationId: 'org-a', isSuperAdmin: false };
+  const body = { offerNotice: true, orgId: 'org-a', subject: 'An offer', text: 'pack' };
+
+  beforeEach(() => {
+    mockMembershipFind.mockResolvedValue([{ userId: 'u1' }]);
+    mockUserFind.mockResolvedValue([{ _id: 'u1', email: 'admin@acme.test' }]);
+    mockHolders.mockResolvedValue([]);
+    mockSend.mockResolvedValue(true);
+  });
+
+  it('sets RFC 8058 List-Unsubscribe headers from the unsubscribe URL billing minted', async () => {
+    const url = 'https://pb.example/api/billing/offers/unsubscribe?token=t';
+    await handleNotifyEmail({ body: { ...body, unsubscribeUrl: url }, user: billing } as any, mockRes());
+    expect(mockSend).toHaveBeenCalledWith(expect.objectContaining({
+      headers: { 'List-Unsubscribe': `<${url}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' },
+    }));
+  });
+
+  it('sends no unsubscribe headers when no URL was given', async () => {
+    await handleNotifyEmail({ body, user: billing } as any, mockRes());
+    expect(mockSend.mock.calls[0]![0]).not.toHaveProperty('headers');
+  });
+});
+
+describe('handleNotifyEmail — alert destination verification (ops-center)', () => {
+  const ops = { sub: 'service:ops-center', principalType: 'service', organizationId: 'org-a', isSuperAdmin: false };
+  const body = { alertVerify: true, orgId: 'org-a', to: 'oncall@acme.test', verifyUrl: 'https://pb.example/api/observability/alert-destinations/verify?token=abc' };
+
+  afterEach(() => { mockEmailConfig.enabled = true; });
+
+  it('sends ONE confirmation written by platform, carrying only the link', async () => {
+    mockSend.mockResolvedValue(true);
+    const res = mockRes();
+    await handleNotifyEmail({ body, user: ops } as any, res);
+    const sent = mockSend.mock.calls[0]![0] as { to: string; subject: string; text: string };
+    expect(sent.to).toBe('oncall@acme.test');
+    expect(sent.subject).toMatch(/confirm/i);
+    expect(sent.text).toContain(body.verifyUrl);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ data: { ok: true, recipientCount: 1 } }));
+  });
+
+  it('refuses a caller-chosen subject or text (strict body)', async () => {
+    const res = mockRes();
+    await handleNotifyEmail({ body: { ...body, subject: 'buy now', text: 'spam' }, user: ops } as any, res);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(mockSend).not.toHaveBeenCalled();
+  });
+
+  it('SECURITY: refuses any other caller, and is tenant-bound', async () => {
+    const a = mockRes();
+    await handleNotifyEmail({ body, user: { ...ops, sub: 'service:billing' } } as any, a);
+    expect(a.status).toHaveBeenCalledWith(403);
+    const b = mockRes();
+    await handleNotifyEmail({ body: { ...body, orgId: 'org-victim' }, user: ops } as any, b);
+    expect(b.status).toHaveBeenCalledWith(403);
+    expect(mockSend).not.toHaveBeenCalled();
+  });
+
+  it('answers suppressed when email is off on the deploy', async () => {
+    mockEmailConfig.enabled = false;
+    const res = mockRes();
+    await handleNotifyEmail({ body, user: ops } as any, res);
+    expect(mockSend).not.toHaveBeenCalled();
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ data: { ok: false, suppressed: 1 } }));
+  });
+
+  it('answers member=true and sends nothing when the address is an active member of the org', async () => {
+    mockMembershipFind.mockResolvedValue([{ userId: 'u1', role: 'member' }]);
+    mockUserFind.mockResolvedValue([{ email: 'OnCall@Acme.test' }]);
+    const res = mockRes();
+    await handleNotifyEmail({ body, user: ops } as any, res);
+    expect(mockSend).not.toHaveBeenCalled();
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ data: { ok: true, member: true } }));
+  });
+
+  it('still mails the confirmation when the address belongs to no member', async () => {
+    mockMembershipFind.mockResolvedValue([{ userId: 'u1', role: 'member' }]);
+    mockUserFind.mockResolvedValue([{ email: 'someone-else@acme.test' }]);
+    mockSend.mockResolvedValue(true);
+    const res = mockRes();
+    await handleNotifyEmail({ body, user: ops } as any, res);
+    expect(mockSend).toHaveBeenCalledTimes(1);
   });
 });
 

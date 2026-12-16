@@ -117,9 +117,8 @@ export function adminApi(core: ApiCore) {
     /**
      * Mint the `pb_admin_console` cookie for `consoleClass`, server-side.
      *
-     * The dashboard used to write that cookie itself with `document.cookie`, so
-     * entering pgAdmin left no server-side record at all — every FAILED attempt
-     * was audited and every successful one was not. Platform cannot audit the
+     * Minted by the server, never with `document.cookie`, so a successful
+     * console entry is audited as a failed one is. Platform cannot audit the
      * `auth_request` check instead: nginx fires it per asset, so one Grafana
      * dashboard would write dozens of rows. This is the one call per console
      * entry, so it is the one place the row belongs.
@@ -487,10 +486,9 @@ export function adminApi(core: ApiCore) {
       );
     },
 
-    /** Sysadmin (or org-admin scoped to their own org) feature-flag overrides
-     *  for a user. Backend validates that every key is in ALL_FEATURE_FLAGS
-     *  and every value is a boolean. */
-    /** Replace a user's feature overrides IN ONE ORG; requires a fresh password
+    /** Replace a user's feature overrides IN ONE ORG (sysadmin, or an org admin
+     *  for their own org). Backend validates that every key is in
+     *  ALL_FEATURE_FLAGS and every value is a boolean; requires a fresh password
      *  check (step-up). Overrides are per-org: only that org's entry is replaced
      *  and only that org's tokens see it. `organizationId` is honored for
      *  sysadmins (default: the user's last-active org); an org admin always
@@ -605,9 +603,19 @@ export function adminApi(core: ApiCore) {
       aiCallsPerMemberPct?: number | null;
       aiTokenBudget?: number | null;
     }) => {
-      return core.request<ApiResponse<{ settings: QuotaNoticeSettings }>>(
+      // `webhookSigningSecret` only when this write set a webhook on an account
+      // with no secret yet: the one time it is shown.
+      return core.request<ApiResponse<{ settings: QuotaNoticeSettings; webhookSigningSecret?: string }>>(
         `/api/quota/${encodeURIComponent(orgId)}/notice-settings`,
         { method: 'PUT', body: JSON.stringify(data) },
+      );
+    },
+
+    /** Replace the `quota.threshold` webhook's signing secret; the new one is in this response only. */
+    rotateQuotaWebhookSecret: async (orgId: string) => {
+      return core.request<ApiResponse<{ settings: QuotaNoticeSettings; webhookSigningSecret: string }>>(
+        `/api/quota/${encodeURIComponent(orgId)}/notice-webhook-secret`,
+        { method: 'POST' },
       );
     },
 

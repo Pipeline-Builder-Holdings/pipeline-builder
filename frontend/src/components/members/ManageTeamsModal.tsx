@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Checkbox } from '@/components/ui/Checkbox';
 import { ModalFooter } from '@/components/ui/ModalFooter';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
+import { orgRoleColor } from '@/lib/org-roles';
 import type { OrganizationMember, MemberTeam } from '@/types';
 
 interface ManageTeamsModalProps {
@@ -71,7 +72,7 @@ export function ManageTeamsModal({
                   disabled={saving || isOwner}
                 />
                 <span className="flex-1 truncate text-fg">{t.orgName}</span>
-                {t.isMember && <Badge color={isOwner ? 'purple' : 'gray'}>{t.role}</Badge>}
+                {t.isMember && <Badge color={orgRoleColor(t.role ?? '')}>{t.role}</Badge>}
                 {t.isMember && t.isActive === false && <Badge color="red">inactive</Badge>}
               </label>
             );

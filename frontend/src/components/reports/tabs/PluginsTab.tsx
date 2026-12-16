@@ -41,7 +41,7 @@ export function PluginsTab({ filters, onStatus }: PluginsTabProps) {
 
   return (
     <>
-      <TabBar items={PLUGIN_TABS} activeId={subTab} onSelect={(id) => setSubTab(id as PluginSubTab)} />
+      <TabBar items={PLUGIN_TABS} activeId={subTab} onSelect={(id) => setSubTab(id as PluginSubTab)} ariaLabel="Plugin report views" />
 
       {/* The team rollup reaches the build reports; the plugin INVENTORY is
           per-organization by design, so say so rather than imply it rolled up. */}

@@ -201,14 +201,6 @@ interface ComboChange {
 }
 
 /**
- * An itemized price line + total.
- *
- * Returned by the add-on preview/mutation AND by `GET /billing/charges`, which
- * is the STANDING view of the same shape — what the account pays right now
- * rather than what a proposed change would cost. The two share the type because
- * they are the same arithmetic; only the add-on set differs (held vs proposed).
- */
-/**
  * Does this account's pack spend already argue for a tier move?
  * (`GET /billing/crossover`.)
  *
@@ -333,7 +325,7 @@ export interface OfferState {
   offersEnabledOnInstance: boolean;
 }
 
-/** One decision row in the system-org offers view (F8). */
+/** One decision row in the system-org offers view. */
 export interface AdminOffer extends AccountOffer {
   orgId: string;
   holdout: boolean;
@@ -341,25 +333,49 @@ export interface AdminOffer extends AccountOffer {
   suppressedReason: string | null;
   holdUntil: string | null;
   cycleKey: string;
+  /**
+   * The frustration signal as the decision saw it. Read only for a decision
+   * about to be sent; `degraded` means the guard was off (model down or capped).
+   */
+  signal: { consulted: boolean; degraded: boolean; frustrated: boolean; confidence: number; promptVersion: string | null } | null;
   createdAt: string;
 }
 
+/** One page of decisions (`GET /billing/admin/offers`), filtered. */
+export interface AdminOfferPage {
+  offers: AdminOffer[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+/** Filters `GET /billing/admin/offers` accepts. */
+export interface AdminOfferFilter {
+  limit?: number;
+  offset?: number;
+  orgId?: string;
+  status?: string;
+  reason?: string;
+  source?: 'agent' | 'manual';
+  from?: string;
+  to?: string;
+}
+
 /**
- * What the agent has been doing (`GET /billing/admin/offers`).
+ * The fleet-wide totals (`GET /billing/admin/offers/summary`), read once
+ * rather than on every page of decisions.
  *
  * The per-reason suppression counts are the headline rather than a detail: a
  * feature suppressing almost everything is misconfigured rather than careful,
  * and that is only visible if every reason is counted separately.
  */
 export interface AdminOfferSummary {
-  offers: AdminOffer[];
-  total: number;
-  limit: number;
-  offset: number;
   counts: {
     byStatus: Record<string, number>;
     bySuppressionReason: Record<string, number>;
     holdout: number;
+    /** Offers sent while the frustration read was an absence. */
+    sentWithDegradedSignal: number;
   };
   enabled: { billing: boolean; offers: boolean };
   lift: OfferLiftReport;
@@ -425,8 +441,16 @@ export interface OfferExclusion {
   createdAt: string;
 }
 
+/**
+ * An itemized price line + total.
+ *
+ * Returned by the add-on preview/mutation AND by `GET /billing/charges`, which
+ * is the STANDING view of the same shape — what the account pays right now
+ * rather than what a proposed change would cost. The two share the type because
+ * they are the same arithmetic; only the add-on set differs (held vs proposed).
+ */
 export interface AddonPriceBreakdown {
-  interval: string;
+  interval: BillingInterval;
   /** The currency of every amount here (lower-case ISO 4217, the server's `BILLING_CURRENCY`). */
   currency: string;
 

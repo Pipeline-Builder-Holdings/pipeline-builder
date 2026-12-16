@@ -13,7 +13,8 @@
 
 import { spawnSync } from 'node:child_process';
 import { describe, it, expect } from '@jest/globals';
-import { buildPlaceholderPluginRequest, extractPluginNames } from '../src/services/auto-plugin-service.js';
+import { lintGeneratedPlugin } from '@pipeline-builder/api-core';
+import { buildPlaceholderPluginRequest, extractPluginNames, placeholderIdempotencyKey } from '../src/services/auto-plugin-service.js';
 
 function runCommands(commands: string[]) {
   // CodeBuild runs each command in turn and fails the phase on the first
@@ -37,6 +38,22 @@ describe('auto-created placeholder plugin', () => {
       visibility: 'private',
       installCommands: [],
     }));
+  });
+});
+
+describe('the placeholder meets the catalog plugin rules deploy-generated enforces', () => {
+  it('passes the lint: the root plugin base, a WORKDIR, a final non-root USER', () => {
+    const request = buildPlaceholderPluginRequest('my-plugin') as { dockerfile: string; commands: string[]; installCommands: string[] };
+    expect(request.dockerfile).toMatch(/^FROM plugin-base:/);
+    expect(lintGeneratedPlugin(request).filter((f) => f.level === 'error')).toEqual([]);
+  });
+
+  it('is marked as a placeholder, so a deploy can warn about it', () => {
+    expect(buildPlaceholderPluginRequest('my-plugin')).toEqual(expect.objectContaining({ keywords: ['placeholder'] }));
+  });
+
+  it('is keyed per org, name and version — never per request', () => {
+    expect(placeholderIdempotencyKey('org-1', 'my-plugin')).toBe('placeholder:org-1:my-plugin:1.0.0');
   });
 });
 

@@ -50,6 +50,11 @@ export const updateAlertDestinationSchema = z.object({
   enabled: optionalBoolean,
 });
 
+/** POST /observability/alert-destinations/verify — the confirm page's body. */
+export const confirmAlertDestinationSchema = z.object({
+  token: z.string().min(1).max(128),
+}).strict();
+
 /** One grid coordinate (react-grid-layout cells): a whole, non-negative number. */
 const layoutCoord = z.number().int().min(0).max(10_000);
 /** Layout entries a dashboard may carry — the panel cap with room for keys the

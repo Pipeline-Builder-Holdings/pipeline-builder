@@ -265,6 +265,16 @@ describe('AddonGrid — storage is typed in GB, not in packs', () => {
     expect(requestAddonChange).not.toHaveBeenCalled();
   });
 
+  it('asks the confirmation in GB too — the number typed, not a pack count', () => {
+    // Removing everything always confirms. The field said "0 GB"; the dialog
+    // used to say "Reduce to 0" over "6 → 0" — packs, on a field measured in GB.
+    render(<AddonGrid {...baseProps} bundles={[storagePack]} addonQty={() => 6} />);
+    fireEvent.change(field(), { target: { value: '0' } });
+    fireEvent.click(screen.getByRole('button', { name: /^update$/i }));
+    expect(screen.getByRole('button', { name: 'Reduce to 0 GB' })).toBeInTheDocument();
+    expect(screen.getByText('60 GB → 0 GB')).toBeInTheDocument();
+  });
+
   it('leaves every other pack counting packs (the unit map is opt-in)', () => {
     // Positive control for `packUnit` returning null: a pack whose grant has no
     // unit entry must keep the plain count field, labelled as a count.

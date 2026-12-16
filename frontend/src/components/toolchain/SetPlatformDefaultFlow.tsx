@@ -18,6 +18,7 @@ import {
   type SetDefaultRefusal,
 } from '@/lib/toolchain-console';
 import type { ToolchainGateThresholds } from '@/types/toolchain';
+import { shellOwnsRefusal } from './shell-refusal';
 
 interface Props {
   releaseVersion: string;
@@ -71,23 +72,32 @@ export function SetPlatformDefaultFlow({ releaseVersion, action, canaryGate, ove
           ? 'The canary gate has not passed: give an override reason.'
           : null;
 
+  type SetDefaultResult = Awaited<ReturnType<typeof api.setToolchainPlatformDefault>>;
+  const done = (res: SetDefaultResult | undefined) => {
+    const now = res?.data?.platformDefault ?? releaseVersion;
+    toast.success(`${now} is now the platform default`);
+    onDone(now);
+  };
+
   const confirm = async (token: string) => {
     if (!p) return;
+    let res: SetDefaultResult;
     try {
-      const res = await api.setToolchainPlatformDefault(releaseVersion, {
+      res = await api.setToolchainPlatformDefault(releaseVersion, {
         expectedCurrentDefault: p.currentDefault,
         ...(needsReason && reason.trim() ? { overrideReason: reason.trim() } : {}),
         ...(canaryGate ? { canaryGate } : {}),
       }, token);
-      const now = res.data?.platformDefault ?? releaseVersion;
-      toast.success(`${now} is now the platform default`);
-      onDone(now);
     } catch (err) {
+      // The shell's: the dialog closes, and a replay that lands promotes it.
+      if (shellOwnsRefusal<SetDefaultResult>(err, done)) return;
       const r = classifySetDefaultError(err);
       refusedRef.current = true;
       setRefusal(r);
       if (r.kind === 'changed') await preview.refetch();
+      return;
     }
+    done(res);
   };
 
   const close = () => {
@@ -140,6 +150,7 @@ export function SetPlatformDefaultFlow({ releaseVersion, action, canaryGate, ove
           <Textarea
             value={reason}
             onChange={(e) => setReason(e.target.value)}
+            maxLength={1000}
             rows={2}
             aria-label="Override reason"
             placeholder="e.g. hotfix for a pipeline-manager regression; canary too small to reach N"

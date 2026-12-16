@@ -5,6 +5,7 @@ import { createLogger, type ActiveStepExemption } from '@pipeline-builder/api-co
 import { PIPELINE_ID_TAG } from '@pipeline-builder/api-core/pipeline-runners';
 import { Duration, RemovalPolicy, Stack, Tags } from 'aws-cdk-lib';
 import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
+import * as cwActions from 'aws-cdk-lib/aws-cloudwatch-actions';
 import { BuildSpec, type IBuildImage } from 'aws-cdk-lib/aws-codebuild';
 import { PipelineNotificationEvents, PipelineType, Variable } from 'aws-cdk-lib/aws-codepipeline';
 import * as events from 'aws-cdk-lib/aws-events';
@@ -15,11 +16,12 @@ import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as sns from 'aws-cdk-lib/aws-sns';
 import { CodePipeline, type CodeBuildOptions } from 'aws-cdk-lib/pipelines';
 import { Construct } from 'constructs';
-import { describeDeployAttribution } from './deploy-attribution.js';
+import { codePipelineStageName, describeDeployAttribution } from './deploy-attribution.js';
+import { describeOperationsMetadata, type NotificationEventName } from './operations-metadata.js';
 import { PipelineConfiguration } from './pipeline-configuration.js';
 import { PluginLookup } from './plugin-lookup.js';
 import { SourceBuilder } from './source-builder.js';
-import { StageBuilder } from './stage-builder.js';
+import { assertPipelineLimits, StageBuilder } from './stage-builder.js';
 import { StepManifestRecorder } from './step-manifest-recorder.js';
 import type { StageOptions, SynthOptions } from './step-types.js';
 import { Config, CoreConstants, isReservedTagKey } from '../config/app-config.js';
@@ -28,13 +30,13 @@ import { ArtifactManager } from '../core/artifact-manager.js';
 import { UniqueId } from '../core/id-generator.js';
 import {
   asInt,
-  isTrue,
   metadataForCodePipeline,
   networkConfigFromMetadata,
   parsePipelineVariables,
   roleConfigFromMetadata,
   securityGroupConfigFromMetadata,
 } from '../core/metadata-builder.js';
+import { isTrue } from '../core/metadata-helpers.js';
 import type { CodeBuildDefaults } from '../core/network-types.js';
 import { resolveNetwork } from '../core/network.js';
 import { createCodeBuildStep, curatedSelfMutationImage, getComputeType, platformImageRegistryEnv, resolveDefaultBuildImage } from '../core/pipeline-helpers.js';
@@ -53,18 +55,17 @@ import { selfMutationPartialBuildSpec } from '../core/self-mutation.js';
 import type { StepManifestEntry } from '../core/step-manifest.js';
 import { resolvePipelineProps } from '../template/pipeline-props.js';
 
-/** `operations.notificationevents` names (case-insensitive) → the CodePipeline notification event. */
+/** `aws:cdk:notifications:events` names (case-insensitive) → the CodePipeline notification event. */
 const PIPELINE_EVENTS = {
   FAILED: PipelineNotificationEvents.PIPELINE_EXECUTION_FAILED,
   SUCCEEDED: PipelineNotificationEvents.PIPELINE_EXECUTION_SUCCEEDED,
   STARTED: PipelineNotificationEvents.PIPELINE_EXECUTION_STARTED,
   CANCELED: PipelineNotificationEvents.PIPELINE_EXECUTION_CANCELED,
   SUPERSEDED: PipelineNotificationEvents.PIPELINE_EXECUTION_SUPERSEDED,
-} as const satisfies Record<string, PipelineNotificationEvents>;
-type PipelineEventName = keyof typeof PIPELINE_EVENTS;
+} as const satisfies Record<NotificationEventName, PipelineNotificationEvents>;
 
 /** Notified when the metadata names no events. */
-const DEFAULT_PIPELINE_EVENTS: readonly PipelineEventName[] = ['FAILED', 'SUCCEEDED'];
+const DEFAULT_PIPELINE_EVENTS: readonly NotificationEventName[] = ['FAILED', 'SUCCEEDED'];
 
 function parseNotificationEvents(value: unknown): readonly string[] {
   if (Array.isArray(value)) return value;
@@ -75,7 +76,7 @@ function parseNotificationEvents(value: unknown): readonly string[] {
 /** The notification event for a metadata name; undefined for an unknown name (it is skipped). */
 function pipelineEvent(name: unknown): PipelineNotificationEvents | undefined {
   const key = String(name).toUpperCase();
-  return Object.hasOwn(PIPELINE_EVENTS, key) ? PIPELINE_EVENTS[key as PipelineEventName] : undefined;
+  return Object.hasOwn(PIPELINE_EVENTS, key) ? PIPELINE_EVENTS[key as NotificationEventName] : undefined;
 }
 
 /**
@@ -299,6 +300,16 @@ export class PipelineBuilder extends Construct {
     // same implementation the API's `?resolve=true` and `--show-resolved` use.
     props = resolvePipelineProps(props);
 
+    // The operations metadata (schedule, notification topic/events, KMS key,
+    // retention, variables), checked on the RESOLVED props — the API checks it
+    // at save too, but skips a `{{ … }}` value it cannot resolve. A bad value
+    // fails here, not mid-way through a CloudFormation update.
+    const operations = describeOperationsMetadata(props);
+    if (operations.errors.length > 0) {
+      throw new Error(`PIPELINE_OPERATIONS_INVALID: ${operations.errors.map((e) => e.message).join('; ')}`);
+    }
+    for (const w of operations.warnings) createLogger('pipeline-builder').warn(w.message);
+
     // Apply platform-sourced registry overrides BEFORE any Config.get('registry')
     // (plugin/default build-image resolution below) so the synth uses the pull
     // host the platform deploys against, not the in-cluster env default. The CLI
@@ -480,8 +491,8 @@ export class PipelineBuilder extends Construct {
       // `OrgId` is the canonical key for cost attribution (AWS Cost Explorer
       // groups by tag key/value when activated in Billing settings).
       // USER TAGS FIRST, so the platform tags below overwrite rather than are
-      // overwritten. `Tags.of` lets a later add replace an earlier one, and
-      // these used to be applied LAST — which let a caller redefine
+      // overwritten. `Tags.of` lets a later add replace an earlier one, so
+      // user tags applied LAST would let a caller redefine
       // pb.pipeline-id, OrgId or pb.deploys and point another org's executions
       // at their own pipeline, since the events Lambda reads exactly those tags
       // to decide whose reports an execution belongs to.
@@ -532,6 +543,8 @@ export class PipelineBuilder extends Construct {
 
       // Build the internal pipeline before accessing its properties
       this.pipeline.buildPipeline();
+      // CodePipeline's structural limits, on what was really built (asset fan-out included).
+      assertPipelineLimits(this.pipeline.pipeline, (props.stages ?? []).map((st) => codePipelineStageName(st)));
 
       // PLATFORM_SECRET_NAME is injected into the CodeBuild environment above,
       // but the synth process reads that secret itself with the AWS SDK
@@ -582,8 +595,14 @@ export class PipelineBuilder extends Construct {
 
       // ── SNS Notifications ──
       const notificationTopicArn = meta[MetadataKeys.NOTIFICATION_TOPIC_ARN];
-      if (typeof notificationTopicArn === 'string') {
-        const topic = sns.Topic.fromTopicArn(this, 'NotificationTopic', notificationTopicArn);
+      const executionEvents = isTrue(meta[MetadataKeys.ENABLE_EXECUTION_EVENTS]);
+      const topic = typeof notificationTopicArn === 'string'
+        ? sns.Topic.fromTopicArn(this, 'NotificationTopic', notificationTopicArn)
+        : undefined;
+      // With execution events on, the ExecutionEventRule below forwards every
+      // state change (failed and succeeded included) to the same topic, so the
+      // notification rule would only send each of those twice.
+      if (topic && !executionEvents) {
         const notificationEvents = parseNotificationEvents(meta[MetadataKeys.NOTIFICATION_EVENTS])
           .map(pipelineEvent)
           .filter((e): e is PipelineNotificationEvents => e !== undefined);
@@ -603,8 +622,8 @@ export class PipelineBuilder extends Construct {
 
       // ── Execution Event Tracking (forward pipeline state changes to SNS) ──
       // `isTrue`, not truthiness: `"false"` is a truthy string, so the metadata
-      // `"aws:cdk:operations:executionevents": "false"` used to CREATE the rule.
-      if (isTrue(meta[MetadataKeys.ENABLE_EXECUTION_EVENTS]) && typeof notificationTopicArn === 'string') {
+      // `"aws:cdk:operations:executionevents": "false"` would CREATE the rule.
+      if (executionEvents && typeof notificationTopicArn === 'string') {
         new events.Rule(this, 'ExecutionEventRule', {
           eventPattern: {
             source: ['aws.codepipeline'],
@@ -618,10 +637,10 @@ export class PipelineBuilder extends Construct {
       }
 
       // ── Pipeline Metrics & Alarms ──
-      // Same trap: `"aws:cdk:operations:metrics": "false"` created the alarm.
+      // Same trap: `"aws:cdk:operations:metrics": "false"` would create the alarm.
       const enableMetrics = isTrue(this.config.metadata.merged[MetadataKeys.ENABLE_METRICS]);
       if (enableMetrics) {
-        new cloudwatch.Alarm(this, 'PipelineFailureAlarm', {
+        const alarm = new cloudwatch.Alarm(this, 'PipelineFailureAlarm', {
           metric: new cloudwatch.Metric({
             namespace: 'AWS/CodePipeline',
             metricName: 'FailedPipelineExecutionCount',
@@ -635,6 +654,9 @@ export class PipelineBuilder extends Construct {
           comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
           treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
         });
+        // The alarm pages through the notification topic when there is one;
+        // without it, describeOperationsMetadata already warned it notifies nobody.
+        if (topic) alarm.addAlarmAction(new cwActions.SnsAction(topic));
       }
     } finally {
       // Revert the per-builder registry override so it never leaks into the

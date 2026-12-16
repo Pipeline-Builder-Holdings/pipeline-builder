@@ -62,6 +62,18 @@ describe('CreatePluginModal — a build from the Wizard tab', () => {
     expect(screen.getByText('step 1')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
   });
+
+  it('ignores Escape and the X while the wizard build runs (closing would drop the build)', async () => {
+    const onClose = jest.fn<AnyFn>();
+    render(<CreatePluginModal canPublish={false} initialTab="wizard" onClose={onClose} onCreated={jest.fn<AnyFn>()} />);
+    await queueWizardBuild();
+    await screen.findByText('step 1');
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Close dialog' })).toBeDisabled();
+  });
 });
 
 describe('WizardPluginTab — a failed build', () => {

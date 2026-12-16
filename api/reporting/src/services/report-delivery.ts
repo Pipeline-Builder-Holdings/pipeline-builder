@@ -671,12 +671,19 @@ async function deliverToDestinations(
  * that nothing reaches a manager before the lead has added the context the data cannot
  * supply.
  */
-export async function notifyReadyForReview(definition: ReportDefinition, run: ReportRun): Promise<void> {
+export async function notifyReadyForReview(
+  definition: ReportDefinition,
+  run: ReportRun,
+  aiDraft?: { drafted: true } | { drafted: false; message: string },
+): Promise<void> {
   const subject = `Review needed: ${definition.name} — ${run.periodLabel}`;
   const body = [
     `${definition.name} for ${run.periodLabel} is composed and waiting for your review.`,
     '',
     'Add the context the numbers cannot supply, then publish it.',
+    // What happened to the AI draft, so the lead knows before opening the run whether
+    // there is a first version waiting or why there is not.
+    ...(aiDraft ? [aiDraft.drafted ? 'AI draft attached.' : `No AI draft: ${aiDraft.message}`] : []),
     '',
     runUrl(run),
   ].join('\n');

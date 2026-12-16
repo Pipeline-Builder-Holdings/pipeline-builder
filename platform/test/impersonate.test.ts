@@ -45,7 +45,7 @@ const mockRecordAuthzDenial = jest.fn<AnyFn>();
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   isSystemAdmin: (...a: unknown[]) => mockIsSystemAdmin(...a),
   recordAuthzDenial: (...a: unknown[]) => mockRecordAuthzDenial(...a),
-  sendError: (res: any, status: number, msg: string) => res.status(status).json({ success: false, message: msg }),
+  sendError: (res: any, status: number, msg: string, code?: string) => res.status(status).json({ success: false, message: msg, ...(code ? { code } : {}) }),
   sendSuccess: (res: any, status: number, data: unknown) => res.status(status).json({ success: true, statusCode: status, data }),
 }));
 
@@ -113,6 +113,7 @@ jest.unstable_mockModule('../src/models/index.js', () => ({
   // The decide/revoke controllers load the request to authorize the decider.
   ImpersonationRequest: { findById: (...a: unknown[]) => mockRequestFindById(...a) },
   UserOrganization: { findOne: (...a: unknown[]) => mockUOFindOne(...a) },
+  IMPERSONATION_REASON_MAX: 500,
 }));
 jest.unstable_mockModule('../src/helpers/org-id.js', () => ({ toOrgId: (v: unknown) => v }));
 jest.unstable_mockModule('../src/services/session/membership-context.js', () => ({
@@ -547,6 +548,16 @@ describe('decideImpersonationRequest — authorization', () => {
     ).then(() => res);
   };
 
+  it('400s a decision that is not a boolean — a malformed body must never read as a DENY', async () => {
+    mockRequestFindById.mockReturnValue(leanOf({ requesterId: 'sysadmin', targetUserId: 't', organizationId: 'org-a' }));
+    mockIsTenantAdminOf.mockResolvedValue(true);
+    for (const approve of ['true', 1, null, 'false']) {
+      const res = await decide({ sub: 'org-admin', organizationId: 'org-a' }, approve as any);
+      expect(res.status).toHaveBeenCalledWith(400);
+    }
+    expect(mockDecide).not.toHaveBeenCalled();
+  });
+
   it('REFUSES a requester deciding their OWN request — the consent bypass', async () => {
     // Without this, a sysadmin opens a consent request and approves it themselves.
     mockRequestFindById.mockReturnValue(leanOf({ requesterId: 'sysadmin', targetUserId: 't', organizationId: 'org-a' }));
@@ -765,6 +776,14 @@ describe('breakglassImpersonation', () => {
     const res = await call({ sub: 'sysadmin' }, { justification: 'urgent' });
     expect(res.status).toHaveBeenCalledWith(400);
     expect(mockCreateBreakglass).not.toHaveBeenCalled();
+  });
+
+  it('refuses a justification longer than the stored cap — the org is shown what was recorded, not a truncation', async () => {
+    const res = await call({ sub: 'sysadmin' }, { justification: 'x'.repeat(501) });
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'BREAKGLASS_JUSTIFICATION_TOO_LONG' }));
+    expect(mockCreateBreakglass).not.toHaveBeenCalled();
+    expect(mockNotifyBreakglass).not.toHaveBeenCalled();
   });
 
   it('refuses a user with no organization — there is nobody to notify', async () => {
@@ -1088,6 +1107,21 @@ describe('impersonateUser — explicit organization', () => {
 
     expect(mockResolveAuthority).toHaveBeenCalledWith(expect.anything(), 'team-1');
     expect(mockCreateRequest).toHaveBeenCalledWith(expect.objectContaining({ orgId: 'team-1' }));
+  });
+
+  it('canonicalizes a mixed-case named org — the session token and record carry the lowercase id', async () => {
+    mockResolveAuthority.mockResolvedValue({ kind: 'ancestor', viaOrgId: 'org-parent' });
+    await start({ orgId: 'AABBCCDDEEFF001122334455' });
+    expect(mockResolveAuthority).toHaveBeenCalledWith(expect.anything(), 'aabbccddeeff001122334455');
+    expect(mockCreateRequest).toHaveBeenCalledWith(expect.objectContaining({ orgId: 'aabbccddeeff001122334455' }));
+  });
+
+  it('refuses a reason longer than the stored cap before any record or challenge', async () => {
+    const res = await start({ reason: 'x'.repeat(501) });
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'IMPERSONATION_REASON_TOO_LONG' }));
+    expect(mockCreateRequest).not.toHaveBeenCalled();
+    expect(mockSendChallenge).not.toHaveBeenCalled();
   });
 
   it('refuses a named org the target is not an active member of', async () => {

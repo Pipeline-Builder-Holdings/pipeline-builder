@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/Button';
 import { Checkbox } from '@/components/ui/Checkbox';
 import type { RepoAnalysisData, MissingPluginProposal, PluginCreationStatus } from '@/hooks/internal/useRepoAnalysis';
 import { GIT_PROVIDER_NAME } from '@/lib/source-options';
+import { asGeneratedStages, asGeneratedSynth, type BuilderProps } from '@/types';
 
 /**
  * Shared shell for the two read-only panels the generation stream fills in.
@@ -187,5 +188,56 @@ export function PluginStatusPanel({ status }: { status: PluginCreationStatus }) 
         )}
       </div>
     </Panel>
+  );
+}
+
+/** Which of `names` the draft's synth or stage steps still reference. */
+function missingNamesIn(props: BuilderProps | null, names: readonly string[]): string[] {
+  if (!props || names.length === 0) return [];
+  const used = new Set<string>();
+  const synth = props.synth ? asGeneratedSynth(props.synth) : null;
+  if (synth?.plugin?.name) used.add(synth.plugin.name);
+  for (const stage of asGeneratedStages(props.stages)) {
+    for (const step of stage.steps ?? []) if (step.plugin?.name) used.add(step.plugin.name);
+  }
+  return [...new Set(names)].filter((n) => used.has(n));
+}
+
+/**
+ * The Check problems of a generated draft that still uses a plugin the stream
+ * reported missing (proposed or refused): the create would build a pipeline
+ * whose steps cannot resolve. Empty once they are created or swapped out.
+ */
+export function missingPluginProblems(draft: BuilderProps | null, proposal: MissingPluginProposal | null): string[] {
+  if (!proposal) return [];
+  return missingNamesIn(draft, [...proposal.proposed, ...proposal.refused.map((r) => r.name)])
+    .map((name) => `The plugin "${name}" doesn't exist in your organization yet — create its placeholder above, or pick another plugin in Review Plugins.`);
+}
+
+/** The generation stream's plugin check on the review: checking, the missing-plugins proposal, and what Create did. */
+export function MissingPluginsReview({ checking, proposal, status, creating, disabled, canCreate, onConfirm }: {
+  checking: boolean;
+  proposal: MissingPluginProposal | null;
+  status: PluginCreationStatus | null;
+  creating: boolean;
+  disabled?: boolean;
+  canCreate: boolean;
+  onConfirm: (names: string[]) => void;
+}) {
+  return (
+    <>
+      {checking && (
+        <div className="rounded-xl bg-info-bg border border-info-border p-4">
+          <div className="flex items-center gap-2">
+            <Loader className="w-4 h-4 text-brand animate-spin" />
+            <span className="text-sm text-info-strong font-medium">Checking referenced plugins...</span>
+          </div>
+        </div>
+      )}
+      {proposal && (
+        <MissingPluginsPanel proposal={proposal} creating={creating} disabled={disabled} canCreate={canCreate} onConfirm={onConfirm} />
+      )}
+      {status && <PluginStatusPanel status={status} />}
+    </>
   );
 }

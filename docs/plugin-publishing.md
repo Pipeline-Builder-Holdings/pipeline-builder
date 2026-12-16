@@ -565,6 +565,13 @@ superadmin:
   publisher, lift a suspension. Staff at least two people — each of those
   decisions needs two different verifiers.
 
+**When the owning org is deleted.** Purging an org suspends its publisher
+(`suspend_reason: owner_org_deleted`) instead of leaving listings nobody can
+patch: they leave the directory and installs, and their images are re-signed at
+the lowest trust. A Publisher Verifier can hand the publisher to a new owner
+through the claim / transfer flow. Notifications queued for the purged org are
+deleted.
+
 One role used to carry both, which meant everyone triaging the publish queue
 could also mint a Verified publisher. Tenant orgs still decide what runs **in
 their own pipelines** (their consumption policy) — that governs only their org,

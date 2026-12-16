@@ -19,6 +19,11 @@ export function fmtNum(n: number): string {
   return n === -1 ? '∞' : n.toLocaleString();
 }
 
+/** "1 file" / "3 files" (locale-grouped); `many` for an irregular plural. */
+export function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n.toLocaleString()} ${n === 1 ? one : many}`;
+}
+
 /**
  * Currencies whose provider amount is NOT hundredths (Stripe's minor-unit
  * table): zero-decimal ones are already whole units, three-decimal ones are

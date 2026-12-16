@@ -22,62 +22,41 @@ Day-to-day `docker compose` commands are fine once it has run once.
 
 ## AI Providers
 
-To use AI-powered generation, set API keys in `.env`:
+Out of the box the Platform model is on (`PLATFORM_MODEL_ENABLED=true` in
+`.env.example`) and available 24/7 (`PLATFORM_MODEL_SCHEDULE_ENABLED=false`).
+Organizations can always use their own key as well, saved under Settings > AI
+Providers or typed in the dialog (Anthropic, OpenAI, Google, xAI, Amazon Bedrock).
+
+### The Platform model
+
+The deployment's own model on Amazon Bedrock, for Generate (pipeline), AI plugin
+drafts (plugin), Ask (ask-agent) and offers sentiment (message). `bin/setup.sh`
+validates and resolves the settings (`deploy/bin/platform-model.sh`) and hands
+the result to those four services only (the `x-platform-model-env` anchor).
+
+Locally, Bedrock signs with the AWS keys in `.env`, so the first `bin/setup.sh`
+seeds `.env` (secrets generated) and then stops with one message until you set
+them:
 
 ```bash
-ANTHROPIC_API_KEY=your-key
-OPENAI_API_KEY=your-key
-GOOGLE_GENERATIVE_AI_API_KEY=your-key
-XAI_API_KEY=your-key
+AWS_ACCESS_KEY_ID=...
+AWS_SECRET_ACCESS_KEY=...
+AWS_REGION=us-east-1   # shipped
 ```
 
-### Self-hosted model (no cloud key)
+Or set `PLATFORM_MODEL_ENABLED=false` to run without the Platform model
+(organizations' own keys only). Re-run `bin/setup.sh` after either change.
 
-The Ask assistant needs *some* provider — with no key above and no base URL, every
-turn fails with *"AI is not configured"*. An opt-in Ollama container can be that
-provider:
-
-```bash
-docker compose --profile ask-model up -d
-```
-
-Then uncomment both lines in `.env` and restart `ask-agent` so it picks them up:
-
-```bash
-OPENAI_COMPATIBLE_BASE_URL=http://ask-model:11434/v1
-OPENAI_COMPATIBLE_MODELS=qwen2.5:1.5b-instruct-ctx16k|Qwen 2.5 1.5B Instruct
-
-docker compose up -d ask-agent
-```
-
-The default model is the 1.5B Instruct model (`qwen2.5:1.5b-instruct`, the same one the
-minikube and ec2 targets run, and the Instruct family eks runs at 32B): the first start downloads ~1GB, it needs ~1.5-2GiB of RAM
-with its 16k context window, and it runs on any machine that runs this stack. The
-container stays **unhealthy** until the model is actually present — that is
-deliberate, so `ask-agent` is never pointed at a server whose catalogue is still
-empty.
-
-The container serves the model under a derived name, `<OLLAMA_MODEL>-ctx16k`, which
-pins a 16k context window (ollama's default window is smaller than the Ask prompt, and
-an overflowing prompt silently loses its system prompt). `OPENAI_COMPATIBLE_MODELS`
-must name that served id. For a larger model on a bigger machine, set both — e.g.
-`OLLAMA_MODEL=qwen2.5:7b-instruct` with
-`OPENAI_COMPATIBLE_MODELS=qwen2.5:7b-instruct-ctx16k|Qwen 2.5 7B Instruct` (~6-8Gi of
-RAM, a ~4.7GB pull) — and raise the `ask-model` memory limit in `docker-compose.yml`.
-
-Watch the pull with `docker compose logs -f ask-model`.
-
-If you drive the stack through `bin/setup.sh`, enable the profile with the
-environment variable instead — `--profile` is a top-level flag and `setup.sh`
-appends its arguments after `up`, so it cannot be passed through:
-
-```bash
-COMPOSE_PROFILES=ask-model ./bin/setup.sh
-```
-
-Set it on **every** subsequent run: `setup.sh` calls `up -d --remove-orphans`, and
-without the profile active `ask-model` counts as an orphan and is removed. (The
-`ask-model-models` volume survives, so re-enabling it does not re-download.)
+pipeline, plugin and ask-agent sign with `AWS_ACCESS_KEY_ID` /
+`AWS_SECRET_ACCESS_KEY` (and `AWS_SESSION_TOKEN`) in `AWS_REGION`; that identity
+must allow `bedrock:InvokeModel*` on the profiles. message holds no AWS
+credentials: it calls Bedrock through ask-agent's proxy. `AI_BEDROCK_PROFILES`
+empty = Haiku 5.5 and Sonnet 5.5 in the region's geography. Set
+`PLATFORM_MODEL_SCHEDULE_ENABLED=true`, and uncomment the `_UP` and `_DOWN`
+examples (required while it is on; `_TIMEZONE` defaults to `America/New_York`),
+to limit it to a weekly window. `ASK_AGENT_SCHEDULE_*` gives Ask its own window,
+on ask-agent only. There are no deploy-level
+provider keys: `setup.sh` refuses `ANTHROPIC_API_KEY` and the like in `.env`.
 
 ## RustFS console (object store)
 

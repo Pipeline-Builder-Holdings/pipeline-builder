@@ -16,6 +16,7 @@ import { useMutation } from '@/hooks/useMutation';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
 import { SYSTEM_ORG_ID } from '@/lib/constants';
 import type { OrganizationDetail } from '@/lib/api/domains/organizations-lifecycle';
+import { adminOrgHref } from '@/lib/admin-org-href';
 
 /**
  * Where the org sits in the org → team hierarchy (sysadmin drill-down): its
@@ -46,8 +47,8 @@ export function OrgHierarchyCard({ org, onChanged }: { org: OrganizationDetail; 
         <div>
           <dt className="text-fg-muted">Parent</dt>
           <dd>
-            {isTeam ? (
-              <Link href={`/dashboard/admin/orgs/${org.parentOrgId}`} className="action-link">
+            {org.parentOrgId ? (
+              <Link href={adminOrgHref(org.parentOrgId)} className="action-link">
                 {org.parentOrgName ?? org.parentOrgId}
               </Link>
             ) : 'Top-level organization'}
@@ -63,7 +64,7 @@ export function OrgHierarchyCard({ org, onChanged }: { org: OrganizationDetail; 
                 <ul className="space-y-0.5">
                   {teams.map((t) => (
                     <li key={t.orgId}>
-                      <Link href={`/dashboard/admin/orgs/${t.orgId}`} className="action-link">{t.orgName}</Link>
+                      <Link href={adminOrgHref(t.orgId)} className="action-link">{t.orgName}</Link>
                     </li>
                   ))}
                 </ul>

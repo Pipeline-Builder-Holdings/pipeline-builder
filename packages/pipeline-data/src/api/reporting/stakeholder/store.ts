@@ -27,8 +27,8 @@
  * an `orgId` argument is a redundant second check rather than the only one.
  */
 
-import { randomUUID, createHash, randomBytes } from 'node:crypto';
-import { NotFoundError, ConflictError, ErrorCode, type WeekStart } from '@pipeline-builder/api-core';
+import { randomUUID, randomBytes } from 'node:crypto';
+import { NotFoundError, ConflictError, ErrorCode, hashToken, type WeekStart } from '@pipeline-builder/api-core';
 import { and, asc, desc, eq, gt, inArray, isNull, lt, lte, sql, type SQL } from 'drizzle-orm';
 import { schema } from '../../../database/drizzle-schema.js';
 import type {
@@ -96,7 +96,7 @@ export const MAX_REPORT_BOUNCES = 3;
  * same link and a hash cannot be turned back into it.
  */
 export function hashReportToken(token: string): string {
-  return createHash('sha256').update(token, 'utf8').digest('hex');
+  return hashToken(token);
 }
 
 /** A fresh URL-safe report token, and its hash. The raw value is returned exactly once. */
@@ -117,6 +117,8 @@ export interface CreateDefinitionInput {
   scope: ReportScope;
   recipients: string[];
   autoSend: boolean;
+  /** The saved org-key provider a scheduled draft uses; null → none. */
+  aiProvider: string | null;
   ownerId: string;
   createdBy: string;
   nextRunAt?: Date | null;
@@ -133,6 +135,7 @@ export interface UpdateDefinitionInput {
   scope?: ReportScope;
   recipients?: string[];
   autoSend?: boolean;
+  aiProvider?: string | null;
   isActive?: boolean;
   pausedReason?: ReportPauseReason | null;
   nextRunAt?: Date | null;
@@ -193,6 +196,7 @@ export class StakeholderReportStore {
       scope: input.scope,
       recipients: input.recipients,
       autoSend: input.autoSend,
+      aiProvider: input.aiProvider,
       nextRunAt: input.nextRunAt ?? null,
       createdBy: input.createdBy,
     }).returning());
@@ -522,13 +526,20 @@ export class StakeholderReportStore {
   async setRunNotes(
     orgId: string,
     id: string,
-    patch: { leadNotes?: string; aiDraft?: string },
+    patch: {
+      leadNotes?: string;
+      /** `null` discards the stored draft (the lead dismissed it). */
+      aiDraft?: string | null;
+      /** Why the last draft attempt produced none; `null` clears it. */
+      aiDraftRefusal?: { reason: string; message: string } | null;
+    },
   ): Promise<ReportRun> {
     const run = await this.requireRun(orgId, id);
     if (run.status === 'published' || run.publishedAt) throw this.publishedRunConflict(id, run);
     const set: Record<string, unknown> = { updatedAt: new Date() };
     if (patch.leadNotes !== undefined) set.leadNotes = patch.leadNotes;
     if (patch.aiDraft !== undefined) set.aiDraft = patch.aiDraft;
+    if (patch.aiDraftRefusal !== undefined) set.aiDraftRefusal = patch.aiDraftRefusal;
     // Conditional on still being unpublished: a publish racing this edit wins, and
     // the edit is refused rather than rewriting what the recipients were sent.
     const rows = await withTenantTx((tx) => tx.update(schema.reportRun).set(set)
@@ -949,19 +960,6 @@ export class StakeholderReportStore {
     return (rows as ReportRecipient[])[0] ?? null;
   }
 
-  /** Honour an unsubscribe across every definition in the org. */
-  async unsubscribeByEmail(orgId: string, email: string, now = new Date()): Promise<boolean> {
-    const rows = await withTenantTx((tx) => tx.update(schema.reportRecipient)
-      .set({ unsubscribedAt: now })
-      .where(and(
-        eq(schema.reportRecipient.orgId, orgId),
-        eq(schema.reportRecipient.email, email.trim().toLowerCase()),
-        isNull(schema.reportRecipient.unsubscribedAt),
-      ))
-      .returning({ id: schema.reportRecipient.id }));
-    return (rows as unknown[]).length > 0;
-  }
-
   /**
    * Honour an unsubscribe from the link in a report email.
    *
@@ -1379,17 +1377,6 @@ export class StakeholderReportStore {
     });
   }
 
-  /** Every definition the owner must be re-checked for, for the pause sweep. */
-  async listOwnedDefinitions(orgId: string, ownerId: string): Promise<ReportDefinition[]> {
-    const rows = await withTenantTx((tx) => tx.select().from(schema.reportDefinition)
-      .where(and(
-        eq(schema.reportDefinition.orgId, orgId),
-        eq(schema.reportDefinition.ownerId, ownerId),
-        isNull(schema.reportDefinition.deletedAt),
-      )));
-    return rows as ReportDefinition[];
-  }
-
   // ── The scheduler's reads and writes ───────────────────────────────────────
 
   /**
@@ -1531,43 +1518,6 @@ export class StakeholderReportStore {
     const row = (rows as ReportDefinition[])[0];
     if (!row) throw new NotFoundError('Report definition not found');
     return row;
-  }
-
-  /**
-   * Pause every ACTIVE definition in an org, with the reason.
-   *
-   * The entitlement lapse leg: billing tells reporting the add-on is gone, and every
-   * definition in the account stops. Returns the rows so the caller can notify.
-   */
-  async pauseDefinitionsForOrg(orgId: string, reason: ReportPauseReason): Promise<ReportDefinition[]> {
-    const rows = await withTenantTx((tx) => tx.update(schema.reportDefinition)
-      .set({ isActive: false, pausedReason: reason, nextRunAt: null, updatedAt: new Date() })
-      .where(and(
-        eq(schema.reportDefinition.orgId, orgId),
-        eq(schema.reportDefinition.isActive, true),
-        isNull(schema.reportDefinition.deletedAt),
-      ))
-      .returning());
-    return rows as ReportDefinition[];
-  }
-
-  /**
-   * Every definition in an org paused for `reason`, for the resume leg.
-   *
-   * Scoped to the reason on purpose: re-subscribing must not un-pause a definition
-   * whose owner was deactivated. Those are different problems with different fixes,
-   * and resuming one by fixing the other is how a report starts running under a
-   * person who left.
-   */
-  async definitionsPausedFor(orgId: string, reason: ReportPauseReason): Promise<ReportDefinition[]> {
-    const rows = await withTenantTx((tx) => tx.select().from(schema.reportDefinition)
-      .where(and(
-        eq(schema.reportDefinition.orgId, orgId),
-        eq(schema.reportDefinition.isActive, false),
-        eq(schema.reportDefinition.pausedReason, reason),
-        isNull(schema.reportDefinition.deletedAt),
-      )));
-    return rows as ReportDefinition[];
   }
 }
 

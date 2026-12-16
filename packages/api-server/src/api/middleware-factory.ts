@@ -58,9 +58,10 @@ export function createProtectedRoute(
  * Applies middleware in order:
  * 1. requireAuth - Validates JWT and extracts user identity
  * 2. requireOrgId - Ensures request has x-org-id header
- * 3. withTenantContext - Opens the RLS tenant scope (orgId + isSuperAdmin) for the request
+ * 3. idempotencyMiddleware - Deduplicates a keyed mutation retry
+ * 4. withTenantContext - Opens the RLS tenant scope (orgId + isSuperAdmin) for the request
  *
- * Use this for read-only routes that don't consume quota.
+ * Use this for routes that don't consume quota (reads, and creates that reserve their own).
  *
  * @returns Array of middleware handlers ready to spread into route definition
  *
@@ -89,7 +90,7 @@ export function createAuthenticatedWithOrgRoute(): RequestHandler[] {
 /**
  * Move this request's deadline from the server-wide 25s (`REQUEST_TIMEOUT_MS`,
  * app-factory) to `ms`, for a route that legitimately runs longer, such as one
- * waiting on an AI model (a self-hosted model can take more than 25s to answer).
+ * waiting on an AI model (a long generation can take more than 25s).
  * Place it before the handler; the default 503 answer stays, only its deadline moves.
  */
 export function extendRequestTimeout(ms: number): RequestHandler {

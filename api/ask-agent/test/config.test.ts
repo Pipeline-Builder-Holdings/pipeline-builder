@@ -51,34 +51,36 @@ describe('ASK_AGENT_MAX_STEPS', () => {
   });
 });
 
-describe('ASK_SCHEDULE_ENABLED', () => {
-  afterEach(() => { delete process.env.ASK_SCHEDULE_ENABLED; });
-
-  it('reads any spelling of a boolean, not only the exact lowercase `true`', async () => {
-    const config = await freshConfig();
-    for (const on of ['true', 'TRUE', 'True', '1', 'yes']) {
-      process.env.ASK_SCHEDULE_ENABLED = on;
-      expect([on, config.schedule.enabled]).toEqual([on, true]);
-    }
-    for (const off of ['false', 'FALSE', '0', 'no', '']) {
-      process.env.ASK_SCHEDULE_ENABLED = off;
-      expect([off, config.schedule.enabled]).toEqual([off, false]);
-    }
-  });
-});
-
 describe('readEveryAskAgentSetting', () => {
-  afterEach(() => { delete process.env.ASK_SCHEDULE_ENABLED; delete process.env.BEDROCK_ENABLED; });
+  afterEach(() => { delete process.env.PLATFORM_MODEL_ENABLED; });
 
-  it('reads every knob (ai-core\'s too), so a bad value of one read per call refuses the boot', async () => {
+  it('reads every knob (ai-core\'s too), so a bad value of either refuses the boot', async () => {
     jest.resetModules();
     const { readEveryAskAgentSetting } = await import('../src/read-every-setting.js');
     const { envProblems, resetEnvProblems } = await import('@pipeline-builder/api-core');
     resetEnvProblems();
-    process.env.ASK_SCHEDULE_ENABLED = 'sometimes';
-    process.env.BEDROCK_ENABLED = 'perhaps';
+    process.env.PLATFORM_MODEL_ENABLED = 'perhaps';
     readEveryAskAgentSetting();
-    expect([...envProblems().keys()]).toEqual(expect.arrayContaining(['ASK_SCHEDULE_ENABLED', 'BEDROCK_ENABLED']));
+    expect([...envProblems().keys()]).toEqual(expect.arrayContaining(['PLATFORM_MODEL_ENABLED']));
+    resetEnvProblems();
+  });
+});
+
+describe('ASK_AGENT_ENABLED', () => {
+  afterEach(() => { delete process.env.ASK_AGENT_ENABLED; });
+
+  it('defaults to true, reads exactly true|false, and a bad value refuses the boot', async () => {
+    jest.resetModules();
+    const { readEveryAskAgentSetting } = await import('../src/read-every-setting.js');
+    const { config } = await import('../src/config.js');
+    const { envProblems, resetEnvProblems } = await import('@pipeline-builder/api-core');
+    expect(config.enabled).toBe(true);
+    process.env.ASK_AGENT_ENABLED = 'false';
+    expect(config.enabled).toBe(false);
+    resetEnvProblems();
+    process.env.ASK_AGENT_ENABLED = 'off';
+    readEveryAskAgentSetting();
+    expect([...envProblems().keys()]).toContain('ASK_AGENT_ENABLED');
     resetEnvProblems();
   });
 });

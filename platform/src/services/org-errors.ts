@@ -14,6 +14,9 @@
  * matching and the caller gets a generic 500 instead of a 404/400.
  */
 
+import { ErrorCode } from '@pipeline-builder/api-core';
+import type { ErrorMap } from '../helpers/controller-helper.js';
+
 /** The org does not exist. → 404 */
 export const ORG_NOT_FOUND = 'ORG_NOT_FOUND';
 
@@ -49,6 +52,59 @@ export const ORG_SNAPSHOT_FAILED = 'ORG_SNAPSHOT_FAILED';
 
 /** An AI provider key value exceeded the accepted length (see organization-ai-secrets). → 400 */
 export const ORG_AI_KEY_TOO_LONG = 'ORG_AI_KEY_TOO_LONG';
+
+/** An Amazon Bedrock key that is not a long-term `ABSK…` key (blank and whitespace included). → 400 */
+export const ORG_AI_BEDROCK_KEY_INVALID = 'ORG_AI_BEDROCK_KEY_INVALID';
+
+/** A SHORT-TERM Amazon Bedrock key (`bedrock-api-key-…`), which expires within hours. → 400 */
+export const ORG_AI_BEDROCK_KEY_SHORT_TERM = 'ORG_AI_BEDROCK_KEY_SHORT_TERM';
+
+/** An Amazon Bedrock region outside api-core's `BEDROCK_BYOK_REGIONS`. → 400 */
+export const ORG_AI_BEDROCK_REGION_INVALID = 'ORG_AI_BEDROCK_REGION_INVALID';
+
+/** An Amazon Bedrock key that would be stored without a region. → 400 */
+export const ORG_AI_BEDROCK_REGION_REQUIRED = 'ORG_AI_BEDROCK_REGION_REQUIRED';
+
+/** An Amazon Bedrock region with no Bedrock key stored or given. → 400 */
+export const ORG_AI_BEDROCK_REGION_WITHOUT_KEY = 'ORG_AI_BEDROCK_REGION_WITHOUT_KEY';
+
+/** `regions` is not an object of region-scoped providers. → 400 */
+export const ORG_AI_REGIONS_INVALID = 'ORG_AI_REGIONS_INVALID';
+
+/** The stored Bedrock key or region an update relied on changed under it. → 409 */
+export const ORG_AI_CONFIG_CONFLICT = 'ORG_AI_CONFIG_CONFLICT';
+
+/** A non-Bedrock AI provider key with whitespace or a control character, or shorter than 20 characters. → 400 */
+export const ORG_AI_KEY_INVALID = 'ORG_AI_KEY_INVALID';
+
+/**
+ * The refusals of a malformed AI provider key value (`assertAIProviderKey`), as
+ * both saving a key (`PUT /organization/ai-config`) and testing one
+ * (`POST /organization/ai-config/test`) answer them.
+ */
+export const AI_KEY_VALUE_ERRORS = {
+  [ORG_AI_KEY_TOO_LONG]: { status: 400, message: 'AI provider key exceeds the maximum allowed length' },
+  [ORG_AI_BEDROCK_KEY_SHORT_TERM]: {
+    status: 400,
+    message: 'Short-term Amazon Bedrock API keys (bedrock-api-key-…) expire within hours and are not accepted; create a long-term Bedrock API key (it starts with ABSK)',
+  },
+  [ORG_AI_BEDROCK_KEY_INVALID]: { status: 400, message: 'An Amazon Bedrock key must be a long-term Bedrock API key (it starts with ABSK)' },
+  [ORG_AI_KEY_INVALID]: { status: 400, message: 'The key contains whitespace or a control character, or is too short — paste the key exactly as the provider issued it', code: ErrorCode.ORG_AI_KEY_INVALID },
+} satisfies ErrorMap;
+
+/** A team tried to turn AI on while an ancestor org has it switched off. → 409 */
+export const ORG_AI_DISABLED_BY_PARENT = 'ORG_AI_DISABLED_BY_PARENT';
+
+/** The saved AI provider key does not decrypt (revoked per-org KMS key, corrupt blob). → 409 */
+export const ORG_AI_KEY_UNREADABLE = 'ORG_AI_KEY_UNREADABLE';
+
+/** Thrown by the org AI key read when the holder's stored key does not decrypt; names the holder. */
+export class OrgAIKeyUnreadableError extends Error {
+  constructor(readonly sourceOrgId: string) {
+    super(ORG_AI_KEY_UNREADABLE);
+    this.name = 'OrgAIKeyUnreadableError';
+  }
+}
 
 /** A team id that is not a (direct) team of the org named in the route. → 404 */
 export const ORG_TEAM_NOT_FOUND = 'ORG_TEAM_NOT_FOUND';

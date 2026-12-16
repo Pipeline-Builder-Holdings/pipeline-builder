@@ -18,6 +18,9 @@ import { formatError } from '@/lib/constants';
 import { ApiError } from '@/lib/api/errors';
 import type { KmsConfigChangeResult } from '@/lib/api/domains/admin';
 
+/** A write gated on the strong-factor step-up. */
+type KmsOp = 'save' | 'clear' | 'retry';
+
 interface Props {
   org: Organization;
   onClose: () => void;
@@ -57,7 +60,7 @@ export function OrgKmsConfigModal({ org, onClose, onSaved }: Props) {
   // The last retry's outcome, when it is not an error.
   const [retryNotice, setRetryNotice] = useState<string | null>(null);
   // Gate destructive ops (save/clear/retry) on a strong-factor step-up.
-  const [pendingOp, setPendingOp] = useState<'save' | 'clear' | 'retry' | null>(null);
+  const [pendingOp, setPendingOp] = useState<KmsOp | null>(null);
 
   // `data` may be omitted on a not-yet-configured org: that is "not
   // configured", not an error.
@@ -181,24 +184,27 @@ export function OrgKmsConfigModal({ org, onClose, onSaved }: Props) {
 
   const submitting = saveM.pending || clearM.pending || retryM.pending;
   const testing = testM.pending;
-  const { run: executeSave } = saveM;
-  const { run: executeClear } = clearM;
-  const { run: executeRetry } = retryM;
   const { run: runTest } = testM;
   const handleTest = useCallback(() => { void runTest(); }, [runTest]);
 
-  // Public actions just gate on step-up; the executeXxx fns run after.
+  // Public actions just gate on step-up; the op's mutation runs after.
   const handleSave = useCallback(() => setPendingOp('save'), []);
   const handleClear = useCallback(() => setPendingOp('clear'), []);
   const handleRetry = useCallback(() => setPendingOp('retry'), []);
 
-  const onStepUpConfirmed = useCallback(async (stepUpToken: string) => {
+  const executeOp: Record<KmsOp, (stepUpToken: string) => Promise<unknown>> = { save: saveM.run, clear: clearM.run, retry: retryM.run };
+  const onStepUpConfirmed = async (stepUpToken: string) => {
     const op = pendingOp;
     setPendingOp(null);
-    if (op === 'save') await executeSave(stepUpToken);
-    if (op === 'clear') await executeClear(stepUpToken);
-    if (op === 'retry') await executeRetry(stepUpToken);
-  }, [pendingOp, executeSave, executeClear, executeRetry]);
+    if (op) await executeOp[op](stepUpToken);
+  };
+
+  /** What each gated write's step-up dialog names. */
+  const opAction: Record<KmsOp, string> = {
+    save: `Rotate KMS binding for ${org.name} (re-encrypts AI keys + IdP secret)`,
+    clear: `Clear KMS binding for ${org.name} (fall back to shared master)`,
+    retry: `Retry the runner signing key re-wrap for ${org.name}`,
+  };
 
   const pendingTitle = rewrapPending ? 'Retry the pending runner-key re-wrap first' : undefined;
 
@@ -340,11 +346,7 @@ export function OrgKmsConfigModal({ org, onClose, onSaved }: Props) {
 
       {pendingOp && (
         <StepUpModal
-          action={pendingOp === 'save'
-            ? `Rotate KMS binding for ${org.name} (re-encrypts AI keys + IdP secret)`
-            : pendingOp === 'clear'
-              ? `Clear KMS binding for ${org.name} (fall back to shared master)`
-              : `Retry the runner signing key re-wrap for ${org.name}`}
+          action={opAction[pendingOp]}
           /* The KMS routes accept only a SECOND FACTOR: pointing an org at
              another key is close to "read every secret this org has", so a
              password re-prompt — which an attacker holding the session may

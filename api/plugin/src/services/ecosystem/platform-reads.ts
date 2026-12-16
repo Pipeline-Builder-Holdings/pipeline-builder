@@ -32,7 +32,7 @@ import type { DecisionPermission } from './policy.js';
 const logger = createLogger('ecosystem-platform-reads');
 
 /** The Verified application's platform-held facts about an org. */
-export interface EligibilityFacts {
+interface EligibilityFacts {
   verifiedDomains: string[];
   owners: number;
   ownersWithMfa: number;
@@ -45,7 +45,7 @@ export interface ApproverCount {
   superadmins: number;
 }
 
-export interface ApproverExclusions {
+interface ApproverExclusions {
   /** Members of these orgs have a conflict of interest. */
   orgIds?: readonly string[];
   /** These users are excluded (the submitter, the first approver). */

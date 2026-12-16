@@ -258,6 +258,20 @@ describe('switchOrg — org.switch audit', () => {
     expect(mockSwitchSessionOrg).not.toHaveBeenCalled();
   });
 
+  it('canonicalizes a mixed-case org id, so the token, the slot and the audit row carry the lowercase id', async () => {
+    const upper = 'AABBCCDDEEFF001122334455';
+    const lower = upper.toLowerCase();
+    mockSwitchActiveOrg.mockResolvedValue({ user: { _id: 'u1' }, authority: MEMBER });
+    const req: any = { user: { sub: 'u1', sid: 's1', organizationId: 'org-from' }, headers: {}, body: { organizationId: ` ${upper} ` } };
+    const res = makeRes();
+    await (switchOrg as any)(req, res);
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(mockSwitchActiveOrg).toHaveBeenCalledWith('u1', lower);
+    expect(mockSwitchSessionOrg).toHaveBeenCalledWith(expect.anything(), lower, 's1', expect.anything());
+    expect(mockSetLastActiveOrg).toHaveBeenCalledWith('u1', lower);
+    expect(mockAudit).toHaveBeenCalledWith(req, 'org.switch', expect.objectContaining({ affectedOrgId: lower }));
+  });
+
   it('does NOT audit when the user is not an active member (403)', async () => {
     mockSwitchActiveOrg.mockResolvedValue(null);
 

@@ -18,12 +18,10 @@ interface Props {
  *
  * They stay HERE, on the Ecosystem console, rather than moving to Platform
  * staffing with the other job Roles: the people who assign them are the people
- * running the moderation queue, and the queue is on this page. What this no
- * longer does is implement the roster — `SystemOrgRoleRoster` does, and this is
- * the configuration of it. Near-identical hand-written panels was the
- * alternative, and the rules they share (read the Role by its seeded name,
- * superadmin-only assignment, candidates are active system-org members) are
- * exactly the rules that must not drift between them.
+ * running the moderation queue, and the queue is on this page. The roster
+ * itself is `SystemOrgRoleRoster` (read the Role by its seeded name,
+ * superadmin-only assignment, candidates are active system-org members); this
+ * is its configuration.
  *
  * TWO rosters because the permissions are two jobs: moderating what publishes
  * (`plugins:moderate`) and vouching for who publishes (`publishers:verify`).

@@ -110,6 +110,11 @@ export function ConfigurationPanel({ listing }: { listing: ListingDetail }) {
   );
 }
 
+const IMAGE_SOURCE_LABELS: Partial<Record<string, string>> = {
+  uploaded: 'Uploaded image',
+  built: 'Built from source by the platform',
+};
+
 export function SupplyChainPanel({ listing }: { listing: ListingDetail }) {
   const s = listing.supplyChain;
   const sbom = safeExternalUrl(s.sbomUrl);
@@ -122,7 +127,7 @@ export function SupplyChainPanel({ listing }: { listing: ListingDetail }) {
             : <span className="inline-flex items-center gap-1 text-danger-strong"><XCircle className="h-4 w-4" aria-hidden="true" /> Not signed</span>}
         </Row>
         <Row label="Image digest">{s.digest ? <code className="break-all text-xs">{s.digest}</code> : <span className="text-fg-subtle">—</span>}</Row>
-        <Row label="Image source">{s.imageSource === 'uploaded' ? 'Uploaded image' : s.imageSource === 'built' ? 'Built from source by the platform' : (s.imageSource ?? '—')}</Row>
+        <Row label="Image source">{(s.imageSource && IMAGE_SOURCE_LABELS[s.imageSource]) ?? s.imageSource ?? '—'}</Row>
         <Row label="Vulnerabilities">
           <VulnSummary facts={s} details />
           {s.scannedAt && <span className="ml-2 text-xs text-fg-subtle">scanned {formatDay(s.scannedAt)}</span>}

@@ -1,22 +1,11 @@
 /**
  * Props for the RoleBanner component.
  *
- * WHAT THIS BANNER IS FOR, after the Role model settled: warning a platform
- * operator that what they are looking at spans every tenant. That is a fact
- * about SCOPE, it is true, and it is not visible from the data itself.
- *
- * It used to render two more messages, derived from `isOrgAdmin` / `isAdmin`:
- * "Organization Admin: Viewing and managing {resource}" and "Viewing private
- * {resource} for your organization". Both inferred CAPABILITY from the coarse
- * role label — the one field that grants nothing, since permissions come only
- * from the Roles assigned to a person. On `/dashboard/members?tab=roles`, whose gate is
- * `roles:manage` and not the admin label, a non-admin holding that permission
- * was told they were merely "viewing private roles". The member message was
- * wrong about the data too: the visibility ladder shows a member private,
- * org-visible AND public entities, not only private ones.
- *
- * So the two capability claims are gone rather than restated per page. A page
- * that needs to say what the viewer may do says it on the control.
+ * The banner warns a platform operator that what they are looking at spans
+ * every tenant — a fact about SCOPE, not visible from the data itself. It makes
+ * no claim about CAPABILITY (the coarse role label grants nothing; permissions
+ * come only from Roles): a page that needs to say what the viewer may do says
+ * it on the control.
  */
 interface RoleBannerProps {
   /** Whether the user is a system-level admin — the only case this renders. */

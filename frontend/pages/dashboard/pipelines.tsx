@@ -37,6 +37,8 @@ import { mapCommonParams, canWritePipeline } from '@/lib/resource-helpers';
 import { buildListSummary } from '@/lib/list-summary';
 import { pipelineSaveToasts } from '@/lib/pipeline-security';
 import type { BuilderProps, Visibility } from '@/types';
+import { createTabOf } from '@/lib/pipeline-create-link';
+import type { CreatePipelineTab } from '@/components/pipeline/CreatePipelineModal';
 
 // Modals and the recently-deleted panel load on first use — none of them is
 // part of the list's first paint, and the create/edit wizards are large.
@@ -168,16 +170,20 @@ export default function PipelinesPage() {
   const [editPipeline, setEditPipeline] = useState<PipelineSummary | null>(null);
   const [showBulkCreate, setShowBulkCreate] = useState(false);
 
-  // Open the create modal when arrived via the sidebar "Create pipeline"
-  // shortcut (`?create=1`).
+  // The tab the create modal opens on: `?create=<tab>` names one (see createTabOf).
+  const [createTab, setCreateTab] = useState<CreatePipelineTab | undefined>(undefined);
   // Every entry point opens through here, so none shows a previous attempt's error.
-  const openCreate = () => { setShowCreateModal(true); createForm.reset(); setCreateSuccess(null); setCreatedPipelineId(null); };
-  useOpenOnCreateQuery(() => { if (canWrite) openCreate(); }, isReady && !!user);
+  const openCreate = (tab?: CreatePipelineTab) => {
+    setCreateTab(tab);
+    setShowCreateModal(true); createForm.reset(); setCreateSuccess(null); setCreatedPipelineId(null);
+  };
+  // Open the create modal when arrived via `?create=…` (the sidebar shortcut, Ask's repository-read note).
+  useOpenOnCreateQuery((value) => { if (canWrite) openCreate(createTabOf(value)); }, isReady && !!user);
   const noPipelinesEmptyState = {
     icon: GitBranch,
     title: 'No pipelines yet',
     description: 'Get started by creating your first pipeline, or fork one from the system catalog.',
-    action: canWrite ? <Button onClick={openCreate}>Create pipeline</Button> : undefined,
+    action: canWrite ? <Button onClick={() => openCreate()}>Create pipeline</Button> : undefined,
   };
 
   /**
@@ -327,7 +333,7 @@ export default function PipelinesPage() {
             ) : (
               <FeatureLockedAction flag="bulk_operations" label="Bulk import" icon={Upload} />
             )}
-            <Button onClick={openCreate}>
+            <Button onClick={() => openCreate()}>
               <Plus className="w-4 h-4 mr-2" />
               Create Pipeline
             </Button>
@@ -340,7 +346,7 @@ export default function PipelinesPage() {
 
         {/* Active / Recently-deleted tabs (restore is write-gated). */}
         {canWrite && (
-          <TabBar
+          <TabBar ariaLabel="Pipeline lists"
             className="mb-4"
             items={[{ id: 'active', label: 'Active' }, { id: 'deleted', label: 'Recently deleted' }]}
             activeId={deletedView}
@@ -448,6 +454,7 @@ export default function PipelinesPage() {
         createErrorDetail={createErrorDetail}
         createSuccess={createSuccess}
         createdPipelineId={createdPipelineId}
+        initialTab={createTab}
         canPublish={can('pipelines:publish')}
         templates={{ canWrite: can('templates:write'), canPublish: can('templates:publish') }}
       />

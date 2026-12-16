@@ -254,8 +254,8 @@ Configure pipeline event notifications via SNS. **Wiring:** Custom synth — whe
 
 | MetadataKeys constant | String value | Effect |
 |----|-----|-----|
-| `NOTIFICATION_TOPIC_ARN` | `aws:cdk:notifications:topic:arn` | SNS topic to notify on pipeline events |
-| `NOTIFICATION_EVENTS` | `aws:cdk:notifications:events` | Comma list: `FAILED`, `SUCCEEDED`, `STARTED`, `CANCELED`, `SUPERSEDED` |
+| `NOTIFICATION_TOPIC_ARN` | `aws:cdk:notifications:topic:arn` | SNS topic to notify on pipeline events. Must be an SNS topic ARN |
+| `NOTIFICATION_EVENTS` | `aws:cdk:notifications:events` | Comma list: `FAILED`, `SUCCEEDED`, `STARTED`, `CANCELED`, `SUPERSEDED` (default `FAILED,SUCCEEDED`). Any other name is skipped and reported as a warning by create and validate |
 
 ## Pipeline Operations
 
@@ -263,10 +263,10 @@ Operational settings for execution tracking, metrics, artifact retention, pipeli
 
 | MetadataKeys constant | String value | Effect |
 |----|-----|-----|
-| `ENABLE_EXECUTION_EVENTS` | `aws:cdk:operations:executionevents` | Forwards pipeline execution state changes to the notification SNS topic (EventBridge rule). Requires `NOTIFICATION_TOPIC_ARN`. |
-| `ENABLE_METRICS` | `aws:cdk:operations:metrics` | Creates a CloudWatch alarm on `FailedPipelineExecutionCount`. |
-| `ARTIFACT_RETENTION_DAYS` | `aws:cdk:operations:artifactretentiondays` | Adds an S3 lifecycle expiration rule to a custom artifact bucket. |
-| `PIPELINE_VARIABLES` | `aws:cdk:operations:variables` | Declares CodePipeline V2 pipeline-level variables. JSON array (`[{"name":"ENV","default":"prod","description":"..."}]`) or compact `name=default` comma list. |
+| `ENABLE_EXECUTION_EVENTS` | `aws:cdk:operations:executionevents` | Forwards every pipeline execution state change to the notification SNS topic (EventBridge rule). Requires `NOTIFICATION_TOPIC_ARN`. When on, it replaces the `NOTIFICATION_EVENTS` notification rule, which would otherwise send each failed and succeeded execution twice. |
+| `ENABLE_METRICS` | `aws:cdk:operations:metrics` | Creates a CloudWatch alarm on `FailedPipelineExecutionCount`. Its action notifies `NOTIFICATION_TOPIC_ARN`; without a topic it only changes state in the console, and create, validate and synth warn so. |
+| `ARTIFACT_RETENTION_DAYS` | `aws:cdk:operations:artifactretentiondays` | Adds an S3 lifecycle expiration rule to a custom artifact bucket. A whole number of days, at least 1. |
+| `PIPELINE_VARIABLES` | `aws:cdk:operations:variables` | Declares CodePipeline V2 pipeline-level variables. JSON array (`[{"name":"ENV","default":"prod","description":"..."}]`) or compact `name=default` comma list. At most 50; each name 1-128 of `A-Z a-z 0-9 @ - _`, no duplicates. |
 | `RUNTIME_VULN_CHECK` | `aws:cdk:operations:runtimevulncheck` | Adds a report-only `pipeline-manager plugin verify` step per stage that grades the plugin images the stage is about to run (`POST /api/plugins/runtime-check`); it never blocks. Needs `pipelineId` and `orgId` (synthesize through `pipeline-manager pipeline synth/deploy --id`) — without either the steps are skipped with a warning. |
 
 ## Encryption
@@ -275,7 +275,9 @@ Control KMS encryption for pipeline artifacts. **Wiring:** Custom synth — read
 
 | MetadataKeys constant | String value | Effect |
 |----|-----|-----|
-| `KMS_KEY_ARN` | `aws:cdk:encryption:kmskeyarn` | Attaches a customer-managed KMS key to a custom artifact bucket (`BucketEncryption.KMS`). |
+| `KMS_KEY_ARN` | `aws:cdk:encryption:kmskeyarn` | Attaches a customer-managed KMS key to a custom artifact bucket (`BucketEncryption.KMS`). A KMS key or alias ARN. |
+
+> **Checked before deploy:** create, update and bulk writes refuse an operations or encryption value the deploy would fail on, and a `schedule` that is not a valid `rate(...)` or six-field AWS `cron(...)`, with 400 `PIPELINE_OPERATIONS_INVALID` (`POST /pipelines/validate` reports each as an `operations` problem). A `{{ … }}` value is checked at synth, after it resolves.
 
 > **Note:** `ARTIFACT_RETENTION_DAYS` and/or `KMS_KEY_ARN` cause `PipelineBuilder` to create a dedicated artifact bucket (`enforceSSL`, public access blocked, `RemovalPolicy.DESTROY` + `autoDeleteObjects`) and pass it as `CodePipelineProps.artifactBucket`. With neither key set, CDK auto-creates the default artifact bucket.
 

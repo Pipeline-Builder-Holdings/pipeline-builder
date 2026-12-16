@@ -19,6 +19,7 @@ import {
   errorMessage,
   ErrorCode,
   getServiceAuthHeader,
+  lintGeneratedPlugin,
   PluginDeployGeneratedSchema,
   userHasPermission,
   actorId,
@@ -27,13 +28,14 @@ import {
   withProposalProvenance,
 } from '@pipeline-builder/api-core';
 import type { QuotaService } from '@pipeline-builder/api-core';
-import { getIdempotencyStore, withRoute, withQuotaReservation, type QuotaSlot, type SSEManager } from '@pipeline-builder/api-server';
+import { getIdempotencyStore, rateLimitByOrg, withRoute, withQuotaReservation, type QuotaSlot, type SSEManager } from '@pipeline-builder/api-server';
 import { Config, CoreConstants } from '@pipeline-builder/pipeline-core';
 import AdmZip from 'adm-zip';
 import { Router } from 'express';
 import type { RequestHandler } from 'express';
 import { v7 as uuid } from 'uuid';
 
+import { config } from '../config.js';
 import { resolveBuildShape } from '../helpers/build-shape.js';
 import { compliancePreflight, queuePluginBuild } from '../helpers/build-submission.js';
 import { BUILD_TEMP_ROOT } from '../helpers/docker-build.js';
@@ -74,6 +76,8 @@ export function createDeployGeneratedPluginRoutes( quotaService: QuotaService,
     // failure path the slot is given back (by the handler pre-enqueue, by the
     // worker after).
     requirePermission('plugins:write') as RequestHandler,
+    // Each accepted deploy queues an image build: the same per-org burst cap as a ZIP upload.
+    rateLimitByOrg({ name: 'plugin-deploy-generated', max: config.rateLimits.uploadPerMin, windowMs: 60_000, message: 'Too many plugin deploys, please slow down.' }) as RequestHandler,
     audited('plugin.deploy'),
     proposable,
     withRoute(async ({ req, res, ctx, orgId, userId }) => {
@@ -104,6 +108,18 @@ export function createDeployGeneratedPluginRoutes( quotaService: QuotaService,
 
       // Validate buildArgs (throws ValidationError → handled by withRoute)
       validateBuildArgs(buildArgs);
+
+      // The catalog's plugin rules — the SAME lint an ecosystem submission and
+      // `plugin validate --lint` apply: a final non-root USER, a WORKDIR, no
+      // pipe-to-shell installer, every download through fetch-verified, no
+      // runtime tool download in the commands. An AI draft (or any API caller)
+      // that breaks one is refused here, before the claim, credits or quota —
+      // never built, signed and offered in the catalog.
+      const violations = lintGeneratedPlugin({ dockerfile, commands, installCommands }).filter((f) => f.level === 'error').map((f) => f.message);
+      if (violations.length > 0) {
+        ctx.log('WARN', 'Generated plugin refused by the catalog lint', { pluginName: name, violations: violations.length });
+        return sendError(res, 422, 'The plugin breaks the catalog\'s plugin rules — fix the Dockerfile or commands, then deploy again.', ErrorCode.PLUGIN_LINT_FAILED, { violations });
+      }
 
       // Refuse (typed 403/409 → withRoute) a deploy that would overwrite a
       // (name, version) the caller can't write or un-delete a tombstone — before
@@ -152,10 +168,10 @@ export function createDeployGeneratedPluginRoutes( quotaService: QuotaService,
       // (generate-pipeline.ts) so a client retrying a failed SSE generate doesn't
       // enqueue duplicate buildkit builds + double the `plugins` quota. Claim the
       // key BEFORE reserving quota / enqueuing. This is a defense-in-depth
-      // complement to the generic response-replay middleware: keyed on the HEADER
-      // ALONE (not the body), it also suppresses a retry whose body drifted
-      // slightly (a differing body would mint a fresh response-cache key and slip
-      // past the middleware). Uses the process-wide store createApp wired to the
+      // complement to the generic response-replay middleware (which refuses a
+      // reused key with a different body, 422 IDEMPOTENCY_KEY_REUSED): keyed on the
+      // HEADER ALONE in its own namespace, it holds the claim from BEFORE the quota
+      // reservation until the build is queued. Uses the process-wide store createApp wired to the
       // shared env Redis (SET…NX across replicas); falls back to the in-memory
       // store single-replica when Redis isn't configured.
       const idempotencyKey = req.headers['idempotency-key'] as string | undefined;
@@ -171,7 +187,8 @@ export function createDeployGeneratedPluginRoutes( quotaService: QuotaService,
         // keyed on the first requestId).
         const won = await idemStore.reserve(
           idemKey,
-          { statusCode: 202, body: { requestId: ctx.requestId }, bodyKind: 'json', pending: true, expiresAt: Date.now() + idemTtlMs },
+          // fingerprint '-': this namespace is keyed on the header alone, never the body.
+          { statusCode: 202, fingerprint: '-', body: { requestId: ctx.requestId }, bodyKind: 'json', pending: true, expiresAt: Date.now() + idemTtlMs },
           Math.floor(idemTtlMs / 1000),
         );
         if (!won) {

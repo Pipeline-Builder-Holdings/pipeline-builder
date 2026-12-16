@@ -19,7 +19,8 @@ export const billingBundlesTopic: HelpTopic = {
           "type": "text",
           "content": "Purchasable packs that stack on top of an account's subscription tier to raise its caps or unlock features — without moving the whole account to a higher tier."
         }
-      ]
+      ],
+      "anchor": "billing-add-on-bundles"
     },
     {
       "id": "highlights",
@@ -38,7 +39,8 @@ export const billingBundlesTopic: HelpTopic = {
             "Removal can't strand usage. An over-cap guard blocks a removal that would drop a pooled cap below current usage."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -52,7 +54,8 @@ export const billingBundlesTopic: HelpTopic = {
           "type": "text",
           "content": "Written for org admins and owners buying extra capacity, and for operators configuring the catalog. For the tier baselines bundles build on, see feature tiers; for the org/team model the caps apply to, see Organization Benefits."
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "how-it-works",
@@ -128,6 +131,11 @@ export const billingBundlesTopic: HelpTopic = {
             "Effective limits are pooled at the account root — see pooling."
           ]
         }
+      ],
+      "anchor": "how-it-works",
+      "subAnchors": [
+        "where-the-effective-entitlement-is-synced",
+        "what-stacking-does-and-does-not-do"
       ]
     },
     {
@@ -192,6 +200,10 @@ export const billingBundlesTopic: HelpTopic = {
           "type": "note",
           "content": "AWS Marketplace: when the billing provider is aws-marketplace, self-service bundle purchase is disabled — entitlements flow from Marketplace instead, and add-on charges are reported as metered usage (BatchMeterUsage). The retention packs meter as the RetentionPack / DoraHistoryPack dimensions. Combo credits (and other usage-credit discounts) realize on Marketplace by withholding metered usage when BILLING_METERING_ENABLED is on — see Billing Discounts → AWS Marketplace. See Environment Variables for the full billing configuration."
         }
+      ],
+      "anchor": "configuration",
+      "subAnchors": [
+        "overrides"
       ]
     },
     {
@@ -591,6 +603,18 @@ export const billingBundlesTopic: HelpTopic = {
           "type": "text",
           "content": "Verified publishing is not sold. The verified_publisher feature (Team, Business, Enterprise and billing-off instances) only makes an org eligible to apply for the Verified badge; the system org awards it after review. No bundle adds it. A Verified publisher whose plan drops below Team keeps the badge for a 30-day grace period, then returns to Community."
         }
+      ],
+      "anchor": "the-bundles",
+      "subAnchors": [
+        "why-the-capacity-packs-are-tier-restricted",
+        "every-price-is-a-whole-dollar-or-99",
+        "member-seat-volume-discounts",
+        "listing-pack-and-the-listings-quota",
+        "retention-is-tier-aware-and-bundle-extendable",
+        "stakeholder-reports",
+        "compliance-content-add-ons",
+        "buy-up-a-capability-add-ons",
+        "what-is-deliberately-not-sold"
       ]
     },
     {
@@ -704,7 +728,8 @@ export const billingBundlesTopic: HelpTopic = {
           "type": "text",
           "content": "Combos are only advertised when every member is purchasable on the account's tier. Developer, for example, can't buy Team Usage Analytics, so it isn't offered either combo."
         }
-      ]
+      ],
+      "anchor": "combo-pricing"
     },
     {
       "id": "pooling-across-teams",
@@ -739,6 +764,10 @@ export const billingBundlesTopic: HelpTopic = {
             "Removing a bundle can't drop a pooled cap below current usage: billing's over-cap guard blocks a removal that would strand seats, plugins, pipelines, listings, storage or designated support contacts (standard and premium) — remove the contacts first, as with members."
           ]
         }
+      ],
+      "anchor": "pooling-across-teams",
+      "subAnchors": [
+        "seeing-what-used-a-quota-and-being-told-before-it-runs-out"
       ]
     },
     {
@@ -802,7 +831,8 @@ export const billingBundlesTopic: HelpTopic = {
           "type": "text",
           "content": "Amounts are in cents, and every response names their currency (BILLING_CURRENCY, lower-case ISO 4217): each bundle and combo in GET /bundles, every priceBreakdown (preview, add, basket, remove, /charges), /crossover and /plan-preview carry a currency field."
         }
-      ]
+      ],
+      "anchor": "buying-and-managing-bundles"
     },
     {
       "id": "related",
@@ -818,7 +848,8 @@ export const billingBundlesTopic: HelpTopic = {
             "Environment Variables — billing and quota configuration reference"
           ]
         }
-      ]
+      ],
+      "anchor": "related"
     }
   ],
   "sourceDoc": "docs/billing-bundles.md"

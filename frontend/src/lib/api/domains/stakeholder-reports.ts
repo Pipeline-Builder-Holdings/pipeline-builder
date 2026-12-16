@@ -12,6 +12,7 @@
  */
 
 import type { WeekStart } from '@pipeline-builder/api-core';
+import type { ReportSummaryRefusal } from '@pipeline-builder/api-core/wire-vocabulary';
 import type { ApiCore } from '../core';
 import type { ApiResponse } from '@/types';
 import type { StakeholderReportUsage } from '@/types/storage-cleanup';
@@ -45,6 +46,12 @@ export interface ReportDefinition {
   /** Recipient ids, not raw addresses. */
   recipients: string[];
   autoSend: boolean;
+  /**
+   * The org-key provider its SCHEDULED runs draft the executive summary with, or
+   * null for no AI draft. A provider whose org key was removed since is kept
+   * here, and those drafts are refused (`no_org_key`) until it is changed.
+   */
+  aiProvider: string | null;
   isActive: boolean;
   pausedReason: ReportPauseReason | null;
   ownerId: string;
@@ -65,7 +72,10 @@ export interface ReportRun {
   version: number;
   status: ReportRunStatus;
   leadNotes: string | null;
+  /** The stored AI draft (a scheduled draft included) — never what recipients read. */
   aiDraft: string | null;
+  /** Why the last AI draft attempt produced none, in words the lead reads; null otherwise. */
+  aiDraftRefusal: { reason: ReportSummaryRefusal; message: string } | null;
   failureReason: string | null;
   publishedAt: string | null;
   publishedBy: string | null;
@@ -115,6 +125,8 @@ export interface ComposedSection {
   previous?: unknown;
   headline?: { label: string; value: number; unit?: string };
   change?: { absolute: number; percent: number | null; direction: TrendDirection };
+  /** Observations behind this period's numbers (runs, executions, deploy attempts), when countable. */
+  sampleSize?: number;
 }
 
 /** A data-quality caveat attached to the whole snapshot. */
@@ -197,7 +209,10 @@ export interface ReportDefinitionInput {
   weekStart?: WeekStart;
   recipients?: string[];
   autoSend?: boolean;
+  /** The org-key provider for scheduled drafts; null for none. */
+  aiProvider?: string | null;
 }
+
 
 const BASE = '/api/reports/stakeholder';
 /**
@@ -307,17 +322,25 @@ export function stakeholderReportsApi(core: ApiCore) {
         body: JSON.stringify({ leadNotes }),
       }),
 
+    /** Discard the run's stored AI draft (the lead does not want it). */
+    dismissReportAIDraft: async (id: string) =>
+      core.request<ApiResponse<{ run: ReportRun }>>(`${BASE}/runs/${encodeURIComponent(id)}/notes`, {
+        method: 'PUT',
+        body: JSON.stringify({ aiDraft: null }),
+      }),
+
     /**
      * Draft the executive summary with AI (`reports:write`). A REFUSAL is a 200
      * with the reason — over quota, AI turned off (`ai_disabled`), a draft that
      * cited a number not in the report — and the lead writes it themselves.
      * An already-published run is a 409 CONFLICT, refused before any AI call.
+     * Runs on the org's saved key for `provider`.
      */
-    draftReportSummary: async (id: string) =>
+    draftReportSummary: async (id: string, provider: string) =>
       core.request<ApiResponse<
         | { drafted: true; aiDraft: string }
-        | { drafted: false; reason: string; message: string }
-      >>(`${BASE}/runs/${encodeURIComponent(id)}/summary`, { method: 'POST' }),
+        | { drafted: false; reason: ReportSummaryRefusal; message: string }
+      >>(`${BASE}/runs/${encodeURIComponent(id)}/summary`, { method: 'POST', body: JSON.stringify({ provider }) }),
 
     publishReportRun: async (id: string) =>
       core.request<ApiResponse<{

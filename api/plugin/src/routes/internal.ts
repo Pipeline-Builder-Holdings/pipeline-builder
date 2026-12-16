@@ -58,9 +58,10 @@ import {
   SYSTEM_ORG_ID,
 } from '@pipeline-builder/api-core';
 import { handleOrgDataPurge, withRoute } from '@pipeline-builder/api-server';
-import { anonymizeReviewsByAuthor, distinctPipelines, findVersionReferences, orgImageDigestsInUse, runWithTenantContext } from '@pipeline-builder/pipeline-data';
+import { anonymizeReviewsByAuthor, distinctPipelines, findVersionReferences, orgImageDigestsInUse, purgeOrgData, purgeRowCounts, runWithTenantContext } from '@pipeline-builder/pipeline-data';
 import { Router, type RequestHandler } from 'express';
 
+import { purgeOrgEcosystemFootprint } from '../services/ecosystem/org-purge.js';
 import { plugins } from '../services/ecosystem/store.js';
 import { deleteOrgSources } from '../services/plugin-sources.js';
 import { reencryptPluginSecrets, type PluginSecretReencryptResult } from '../services/secret-reencrypt.js';
@@ -172,7 +173,20 @@ export function createInternalRoutes(): Router {
           return sendError(res, 500, 'Org plugin sources purge failed', ErrorCode.INTERNAL_ERROR);
         }
       }
-      return handleOrgDataPurge(req, res, { contract: C.purgeOrg, owner: 'plugin', auditAction: 'org.data.purge' });
+      // The plugin slice of ORG_DATA_OWNERSHIP, then the org's footprint in the
+      // instance-wide ecosystem (its publisher suspended, its queued notices
+      // dropped), both reported in the ack's per-table counts.
+      return handleOrgDataPurge(req, res, {
+        contract: C.purgeOrg,
+        service: 'plugin',
+        auditAction: 'org.data.purge',
+        purge: async (orgId) => {
+          const result = await purgeOrgData('plugin', orgId);
+          const tables: Record<string, number> = purgeRowCounts(result);
+          if (result.failed.length > 0) return { tables, failed: result.failed };
+          return { tables: { ...tables, ...await purgeOrgEcosystemFootprint(orgId) }, failed: [] };
+        },
+      });
     }) as RequestHandler,
   );
 

@@ -19,7 +19,7 @@ import { and, desc, eq, inArray, isNotNull, lt, sql } from 'drizzle-orm';
 const T = schema.pluginVulnRescanRun;
 
 /** A pass's counts, as RescanPassResult carries them. */
-export interface RescanRunCounts {
+interface RescanRunCounts {
   total: number;
   rescanned: number;
   failed: number;
@@ -28,7 +28,7 @@ export interface RescanRunCounts {
   flagged: number;
 }
 
-export type RescanRunRow = PluginVulnRescanRun;
+type RescanRunRow = PluginVulnRescanRun;
 
 type Tx = Parameters<Parameters<typeof withTenantTx>[0]>[0];
 

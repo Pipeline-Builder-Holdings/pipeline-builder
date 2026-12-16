@@ -37,7 +37,7 @@ jest.unstable_mockModule('../src/models/index.js', () => ({
 const STALE = ['i1', 'i2', 'i3', 'i4'].map((id) => ({ _id: id, email: `${id}@x.io`, organizationId: 'org-1', invitedBy: 'admin-1' }));
 
 jest.unstable_mockModule('../src/utils/leader-lock.js', () => leaderLockMock());
-// The sweep also lapses unanswered domain-join requests (G8).
+// The sweep also lapses unanswered domain-join requests.
 const mockExpireJoinRequests = jest.fn(async () => 0);
 jest.unstable_mockModule('../src/services/org-domain-service.js', () => ({
   orgDomainService: { expireStaleJoinRequests: () => mockExpireJoinRequests() },

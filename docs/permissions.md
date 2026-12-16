@@ -532,7 +532,7 @@ of the permission gates:
 |---|---|
 | Loosening the org MFA policy (`mfa-policy`: require-MFA off, admin-actions off, "IdP enforces MFA" on) — tightening stays open to `aal: 1` | Roles: create / update / delete, add / remove members (`roles:manage`) |
 | Loosening the impersonation policy (less strict mode, self-approval on) | IdP group → Role mappings (`roles:manage`) |
-| Service-account create and key issue (`service_accounts:manage`) | Members: add, bulk-add, remove, deactivate, activate (`members:manage`) |
+| Service-account create and key issue (`service_accounts:manage`) | Members: add, bulk-add, remove, deactivate, activate (`members:manage`); domain join: a join-request decision and a domain's join mode (`org_settings:write`; the mode change, and deleting a domain, also take a step-up) |
 | Ownership transfer | Invitations: send, revoke, resend (`invitations:manage`) |
 | Sysadmin user edit / delete / feature overrides / bulk delete | Billing: subscription create / update / cancel / reactivate, checkout, portal, add-ons, discounts, Marketplace claim (`billing:manage`) |
 | MFA reset: request, approve, sysadmin direct reset | Log export (`logs:export`) |
@@ -617,12 +617,20 @@ the open page rather than leaving its panels to 403 one by one.
 `frontend/test/page-access.test.ts` asserts every page under `pages/dashboard/`
 is declared and that every gated page renders the refusal.
 
+The gate also carries the nav item's deployment and org rules. A
+`systemOrgOnly` page (runner fleet, runner signing keys, cascade outbox,
+toolchain, ecosystem) is refused outside the system organization, superadmins
+included, with "Only available in the system organization", because every route
+behind it refuses there too. A page that needs the billing service is refused
+once the billing probe reports it off. The Ecosystem console's "either
+ecosystem permission" rule is its page gate as well.
+
 **Switching organizations does not strand you on a refusal.** Permissions are
 per-org, and the switcher used to re-render the same path under the new org's
 token — so switching while standing on a gated page turned the page the person
 was already reading into `<AccessDenied>`, a refusal produced by their own
 working click. `OrgSwitcher` now re-resolves the route against the post-switch
-identity (`pageGateRefuses`, the same three requirements in the same order as
+identity (`pageGateRefuses`, the same requirements in the same order as
 the guard) and, when it no longer holds, lands on the dashboard with a notice
 naming the page that did not come along.
 `frontend/test/page-access-refusal.test.ts` asserts the helper and the guard

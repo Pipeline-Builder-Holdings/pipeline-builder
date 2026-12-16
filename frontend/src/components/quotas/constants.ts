@@ -2,15 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { DEFAULT_TIER_LIMITS } from '@pipeline-builder/api-core/tier-limits';
-import { ALL_TIER_KEYS, TIER_META, TIER_KEYS as SHARED_TIER_KEYS } from '@/lib/tiers';
+import { ALL_TIER_KEYS, TIER_META } from '@/lib/tiers';
 import type { PlanTier, DisplayedQuotaType } from '@/types';
 import { DISPLAYED_QUOTA_TYPES } from '@/types';
-
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
-
-export const QUOTA_KEYS: readonly DisplayedQuotaType[] = DISPLAYED_QUOTA_TYPES;
 
 /**
  * Cut-offs the at-risk views offer, in percent. 100 means "already exhausted" —
@@ -18,8 +12,6 @@ export const QUOTA_KEYS: readonly DisplayedQuotaType[] = DISPLAYED_QUOTA_TYPES;
  * sysadmin banner and an owner's own callout offer the same steps.
  */
 export const AT_RISK_THRESHOLDS = [50, 70, 80, 90, 100] as const;
-
-export const TIER_KEYS: PlanTier[] = [...SHARED_TIER_KEYS];
 
 // Descriptions stay local — they're page-specific copy for the preset editor and
 // not appropriate for the shared TIER_META catalog, which every tier pill in the
@@ -31,7 +23,7 @@ const TIER_DESCRIPTIONS: Record<PlanTier, string> = {
   team: 'Team collaboration',
   business: 'Scaling organizations',
   enterprise: 'Highest limits',
-  // Billing-off default — never shown as a preset (excluded from TIER_KEYS).
+  // Billing-off default — never offered as a preset (excluded from TIER_KEYS).
   unlimited: 'Everything uncapped',
 };
 
@@ -39,14 +31,6 @@ const TIER_DESCRIPTIONS: Record<PlanTier, string> = {
  * The per-tier limits the quota-admin editor prefills its presets from, as a
  * projection of api-core's REAL defaults onto the seven quota types this UI
  * renders — not a copy of them.
- *
- * It used to be a hand-written table under a "keep in sync" comment, held
- * against api-core by a test that parsed both files' source text. Nothing
- * reported drift at runtime: the server's effective limits are overlaid on top
- * (see {@link buildTierPresets}), so a stale number only showed up as a preset
- * an admin clicked and SAVED onto a real org. The limits table is now
- * dependency-free and browser-importable, so the copy is gone and the drift is
- * no longer expressible.
  *
  * These are the CODE defaults, which is the right fallback: the env-overlaid
  * figures (`PLAN_TIER_*`) are per-deployment and arrive from `/config`.
@@ -58,7 +42,7 @@ const TIER_DESCRIPTIONS: Record<PlanTier, string> = {
 const TIER_LIMITS: Record<PlanTier, Record<DisplayedQuotaType, number>> = Object.fromEntries(
   ALL_TIER_KEYS.map((tier) => [
     tier,
-    Object.fromEntries(QUOTA_KEYS.map((key) => [key, DEFAULT_TIER_LIMITS[tier][key]])),
+    Object.fromEntries(DISPLAYED_QUOTA_TYPES.map((key) => [key, DEFAULT_TIER_LIMITS[tier][key]])),
   ]),
 ) as Record<PlanTier, Record<DisplayedQuotaType, number>>;
 
@@ -82,7 +66,7 @@ function presetsFromLimits(limits: Record<PlanTier, Record<DisplayedQuotaType, n
 
 /**
  * The hardcoded fallback presets — used until (and if) the server's effective
- * presets load. Sourced from the local `TIER_LIMITS` mirror of the backend
+ * presets load. Sourced from the `TIER_LIMITS` projection of the backend
  * defaults.
  */
 export const TIER_PRESETS: Record<PlanTier, TierPreset> = presetsFromLimits(TIER_LIMITS);
@@ -92,9 +76,8 @@ export const TIER_PRESETS: Record<PlanTier, TierPreset> = presetsFromLimits(TIER
  * which honors `PLAN_TIER_*` env overrides) over the hardcoded fallback, and
  * return the full presets. Fail-soft: any tier/field the server omits keeps its
  * hardcoded value, and passing `undefined` (config not loaded / fetch failed)
- * returns the fallback unchanged. This is the drift fix for pkg#9 — the editor
- * prefills from the deployment's REAL limits, not a frontend copy that silently
- * diverges under env overrides.
+ * returns the fallback unchanged, so the editor prefills from the deployment's
+ * REAL limits, env overrides included.
  */
 export function buildTierPresets(
   serverPresets?: Partial<Record<PlanTier, Partial<Record<DisplayedQuotaType, number>>>>,
@@ -105,7 +88,7 @@ export function buildTierPresets(
     merged[tier] = { ...TIER_LIMITS[tier] };
     const fromServer = serverPresets[tier];
     if (fromServer) {
-      for (const key of QUOTA_KEYS) {
+      for (const key of DISPLAYED_QUOTA_TYPES) {
         const v = fromServer[key];
         if (typeof v === 'number' && Number.isFinite(v)) merged[tier][key] = v;
       }
@@ -119,14 +102,10 @@ export function buildTierPresets(
 // ---------------------------------------------------------------------------
 
 /**
- * ONE wording for pooled limits, used everywhere the subject comes up.
- *
- * It was said four different ways — "Pooled at <uuid>", "Pooled across your
- * organization", "Pooled across the parent organization", "(pooled across your
- * organization)" — none of which explained what pooling DOES, and one of which
- * named an org by raw id. The two questions a reader actually has are "whose
- * limit binds me?" and "what happens to the seats I am about to buy?", so the
- * answer to both lives in the copy itself rather than in a tooltip.
+ * ONE wording for pooled limits, used everywhere the subject comes up. The two
+ * questions a reader has are "whose limit binds me?" and "what happens to the
+ * seats I am about to buy?", so the answer to both lives in the copy itself
+ * rather than in a tooltip.
  *
  * `rootName` is the pool root's display NAME; callers pass `undefined` when the
  * API could not resolve one and the copy stays generic rather than printing an

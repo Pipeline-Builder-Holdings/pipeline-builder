@@ -378,8 +378,8 @@ export function buildMessageConditions(
   // same conditions so the badge cannot diverge from the inbox, and a hidden
   // unread message would otherwise leave a count the user has no way to clear.
   //
-  // `coalesce` for the same reason `readBy` needs it: `NULL ? org` is NULL, and
-  // `NOT NULL` is NULL, which drops the row instead of keeping it.
+  // No `coalesce`: `hidden_by` is NOT NULL DEFAULT '{}', so `NOT (hidden_by ? org)`
+  // can never be NULL and drop a row.
   //
   // Per MESSAGE, not per thread, which is what makes it self-correcting: a
   // later reply is a new row with an empty map, so clearing a conversation
@@ -391,7 +391,7 @@ export function buildMessageConditions(
   // `hidden: 'any'` adds no condition at all: both sides of the stamp, for the
   // by-id paths, which address one message rather than list an inbox.
   if (filter.hidden !== 'any') {
-    const hiddenHere = sql`(coalesce(${schema.message.hiddenBy}, '{}'::jsonb) ? ${normalizedOrgId})`;
+    const hiddenHere = sql`(${schema.message.hiddenBy} ? ${normalizedOrgId})`;
     conditions.push(filter.hidden ? hiddenHere : sql`not ${hiddenHere}`);
   }
 
@@ -448,12 +448,12 @@ export function buildMessageConditions(
     }
   }
 
-  // Read-state filter — JSONB key-existence check against `read_by`.
-  // We use jsonb_exists(read_by, $orgId) rather than the `?` operator
-  // because postgres-js / drizzle's parameter binding treats `?` as a
-  // placeholder, which would conflict with the JSONB `?` operator.
+  // Read-state filter — JSONB key-existence check against `read_by` (NOT NULL
+  // DEFAULT '{}', so no coalesce). The `?` operator, as the hidden-state filter
+  // above and message-service use: drizzle binds values as `$n`, so a literal
+  // `?` in the SQL text is never mistaken for a placeholder.
   if (filter.isRead !== undefined) {
-    const keyExists = sql`jsonb_exists(${schema.message.readBy}, ${normalizedOrgId})`;
+    const keyExists = sql`(${schema.message.readBy} ? ${normalizedOrgId})`;
     conditions.push(filter.isRead ? keyExists : not(keyExists));
   }
 

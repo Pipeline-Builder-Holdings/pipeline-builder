@@ -115,7 +115,7 @@ function attributeToAccount(
  * POST /auth/key/rotate
  * Body: `{ key: 'pb_sa_…', name?, expiresIn? }` → `{ key, keyId, expiresAt, previousKeyId }`.
  *
- * Self-rotation for unattended machines (#N2). The presented key authorizes the
+ * Self-rotation for unattended machines. The presented key authorizes the
  * mint of a SIBLING key on the same account — same scope, same IP allowlist, by
  * default the same lifetime — and is deliberately left LIVE: the caller stores
  * the replacement first and only then retires the old one through

@@ -883,6 +883,9 @@ importers:
       '@lhci/cli':
         specifier: 0.16.1
         version: 0.16.1(@types/node@26.6.11)(supports-color@8.1.1)(yauzl@3.4.0)
+      '@pipeline-builder/ai-core':
+        specifier: workspace:*
+        version: link:../packages/ai-core
       '@playwright/test':
         specifier: 1.65.2
         version: 1.65.2
@@ -991,9 +994,6 @@ importers:
       '@ai-sdk/openai':
         specifier: 4.0.127
         version: 4.0.127(zod@4.6.7)
-      '@ai-sdk/openai-compatible':
-        specifier: 3.0.98
-        version: 3.0.98(zod@4.6.7)
       '@ai-sdk/xai':
         specifier: 5.0.54
         version: 5.0.54(zod@4.6.7)
@@ -1003,6 +1003,12 @@ importers:
       '@pipeline-builder/api-core':
         specifier: workspace:*
         version: link:../api-core
+      '@smithy/core':
+        specifier: 3.41.1
+        version: 3.41.1
+      '@smithy/signature-v4':
+        specifier: 5.7.5
+        version: 5.7.5
       ai:
         specifier: 7.0.187
         version: 7.0.187(zod@4.6.7)
@@ -1449,6 +1455,9 @@ importers:
       '@aws-sdk/client-cloudformation':
         specifier: 3.1183.0
         version: 3.1183.0
+      '@aws-sdk/client-cloudwatch':
+        specifier: 3.1183.0
+        version: 3.1183.0
       '@aws-sdk/client-codebuild':
         specifier: 3.1183.0
         version: 3.1183.0
@@ -1775,12 +1784,6 @@ packages:
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
 
-  '@ai-sdk/openai-compatible@3.0.98':
-    resolution: {integrity: sha512-u2v3HEoPsDo2Y+m5bHXHe3gZGTIq8D+EG5hVEa2325+ZH6GsER5NjutSejq/ll8VdKYWw9havDAJRj8g7XGMkw==}
-    engines: {node: '>=22'}
-    peerDependencies:
-      zod: ^3.25.76 || ^4.1.8
-
   '@ai-sdk/openai@4.0.127':
     resolution: {integrity: sha512-PaHEWnldgPuWD2nvWf7oWO6wmxnRrcOqHfzlA23vp/RurkDT/78okV6vUYT49/B5pER7rwEpyQmF/Hl78HFuhQ==}
     engines: {node: '>=22'}
@@ -1834,6 +1837,10 @@ packages:
 
   '@aws-sdk/client-cloudformation@3.1183.0':
     resolution: {integrity: sha512-TD1JWxc3yAKm0ilA9dySrV02DsSZQmSOW3XPYHSTA/arZr4FQFbewrFoa4efN4I2rG3RZaCjdsqL5qcROQr5Sw==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/client-cloudwatch@3.1183.0':
+    resolution: {integrity: sha512-lvpsCMe4YA7V1FEeRlFndM4ZKtuUUGotQ+DGXgHj/bxxYjTq7h/B+M/eOM2f3iImf7pkAhRFJ9qhlqrNn+ilAg==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/client-codebuild@3.1183.0':
@@ -5270,6 +5277,10 @@ packages:
 
   '@smithy/fetch-http-handler@5.8.1':
     resolution: {integrity: sha512-h8BdMUrUBhMhMaeK7QqAdINRZezCGuYOCpcOZZ1ewxbHST9rdTd09xwNpvLTYfzDRehxQiReK4SKbdYZxBA+ew==}
+    engines: {node: '>=18.0.0'}
+
+  '@smithy/middleware-compression@4.6.2':
+    resolution: {integrity: sha512-Q9d+luiRjyHT6kCL/9NyGpdZJgodh4vtvfHC6H8SqoVKrV2k9RoyI9/IloVfdCYks3/2DIi7BsYYLcda5KZS0A==}
     engines: {node: '>=18.0.0'}
 
   '@smithy/node-http-handler@4.14.2':
@@ -10774,12 +10785,6 @@ snapshots:
       '@ai-sdk/provider-utils': 5.0.87(zod@4.6.7)
       zod: 4.6.7
 
-  '@ai-sdk/openai-compatible@3.0.98(zod@4.6.7)':
-    dependencies:
-      '@ai-sdk/provider': 4.0.40
-      '@ai-sdk/provider-utils': 5.0.87(zod@4.6.7)
-      zod: 4.6.7
-
   '@ai-sdk/openai@4.0.127(zod@4.6.7)':
     dependencies:
       '@ai-sdk/provider': 4.0.40
@@ -10840,6 +10845,18 @@ snapshots:
       '@aws-sdk/types': 3.975.1
       '@smithy/core': 3.41.1
       '@smithy/fetch-http-handler': 5.8.1
+      '@smithy/node-http-handler': 4.14.2
+      '@smithy/types': 4.20.0
+      tslib: 2.9.1
+
+  '@aws-sdk/client-cloudwatch@3.1183.0':
+    dependencies:
+      '@aws-sdk/core': 3.981.2
+      '@aws-sdk/credential-provider-node': 3.972.100
+      '@aws-sdk/types': 3.975.1
+      '@smithy/core': 3.41.1
+      '@smithy/fetch-http-handler': 5.8.1
+      '@smithy/middleware-compression': 4.6.2
       '@smithy/node-http-handler': 4.14.2
       '@smithy/types': 4.20.0
       tslib: 2.9.1
@@ -14614,6 +14631,13 @@ snapshots:
     dependencies:
       '@smithy/core': 3.41.1
       '@smithy/types': 4.20.0
+      tslib: 2.9.1
+
+  '@smithy/middleware-compression@4.6.2':
+    dependencies:
+      '@smithy/core': 3.41.1
+      '@smithy/types': 4.20.0
+      fflate: 0.8.3
       tslib: 2.9.1
 
   '@smithy/node-http-handler@4.14.2':

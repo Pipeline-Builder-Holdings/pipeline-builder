@@ -13,14 +13,12 @@
  * is approved and unexpired, the step runs but does not stop the pipeline.
  */
 
-/** The longest an exemption may run, in days (the server refuses more). */
-export const STEP_EXEMPTION_MAX_DAYS = 14;
-/** The reason a requester must give, in characters. */
-export const STEP_EXEMPTION_REASON_MIN = 10;
-export const STEP_EXEMPTION_REASON_MAX = 2000;
+import type { StepExemptionApproval, StepExemptionStatus } from '@pipeline-builder/api-core/step-exemptions';
 
-export type StepExemptionStatus = 'pending' | 'approved' | 'rejected' | 'revoked' | 'expired';
-type StepExemptionApproval = 'two_person' | 'sole_member';
+// The bounds the server enforces, and the lifecycle it reports — api-core's own.
+export {
+  STEP_EXEMPTION_MAX_DAYS, STEP_EXEMPTION_REASON_MAX, STEP_EXEMPTION_REASON_MIN, type StepExemptionStatus,
+} from '@pipeline-builder/api-core/step-exemptions';
 
 /** One exemption (`GET /pipelines/:id/step-exemptions`). */
 export interface StepExemptionView {

@@ -22,7 +22,7 @@ import type { BuildClass, BuildSize, PlanTier } from '@pipeline-builder/api-core
 
 import { buildPoolConfigured, buildPoolEnvVar } from './docker-build.js';
 
-export interface BuildShape {
+interface BuildShape {
   buildClass: BuildClass;
   buildSize: BuildSize;
 }

@@ -70,7 +70,7 @@ const EXECUTION_LOCK_TTL_MS = 60_000;
 const EXECUTION_FAILED_COUNTER = 'ecosystem_execution_failed_total';
 
 /** How a claim was decided, which decides the follow-up once it executes and the roll-back when it can't. */
-export type ExecutionFlavor = 'auto' | 'approve' | 'second-approve';
+type ExecutionFlavor = 'auto' | 'approve' | 'second-approve';
 
 /** Recorded in `payload.execution` with the claim. */
 export interface ExecutionState {
@@ -89,7 +89,7 @@ export interface ExecutionState {
 }
 
 /** What one run of a request's execution came to. */
-export type ExecutionOutcome =
+type ExecutionOutcome =
   | { status: 'executed' }
   | { status: 'retrying'; error: unknown }
   | { status: 'refused'; error: unknown }

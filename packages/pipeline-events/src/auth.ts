@@ -115,9 +115,15 @@ async function exchangeKey(): Promise<string> {
  * the API: the token, and the KEY — the token-renew Lambda rotates the secret
  * underneath us, so a warm container that only re-exchanged would keep
  * presenting the retired key forever. An env-provided key cannot change without
- * a new container, so it is kept.
+ * a new container, so it is kept. `staleToken` (the token the 401 answered) makes
+ * concurrent 401s for one token share a single re-exchange.
  */
-export function invalidateCredential(): void {
+export function invalidateCredential(staleToken?: string): void {
+  // A caller naming the token its 401 came from does not invalidate again when the
+  // credential has already moved on: a newer token is cached, or a re-exchange
+  // (started by a concurrent caller's invalidation) is in flight. Without this a
+  // refused batch's per-event resends each re-read the key and re-exchanged.
+  if (staleToken !== undefined && staleToken !== cachedToken && (cachedToken !== null || inflight !== null)) return;
   generation += 1;
   inflight = null;
   cachedToken = null;

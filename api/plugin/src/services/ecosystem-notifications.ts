@@ -43,7 +43,7 @@ import {
 } from '@pipeline-builder/api-core';
 import { incCounter } from '@pipeline-builder/api-server';
 import { runWithTenantContext, schema, withTenantTx } from '@pipeline-builder/pipeline-data';
-import { and, asc, inArray, isNull, lte } from 'drizzle-orm';
+import { and, asc, inArray, isNull, lte, sql } from 'drizzle-orm';
 import { config } from '../config.js';
 
 const logger = createLogger('ecosystem-notifications');
@@ -126,7 +126,7 @@ async function insertRow(
  * included — a plugin name or a reason is user text) collapsed to one space.
  * The body is plain text and keeps its line breaks.
  */
-export function headerSafeSubject(subject: string): string {
+function headerSafeSubject(subject: string): string {
   // eslint-disable-next-line no-control-regex
   return subject.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
 }
@@ -281,6 +281,48 @@ export async function dispatchDueEcosystemNotifications(now: Date = new Date()):
 
   if (result.groups > 0) logger.info('Ecosystem notification dispatch', { ...result });
   return result;
+}
+
+/** Rows one prune statement deletes at most (short lock windows). */
+const PRUNE_BATCH_SIZE = 1_000;
+/** Batches one prune pass runs at most; the rest waits for the next pass. */
+const PRUNE_MAX_BATCHES = 50;
+
+/**
+ * Delete DELIVERED queue rows older than `ECOSYSTEM_NOTIFICATION_RETENTION_DAYS`
+ * (default 30). A delivered row has done its job, and its payload names the
+ * recipients; without this the table (whose indexes are partial on
+ * `delivered_at IS NULL`, so they never shrink the heap) grew forever. Batched
+ * by `ctid` like the reporting retention sweep, so each statement holds its
+ * locks briefly. Undelivered rows are the dispatcher's, never touched here.
+ * Run by the ecosystem maintenance pass; returns how many rows it deleted.
+ */
+export async function pruneDeliveredNotifications(
+  now: Date = new Date(),
+  opts: { batchSize?: number; maxBatches?: number } = {},
+): Promise<number> {
+  const batchSize = opts.batchSize ?? PRUNE_BATCH_SIZE;
+  const maxBatches = opts.maxBatches ?? PRUNE_MAX_BATCHES;
+  const cutoff = new Date(now.getTime() - config.ecosystem.notificationRetentionDays * 86_400_000);
+  let total = 0;
+  for (let i = 0; i < maxBatches; i++) {
+    const res = await runWithTenantContext({ isSuperAdmin: true }, () => withTenantTx((tx) => tx.execute(sql`
+      DELETE FROM ecosystem_notification_queue
+      WHERE ctid IN (
+        SELECT ctid FROM ecosystem_notification_queue
+        WHERE delivered_at IS NOT NULL AND delivered_at < ${cutoff}
+        LIMIT ${batchSize}
+      )
+      RETURNING 1`)));
+    const n = (res as { rows?: unknown[] }).rows?.length ?? 0;
+    total += n;
+    if (n < batchSize) break;
+  }
+  if (total > 0) {
+    incCounter('ecosystem_notifications_pruned_total', {}, total);
+    logger.info('Pruned delivered ecosystem notifications', { pruned: total });
+  }
+  return total;
 }
 
 async function markDelivered(ids: string[], at: Date): Promise<void> {

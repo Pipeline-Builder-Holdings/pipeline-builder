@@ -1000,6 +1000,31 @@ spec:
         - port: 3000
 ---
 # =============================================================================
+# message -> ask-agent (POST /internal/bedrock): offers sentiment runs on the
+# Platform model, and with PLATFORM_MODEL_ENABLED=true message's calls go
+# through ask-agent's authenticated proxy, because message holds no AWS
+# credentials. Opened whether or not the Platform model is on, so turning it
+# on needs no policy change.
+# =============================================================================
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ask-agent-from-message
+spec:
+  podSelector:
+    matchLabels:
+      app: ask-agent
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: message
+      ports:
+        - port: 3000
+---
+# =============================================================================
 # image-registry -> plugin (GET /internal/plugins/public-names): the parent
 # org's public plugin set a team's registry token may pull. Without this,
 # default-deny drops the read and every team parent-pull fails closed.
@@ -1311,8 +1336,8 @@ spec:
 #
 # It excepts the METADATA / CREDENTIAL addresses exactly, NOT the whole
 # 169.254.0.0/16 link-local range. That distinction is the resolution of an old
-# contradiction in these manifests: ask-model.yaml recorded that excepting
-# 169.254.0.0/16 severed its TLS under Istio ambient (ztunnel/istio-cni use
+# contradiction in these manifests: a since-removed model server recorded that
+# excepting 169.254.0.0/16 severed its TLS under Istio ambient (ztunnel/istio-cni use
 # link-local addresses such as 169.254.7.127 on the node side), while the
 # platform/billing rules carried that very carve-out and reached the internet.
 # The narrow carve-out is correct under either reading: nothing ambient uses
@@ -1447,7 +1472,10 @@ spec:
 ---
 # =============================================================================
 # Ask External Egress — hosted AI providers (Anthropic, OpenAI, Google, xAI,
-# Bedrock) over 443. The self-hosted ask-model is in-namespace.
+# Bedrock) over 443. The Platform model's Bedrock calls here
+# (PLATFORM_MODEL_ENABLED=true) authenticate with the .env access keys
+# (AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY), so no credential endpoint and no
+# IMDS is opened. Plugin never gets IMDS on any target.
 # =============================================================================
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

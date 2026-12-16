@@ -6,6 +6,7 @@ import { runCancellableFetch } from './internal/fetchCore';
 import { useKeyedValue } from './useLatest';
 import { DEFAULT_PAGE_SIZE, usePagination } from './usePagination';
 import type { PaginationState } from '@/components/ui/Pagination';
+import { useResetOnChange } from './useResetOnChange';
 
 interface PaginatedResult<T> {
   items: T[];
@@ -67,11 +68,7 @@ export function useServerPagination<T, F extends Record<string, unknown>>(
   // stale offset.) Compared by JSON so object identity
   // doesn't count as a change.
   const filterKey = JSON.stringify(filters);
-  const [shownFilterKey, setShownFilterKey] = useState(filterKey);
-  if (shownFilterKey !== filterKey) {
-    setShownFilterKey(filterKey);
-    reset();
-  }
+  useResetOnChange(filterKey, reset);
   // The filters as of their current JSON key — a new object only when the key
   // changes, so the fetch effect can depend on it without identity churn.
   const keyedFilters = useKeyedValue(filters, filterKey);

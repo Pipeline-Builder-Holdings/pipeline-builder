@@ -98,8 +98,8 @@ describe('buildMessageConditions — explicit-null and value branches', () => {
     ['channel value', { channel: 'Billing' }, /"channel" = \$/, 'billing'],
     ['messageType', { messageType: 'announcement' }, /"message_type" = \$/, 'announcement'],
     ['priority', { priority: 'high' }, /"priority" = \$/, 'high'],
-    ['isRead true', { isRead: true }, /jsonb_exists\("messages"\."read_by", \$\d+\)/, undefined],
-    ['isRead false', { isRead: false }, /not jsonb_exists/, undefined],
+    ['isRead true', { isRead: true }, /\("messages"\."read_by" \? \$\d+\)/, undefined],
+    ['isRead false', { isRead: false }, /not \("messages"\."read_by" \? \$\d+\)/, undefined],
   ])('%s', (_field, filter, sqlRe, param) => {
     const out = render(build(filter));
     expect(out.sql).toMatch(sqlRe);
