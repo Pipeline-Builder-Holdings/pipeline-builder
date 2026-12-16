@@ -5,10 +5,19 @@ import type { ReactNode } from 'react';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { formatError } from '@/lib/constants';
 
+/** The column spans a panel may occupy in the 12-column grid. */
+export const PANEL_SPANS = [3, 4, 6, 8, 9, 12] as const;
+export type PanelSpan = (typeof PANEL_SPANS)[number];
+
+/** A stored span as a supported one; anything else reads as half width. */
+export function asPanelSpan(n: number): PanelSpan {
+  return PANEL_SPANS.find((v) => v === n) ?? 6;
+}
+
 interface PanelProps {
   title: string;
-  /** Tailwind col-span value (1-12). Default 12 (full-width). */
-  span?: 3 | 4 | 6 | 8 | 9 | 12;
+  /** Column span in the 12-column grid. Default 6 (half width). */
+  span?: PanelSpan;
   loading: boolean;
   error: Error | null;
   /** True when the query succeeded but returned no data. Distinct from `error`. */
@@ -17,7 +26,7 @@ interface PanelProps {
 }
 
 /** Grid column classes per span — shared with the panel's error card so a crash keeps the layout. */
-export const PANEL_SPAN_CLASS: Record<NonNullable<PanelProps['span']>, string> = {
+export const PANEL_SPAN_CLASS: Record<PanelSpan, string> = {
   3: 'col-span-12 md:col-span-3',
   4: 'col-span-12 md:col-span-4',
   6: 'col-span-12 md:col-span-6',

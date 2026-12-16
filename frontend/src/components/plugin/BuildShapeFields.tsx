@@ -61,12 +61,13 @@ export function BuildShapeFields({
   const available = tier ? buildSizesForTier(tier) : [];
   const locked = tier ? BUILD_SIZES.filter((s) => !tierAllowsBuildSize(tier, s)) : [];
 
-  // Picking a size also moves the class to the one that size belongs with. An
-  // explicit deferral stays sticky, so a user who ticked it keeps it.
+  // Picking a size also moves the class to the one that size belongs with —
+  // while the class is still the current size's own default. A class the user
+  // set against that default (a ticked or cleared deferral) stays sticky.
   const pickSize = (s: BuildSize) => {
     onSizeChange(s);
-    if (buildClass === 'standard') onClassChange(defaultClassForSize(s));
-    };
+    if (buildClass === defaultClassForSize(buildSize)) onClassChange(defaultClassForSize(s));
+  };
 
   return (
     <>

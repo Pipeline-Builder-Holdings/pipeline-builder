@@ -28,6 +28,7 @@
  */
 import { SUPPORT_RESPONSE_TARGETS } from '@pipeline-builder/api-core/feature-flags';
 import type { FeatureFlag } from './feature-flags';
+import { billingHref, MESSAGES_HREF, USAGE_PLANS_HREF } from './tabbed-pages';
 
 type FeatureEnforcement = 'route' | 'handler' | 'entitlement-only';
 
@@ -207,10 +208,8 @@ export const FEATURE_GATES: Record<FeatureFlag, FeatureGateSpec> = {
  * Only offer it to a viewer who can OPEN that page — see {@link featureUpsellAdvice}.
  */
 export function featureUpsellHref(flag: FeatureFlag): string {
-  if (FEATURE_GATES[flag].acquiredVia === 'operator') return '/dashboard/inbox?tab=messages';
-  return FEATURE_GATES[flag].acquiredVia === 'tier'
-    ? '/dashboard/usage?tab=billing&section=plans'
-    : `/dashboard/usage?tab=billing&highlight=${flag}`;
+  if (FEATURE_GATES[flag].acquiredVia === 'operator') return MESSAGES_HREF;
+  return FEATURE_GATES[flag].acquiredVia === 'tier' ? USAGE_PLANS_HREF : billingHref({ highlight: flag });
 }
 
 /** Link text for the upsell CTA, matching where {@link featureUpsellHref} goes. */

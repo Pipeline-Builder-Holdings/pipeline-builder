@@ -47,10 +47,11 @@ export const SERIES_COLORS: NonEmpty<string> = [
   '#be185d', // pink
 ];
 
-export function defaultFormat(v: number): string {
+/** A panel value: grouped thousands, two decimals under 1, else `digits` decimals. */
+export function defaultFormat(v: number, digits = 1): string {
   if (Math.abs(v) >= 1000) return v.toLocaleString(undefined, { maximumFractionDigits: 0 });
   if (Math.abs(v) < 1 && v !== 0) return v.toFixed(2);
-  return v.toFixed(1);
+  return v.toFixed(digits);
 }
 
 export interface PreparedSeries {

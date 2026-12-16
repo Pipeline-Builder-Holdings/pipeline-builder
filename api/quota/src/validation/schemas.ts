@@ -29,7 +29,7 @@ const LIMIT_CHANGE_REQUIRED = { message: 'At least one field (tier or quotas) is
 export const UpdateQuotaSchema = z.object(limitsBody).strict().refine(hasLimitChange, LIMIT_CHANGE_REQUIRED);
 
 /**
- * PUT /quotas/entitlement-sync/:orgId  billing's tier + limits push. Carries the
+ * PUT /quotas/entitlement-sync/:orgId — billing's tier + limits push. Carries the
  * moment of the entitlement change (`occurredAt`, REQUIRED): a push older than
  * the last one applied is a redelivered retry and is skipped, not applied.
  */
@@ -100,7 +100,7 @@ const MeteredGroupSchema = z.object({
 });
 
 /**
- * POST /quotas/:orgId/increment  increment usage for a quota type.
+ * POST /quotas/:orgId/increment — increment usage for a quota type.
  *
  * Two shapes on one internal route:
  *  - a RESERVATION (default): all-or-nothing, 429 when it does not fit, `amount`
@@ -157,7 +157,7 @@ export const DraftOutcomeSchema = z.object({
 });
 
 /**
- * POST /quotas/:orgId/decrement  roll back a previously reserved increment.
+ * POST /quotas/:orgId/decrement — roll back a previously reserved increment.
  * The reservation shape; same per-call ceiling so a buggy rollback can't drive
  * the counter wildly negative (the service also floors at 0).
  */
@@ -192,7 +192,7 @@ export const UsageQuerySchema = z.object({
 });
 
 /**
- * GET /quotas/:orgId/ai-usage  query string. `from`/`to` default to the last
+ * GET /quotas/:orgId/ai-usage — query string. `from`/`to` default to the last
  * 30 days; `tz` / `weekStart` are parsed by api-core's report parsers in the
  * route (the same ones the reporting dashboards use); `includeDescendants` is
  * honoured only for a `reports:rollup` holder.
@@ -217,6 +217,9 @@ export const AiUsageQuerySchema = z.object({
  *  - `aiTokenBudget` — total platform-key AI tokens (in + out) the account may
  *    spend per period; past it new AI calls are refused.
  */
+/** The settings a notice-settings PUT may change; each is optional, at least one is required. */
+export const NOTICE_SETTING_FIELDS = ['enabled', 'offersEnabled', 'webhookUrl', 'aiCallsPerMemberPct', 'aiTokenBudget'] as const;
+
 export const NoticeSettingsSchema = z.object({
   enabled: z.boolean().optional(),
   /**
@@ -234,7 +237,6 @@ export const NoticeSettingsSchema = z.object({
   aiCallsPerMemberPct: z.number().int().min(1).max(100).nullable().optional(),
   aiTokenBudget: z.number().int().min(1).max(QUOTA_INPUT_LIMITS.maxAiTokenBudget).nullable().optional(),
 }).refine(
-  (d) => d.enabled !== undefined || d.offersEnabled !== undefined || d.webhookUrl !== undefined
-    || d.aiCallsPerMemberPct !== undefined || d.aiTokenBudget !== undefined,
-  { message: 'At least one of enabled, offersEnabled, webhookUrl, aiCallsPerMemberPct or aiTokenBudget is required.' },
+  (d) => NOTICE_SETTING_FIELDS.some((k) => d[k] !== undefined),
+  { message: `At least one of ${NOTICE_SETTING_FIELDS.join(', ')} is required.` },
 );

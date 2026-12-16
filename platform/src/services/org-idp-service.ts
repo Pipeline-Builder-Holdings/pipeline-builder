@@ -20,7 +20,7 @@
  * client secret at all — its trust is the IdP's signing certificate.
  */
 
-import { createLogger, type IdpProtocol, type IdpProvider, type SamlAttributeMapping } from '@pipeline-builder/api-core';
+import { createLogger, type IdpProtocol, type IdpProvider, type SamlAttributeMapping, type SsoRefusalReason } from '@pipeline-builder/api-core';
 import {
   IDP_OIDC_INCOMPLETE,
   IDP_RESERVED_ISSUER,
@@ -86,7 +86,7 @@ export interface OrgIdpConfigDto {
   ssoRequired: boolean;
   /** The last test connection, or absent when none has run against the
    *  settings currently saved. */
-  lastTest?: { at: string; ok: boolean; protocol: IdpProtocol; reason?: string };
+  lastTest?: { at: string; ok: boolean; protocol: IdpProtocol; reason?: SsoRefusalReason };
   updatedAt: string;
 }
 

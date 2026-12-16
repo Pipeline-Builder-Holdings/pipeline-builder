@@ -10,6 +10,7 @@ import {
   ErrorCode,
   getParam,
   isSystemAdmin,
+  mintSigningSecret,
   normalizeOrgId,
   parseReportTimezone,
   parseWeekStart,
@@ -28,10 +29,10 @@ import {
 import { withRoute } from '@pipeline-builder/api-server';
 import { Router } from 'express';
 import type { RequestHandler } from 'express';
+import type { z } from 'zod';
 import { config } from '../config.js';
 import { resolveRootOrgId } from '../helpers/org-hierarchy.js';
 import { periodDaysFor } from '../helpers/quota-helpers.js';
-import { mintWebhookSecret } from '../helpers/webhook-secret.js';
 import { authorizeOrg } from '../middleware/authorize-org.js';
 import { QUOTA_NOTICE_THRESHOLDS, QuotaNoticeSettings, type QuotaNoticeSettingsDocument } from '../models/quota-notice.js';
 import { invalidateAiControls } from '../services/ai-controls.js';
@@ -39,7 +40,7 @@ import { aiUsageReportToCsv, queryAiUsageReport } from '../services/ai-usage-rep
 import { type QuotaService, quotaService as defaultQuotaService } from '../services/quota-service.js';
 import { forgetNoticeSettings } from '../services/threshold-notifier.js';
 import { queryUsage, usageToCsv } from '../services/usage-ledger.js';
-import { AiUsageQuerySchema, NoticeSettingsSchema, QUOTA_INPUT_LIMITS, UsageQuerySchema } from '../validation/schemas.js';
+import { AiUsageQuerySchema, NOTICE_SETTING_FIELDS, NoticeSettingsSchema, QUOTA_INPUT_LIMITS, UsageQuerySchema } from '../validation/schemas.js';
 
 const DAY_MS = 86_400_000;
 
@@ -59,13 +60,24 @@ function usageWindow(q: { from?: string; to?: string }, defaultDays: number): { 
   return { from, to };
 }
 
+/** Answered when a notice-settings write names a team rather than its account root. */
+const ROOT_ONLY_MESSAGE = 'Quota notices are set on the root organization (the account), not on a team.';
+
+/** The settings a PUT body names (an absent field is left as stored). */
+function definedSettings(body: z.infer<typeof NoticeSettingsSchema>): Partial<z.infer<typeof NoticeSettingsSchema>> {
+  return Object.fromEntries(NOTICE_SETTING_FIELDS.filter((k) => body[k] !== undefined).map((k) => [k, body[k]]));
+}
+
 /**
- * The account's quota settings as both notice-settings routes answer them. One
- * builder so the read and the write report the same shape: the PUT used to
- * spell the object out a second time and had already lost
- * `noticesEnabledOnInstance`, and both hard-coded the thresholds the notifier
- * reads from `QUOTA_NOTICE_THRESHOLDS`.
+ * The org a notice-settings audit row is recorded FROM: the account itself for
+ * its own billing contact; the system org for a system admin (admitted
+ * cross-tenant by `authorizeOrg`), the same attribution the limit update
+ * records, so the trail does not read as the tenant changing its own settings.
  */
+function auditOrgFor(req: { user?: { organizationId?: string } }, orgId: string): string {
+  return normalizeOrgId(req.user?.organizationId) !== normalizeOrgId(orgId) ? SYSTEM_ORG_ID : orgId;
+}
+
 /** A webhook URL reduced to its scheme + host (unparsable → null). */
 function webhookHostUrl(url: string): string | null {
   try {
@@ -75,6 +87,10 @@ function webhookHostUrl(url: string): string | null {
   }
 }
 
+/**
+ * The account's quota settings as every notice-settings route answers them,
+ * so the read and the writes report one shape.
+ */
 function noticeSettingsView(
   orgId: string,
   row: Partial<QuotaNoticeSettingsDocument> | null | undefined,
@@ -303,7 +319,7 @@ export function createUsageRoutes(svc: QuotaService = defaultQuotaService): Rout
       const body = validation.value;
 
       if ((await resolveRootOrgId(orgId)) !== orgId) {
-        return sendBadRequest(res, 'Quota notices are set on the root organization (the account), not on a team.', ErrorCode.VALIDATION_ERROR);
+        return sendBadRequest(res, ROOT_ONLY_MESSAGE, ErrorCode.VALIDATION_ERROR);
       }
       // A webhook is signed from its first delivery: setting one on an account
       // with no secret mints it, and this response is the only time it is shown.
@@ -316,20 +332,16 @@ export function createUsageRoutes(svc: QuotaService = defaultQuotaService): Rout
           return sendBadRequest(res, 'webhookUrl must resolve to a public address.', ErrorCode.VALIDATION_ERROR);
         }
         const current = await QuotaNoticeSettings.findOne({ orgId }).lean();
-        if (!current?.webhookSecret) signing = await mintWebhookSecret(orgId);
+        if (!current?.webhookSecret) signing = await mintSigningSecret(orgId);
       }
 
       const row = await QuotaNoticeSettings.findOneAndUpdate(
         { orgId },
         {
           $set: {
-            ...(body.enabled !== undefined ? { enabled: body.enabled } : {}),
-            ...(body.offersEnabled !== undefined ? { offersEnabled: body.offersEnabled } : {}),
-            ...(body.webhookUrl !== undefined ? { webhookUrl: body.webhookUrl } : {}),
+            ...definedSettings(body),
             ...(body.webhookUrl === null ? { webhookSecret: null } : {}),
             ...(signing ? { webhookSecret: signing.stored } : {}),
-            ...(body.aiCallsPerMemberPct !== undefined ? { aiCallsPerMemberPct: body.aiCallsPerMemberPct } : {}),
-            ...(body.aiTokenBudget !== undefined ? { aiTokenBudget: body.aiTokenBudget } : {}),
             updatedAt: new Date(),
             updatedBy: userId,
           },
@@ -340,15 +352,10 @@ export function createUsageRoutes(svc: QuotaService = defaultQuotaService): Rout
       forgetNoticeSettings(orgId);
       ctx.log('COMPLETED', 'Updated quota notice settings', { orgId });
 
-      // A tenant's billing contact acts on its own account; a system admin
-      // (admitted cross-tenant by `authorizeOrg`) acts FROM the system org — the
-      // same attribution the limit update records, so the trail does not read as
-      // the tenant changing its own webhook, consent or AI budget.
-      const crossTenant = normalizeOrgId(req.user?.organizationId) !== normalizeOrgId(orgId);
       recordAudit({
         action: 'quota.notice_settings.update',
         actorId: actorId({ userId }),
-        orgId: crossTenant ? SYSTEM_ORG_ID : orgId,
+        orgId: auditOrgFor(req, orgId),
         affectedOrgId: orgId,
         details: {
           ...(body.enabled !== undefined ? { enabled: body.enabled } : {}),
@@ -382,13 +389,13 @@ export function createUsageRoutes(svc: QuotaService = defaultQuotaService): Rout
     withRoute(async ({ req, res, ctx, userId }) => {
       const orgId = getParam(req.params, 'orgId')!;
       if ((await resolveRootOrgId(orgId)) !== orgId) {
-        return sendBadRequest(res, 'Quota notices are set on the root organization (the account), not on a team.', ErrorCode.VALIDATION_ERROR);
+        return sendBadRequest(res, ROOT_ONLY_MESSAGE, ErrorCode.VALIDATION_ERROR);
       }
       const current = await QuotaNoticeSettings.findOne({ orgId }).lean();
       if (!current?.webhookUrl) {
         return sendBadRequest(res, 'No webhook is configured, so there is no signing secret to rotate.', ErrorCode.VALIDATION_ERROR);
       }
-      const signing = await mintWebhookSecret(orgId);
+      const signing = await mintSigningSecret(orgId);
       const row = await QuotaNoticeSettings.findOneAndUpdate(
         { orgId },
         { $set: { webhookSecret: signing.stored, updatedAt: new Date(), updatedBy: userId } },
@@ -397,11 +404,10 @@ export function createUsageRoutes(svc: QuotaService = defaultQuotaService): Rout
       forgetNoticeSettings(orgId);
       ctx.log('COMPLETED', 'Rotated the quota webhook signing secret', { orgId });
 
-      const crossTenant = normalizeOrgId(req.user?.organizationId) !== normalizeOrgId(orgId);
       recordAudit({
         action: 'quota.notice_settings.update',
         actorId: actorId({ userId }),
-        orgId: crossTenant ? SYSTEM_ORG_ID : orgId,
+        orgId: auditOrgFor(req, orgId),
         affectedOrgId: orgId,
         // Never the secret.
         details: { webhookSecretRotated: true },

@@ -5,7 +5,7 @@ import { List } from 'lucide-react';
 import { useObservabilityLogs } from '@/hooks/useObservabilityLogs';
 import { DataTable, type Column } from '@/components/ui/DataTable';
 import type { DataSeries, ObservabilityLogEntry } from '@/types/observability';
-import { Panel } from './Panel';
+import { Panel, type PanelSpan } from './Panel';
 
 const LOGS_COLUMNS: Column<ObservabilityLogEntry>[] = [
   {
@@ -24,7 +24,7 @@ const LOGS_COLUMNS: Column<ObservabilityLogEntry>[] = [
 interface TablePanelProps {
   queryKey: string;
   title: string;
-  span?: 3 | 4 | 6 | 8 | 9 | 12;
+  span?: PanelSpan;
   /** Catalog query mode: 'logs' for stream entries, 'topk' for matrix→ranked list. */
   mode: 'logs' | 'topk';
   /** Optional filters for the logs mode (exact event, actor id/email, request id, row limit). */

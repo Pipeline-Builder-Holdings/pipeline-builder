@@ -12,6 +12,7 @@
  */
 
 import type { WeekStart } from '@pipeline-builder/api-core';
+import type { ReportSummaryRefusal } from '@pipeline-builder/api-core/wire-vocabulary';
 import type { ApiCore } from '../core';
 import type { ApiResponse } from '@/types';
 import type { StakeholderReportUsage } from '@/types/storage-cleanup';
@@ -74,7 +75,7 @@ export interface ReportRun {
   /** The stored AI draft (a scheduled draft included) — never what recipients read. */
   aiDraft: string | null;
   /** Why the last AI draft attempt produced none, in words the lead reads; null otherwise. */
-  aiDraftRefusal: { reason: SummaryRefusal; message: string } | null;
+  aiDraftRefusal: { reason: ReportSummaryRefusal; message: string } | null;
   failureReason: string | null;
   publishedAt: string | null;
   publishedBy: string | null;
@@ -212,19 +213,6 @@ export interface ReportDefinitionInput {
   aiProvider?: string | null;
 }
 
-/** Why there is no draft. Each one is shown to the lead as-is. */
-export type SummaryRefusal =
-  | 'no_feature'
-  | 'ai_disabled'
-  | 'over_quota'
-  | 'quota_unavailable'
-  | 'no_facts'
-  | 'ungrounded'
-  | 'unavailable'
-  /** The org saved no AI provider key, or none for the provider named. */
-  | 'no_org_key'
-  /** No provider was named: the report's definition has none set. */
-  | 'no_ai_provider';
 
 const BASE = '/api/reports/stakeholder';
 /**
@@ -346,12 +334,12 @@ export function stakeholderReportsApi(core: ApiCore) {
      * with the reason — over quota, AI turned off (`ai_disabled`), a draft that
      * cited a number not in the report — and the lead writes it themselves.
      * An already-published run is a 409 CONFLICT, refused before any AI call.
+     * Runs on the org's saved key for `provider`.
      */
-    /** Draft the run's executive summary on the org's saved key for `provider`. */
     draftReportSummary: async (id: string, provider: string) =>
       core.request<ApiResponse<
         | { drafted: true; aiDraft: string }
-        | { drafted: false; reason: SummaryRefusal; message: string }
+        | { drafted: false; reason: ReportSummaryRefusal; message: string }
       >>(`${BASE}/runs/${encodeURIComponent(id)}/summary`, { method: 'POST', body: JSON.stringify({ provider }) }),
 
     publishReportRun: async (id: string) =>

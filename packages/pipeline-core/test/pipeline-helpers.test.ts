@@ -54,7 +54,6 @@ jest.unstable_mockModule('../src/core/metadata-builder.js', () => ({
   metadataForBuildEnvironment: jest.fn(() => ({})),
   networkConfigFromMetadata: jest.fn(() => undefined),
   asInt: jest.fn(),
-  isTrue: jest.fn((v: unknown) => v === true || v === 'true'),
 }));
 jest.unstable_mockModule('../src/core/network.js', () => ({
   resolveNetwork: jest.fn(() => ({})),

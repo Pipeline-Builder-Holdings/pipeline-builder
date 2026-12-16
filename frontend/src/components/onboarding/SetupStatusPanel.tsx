@@ -25,6 +25,21 @@ const ICON: Record<SetupItemState, { icon: typeof Circle; className: string; lab
   unknown: { icon: HelpCircle, className: 'text-fg-subtle', label: 'Unknown' },
 };
 
+type IngestHealth = ReturnType<typeof classifyIngestHealth>;
+
+/** The "Pipeline events received" row for each ingestion state (`stale` gets its line from `extra`). */
+const EVENTS_STATUS = {
+  flowing: () => ({ state: 'done', detail: null }),
+  never: () => ({ state: 'missing', detail: 'No events received yet. They start arriving after the first pipeline run.' }),
+  dropping: (s) => ({
+    state: 'attention',
+    detail: s.refused > 0 && s.dropped === 0
+      ? `The ingest refused ${s.refused} events (dropped).`
+      : `The forwarder reports ${s.dropped} dropped events${s.refused > 0 ? ` and ${s.refused} refused` : ''}.`,
+  }),
+  stale: () => ({ state: 'attention', detail: null }),
+} satisfies Record<IngestHealth['state'], (s: IngestHealth) => SetupItemStatus>;
+
 /** `extra` replaces the detail line when given (a live relative time). */
 function Row({ label, status, extra }: { label: string; status: SetupItemStatus; extra?: React.ReactNode }) {
   const { icon: Icon, className, label: stateLabel } = ICON[status.state];
@@ -79,15 +94,7 @@ export function SetupStatusPanel({ orgId, user, showEvents }: { orgId: string; u
   } else {
     const s = classifyIngestHealth(health.data);
     since = s.since;
-    events = s.state === 'flowing'
-      ? { state: 'done', detail: null }
-      : s.state === 'never'
-        ? { state: 'missing', detail: 'No events received yet. They start arriving after the first pipeline run.' }
-        : s.state === 'dropping'
-          ? { state: 'attention', detail: s.refused > 0 && s.dropped === 0
-            ? `The ingest refused ${s.refused} events (dropped).`
-            : `The forwarder reports ${s.dropped} dropped events${s.refused > 0 ? ` and ${s.refused} refused` : ''}.` }
-          : { state: 'attention', detail: null };
+    events = EVENTS_STATUS[s.state](s);
   }
 
   const refresh = () => { void accounts.refetch(); void health.refetch(); };

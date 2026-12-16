@@ -19,10 +19,7 @@ function countLabel(total: number, fixable: number | null | undefined, severity:
  *
  * WHICH SEVERITIES GATE IS A DEPLOYMENT CHOICE (`PLUGIN_VULN_FAIL_ON`:
  * `critical` by default, or `high` for both), so the severity colouring reads
- * the flag's own `failOn` rather than assuming Criticals. It used to assume: a
- * version with no Criticals and eight fixable Highs showed a yellow "High"
- * badge next to a build that refused it, and the tooltip said only fixable
- * Criticals counted.
+ * the flag's own `failOn` rather than assuming Criticals.
  */
 export function VulnSummary({ facts, details = false, quiet = false, className = '' }: {
   facts: VulnFacts;
@@ -43,8 +40,7 @@ export function VulnSummary({ facts, details = false, quiet = false, className =
   const failOn = flag?.failOn ?? 'critical';
   const threshold = gateThresholdLabel(failOn);
   const gated = gatedCount(facts, failOn);
-  // V4: name the threshold and the floor it breached, rather than hardcoding
-  // "Critical" — `failOnLabel` and the flag's `maxFindings` exist for this.
+  // Names the threshold and the floor it breached (the flag's `maxFindings`).
   const flagTitle = flag
     ? [
       `A rescan found ${flag.gated} gated ${threshold} and ${flag.high} fixable High finding(s)`
@@ -78,8 +74,7 @@ export function VulnSummary({ facts, details = false, quiet = false, className =
               </span>
             )}
             {high > 0 && (
-              // RED when this deployment gates on High — a yellow badge beside a
-              // refused build is the bug this replaces.
+              // RED when this deployment gates on High: the build refuses it.
               <span
                 title={`This deployment gates on ${threshold}.`}
                 className="inline-block"
@@ -117,7 +112,6 @@ export function VulnSummary({ facts, details = false, quiet = false, className =
           {flag.findings.map((f) => <li key={f.id} className="font-mono">{describeFinding(f)}</li>)}
         </ul>
       )}
-
     </span>
   );
 }

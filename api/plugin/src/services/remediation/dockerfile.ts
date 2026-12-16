@@ -42,7 +42,7 @@ export function parseFromLines(dockerfile: string): FromLine[] {
 }
 
 /** The final stage's FROM (what the published image is built on), or null. */
-export function finalStageFrom(dockerfile: string): FromLine | null {
+function finalStageFrom(dockerfile: string): FromLine | null {
   const froms = parseFromLines(dockerfile);
   return froms.length > 0 ? froms[froms.length - 1]! : null;
 }

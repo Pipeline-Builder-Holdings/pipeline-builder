@@ -18,7 +18,7 @@ export interface AskHelpTopicsProps {
    * outage to explain and a notice would only add noise.
    */
   notice?: string;
-  /** `scheduled-off` is temporary and says when it returns; the rest are not. */
+  /** The reason passes by itself at a window edge (`scheduled-off`, `ask-scheduled-off`): the notice shows a clock. */
   temporary?: boolean;
   /**
    * Offered when the Platform model is the only thing missing (own-key-only,

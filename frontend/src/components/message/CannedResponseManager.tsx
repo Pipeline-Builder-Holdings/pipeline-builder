@@ -27,13 +27,8 @@ const BODY_MAX = 5000;
 /**
  * Author and retire the canned-reply library.
  *
- * WITHOUT THIS THE FEATURE IS UNREACHABLE, which is how it shipped: the routes,
- * the store functions and the insert picker all existed, but nothing could
- * CREATE a template — so the library stayed permanently empty, and the picker
- * renders nothing on an empty list, making the whole thing invisible rather
- * than visibly broken. The tell was three api-client methods
- * (`createCannedResponse` / `updateCannedResponse` / `deleteCannedResponse`)
- * with no caller anywhere in the UI.
+ * The only place a template is created, so without it the insert picker
+ * (which renders nothing on an empty list) is invisible.
  *
  * Lives on the staff queue page, whose gate is `support_cases:write`. The
  * templates are system-wide rather than per-tenant — the vendor's own wording

@@ -78,7 +78,7 @@ export function createExecutionReportRoutes(): Router {
     if ('error' in scope) return sendBadRequest(res, scope.error, ErrorCode.VALIDATION_ERROR);
     const { range, orgIds, minFromMs } = scope;
     // EITHER bound narrows: the parsed range fills the other side (to = now,
-    // from = its default look-back), so a lone `from` is no longer ignored.
+    // from = its default look-back).
     const hasRange = typeof req.query.from === 'string' || typeof req.query.to === 'string';
     // Both bounds are always sent: the service applies a window only when it has from AND to.
     const retained = minFromMs > 0 ? { from: new Date(minFromMs).toISOString(), to: new Date().toISOString() } : undefined;

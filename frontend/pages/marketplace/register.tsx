@@ -15,6 +15,7 @@ import { formatError } from '@/lib/constants';
 import { hasPermission } from '@/lib/auth-helpers';
 import { stashMarketplaceRef, readMarketplaceRef, clearMarketplaceRef } from '@/hooks/usePendingMarketplaceClaim';
 import { resolveRegistrationToken, type ResolveOutcome } from '@/lib/marketplace/resolve';
+import { USAGE_BILLING_HREF } from '@/lib/tabbed-pages';
 
 /** The fulfillment form is one token field; anything this big is not it. */
 const MAX_BODY_CHARS = 1_000_000;
@@ -140,7 +141,7 @@ export default function MarketplaceRegisterPage({ outcome }: Props) {
       if (!res.success) throw new Error(res.message || 'Could not link your subscription.');
       clearMarketplaceRef();
       toast.success('AWS Marketplace subscription linked');
-      void router.replace('/dashboard/usage?tab=billing');
+      void router.replace(USAGE_BILLING_HREF);
     } catch (e) {
       setPhase('pending');
       setError(formatError(e));

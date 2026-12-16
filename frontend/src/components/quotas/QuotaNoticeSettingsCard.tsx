@@ -12,6 +12,9 @@ import { useMutation } from '@/hooks/useMutation';
 import api from '@/lib/api';
 import { formatDate } from '@/lib/format';
 
+/** Billing's default `OFFERS_QUIET_PERIOD_DAYS`, shown until the offer state loads. */
+const DEFAULT_QUIET_PERIOD_DAYS = 45;
+
 /**
  * The account's expansion-OFFERS switch, on the card that already owns this
  * account's notice settings.
@@ -56,7 +59,7 @@ function OffersRow({
           <h4 className="text-xs font-semibold uppercase tracking-wider text-fg-subtle">Upgrade suggestions</h4>
           <p className="text-xs text-fg-muted mt-1">
             When your usage is close to a limit, we may suggest the pack or plan that covers it — with the
-            price, on this same channel. At most one suggestion every {state?.quietPeriodDays ?? 45} days.
+            price, on this same channel. At most one suggestion every {state?.quietPeriodDays ?? DEFAULT_QUIET_PERIOD_DAYS} days.
           </p>
           {!noticesEnabled && (
             <p className="text-xs text-fg-muted mt-1">

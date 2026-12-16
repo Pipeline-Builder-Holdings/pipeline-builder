@@ -37,6 +37,16 @@ import {
 } from './pipeline-runners.js';
 
 /**
+ * The CodePipeline states that END an execution, stage or action — THE list: the
+ * events Lambda (pipeline-events) stamps `completedAt` on these, and the
+ * reporting queries (pipeline-data) read the rows that carry one. `SUPERSEDED`
+ * (a newer execution overtook this one) and `ABANDONED` (an action left
+ * unfinished when its execution moved on) end it as surely as `STOPPED` does —
+ * without them, those rows read as still running.
+ */
+export const CODEPIPELINE_TERMINAL_STATES = ['SUCCEEDED', 'FAILED', 'CANCELED', 'STOPPED', 'SUPERSEDED', 'ABANDONED'] as const;
+
+/**
  * An AWS CodeConnections connection ARN: the current `codeconnections` service
  * prefix or the legacy `codestar-connections` one, any partition.
  */

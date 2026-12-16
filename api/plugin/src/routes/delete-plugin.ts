@@ -6,6 +6,7 @@ import { withRoute } from '@pipeline-builder/api-server';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { findOwnPlugin } from './own-plugin.js';
 import { assertNotManaged } from '../helpers/managed-toolchain.js';
+import { isForce } from '../helpers/plugin-helpers.js';
 import { refundPluginSlot } from '../helpers/quota-refund.js';
 import { pluginService } from '../services/plugin-service.js';
 import { cancelRemediationsFor } from '../services/remediation/cancel.js';
@@ -25,11 +26,6 @@ export async function cancelRemediationsOfDeleted(orgId: string, pluginIds: stri
     logWarn('Remediations of a deleted version were not cancelled', { pluginIds, error: err instanceof Error ? err.message : String(err) });
     return 0;
   }
-}
-
-/** `?force=true` — delete a version that is in use or listed. */
-function isForce(req: Request): boolean {
-  return String(req.query.force ?? '').toLowerCase() === 'true';
 }
 
 /**

@@ -50,18 +50,15 @@ interface InnerProps extends Omit<Props, 'route'> {
 }
 
 interface State {
-  hasError: boolean;
+  /** The caught error; null while the subtree renders. */
   error: Error | null;
 }
 
 class ErrorBoundaryInner extends Component<InnerProps, State> {
-  constructor(props: InnerProps) {
-    super(props);
-    this.state = { hasError: false, error: null };
-  }
+  state: State = { error: null };
 
   static getDerivedStateFromError(error: Error): State {
-    return { hasError: true, error };
+    return { error };
   }
 
   componentDidCatch(error: Error, errorInfo: ErrorInfo) {
@@ -76,27 +73,28 @@ class ErrorBoundaryInner extends Component<InnerProps, State> {
   componentDidUpdate(prevProps: InnerProps) {
     // Clear a caught error when the reset key changes (e.g. the user navigated to
     // a different record under the same dynamic route), so it doesn't strand.
-    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
-      this.setState({ hasError: false, error: null });
+    if (this.state.error && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ error: null });
     }
   }
 
   handleRetry = () => {
-    this.setState({ hasError: false, error: null });
+    this.setState({ error: null });
   };
 
   render() {
-    if (!this.state.hasError) return this.props.children;
+    const { error } = this.state;
+    if (!error) return this.props.children;
     if (this.props.fallback) return this.props.fallback;
 
     const { compact, label, className = '', onDismiss } = this.props;
-    const details = this.state.error && !config.isProduction && (
+    const details = !config.isProduction && (
       <details className="mt-3 text-left text-sm text-fg-muted">
         <summary className="cursor-pointer hover:text-fg">Error details</summary>
         <pre className="mt-2 overflow-auto rounded bg-surface-muted p-2 text-xs">
-          {this.state.error.message}
+          {error.message}
           {'\n'}
-          {this.state.error.stack}
+          {error.stack}
         </pre>
       </details>
     );

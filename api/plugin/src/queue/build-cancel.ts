@@ -21,7 +21,7 @@ import { UnrecoverableError } from 'bullmq';
 const logger = createLogger('plugin-build-cancel');
 
 /** How often a running build looks for its cancel flag. */
-export const BUILD_CANCEL_POLL_MS = 2_000;
+const BUILD_CANCEL_POLL_MS = 2_000;
 
 /** How long a cancel flag lives: longer than any build attempt runs. */
 const BUILD_CANCEL_TTL_SECONDS = 24 * 60 * 60;

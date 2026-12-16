@@ -588,7 +588,7 @@ class ApiKeyService {
   }
 
   // -------------------------------------------------------------------------
-  // SELF-ROTATION (#N2)
+  // SELF-ROTATION
   //
   // A machine that holds a key has no browser and no password, so it cannot
   // step up — which is what gates every key write on the org routes. Without a

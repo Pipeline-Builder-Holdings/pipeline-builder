@@ -7,7 +7,7 @@
  *     org + nonce; handleSsoCallback consumes it once; a replay is rejected.
  *   - callback org binding: a state minted for org A can't be replayed on org B.
  *   - discover: returns ONLY `{ sso, required }` — never the internal orgId /
- *     provider (the enumeration-oracle fix, C2), and never `true` for a
+ *     provider (the enumeration-oracle fix), and never `true` for a
  *     bootstrap admin, whose password path must stay open. `required` is the
  *     DOMAIN's "SSO required" policy (the owner exemption is never revealed).
  *   - startSsoLogin: the login page's by-EMAIL initiate — resolves the covering
@@ -405,7 +405,7 @@ describe('handleSsoCallback (state lifecycle + org binding)', () => {
   });
 });
 
-describe('discoverSso (enumeration-oracle fix, C2)', () => {
+describe('discoverSso (enumeration-oracle fix)', () => {
   it('returns { sso, required } WITHOUT leaking orgId/provider when SSO is required', async () => {
     mockFindSsoCoverageForEmail.mockResolvedValue({ orgId: 'secret-org', provider: 'okta', protocol: 'oidc', required: true });
     const res = makeRes();

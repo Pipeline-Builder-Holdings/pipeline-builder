@@ -1789,7 +1789,7 @@ describe('from-URL generation: branch, subdirectory, the repository source and a
   });
 });
 
-describe('from-URL review fixes: a rate limit, and a runner lookup that fails', () => {
+describe('from-URL: a rate limit, and a runner lookup that fails', () => {
   const streamHandler = getHandler('post', '/generate/from-url/stream');
   const jsonHandler = getHandler('post', '/generate/from-url');
   const analyzeHandler = getHandler('post', '/analyze/from-url');

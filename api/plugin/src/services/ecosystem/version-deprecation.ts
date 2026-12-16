@@ -47,7 +47,7 @@ import { listingView } from './views.js';
 const logger = createLogger('ecosystem-version-deprecation');
 
 /** Deprecation message cap. */
-export const DEPRECATION_MESSAGE_MAX = 500;
+const DEPRECATION_MESSAGE_MAX = 500;
 
 function deprecationMessageOf(raw: unknown, required: boolean): string | null {
   if (raw === undefined || raw === null || (typeof raw === 'string' && raw.trim() === '')) {

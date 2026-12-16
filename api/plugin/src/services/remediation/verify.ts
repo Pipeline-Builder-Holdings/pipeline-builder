@@ -91,8 +91,8 @@ const canon = (v: unknown): string => JSON.stringify(v, (_k, x) => (x && typeof 
   ? Object.fromEntries(Object.entries(x as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
   : x));
 
-export const contractUnchanged = (a: PluginContractShape, b: PluginContractShape): boolean => canon(a) === canon(b);
-export const imageConfigUnchanged = (a: ImageConfigFacts, b: ImageConfigFacts): boolean => canon(a) === canon(b);
+const contractUnchanged = (a: PluginContractShape, b: PluginContractShape): boolean => canon(a) === canon(b);
+const imageConfigUnchanged = (a: ImageConfigFacts, b: ImageConfigFacts): boolean => canon(a) === canon(b);
 
 export function verifyCandidate(input: VerifyInput): VerifyResult {
   const { cleared, stillPresent } = clearedBy(input.targeted, input.scan.findings);

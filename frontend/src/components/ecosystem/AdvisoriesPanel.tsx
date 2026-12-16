@@ -63,10 +63,8 @@ export function AdvisoriesPanel({ can }: Props) {
   const listingsQ = useFetch(async (signal) => {
     if (action?.kind !== 'new-form') return null;
     const res = await api.listEcosystemListings(undefined, { signal });
-    // THROW, don't coalesce to []. A failed fetch used to read as "this
-    // deployment has no listings": the select rendered "No listings", and
-    // Confirm stayed disabled because `listingId` was never set — a dead form
-    // with no stated reason, indistinguishable from an empty catalog.
+    // THROW, don't coalesce to []: a failed fetch must not read as "this
+    // deployment has no listings" (a dead form with no stated reason).
     if (!res.success || !res.data) throw new Error(res.message || 'Failed to load listings');
     return res.data.listings;
   }, [action?.kind === 'new-form']);

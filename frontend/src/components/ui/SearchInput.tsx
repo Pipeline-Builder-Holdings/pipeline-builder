@@ -18,8 +18,7 @@ interface SearchInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, '
 
 /**
  * Search box = leading magnifier icon + the kit `FilterInput` (+ optional clear
- * button). Replaces the hand-rolled `relative > Search + input` triplet repeated
- * across the list pages so every search field looks and behaves identically.
+ * button), so every search field looks and behaves identically.
  */
 export function SearchInput({
   value,

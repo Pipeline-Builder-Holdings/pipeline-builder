@@ -495,8 +495,7 @@ describe('diagnosis — diagnose_notifications', () => {
     wire(true);
     emailStatus.mockResolvedValue('unknown');
     platform.get.mockImplementation(async (path: string) => {
-      // /config answers, but without the email switch in it — the exact
-      // narrowing this tool used to depend on silently.
+      // /config answers, but without the email switch in it.
       if (path === '/config') return { data: { serviceFeatures: { billing: true } } };
       throw new Error(`GET ${path} -> 404`);
     });
@@ -716,9 +715,9 @@ describe('create proposals', () => {
   });
 
   /**
-   * QA 2026-12-07: Ask called a pipeline drafted from a Git URL "compliant" and
-   * ready; the create route refused it (no source connection). Drafts now carry
-   * the platform's create Check, the same checks create runs.
+   * A compliance pass alone does not make a draft creatable (a draft from a Git
+   * URL has no source connection), so drafts carry the platform's create Check,
+   * the same checks create runs.
    */
   describe('the create Check on a pipeline draft', () => {
     const NO_CONNECTION = {
@@ -908,10 +907,17 @@ describe('create proposals', () => {
     expect(String(out.error)).not.toContain('400');
   });
 
-  it('a refused repository read keeps its code and allowlisted details, for the card (QA 2026-12-07)', async () => {
+  it('a refused repository read keeps its code and allowlisted details, for the card', async () => {
     pipeline.post.mockRejectedValue(new DownstreamError('POST /pipelines/generate/from-url -> 400', 400, 'REPOSITORY_NOT_ACCESSIBLE', { storedToken: { available: true } }));
     const out = await call('propose_pipeline_from_repo', { gitUrl: 'https://github.com/o/app' });
     expect(out).toMatchObject({ kind: 'pipeline', code: 'REPOSITORY_NOT_ACCESSIBLE', details: { storedToken: { available: true } } });
+  });
+
+  it('propose_plugin_from_repo keeps a refused ANALYSIS\'s code and allowlisted details too (its repository read)', async () => {
+    pipeline.post.mockRejectedValue(new DownstreamError('POST /pipelines/analyze/from-url -> 400', 400, 'REPOSITORY_NOT_ACCESSIBLE', { storedToken: { available: false, reason: 'no_connector' } }));
+    const out = await call('propose_plugin_from_repo', { gitUrl: 'https://github.com/o/app' });
+    expect(out).toMatchObject({ kind: 'plugin', code: 'REPOSITORY_NOT_ACCESSIBLE', details: { storedToken: { available: false, reason: 'no_connector' } } });
+    expect(plugin.post).not.toHaveBeenCalled();
   });
 
   it.each(['propose_pipeline_from_repo', 'propose_plugin_from_repo'])('%s DECLINES a refused URL (400 VALIDATION_ERROR) saying what URL to give', async (toolName) => {

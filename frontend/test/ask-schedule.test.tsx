@@ -127,6 +127,30 @@ describe('Ask window edges while the drawer is open', () => {
   });
 });
 
+describe('a re-read at a window edge', () => {
+  it('that fails, fails open: the question box comes back rather than staying closed', async () => {
+    getAskAvailability
+      .mockResolvedValueOnce(askClosed(soon(300)))
+      .mockRejectedValue(new Error('502 Bad Gateway'));
+    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    expect(await screen.findByText(ASK_OFF_MESSAGE)).toBeInTheDocument();
+    expect(await screen.findByLabelText('Ask a question', {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(getAskAvailability).toHaveBeenCalledTimes(2);
+  });
+
+  it('naming a reason no provider gets around ends "Use an AI provider": help topics again', async () => {
+    getAskAvailability
+      .mockResolvedValueOnce({ success: true, data: { available: false, reason: 'scheduled-off', requiresProvider: true, message: 'The platform model is off right now.', resumesAt: soon(300) } })
+      .mockResolvedValue({ success: true, data: { available: false, reason: 'disabled-by-deployment', requiresProvider: false, message: 'Ask is turned off on this platform.' } });
+    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    fireEvent.click(await screen.findByRole('button', { name: /use an ai provider/i }));
+    expect(await screen.findByLabelText('Ask a question')).toBeInTheDocument();
+    expect(await screen.findByText('Ask is turned off on this platform.', {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(await screen.findByPlaceholderText('Search help topics…')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Ask a question')).not.toBeInTheDocument();
+  });
+});
+
 describe('a turn refused with ASK_SCHEDULED_OFF', () => {
   it('says why without "try again" or "choose a provider", and re-reads availability', async () => {
     getAskAvailability.mockResolvedValueOnce({ success: true, data: { available: true } }).mockResolvedValue(askClosed());

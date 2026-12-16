@@ -84,9 +84,17 @@ import {
   startDelivery,
 } from '../services/report-delivery.js';
 import { reportIdentity } from '../services/report-identity.js';
+import { missingOwnerPermission, type OwnerPermission } from '../services/report-owner.js';
 import { pdfAvailable, renderPdf } from '../services/report-pdf.js';
 import { composeRun } from '../services/report-runner.js';
 import { nextRunFor } from '../services/report-schedule.js';
+
+/** Why a user cannot take over a definition, by the owner permission they lack. */
+const OWNER_PERMISSION_REFUSALS = {
+  'reports:write': 'That user cannot own a report in this organization — they need to be an active member with permission to author reports.',
+  'reports:rollup': 'That user cannot own a rollup report — they need the "Roll up team reports" permission.',
+  'reports:publish': 'That user cannot own an auto-send report — they need the "Publish reports" permission.',
+} as const satisfies Record<OwnerPermission, string>;
 
 /** The redeliver refusal while another attempt holds the run's delivery. */
 const STILL_DELIVERING = 'This report is still being delivered — check back in a few minutes';
@@ -497,33 +505,10 @@ export function createStakeholderReportRoutes(): Router {
 
     const authority = await reportIdentity().authority(orgId, newOwnerId);
     // Fail closed on a null: an unreachable platform must not be a way to park a
-    // definition on an unverified owner.
-    if (!authority?.active || !authority.permissions.includes('reports:write')) {
-      return sendBadRequest(
-        res,
-        'That user cannot own a report in this organization — they need to be an active member with permission to author reports.',
-        ErrorCode.VALIDATION_ERROR,
-      );
-    }
-    // A ROLLUP definition's scheduled run also needs the owner to hold
-    // `reports:rollup` — without this check the transfer succeeded and the very
-    // next run paused the definition as `permission_lost`.
-    if (previous.scope.kind === 'rollup' && !authority.permissions.includes('reports:rollup')) {
-      return sendBadRequest(
-        res,
-        'That user cannot own a rollup report — they need the "Roll up team reports" permission.',
-        ErrorCode.VALIDATION_ERROR,
-      );
-    }
-    // An AUTO-SEND definition publishes as its owner, so the scheduler also requires
-    // `reports:publish` of them — the same transfer-then-pause trap as above.
-    if (previous.autoSend && !authority.permissions.includes('reports:publish')) {
-      return sendBadRequest(
-        res,
-        'That user cannot own an auto-send report — they need the "Publish reports" permission.',
-        ErrorCode.VALIDATION_ERROR,
-      );
-    }
+    // definition on an unverified owner. Then the scheduler's own owner check, so the
+    // transfer cannot succeed only for the very next run to pause as `permission_lost`.
+    const missing = authority?.active ? missingOwnerPermission(previous, authority.permissions) : 'reports:write';
+    if (missing) return sendBadRequest(res, OWNER_PERMISSION_REFUSALS[missing], ErrorCode.VALIDATION_ERROR);
 
     const definition = await stakeholderReportStore.transferOwner(orgId, id, newOwnerId, userId);
     ctx.log('COMPLETED', 'Transferred report ownership', { definitionId: id });
@@ -877,9 +862,9 @@ export function createStakeholderReportRoutes(): Router {
    * Re-send a published run whose delivery left someone out — a relay outage, a
    * destination that was down, or a pod that died mid-fan-out.
    *
-   * WITHOUT A CORRECTION. The only recovery used to be minting v2 of the period,
-   * which reads in the audit trail as "the numbers a manager acted on were
-   * superseded" when nothing about the numbers changed. This resends the SAME run
+   * WITHOUT A CORRECTION. Minting v2 of the period would read in the audit trail as
+   * "the numbers a manager acted on were superseded" when nothing about the numbers
+   * changed. This resends the SAME run
    * to the recipients and destinations that do not have it yet (the run's own
    * delivery record says who does), so nobody gets it twice.
    *

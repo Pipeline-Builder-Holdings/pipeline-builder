@@ -17,15 +17,16 @@ import api from '@/lib/api';
 import { DEFAULT_SITE_URL } from '@/lib/config';
 import { siteUrlServerSideProps, type WithSiteUrl } from '@/lib/site-url';
 import { storeOAuthIntent } from '@/lib/oauth-intent';
-import { formatError, providerLabel } from '@/lib/constants';
+import { formatError, PLATFORM_MIN_PASSWORD_LENGTH, PLATFORM_MIN_USERNAME_LENGTH, providerLabel } from '@/lib/constants';
 import { rememberReturnPath } from '@/lib/return-to';
 import type { OrgRole } from '@pipeline-builder/api-core/wire-vocabulary';
 import { useMutation } from '@/hooks/useMutation';
+import type { InvitationStatus } from '@/types';
 
 interface InvitePreview {
   email: string;
   role: OrgRole;
-  status: 'pending' | 'accepted' | 'expired' | 'revoked';
+  status: InvitationStatus;
   expiresAt: string;
   isValid: boolean;
   canAcceptViaEmail: boolean;
@@ -180,9 +181,8 @@ export default function AcceptInvitePage({ siteUrl = DEFAULT_SITE_URL }: Partial
     e.preventDefault();
     if (!invite) return;
     setActionError(null);
-    // The platform's registerSchema minimum.
-    if (username.trim().length < 2) { setActionError('Username must be at least 2 characters'); return; }
-    if (password.length < 8) { setActionError('Password must be at least 8 characters'); return; }
+    if (username.trim().length < PLATFORM_MIN_USERNAME_LENGTH) { setActionError(`Username must be at least ${PLATFORM_MIN_USERNAME_LENGTH} characters`); return; }
+    if (password.length < PLATFORM_MIN_PASSWORD_LENGTH) { setActionError(`Password must be at least ${PLATFORM_MIN_PASSWORD_LENGTH} characters`); return; }
     if (password !== confirmPassword) { setActionError('Passwords do not match'); return; }
     await registerAndAccept.run(invite.email);
   };
@@ -306,7 +306,7 @@ export default function AcceptInvitePage({ siteUrl = DEFAULT_SITE_URL }: Partial
                   type="password"
                   autoComplete="new-password"
                   required
-                  placeholder="Password (min 8 chars)"
+                  placeholder={`Password (min ${PLATFORM_MIN_PASSWORD_LENGTH} chars)`}
                   aria-label="Password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}

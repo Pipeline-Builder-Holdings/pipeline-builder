@@ -16,11 +16,13 @@ import { useFetch } from '@/hooks/useFetch';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
 import { triggerBlobDownload } from '@/lib/download';
+import { shortDigest } from '@/lib/format';
+import type { ToolchainFixRefusal, ToolchainFixPublishState } from '@pipeline-builder/api-core/plugin-scan';
 import type { ToolchainFixDto } from '@/types/toolchain';
 import { shellOwnsRefusal } from './shell-refusal';
 
 /** Why a candidate was refused, as the operator reads it (`error` codes of a needs_owner toolchain fix). */
-const REFUSAL_TEXT: Record<string, string> = {
+const REFUSAL_TEXT: Record<ToolchainFixRefusal, string> = {
   TOOLCHAIN_INPUTS_MISSING: "The release's build inputs were never kept (it was uploaded before they were): fix it in the repository.",
   NO_CANDIDATE: 'No rebuild or patch-level library fix cleared the findings.',
   GATE_REFUSED: 'A candidate image failed the build gate.',
@@ -32,7 +34,16 @@ const REFUSAL_TEXT: Record<string, string> = {
   SYNTH_SMOKE_FAILED: 'cdk synth of the fixture app failed in a candidate image.',
 };
 
-const short = (digest: string | null | undefined): string => (digest ? digest.replace(/^sha256:/, '').slice(0, 12) : '—');
+const refusalText = (code: string | null): string | null =>
+  (code && Object.hasOwn(REFUSAL_TEXT, code) ? REFUSAL_TEXT[code as ToolchainFixRefusal] : null);
+
+/** What each finished publish step reads as, in publish order. */
+const PUBLISH_STEP_DONE: Record<keyof ToolchainFixPublishState['steps'], string> = {
+  bootstrap: 'pipeline-bootstrap stored',
+  cdkSynth: 'cdk-synth stored',
+  inputs: 'build inputs kept',
+  notice: 'orgs told',
+};
 const shortRef = (ref: string): string => ref.replace(/@sha256:([0-9a-f]{12})[0-9a-f]+$/, '@sha256:$1');
 
 function Diff({ label, from, to }: { label: string; from: string; to: string }) {
@@ -158,16 +169,14 @@ export function ToolchainFixesCard({ allowed, canWrite, onPublished }: {
                   <span className="text-fg-muted"><RelativeTime value={f.createdAt} /></span>
                   {f.decidedBy && <span className="text-fg-muted">decided by {f.decidedBy}</span>}
                 </div>
-                {f.error && REFUSAL_TEXT[f.error] && <p className="text-fg-muted">{REFUSAL_TEXT[f.error]}</p>}
+                {refusalText(f.error) && <p className="text-fg-muted">{refusalText(f.error)}</p>}
                 {publishing && (
                   <p className="text-fg-muted" data-testid="toolchain-fix-publishing">
                     Approved by {publishing.approvedBy}; publishing was interrupted. Done so far:{' '}
-                    {[
-                      publishing.steps.bootstrap && 'pipeline-bootstrap stored',
-                      publishing.steps.cdkSynth && 'cdk-synth stored',
-                      publishing.steps.inputs && 'build inputs kept',
-                      publishing.steps.notice && 'orgs told',
-                    ].filter(Boolean).join(', ') || 'nothing yet'}. Resume publish finishes the rest under the same version; it can no longer be rejected.
+                    {(Object.keys(PUBLISH_STEP_DONE) as Array<keyof typeof PUBLISH_STEP_DONE>)
+                      .filter((k) => publishing.steps[k])
+                      .map((k) => PUBLISH_STEP_DONE[k])
+                      .join(', ') || 'nothing yet'}. Resume publish finishes the rest under the same version; it can no longer be rejected.
                   </p>
                 )}
                 {advisories.length > 0 && (
@@ -190,9 +199,9 @@ export function ToolchainFixesCard({ allowed, canWrite, onPublished }: {
                   <dl className="space-y-0.5">
                     <Diff label="Release" from={f.fromRelease} to={to} />
                     {f.baseImage && <Diff label="Base image" from={shortRef(f.baseImage.from)} to={shortRef(f.baseImage.to)} />}
-                    {f.sourceDigest && <Diff label="sourceDigest" from={short(f.sourceDigest.from)} to={short(f.sourceDigest.to)} />}
-                    <Diff label="pipeline-bootstrap" from={short(f.digests['pipeline-bootstrap'].from)} to={short(f.digests['pipeline-bootstrap'].to)} />
-                    <Diff label="cdk-synth" from={short(f.digests['cdk-synth'].from)} to={short(f.digests['cdk-synth'].to)} />
+                    {f.sourceDigest && <Diff label="sourceDigest" from={shortDigest(f.sourceDigest.from)} to={shortDigest(f.sourceDigest.to)} />}
+                    <Diff label="pipeline-bootstrap" from={shortDigest(f.digests['pipeline-bootstrap'].from)} to={shortDigest(f.digests['pipeline-bootstrap'].to)} />
+                    <Diff label="cdk-synth" from={shortDigest(f.digests['cdk-synth'].from)} to={shortDigest(f.digests['cdk-synth'].to)} />
                   </dl>
                 )}
                 {(waiting || f.hasExport) && (

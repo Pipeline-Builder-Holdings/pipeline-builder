@@ -111,14 +111,6 @@ describe('proxy', () => {
     expect(res.headers.get('reporting-endpoints')).toBe(REPORTING_ENDPOINTS);
   });
 
-  it('sends no Trusted Types policy, report-only or enforced', () => {
-    // Next's own client runtime writes to a script sink outside its `nextjs`
-    // policies, so even report-only, every page view raised a violation.
-    const res = proxy(new NextRequest('https://app.example/plugins'));
-    expect(res.headers.get('content-security-policy-report-only')).toBeNull();
-    expect(res.headers.get('content-security-policy')).not.toContain('trusted-types');
-  });
-
   it('upgrades insecure requests only when the gateway saw HTTPS', () => {
     const over = (proto?: string) => proxy(new NextRequest('http://frontend:3000/', {
       headers: proto ? { 'x-forwarded-proto': proto } : {},

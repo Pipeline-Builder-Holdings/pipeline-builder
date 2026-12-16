@@ -123,7 +123,7 @@ const ADMIN_CONSOLES: readonly AdminConsole[] = [
  *
  * So eks alone gets the command rather than a dead "Open" button that fails with
  * a connection error the operator has to diagnose. Returning it as DATA (rather
- * than hiding the tile, which is what used to happen) means the console is
+ * than hiding the tile) means the console is
  * listed, its authority is stated, and the one extra step is written down where
  * it is needed.
  */

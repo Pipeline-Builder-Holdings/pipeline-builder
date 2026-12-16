@@ -91,18 +91,13 @@ export function billingApi(core: ApiCore) {
     // Billing endpoints (billing service — nginx proxies /api/billing → billing:3000/billing)
     // ============================================
 
-    /** Deployment-config probe: whether the billing service is enabled (and which
-     *  provider). Answers in BOTH enabled and disabled mode, so the sidebar can
-     *  auto-hide the Billing link when the service is off instead of showing a
-     *  link that dead-ends at a 503. */
     /**
      * What the account is paying RIGHT NOW, itemized.
      *
-     * The standing counterpart to the add-on preview. Every adjustment the
+     * The standing counterpart to the add-on preview: every adjustment the
      * product makes — volume discounts, combo credits, the support size floor —
-     * was previously visible only for the duration of a preview modal, so a
-     * customer could see the cost of a CHANGE but never the itemization of
-     * their own bill. That matters most for the floor, which is derived from
+     * itemized on the customer's own bill, not only on the cost of a CHANGE.
+     * That matters most for the floor, which is derived from
      * the seat count and can therefore move without the customer touching
      * add-ons at all.
      *
@@ -511,8 +506,8 @@ export function billingApi(core: ApiCore) {
       });
     },
 
-    /** Edit a campaign, or end it with `isActive: false`. */
-    /** `null` on budget / start / end CLEARS it (unlimited, open now, open-ended); omitted leaves it. */
+    /** Edit a campaign, or end it with `isActive: false`. `null` on budget / start / end
+     *  CLEARS it (unlimited, open now, open-ended); omitted leaves it. */
     updateCampaign: async (id: string, body: { name?: string; budgetCents?: number | null; exclusive?: boolean; startsAt?: string | null; endsAt?: string | null; isActive?: boolean }) => {
       return core.request<ApiResponse<{ campaign: Campaign }>>(`/api/billing/admin/campaigns/${encodeURIComponent(id)}`, {
         method: 'PUT',
@@ -736,7 +731,6 @@ export interface AdminSubscriptionUpdate {
   cancelAtPeriodEnd?: boolean;
 }
 
-/** Cross-account finance aggregate (GET /billing/admin/summary). */
 /** One currency's ledger totals (lower-case ISO 4217 code). Currencies are never summed together. */
 interface CurrencyTotals {
   currency: string;
@@ -744,6 +738,7 @@ interface CurrencyTotals {
   invoiceCount: number;
 }
 
+/** Cross-account finance aggregate (GET /billing/admin/summary). */
 export interface AdminBillingSummary {
   /** One entry per currency, sorted by code; empty for a window with no invoices. */
   totalsByCurrency: CurrencyTotals[];

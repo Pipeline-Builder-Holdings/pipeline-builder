@@ -19,11 +19,8 @@ interface CampaignSelectProps {
  * Pick the campaign a discount or promotion belongs to — a PICKER, not a text
  * box, because `campaign` is a reference the server validates.
  *
- * It used to be free text on both the mint and the promotion form, which was
- * fine while a campaign was a label: any string was accepted and a typo quietly
- * created a second campaign. Now an unknown name is refused, so a text box would
- * hand the author a 400 for a value they had no way to know was wrong — and it
- * would still not tell them which campaigns exist.
+ * The server refuses an unknown campaign name, so a text box would hand the
+ * author a 400 for a value they had no way to know was wrong.
  *
  * Only OPEN campaigns are offered: a closed, ended or budget-exhausted campaign
  * accepts no redemptions, so minting a code into one produces a code that cannot

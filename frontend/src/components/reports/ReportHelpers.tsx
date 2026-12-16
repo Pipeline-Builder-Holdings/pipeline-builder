@@ -8,6 +8,9 @@ import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { SegmentedFilter } from '@/components/ui/SegmentedFilter';
 import { downloadCsv } from '@/lib/csv-export';
+import { SUCCESS_FAIR_PCT, SUCCESS_GOOD_PCT } from './constants';
+import { pipelineRunsHref } from '@/lib/pipeline-deploys';
+import { DAY_MS } from '@/lib/relative-time';
 
 // ─── Formatting ─────────────────────────────────────────
 
@@ -49,6 +52,15 @@ export function fmtWait(s: number | null): string {
   return `${(s / 86_400).toFixed(1)}d`;
 }
 
+/** A success rate's colour band (see {@link SUCCESS_GOOD_PCT}). */
+export type SuccessBand = 'good' | 'fair' | 'poor';
+
+export function successBand(pct: number): SuccessBand {
+  if (pct >= SUCCESS_GOOD_PCT) return 'good';
+  if (pct >= SUCCESS_FAIR_PCT) return 'fair';
+  return 'poor';
+}
+
 /** A bucket `period` label (`2026-09-14 00:00:00`) without the midnight time part. */
 export const periodLabel = (p: string) => p.replace(/ 00:00:00$/, '');
 
@@ -60,6 +72,19 @@ export function ReportEmpty({ text }: { text: string }) {
 
 export function SectionHeading({ children }: { children: React.ReactNode }) {
   return <h2 className="h3 tracking-tight mb-3">{children}</h2>;
+}
+
+/**
+ * The pipeline a report row belongs to, linking to that pipeline's Runs tab
+ * (the executions page takes no filter params, so the Runs tab is where a
+ * reader finds the failing or flaky runs).
+ */
+export function PipelineLink({ id, name }: { id: string; name: string | null }) {
+  return (
+    <Link href={pipelineRunsHref(id)} className="text-xs text-fg-subtle hover:text-brand hover:underline truncate" title="Open this pipeline's runs">
+      {name || id}
+    </Link>
+  );
 }
 
 interface StackedTimelineBarProps {
@@ -175,7 +200,7 @@ export function DateRangePicker({ from, to, onFromChange, onToChange, maxRangeDa
   // returns less than asked; the truncation banner on the report explains it.
   // Inclusive: the reports API is sent the whole "To" day, so Jan 1 → Jan 31 is 31 days.
   const spanDays =
-    from && to ? Math.round((new Date(to).getTime() - new Date(from).getTime()) / 86_400_000) + 1 : 0;
+    from && to ? Math.round((new Date(to).getTime() - new Date(from).getTime()) / DAY_MS) + 1 : 0;
   const overCap = spanDays > maxRangeDays;
   return (
     <div className="flex items-center gap-2">

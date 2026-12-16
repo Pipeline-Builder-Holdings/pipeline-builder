@@ -6,9 +6,7 @@ import { Cpu } from 'lucide-react';
 import { fmtNum, formatDateTime } from '@/lib/format';
 import { buildSizeLabel, buildSizeMultiplier, type BuildSize } from '@pipeline-builder/api-core/build-catalog';
 import type { OwnQuota } from '@/hooks/useOwnQuota';
-
-/** Where an org out of build compute goes: plans and the CPU Credits Pack. */
-const BILLING_HREF = '/dashboard/usage?tab=billing';
+import { USAGE_BILLING_HREF } from '@/lib/tabbed-pages';
 
 /**
  * The deployment's assumed vCPU per build — mirrors `PLUGIN_BUILDKIT_MILLI_VCPU`
@@ -50,8 +48,7 @@ function estimateBuildCredits(minutes: number, vcpu: number, size: BuildSize): n
  * refusal.
  *
  * The remedy matters here more than it does for AI, because a build has FOUR
- * distinct refusals and only one of them is a purchase (see the cpu-credits
- * plan, F4). This component speaks for exactly one of them — the monthly budget
+ * distinct refusals and only one of them is a purchase. This component speaks for exactly one of them — the monthly budget
  * — and the concurrency refusals are a wait, said on the build stream instead.
  */
 export function BuildCostHint({ quota, buildSize = '1x', className = '' }: {
@@ -70,7 +67,7 @@ export function BuildCostHint({ quota, buildSize = '1x', className = '' }: {
     return (
       <p className={`text-xs text-danger ${className}`} role="status" data-testid="build-cost-hint">
         No CPU credits left this month{resets}.{' '}
-        <Link href={BILLING_HREF} className="action-link font-medium">Add a credits pack</Link>
+        <Link href={USAGE_BILLING_HREF} className="action-link font-medium">Add a credits pack</Link>
         {' '}or wait for the window to reset.
       </p>
     );

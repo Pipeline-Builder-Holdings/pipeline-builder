@@ -30,11 +30,22 @@
  * create/update/delete (org admins own their notification surface).
  */
 
-import { ANONYMOUS_ACTOR_ID, assertSafeUrl, createLogger, ErrorCode, errorMessage, sendError, sendSuccess } from '@pipeline-builder/api-core';
+import {
+  ANONYMOUS_ACTOR_ID,
+  assertSafeUrl,
+  createLogger,
+  ErrorCode,
+  errorMessage,
+  HASHED_TOKEN_PATTERN,
+  hashToken,
+  mintSigningSecret,
+  sendError,
+  sendSuccess,
+} from '@pipeline-builder/api-core';
 import { ALERT_CHANNELS, type AlertChannel } from '@pipeline-builder/api-core/wire-vocabulary';
 import { runWithTenantContext } from '@pipeline-builder/pipeline-data';
 import { config } from '../config/index.js';
-import { hashVerifyToken, mintSigningSecret, mintVerifyToken, VERIFY_TOKEN_PATTERN, verifyUrlFor } from '../helpers/alert-destination-secrets.js';
+import { mintVerifyToken, verifyUrlFor } from '../helpers/alert-destination-secrets.js';
 import { authenticateAlertmanager } from '../helpers/alertmanager-auth.js';
 import { audit, recordAuditEvent } from '../helpers/audit.js';
 import { requireAuthContext, requireOrgMembership, withController } from '../helpers/controller-helper.js';
@@ -47,7 +58,7 @@ import {
   type DestinationSecrets,
 } from '../services/alert-destination-service.js';
 import { relayWebhook, type AlertmanagerWebhook } from '../services/alert-relay.js';
-import { sendAlertVerifyEmail } from '../services/platform-client.js';
+import { sendAlertVerifyEmail, type AlertVerifyOutcome } from '../services/platform-client.js';
 import { claimCooldown } from '../utils/cooldown.js';
 import { isValidEmail } from '../utils/email-address.js';
 import { isMaskedTarget } from '../utils/target-mask.js';
@@ -130,17 +141,21 @@ async function checkWebhookTargetSafe(channel: string | undefined, target: strin
  * test, or a fresh confirmation link). The general limiter is per ORG and
  * generous; without this one `/test` on an email destination was a mail cannon.
  */
-export const DESTINATION_SEND_COOLDOWN_SECONDS = 60;
+const DESTINATION_SEND_COOLDOWN_SECONDS = 60;
 
 /** Fallback windows when Redis is unavailable: per replica, but never unbounded. */
 const localSendWindows = new Map<string, number>();
 
 /**
- * Claim the per-destination send window. Redis `SET NX EX` shared by the
- * replicas; with no Redis the window is kept in-process (per replica) rather
- * than refusing every test, since what it bounds is volume, not a mutation.
+ * Claim the per-destination send window for one kind of send. Redis `SET NX EX`
+ * shared by the replicas; with no Redis the window is kept in-process (per
+ * replica) rather than refusing every test, since what it bounds is volume, not
+ * a mutation. Keyed by the CALLER's org as well as the id, so a caller who
+ * names another org's destination (and is then refused it) cannot spend that
+ * destination's window.
  */
-async function claimSendWindow(key: string, now: number = Date.now()): Promise<boolean> {
+async function claimSendWindow(kind: 'test' | 'verify', orgId: string, id: string, now: number = Date.now()): Promise<boolean> {
+  const key = `ops-center:alert-dest-${kind}:${orgId}:${id}`;
   const claim = await claimCooldown(key, DESTINATION_SEND_COOLDOWN_SECONDS);
   if (claim.status === 'won') return true;
   if (claim.status === 'held') return false;
@@ -156,7 +171,6 @@ export function resetSendWindowsForTests(): void {
 }
 
 type Destination = NonNullable<Awaited<ReturnType<typeof alertDestinationService.findById>>>;
-type VerificationEmail = 'sent' | 'member' | 'failed';
 
 /**
  * Mail the one confirmation an unverified address may receive. When platform
@@ -167,7 +181,7 @@ async function startVerification(
   dest: Destination,
   token: string,
   caller: { orgId: string; userId: string },
-): Promise<{ dest: Destination; verificationEmail: VerificationEmail }> {
+): Promise<{ dest: Destination; verificationEmail: AlertVerifyOutcome }> {
   const outcome = await sendAlertVerifyEmail({ orgId: dest.orgId, to: dest.target, verifyUrl: verifyUrlFor(token) });
   if (outcome === 'member') {
     const verified = await alertDestinationService.update(
@@ -439,7 +453,7 @@ export const testAlertDestination = withController('Test alert destination', asy
   const id = req.params.id as string;
 
   // One test per destination per minute, across replicas.
-  if (!(await claimSendWindow(`ops-center:alert-dest-test:${id}`))) {
+  if (!(await claimSendWindow('test', orgId, id))) {
     return sendError(res, 429, `Wait ${DESTINATION_SEND_COOLDOWN_SECONDS} seconds between test notifications`, ErrorCode.RATE_LIMIT_EXCEEDED);
   }
 
@@ -489,7 +503,7 @@ export const resendAlertDestinationVerification = withController('Resend alert d
   if (!existing) return sendError(res, 404, 'Destination not found');
   if (existing.channel !== 'email') return sendError(res, 400, 'Only email destinations are confirmed', ErrorCode.VALIDATION_ERROR);
   if (existing.verifiedAt) return sendError(res, 409, 'This address is already confirmed', ErrorCode.CONFLICT);
-  if (!(await claimSendWindow(`ops-center:alert-dest-verify:${id}`))) {
+  if (!(await claimSendWindow('verify', orgId, id))) {
     return sendError(res, 429, `Wait ${DESTINATION_SEND_COOLDOWN_SECONDS} seconds before sending another confirmation`, ErrorCode.RATE_LIMIT_EXCEEDED);
   }
 
@@ -516,10 +530,10 @@ export const resendAlertDestinationVerification = withController('Resend alert d
 export const confirmAlertDestination = withController('Confirm alert destination address', async (req, res) => {
   const body = validateBody(confirmAlertDestinationSchema, req.body, res);
   if (!body) return;
-  if (!VERIFY_TOKEN_PATTERN.test(body.token)) {
+  if (!HASHED_TOKEN_PATTERN.test(body.token)) {
     return sendError(res, 400, 'This confirmation link is invalid, already used or expired', ErrorCode.VALIDATION_ERROR);
   }
-  const row = await alertDestinationService.confirmByTokenHash(hashVerifyToken(body.token));
+  const row = await alertDestinationService.confirmByTokenHash(hashToken(body.token));
   if (!row) return sendError(res, 400, 'This confirmation link is invalid, already used or expired', ErrorCode.VALIDATION_ERROR);
 
   recordAuditEvent({

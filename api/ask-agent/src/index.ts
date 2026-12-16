@@ -5,6 +5,7 @@ import { createLogger, createQuotaService, wireServiceSecurity } from '@pipeline
 import { createApp, runServer, attachRequestContext } from '@pipeline-builder/api-server';
 
 import { askAgentAppOptions, mountRoutes } from './app-routes.js';
+import { SERVICE_NAME } from './config.js';
 import { readEveryAskAgentSetting } from './read-every-setting.js';
 import { getDocsIndex } from './services/docs-index.js';
 
@@ -17,7 +18,7 @@ const quotaService = createQuotaService();
 const { app, sseManager } = createApp(askAgentAppOptions);
 
 // Forward denied (non-GET) requests to the shared authz.denied audit sink.
-wireServiceSecurity('ask-agent');
+wireServiceSecurity(SERVICE_NAME);
 
 // Attach request context (identity + logging) to all requests.
 app.use(attachRequestContext(sseManager));

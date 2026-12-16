@@ -360,17 +360,18 @@ export interface OrgAIConfig {
 }
 
 /**
- * Invitation model
- */
-/**
  * What became of an invitation's email. `not-configured` is a real, common
- * state — a deployment with no mail transport — and the reason a boolean was
- * wrong: it reported those as sent, so the admin saw success and the invitee
- * got nothing. When it is not `sent`, the response carries a one-time
- * `acceptUrl` to hand over by other means.
+ * state — a deployment with no mail transport — so it must not read as sent.
+ * When it is not `sent`, the response carries a one-time `acceptUrl` to hand
+ * over by other means.
  */
 export type InvitationDelivery = 'sent' | 'not-configured' | 'failed';
 
+/** An invitation's lifecycle states, in the order the status filter lists them. */
+export const INVITATION_STATUSES = ['pending', 'accepted', 'expired', 'revoked'] as const;
+export type InvitationStatus = (typeof INVITATION_STATUSES)[number];
+
+/** Invitation model. */
 export interface Invitation {
   id: string;
   email: string;
@@ -383,7 +384,7 @@ export interface Invitation {
    * them.
    */
   roleNames?: string[];
-  status: 'pending' | 'accepted' | 'expired' | 'revoked';
+  status: InvitationStatus;
   invitedBy: string;
   inviterName: string;
   organizationId: string;

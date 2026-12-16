@@ -43,16 +43,12 @@ import { fmtNum } from '@/lib/format';
 import { pct as quotaPct, statusInfo } from '@/lib/quota-helpers';
 import { complianceActionLabel } from '@/lib/compliance-styles';
 import { POOLING_TITLE } from '@/components/quotas/constants';
-import { INVITATIONS_HREF, MEMBERS_PATH } from '@/lib/tabbed-pages';
-import type { DisplayedQuotaType } from '@/types';
+import { USAGE_BILLING_HREF, INVITATIONS_HREF, MEMBERS_PATH, ROLES_HREF, USAGE_QUOTAS_HREF } from '@/lib/tabbed-pages';
 import type { ComplianceAuditEntry } from '@/types/compliance';
 
 /** Stable empty list, so `blockedEntries` doesn't re-memo on every render. */
 const EMPTY_COMPLIANCE: ComplianceAuditEntry[] = [];
 
-// The home quota-health row shows the curated subset (one tile per type).
-/** The quota rows this card shows, labelled from api-core's quota catalog. */
-const QUOTA_ROWS: readonly DisplayedQuotaType[] = DISPLAYED_QUOTA_TYPES;
 
 interface Props {
   /** Current user's active org id — needed for the team-members lookup. */
@@ -145,13 +141,14 @@ export function OrgAdminHome({ organizationId }: Props) {
             {isChildOrg || hasChildOrgs ? (
               <span className="text-xs text-fg-muted">{POOLING_TITLE}</span>
             ) : null}
-            <Link href="/dashboard/usage?tab=quotas" className="action-link text-xs">Manage →</Link>
+            <Link href={USAGE_QUOTAS_HREF} className="action-link text-xs">Manage →</Link>
           </div>
         </div>
         {loading && !quotas && <LoadingSpinner size="sm" />}
         {quotas && (
           <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-            {QUOTA_ROWS.map((type) => {
+            {/* The curated subset, one tile per type, labelled from api-core's quota catalog. */}
+            {DISPLAYED_QUOTA_TYPES.map((type) => {
               const q = quotas.quotas[type];
               if (!q) return null;
               // The shared thresholds (`statusInfo`), so this tile and the
@@ -194,7 +191,7 @@ export function OrgAdminHome({ organizationId }: Props) {
               <Mail className="w-4 h-4 text-fg-subtle" />
               Members
             </h3>
-            <Link href="/dashboard/members" className="action-link text-xs">Manage members →</Link>
+            <Link href={MEMBERS_PATH} className="action-link text-xs">Manage members →</Link>
           </div>
           {/* Inherited authority: this session has NO membership row here, so
               the roster below does not include the viewer and no seat is spent
@@ -294,10 +291,10 @@ export function OrgAdminHome({ organizationId }: Props) {
             {isChildOrg ? (
               <span className="text-xs text-fg-muted">
                 Managed at {parentOrgName ?? 'the parent organization'} ·{' '}
-                <Link href="/dashboard/usage?tab=billing" className="action-link">View plan →</Link>
+                <Link href={USAGE_BILLING_HREF} className="action-link">View plan →</Link>
               </span>
             ) : (
-              <Link href="/dashboard/usage?tab=billing" className="action-link text-xs">Manage plan →</Link>
+              <Link href={USAGE_BILLING_HREF} className="action-link text-xs">Manage plan →</Link>
             )}
           </div>
           <div className="grid grid-cols-2 md:grid-cols-3 gap-3 text-sm">
@@ -332,10 +329,10 @@ export function OrgAdminHome({ organizationId }: Props) {
         </h3>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-sm">
           <Link href={INVITATIONS_HREF} className="action-link">Invite members</Link>
-          <Link href={`${MEMBERS_PATH}?tab=roles`} className="action-link">Manage roles</Link>
-          <Link href="/dashboard/usage?tab=quotas" className="action-link">Quotas</Link>
+          <Link href={ROLES_HREF} className="action-link">Manage roles</Link>
+          <Link href={USAGE_QUOTAS_HREF} className="action-link">Quotas</Link>
           {billingEnabled && (
-            <Link href="/dashboard/usage?tab=billing" className="action-link">Billing</Link>
+            <Link href={USAGE_BILLING_HREF} className="action-link">Billing</Link>
           )}
           <Link href="/dashboard/compliance" className="action-link">Compliance</Link>
           <Link href="/dashboard/observability/alert-destinations" className="action-link">Alert channels</Link>

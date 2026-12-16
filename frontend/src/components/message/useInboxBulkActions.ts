@@ -9,7 +9,8 @@ import { useMutation } from '@/hooks/useMutation';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
 import type { Message } from '@/types';
-import { chunks, plural, type MessageFilter, type RemoveScope } from './messages-tab-shared';
+import { MESSAGE_FILTERS, chunks, type MessageFilter, type RemoveScope } from './messages-tab-shared';
+import { plural } from '@/lib/format';
 
 interface InboxBulkActionsArgs {
   messages: Message[];
@@ -48,10 +49,10 @@ export function useInboxBulkActions({
 
   /** The list's active filters as the hide route takes them (`'all'` sends no type). */
   const activeHideFilters = useMemo(() => {
+    const { messageType } = MESSAGE_FILTERS[messageFilter];
     const { hidden: _hidden, ...rest } = listFilters;
     return {
-      ...(messageFilter === 'conversations' ? { messageType: 'conversation' as const } : {}),
-      ...(messageFilter === 'announcements' ? { messageType: 'announcement' as const } : {}),
+      ...(messageType ? { messageType } : {}),
       ...rest,
       ...(debouncedSearch ? { search: debouncedSearch } : {}),
     };
@@ -81,7 +82,7 @@ export function useInboxBulkActions({
     errorFallback: 'Could not restore those messages',
     toast: { error: true },
     onSuccess: async (restored, ids) => {
-      toast.success(`Restored ${plural(restored)} to your inbox`);
+      toast.success(`Restored ${plural(restored, 'message')} to your inbox`);
       if (removedView) closeIfAffected(ids);
       await afterBulk();
     },
@@ -110,7 +111,7 @@ export function useInboxBulkActions({
       // Undo for a selection (the ids are known); for "all matching" the ids
       // never reached the client, so point at the Removed view instead.
       toast.success(
-        `Removed ${plural(removed)} from your inbox`,
+        `Removed ${plural(removed, 'message')} from your inbox`,
         undefined,
         scope.kind === 'ids'
           ? { label: 'Undo', onClick: () => void restoreToInbox(scope.ids) }
@@ -133,7 +134,7 @@ export function useInboxBulkActions({
       for (const part of chunks(ids)) await api.setMessagesReadState(part, isRead);
     },
     onSuccess: async (_r, ids, isRead) => {
-      toast.success(`Marked ${plural(ids.length)} ${isRead ? 'read' : 'unread'}`);
+      toast.success(`Marked ${plural(ids.length, 'message')} ${isRead ? 'read' : 'unread'}`);
       await afterBulk();
     },
     onError: (err, _message, _ids, isRead) => {
@@ -170,10 +171,10 @@ export function useInboxBulkActions({
     onSuccess: async ({ deleted, leftOver, failure }, ids) => {
       setPendingBulkDelete(null);
       closeIfAffected(deleted);
-      if (deleted.length > 0) toast.success(`Deleted ${plural(deleted.length)}`);
+      if (deleted.length > 0) toast.success(`Deleted ${plural(deleted.length, 'message')}`);
       const notDeleted = ids.length - deleted.length;
-      if (failure) toast.error(`${formatError(failure, 'Delete failed')} — ${plural(notDeleted)} not deleted`);
-      else if (leftOver > 0) toast.error(`${plural(leftOver)} could not be deleted (already gone, or not yours to delete)`);
+      if (failure) toast.error(`${formatError(failure, 'Delete failed')} — ${plural(notDeleted, 'message')} not deleted`);
+      else if (leftOver > 0) toast.error(`${plural(leftOver, 'message')} could not be deleted (already gone, or not yours to delete)`);
       await afterBulk();
     },
   });

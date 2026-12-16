@@ -61,6 +61,9 @@ const WRITE_LOCK = 'Requires pipelines:write';
 interface StepOption { stepKey: string; plugin: string; version: string | null }
 interface StepOptions { security: StepOption[]; unknown: StepOption[] }
 
+/** `plugin@version` — one category lookup per distinct ref. */
+const refOf = (o: Pick<StepOption, 'plugin' | 'version'>) => `${o.plugin}@${o.version ?? ''}`;
+
 /**
  * The pipeline's steps split by their plugin's category: `security` (the only
  * ones the server accepts) and `unknown` (the lookup failed — offered, and the
@@ -73,15 +76,12 @@ function useStepOptions(steps: PipelineSecurityStep[]) {
       .map((s) => ({ stepKey: s.stepKey, plugin: s.plugin as string, version: s.version ?? s.declaredVersion })),
     [steps],
   );
-  const signature = candidates.map((c) => `${c.stepKey}=${c.plugin}@${c.version ?? ''}`).join('|');
+  const signature = candidates.map((c) => `${c.stepKey}=${refOf(c)}`).join('|');
   return useFetch<StepOptions>(async (signal) => {
     // One lookup per distinct plugin version, as the server resolves the step.
-    const refs = [...new Set(candidates.map((c) => `${c.plugin}@${c.version ?? ''}`))];
+    const refs = new Map(candidates.map((c) => [refOf(c), c]));
     const categories = new Map<string, string | null>();
-    await Promise.all(refs.map(async (ref) => {
-      const at = ref.lastIndexOf('@');
-      const plugin = ref.slice(0, at);
-      const version = ref.slice(at + 1);
+    await Promise.all([...refs].map(async ([ref, { plugin, version }]) => {
       try {
         const res = await api.lookupPlugin({ ...splitPluginRef(plugin), ...(version ? { version } : {}) }, { signal });
         const category = res.data?.plugin?.category;
@@ -92,7 +92,7 @@ function useStepOptions(steps: PipelineSecurityStep[]) {
     }));
     const out: StepOptions = { security: [], unknown: [] };
     for (const c of candidates) {
-      const category = categories.get(`${c.plugin}@${c.version ?? ''}`) ?? null;
+      const category = categories.get(refOf(c)) ?? null;
       if (category === null) out.unknown.push(c);
       else if (isFailOnlyCategory(category)) out.security.push(c);
     }

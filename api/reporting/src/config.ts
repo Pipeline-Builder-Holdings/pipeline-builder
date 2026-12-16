@@ -4,8 +4,8 @@
 /**
  * The reporting service's configuration, in one place.
  *
- * Every field is a GETTER that reads the environment on access. That keeps the
- * read timing each caller had before this object existed: a module-level
+ * Every field is a GETTER that reads the environment on access, so each caller
+ * reads when it touches the field: a module-level
  * `const X = config.foo` still reads at import, a scheduler factory still reads
  * when the scheduler is built, and a per-render knob still reads per render —
  * which is what lets a suite set `process.env` between cases. Every read is a

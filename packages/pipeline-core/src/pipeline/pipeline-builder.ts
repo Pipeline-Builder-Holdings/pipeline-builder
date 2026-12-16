@@ -17,7 +17,7 @@ import * as sns from 'aws-cdk-lib/aws-sns';
 import { CodePipeline, type CodeBuildOptions } from 'aws-cdk-lib/pipelines';
 import { Construct } from 'constructs';
 import { codePipelineStageName, describeDeployAttribution } from './deploy-attribution.js';
-import { describeOperationsMetadata } from './operations-metadata.js';
+import { describeOperationsMetadata, type NotificationEventName } from './operations-metadata.js';
 import { PipelineConfiguration } from './pipeline-configuration.js';
 import { PluginLookup } from './plugin-lookup.js';
 import { SourceBuilder } from './source-builder.js';
@@ -30,13 +30,13 @@ import { ArtifactManager } from '../core/artifact-manager.js';
 import { UniqueId } from '../core/id-generator.js';
 import {
   asInt,
-  isTrue,
   metadataForCodePipeline,
   networkConfigFromMetadata,
   parsePipelineVariables,
   roleConfigFromMetadata,
   securityGroupConfigFromMetadata,
 } from '../core/metadata-builder.js';
+import { isTrue } from '../core/metadata-helpers.js';
 import type { CodeBuildDefaults } from '../core/network-types.js';
 import { resolveNetwork } from '../core/network.js';
 import { createCodeBuildStep, curatedSelfMutationImage, getComputeType, platformImageRegistryEnv, resolveDefaultBuildImage } from '../core/pipeline-helpers.js';
@@ -62,11 +62,10 @@ const PIPELINE_EVENTS = {
   STARTED: PipelineNotificationEvents.PIPELINE_EXECUTION_STARTED,
   CANCELED: PipelineNotificationEvents.PIPELINE_EXECUTION_CANCELED,
   SUPERSEDED: PipelineNotificationEvents.PIPELINE_EXECUTION_SUPERSEDED,
-} as const satisfies Record<string, PipelineNotificationEvents>;
-type PipelineEventName = keyof typeof PIPELINE_EVENTS;
+} as const satisfies Record<NotificationEventName, PipelineNotificationEvents>;
 
 /** Notified when the metadata names no events. */
-const DEFAULT_PIPELINE_EVENTS: readonly PipelineEventName[] = ['FAILED', 'SUCCEEDED'];
+const DEFAULT_PIPELINE_EVENTS: readonly NotificationEventName[] = ['FAILED', 'SUCCEEDED'];
 
 function parseNotificationEvents(value: unknown): readonly string[] {
   if (Array.isArray(value)) return value;
@@ -77,7 +76,7 @@ function parseNotificationEvents(value: unknown): readonly string[] {
 /** The notification event for a metadata name; undefined for an unknown name (it is skipped). */
 function pipelineEvent(name: unknown): PipelineNotificationEvents | undefined {
   const key = String(name).toUpperCase();
-  return Object.hasOwn(PIPELINE_EVENTS, key) ? PIPELINE_EVENTS[key as PipelineEventName] : undefined;
+  return Object.hasOwn(PIPELINE_EVENTS, key) ? PIPELINE_EVENTS[key as NotificationEventName] : undefined;
 }
 
 /**
@@ -492,8 +491,8 @@ export class PipelineBuilder extends Construct {
       // `OrgId` is the canonical key for cost attribution (AWS Cost Explorer
       // groups by tag key/value when activated in Billing settings).
       // USER TAGS FIRST, so the platform tags below overwrite rather than are
-      // overwritten. `Tags.of` lets a later add replace an earlier one, and
-      // these used to be applied LAST — which let a caller redefine
+      // overwritten. `Tags.of` lets a later add replace an earlier one, so
+      // user tags applied LAST would let a caller redefine
       // pb.pipeline-id, OrgId or pb.deploys and point another org's executions
       // at their own pipeline, since the events Lambda reads exactly those tags
       // to decide whose reports an execution belongs to.
@@ -623,7 +622,7 @@ export class PipelineBuilder extends Construct {
 
       // ── Execution Event Tracking (forward pipeline state changes to SNS) ──
       // `isTrue`, not truthiness: `"false"` is a truthy string, so the metadata
-      // `"aws:cdk:operations:executionevents": "false"` used to CREATE the rule.
+      // `"aws:cdk:operations:executionevents": "false"` would CREATE the rule.
       if (executionEvents && typeof notificationTopicArn === 'string') {
         new events.Rule(this, 'ExecutionEventRule', {
           eventPattern: {
@@ -638,7 +637,7 @@ export class PipelineBuilder extends Construct {
       }
 
       // ── Pipeline Metrics & Alarms ──
-      // Same trap: `"aws:cdk:operations:metrics": "false"` created the alarm.
+      // Same trap: `"aws:cdk:operations:metrics": "false"` would create the alarm.
       const enableMetrics = isTrue(this.config.metadata.merged[MetadataKeys.ENABLE_METRICS]);
       if (enableMetrics) {
         const alarm = new cloudwatch.Alarm(this, 'PipelineFailureAlarm', {

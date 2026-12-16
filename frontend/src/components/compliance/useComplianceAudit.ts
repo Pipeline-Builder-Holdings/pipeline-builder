@@ -8,6 +8,7 @@ import { localDayEndIso, localDayStartIso } from '@/lib/local-day';
 import type { PaginationState } from '@/components/ui/Pagination';
 import { usePagination } from '@/hooks/usePagination';
 import type { ComplianceAuditEntry } from '@/types/compliance';
+import { useResetOnChange } from '@/hooks/useResetOnChange';
 
 interface ComplianceAuditFilters {
   target: string;
@@ -68,11 +69,7 @@ export function useComplianceAudit(): UseComplianceAuditResult {
   // request. (Resetting in an effect would first fetch the new filters at the
   // stale offset, which is what the ref choreography here used to work around.)
   const filterKey = [target, result, action, dateFrom, dateTo].join('\u0000');
-  const [shownFilterKey, setShownFilterKey] = useState(filterKey);
-  if (shownFilterKey !== filterKey) {
-    setShownFilterKey(filterKey);
-    reset();
-  }
+  useResetOnChange(filterKey, reset);
 
   // Monotonic guard: driven by five filters + pagination + retry, an older
   // in-flight response could otherwise resolve last and overwrite the current

@@ -5,6 +5,7 @@ import { createLogger, isSystemAdmin, isSystemOrgId, normalizeOrgId, recordAuthz
 import type { Request, Response } from 'express';
 import { PENDING_STATE_FULL, PENDING_STATE_UNAVAILABLE } from './pending-state-errors.js';
 import type { RoleAssignmentActor } from '../services/role-authority.js';
+import { isDuplicateKeyError } from '../utils/mongo-errors.js';
 
 const logger = createLogger('platform-api');
 
@@ -433,7 +434,7 @@ function mapMongooseError(err: unknown): { status: number; message: string; code
   }
 
   // MongoDB duplicate key error (E11000)
-  if (errObj.code === 11000) {
+  if (isDuplicateKeyError(errObj)) {
     const keyPattern = errObj.keyPattern as Record<string, unknown> | undefined;
     const field = keyPattern ? Object.keys(keyPattern)[0] : 'field';
     return { status: 409, message: `Duplicate value for ${field}`, code: 'DUPLICATE_KEY' };

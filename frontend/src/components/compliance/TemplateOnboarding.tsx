@@ -86,7 +86,7 @@ export default function TemplateOnboarding({ readOnly = false }: TemplateOnboard
   }
 
   if (result) {
-    const nameOf = (id: string) => templates.find((t) => t.id === id)?.name ?? id;
+    const names = new Map(templates.map((t) => [t.id, t.name]));
     return (
       <Callout
         variant={result.skipped.length > 0 ? 'warning' : 'success'}
@@ -97,7 +97,7 @@ export default function TemplateOnboarding({ readOnly = false }: TemplateOnboard
         {result.skipped.length > 0 && `, ${result.skipped.length} not created:`}
         {result.skipped.length > 0 && (
           <ul className="mt-1 list-disc pl-5">
-            {result.skipped.map((s) => <li key={s.id}>{nameOf(s.id)}: {s.reason}</li>)}
+            {result.skipped.map((s) => <li key={s.id}>{names.get(s.id) ?? s.id}: {s.reason}</li>)}
           </ul>
         )}
       </Callout>

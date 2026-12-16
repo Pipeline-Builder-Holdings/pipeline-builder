@@ -38,6 +38,7 @@ import { deploysEnabled, pendingWidens, writeErrorMessage, writeSpec, type Pendi
 import { InstallInstructions } from './InstallInstructions';
 import { RunnerUpgradeAction, RunnerUpgradeDetails } from './RunnerUpgradeAction';
 import { RunnerVersionCell } from './RunnerVersionCell';
+import { useResetOnChange } from '@/hooks/useResetOnChange';
 
 /** One table row: an own connector, or a parent's shared one ("Managed by" it). */
 type Row = PipelineRunner & { managedBy: string | null; fromOrgId?: string; fromOrgName?: string };
@@ -121,9 +122,7 @@ export function RunnersDashboard({ readOnly, parentOrgName, focusId }: {
   const [upgradeAllFailures, setUpgradeAllFailures] = useState<UpgradeAllFailure[]>([]);
   const [handledFocus, setHandledFocus] = useState<string | null>(null);
   const [scrollTarget, setScrollTarget] = useState<string | null>(null);
-  const [seededFor, setSeededFor] = useState(orgId);
-  if (seededFor !== orgId) {
-    setSeededFor(orgId);
+  useResetOnChange(orgId, () => {
     setLatest({});
     setExpanded(new Set());
     setPending(null);
@@ -132,7 +131,7 @@ export function RunnersDashboard({ readOnly, parentOrgName, focusId }: {
     setEnabling(new Set());
     setUpgradeAllFailures([]);
     setHandledFocus(null);
-  }
+  });
 
   const dto = read.data;
   const own: PipelineRunner[] = (dto?.own ?? []).map((r) => ({ ...r, upgrade: latest[r.id] ?? r.upgrade }));
@@ -286,13 +285,13 @@ export function RunnersDashboard({ readOnly, parentOrgName, focusId }: {
     onStepUpResumed: () => { void read.refetch(); },
   });
 
-  if (read.error && !dto && read.error instanceof ApiError && read.error.code === 'RUNNERS_UNAVAILABLE') {
-    const reason = read.error.details?.reason;
-    const c = RUNNERS_UNAVAILABLE_COPY[typeof reason === 'string' && Object.hasOwn(RUNNERS_UNAVAILABLE_COPY, reason) ? reason as keyof typeof RUNNERS_UNAVAILABLE_COPY : 'paused'];
-    return <div data-testid="runners-unavailable"><Callout variant="warning" title={c.title}>{c.body}</Callout></div>;
-  }
-  if (dto && !dto.available) {
-    const c = RUNNERS_UNAVAILABLE_COPY[dto.unavailableReason ?? 'paused'];
+  const unavailableReason = (reason: unknown): keyof typeof RUNNERS_UNAVAILABLE_COPY =>
+    (typeof reason === 'string' && Object.hasOwn(RUNNERS_UNAVAILABLE_COPY, reason) ? reason as keyof typeof RUNNERS_UNAVAILABLE_COPY : 'paused');
+  const unavailable = dto
+    ? (dto.available ? null : unavailableReason(dto.unavailableReason))
+    : (read.error instanceof ApiError && read.error.code === 'RUNNERS_UNAVAILABLE' ? unavailableReason(read.error.details?.reason) : null);
+  if (unavailable) {
+    const c = RUNNERS_UNAVAILABLE_COPY[unavailable];
     return <div data-testid="runners-unavailable"><Callout variant="warning" title={c.title}>{c.body}</Callout></div>;
   }
 

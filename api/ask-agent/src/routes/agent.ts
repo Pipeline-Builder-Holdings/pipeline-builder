@@ -40,15 +40,16 @@ import { CoreConstants } from '@pipeline-builder/pipeline-core';
 import { Router } from 'express';
 
 import { requireAskAccess } from '../authz.js';
+import { SERVICE_NAME } from '../config.js';
 import { AskBodySchema } from '../request-schema.js';
-import { askQuotaDetail, failureOutcome, metricLabelsOf, servedByOf, type AskQuotaDetail } from './ask.js';
+import { askQuotaDetail, metricLabelsOf, servedByOf, type AskQuotaDetail } from './ask.js';
 import { buildAgentTools } from '../services/agent-tools.js';
-import { addTokens, NO_TOKENS, recordAi, recordAiTokens, recordRetrieval, recordToolCall, recordTtft, recordTurnIncomplete, type TurnIncomplete, type TurnTokens } from '../services/ai-metrics.js';
+import { addTokens, NO_TOKENS, recordAi, recordAiTokens, recordRetrieval, recordToolCall, recordTtft, recordTurnIncomplete, type TurnIncomplete } from '../services/ai-metrics.js';
 import { askQuestionRateLimit } from '../services/ask-rate-limit.js';
 import { getDocsIndex } from '../services/docs-index.js';
 import { DownstreamError } from '../services/downstream-error.js';
 import { complianceClient, GENERATION_TIMEOUT_MS, opsCenterClient, pipelineClient, platformClient, pluginClient, quotaClient, readInstanceEmailStatus, reportingClient } from '../services/internal-http.js';
-import { assertAskOpen } from '../services/model-window.js';
+import { assertAskOpen, failureOutcome } from '../services/model-window.js';
 import { ASK_MAX_AGENT_STEPS, ASK_MAX_OUTPUT_TOKENS, ASK_MAX_TURN_GENERATIONS, ASK_TEMPERATURE } from '../services/model.js';
 
 const logger = createLogger('ask-agent');
@@ -125,7 +126,7 @@ const AGENT_SYSTEM = [
  * so) before the stream is cut from under it. Every forwarded tool call and
  * in-process generation shares the deadline.
  */
-export const AGENT_TURN_TIMEOUT_MS = CoreConstants.SSE_STREAM_TIMEOUT_MS - 10_000;
+const AGENT_TURN_TIMEOUT_MS = CoreConstants.SSE_STREAM_TIMEOUT_MS - 10_000;
 
 /**
  * The turn's messages: the normalized history, then the question —
@@ -232,8 +233,8 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
     // Summed from each step's `finish-step` as the turn runs. The stream's own
     // `finish` total arrives only when the WHOLE turn completes, so an aborted or
     // failed multi-step turn — the costliest case — would otherwise record zero.
-    let stepTokens: TurnTokens = NO_TOKENS;
-    const turnTokens = (): TurnTokens => (usage ? tokenUsage(usage) : stepTokens);
+    let stepTokens: AITokenUsage = NO_TOKENS;
+    const turnTokens = (): AITokenUsage => (usage ? tokenUsage(usage) : stepTokens);
     let aiSlot: AiCallSlot | undefined;
     // The turn's generation budget (ASK_MAX_TURN_GENERATIONS) and what it drew,
     // for the `done` event.
@@ -267,7 +268,7 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
       });
 
     const logWarn = ctx.log.bind(null, 'WARN');
-    const reservation: AiCallReservationOptions = { quotaService, orgId, serviceName: 'ask-agent', res, logWarn, req, feature: 'agent' };
+    const reservation: AiCallReservationOptions = { quotaService, orgId, serviceName: SERVICE_NAME, res, logWarn, req, feature: 'agent' };
     // Ask's own window first: outside it the turn is refused (503
     // ASK_SCHEDULED_OFF) before a model is resolved or anything reserved.
     // Then org-aware: no provider named → the Platform model (a 409 while
@@ -334,7 +335,7 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
         // exactly when the turn's is. The handle settles by the same rule as every
         // slot: kept once the tool's request was sent, refunded otherwise.
         chargeAiCall: async (toolName, promptVersion) => {
-          const toolReservation: AiCallReservationOptions = { quotaService, orgId, serviceName: 'ask-agent', logWarn, req, feature: `agent-tool:${toolName}` };
+          const toolReservation: AiCallReservationOptions = { quotaService, orgId, serviceName: SERVICE_NAME, logWarn, req, feature: `agent-tool:${toolName}` };
           const reserved = await reserveAiCallSlot(toolReservation, selection);
           if (reserved.status === 'denied') return null;
           const toolSlot = reserved.slot;
@@ -352,7 +353,7 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
               settled = true;
               // A no-op once the request was sent (QuotaSlot.refund).
               toolSlot.refund();
-              const tokens = toolUsage ?? { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0 };
+              const tokens = toolUsage ?? NO_TOKENS;
               toolSlot.reportUsage(tokens);
               toolGenerations.push({
                 tool: toolName,
@@ -360,7 +361,7 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
                 tokens,
                 ...(promptVersion ? { promptVersion } : {}),
               });
-              recordAiTokens(`agent-tool:${toolName}`, { provider: selection.provider, keySource: selection.keySource, tier: req.user?.tier }, tokens);
+              recordAiTokens(`agent-tool:${toolName}`, { ...metricLabelsOf(selection), tier: req.user?.tier }, tokens);
             },
           };
         },
@@ -442,7 +443,7 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
           if (abortSignal.aborted) break;
           switch (part.type) {
             case 'text-delta':
-              if (firstToken) { recordTtft('agent', { provider: selection.provider, model: selection.modelId }, startedAt); firstToken = false; }
+              if (firstToken) { recordTtft('agent', metricLabelsOf(selection), startedAt); firstToken = false; }
               sse.send({ type: 'token', data: part.text });
               break;
             case 'tool-call':
@@ -499,7 +500,7 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
 
       if (!abortSignal.aborted) {
         // Who answered and what the turn cost, for the panel's footer — never key material.
-        const toolUsage = toolGenerations.reduce<TurnTokens>((sum, g) => addTokens(sum, g.tokens), NO_TOKENS);
+        const toolUsage = toolGenerations.reduce<AITokenUsage>((sum, g) => addTokens(sum, g.tokens), NO_TOKENS);
         // The turn's own slot, and one turn-model weight per delegated
         // generation that answered.
         const ownWeight = slot.waived ? 0 : slot.amount;
@@ -526,14 +527,14 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
       }
       // Token accounting: the stream's own 'finish' total, or — on an abort —
       // the sum of the steps that completed.
-      recordAiTokens('agent', { provider: selection.provider, keySource: selection.keySource, tier: req.user?.tier }, turnTokens());
+      recordAiTokens('agent', { ...metricLabelsOf(selection), tier: req.user?.tier }, turnTokens());
       slot.reportUsage(turnTokens());
       res.end();
     }, (error) => {
       logger.error('Ask agent turn failed', { requestId: ctx.requestId, error: errorMessage(error) });
       aiSlot?.refund();
       // A failed turn still paid for the steps that completed before it failed.
-      recordAiTokens('agent', { provider: served?.provider, keySource: served?.keySource, tier: req.user?.tier }, turnTokens());
+      recordAiTokens('agent', { ...metricLabelsOf(served), tier: req.user?.tier }, turnTokens());
       aiSlot?.reportUsage(turnTokens());
       recordAi('agent', metricLabelsOf(served), failureOutcome(error), startedAt, error);
       // Why it failed, bounded (api-core `aiErrorCode`), never the provider's text.

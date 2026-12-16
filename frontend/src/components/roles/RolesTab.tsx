@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState, useId } from 'react';
+import { useState, useId, type ReactNode } from 'react';
 import { ShieldCheck, ShieldAlert, Users, UserPlus, UserMinus, Crown, AlertTriangle, Plus, Pencil, Trash2, KeyRound } from 'lucide-react';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
 import { canManageActiveOrg } from '@/lib/auth-helpers';
@@ -44,6 +44,29 @@ const CATEGORY_ORDER = PERMISSION_CATALOG.reduce<string[]>((acc, p) => {
   if (!acc.includes(p.category)) acc.push(p.category);
   return acc;
 }, []);
+
+/** `set` with `id` flipped in or out — a new Set, for a state update. */
+function toggledIn(set: Set<string>, id: string): Set<string> {
+  const next = new Set(set);
+  if (next.has(id)) next.delete(id); else next.add(id);
+  return next;
+}
+
+/** What removing someone from a Role costs them, by the access the Role grants. */
+const REMOVE_CONSEQUENCE = {
+  superadmin: (
+    <p className="mt-2 text-warning">
+      This will <strong>revoke their platform-admin access</strong> (unless another role still grants it).
+    </p>
+  ),
+  admin: (
+    <p className="mt-2 text-warning">
+      This will <strong>revoke their organization-admin access</strong> (unless another role still grants it). The
+      organization owner keeps owner access regardless.
+    </p>
+  ),
+  member: <p className="mt-2 text-fg-muted">They&apos;ll remain an organization member; only this role assignment is removed.</p>,
+} satisfies Record<OrganizationRole['grantsRole'], ReactNode>;
 
 /** Grouped per-category counts for a role's permissions, in catalog order. */
 function summarizePermissions(perms: string[]): { category: string; count: number }[] {
@@ -91,12 +114,7 @@ export default function RolesTab() {
   // Roles whose full permission chip list is expanded (collapsed by default —
   // each role shows a compact category-count summary until toggled open).
   const [expandedPerms, setExpandedPerms] = useState<Set<string>>(new Set());
-  const togglePermsExpanded = (id: string) =>
-    setExpandedPerms((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id); else next.add(id);
-      return next;
-    });
+  const togglePermsExpanded = (id: string) => setExpandedPerms((prev) => toggledIn(prev, id));
 
   // Add-member modal (scoped to one Role).
   const [addToRole, setAddToRole] = useState<OrganizationRole | null>(null);
@@ -179,9 +197,8 @@ export default function RolesTab() {
   const [rolePerms, setRolePerms] = useState<Set<string>>(new Set());
   const editorForm = useFormState();
   // `useDelete` owns the step-up replay: a delete refused pending re-auth lands
-  // (and refreshes the list) once the person confirms in the global dialog. Its
-  // `onError` also gives the failure a surface — the old `useFormState` error
-  // was never rendered here, so a failed delete just closed the dialog silently.
+  // (and refreshes the list) once the person confirms in the global dialog; a
+  // failure is toasted.
   const del = useDelete<OrganizationRole>(
     (role) => api.deleteRole(orgId!, role.id),
     (role) => { toast.success(`Deleted ${role.name}`); void fetchRoles(); },
@@ -206,13 +223,7 @@ export default function RolesTab() {
     setEditorOpen(true);
   };
 
-  const togglePerm = (id: string) => {
-    setRolePerms((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id); else next.add(id);
-      return next;
-    });
-  };
+  const togglePerm = (id: string) => setRolePerms((prev) => toggledIn(prev, id));
 
   const handleSaveRole = async () => {
     if (!orgId || !roleName.trim()) return;
@@ -471,20 +482,7 @@ export default function RolesTab() {
                 Remove <strong className="text-fg">{removeTarget.member.username}</strong> from{' '}
                 <strong className="text-fg">{removeTarget.role.name}</strong>?
               </p>
-              {removeTarget.role.grantsRole === 'superadmin' && (
-                <p className="mt-2 text-warning">
-                  This will <strong>revoke their platform-admin access</strong> (unless another role still grants it).
-                </p>
-              )}
-              {removeTarget.role.grantsRole === 'admin' && (
-                <p className="mt-2 text-warning">
-                  This will <strong>revoke their organization-admin access</strong> (unless another role still grants it). The
-                  organization owner keeps owner access regardless.
-                </p>
-              )}
-              {removeTarget.role.grantsRole === 'member' && (
-                <p className="mt-2 text-fg-muted">They&apos;ll remain an organization member; only this role assignment is removed.</p>
-              )}
+              {REMOVE_CONSEQUENCE[removeTarget.role.grantsRole]}
             </div>
           </div>
         </Modal>

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * F5: the Help page follows a `#topic-…` link that arrives while it is ALREADY
+ * The Help page follows a `#topic-…` link that arrives while it is ALREADY
  * mounted — an Ask citation clicked from the Help page itself, or a second
  * citation after the first. Next reports those as `hashChangeComplete` (same
  * path) or `routeChangeComplete` (query changed too); the page only read the

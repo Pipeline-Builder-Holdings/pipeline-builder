@@ -45,20 +45,23 @@ import {
   formatQuotaAmount,
   quotaAccrual,
   quotaObservation,
+  readSigningSecret,
   sendSystemNotification,
   serviceEndpoint,
 } from '@pipeline-builder/api-core';
 import type { QuotaType } from '@pipeline-builder/api-core';
 import { tunables } from '../config/tunables.js';
 import { config } from '../config.js';
-import { readWebhookSecret } from '../helpers/webhook-secret.js';
-import { QUOTA_NOTICE_THRESHOLDS, QuotaNotice, QuotaNoticeSettings, type QuotaNoticeThreshold } from '../models/quota-notice.js';
+import { QUOTA_NOTICE_THRESHOLDS, QuotaNotice, QuotaNoticeSettings, type QuotaNoticeSettingsDocument, type QuotaNoticeThreshold } from '../models/quota-notice.js';
 
 /** `root|type|period|threshold` of every notice this pod knows is claimed. */
 const claimedNotices = new Set<string>();
 
+/** What the notifier reads of an account's notice settings. */
+type NoticeSettingsRead = Pick<QuotaNoticeSettingsDocument, 'enabled' | 'webhookUrl' | 'webhookSecret'>;
+
 /** Memoized notice settings per root. */
-const settingsMemo = new Map<string, { value: { enabled?: boolean; webhookUrl?: string | null; webhookSecret?: string | null } | null; expires: number }>();
+const settingsMemo = new Map<string, { value: NoticeSettingsRead | null; expires: number }>();
 
 function noticeKey(input: ThresholdInput, threshold: QuotaNoticeThreshold): string {
   return `${input.rootOrgId}|${input.quotaType}|${input.resetAt ?? 'unknown'}|${threshold}`;
@@ -72,7 +75,7 @@ function rememberClaimed(key: string): void {
   claimedNotices.add(key);
 }
 
-async function noticeSettings(rootOrgId: string): Promise<{ enabled?: boolean; webhookUrl?: string | null; webhookSecret?: string | null } | null> {
+async function noticeSettings(rootOrgId: string): Promise<NoticeSettingsRead | null> {
   const hit = settingsMemo.get(rootOrgId);
   if (hit && hit.expires > Date.now()) return hit.value;
   const value = await QuotaNoticeSettings.findOne({ orgId: rootOrgId }).lean();
@@ -387,7 +390,7 @@ async function deliverWebhook(
   let secret: string | undefined;
   if (storedSecret) {
     try {
-      secret = await readWebhookSecret(storedSecret, input.rootOrgId);
+      secret = await readSigningSecret(storedSecret, input.rootOrgId);
     } catch (err) {
       emitCounter('quota_threshold_webhooks_total', { type: input.quotaType, outcome: 'failed' });
       logger.warn('quota.threshold webhook secret unreadable; not sent', { rootOrgId: input.rootOrgId, error: errorMessage(err) });

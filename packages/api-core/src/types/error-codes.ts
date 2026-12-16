@@ -417,6 +417,9 @@ export enum ErrorCode {
   PIPELINE_OPERATIONS_INVALID = 'PIPELINE_OPERATIONS_INVALID',
   /** A pipeline has more stages, or a stage more steps, than CodePipeline allows. */
   PIPELINE_LIMIT_EXCEEDED = 'PIPELINE_LIMIT_EXCEEDED',
+  /** A bare plugin-build job id that names a visible job in several tier queues (409);
+   *  `details.tiers` lists them — retry with `?tier=`. */
+  AMBIGUOUS_JOB_ID = 'AMBIGUOUS_JOB_ID',
 }
 
 /**
@@ -573,6 +576,7 @@ export const ErrorCodeStatus: Record<ErrorCode, number> = {
   [ErrorCode.IDEMPOTENCY_KEY_REUSED]: 422,
   [ErrorCode.PIPELINE_OPERATIONS_INVALID]: 400,
   [ErrorCode.PIPELINE_LIMIT_EXCEEDED]: 400,
+  [ErrorCode.AMBIGUOUS_JOB_ID]: 409,
 };
 
 /**

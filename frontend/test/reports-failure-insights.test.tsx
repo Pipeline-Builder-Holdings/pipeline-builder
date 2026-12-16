@@ -12,8 +12,9 @@ import { ErrorPatterns } from '../src/components/reports/ErrorPatterns';
 import { FlakyStages } from '../src/components/reports/FlakyStages';
 import { DoraCountingNote } from '../src/components/reports/DoraParts';
 import {
-  LEAD_TIME_GAP_COPY, FAILURE_CATEGORY_LABELS, failureCategoryLabel, leadTimeGapTooltip, pipelineRunsHref, DORA_HELP_HREF,
+  LEAD_TIME_GAP_COPY, FAILURE_CATEGORY_LABELS, failureCategoryLabel, leadTimeGapTooltip,
 } from '../src/components/reports/report-copy';
+import { DORA_HELP_HREF, pipelineRunsHref } from '../src/lib/pipeline-deploys';
 import type { FlakyStageRow } from '../src/components/reports/types';
 
 describe('ErrorPatterns', () => {

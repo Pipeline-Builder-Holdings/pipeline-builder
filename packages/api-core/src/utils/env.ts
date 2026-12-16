@@ -175,6 +175,19 @@ export function envBool(name: string, def: boolean): boolean {
   return def;
 }
 
+/**
+ * Read a switch that must be exactly `true` or `false` (no `1`/`yes`/`on`);
+ * unset / blank → `def`, anything else is recorded (the boot refuses it) and
+ * reads `def`.
+ */
+export function envBoolExact<T extends boolean | null>(name: string, def: T): boolean | T {
+  return envParsed<boolean | T>(name, def, (raw) => {
+    if (raw === 'true') return true;
+    if (raw === 'false') return false;
+    throw new Error('must be exactly true or false');
+  });
+}
+
 /** Read a string env var; unset / blank → `def`. */
 export function envStr(name: string, def: string): string {
   const raw = process.env[name];

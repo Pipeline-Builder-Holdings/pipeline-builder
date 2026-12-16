@@ -80,11 +80,3 @@ export function leadTimeGapTooltip(reasons: Partial<Record<LeadTimeGap, number>>
     .map(([k, n]) => `${LEAD_TIME_GAP_COPY[k].label} (${n} deploy${n === 1 ? '' : 's'}): ${LEAD_TIME_GAP_COPY[k].fix}`)
     .join(' ');
 }
-
-/** The pipeline's Runs tab — where a failure or a flake row sends the reader. */
-export function pipelineRunsHref(pipelineId: string): string {
-  return `/dashboard/pipelines/${encodeURIComponent(pipelineId)}?tab=runs`;
-}
-
-/** The help-center topic the DORA "How these are counted" note links to. */
-export const DORA_HELP_HREF = '/dashboard/help#topic-dora-metrics';

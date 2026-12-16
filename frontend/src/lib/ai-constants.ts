@@ -20,25 +20,36 @@ import {
   type AIModelInfo, type PlatformProviderId,
 } from '@pipeline-builder/api-core/ai-catalog';
 
+/** A schedule's state (ai-core `schedule-window.ts`; kept identical by wire-type-drift). */
+type ScheduleWindowState =
+  /** No schedule: available at all times. */
+  | 'always-on'
+  /** Inside the window: available until `closesAt`. */
+  | 'open'
+  /** Outside the window: back at `resumesAt`. */
+  | 'closed';
+
+/** A schedule's window as clients see it. */
+interface ScheduleWindow {
+  state: ScheduleWindowState;
+  /** `closed`: the sentence for the user; null otherwise. */
+  message: string | null;
+  /** `closed`: the instant it opens again (ISO 8601, UTC). Null otherwise. */
+  resumesAt: string | null;
+  /** `open`: the instant it closes (ISO 8601, UTC). Null otherwise. */
+  closesAt: string | null;
+}
+
+/** Where the Platform model stands: `disabled` (the platform has no model of its own), else its schedule's state. */
+type PlatformModelWindowState = 'disabled' | ScheduleWindow['state'];
+
 /**
  * The Platform model's schedule window, as every service's `GET …/providers`
- * reports it (ai-core `platformModelWindow()`):
- *  - `disabled`  — the platform has no model of its own (`PLATFORM_MODEL_ENABLED=false`);
- *  - `always-on` — enabled with no schedule;
- *  - `open`      — inside the window, until `closesAt`;
- *  - `closed`    — outside it, back at `resumesAt`; `message` says so.
+ * reports it (ai-core `platformModelWindow()`). `message` is also set for
+ * `disabled`.
  */
-type PlatformModelWindowState = 'disabled' | 'always-on' | 'open' | 'closed';
-
-/** See {@link PlatformModelWindowState}. Kept identical to ai-core's (wire-type-drift). */
-export interface PlatformModelWindow {
+export interface PlatformModelWindow extends Omit<ScheduleWindow, 'state'> {
   state: PlatformModelWindowState;
-  /** A sentence for the user when the model cannot serve (`disabled`, `closed`); null otherwise. */
-  message: string | null;
-  /** ISO time the window opens again (closed only). */
-  resumesAt: string | null;
-  /** ISO time the window closes (open only). */
-  closesAt: string | null;
 }
 
 /**

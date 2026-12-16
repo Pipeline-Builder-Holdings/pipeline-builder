@@ -42,10 +42,10 @@ const HEADER = 'x-step-up-token';
  * derives the token's `amr` from {@link STRONG_STEP_UP_METHODS}, and every
  * verifier here names the factors it accepts from the same list.
  */
-export type StepUpMethod = 'password' | 'webauthn' | 'totp' | 'reauth';
+export type StepUpMethod = (typeof STEP_UP_METHODS)[number];
 
 /** Every {@link StepUpMethod}, for the runtime check that a token names one. */
-const STEP_UP_METHODS: readonly StepUpMethod[] = ['password', 'webauthn', 'totp', 'reauth'];
+const STEP_UP_METHODS = ['password', 'webauthn', 'totp', 'reauth'] as const;
 
 /**
  * The factors that count as a SECOND FACTOR, for routes that may only be

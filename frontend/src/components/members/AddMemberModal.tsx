@@ -12,7 +12,7 @@ import { useToast } from '@/components/ui/Toast';
 import { useFetch } from '@/hooks/useFetch';
 import { useFormState } from '@/hooks/useFormState';
 import api from '@/lib/api';
-import { ApiError, MEMBER_INVITATION_REQUIRED } from '@/lib/api/errors';
+import { ApiError, MEMBER_INVITATION_REQUIRED, USER_NOT_REGISTERED } from '@/lib/api/errors';
 import { INVITATIONS_HREF, invitationsHref } from '@/lib/tabbed-pages';
 
 interface AddMemberModalProps {
@@ -29,16 +29,9 @@ interface AddMemberModalProps {
   onAdded: () => void;
 }
 
-/**
- * Matched as a STRING, not via api-core's `ErrorCode` enum.
- *
- * The enum is a runtime value, so importing it drags the whole api-core barrel
- * — express, redis, the service-key loader — into the client bundle, and
- * `next build` fails resolving them. `tsc --noEmit` does not catch that. The
- * rest of the frontend compares codes as strings for the same reason (see
- * `lib/api/util`), and a `import type` is the only barrel import that is safe.
- */
-const USER_NOT_REGISTERED = 'USER_NOT_REGISTERED';
+/** Refusals "Add" cannot serve but an invitation can: the address has no account,
+ *  or the person is outside the account and must consent ({@link MEMBER_INVITATION_REQUIRED}). */
+const NEEDS_INVITATION: ReadonlySet<string> = new Set([USER_NOT_REGISTERED, MEMBER_INVITATION_REQUIRED]);
 
 const NO_TEAMS: { orgId: string; orgName: string }[] = [];
 
@@ -56,10 +49,8 @@ export function AddMemberModal({ orgId, offerTeams, canInvite, onClose, onAdded 
   const form = useFormState();
   const [email, setEmail] = useState('');
   const [selectedTeams, setSelectedTeams] = useState<Set<string>>(new Set());
-  /** "Add" cannot serve this address but an invitation can: it has no account
-   *  (`unregistered`), or the person is outside the account and must consent
-   *  (`consent`, {@link MEMBER_INVITATION_REQUIRED}). */
-  const [inviteNeeded, setInviteNeeded] = useState<'unregistered' | 'consent' | null>(null);
+  /** "Add" cannot serve this address but an invitation can ({@link NEEDS_INVITATION}). */
+  const [inviteNeeded, setInviteNeeded] = useState(false);
 
   // Best-effort: no picker if the read fails, and the org add still works.
   const teamsQ = useFetch(
@@ -80,7 +71,7 @@ export function AddMemberModal({ orgId, offerTeams, canInvite, onClose, onAdded 
     // Enter is a second submit path beside the footer button (which `loading`
     // disables) — without this, a repeated Enter posts the add twice.
     if (!address || form.loading) return;
-    setInviteNeeded(null);
+    setInviteNeeded(false);
     await form.run(
       async () => {
         try {
@@ -90,8 +81,7 @@ export function AddMemberModal({ orgId, offerTeams, canInvite, onClose, onAdded 
           // satisfiable, just not by this endpoint. Flagged here (and rethrown
           // so the form still reports it) because `form.run` surfaces only a
           // message string, and the message alone cannot carry an action.
-          if (err instanceof ApiError && err.code === USER_NOT_REGISTERED) setInviteNeeded('unregistered');
-          else if (err instanceof ApiError && err.code === MEMBER_INVITATION_REQUIRED) setInviteNeeded('consent');
+          if (err instanceof ApiError && err.code && NEEDS_INVITATION.has(err.code)) setInviteNeeded(true);
           throw err;
         }
       },

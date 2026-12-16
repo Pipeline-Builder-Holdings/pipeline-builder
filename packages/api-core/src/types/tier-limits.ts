@@ -7,8 +7,8 @@
  * derived from.
  *
  * Dependency-free and env-free so the browser imports it directly
- * (`@pipeline-builder/api-core/tier-limits`). Its only import is a type, which
- * is erased at compile time, so nothing of the server graph reaches the bundle.
+ * (`@pipeline-builder/api-core/tier-limits`). It imports nothing, so nothing of the
+ * server graph reaches the bundle.
  * The env OVERLAY (`PLAN_TIER_<TIER>_<LIMIT>`) deliberately stays in
  * `plan-tiers.ts`: it reads `process.env`, which is what kept this table out of
  * the browser's reach in the first place.
@@ -25,7 +25,21 @@
  * expressible.
  */
 
-import type { PlanTier } from './plan-tiers.js';
+/**
+ * Every plan tier id, ascending — THE list: {@link PlanTier}, `VALID_TIERS` and
+ * the build ladder (`BUILD_TIER_LADDER`) all read it, and {@link DEFAULT_TIER_LIMITS}
+ * is keyed by it, so a tier cannot be added without being given numbers.
+ *
+ * `unlimited` is a special tier: every quota is `-1` (uncapped) and it includes
+ * every feature/add-on bundle. It is the DEFAULT when billing is disabled (no
+ * metering/enforcement surface exists, so nothing is capped), and it is NEVER
+ * shown or selectable when billing is enabled — see `STANDARD_TIERS`. It sits at
+ * the top so the no-billing install gates nothing.
+ */
+export const PLAN_TIER_IDS = ['developer', 'pro', 'team', 'business', 'enterprise', 'unlimited'] as const;
+
+/** Available plan tier identifiers ({@link PLAN_TIER_IDS}). */
+export type PlanTier = (typeof PLAN_TIER_IDS)[number];
 
 /**
  * A tier key as product copy: `developer` → "Developer", `pro_plus` → "Pro Plus".

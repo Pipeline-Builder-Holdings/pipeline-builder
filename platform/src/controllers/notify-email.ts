@@ -41,7 +41,7 @@
  *    installing orgs' approvers, moderators, superadmins).
  */
 
-import { createLogger, sendError, sendSuccess, errorMessage, notifyEmailLegOf, parseEcosystemNotifyRequest, recordAuthzDenial, serviceNameOf } from '@pipeline-builder/api-core';
+import { createLogger, sendError, sendSuccess, errorMessage, notifyEmailLegOf, type NotifyEmailLeg, parseEcosystemNotifyRequest, recordAuthzDenial, serviceNameOf } from '@pipeline-builder/api-core';
 import { ADMIN_ORG_ROLES, isAdminOrgRole } from '@pipeline-builder/api-core/wire-vocabulary';
 import type { Request, Response } from 'express';
 import { config } from '../config/index.js';
@@ -356,38 +356,33 @@ async function notifyEcosystem(req: Request, res: Response): Promise<void> {
 }
 
 export async function notifyEmail(req: Request, res: Response): Promise<void> {
-  // Six shapes, told apart by the BODY, each then checking its own caller. Dispatching
+  // Seven shapes, told apart by the BODY, each then checking its own caller. Dispatching
   // on the caller instead would tie a service to one leg, and `reporting` legitimately
   // uses two: the report leg for managers, the tenant leg for the one-address notice
   // that tells a lead their run is ready.
   // The leg is chosen by the contract's own dispatch (api-core `notifyEmailLegOf`),
   // the same one its clients validate against before sending. An ecosystem notice
   // names recipient RULES; a tenant email names an org.
-  switch (notifyEmailLegOf(req.body)) {
-    case 'report': return notifyReport(req, res);
-    case 'quota': return notifyQuota(req, res);
-    case 'offer': return notifyOffer(req, res);
-    case 'alert': return notifyAlert(req, res);
-    case 'alertVerify': return notifyAlertVerify(req, res);
-    case 'ecosystem': return notifyEcosystem(req, res);
-    case 'tenant': break;
-  }
-  // The tenant-email shape is compliance's, reporting's and ops-center's. The
-  // plugin and quota services each have their own leg, whose recipients platform
-  // resolves — the tenant leg's `targetUsers` would let either name arbitrary
-  // members instead.
-  if (serviceNameOf(req.user) === ECOSYSTEM_NOTICE_CALLER) {
-    return sendError(res, 400, 'recipients is required for an ecosystem notice');
-  }
-  if (serviceNameOf(req.user) === QUOTA_NOTICE_CALLER) {
-    return sendError(res, 400, 'quotaNotice is required for a quota notice');
-  }
-  // Billing reaches this relay ONLY for an offer. Without this it would fall
-  // through to the tenant leg, whose `targetUsers` lets a caller name arbitrary
-  // members — exactly the escalation the per-service legs exist to prevent.
-  if (serviceNameOf(req.user) === OFFER_NOTICE_CALLER) {
-    return sendError(res, 400, 'offerNotice is required for an offer notice');
-  }
+  return NOTIFY_EMAIL_LEGS[notifyEmailLegOf(req.body)](req, res);
+}
+
+/**
+ * What a caller that owns its OWN leg is told when its body reaches the tenant leg.
+ * The plugin and quota services each have their own leg, whose recipients platform
+ * resolves; billing reaches this relay ONLY for an offer. The tenant leg's
+ * `targetUsers` would let any of them name arbitrary members instead — exactly the
+ * escalation the per-service legs exist to prevent.
+ */
+const OWN_LEG_REQUIRED: Readonly<Record<string, string>> = {
+  [ECOSYSTEM_NOTICE_CALLER]: 'recipients is required for an ecosystem notice',
+  [QUOTA_NOTICE_CALLER]: 'quotaNotice is required for a quota notice',
+  [OFFER_NOTICE_CALLER]: 'offerNotice is required for an offer notice',
+};
+
+/** The tenant-email leg: compliance's, reporting's and ops-center's. */
+async function notifyTenant(req: Request, res: Response): Promise<void> {
+  const caller = serviceNameOf(req.user);
+  if (caller && Object.hasOwn(OWN_LEG_REQUIRED, caller)) return sendError(res, 400, OWN_LEG_REQUIRED[caller]!);
   const body = validateBody(notifyEmailSchema, req.body, res);
   if (!body) return;
   const { targetUsers } = body;
@@ -413,6 +408,17 @@ export async function notifyEmail(req: Request, res: Response): Promise<void> {
     return sendError(res, 500, 'Failed to send email');
   }
 }
+
+/** Each request shape's handler, keyed by the leg api-core's `notifyEmailLegOf` picks. */
+const NOTIFY_EMAIL_LEGS = {
+  report: notifyReport,
+  quota: notifyQuota,
+  offer: notifyOffer,
+  alert: notifyAlert,
+  alertVerify: notifyAlertVerify,
+  ecosystem: notifyEcosystem,
+  tenant: notifyTenant,
+} satisfies Record<NotifyEmailLeg, (req: Request, res: Response) => Promise<void>>;
 
 /**
  * GET /internal/notify-email/status — `{ enabled }` from EMAIL_ENABLED. Reports

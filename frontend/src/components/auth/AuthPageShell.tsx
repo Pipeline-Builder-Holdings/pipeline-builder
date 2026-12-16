@@ -38,14 +38,11 @@ export interface AuthPageShellProps {
  * verification, the OAuth and SSO callbacks, device approval, invitations and
  * the AWS Marketplace landing.
  *
- * Each page used to hand-roll the same back link + column + card, and none of
- * them rendered a `<main>` landmark — the dashboard and public layouts do, but
- * these pages sit outside both. Several also had no heading at all, their title
- * being a bold `<p>`. These are the pages people land on from an email link or
- * an identity provider's redirect, so a screen-reader user arrived with no main
- * region and nothing to jump to (WCAG 1.3.1, 2.4.1, 2.4.6). Every state of a
- * page names itself with {@link AuthPageShell.Heading}, which is the page's one
- * `<h1>`.
+ * These pages sit outside the dashboard and public layouts, and people land on
+ * them from an email link or an identity provider's redirect, so the shell
+ * supplies the `<main>` landmark a screen-reader user jumps to (WCAG 1.3.1,
+ * 2.4.1, 2.4.6). Every state of a page names itself with
+ * {@link AuthPageShell.Heading}, which is the page's one `<h1>`.
  */
 export function AuthPageShell({
   title, head, backHref, backLabel = 'Back', width = 'sm', card = true, cardClassName = 'p-8', status = false,
@@ -80,7 +77,7 @@ export function AuthPageShell({
   );
 }
 
-/** The page's `<h1>`, styled like the bold line each state used to open with. */
+/** The page's `<h1>`, in the card's bold heading style. */
 function AuthPageHeading({ className = '', children, ...props }: ComponentPropsWithoutRef<'h1'>) {
   return <h1 className={['font-bold', className].filter(Boolean).join(' ')} {...props}>{children}</h1>;
 }

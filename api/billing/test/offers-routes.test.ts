@@ -135,7 +135,6 @@ jest.unstable_mockModule('../src/models/subscription.js', () => ({
 const mockRedeem = jest.fn<(...a: unknown[]) => Promise<string>>(async () => 'done');
 jest.unstable_mockModule('../src/helpers/offers-unsubscribe.js', () => ({
   redeemUnsubscribeToken: mockRedeem,
-  UNSUBSCRIBE_TOKEN_PATTERN: /^[A-Za-z0-9_-]{43}$/,
 }));
 
 const { createOfferRoutes } = await import('../src/routes/offers.js');

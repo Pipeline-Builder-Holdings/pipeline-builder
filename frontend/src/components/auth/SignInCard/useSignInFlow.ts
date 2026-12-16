@@ -473,11 +473,8 @@ export function useSignInFlow() {
   // offer it next to the password form.
   const ssoOffered = !ssoRequired && ssoDomain !== null && ssoAccount === null;
   // A refused attempt names the provider ("Continue with Okta"); discovery
-  // deliberately doesn't, and a SAML config has no provider name at all — both
-  // fall back to the plain phrase rather than inventing one.
-  const ssoProviderName = ssoAccount?.provider && !['saml', 'generic-oidc'].includes(ssoAccount.provider)
-    ? providerLabel(ssoAccount.provider)
-    : 'single sign-on';
+  // deliberately doesn't, and a SAML or generic OIDC config reads as the plain phrase.
+  const ssoProviderName = ssoAccount?.provider ? providerLabel(ssoAccount.provider) : 'single sign-on';
 
   // Start the OAuth dance: fetch the provider authorize URL (backend mints the
   // CSRF state), stash a "login" intent under that state so the callback page

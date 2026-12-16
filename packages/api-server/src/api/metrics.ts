@@ -295,6 +295,9 @@ const HISTOGRAM_BUCKETS: Readonly<Record<string, readonly number[]>> = {
   ask_tool_duration_seconds: [0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 180],
 };
 
+/** Sub-second through several-minute observations: the buckets of a histogram absent from {@link HISTOGRAM_BUCKETS}. */
+const DEFAULT_HISTOGRAM_BUCKETS: readonly number[] = [0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300];
+
 /** The lazy business-metric helpers, bound to one registry. */
 export interface MetricHelpers {
   incCounter(name: string, labels?: Record<string, string>, value?: number): void;
@@ -321,9 +324,6 @@ export interface MetricHelpers {
  */
 export function createMetricHelpers(registry: Registry | (() => Registry)): MetricHelpers {
   const registryOf = (): Registry => (typeof registry === 'function' ? registry() : registry);
-  const counters = new Map<string, Counter<string>>();
-  const histograms = new Map<string, Histogram<string>>();
-  const gauges = new Map<string, Gauge<string>>();
   /** Metric names already reported as misused — one warning each, not one per call. */
   const reported = new Set<string>();
 
@@ -344,59 +344,37 @@ export function createMetricHelpers(registry: Registry | (() => Registry)): Metr
     }
   };
 
-  const counterOf = (name: string, labels: Record<string, string>): Counter<string> => {
-    let counter = counters.get(name);
-    if (!counter) {
-      counter = new Counter({
-        name,
-        help: humanizeName(name),
-        labelNames: Object.keys(labels),
-        registers: [registryOf()],
-      });
-      counters.set(name, counter);
-    }
-    return counter;
+  /** The metric registered under `name` on first use, its label names taken from that first call's labels. */
+  const lazy = <M>(make: (name: string, labelNames: string[]) => M) => {
+    const made = new Map<string, M>();
+    const of = (name: string, labels: Record<string, string>): M => {
+      let metric = made.get(name);
+      if (!metric) {
+        metric = make(name, Object.keys(labels));
+        made.set(name, metric);
+      }
+      return metric;
+    };
+    return Object.assign(of, { existing: (name: string): M | undefined => made.get(name) });
   };
-
-  const histogramOf = (name: string, labels: Record<string, string>): Histogram<string> => {
-    let hist = histograms.get(name);
-    if (!hist) {
-      hist = new Histogram({
-        name,
-        help: humanizeName(name),
-        labelNames: Object.keys(labels),
-        // Default buckets target sub-second through several-minute
-        // observations. Anything that can exceed five minutes MUST declare its
-        // own distribution in `HISTOGRAM_BUCKETS` above — past the last finite
-        // boundary a quantile reads back as that boundary, so a threshold
-        // beyond it never fires.
-        buckets: [...(HISTOGRAM_BUCKETS[name] ?? [0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300])],
-        registers: [registryOf()],
-      });
-      histograms.set(name, hist);
-    }
-    return hist;
-  };
-
-  const gaugeOf = (name: string, labels: Record<string, string>): Gauge<string> => {
-    let gauge = gauges.get(name);
-    if (!gauge) {
-      gauge = new Gauge({
-        name,
-        help: humanizeName(name),
-        labelNames: Object.keys(labels),
-        registers: [registryOf()],
-      });
-      gauges.set(name, gauge);
-    }
-    return gauge;
-  };
+  const counterOf = lazy((name, labelNames) => new Counter({ name, help: humanizeName(name), labelNames, registers: [registryOf()] }));
+  const histogramOf = lazy((name, labelNames) => new Histogram({
+    name,
+    help: humanizeName(name),
+    labelNames,
+    // Anything that can exceed five minutes MUST declare its own distribution in
+    // `HISTOGRAM_BUCKETS` above — past the last finite boundary a quantile reads
+    // back as that boundary, so a threshold beyond it never fires.
+    buckets: [...(HISTOGRAM_BUCKETS[name] ?? DEFAULT_HISTOGRAM_BUCKETS)],
+    registers: [registryOf()],
+  }));
+  const gaugeOf = lazy((name, labelNames) => new Gauge({ name, help: humanizeName(name), labelNames, registers: [registryOf()] }));
 
   return {
     incCounter: (name, labels = {}, value = 1) => guarded(name, () => counterOf(name, labels).inc(labels, value)),
     observe: (name, labels, value) => guarded(name, () => histogramOf(name, labels).observe(labels, value)),
     setGauge: (name, labels, value) => guarded(name, () => gaugeOf(name, labels).set(labels, value)),
-    resetGauge: (name) => guarded(name, () => gauges.get(name)?.reset()),
+    resetGauge: (name) => guarded(name, () => gaugeOf.existing(name)?.reset()),
   };
 }
 

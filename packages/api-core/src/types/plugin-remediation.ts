@@ -667,7 +667,6 @@ export const DEFAULT_TEAM_REMEDIATION_ROLLOUT: TeamRemediationRollout = 'inherit
 
 export const isPluginRemediationMode = (v: unknown): v is PluginRemediationMode => isOneOf(PLUGIN_REMEDIATION_MODES, v);
 export const isTeamRemediationRollout = (v: unknown): v is TeamRemediationRollout => isOneOf(TEAM_REMEDIATION_ROLLOUTS, v);
-export const isPipelineRemediationElection = (v: unknown): v is PipelineRemediationElection => isOneOf(PIPELINE_REMEDIATION_ELECTIONS, v);
 
 /**
  * An org's pluginRemediation settings, as every service reads them
@@ -837,13 +836,18 @@ export const PIPELINE_REMEDIATION_UPGRADE_STATES = [
 ] as const;
 export type PipelineRemediationUpgradeState = typeof PIPELINE_REMEDIATION_UPGRADE_STATES[number];
 
+/** A rollout wave's kind: the first, small `canary` wave, then `batch` waves. */
+export const REMEDIATION_WAVE_KINDS = ['canary', 'batch'] as const;
+/** Where one rollout wave stands. */
+export const REMEDIATION_WAVE_OUTCOMES = ['running', 'succeeded', 'failed'] as const;
+
 export interface RemediationRolloutWave {
   index: number;
-  kind: 'canary' | 'batch';
+  kind: (typeof REMEDIATION_WAVE_KINDS)[number];
   pipelineIds: string[];
   startedAt: string;
   finishedAt: string | null;
-  outcome: 'running' | 'succeeded' | 'failed';
+  outcome: (typeof REMEDIATION_WAVE_OUTCOMES)[number];
 }
 
 /** `plugin_remediations.rollout`, written by the plugin service from the pipeline service's reports. */
@@ -960,9 +964,28 @@ export interface PluginRemediationJobData {
   fromVersion: string;
 }
 
+const REMEDIATION_JOB_ID_PREFIX = 'remediation-';
+const APPROVED_RUN_JOB_ID_SUFFIX = '-approved';
+
 /** Job id = idempotency key: one job per remediation row. */
 export function pluginRemediationJobId(remediationId: string): string {
-  return `remediation-${remediationId}`;
+  return `${REMEDIATION_JOB_ID_PREFIX}${remediationId}`;
+}
+
+/** The job id of a remediation's approved-publish run (a second job on the same row). */
+export function pluginRemediationApprovedJobId(remediationId: string): string {
+  return `${pluginRemediationJobId(remediationId)}${APPROVED_RUN_JOB_ID_SUFFIX}`;
+}
+
+/**
+ * The remediation id a job id names (`pluginRemediationJobId` or
+ * `pluginRemediationApprovedJobId`), or null for any other job id.
+ */
+export function pluginRemediationIdOfJobId(jobId: string): string | null {
+  if (!jobId.startsWith(REMEDIATION_JOB_ID_PREFIX)) return null;
+  const rest = jobId.slice(REMEDIATION_JOB_ID_PREFIX.length);
+  const id = rest.endsWith(APPROVED_RUN_JOB_ID_SUFFIX) ? rest.slice(0, -APPROVED_RUN_JOB_ID_SUFFIX.length) : rest;
+  return id || null;
 }
 
 export interface RemediationPriorityInput {

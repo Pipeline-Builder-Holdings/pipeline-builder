@@ -14,7 +14,7 @@ import MetadataEditor from './editors/MetadataEditor';
 import VarsEditor from './editors/VarsEditor';
 import ToolchainReleaseSelector from './editors/ToolchainReleaseSelector';
 import WizardStepper from './WizardStepper';
-import { STAGES_WIZARD_STEP, WIZARD_STEPS, validateStep, getStepStatuses } from '@/lib/wizard-validation';
+import { SOURCE_WIZARD_STEP, STAGES_WIZARD_STEP, WIZARD_STEPS, validateStep, getStepStatuses } from '@/lib/wizard-validation';
 import { stepRefusalFieldErrors } from '@/lib/step-refusal-errors';
 import { formatError } from '@/lib/constants';
 import { usePipelineIdentity } from '@/hooks/usePipelineIdentity';
@@ -213,20 +213,19 @@ const FormBuilderTab = forwardRef<FormBuilderTabRef, FormBuilderTabProps>(
 
     // The names are checked as they are typed (the rest of the step on Next): a
     // project or pipeline name the derived AWS names cannot carry says so at once.
-    const configErrors: Record<string, string> = { ...validationErrors };
-    const liveProject = state.project.trim() ? projectFieldError(state.project.trim(), state.organization.trim() || null) : null;
-    if (liveProject) configErrors.project = liveProject;
-    else if (state.project.trim()) delete configErrors.project;
-    const liveName = pipelineNameFieldError(state.pipelineName);
-    if (liveName) configErrors.pipelineName = liveName;
-    else delete configErrors.pipelineName;
     // Description and keywords carry the service's bounds, also checked as typed.
-    const liveDescription = descriptionFieldError(state.description);
-    if (liveDescription) configErrors.description = liveDescription;
-    else delete configErrors.description;
-    const liveKeywords = keywordsFieldError(state.keywords);
-    if (liveKeywords) configErrors.keywords = liveKeywords;
-    else delete configErrors.keywords;
+    // An empty project keeps whatever Next said about it.
+    const configErrors: Record<string, string> = { ...validationErrors };
+    const liveErrors: Record<string, string | null> = {
+      ...(draftProject ? { project: projectFieldError(draftProject, state.organization.trim() || null) } : {}),
+      pipelineName: pipelineNameFieldError(state.pipelineName),
+      description: descriptionFieldError(state.description),
+      keywords: keywordsFieldError(state.keywords),
+    };
+    for (const [field, error] of Object.entries(liveErrors)) {
+      if (error) configErrors[field] = error;
+      else delete configErrors[field];
+    }
 
     // Shared section renderers
     const pipelineConfigContent = (
@@ -362,8 +361,8 @@ const FormBuilderTab = forwardRef<FormBuilderTabRef, FormBuilderTabProps>(
               {accessStatusSlot}
             </div>
           )}
-          {currentStep === 1 && synthContent}
-          {currentStep === 2 && stagesContent}
+          {currentStep === SOURCE_WIZARD_STEP && synthContent}
+          {currentStep === STAGES_WIZARD_STEP && stagesContent}
         </div>
 
         {validationSummary}

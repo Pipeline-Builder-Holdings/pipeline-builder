@@ -362,7 +362,7 @@ suite('service accounts (real Mongo)', () => {
     }, SUPER)).rejects.toThrow('SA_INVALID_SCOPE');
   });
 
-  // ── Self-rotation (#N2) ──────────────────────────────────────────────────
+  // ── Self-rotation ──────────────────────────────────────────────────
   //
   // The ordering is the invariant: ROTATE leaves the presented key live, and
   // REVOKE refuses to retire the key it was authenticated with. Together those

@@ -150,6 +150,7 @@ export function SetPlatformDefaultFlow({ releaseVersion, action, canaryGate, ove
           <Textarea
             value={reason}
             onChange={(e) => setReason(e.target.value)}
+            maxLength={1000}
             rows={2}
             aria-label="Override reason"
             placeholder="e.g. hotfix for a pipeline-manager regression; canary too small to reach N"

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The nightly remediation canary (plan "Tests and delivery"): one small fixture
+ * The nightly remediation canary: one small fixture
  * plugin per package type, kept in the SYSTEM org, each pinned to a library
  * version with a known, fixable HIGH advisory (High, not Critical, so the
  * build gate stores it). Every night the rescan targets it and remediation
@@ -39,8 +39,8 @@ import { pluginArtifactKey, putPluginArtifact } from '../plugin-artifact-storage
 
 const logger = createLogger('plugin-remediation-canary');
 
-export const CANARY_PREFIX = 'remediation-canary-';
-export const CANARY_VERSION = '1.0.0';
+const CANARY_PREFIX = 'remediation-canary-';
+const CANARY_VERSION = '1.0.0';
 
 export interface CanaryFixture {
   type: GrypePackageType;
@@ -287,7 +287,7 @@ export const CANARY_FIXTURES: readonly CanaryFixture[] = [
 
 export const canaryPluginName = (type: GrypePackageType): string => `${CANARY_PREFIX}${type.replace(/[^a-z0-9]+/g, '-')}`;
 export const isCanaryPlugin = (orgId: string, name: string): boolean => isSystemOrgId(orgId) && name.startsWith(CANARY_PREFIX);
-export const canaryFixtureFor = (name: string): CanaryFixture | null => CANARY_FIXTURES.find((f) => canaryPluginName(f.type) === name) ?? null;
+const canaryFixtureFor = (name: string): CanaryFixture | null => CANARY_FIXTURES.find((f) => canaryPluginName(f.type) === name) ?? null;
 
 /** The full fixture context (Dockerfile, manifests, plugin-spec.yaml, config.yaml). */
 export function canaryContext(f: CanaryFixture): Record<string, string> {
@@ -351,7 +351,7 @@ export async function canaryStatus(): Promise<CanaryStatus> {
  * (PluginRemediationCanaryStale fires past 48 h). Left untouched while a
  * fixture is failing, so the timestamp ages. Never throws.
  */
-export async function refreshCanaryGauge(): Promise<void> {
+async function refreshCanaryGauge(): Promise<void> {
   try {
     const status = await canaryStatus();
     if (status.lastPassAt) setGauge('plugin_remediation_canary_last_success_timestamp_seconds', {}, Math.floor(status.lastPassAt.getTime() / 1000));
@@ -368,7 +368,7 @@ export async function refreshCanaryGauge(): Promise<void> {
  * fails every system-org plugin closed ("parent-org lookup failed ... HTTP 404"),
  * so a canary queued then can only fail. Any error counts as "not yet".
  */
-export async function systemOrgReady(): Promise<boolean> {
+async function systemOrgReady(): Promise<boolean> {
   try {
     await fetchParentOrgId(SYSTEM_ORG_ID, { authOrgId: SYSTEM_ORG_ID, throwOnHttpError: true });
     return true;

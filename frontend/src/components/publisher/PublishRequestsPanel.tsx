@@ -3,6 +3,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRightLeft, Inbox } from 'lucide-react';
+import { PUBLISH_REQUEST_KIND_GATES } from '@pipeline-builder/api-core/wire-vocabulary';
 import { Badge, SpecBadge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
@@ -21,15 +22,15 @@ import { formatError } from '@/lib/constants';
 import { REQUEST_KIND_LABELS, REQUEST_STATUS, isOpenRequest } from '@/lib/ecosystem';
 import type { PublishRequestKind, PublishRequestStatus, PublishRequestView } from '@/types/ecosystem';
 
-/** Kinds submitted (and withdrawn) under `publishers:manage`; the rest need `plugins:publish`. */
-const MANAGE_KINDS: ReadonlySet<PublishRequestKind> = new Set(['profile_change', 'transfer', 'claim', 'verify']);
+/** Upper bound on the incoming-transfer pages read (they are few). */
+const INCOMING_MAX_PAGES = 20;
 
 type StatusFilter = 'all' | PublishRequestStatus;
 
 /**
  * The filter chips, keyed off `StatusFilter` so a status added to
  * `PublishRequestStatus` is a compile error here rather than a status with no
- * chip — this was a plain array, and a missing entry type-checked.
+ * chip.
  *
  * The copy is its own and not the `REQUEST_STATUS` labels: a chip is abbreviated
  * ("Second approval") where a badge spells it out ("Awaiting second approval").
@@ -109,7 +110,7 @@ export function PublishRequestsPanel({ canPublish, canManage }: Props) {
     if (!canManage) return [];
     const all: PublishRequestView[] = [];
     let cursor: string | undefined;
-    for (let page = 0; page < 20; page += 1) {
+    for (let page = 0; page < INCOMING_MAX_PAGES; page += 1) {
       const res = await api.listIncomingTransfers(cursor ? { cursor } : undefined, { signal });
       if (!res.success || !res.data) throw new Error(res.message || 'Failed to load incoming transfers');
       all.push(...res.data.requests);
@@ -122,7 +123,13 @@ export function PublishRequestsPanel({ canPublish, canManage }: Props) {
   const [withdrawing, setWithdrawing] = useState<PublishRequestView | null>(null);
   const [responding, setResponding] = useState<{ request: PublishRequestView; accept: boolean } | null>(null);
 
-  const canWithdraw = (r: PublishRequestView) => isOpenRequest(r.status) && (MANAGE_KINDS.has(r.kind) ? canManage : canPublish);
+  const canWithdraw = (r: PublishRequestView) => {
+    // The permission that submits (and withdraws) the kind; null for the kinds the system org opens.
+    const needs = PUBLISH_REQUEST_KIND_GATES[r.kind].submit;
+    // An advisory request is the publisher's only when it drafted it; a moderator's or the rescan's is the system org's.
+    if (!needs || !isOpenRequest(r.status) || (r.kind === 'advisory' && r.payload.source !== 'publisher')) return false;
+    return needs === 'publishers:manage' ? canManage : canPublish;
+  };
 
   const withdrawMutation = useMutation({
     fn: (id: string) => api.withdrawPublishRequest(id),
@@ -149,12 +156,8 @@ export function PublishRequestsPanel({ canPublish, canManage }: Props) {
 
   return (
     <div className="space-y-6">
-      {/* THE ERROR IS SHOWN, not swallowed. `incomingQ.error` used to be read
-          nowhere and the card rendered only on `incoming.length > 0`, so a
-          failed fetch made the ONLY Accept/Decline control for a listing
-          another publisher is transferring to you disappear — no message, no
-          retry, and nothing saying it had ever existed. The loop also throws on
-          any one of up to 20 pages, so a single failed page lost them all. */}
+      {/* A failed read is shown with Retry: this card holds the only Accept/Decline
+          control for a listing another publisher is transferring to you. */}
       {canManage && incomingQ.error && (
         <SectionCard icon={ArrowRightLeft} title="Incoming transfers" description="Listings other publishers want to transfer to you.">
           <RetryError message={formatError(incomingQ.error, 'Failed to load incoming transfers')} onRetry={incomingQ.refetch} />

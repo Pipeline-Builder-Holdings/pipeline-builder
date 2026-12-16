@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /** MongoDB's duplicate-key error code (E11000): a unique index refused the write. */
-export const MONGO_DUPLICATE_KEY = 11000;
+const MONGO_DUPLICATE_KEY = 11000;
 
 /**
  * Whether `err` is Mongo's duplicate-key error — a unique index refused the

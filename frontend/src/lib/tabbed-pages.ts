@@ -96,8 +96,11 @@ function withQuery(path: string, query: Record<string, string | undefined>): str
   return qs ? `${path}?${qs}` : path;
 }
 
+export const MESSAGES_HREF = `${INBOX_PATH}?tab=messages`;
 export const INVITATIONS_HREF = `${MEMBERS_PATH}?tab=invitations`;
-export const BILLING_HREF = `${USAGE_PATH}?tab=billing`;
+export const ROLES_HREF = `${MEMBERS_PATH}?tab=roles`;
+export const USAGE_QUOTAS_HREF = `${USAGE_PATH}?tab=quotas`;
+export const USAGE_BILLING_HREF = `${USAGE_PATH}?tab=billing`;
 
 /** Billing's own sections, read from `?section=` (the page owns `?tab=`). */
 const BILLING_SECTIONS = ['overview', 'plans', 'addons', 'history'] as const;
@@ -109,6 +112,9 @@ export const BILLING_SECTION_KEY = 'section';
 export function billingHref(opts: { section?: BillingSection; highlight?: string } = {}): string {
   return withQuery(USAGE_PATH, { tab: 'billing', section: opts.section, highlight: opts.highlight });
 }
+
+/** Billing's Plans section. */
+export const USAGE_PLANS_HREF = billingHref({ section: 'plans' });
 
 /** The Invitations tab, with the composer prefilled for `email`. */
 export function invitationsHref(email?: string): string {

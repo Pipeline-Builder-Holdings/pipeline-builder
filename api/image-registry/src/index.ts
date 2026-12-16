@@ -61,8 +61,8 @@ runServer(app, {
     startStorageSnapshotScheduler();
   },
   // Coordinated teardown: runServer drains the HTTP server and then runs this,
-  // so a sweep isn't left ticking mid-shutdown (the schedulers previously hung
-  // their own process.once('SIGTERM'), which raced this ordered sequence).
+  // so a sweep isn't left ticking mid-shutdown. The schedulers hang no SIGTERM
+  // handler of their own, which would race this ordered sequence.
   onShutdown: async () => {
     stopGcScheduler();
     stopQuarantineGcScheduler();

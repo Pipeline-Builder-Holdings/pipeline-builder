@@ -2,8 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { z } from 'zod';
-import { BaseFilterSchema, BooleanQuerySchema, CatalogMetadataShape, VisibilitySchema } from './common-schemas.js';
-import { PIPELINE_DESCRIPTION_MAX, PIPELINE_KEYWORD_MAX_LENGTH, PIPELINE_KEYWORDS_MAX } from '../types/pipeline-naming.js';
+import {
+  BaseFilterSchema, BooleanQuerySchema, CatalogMetadataShape, PipelineDescriptionSchema, PipelineKeywordsSchema, VisibilitySchema,
+} from './common-schemas.js';
+import { PROTOTYPE_POLLUTION_KEYS } from '../middleware/mongo-sanitize.js';
+import { TEMPLATE_INPUT_TYPES } from '../types/pipeline-template.js';
 
 /**
  * One declared template input — mirrors the `TemplateInput` type. The `name` is
@@ -14,10 +17,10 @@ export const TemplateInputSchema = z.object({
   // keys and anything that isn't a plain identifier.
   name: z.string().min(1).max(64)
     .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'input name must be a valid identifier')
-    .refine((n) => !['__proto__', 'constructor', 'prototype'].includes(n), 'reserved input name'),
+    .refine((n) => !PROTOTYPE_POLLUTION_KEYS.has(n), 'reserved input name'),
   label: z.string().max(120).optional(),
   description: z.string().max(500).optional(),
-  type: z.enum(['string', 'number', 'boolean']),
+  type: z.enum(TEMPLATE_INPUT_TYPES),
   required: z.boolean().optional(),
   default: z.union([z.string(), z.number(), z.boolean()]).optional(),
   options: z.array(z.string().max(255)).max(50).optional(),
@@ -38,8 +41,8 @@ export const PipelineTemplateCreateSchema = z.object({
   // Bounded to the DB column widths so an over-length value is a clean 400,
   // not a Postgres length error surfaced as a 500.
   name: z.string().min(1, 'Template name is required').max(255),
-  description: z.string().max(PIPELINE_DESCRIPTION_MAX).optional(),
-  keywords: z.array(z.string().max(PIPELINE_KEYWORD_MAX_LENGTH)).max(PIPELINE_KEYWORDS_MAX).optional(),
+  description: PipelineDescriptionSchema.optional(),
+  keywords: PipelineKeywordsSchema.optional(),
   category: z.string().min(1).max(50).optional(),
   visibility: VisibilitySchema.optional(),
   // Template body: a BuilderProps with `{{ vars.* }}` placeholders.
@@ -51,8 +54,8 @@ export const PipelineTemplateCreateSchema = z.object({
 export const PipelineTemplateUpdateSchema = z.object({
   ...CatalogMetadataShape,
   name: z.string().min(1).max(255).optional(),
-  description: z.string().max(PIPELINE_DESCRIPTION_MAX).optional(),
-  keywords: z.array(z.string().max(PIPELINE_KEYWORD_MAX_LENGTH)).max(PIPELINE_KEYWORDS_MAX).optional(),
+  description: PipelineDescriptionSchema.optional(),
+  keywords: PipelineKeywordsSchema.optional(),
   category: z.string().min(1).max(50).optional(),
   visibility: VisibilitySchema.optional(),
   props: z.record(z.string(), z.unknown()).optional(),

@@ -80,7 +80,7 @@ router.post(
 );
 
 /**
- * Self-rotation (#N2) — an unattended machine replacing its own credential.
+ * Self-rotation — an unattended machine replacing its own credential.
  *
  * Mounted next to the exchange and behind the SAME two limiters, because the
  * threat model is identical: the key is the credential, so the endpoint must be

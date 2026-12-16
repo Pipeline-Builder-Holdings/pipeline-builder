@@ -2,24 +2,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import Link from 'next/link';
-import { PLUGIN_REMEDIATION_JOB_NAME } from '@pipeline-builder/api-core/plugin-scan';
+import { PLUGIN_REMEDIATION_JOB_NAME, pluginRemediationIdOfJobId } from '@pipeline-builder/api-core/plugin-scan';
 import { Badge } from '@/components/ui/Badge';
 import { remediationHref } from '@/lib/remediation-basics';
-
-/** The BullMQ job-id prefix of a remediation build (`pluginRemediationJobId`). */
-const REMEDIATION_JOB_ID_PREFIX = 'remediation-';
 
 /**
  * Whether a build-queue job is a nightly remediation build, and which
  * remediation it belongs to. Recognised from the job id the remediation job is
- * queued under (`remediation-<id>`), or from a `name` / `kind` the listing may
- * carry. The id is only known from the job id.
+ * queued under (api-core's `pluginRemediationJobId`, or
+ * `pluginRemediationApprovedJobId` for its approved-publish run), or from a
+ * `name` / `kind` the listing may carry. The id is only known from the job id.
  */
 export function remediationJobOf(job: { id?: string | number; name?: string; kind?: string }): { remediationId: string | null } | null {
-  const id = job.id == null ? '' : String(job.id);
-  if (id.startsWith(REMEDIATION_JOB_ID_PREFIX) && id.length > REMEDIATION_JOB_ID_PREFIX.length) {
-    return { remediationId: id.slice(REMEDIATION_JOB_ID_PREFIX.length) };
-  }
+  const remediationId = job.id == null ? null : pluginRemediationIdOfJobId(String(job.id));
+  if (remediationId) return { remediationId };
   if (job.name === PLUGIN_REMEDIATION_JOB_NAME || job.kind === PLUGIN_REMEDIATION_JOB_NAME) return { remediationId: null };
   return null;
 }

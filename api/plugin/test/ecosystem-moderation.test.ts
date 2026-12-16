@@ -542,6 +542,14 @@ describe('console listing actions', () => {
     await rejects(consoleSvc.setListingState(MOD_A, 'nope', { state: 'listed', reason: 'x' }), 'NOT_FOUND');
   });
 
+  it('refuses suspended → unmaintained: that would lift the suspension without the two-person relist', async () => {
+    const { acme } = seedPublishers(db);
+    const { listing } = listed(acme, 'lint', '1.0.0');
+    listing.state = 'suspended';
+    await rejects(consoleSvc.setListingState(MOD_A, listing.id, { state: 'unmaintained', reason: 'abandoned' }), 'CONFLICT');
+    expect(listing.state).toBe('suspended');
+  });
+
   it('suspends an in-use listing or publisher with a warning (never a refusal), audits the count and tells each affected org', async () => {
     const { acme } = seedPublishers(db);
     const { listing } = listed(acme, 'lint', '1.0.0');

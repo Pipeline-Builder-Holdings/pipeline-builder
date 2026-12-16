@@ -16,7 +16,8 @@ import type { OrgIdpConfigDto } from '@/types';
 import { SsoEnableToggle } from '../src/components/sso/SsoEnableToggle';
 import { SsoRequiredToggle } from '../src/components/sso/SsoRequiredToggle';
 
-jest.mock('@/components/ui/Toast', () => require('./helpers/pageMocks').toastModule(() => ({ success: jest.fn<AnyFn>(), error: jest.fn<AnyFn>(), warning: jest.fn<AnyFn>(), info: jest.fn<AnyFn>() })));
+const toast = { success: jest.fn<AnyFn>(), error: jest.fn<AnyFn>(), warning: jest.fn<AnyFn>(), info: jest.fn<AnyFn>() };
+jest.mock('@/components/ui/Toast', () => require('./helpers/pageMocks').toastModule(() => toast));
 
 const patchOwnOrgIdpConfig = jest.fn<AnyFn>();
 jest.mock('@/lib/api', () => ({
@@ -84,5 +85,18 @@ describe('SSO switches while their write is in flight', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Verify' })); });
     expect(await screen.findByText('Nope')).toBeInTheDocument();
     expect(screen.getByRole('switch', { name: /enable single sign-on/i })).not.toBeDisabled();
+  });
+
+  it.each([
+    ['Enable', /enable single sign-on/i, (c: OrgIdpConfigDto) => <SsoEnableToggle orgId="org-1" config={c} readOnly={false} onSaved={jest.fn<AnyFn>()} />],
+    ['Require', /require single sign-on/i, (c: OrgIdpConfigDto) => <SsoRequiredToggle orgId="org-1" config={c} readOnly={false} onSaved={jest.fn<AnyFn>()} />],
+  ] as const)('%s toasts the save\'s non-blocking warnings, like every IdP save', async (_name, label, ui) => {
+    render(ui(CONFIG));
+    fireEvent.click(screen.getByRole('switch', { name: label }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Verify' })); });
+    await act(async () => {
+      settle({ success: true, data: { config: CONFIG, warnings: [{ code: 'IDP_GOOGLE_NO_VERIFIED_DOMAIN', message: 'Verify a domain' }] } });
+    });
+    expect(toast.warning).toHaveBeenCalledWith('Verify a domain');
   });
 });

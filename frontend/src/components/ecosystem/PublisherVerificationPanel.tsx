@@ -21,9 +21,11 @@ import { useFetch } from '@/hooks/useFetch';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
 import { formatDate } from '@/lib/format';
-import type { EcosystemPublisher } from '@/types/ecosystem';
+import { PUBLISHER_TIER_LABELS } from '@/lib/plugin-installs';
+import { PUBLISHER_TIERS } from '@pipeline-builder/api-core/wire-vocabulary';
+import type { EcosystemPublisher, PublisherTier } from '@/types/ecosystem';
 import { EcosystemActionDialog } from './EcosystemActionDialog';
-import { VerifiedEligibilityChecks } from './EcosystemEligibility';
+import { APPROVER_ROLE, VerifiedEligibilityChecks } from './EcosystemEligibility';
 import { QueueItemDetail } from './PublishQueuePanel';
 
 interface Props {
@@ -47,7 +49,7 @@ type Action =
 export function PublisherVerificationPanel({ can, holds }: Props) {
   const toast = useToast();
   const mayVerify = can('publishers:verify');
-  const [tier, setTier] = useState('');
+  const [tier, setTier] = useState<PublisherTier | ''>('');
   const [suspended, setSuspended] = useState<'' | 'true' | 'false'>('');
   const [q, setQ] = useState('');
   const debouncedQ = useDebounce(q, 300);
@@ -95,7 +97,7 @@ export function PublisherVerificationPanel({ can, holds }: Props) {
       const res = await api.setPublisherTier(p.id, action.tier, reason, token);
       toast.success(res.data?.request
         ? `Verified status for ${p.handle} now waits for a second approver`
-        : `${p.handle} is now ${action.tier === 'community' ? 'Community' : 'Verified'}`);
+        : `${p.handle} is now ${PUBLISHER_TIER_LABELS[action.tier]}`);
     }
     refresh();
   };
@@ -137,12 +139,9 @@ export function PublisherVerificationPanel({ can, holds }: Props) {
               <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Handle or name" />
             </FormField>
             <FormField label="Tier" className="min-w-[10rem]">
-              <Select value={tier} onChange={(e) => setTier(e.target.value)}>
+              <Select value={tier} onChange={(e) => setTier(e.target.value as PublisherTier | '')}>
                 <option value="">All tiers</option>
-                <option value="official">Official</option>
-                <option value="verified">Verified</option>
-                <option value="community">Community</option>
-                <option value="unverified">Unverified</option>
+                {PUBLISHER_TIERS.map((t) => <option key={t} value={t}>{PUBLISHER_TIER_LABELS[t]}</option>)}
               </Select>
             </FormField>
             <FormField label="Suspension" className="min-w-[10rem]">
@@ -179,7 +178,8 @@ export function PublisherVerificationPanel({ can, holds }: Props) {
                   </div>
                   {mayVerify && p.tier !== 'official' && (
                     <div className="flex flex-wrap gap-1">
-                      {p.tier !== 'verified' && (
+                      {/* An unverified (community-submission) publisher's tier is fixed. */}
+                      {p.tier === 'community' && (
                         <Button variant="secondary" size="xs" onClick={() => setAction({ kind: 'tier', publisher: p, tier: 'verified' })} aria-label={`Make ${p.handle} Verified`}>
                           <BadgeCheck className="w-3.5 h-3.5 mr-1" aria-hidden />Make Verified
                         </Button>
@@ -223,7 +223,7 @@ export function PublisherVerificationPanel({ can, holds }: Props) {
         <EcosystemActionDialog
           title={`Lift the suspension of ${action.publisher.handle}?`}
           action={`Request lifting the suspension of ${action.publisher.handle}`}
-          details={<p>Two-person action: this creates a request that a second Ecosystem Manager or a superadmin must approve.</p>}
+          details={<p>Two-person action: this creates a request that a second {APPROVER_ROLE['publishers:verify'].holder} or a superadmin must approve.</p>}
           reasonLabel="Reason (optional)"
           stepUp
           onSubmit={run}

@@ -37,6 +37,7 @@ import { invalidate } from '@/lib/api-cache';
 import { ALL_TIER_KEYS, getTierMeta } from '@/lib/tiers';
 import { Organization, type PlanTier } from '@/types';
 import type { OrganizationListItem } from '@/lib/api/domains/organizations-lifecycle';
+import { adminOrgHref } from '@/lib/admin-org-href';
 
 /**
  * Trash / "Deleted items" resources exposed in the admin restore view. Keys are
@@ -253,7 +254,7 @@ export default function OrganizationsPage() {
           // actions are moot on a tombstoned org).
           <div className="flex justify-end gap-3">
             <Link
-              href={`/dashboard/admin/orgs/${org.id}`}
+              href={adminOrgHref(org.id)}
               className="action-link inline-flex items-center gap-1"
               title="Open org details"
             >
@@ -281,7 +282,7 @@ export default function OrganizationsPage() {
           // so the row reads cleanly.
           <div className="flex justify-end items-center gap-2">
             <Link
-              href={`/dashboard/admin/orgs/${org.id}`}
+              href={adminOrgHref(org.id)}
               className="action-link inline-flex items-center gap-1"
               title="Open org details"
             >

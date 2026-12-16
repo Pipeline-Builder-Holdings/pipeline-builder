@@ -1,5 +1,6 @@
 import { useEffect, useState, useImperativeHandle, useRef, forwardRef, useId } from 'react';
 import { useReportDraftName, type PipelineDraftName } from '@/components/pipeline/DeployWithField';
+import { draftNameOf } from '@/components/pipeline/GeneratedConfigReview';
 import { Upload } from 'lucide-react';
 import { BuilderProps } from '@/types';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
@@ -36,22 +37,6 @@ interface UploadConfigTabProps {
   onCheckDraft?: (draft: CheckDraft | null) => void;
   /** Whether the editor holds a config the discard prompt must protect. */
   onDirtyChange?: (dirty: boolean) => void;
-}
-
-/** The project and pipeline name of an uploaded / pasted config (either format), or null when it does not parse or has none. */
-function draftNameOfJson(text: string, identity: string | null): PipelineDraftName | null {
-  let raw: unknown;
-  try { raw = JSON.parse(text); } catch { return null; }
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  let r = raw as Record<string, unknown>;
-  if (r.props && typeof r.props === 'object' && !Array.isArray(r.props)) {
-    const inner = r.props as Record<string, unknown>;
-    if (inner.synth && typeof inner.synth === 'object') r = inner;
-  }
-  const project = typeof r.project === 'string' ? r.project.trim() : '';
-  if (!project || projectFieldError(project, identity)) return null;
-  const pipelineName = typeof r.pipelineName === 'string' ? r.pipelineName.trim() : '';
-  return { project, ...(pipelineName ? { pipelineName } : {}) };
 }
 
 /** A config read from JSON: the props to submit and the wrapper's description / keywords — or why it cannot be used. */
@@ -133,9 +118,9 @@ const UploadConfigTab = forwardRef<UploadConfigTabRef, UploadConfigTabProps>(
       void Promise.resolve().then(() => propsFile.text()).then((t) => { if (live) setDraftText(t); }, () => { if (live) setDraftText(''); });
       return () => { live = false; };
     }, [propsFile, propsInput]);
-    useReportDraftName(onDraftChange, draftNameOfJson(draftText, identity));
-
+    // The config as Create would read it: its name for "Deploy with", its props for the Check.
     const parsed = draftText.trim() ? parseUploadedConfig(draftText, identity) : null;
+    useReportDraftName(onDraftChange, parsed && 'props' in parsed ? draftNameOf(parsed.props, null) : null);
     useReportCheckDraft(onCheckDraft, parsed && 'props' in parsed
       ? { props: parsed.props, ...(parsed.description ? { description: parsed.description } : {}), ...(parsed.keywords ? { keywords: parsed.keywords.split(',').map((k) => k.trim()) } : {}) }
       : null);

@@ -38,7 +38,6 @@ export interface SessionMeta {
   current: boolean;
 }
 
-/** Lifecycle of an issued credential — a machine token or an access key. */
 /** GET /user/account/deletion — which orgs go with the account and which block it. */
 export interface AccountDeletionPlan {
   canDelete: boolean;
@@ -48,6 +47,7 @@ export interface AccountDeletionPlan {
   blockedBy: Array<{ orgId: string; name: string; reason: 'other-members' | 'has-teams' | 'system-org'; otherMembers: number }>;
 }
 
+/** Lifecycle of an issued credential — a machine token or an access key. */
 export type CredentialStatus = 'active' | 'expired' | 'revoked';
 
 /** One entry of `GET /user/tokens`: when a token was issued, when it lapses,

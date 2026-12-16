@@ -9,7 +9,7 @@ import { pct, daysUntil, statusInfo, statusStyles, barStyles, formatQuotaValue }
 import { fmtNum } from '@/lib/format';
 import { isAITrialTier } from '@/lib/ai-quota';
 import { packForQuota } from '@/lib/quota-pack-offer';
-import { formatPrice } from '@/components/billing/helpers';
+import { formatPrice, intervalUnit } from '@/components/billing/helpers';
 import type { OrgQuotaResponse, DisplayedQuotaType, PlanTier, Bundle, BillingInterval } from '@/types';
 
 /**
@@ -29,7 +29,7 @@ function StatusBadge({ used, limit }: { used: number; limit: number }) {
 
 /**
  * Card displaying a single quota's usage, progress bar, and optional admin limit editor.
- * @param quotaKey - The displayed quota type (see `QUOTA_KEYS`).
+ * @param quotaKey - The displayed quota type (see `DISPLAYED_QUOTA_TYPES`).
  * @param quota - Current quota data including used, limit, and reset info.
  * @param canManage - Whether to show the limit editing controls.
  * @param editVal - The current edited limit value.
@@ -54,7 +54,7 @@ export function QuotaCard({
   /** The org's tier: a trial tier's AI calls are labelled as a trial, and a pack
    *  is only priced when it is actually sold to this tier. */
   tier?: PlanTier;
-  /** The add-on catalogue, for "a pack of 10 is $11.99" (F2). Omitted ⇒ the
+  /** The add-on catalogue, for "a pack of 10 is $11.99". Omitted ⇒ the
    *  price line is simply absent; a failed catalogue fetch must cost the card
    *  nothing. */
   bundles?: readonly Bundle[];
@@ -138,7 +138,7 @@ export function QuotaCard({
         <UsageForecast used={quota.used} limit={quota.limit} resetAt={quota.resetAt} periodDays={effectivePeriodDays} />
       ) : null}
 
-      {/* What the limit COSTS (F2). Under the forecast on purpose: the price is
+      {/* What the limit COSTS. Under the forecast on purpose: the price is
           only useful once the card has said they are heading for the cap. */}
       <QuotaPackHint quotaKey={quotaKey} quota={quota} bundles={bundles} interval={interval} tier={tier} />
 
@@ -183,6 +183,9 @@ export function QuotaCard({
   );
 }
 
+/** Usage, in percent, at which the pack price starts to read as information. */
+const PACK_HINT_MIN_PERCENT = 70;
+
 /**
  * What it would cost to not run out.
  *
@@ -210,15 +213,14 @@ export function QuotaPackHint({
   tier?: PlanTier;
 }) {
   if (!bundles?.length || quota.unlimited || quota.limit <= 0) return null;
-  // The warning band, shared with the forecast row above it.
-  if (pct(quota.used, quota.limit) < 70) return null;
+  if (pct(quota.used, quota.limit) < PACK_HINT_MIN_PERCENT) return null;
 
   const pack = packForQuota(quotaKey, bundles, interval, tier);
   if (!pack) return null;
 
   const amount = fmtNum(pack.grantDisplay);
   const unit = pack.unitName ? ` ${pack.unitName}` : '';
-  const per = interval === 'annual' ? 'year' : 'month';
+  const per = intervalUnit(interval).long;
   return (
     <p className="mt-2 text-xs text-fg-muted" data-testid={`quota-pack-hint-${quotaKey}`}>
       {pack.name} adds <strong className="tabular-nums">{amount}{unit}</strong> for{' '}
@@ -239,8 +241,8 @@ export function periodLabel(periodDays: number): string {
 /**
  * Projects whether the org will exhaust a quota before its period reset.
  *
- * The arithmetic moved to api-core `projectUsage` and this is now only the
- * rendering: the threshold notice and the usage profile's trajectory signal need
+ * The arithmetic is api-core `projectUsage` and this is only the rendering:
+ * the threshold notice and the usage profile's trajectory signal need
  * the same answer, and a projection that disagreed between the card and an offer
  * would be the worst possible split — the account reads one number here and gets
  * an offer argued from another.
@@ -273,6 +275,22 @@ export function UsageForecast({
     >
       At current pace, {verb} <strong className="tabular-nums">{fmtNum(projected)}</strong> by reset
       {' '}<span className="opacity-75">(limit {fmtNum(limit)})</span>.
+    </div>
+  );
+}
+
+/** Loading placeholders for the quota-card grid. */
+export function QuotaCardSkeletons() {
+  return (
+    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+      {[0, 1, 2, 3, 4].map((i) => (
+        <Card key={i}>
+          <div className="h-4 skeleton w-1/2 mb-4" />
+          <div className="h-8 skeleton w-1/3 mb-3" />
+          <div className="h-1.5 skeleton rounded-full mb-3" />
+          <div className="h-3 skeleton w-2/3" />
+        </Card>
+      ))}
     </div>
   );
 }

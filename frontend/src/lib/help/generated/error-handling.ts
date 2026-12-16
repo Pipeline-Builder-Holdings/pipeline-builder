@@ -1,6 +1,6 @@
 // GENERATED FROM docs/error-handling.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 65bf679335a0d027f6af797fd299549ec35feddf7a6fffceb9b06d85c8d4f660
+// SOURCE-SHA256: 1902f35b48582d68394b68f6dbfad15a09e77939eb913f225f476fec21c138a8
 // SPDX-License-Identifier: Apache-2.0
 import { TriangleAlert } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -348,7 +348,7 @@ export const errorHandlingTopic: HelpTopic = {
             [
               "ORG_AI_KEY_INVALID",
               "400",
-              "PUT /organization/ai-config: a key with whitespace or a control character, or under 20 characters (Amazon Bedrock keys have their own ABSK… rule)"
+              "PUT /organization/ai-config and POST /organization/ai-config/test: a key with whitespace or a control character, or under 20 characters (Amazon Bedrock keys have their own ABSK… rule)"
             ],
             [
               "ORG_AI_DISABLED_BY_PARENT",
@@ -1026,6 +1026,11 @@ export const errorHandlingTopic: HelpTopic = {
               "PIPELINE_PLUGINS_UNRESOLVED",
               "409",
               "A runner deploy (POST /pipelines/:id/deploys) of a pipeline whose steps name plugins that no longer resolve for the org (details.unresolved: step, plugin, version) or that the org may not use (details.refusals, with what is missing). Nothing is queued and no runner job is spent. Fix the steps, or upload the plugins, and deploy again"
+            ],
+            [
+              "AMBIGUOUS_JOB_ID",
+              "409",
+              "A bare plugin-build job id names a visible job in several tier queues (job ids are minted per tier queue). details.tiers lists them; repeat the request with ?tier="
             ],
             [
               "PLUGIN_BUILD_NOT_CANCELLABLE",

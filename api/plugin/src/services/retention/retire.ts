@@ -74,13 +74,13 @@ import { pluginService } from '../plugin-service.js';
 
 const logger = createLogger('plugin-retention');
 
-export const RETIRED_COUNTER = 'plugin_retention_retired_total';
-export const FAILED_COUNTER = 'plugin_retention_failed_total';
-export const RETIRABLE_GAUGE = 'plugin_retention_retirable';
-export const STUCK_GAUGE = 'plugin_retention_stuck';
+const RETIRED_COUNTER = 'plugin_retention_retired_total';
+const FAILED_COUNTER = 'plugin_retention_failed_total';
+const RETIRABLE_GAUGE = 'plugin_retention_retirable';
+const STUCK_GAUGE = 'plugin_retention_stuck';
 
 /** The yank reason every retention yank carries. */
-export const RETENTION_YANK_REASON = 'superseded';
+const RETENTION_YANK_REASON = 'superseded';
 
 const DAY = (d: Date) => d.toISOString().slice(0, 10);
 
@@ -322,7 +322,7 @@ interface CollectRow { id: string; plugin_id: string; plugin_name: string; versi
  * first) to find collectable ones; without the bound a large held backlog
  * would make every pass read the whole table.
  */
-export const RETENTION_COLLECT_SCAN_FACTOR = 10;
+const RETENTION_COLLECT_SCAN_FACTOR = 10;
 
 /**
  * Hand the `system/<name>` digests of retired, PURGED rows to image-registry.
@@ -332,7 +332,7 @@ export const RETENTION_COLLECT_SCAN_FACTOR = 10;
  * on the same digest, or — after a declared-resolution refresh — a pipeline
  * declaring the plugin without resolution rows.
  */
-export async function collectRetiredImages(opts: { now: Date; limit: number; signal?: AbortSignal }): Promise<RetentionCollection[]> {
+async function collectRetiredImages(opts: { now: Date; limit: number; signal?: AbortSignal }): Promise<RetentionCollection[]> {
   const page = (after: { yankedAt: Date | string; id: string } | null) => elevatedRead((tx) => executeRows<CollectRow>(tx, sql`
     SELECT rt.id, rt.plugin_id, rt.plugin_name, rt.version, rt.image_digest, rt.yanked_at,
            ${retentionHoldSql({

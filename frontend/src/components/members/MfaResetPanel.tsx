@@ -16,6 +16,7 @@ import { useFetch } from '@/hooks/useFetch';
 import { useMutation } from '@/hooks/useMutation';
 import api from '@/lib/api';
 import { MfaRequiredError } from '@/lib/api/errors';
+import { MFA_RESET_GRACE_HOURS } from './mfa-reset';
 import { formatError } from '@/lib/constants';
 import type { MfaResetRequest } from '@/types';
 import { formatDateTime } from '@/lib/format';
@@ -210,7 +211,7 @@ export function MfaResetPanel({
           details={(
             <p>
               Their passkeys, authenticator app and recovery codes are removed and every session of theirs
-              ends. They get 72 hours to sign in with their password and set up a new factor. Requested by{' '}
+              ends. They get {MFA_RESET_GRACE_HOURS} hours to sign in with their password and set up a new factor. Requested by{' '}
               {approving.requestedByEmail}: &ldquo;{approving.reason}&rdquo;
             </p>
           )}

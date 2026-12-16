@@ -26,6 +26,7 @@ import {
 import type {
   PluginRemediationSettings as Settings, PluginRemediationSettingsView, PluginRemediationSettingsWrite,
 } from '@/types/plugin-remediation';
+import { useResetOnChange } from '@/hooks/useResetOnChange';
 
 type Draft = Pick<Settings, 'mode' | 'libraryUpgradeLevel' | 'libraryUpgradeLevelByType' | 'rollout' | 'allowPipelineApply'>;
 
@@ -82,12 +83,10 @@ export function PluginRemediationSettings({ orgId, canEdit, readOnly }: {
   // arrives in place: drop the previous org's settings and draft at once rather
   // than show (and offer to save) them as this org's until — or, if its read
   // fails, instead of — the new read.
-  const [seededFor, setSeededFor] = useState(orgId);
-  if (seededFor !== orgId) {
-    setSeededFor(orgId);
+  useResetOnChange(orgId, () => {
     setView(null);
     setDraft(null);
-  }
+  });
 
   const apply = useCallback((v: PluginRemediationSettingsView) => {
     setView(v);

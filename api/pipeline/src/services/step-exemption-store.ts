@@ -22,7 +22,7 @@ export class StepExemptionExistsError extends Error {
   }
 }
 
-export interface StepExemptionCreate {
+interface StepExemptionCreate {
   orgId: string;
   pipelineId: string;
   stepKey: string;
@@ -38,7 +38,7 @@ export interface StepExemptionCreate {
 }
 
 /** An org-wide exemption row with its pipeline's names (the approver queue). */
-export interface OrgStepExemption extends PipelineStepExemption {
+interface OrgStepExemption extends PipelineStepExemption {
   pipelineName: string | null;
   project: string | null;
 }
@@ -47,9 +47,9 @@ export interface OrgStepExemption extends PipelineStepExemption {
 export type OrgStepExemptionFilter = 'pending' | 'active' | 'all';
 
 /** The org-wide list's page bound. */
-export const ORG_STEP_EXEMPTION_LIST_MAX = 200;
+const ORG_STEP_EXEMPTION_LIST_MAX = 200;
 
-export interface StepExemptionDecision {
+interface StepExemptionDecision {
   status: Extract<StepExemptionStatus, 'approved' | 'rejected'>;
   decidedBy: string;
   approval?: StepExemptionApproval;

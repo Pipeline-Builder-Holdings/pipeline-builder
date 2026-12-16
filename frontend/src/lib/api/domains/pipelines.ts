@@ -89,16 +89,6 @@ export interface BulkCreateResult {
   errors: Array<{ index: number; error: string; code?: string; details?: Record<string, unknown> }>;
 }
 
-/** A deployed-pipeline registry row (ARN→pipelineId mapping written at deploy
- *  time). No AWS account id / ARN is ever returned by the server. */
-/**
- * Whether a pipeline has a deploy registration. `registered: false` is why a
- * pipeline's reports are empty: event ingest resolves every event through the
- * registry. `hasEvents` separates the two unregistered states: false — never
- * deployed (the normal state right after create); true — it has reported
- * before, so it was deployed and its registration has since gone. A deployed
- * pipeline registers itself on its first pipeline event.
- */
 /** The CodePipeline and stack names a deployment carries. */
 interface DeployedNames { pipelineName: string; stackName: string }
 
@@ -109,6 +99,14 @@ interface DeployedNames { pipelineName: string; stackName: string }
  */
 export interface RegistryIdentityMismatch { expected: DeployedNames; actual: DeployedNames }
 
+/**
+ * Whether a pipeline has a deploy registration. `registered: false` is why a
+ * pipeline's reports are empty: event ingest resolves every event through the
+ * registry. `hasEvents` separates the two unregistered states: false — never
+ * deployed (the normal state right after create); true — it has reported
+ * before, so it was deployed and its registration has since gone. A deployed
+ * pipeline registers itself on its first pipeline event.
+ */
 export interface PipelineRegistrationStatus {
   registered: boolean;
   /** The registration's recorded names differ from the pipeline's (null: they match, or not registered). */
@@ -576,7 +574,6 @@ export function pipelinesApi(core: ApiCore) {
     // deploys it into the runner's AWS account and registers it.
     // ============================================
 
-    /** Every eligible runner, each deployable or not (with its reason), and the pipeline's active deploy (`pipelines:write`). */
     /** `GET /pipelines/deploy-targets` — the runners that could deploy a pipeline NOT CREATED YET (by the name it will get). */
     getNewPipelineDeployTargets: async (q: { project: string; pipelineName?: string }, opts?: { signal?: AbortSignal }) => {
       const params = new URLSearchParams({ project: q.project });
@@ -608,6 +605,7 @@ export function pipelinesApi(core: ApiCore) {
       );
     },
 
+    /** Every eligible runner, each deployable or not (with its reason), and the pipeline's active deploy (`pipelines:write`). */
     getDeployTargets: async (pipelineId: string, opts?: { signal?: AbortSignal }) => {
       return core.request<ApiResponse<DeployTargetsDto>>(
         `/api/pipelines/${encodeURIComponent(pipelineId)}/deploy-targets`,

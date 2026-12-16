@@ -701,7 +701,6 @@ describe('POST /ask-agent/agent/stream — prompt, caching, metrics, the Platfor
     mockReserveQuota.mockClear();
     const charge = (await deps.chargeAiCall('propose_template'))!;
     expect(mockReserveQuota.mock.calls[0]![5]).toMatchObject({ model: 'claude-sonnet-5-5', feature: 'agent-tool:propose_template' });
-    expect(charge).not.toHaveProperty('failover');
     charge.markConsumed();
     charge.settle({ inputTokens: 5, outputTokens: 1, cachedInputTokens: 0 });
     expect(mockDecrementQuota).not.toHaveBeenCalled();

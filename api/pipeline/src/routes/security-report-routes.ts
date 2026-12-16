@@ -24,6 +24,7 @@ import { createAuthenticatedWithOrgRoute, withRoute } from '@pipeline-builder/ap
 import { SECURITY_REPORT_FORMATS } from '@pipeline-builder/pipeline-core';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
+import { findOwnPipeline } from '../helpers/own-pipeline.js';
 import { normalizeSecurityReport } from '../helpers/security-report.js';
 import { pipelineService } from '../services/pipeline-service.js';
 import { securityReportStore, summarizeReports } from '../services/security-report-store.js';
@@ -65,21 +66,6 @@ export function requireReportUploader(req: Request, res: Response, next: NextFun
 tagRouteGate(requireReportUploader,
   { kind: 'permission', mode: 'any', permissions: ['pipelines:write'] },
   { kind: 'scope', scope: UPLOAD_SCOPE });
-
-/**
- * The pipeline a report write targets, only when the caller's org OWNS it.
- *
- * `findById` applies the READ ladder, which also returns other orgs' public
- * pipelines and the system samples. A report slot is keyed by (pipeline, tool,
- * stage) alone, so writing one for a pipeline another org owns would claim that
- * org's slot under the caller's org, and the owner's next upload of the same
- * slot would then collide with a row its tenant scope cannot update. Anything
- * not owned answers 404, like an unknown id.
- */
-async function findOwnPipeline(id: string, orgId: string) {
-  const pipeline = await pipelineService.findById(id, orgId);
-  return pipeline && pipeline.orgId === orgId ? pipeline : null;
-}
 
 /**
  * Application-artifact security reports — what a pipeline's OWN scan steps

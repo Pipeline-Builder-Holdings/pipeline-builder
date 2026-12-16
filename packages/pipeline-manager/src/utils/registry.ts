@@ -229,8 +229,9 @@ export async function readStepManifest(outputDir: string): Promise<StepManifestE
   }
 }
 
-/** Pending intents older than this are skipped with a warning (and kept for `--discard`). */
-export const PENDING_INTENT_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+/** Pending intents older than this many days are skipped with a warning (and kept for `--discard`). */
+export const PENDING_INTENT_MAX_AGE_DAYS = 30;
+export const PENDING_INTENT_MAX_AGE_MS = PENDING_INTENT_MAX_AGE_DAYS * 24 * 60 * 60 * 1000;
 
 /** The platform and org a pending intent belongs to. */
 export interface PendingIntentScope {
@@ -259,7 +260,7 @@ function sameBaseUrl(a: string, b: string): boolean {
  * pipeline overwrites rather than accumulates. The file holds the payload
  * (not the full pipeline doc, not auth), the platform and org it belongs to,
  * and when it was written, so `pipeline register` drains it only against that
- * platform and org, and skips it once it is older than 30 days.
+ * platform and org, and skips it once it is older than {@link PENDING_INTENT_MAX_AGE_DAYS}.
  */
 export async function writePendingIntent(
   payload: RegistryPayload,
@@ -313,7 +314,9 @@ export async function readPendingIntents(dir: string = PENDING_INTENTS_DIR): Pro
     if (!file.endsWith('.json')) continue;
     try {
       const parsed: unknown = JSON.parse(await fs.readFile(join(dir, file), 'utf8'));
-      if (isPendingIntent(parsed)) intents.push(parsed);
+      // The intent is cleared by its pipeline id (`<id>.json`): one whose id is
+      // not its own file name would have the drain delete some other file.
+      if (isPendingIntent(parsed) && `${parsed.payload.pipelineId}.json` === file) intents.push(parsed);
     } catch {
       // Skip unreadable / malformed files — they'll need manual cleanup but
       // shouldn't block valid intents from draining.
@@ -323,8 +326,8 @@ export async function readPendingIntents(dir: string = PENDING_INTENTS_DIR): Pro
 }
 
 /**
- * Sort intents into those to drain now (this platform and org, under 30 days
- * old), those that belong to another platform or org, and expired ones.
+ * Sort intents into those to drain now (this platform and org, younger than
+ * {@link PENDING_INTENT_MAX_AGE_DAYS}), those that belong to another platform or org, and expired ones.
  */
 export function partitionPendingIntents(
   intents: PendingIntent[],

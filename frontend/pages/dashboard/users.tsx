@@ -1,6 +1,6 @@
 import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { useEventCallback, useLatest } from '@/hooks/useLatest';
-import { formatError } from '@/lib/constants';
+import { formatError, PLATFORM_MIN_PASSWORD_LENGTH, PLATFORM_MIN_USERNAME_LENGTH } from '@/lib/constants';
 import { Users, UserPlus } from 'lucide-react';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
 import { AccessDenied } from '@/components/ui/AccessDenied';
@@ -230,9 +230,9 @@ export default function UsersPage() {
   }, [createForm, createClose]);
 
   const handleCreateUser = async () => {
-    if (newUser.username.trim().length < 2) { createForm.setError('Username must be at least 2 characters'); return; }
+    if (newUser.username.trim().length < PLATFORM_MIN_USERNAME_LENGTH) { createForm.setError(`Username must be at least ${PLATFORM_MIN_USERNAME_LENGTH} characters`); return; }
     if (!newUser.email.trim()) { createForm.setError('Email is required'); return; }
-    if (newUser.password.length < 8) { createForm.setError('Password must be at least 8 characters'); return; }
+    if (newUser.password.length < PLATFORM_MIN_PASSWORD_LENGTH) { createForm.setError(`Password must be at least ${PLATFORM_MIN_PASSWORD_LENGTH} characters`); return; }
     // A super-admin account IS a platform-admin grant: the server demands a
     // second-factor step-up for it, so confirm in StepUpModal first.
     if (newUser.isSuperAdmin) { setPendingSuperAdminCreate(true); return; }
@@ -403,7 +403,7 @@ export default function UsersPage() {
 
     const trimmedUsername = editUsername.trim();
     if (trimmedUsername !== editingUser.username) {
-      if (trimmedUsername.length < 2) { editForm.setError('Username must be at least 2 characters'); return; }
+      if (trimmedUsername.length < PLATFORM_MIN_USERNAME_LENGTH) { editForm.setError(`Username must be at least ${PLATFORM_MIN_USERNAME_LENGTH} characters`); return; }
       updates.username = trimmedUsername;
     }
 
@@ -420,11 +420,12 @@ export default function UsersPage() {
       updates.organizationId = editOrgId === '' ? null : editOrgId;
     }
 
-    if (newPassword && newPassword.length >= 8) {
+    if (newPassword) {
+      if (newPassword.length < PLATFORM_MIN_PASSWORD_LENGTH) {
+        editForm.setError(`Password must be at least ${PLATFORM_MIN_PASSWORD_LENGTH} characters`);
+        return;
+      }
       updates.password = newPassword;
-    } else if (newPassword && newPassword.length < 8) {
-      editForm.setError('Password must be at least 8 characters');
-      return;
     }
 
     if (Object.keys(updates).length === 0) {

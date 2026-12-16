@@ -428,4 +428,21 @@ describe('SubscriptionManager catalog filters', () => {
     const pipelineCalls = getPublishedRules.mock.calls.filter((c) => (c[0] as { target?: string }).target === 'pipeline');
     expect(pipelineCalls).toHaveLength(1);
   });
+
+  // The filter bar used to sit inside the loaded branch: a filter whose read
+  // failed left only Retry (of the same failing filter), with no way to undo it,
+  // and every filter change unmounted the select mid-keyboard-use.
+  it('keeps the filters on screen through a reload and a failed filtered read', async () => {
+    mockCatalog([rule({})]);
+    await openCatalog();
+    let fail!: (e: Error) => void;
+    getPublishedRules.mockReturnValueOnce(new Promise((_res, rej) => { fail = rej; }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Filter catalog by target' }), { target: { value: 'pipeline' } });
+    expect(await screen.findByLabelText('Loading catalog')).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Filter catalog by target' })).toBeInTheDocument();
+    fail(new Error('boom'));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Filter catalog by target' }), { target: { value: '' } });
+    expect(await screen.findByText('Rule')).toBeInTheDocument();
+  });
 });

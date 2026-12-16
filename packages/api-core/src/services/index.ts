@@ -228,7 +228,6 @@ export {
   createWebhookChannel,
   createEmailChannel,
   createChannelRegistry,
-  signWebhookBody,
   type NotificationPriority,
   type NotificationMessage,
   type ChannelTarget,

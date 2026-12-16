@@ -1,14 +1,13 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { createLogger, errorMessage, type ChannelTarget } from '@pipeline-builder/api-core';
+import { createLogger, errorMessage, readSigningSecret, type ChannelTarget } from '@pipeline-builder/api-core';
 import type { AlertChannel, AlertRuleSeverity } from '@pipeline-builder/api-core/wire-vocabulary';
 import { runWithTenantContext, schema, withTenantTx, softDeleteRetentionMs } from '@pipeline-builder/pipeline-data';
 import { and, asc, desc, eq, gt, isNull, sql } from 'drizzle-orm';
 
 import { getNotificationChannel, plainTextBody, severityToPriority, subjectLine, type AlertNotification } from './notification-channels.js';
 import { config } from '../config/index.js';
-import { readSigningSecret } from '../helpers/alert-destination-secrets.js';
 import { isMaskedTarget, TARGET_MASK } from '../utils/target-mask.js';
 
 const logger = createLogger('alert-destination-service');
@@ -66,7 +65,7 @@ export interface DestinationUpdate extends DestinationSecrets {
 }
 
 /** An `email` destination that may not be delivered to yet. Other channels need no confirmation. */
-export function awaitsVerification(d: Pick<OrgAlertDestination, 'channel' | 'verifiedAt'>): boolean {
+function awaitsVerification(d: Pick<OrgAlertDestination, 'channel' | 'verifiedAt'>): boolean {
   return d.channel === 'email' && !d.verifiedAt;
 }
 

@@ -201,14 +201,6 @@ interface ComboChange {
 }
 
 /**
- * An itemized price line + total.
- *
- * Returned by the add-on preview/mutation AND by `GET /billing/charges`, which
- * is the STANDING view of the same shape — what the account pays right now
- * rather than what a proposed change would cost. The two share the type because
- * they are the same arithmetic; only the add-on set differs (held vs proposed).
- */
-/**
  * Does this account's pack spend already argue for a tier move?
  * (`GET /billing/crossover`.)
  *
@@ -333,7 +325,7 @@ export interface OfferState {
   offersEnabledOnInstance: boolean;
 }
 
-/** One decision row in the system-org offers view (F8). */
+/** One decision row in the system-org offers view. */
 export interface AdminOffer extends AccountOffer {
   orgId: string;
   holdout: boolean;
@@ -449,8 +441,16 @@ export interface OfferExclusion {
   createdAt: string;
 }
 
+/**
+ * An itemized price line + total.
+ *
+ * Returned by the add-on preview/mutation AND by `GET /billing/charges`, which
+ * is the STANDING view of the same shape — what the account pays right now
+ * rather than what a proposed change would cost. The two share the type because
+ * they are the same arithmetic; only the add-on set differs (held vs proposed).
+ */
 export interface AddonPriceBreakdown {
-  interval: string;
+  interval: BillingInterval;
   /** The currency of every amount here (lower-case ISO 4217, the server's `BILLING_CURRENCY`). */
   currency: string;
 

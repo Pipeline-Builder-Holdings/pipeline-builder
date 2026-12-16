@@ -55,6 +55,9 @@ const REGISTERED: ReadonlyArray<readonly [string, string, string]> = [
   // The Platform model's default and schedule window on every `GET …/providers` (ai-core, not importable).
   ['PlatformDefault', 'frontend/src/lib/ai-constants.ts', 'packages/ai-core/src/provider-registry.ts'],
   ['PlatformModelWindow', 'frontend/src/lib/ai-constants.ts', 'packages/ai-core/src/platform-model-window.ts'],
+  ['PlatformModelWindowState', 'frontend/src/lib/ai-constants.ts', 'packages/ai-core/src/platform-model-window.ts'],
+  ['ScheduleWindow', 'frontend/src/lib/ai-constants.ts', 'packages/ai-core/src/schedule-window.ts'],
+  ['ScheduleWindowState', 'frontend/src/lib/ai-constants.ts', 'packages/ai-core/src/schedule-window.ts'],
   // One client-held conversation turn (the Ask request's `history`; ai-core, not importable).
   ['AskTurn', 'frontend/src/lib/api/domains/ask.ts', 'packages/ai-core/src/ask-agent.ts'],
   // `GET /ask-agent/availability` and its reasons (api/ask-agent, not importable).
@@ -76,8 +79,6 @@ const REGISTERED: ReadonlyArray<readonly [string, string, string]> = [
   ['CrossoverVerdict', 'frontend/src/types/billing.ts', 'api/billing/src/helpers/crossover.ts'],
   // A published report run's delivery record (api/reporting, not importable).
   ['DeliveryOutcome', 'frontend/src/lib/api/domains/stakeholder-reports.ts', 'api/reporting/src/services/report-delivery.ts'],
-  // Why a report summary was not drafted (api/reporting, not importable).
-  ['SummaryRefusal', 'frontend/src/lib/api/domains/stakeholder-reports.ts', 'api/reporting/src/services/report-ai-summary.ts'],
   ['ErrorEntry', 'frontend/src/components/reports/types.ts', 'packages/pipeline-data/src/api/reporting/types.ts'],
   ['StageBottleneck', 'frontend/src/components/reports/types.ts', 'packages/pipeline-data/src/api/reporting/types.ts'],
   ['StageFailure', 'frontend/src/components/reports/types.ts', 'packages/pipeline-data/src/api/reporting/types.ts'],
@@ -98,6 +99,8 @@ const REGISTERED: ReadonlyArray<readonly [string, string, string]> = [
   ['IncidentListItem', 'frontend/src/lib/api/domains/reporting.ts', 'packages/pipeline-data/src/api/reporting/types.ts'],
   ['IncidentTestResult', 'frontend/src/lib/api/domains/reporting.ts', 'packages/pipeline-data/src/api/reporting/types.ts'],
   ['InvitationDelivery', 'frontend/src/types/organization.ts', 'platform/src/services/invitation-service.ts'],
+  // An invitation's lifecycle states (platform, not importable).
+  ['InvitationStatus', 'frontend/src/types/organization.ts', 'platform/src/constants/vocabulary.ts'],
   // Keys and the AI switch an org inherits from its ancestors (platform, not importable).
   ['OrgAIInherited', 'frontend/src/types/organization.ts', 'platform/src/services/organization-ai-config.ts'],
   // A gate-refused setup image kept for promotion (api/plugin, not importable).

@@ -39,7 +39,7 @@ import type { OnBehalfSubject } from '@pipeline-builder/api-core';
 import { Config } from '@pipeline-builder/pipeline-core';
 
 import { DownstreamError, type DownstreamErrorDetails } from './downstream-error.js';
-import { config } from '../config.js';
+import { config, SERVICE_NAME } from '../config.js';
 
 const logger = createLogger('ask-internal-http');
 
@@ -56,7 +56,7 @@ export interface CallOptions {
 }
 
 /** The circuit-breaker route class of a delegated generation (api-core `circuitBreakerKey`). */
-export const GENERATION_BREAKER_CLASS = 'ai-generation';
+const GENERATION_BREAKER_CLASS = 'ai-generation';
 
 /** Minimal service client that forwards the caller's Authorization header. */
 export interface ServiceClient {
@@ -100,6 +100,9 @@ function errorCodeOf(body: unknown): string | undefined {
 /** A short snake_case identifier (a refusal reason), never free text. */
 const IDENTIFIER = /^[a-z][a-z0-9_]{0,63}$/;
 
+/** A short, parseable time (a rate limit's `resetAt`, a window's `resumesAt`), never free text. */
+const isIsoTime = (v: unknown): v is string => typeof v === 'string' && v.length <= 40 && !Number.isNaN(Date.parse(v));
+
 /**
  * The allowlisted STRUCTURED details of a peer's error: the stored-token offer
  * (`{ available, reason }`), a refusal `reason`, a rate limit's `resetAt` and the
@@ -117,8 +120,8 @@ function errorDetailsOf(body: unknown): DownstreamErrorDetails | undefined {
     out.storedToken = { available: st.available, ...(typeof st.reason === 'string' && IDENTIFIER.test(st.reason) ? { reason: st.reason } : {}) };
   }
   if (typeof raw.reason === 'string' && IDENTIFIER.test(raw.reason)) out.reason = raw.reason;
-  if (typeof raw.resetAt === 'string' && !Number.isNaN(Date.parse(raw.resetAt)) && raw.resetAt.length <= 40) out.resetAt = raw.resetAt;
-  if (typeof raw.resumesAt === 'string' && !Number.isNaN(Date.parse(raw.resumesAt)) && raw.resumesAt.length <= 40) out.resumesAt = raw.resumesAt;
+  if (isIsoTime(raw.resetAt)) out.resetAt = raw.resetAt;
+  if (isIsoTime(raw.resumesAt)) out.resumesAt = raw.resumesAt;
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
@@ -204,17 +207,39 @@ function makeClient(host: string, port: number, authHeader: string, onBehalf?: O
   };
 }
 
-/** Client for the pipeline service (`/pipelines/*`), forwarding the user token. */
-export function pipelineClient(authHeader: string, onBehalf?: OnBehalfSubject, signal?: AbortSignal): ServiceClient {
-  const { pipelineHost, pipelinePort } = Config.get('server').services;
-  return makeClient(pipelineHost, pipelinePort, authHeader, onBehalf, signal);
+/** A peer's address. */
+interface Endpoint { host: string; port: number }
+
+/**
+ * Where each peer is reached: the typed `server.services` config, or, for
+ * ops-center (which that config does not carry), api-core's `serviceEndpoint`.
+ * Read per client, so a test's config is honoured.
+ */
+const PEERS = {
+  pipeline: () => { const s = Config.get('server').services; return { host: s.pipelineHost, port: s.pipelinePort }; },
+  plugin: () => { const s = Config.get('server').services; return { host: s.pluginHost, port: s.pluginPort }; },
+  platform: () => { const s = Config.get('server').services; return { host: s.platformHost, port: s.platformPort }; },
+  opsCenter: () => serviceEndpoint('ops-center'),
+  compliance: () => { const s = Config.get('server').services; return { host: s.complianceHost, port: s.compliancePort }; },
+  reporting: () => { const s = Config.get('server').services; return { host: s.reportingHost, port: s.reportingPort }; },
+  quota: () => { const s = Config.get('server').services; return { host: s.quotaHost, port: s.quotaPort }; },
+} satisfies Record<string, () => Endpoint>;
+
+type PeerClientFactory = (authHeader: string, onBehalf?: OnBehalfSubject, signal?: AbortSignal) => ServiceClient;
+
+/** A factory of clients for `peer` that forward the caller's token. */
+function peerClient(peer: keyof typeof PEERS): PeerClientFactory {
+  return (authHeader, onBehalf, signal) => {
+    const { host, port } = PEERS[peer]();
+    return makeClient(host, port, authHeader, onBehalf, signal);
+  };
 }
 
+/** Client for the pipeline service (`/pipelines/*`), forwarding the user token. */
+export const pipelineClient = peerClient('pipeline');
+
 /** Client for the plugin service (`/plugins/*`), forwarding the user token. */
-export function pluginClient(authHeader: string, onBehalf?: OnBehalfSubject, signal?: AbortSignal): ServiceClient {
-  const { pluginHost, pluginPort } = Config.get('server').services;
-  return makeClient(pluginHost, pluginPort, authHeader, onBehalf, signal);
-}
+export const pluginClient = peerClient('plugin');
 
 /**
  * Client for the platform service, forwarding the user token.
@@ -227,38 +252,23 @@ export function pluginClient(authHeader: string, onBehalf?: OnBehalfSubject, sig
  * goes through {@link readInstanceEmailStatus}, on ask-agent's own service identity —
  * see the reasoning there.
  */
-export function platformClient(authHeader: string, onBehalf?: OnBehalfSubject, signal?: AbortSignal): ServiceClient {
-  const { platformHost, platformPort } = Config.get('server').services;
-  return makeClient(platformHost, platformPort, authHeader, onBehalf, signal);
-}
+export const platformClient = peerClient('platform');
 
 /**
  * Client for the ops-center service (`/observability/*` — alert destinations,
- * rules, dashboards), forwarding the user token. That surface was split out of
- * platform; asking platform for it answers 404 on every call.
+ * rules, dashboards), forwarding the user token. Platform does not serve that
+ * surface: asking it answers 404 on every call.
  */
-export function opsCenterClient(authHeader: string, onBehalf?: OnBehalfSubject, signal?: AbortSignal): ServiceClient {
-  const { host, port } = serviceEndpoint('ops-center');
-  return makeClient(host, port, authHeader, onBehalf, signal);
-}
+export const opsCenterClient = peerClient('opsCenter');
 
 /** Client for the compliance service (`/compliance/*`), forwarding the user token. */
-export function complianceClient(authHeader: string, onBehalf?: OnBehalfSubject, signal?: AbortSignal): ServiceClient {
-  const { complianceHost, compliancePort } = Config.get('server').services;
-  return makeClient(complianceHost, compliancePort, authHeader, onBehalf, signal);
-}
+export const complianceClient = peerClient('compliance');
 
 /** Client for the reporting service (`/reports/*`), forwarding the user token. */
-export function reportingClient(authHeader: string, onBehalf?: OnBehalfSubject, signal?: AbortSignal): ServiceClient {
-  const { reportingHost, reportingPort } = Config.get('server').services;
-  return makeClient(reportingHost, reportingPort, authHeader, onBehalf, signal);
-}
+export const reportingClient = peerClient('reporting');
 
 /** Client for the quota service (`/quotas`), forwarding the user token. */
-export function quotaClient(authHeader: string, onBehalf?: OnBehalfSubject, signal?: AbortSignal): ServiceClient {
-  const { quotaHost, quotaPort } = Config.get('server').services;
-  return makeClient(quotaHost, quotaPort, authHeader, onBehalf, signal);
-}
+export const quotaClient = peerClient('quota');
 
 /**
  * How the instance-wide outbound-email switch reads. Three states, not a
@@ -293,13 +303,8 @@ export type EmailSwitch = 'enabled' | 'disabled' | 'unknown';
  * `unknown`, which the diagnosis reports AS unknown rather than as disabled.
  */
 export async function readInstanceEmailStatus(): Promise<EmailSwitch> {
-  const { platformHost, platformPort } = Config.get('server').services;
   try {
-    const client = makeClient(
-      platformHost,
-      platformPort,
-      getServiceAuthHeader({ serviceName: 'ask-agent', orgId: SYSTEM_ORG_ID, role: 'member' }),
-    );
+    const client = peerClient('platform')(getServiceAuthHeader({ serviceName: SERVICE_NAME, orgId: SYSTEM_ORG_ID, role: 'member' }));
     // Through ask-agent's own client (no retries, the per-call timeout, status → throw),
     // with the path and the reply's shape from the endpoint's contract.
     const status = PLATFORM_INTERNAL.notifyEmailStatus;

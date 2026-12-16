@@ -580,7 +580,7 @@ function countStates(rows: readonly UpgradeRow[]): StateCounts {
 const CANCELLED_ERROR = 'cancelled';
 
 /** Why the rollout is paused, or null. */
-export function pauseReason(rows: readonly UpgradeRow[]): RemediationRolloutPauseReason | null {
+function pauseReason(rows: readonly UpgradeRow[]): RemediationRolloutPauseReason | null {
   if (rows.some((r) => r.state === 'rollback_blocked' && r.error === 'previous_version_deleted')) return 'rollback_target_deleted';
   if (rows.some((r) => r.wave === 0 && r.state === 'rolled_back')) return 'canary_failed';
   if (rows.filter((r) => r.state === 'rolled_back').length >= REMEDIATION_MAX_ROLLBACKS) return 'rollbacks';

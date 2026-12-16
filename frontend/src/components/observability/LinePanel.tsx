@@ -2,14 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useObservabilityQuery } from '@/hooks/useObservabilityQuery';
-import { Panel } from './Panel';
+import { Panel, type PanelSpan } from './Panel';
 import { CHART_BOX, defaultFormat, prepareSeries } from './_chartUtils';
 
 interface LinePanelProps {
   queryKey: string;
   title: string;
-  /** Tailwind col-span (1-12). */
-  span?: 3 | 4 | 6 | 8 | 9 | 12;
+  span?: PanelSpan;
   /** Label-set field used to color/legend series (e.g. 'status' or 'state'). */
   groupBy?: string;
   /** Y-axis value formatter — e.g. percent, seconds, bytes. */

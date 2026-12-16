@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { createLogger } from '@pipeline-builder/api-core';
+import { createLogger, type Visibility } from '@pipeline-builder/api-core';
 import { db, schema, withTenantTx, softDeleteRetentionMs } from '@pipeline-builder/pipeline-data';
 import { and, asc, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 
@@ -35,7 +35,7 @@ export interface PanelInput {
 export interface DashboardCreate {
   name: string;
   description?: string;
-  visibility?: 'private' | 'org' | 'public';
+  visibility?: Visibility;
   layoutJson?: Record<string, { x: number; y: number; w: number; h: number; minW?: number; minH?: number }>;
   panels: PanelInput[];
 }
@@ -43,7 +43,7 @@ export interface DashboardCreate {
 export interface DashboardUpdate {
   name?: string;
   description?: string | null;
-  visibility?: 'private' | 'org' | 'public';
+  visibility?: Visibility;
   layoutJson?: Record<string, { x: number; y: number; w: number; h: number; minW?: number; minH?: number }>;
   /** When supplied, replaces the panel set atomically (full-set update). */
   panels?: PanelInput[];

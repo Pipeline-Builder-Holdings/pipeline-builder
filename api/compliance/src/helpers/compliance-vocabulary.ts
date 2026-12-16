@@ -41,8 +41,7 @@ export function isBatchedDigestMode(mode: string | null | undefined): boolean {
 
 /**
  * How long one digest window of `mode` lasts. A stored value outside the
- * catalog batches daily, which is what the scheduler did before the catalog
- * existed (the column is free text; the write path validates).
+ * catalog batches daily (the column is free text; the write path validates).
  */
 export function digestIntervalMs(mode: string): number {
   return Object.hasOwn(DIGEST_INTERVAL_MS, mode) ? DIGEST_INTERVAL_MS[mode as DigestMode] : DIGEST_INTERVAL_MS.daily;

@@ -95,9 +95,7 @@ export function Modal({
   busy = false,
 }: ModalProps) {
   const panelRef = useRef<HTMLDivElement>(null);
-  // Stable id so the dialog can reference its visible title via
-  // aria-labelledby — more meaningful to screen readers than the
-  // duplicated aria-label that was here before.
+  // Stable id so the dialog is named by its visible title (aria-labelledby).
   const titleId = useId();
 
   // Render into a portal on document.body so the `position: fixed` backdrop is

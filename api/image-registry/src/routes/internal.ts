@@ -132,15 +132,13 @@ function discardContext(raw: unknown): DiscardContext {
  *
  * An SPDX document for a large image runs to several MB; one for a plugin that
  * installs a vendored SDK runs much further. `gar-push` and `gcloud-deploy`
- * install `google-cloud-cli`, whose bundled Python tree put its document over a
- * previous hard-coded 32mb — and the refusal arrived as a bare `413` from
- * body-parser with no message, so the build failed with "refused to sign (HTTP
- * 413): no detail" and nothing said the SBOM was why.
+ * install `google-cloud-cli`, whose bundled Python tree puts its document past
+ * 32 MB.
  *
- * It is now a DISK bound rather than a memory one: the body is STREAMED to the
+ * It is a DISK bound rather than a memory one: the body is STREAMED to the
  * temp file cosign needs, never parsed into an object (see the route). The
  * ceiling stays because an unbounded stream is a disk-exhaustion lever on a pod
- * that also holds build scratch — but it no longer costs heap, and it is the
+ * that also holds build scratch — but it costs no heap, and it is the
  * operator's to move.
  */
 const SBOM_MAX_BYTES = tunables.sbomMaxBytes;

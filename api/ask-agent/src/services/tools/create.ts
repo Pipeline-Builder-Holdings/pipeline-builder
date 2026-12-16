@@ -36,8 +36,7 @@ import { AI_QUOTA_EXHAUSTED, asArray, asRecord, CATALOG_DESCRIPTION_CHARS, CATAL
  * route's own schema (`POST /pipeline-templates`, api-core
  * `PipelineTemplateCreateSchema`), narrowed to the fields a draft carries. The
  * Ask panel commits `template` to that route as it stands, so a looser copy here
- * (it once omitted each input's required `type`) let the model draft templates
- * the create then refused.
+ * would let the model draft templates the create then refuses.
  */
 const TemplateSchema = PipelineTemplateCreateSchema
   .pick({ name: true, description: true, keywords: true, category: true, props: true, inputs: true })
@@ -93,14 +92,30 @@ export function createTools(deps: AgentToolDeps): ToolSet {
   const timeLeft = (): number | undefined => (turnDeadline === undefined ? undefined : turnDeadline - Date.now());
 
   /**
-   * Whether one more generation can finish inside the turn. Checked BEFORE the
-   * claim and the charge: a generation the turn's deadline would abort is one
-   * whose peer (or provider) keeps the slot while the user sees no draft.
+   * Whether `toolName` may start a generation: declined when the turn has too
+   * little time left to finish one more, else when the turn's generation budget
+   * is spent (the claim is taken here). The time is checked BEFORE the claim and
+   * the charge: a generation the turn's deadline would abort is one whose peer
+   * (or provider) keeps the slot while the user sees no draft.
    */
-  const outOfTime = (kind: ProposalKind): DeclinedProposal | undefined => {
+  const startGeneration = (kind: ProposalKind, toolName: string): DeclinedProposal | undefined => {
     const left = timeLeft();
-    if (left === undefined || generationTimeoutMs === undefined || left >= generationTimeoutMs) return undefined;
-    return declined(kind, NOT_ENOUGH_TIME);
+    if (left !== undefined && generationTimeoutMs !== undefined && left < generationTimeoutMs) return declined(kind, NOT_ENOUGH_TIME);
+    if (!generations.claim(toolName)) return declined(kind, GENERATION_BUDGET_SPENT);
+    return undefined;
+  };
+
+  /**
+   * A peer's refusal as a declined draft (`peerRefusal` holds the mapping), or
+   * undefined when it is not one a user can act on (the caller rethrows). A
+   * refused REPOSITORY read keeps its code and allowlisted details, so the card
+   * can say how the repository could be read instead of only showing prose.
+   */
+  const refused = (kind: ProposalKind, err: unknown, opts: { repository?: boolean }): DeclinedProposal | undefined => {
+    const refusal = peerRefusal(err, opts);
+    if (!refusal) return undefined;
+    const code = opts.repository && err instanceof DownstreamError ? err.code : undefined;
+    return declined(kind, refusal, code ? { code, details: (err as DownstreamError).details } : undefined);
   };
 
   /**
@@ -130,13 +145,8 @@ export function createTools(deps: AgentToolDeps): ToolSet {
       generations.delegated(toolName);
       return { data };
     } catch (err) {
-      const refusal = peerRefusal(err, opts);
-      // A repository refusal keeps its code and allowlisted details, so the
-      // card can say how the repository could be read instead of only showing prose.
-      if (refusal) {
-        const code = opts.repository && err instanceof DownstreamError ? err.code : undefined;
-        return { declined: declined(kind, refusal, code ? { code, details: (err as DownstreamError).details } : undefined) };
-      }
+      const declinedDraft = refused(kind, err, opts);
+      if (declinedDraft) return { declined: declinedDraft };
       throw err;
     }
   };
@@ -165,6 +175,29 @@ export function createTools(deps: AgentToolDeps): ToolSet {
    * before the send is refunded. Bounded by the turn's abort signal AND the AI
    * request timeout.
    */
+  /** A pipeline draft, compliance-checked and run through the create check. */
+  const pipelineDraft = async (data: Generated, extra: { keywords?: string[]; analysis?: unknown } = {}) => ({
+    kind: 'pipeline' as const,
+    props: data.props,
+    description: data.description,
+    ...extra,
+    compliance: await checkDraft(deps, 'pipeline', await pipelineAttributes(deps, data.props)),
+    validation: await checkPipelineDraft(deps, data.props, data.description),
+    refusedFields: [],
+    provenance: ASK_PROVENANCE,
+  });
+
+  /** A plugin draft, compliance-checked against its spec. */
+  const pluginDraft = async (data: Generated, extra: { analysis?: unknown } = {}) => ({
+    kind: 'plugin' as const,
+    config: data.config,
+    dockerfile: data.dockerfile,
+    ...extra,
+    compliance: await checkDraft(deps, 'plugin', pluginAttributes(data.config)),
+    refusedFields: [],
+    provenance: ASK_PROVENANCE,
+  });
+
   const draftTemplate = async (
     prompt: string,
     charge: AiToolCharge,
@@ -210,22 +243,11 @@ export function createTools(deps: AgentToolDeps): ToolSet {
         + 'Use it when the user asks to create or build a pipeline. Never claim the pipeline was created.',
       inputSchema: z.object({ prompt: GeneratePrompt.describe('What the pipeline should do') }),
       execute: async ({ prompt }) => {
-        const late = outOfTime('pipeline');
-        if (late) return late;
-        if (!generations.claim('propose_pipeline')) return declined('pipeline', GENERATION_BUDGET_SPENT);
+        const notStarted = startGeneration('pipeline', 'propose_pipeline');
+        if (notStarted) return notStarted;
         const generated = await delegate('pipeline', 'propose_pipeline', pipeline, '/pipelines/generate', generationBody({ prompt }));
         if ('declined' in generated) return generated.declined;
-        const { data } = generated;
-        return {
-          kind: 'pipeline' as const,
-          props: data.props,
-          description: data.description,
-          keywords: data.keywords,
-          compliance: await checkDraft(deps, 'pipeline', await pipelineAttributes(deps, data.props)),
-          validation: await checkPipelineDraft(deps, data.props, data.description),
-          refusedFields: [],
-          provenance: ASK_PROVENANCE,
-        };
+        return pipelineDraft(generated.data, { keywords: generated.data.keywords });
       },
     }),
 
@@ -238,26 +260,14 @@ export function createTools(deps: AgentToolDeps): ToolSet {
         + 'a draft from a URL usually still needs a source connection, chosen in Create pipeline → Git URL) and never call it ready.',
       inputSchema: z.object({ gitUrl: RepositoryUrl }),
       execute: async ({ gitUrl }) => {
-        const late = outOfTime('pipeline');
-        if (late) return late;
-        if (!generations.claim('propose_pipeline_from_repo')) return declined('pipeline', GENERATION_BUDGET_SPENT);
+        const notStarted = startGeneration('pipeline', 'propose_pipeline_from_repo');
+        if (notStarted) return notStarted;
         const body = generationBody({ gitUrl });
         // Private-repo token comes from the request, never from the model.
         if (defaults.repoToken) body.repoToken = defaults.repoToken;
         const generated = await delegate('pipeline', 'propose_pipeline_from_repo', pipeline, '/pipelines/generate/from-url', body, { repository: true });
         if ('declined' in generated) return generated.declined;
-        const { data } = generated;
-        return {
-          kind: 'pipeline' as const,
-          props: data.props,
-          description: data.description,
-          keywords: data.keywords,
-          analysis: data.analysis,
-          compliance: await checkDraft(deps, 'pipeline', await pipelineAttributes(deps, data.props)),
-          validation: await checkPipelineDraft(deps, data.props, data.description),
-          refusedFields: [],
-          provenance: ASK_PROVENANCE,
-        };
+        return pipelineDraft(generated.data, { keywords: generated.data.keywords, analysis: generated.data.analysis });
       },
     }),
 
@@ -268,20 +278,11 @@ export function createTools(deps: AgentToolDeps): ToolSet {
         + 'user asks to create/build a plugin. Never claim the plugin was created — creation is asynchronous.',
       inputSchema: z.object({ prompt: GeneratePrompt.describe('What the plugin/build should do') }),
       execute: async ({ prompt }) => {
-        const late = outOfTime('plugin');
-        if (late) return late;
-        if (!generations.claim('propose_plugin')) return declined('plugin', GENERATION_BUDGET_SPENT);
+        const notStarted = startGeneration('plugin', 'propose_plugin');
+        if (notStarted) return notStarted;
         const generated = await delegate('plugin', 'propose_plugin', plugin, '/plugins/generate', generationBody({ prompt }));
         if ('declined' in generated) return generated.declined;
-        const { data } = generated;
-        return {
-          kind: 'plugin' as const,
-          config: data.config,
-          dockerfile: data.dockerfile,
-          compliance: await checkDraft(deps, 'plugin', pluginAttributes(data.config)),
-          refusedFields: [],
-          provenance: ASK_PROVENANCE,
-        };
+        return pluginDraft(generated.data);
       },
     }),
 
@@ -295,9 +296,8 @@ export function createTools(deps: AgentToolDeps): ToolSet {
       execute: async ({ gitUrl }) => {
         // Claimed up front: the analysis is AI-free but only worth running when
         // the draft it feeds can still be generated.
-        const late = outOfTime('plugin');
-        if (late) return late;
-        if (!generations.claim('propose_plugin_from_repo')) return declined('plugin', GENERATION_BUDGET_SPENT);
+        const notStarted = startGeneration('plugin', 'propose_plugin_from_repo');
+        if (notStarted) return notStarted;
         // Analyze, then draft. Repository analysis lives behind the pipeline
         // service's Git-analysis client, exposed AI-free at
         // `/pipelines/analyze/from-url` (no model call, no `aiCalls` slot — only
@@ -311,8 +311,8 @@ export function createTools(deps: AgentToolDeps): ToolSet {
           analyzed = unwrap<Generated>(await pipeline.post('/pipelines/analyze/from-url', analyzeBody)) ?? {};
         } catch (err) {
           // Refused exactly like a delegated repository generation.
-          const refusal = peerRefusal(err, { repository: true });
-          if (refusal) return declined('plugin', refusal);
+          const declinedDraft = refused('plugin', err, { repository: true });
+          if (declinedDraft) return declinedDraft;
           throw err;
         }
         const analysis = analyzed.analysis;
@@ -332,16 +332,7 @@ export function createTools(deps: AgentToolDeps): ToolSet {
           + 'Match its language, package manager and build tooling. Keep the plugin minimal and valid.';
         const generated = await delegate('plugin', 'propose_plugin_from_repo', plugin, '/plugins/generate', generationBody({ prompt }));
         if ('declined' in generated) return generated.declined;
-        const { data } = generated;
-        return {
-          kind: 'plugin' as const,
-          config: data.config,
-          dockerfile: data.dockerfile,
-          analysis,
-          compliance: await checkDraft(deps, 'plugin', pluginAttributes(data.config)),
-          refusedFields: [],
-          provenance: ASK_PROVENANCE,
-        };
+        return pluginDraft(generated.data, { analysis });
       },
     }),
 
@@ -356,9 +347,8 @@ export function createTools(deps: AgentToolDeps): ToolSet {
         // In-process generation pays its own aiCalls slot, and DECLINES rather
         // than failing when the org is out of quota or the turn's generation
         // budget is spent.
-        const late = outOfTime('template');
-        if (late) return late;
-        if (!generations.claim('propose_template')) return declined('template', GENERATION_BUDGET_SPENT);
+        const notStarted = startGeneration('template', 'propose_template');
+        if (notStarted) return notStarted;
         const charge = await chargeAiCall('propose_template', TEMPLATE_PROMPT_VERSION);
         if (!charge) {
           return declined('template', AI_QUOTA_EXHAUSTED);
@@ -444,15 +434,7 @@ export function createTools(deps: AgentToolDeps): ToolSet {
         if (inputs) body.inputs = inputs;
         const data = unwrap<Generated>(await pipeline.post(`/pipeline-templates/${encodeURIComponent(templateId)}/instantiate`, body)) ?? {};
         // A rendered template is a concrete pipeline draft — same commit path as propose_pipeline.
-        return {
-          kind: 'pipeline' as const,
-          props: data.props,
-          description: data.description,
-          compliance: await checkDraft(deps, 'pipeline', await pipelineAttributes(deps, data.props)),
-          validation: await checkPipelineDraft(deps, data.props, data.description),
-          refusedFields: [],
-          provenance: ASK_PROVENANCE,
-        };
+        return pipelineDraft(data);
       },
     }),
   };

@@ -14,16 +14,6 @@ import {
 } from './org-errors.js';
 import { wrapEncrypted } from '../utils/secret-blob.js';
 
-/**
- * The providers an org can hold its own key for — the catalog's BYOK providers
- * ({@link AI_KEY_PROVIDER_IDS}), never a hand-kept copy. Amazon Bedrock is one of
- * them: its slot holds a long-term Bedrock API key, used in the region stored
- * beside it ({@link AMAZON_BEDROCK_PROVIDER_ID}). The deployment's own Bedrock access
- * (the Platform model, provider `platform-bedrock`) is a different provider and
- * never reads an org key.
- */
-const AI_PROVIDERS = AI_KEY_PROVIDER_IDS;
-
 /** Providers whose key carries a region (`Organization.aiProviderRegions`): Amazon Bedrock only. */
 const AI_REGION_PROVIDERS: readonly string[] = [AMAZON_BEDROCK_PROVIDER_ID];
 
@@ -88,7 +78,7 @@ export function buildProvidersMap(
   readable: Record<string, boolean> = {},
 ): Record<string, OrgAIProviderView> {
   const providers: Record<string, OrgAIProviderView> = {};
-  for (const p of AI_PROVIDERS) {
+  for (const p of AI_KEY_PROVIDER_IDS) {
     const key = keys[p];
     const region = regions[p];
     const m = meta[p];
@@ -133,7 +123,7 @@ const writesKey = (v: unknown): boolean => typeof v === 'string' || isClear(v);
  */
 export function changedAiProviderFields(body: unknown): string[] {
   const b = asBody(body);
-  return AI_PROVIDERS.filter((p) => writesKey(b[p]));
+  return AI_KEY_PROVIDER_IDS.filter((p) => writesKey(b[p]));
 }
 
 
@@ -201,7 +191,7 @@ export async function applyAIProviderKeyUpdates(
   orgIdStr: string,
 ): Promise<void> {
   const b = asBody(body);
-  for (const p of AI_PROVIDERS) {
+  for (const p of AI_KEY_PROVIDER_IDS) {
     const value = b[p];
     if (!writesKey(value)) continue;
     if (isClear(value)) {

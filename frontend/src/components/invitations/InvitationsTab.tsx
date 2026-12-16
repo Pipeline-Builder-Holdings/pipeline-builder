@@ -5,7 +5,8 @@ import { settleEach } from '@/lib/settle-each';
 import { Mail } from 'lucide-react';
 import Link from 'next/link';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
-import { buildInvitationColumns, type InvitationListItem } from '@/components/invitations/invitationColumns';
+import { INVITATION_STATUS_META, buildInvitationColumns } from '@/components/invitations/invitationColumns';
+import { INVITATION_STATUSES, type Invitation } from '@/types';
 import { AccessDenied } from '@/components/ui/AccessDenied';
 import { useListPage } from '@/hooks/useListPage';
 import { LoadingPage } from '@/components/ui/Loading';
@@ -25,7 +26,7 @@ import { Pagination } from '@/components/ui/Pagination';
 import { useRowSelection, allSelected } from '@/components/dashboard/BulkActionBar';
 import { BulkSelectionBanner, BulkResultSummary } from '@/components/dashboard/BulkSelectionBanner';
 import { useToast } from '@/components/ui/Toast';
-import { InviteFollowUpNotice } from '@/components/invitations/InviteFollowUpNotice';
+import { InviteFollowUpNotice, type InviteRole } from '@/components/invitations/InviteFollowUpNotice';
 import { InviteRolePicker } from '@/components/invitations/InviteRolePicker';
 import { Callout } from '@/components/ui/Callout';
 import { useFetch } from '@/hooks/useFetch';
@@ -36,7 +37,14 @@ import { useOrgHierarchy } from '@/hooks/useOrgHierarchy';
 import { useAutoCloseTimer } from '@/hooks/useAutoCloseTimer';
 import api from '@/lib/api';
 import { canManageActiveOrg, hasPermission } from '@/lib/auth-helpers';
-import { BILLING_HREF } from '@/lib/tabbed-pages';
+import { USAGE_BILLING_HREF } from '@/lib/tabbed-pages';
+
+/** Split a textarea of pasted emails on any of newline / comma / semicolon /
+ *  whitespace, lowercased + deduped. Rejects anything without an `@`. */
+function parseEmailList(input: string): string[] {
+  const tokens = input.split(/[\s,;]+/).map((s) => s.trim().toLowerCase()).filter(Boolean);
+  return Array.from(new Set(tokens.filter((t) => /.+@.+/.test(t))));
+}
 
 export default function InvitationsTab() {
   const uid = useId();
@@ -79,7 +87,7 @@ export default function InvitationsTab() {
   // Seat usage is read by org admins only, so `isAdmin` holds wherever it shows.
   const canBuySeatsHere = (isAdmin || can('billing:manage')) && !isChildOrg;
 
-  const list = useListPage<InvitationListItem>({
+  const list = useListPage<Invitation>({
     fields: [
       { key: 'search', type: 'text', defaultValue: '', primary: true },
       { key: 'status', type: 'select', defaultValue: 'all' },
@@ -95,7 +103,7 @@ export default function InvitationsTab() {
         ...(params.search && { search: params.search }),
         ...(params.status && params.status !== 'all' && { status: params.status }),
         ...(params.invitationType && params.invitationType !== 'all' && { invitationType: params.invitationType }),
-        ...(params.role && params.role !== 'all' && { role: params.role as 'admin' | 'member' }),
+        ...(params.role && params.role !== 'all' && { role: params.role as InviteRole }),
         offset: Number(params.offset || 0),
         limit: Number(params.limit || 25),
       }, { signal });
@@ -137,7 +145,7 @@ export default function InvitationsTab() {
   useEffect(() => {
     if (router.isReady && isReady && prefillEmail) openPrefilled(prefillEmail);
   }, [router.isReady, isReady, prefillEmail]);
-  const [sendRole, setSendRole] = useState<'admin' | 'member'>('member');
+  const [sendRole, setSendRole] = useState<InviteRole>('member');
   /** Roles the invitation grants on acceptance (optional, org-scoped). */
   const [sendRoleIds, setSendRoleIds] = useState<string[]>([]);
   const [sendInvitationType, setSendInvitationType] = useState('any');
@@ -156,7 +164,7 @@ export default function InvitationsTab() {
   };
 
   // Revoke state
-  const [revokeTarget, setRevokeTarget] = useState<InvitationListItem | null>(null);
+  const [revokeTarget, setRevokeTarget] = useState<Invitation | null>(null);
 
   // Resend state
   const [resendLoadingId, setResendLoadingId] = useState<string | null>(null);
@@ -218,23 +226,13 @@ export default function InvitationsTab() {
     await bulkRevoke.run(ids);
   };
 
-  /** Split a textarea of pasted emails on any of newline / comma / semicolon /
-   *  whitespace, lowercased + deduped. Rejects anything without an `@`. */
-  function parseEmailList(input: string): string[] {
-    const tokens = input.split(/[\s,;]+/).map((s) => s.trim().toLowerCase()).filter(Boolean);
-    const valid = tokens.filter((t) => /.+@.+/.test(t));
-    return Array.from(new Set(valid));
-  }
-
   const sendBatch = useMutation({
     fn: async (emails: string[]) => {
       setSendError(null);
       setSendResult(null);
 
-      // ONE request. This used to be `Promise.allSettled` over N sends, so fifty
-      // pasted addresses opened fifty connections that each re-read the per-org
-      // pending cap and raced one another past it. The server now walks them in
-      // order and reports each outcome.
+      // ONE request: the server walks the addresses in order (so they cannot race
+      // one another past the per-org pending cap) and reports each outcome.
       const errors: string[] = [];
       let sent = 0;
       let undelivered: Array<{ email: string; acceptUrl?: string }> = [];
@@ -292,7 +290,7 @@ export default function InvitationsTab() {
   };
 
   const revoke = useMutation({
-    fn: (target: InvitationListItem) => api.revokeInvitation(target.id),
+    fn: (target: Invitation) => api.revokeInvitation(target.id),
     errorFallback: 'Failed to revoke invitation',
     onSuccess: (_res, target) => {
       toast.success(`Invitation to ${target.email} revoked`);
@@ -315,7 +313,7 @@ export default function InvitationsTab() {
   // Destructured so the memo below depends on the two STABLE members of `list`
   // rather than the object it returns fresh on every render.
   const { refresh: refreshList, setError: setListError } = list;
-  const handleResend = useCallback(async (invitation: InvitationListItem) => {
+  const handleResend = useCallback(async (invitation: Invitation) => {
     setResendLoadingId(invitation.id);
     try {
       const res = await api.resendInvitation(invitation.id);
@@ -339,7 +337,7 @@ export default function InvitationsTab() {
   // checkboxes and bulk Revoke must not render for someone who can only READ the
   // page — most visibly a sysadmin in a read-only impersonation, for whom every
   // one of them would be a live control the backend then 403s.
-  const columns: Column<InvitationListItem>[] = useMemo(() => buildInvitationColumns({
+  const columns: Column<Invitation>[] = useMemo(() => buildInvitationColumns({
     canManageInvitations,
     resendLoadingId,
     selectedIds,
@@ -420,10 +418,7 @@ export default function InvitationsTab() {
             aria-label="Filter by status"
           >
             <option value="all">All statuses</option>
-            <option value="pending">Pending</option>
-            <option value="accepted">Accepted</option>
-            <option value="expired">Expired</option>
-            <option value="revoked">Revoked</option>
+            {INVITATION_STATUSES.map((s) => <option key={s} value={s}>{INVITATION_STATUS_META[s].label}</option>)}
           </FilterSelect>
           <FilterSelect
             value={list.filters.invitationType}
@@ -528,7 +523,7 @@ export default function InvitationsTab() {
               All {seatUsage.limit} account {seatUsage.limit === 1 ? 'seat is' : 'seats are'} in use (members and pending invitations).
               {' '}Remove a member or revoke a pending invitation{seatRemedyText ? <>, or{' '}
                 {canBuySeatsHere
-                  ? <Link href={BILLING_HREF} className="action-link font-medium underline">{seatRemedyText}</Link>
+                  ? <Link href={USAGE_BILLING_HREF} className="action-link font-medium underline">{seatRemedyText}</Link>
                   : <>ask an owner of the root organization to {seatRemedyText}</>}</> : ''}
               {' '}to invite more.
             </Callout>
@@ -538,8 +533,7 @@ export default function InvitationsTab() {
 
           {sendResult && (() => {
             const undelivered = sendResult.undelivered ?? [];
-            // "Created" rather than "Sent" when any mail did not go out — the
-            // old wording claimed delivery for invitations nobody received.
+            // "Created" rather than "Sent" when any mail did not go out.
             const clean = sendResult.failed === 0 && undelivered.length === 0;
             return (
               <div className={`rounded-lg px-3 py-2 text-sm mb-2 ${clean
@@ -605,7 +599,7 @@ export default function InvitationsTab() {
             </div>
             <div>
               <label className="label" htmlFor={`${uid}-role`}>Role</label>
-              <Select id={`${uid}-role`} value={sendRole} onChange={(e) => setSendRole(e.target.value as 'admin' | 'member')} disabled={sendLoading || atCapacity}>
+              <Select id={`${uid}-role`} value={sendRole} onChange={(e) => setSendRole(e.target.value as InviteRole)} disabled={sendLoading || atCapacity}>
                 <option value="member">Member — build pipelines, no administration</option>
                 <option value="admin">Admin — full administration of this organization</option>
               </Select>

@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { BILLING_PROVIDERS, DEFAULT_BILLING_PROVIDER, envBool, envFloat, envInt, MAX_TIMER_MS, envOneOf, envParsed, envStr, PLAN_TIERS, type PlanTier, type PlanTierLimits, VALID_TIERS, QUOTA_RESET_DAYS } from '@pipeline-builder/api-core';
+import { BILLING_PROVIDERS, DEFAULT_BILLING_PROVIDER, envBool, envBoolExact, envFloat, envInt, MAX_TIMER_MS, envOneOf, envParsed, envStr, PLAN_TIERS, type PlanTier, type PlanTierLimits, VALID_TIERS, QUOTA_RESET_DAYS } from '@pipeline-builder/api-core';
 import { assertWebAuthnConfig, resolveWebAuthnConfig } from './webauthn-validate.js';
 import type { OAuthProviderName } from '../types/oauth-provider.js';
 
@@ -211,11 +211,7 @@ export const config = {
   //
   // Exactly `true` or `false`, the same as PLATFORM_MODEL_ENABLED; anything else
   // falls back to true and is recorded, so the boot refuses it.
-  askAgentEnabled: envParsed<boolean>('ASK_AGENT_ENABLED', true, (raw) => {
-    if (raw === 'true') return true;
-    if (raw === 'false') return false;
-    throw new Error('must be exactly true or false');
-  }),
+  askAgentEnabled: envBoolExact('ASK_AGENT_ENABLED', true),
 
   // The CLI the onboarding step tells a new org to install, and where to read
   // about it. Served by the public /config endpoint for the same reason as

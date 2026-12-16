@@ -233,8 +233,12 @@ function PluginReviewSection({ props, onPluginChange, onRemoveStep, onRemoveStag
               label="Synth plugin"
             />
           </div>
+          {/* Drafts carry no row ids. A row's key changes whenever a removal (or its
+              Undo) shifts what sits at its place — the stage's position and name, the
+              stage's step count — so no step's combobox state is handed to another
+              step, while typing a plugin name (which changes none of these) keeps focus. */}
           {stages.map((stage, si) => (
-            <div key={si}>
+            <div key={`${si}:${stage.stageName}`}>
               <div className="flex items-center justify-between gap-2 mb-1">
                 <p className="text-xs font-semibold text-fg-muted">
                   Stage: {stage.stageName}
@@ -242,8 +246,8 @@ function PluginReviewSection({ props, onPluginChange, onRemoveStep, onRemoveStag
                 <RemoveButton label={`Remove stage ${stage.stageName}`} onClick={() => onRemoveStage(si)} disabled={disabled} />
               </div>
               <div className="space-y-3 pl-3">
-                {(stage.steps ?? []).map((step, stepIdx) => (
-                  <div key={`${si}-${stepIdx}`} className="flex items-end gap-2">
+                {(stage.steps ?? []).map((step, stepIdx, steps) => (
+                  <div key={`${steps.length}:${stepIdx}`} className="flex items-end gap-2">
                     <div className="flex-1 min-w-0">
                       <PluginNameCombobox
                         value={step.plugin?.name ?? ''}

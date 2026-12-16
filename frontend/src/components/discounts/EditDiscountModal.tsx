@@ -13,10 +13,6 @@ import { TIER_KEYS } from '@/lib/tiers';
 import { formatDiscount, isValidMaxRedemptions } from './formatDiscount';
 import { localDay, localDayEndIso } from '@/lib/local-day';
 
-// Selectable tiers a discount can target — sourced from the shared TIER_KEYS so
-// the picker never drifts from the tier catalog. (`unlimited` is intentionally absent.)
-const TIER_OPTIONS = TIER_KEYS;
-
 interface EditDiscountModalProps {
   discount: Discount;
   onClose: () => void;
@@ -113,7 +109,7 @@ export function EditDiscountModal({ discount, onClose, onSaved }: EditDiscountMo
         <div className="space-y-1">
           <span className="block text-xs font-medium text-fg-muted" id={`${uid}-tiers`}>Applies to tiers <span className="text-fg-subtle">(none = all tiers)</span></span>
           <div role="group" aria-labelledby={`${uid}-tiers`} className="flex flex-wrap gap-2">
-            {TIER_OPTIONS.map((tier) => (
+            {TIER_KEYS.map((tier) => (
               <button
                 key={tier}
                 type="button"

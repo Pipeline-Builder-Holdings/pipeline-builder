@@ -96,6 +96,7 @@ import {
 import { createAuthenticatedWithOrgRoute, rateLimitByOrg, withRoute } from '@pipeline-builder/api-server';
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
+import { UUID } from '../helpers/patterns.js';
 import {
   clearOrgDefaultRunner, confirmRunnerAccount, listRunners, registerRunner, revokeRunner, runnerDtoFor, setOrgDefaultRunner, testRunner, updateRunner,
 } from '../runners/admin.js';
@@ -125,7 +126,6 @@ const REGION = z.string().regex(/^[a-z]{2}(-[a-z]+)+-\d$/, 'regions must be AWS 
 const LABEL = z.string().max(1024, `name ${RUNNER_LABEL_MESSAGE}`)
   .refine((v) => runnerLabelError(v) === null, `name ${RUNNER_LABEL_MESSAGE}`)
   .transform(normalizeRunnerLabel);
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ORG_ID = /^[0-9a-f]{24}$/i;
 
 const RegisterSchema = z.object({

@@ -301,4 +301,12 @@ describe('deep links into the Organization sections', () => {
     render(<SettingsPage />);
     expect(within(sectionList()).getByRole('tab', { name: label })).toHaveAttribute('aria-selected', 'true');
   });
+
+  it('caps the organization name at the platform maximum', async () => {
+    as(ADMIN);
+    query = { tab: 'organization', section: 'general' };
+    render(<SettingsPage />);
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Organization name' })).toHaveValue('Acme'));
+    expect(screen.getByRole('textbox', { name: 'Organization name' })).toHaveAttribute('maxLength', '100');
+  });
 });

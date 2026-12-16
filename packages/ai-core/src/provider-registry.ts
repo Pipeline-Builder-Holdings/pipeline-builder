@@ -12,7 +12,7 @@
  *    serve only on a customer's key — the request's, or the org's saved one.
  *    BYOK Amazon Bedrock (`amazon-bedrock`) is a different provider id from the
  *    Platform model on Bedrock, and its factory can never fall back to AWS credentials.
- *  - The CLI (no service start-up) also registers env-key providers, as before.
+ *  - The CLI (no service start-up) also registers env-key providers.
  */
 
 import { createAmazonBedrock } from '@ai-sdk/amazon-bedrock';
@@ -39,6 +39,7 @@ import {
   getServiceAuthHeader,
   serviceIdentity,
   isPlatformProviderId,
+  type AIKeyProviderId,
   type AIModelInfo,
   type AIProviderInfo,
   type AiKeySource,
@@ -60,13 +61,20 @@ const registry = new Map<string, ProviderEntry>();
 /** The mode the registry was built in (null = not built): rebuilt if a service's start-up switched it on afterwards. */
 let builtForServiceMode: boolean | null = null;
 
-/** Key-based BYOK factories (the CLI's env keys share them). */
-const KEY_FACTORIES: Record<string, (key: string) => (modelId: string) => LanguageModel> = {
+/** A key-based provider's model factory over one API key. */
+type KeyFactory = (key: string) => (modelId: string) => LanguageModel;
+
+/**
+ * Key-based BYOK factories (the CLI's env keys share them): one per catalog
+ * provider but Amazon Bedrock (key plus region, {@link byokBedrockModel}), which
+ * the compiler holds — a catalog provider cannot be added without its factory.
+ */
+const KEY_FACTORIES: Readonly<Record<string, KeyFactory>> = {
   anthropic: (key) => createAnthropic({ apiKey: key }),
   openai: (key) => createOpenAI({ apiKey: key }),
   google: (key) => createGoogleGenerativeAI({ apiKey: key }),
   xai: (key) => createXai({ apiKey: key }),
-};
+} satisfies Record<Exclude<AIKeyProviderId, typeof AMAZON_BEDROCK_PROVIDER_ID>, KeyFactory>;
 
 /** A Bedrock profile id's display name: the catalog's name of its base model, else the id. */
 function profileName(profile: string): string {

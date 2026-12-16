@@ -35,7 +35,7 @@ import { config } from '../config/index.js';
 import { extractGroupClaim } from '../helpers/idp-claims.js';
 import { PKCE_METHOD_S256, createCodeVerifier, pkceAuthorizeParams } from '../helpers/pkce.js';
 import { GOOGLE_DISCOVERY_URL, isCustomGoogleDiscoveryUrl, isReservedDiscoveryUrl, isReservedIssuer } from '../helpers/reserved-issuers.js';
-import { incCounter } from '../observability/metrics.js';
+import { countBestEffort } from '../observability/count.js';
 
 const logger = createLogger('oidc-service');
 
@@ -135,11 +135,7 @@ function wellKnownUrl(discoveryUrl: string): string {
  * a script/test).
  */
 function discoveryFailed(stage: 'discovery' | 'jwks', reason: 'fetch' | 'status' | 'invalid'): Error {
-  try {
-    incCounter('platform_oidc_discovery_failed_total', { stage, reason });
-  } catch {
-    // No registry — nothing to count into.
-  }
+  countBestEffort('platform_oidc_discovery_failed_total', { stage, reason });
   return new Error('OIDC_DISCOVERY_FAILED');
 }
 

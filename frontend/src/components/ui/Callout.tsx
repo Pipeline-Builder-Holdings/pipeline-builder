@@ -31,9 +31,8 @@ interface CalloutProps {
 
 /**
  * An inline, tinted note box (`rounded-xl`) with an icon, optional title, and
- * body. Richer than the message-only `BaseAlert` — collapses the ~8 bespoke
- * colored `<div className="rounded border bg-*">` boxes hand-rolled across the
- * settings/govern pages (seat/team banners, info notes, test results, locks).
+ * body. Richer than the message-only `BaseAlert`: the one tinted box for
+ * banners, info notes, test results and locks.
  */
 export function Callout({ variant = 'info', icon, title, children, onDismiss, className = '' }: CalloutProps) {
   const s = STYLES[variant];

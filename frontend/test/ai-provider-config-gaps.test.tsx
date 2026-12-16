@@ -155,11 +155,35 @@ describe('AIProviderConfig — testing a key', () => {
   });
 });
 
+describe('AIProviderConfig — the key saved is the key tested', () => {
+  it('a key edited while its test runs is not what gets saved: the tested key is', async () => {
+    let finish!: (v: unknown) => void;
+    testOrgAIKey.mockImplementation(() => new Promise((r) => { finish = r; }));
+    await act(async () => { render(<AIProviderConfig canEdit />); });
+    fireEvent.change(await screen.findByLabelText('Provider'), { target: { value: 'openai' } });
+    const box = screen.getByPlaceholderText(/enter api key/i);
+    fireEvent.change(box, { target: { value: OPENAI_KEY } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^add$/i })); });
+    // Edited while the provider is still checking the first key.
+    fireEvent.change(box, { target: { value: `sk-${'y'.repeat(24)}` } });
+    await act(async () => { finish({ data: { ok: true, provider: 'openai', model: 'gpt-test' } }); });
+    await act(async () => { fireEvent.click(await screen.findByTestId('stepup-confirm')); });
+    await waitFor(() => expect(updateOrgAIConfig).toHaveBeenCalledWith({ openai: OPENAI_KEY }, 'stepup-tok'));
+  });
+});
+
 describe('AIProviderConfig — layout and read-only', () => {
   it('the add row stacks on a phone', async () => {
     await act(async () => { render(<AIProviderConfig canEdit />); });
     const row = (await screen.findByLabelText('Provider')).closest('div.flex');
     expect(row?.className).toMatch(/flex-col sm:flex-row/);
+  });
+
+  it('a read-only viewer sees the stored-key hint as-is, not as the end of the key', async () => {
+    getOrgAIConfig.mockResolvedValue({ data: { providers: { openai: { configured: true, hint: '***encrypted' } } } });
+    await act(async () => { render(<AIProviderConfig canEdit={false} />); });
+    expect(await screen.findByText('Key: ***encrypted')).toBeInTheDocument();
+    expect(screen.queryByText(/Key ending in/)).not.toBeInTheDocument();
   });
 
   it('a read-only viewer sees the key hint once, and no Test key', async () => {

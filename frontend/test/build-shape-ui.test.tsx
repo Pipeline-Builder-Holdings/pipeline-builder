@@ -90,6 +90,17 @@ describe('BuildShapeFields — the machine select', () => {
     expect(onClassChange).not.toHaveBeenCalled();
   });
 
+  it('moves an automatic deferral back when the machine leaves Small', () => {
+    // Small put the build in `flexible` on its own; picking Large afterwards
+    // must not leave a deferral the user never ticked.
+    const onClassChange = jest.fn<(c: string) => void>();
+    render(<BuildShapeFields tier="business" buildClass="flexible" buildSize="0.5x" onClassChange={onClassChange} onSizeChange={noop} />);
+
+    fireEvent.change(screen.getByTestId('build-size-select'), { target: { value: '4x' } });
+
+    expect(onClassChange).toHaveBeenCalledWith('standard');
+  });
+
   it('names the tier\'s own slot counts beside the deferral toggle', () => {
     render(<BuildShapeFields tier="team" buildClass="standard" buildSize="1x" onClassChange={noop} onSizeChange={noop} />);
     expect(screen.getByText(/3 standard · 6 flexible builds at once/)).toBeInTheDocument();

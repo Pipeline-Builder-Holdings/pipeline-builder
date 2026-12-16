@@ -20,11 +20,11 @@ import type { ReclaimCandidate, StorageReclaimPlan } from '@/types';
 const STORAGE_RECLAIM_ANCHOR = 'storage-reclaim';
 
 /** Why a version can't be retired, in the user's terms. */
-const WHY: Record<string, string> = {
+const WHY = {
   in_use: 'A pipeline still uses this version',
   published: 'Published — unlist the listing to free these bytes',
   unknown_version: 'Not one of your plugin versions',
-};
+} as const satisfies Record<NonNullable<ReclaimCandidate['reason']>, string>;
 
 /**
  * What freeing this version would actually give back.
@@ -54,12 +54,10 @@ function Reclaimable({ c }: { c: ReclaimCandidate }) {
 /**
  * The storage an organization can free, and the action that frees it.
  *
- * This exists because `storageBytes` was the only quota a tenant could not act
- * on: scheduled garbage collection is off by default, manual collection is
- * superadmin-only, and deleting a plugin version left its registry layers in
- * place. So an 80% storage notice could only ever be followed by "buy capacity
- * or contact support". Listing what is actually reclaimable — and letting an
- * admin reclaim it — is the other half of warning someone.
+ * Scheduled garbage collection is off by default and manual collection is
+ * superadmin-only, so without this an 80% storage notice could only be followed
+ * by "buy capacity or contact support". Listing what is reclaimable — and
+ * letting an admin reclaim it — is the other half of warning someone.
  *
  * Renders nothing when there is nothing to say (no candidates at all), so it
  * does not take up the page for an org with no plugin images.

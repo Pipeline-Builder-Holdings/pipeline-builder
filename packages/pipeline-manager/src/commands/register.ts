@@ -13,6 +13,7 @@ import {
   clearPendingIntent,
   identityMismatchWarning,
   partitionPendingIntents,
+  PENDING_INTENT_MAX_AGE_DAYS,
   readPendingIntents,
   writePendingIntent,
   type PendingIntentScope,
@@ -226,7 +227,7 @@ export interface DrainResult {
   dropped: string[];
   /** Saved for another platform or org; left alone. */
   elsewhere: string[];
-  /** Older than 30 days; skipped with a warning and kept for `--discard`. */
+  /** Older than PENDING_INTENT_MAX_AGE_DAYS; skipped with a warning and kept for `--discard`. */
   expired: string[];
 }
 
@@ -257,7 +258,7 @@ export async function drainPendingIntents(input: {
   }
   for (const intent of expired) {
     result.expired.push(intent.payload.pipelineId);
-    warn(`Pending registration for ${intent.payload.pipelineId} is older than 30 days (saved ${intent.createdAt}) and was skipped; `
+    warn(`Pending registration for ${intent.payload.pipelineId} is older than ${PENDING_INTENT_MAX_AGE_DAYS} days (saved ${intent.createdAt}) and was skipped; `
       + `re-register it with --id ${intent.payload.pipelineId}, or remove it with --discard ${intent.payload.pipelineId}`);
   }
   for (const intent of drain) {

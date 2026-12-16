@@ -77,30 +77,6 @@ export interface StageBuilderProps {
 }
 
 /**
- * Builds and adds pipeline stages (waves) to a CodePipeline.
- *
- * Each stage is resolved from high-level configuration (plugin names)
- * into CDK CodeBuild steps via PluginLookup, then added as a wave.
- *
- * @example
- * ```typescript
- * const stageBuilder = new StageBuilder({
- *   scope: this,
- *   pluginLookup,
- *   uniqueId,
- *   globalMetadata: mergedMetadata,
- * });
- * stageBuilder.addStage(pipeline, {
- *   stageName: 'Integration Tests',
- *   alias: 'integration',
- *   steps: [
- *     { plugin: { name: 'jest-integration' } },
- *     { plugin: { name: 'e2e-tests', alias: 'cypress' } },
- *   ],
- * });
- * ```
- */
-/**
  * Refuse a BUILT pipeline that breaks CodePipeline's structural limits, naming
  * the stage. Run after `buildPipeline()`: it judges what CDK Pipelines really
  * produced, asset-publishing stages included, which the API's props caps
@@ -146,6 +122,30 @@ export function assertPipelineLimits(
   }
 }
 
+/**
+ * Builds and adds pipeline stages (waves) to a CodePipeline.
+ *
+ * Each stage is resolved from high-level configuration (plugin names)
+ * into CDK CodeBuild steps via PluginLookup, then added as a wave.
+ *
+ * @example
+ * ```typescript
+ * const stageBuilder = new StageBuilder({
+ *   scope: this,
+ *   pluginLookup,
+ *   uniqueId,
+ *   globalMetadata: mergedMetadata,
+ * });
+ * stageBuilder.addStage(pipeline, {
+ *   stageName: 'Integration Tests',
+ *   alias: 'integration',
+ *   steps: [
+ *     { plugin: { name: 'jest-integration' } },
+ *     { plugin: { name: 'e2e-tests', alias: 'cypress' } },
+ *   ],
+ * });
+ * ```
+ */
 export class StageBuilder {
   private readonly scope: Construct;
   private readonly pluginLookup: PluginLookup;

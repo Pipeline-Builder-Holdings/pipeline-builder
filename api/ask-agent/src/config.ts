@@ -2,12 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { join } from 'node:path';
-import { envInt, envParsed, MAX_TIMER_MS, envStr } from '@pipeline-builder/api-core';
+import { envBoolExact, envInt, MAX_TIMER_MS, envStr } from '@pipeline-builder/api-core';
+
+/** This service's identity: its service tokens, its quota reservations and its `wireServiceSecurity` name. */
+export const SERVICE_NAME = 'ask-agent';
 
 /**
  * The Ask service's env-tunable settings, in one place.
  *
- * Every value is read through api-core's `envInt` / `envStr` / `envBool` so the docs-drift
+ * Every value is read through api-core's `envInt` / `envStr` / `envBoolExact` so the docs-drift
  * guard (`packages/api-core/test/env-documented.test.ts`) sees it. Values
  * resolve once at import time. The Platform model's schedule is ai-core's
  * (`PLATFORM_MODEL_SCHEDULE_*`).
@@ -51,11 +54,7 @@ interface AppConfig {
 
 export const config: AppConfig = {
   get enabled() {
-    return envParsed<boolean>('ASK_AGENT_ENABLED', true, (raw) => {
-      if (raw === 'true') return true;
-      if (raw === 'false') return false;
-      throw new Error('must be exactly true or false');
-    });
+    return envBoolExact('ASK_AGENT_ENABLED', true);
   },
   rateLimits: {
     askPerMin: envInt('ASK_RATE_LIMIT_PER_MIN', 30, { min: 1 }),

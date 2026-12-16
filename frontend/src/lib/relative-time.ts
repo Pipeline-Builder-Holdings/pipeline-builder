@@ -15,7 +15,8 @@ const RTF = typeof Intl !== 'undefined' && typeof Intl.RelativeTimeFormat === 'f
 const SECOND_MS = 1_000;
 const MINUTE_MS = 60 * SECOND_MS;
 const HOUR_MS = 60 * MINUTE_MS;
-const DAY_MS = 24 * HOUR_MS;
+/** One day in milliseconds. */
+export const DAY_MS = 24 * HOUR_MS;
 
 export function formatRelativeTime(value: string | Date | number, now: number = Date.now()): string {
   const ts = value instanceof Date ? value.getTime() : new Date(value).getTime();

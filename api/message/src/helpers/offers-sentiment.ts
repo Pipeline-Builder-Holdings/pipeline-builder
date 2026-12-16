@@ -54,7 +54,7 @@
  */
 
 import { Output, aiCallSettings, generateText, resolveModelSelection } from '@pipeline-builder/ai-core';
-import { createLogger, emitCounter, errorMessage, fetchOrgAIAccess, LIVE_SUPPORT_CASE_STATUSES } from '@pipeline-builder/api-core';
+import { createLogger, emitCounter, errorMessage, fetchOrgAIAccess, LIVE_SUPPORT_CASE_STATUSES, SUPPORT_RESPONSE_CLOCK_STATUSES } from '@pipeline-builder/api-core';
 import { incCounter } from '@pipeline-builder/api-server';
 import { runWithTenantContext, schema, withTenantTxRead } from '@pipeline-builder/pipeline-data';
 import { and, desc, eq, gte, inArray, isNull, or } from 'drizzle-orm';
@@ -161,6 +161,15 @@ export function redactForPrompt(text: string): string {
     .slice(0, EXCERPT_CHARS);
 }
 
+/** Every way one read ends: the `outcome` label of `offers_sentiment_total`. */
+type SentimentOutcome =
+  | 'disabled' | 'org_ai_disabled' | 'ai_access_unknown' | 'read_failed' | 'rule_frustrated' | 'no_cases'
+  | 'cached' | 'platform_unavailable' | 'no_model' | 'rate_capped' | 'unparseable' | 'frustrated' | 'content' | 'ai_failed';
+
+function countOutcome(outcome: SentimentOutcome): void {
+  emitCounter('offers_sentiment_total', { outcome });
+}
+
 /** The answer when there is nothing to read, or nothing to read it with. */
 function noSignal(orgId: string, sampled: number, degraded: boolean): FrustrationSignal {
   return {
@@ -201,7 +210,7 @@ export async function frustrationSignalFor(
   const orgId = rawOrgId.toLowerCase();
   // Switched off: no support text is read at all.
   if (!config.offersSentiment.enabled) {
-    emitCounter('offers_sentiment_total', { outcome: 'disabled' });
+    countOutcome('disabled');
     return noSignal(orgId, 0, true);
   }
   // The org's own switch ("false turns EVERY AI entry point off"), checked
@@ -209,12 +218,12 @@ export async function frustrationSignalFor(
   try {
     const access = await fetchOrgAIAccess(orgId);
     if (!access.aiEnabled) {
-      emitCounter('offers_sentiment_total', { outcome: 'org_ai_disabled' });
+      countOutcome('org_ai_disabled');
       return noSignal(orgId, 0, true);
     }
   } catch (err) {
     logger.warn('Could not read the org\'s AI switch; no support text read', { orgId, error: errorMessage(err) });
-    emitCounter('offers_sentiment_total', { outcome: 'ai_access_unknown' });
+    countOutcome('ai_access_unknown');
     return noSignal(orgId, 0, true);
   }
 
@@ -223,7 +232,7 @@ export async function frustrationSignalFor(
     evidence = await recentCaseEvidence(orgId);
   } catch (err) {
     logger.warn('Could not read support text for a frustration signal', { orgId, error: errorMessage(err) });
-    emitCounter('offers_sentiment_total', { outcome: 'read_failed' });
+    countOutcome('read_failed');
     return noSignal(orgId, 0, true);
   }
   const { excerpts } = evidence;
@@ -231,14 +240,14 @@ export async function frustrationSignalFor(
   // The explicit signals need no model: a customer who rated us 1 or 2, or a
   // case we have not answered past its deadline, IS frustrated.
   if (evidence.rule) {
-    emitCounter('offers_sentiment_total', { outcome: 'rule_frustrated' });
+    countOutcome('rule_frustrated');
     return { ...noSignal(orgId, excerpts.length, false), frustrated: true, confidence: 1 };
   }
 
   // No cases is a REAL answer, not a degraded one: this account has not
   // complained, so there is no suppression signal and nothing was broken.
   if (excerpts.length === 0) {
-    emitCounter('offers_sentiment_total', { outcome: 'no_cases' });
+    countOutcome('no_cases');
     return noSignal(orgId, 0, false);
   }
 
@@ -247,7 +256,7 @@ export async function frustrationSignalFor(
   const cacheKey = sentimentCacheKey(orgId, SENTIMENT_PROMPT_VERSION, evidence.freshness);
   const cached = await cache.get(cacheKey).catch(() => null);
   if (cached) {
-    emitCounter('offers_sentiment_total', { outcome: 'cached' });
+    countOutcome('cached');
     return { ...noSignal(orgId, excerpts.length, false), frustrated: cached.frustrated, confidence: cached.confidence };
   }
 
@@ -258,11 +267,11 @@ export async function frustrationSignalFor(
   } catch (err) {
     // Disabled, outside its window (409 AI_PROVIDER_REQUIRED) or scheduled off (503).
     logger.info('Frustration signal skipped: the Platform model is not available', { error: errorMessage(err) });
-    emitCounter('offers_sentiment_total', { outcome: 'platform_unavailable' });
+    countOutcome('platform_unavailable');
     return noSignal(orgId, excerpts.length, true);
   }
   if (selection.keySource !== 'platform') {
-    emitCounter('offers_sentiment_total', { outcome: 'no_model' });
+    countOutcome('no_model');
     return noSignal(orgId, excerpts.length, true);
   }
 
@@ -276,7 +285,7 @@ export async function frustrationSignalFor(
     logger.warn('Offers-sentiment cap unavailable; holding closed', { error: errorMessage(err) });
   }
   if (!admitted) {
-    emitCounter('offers_sentiment_total', { outcome: 'rate_capped' });
+    countOutcome('rate_capped');
     return noSignal(orgId, excerpts.length, true);
   }
   // Internal usage of the platform's own model: no customer on the labels.
@@ -304,10 +313,10 @@ export async function frustrationSignalFor(
     // threshold the rules put on it.
     const parsed = SentimentSchema.safeParse(result.output);
     if (!parsed.success) {
-      emitCounter('offers_sentiment_total', { outcome: 'unparseable' });
+      countOutcome('unparseable');
       return noSignal(orgId, excerpts.length, true);
     }
-    emitCounter('offers_sentiment_total', { outcome: parsed.data.frustrated ? 'frustrated' : 'content' });
+    countOutcome(parsed.data.frustrated ? 'frustrated' : 'content');
     // Only a real reading is kept; a failure is retried next time.
     await cache.set(cacheKey, { frustrated: parsed.data.frustrated, confidence: parsed.data.confidence }).catch(() => undefined);
     return {
@@ -320,10 +329,9 @@ export async function frustrationSignalFor(
       promptVersion: SENTIMENT_PROMPT_VERSION,
     };
   } catch (err) {
-    // Includes "AI is not configured", which is an ordinary deployment state
-    // rather than an error — logged at warn once per call, not escalated.
+    // A failed or timed-out model call: logged at warn once per call, not escalated.
     logger.warn('Frustration signal unavailable', { orgId, error: errorMessage(err) });
-    emitCounter('offers_sentiment_total', { outcome: 'ai_failed' });
+    countOutcome('ai_failed');
     return noSignal(orgId, excerpts.length, true);
   }
 }
@@ -368,7 +376,7 @@ const LOW_CSAT = 2;
 /** Cases scanned for the rules and the excerpts: the most recently active first. */
 const MAX_CASES = 50;
 /** Statuses the response clock runs in (a case awaiting the customer is paused). */
-const AWAITING_US = new Set<string>(['open', 'awaiting_support']);
+const AWAITING_US: ReadonlySet<string> = new Set(SUPPORT_RESPONSE_CLOCK_STATUSES);
 
 /**
  * One org's recent support record: the cases active in the window, and the

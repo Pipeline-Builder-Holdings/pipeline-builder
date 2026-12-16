@@ -16,6 +16,7 @@
  */
 
 import { platformModelWindow } from '@pipeline-builder/ai-core';
+import { ErrorCode } from '@pipeline-builder/api-core';
 import { z } from 'zod';
 
 import { DownstreamError } from './downstream-error.js';
@@ -43,19 +44,21 @@ export const AI_QUOTA_EXHAUSTED = 'The organization has no AI generation quota l
  * is the period cap ({@link AI_QUOTA_EXHAUSTED}).
  */
 const QUOTA_REFUSAL_MESSAGES = {
-  AI_MEMBER_SHARE_EXCEEDED: 'You have used your share of the organization\'s AI generation quota for this period.',
-  AI_TOKEN_BUDGET_EXCEEDED: 'The organization\'s AI token budget for this period is used up.',
-  RATE_LIMIT_EXCEEDED: 'The generator is rate-limited right now. Try again in a minute.',
-} as const satisfies Record<string, string>;
+  [ErrorCode.AI_MEMBER_SHARE_EXCEEDED]: 'You have used your share of the organization\'s AI generation quota for this period.',
+  [ErrorCode.AI_TOKEN_BUDGET_EXCEEDED]: 'The organization\'s AI token budget for this period is used up.',
+  [ErrorCode.RATE_LIMIT_EXCEEDED]: 'The generator is rate-limited right now. Try again in a minute.',
+} as const satisfies Partial<Record<ErrorCode, string>>;
 
-/** A refusal code {@link QUOTA_REFUSAL_MESSAGES} names. */
-type QuotaRefusalCode = keyof typeof QUOTA_REFUSAL_MESSAGES;
+/**
+ * `table[code]` for a code the table itself names, else undefined. Own keys
+ * only, so a peer's code like `constructor` can never read the prototype.
+ */
+function byCode<T>(table: Readonly<Partial<Record<string, T>>>, code: string | undefined): T | undefined {
+  return code !== undefined && Object.hasOwn(table, code) ? table[code] : undefined;
+}
 
 export function quotaRefusalMessage(code: string | undefined): string {
-  // Own keys only, so a code like `constructor` can never read the prototype.
-  return code !== undefined && Object.hasOwn(QUOTA_REFUSAL_MESSAGES, code)
-    ? QUOTA_REFUSAL_MESSAGES[code as QuotaRefusalCode]
-    : AI_QUOTA_EXHAUSTED;
+  return byCode<string>(QUOTA_REFUSAL_MESSAGES, code) ?? AI_QUOTA_EXHAUSTED;
 }
 
 /**
@@ -77,13 +80,13 @@ const AI_OUTPUT_UNUSABLE = 'The AI model\'s answer was not a usable draft: it wa
  *    repository URL) or the repository couldn't be analyzed.
  */
 const REPOSITORY_REFUSAL_MESSAGES = {
-  REPOSITORY_NOT_ACCESSIBLE: 'The repository is private or doesn\'t exist, so it couldn\'t be read. '
+  [ErrorCode.REPOSITORY_NOT_ACCESSIBLE]: 'The repository is private or doesn\'t exist, so it couldn\'t be read. '
     + 'If it\'s private, add an access token under Private repository token in the Ask panel\'s model settings and ask again, '
     + 'or use Create pipeline → Git URL, which can also read it with your organization\'s stored GitHub token.',
-  REPOSITORY_MOVED: 'The repository was renamed or moved. Ask again with its current URL.',
-  VALIDATION_ERROR: 'The repository URL wasn\'t accepted, or the repository couldn\'t be analyzed. '
+  [ErrorCode.REPOSITORY_MOVED]: 'The repository was renamed or moved. Ask again with its current URL.',
+  [ErrorCode.VALIDATION_ERROR]: 'The repository URL wasn\'t accepted, or the repository couldn\'t be analyzed. '
     + 'Give the repository\'s https://, ssh:// or git@ URL, without credentials.',
-} as const satisfies Record<string, string>;
+} as const satisfies Partial<Record<ErrorCode, string>>;
 
 /** A peer's 409 `AI_PROVIDER_REQUIRED`: there is no Platform model to draft on. */
 const PROVIDER_REQUIRED = 'No draft was generated: the platform model is not available right now — choose an AI provider and key in the Ask panel\'s model settings, then ask again.';
@@ -107,6 +110,13 @@ function platformModelOffRefusal(): string {
 const REPOSITORY_READ_RATE_LIMITED = 'The Git host\'s limit on anonymous reads is used up for now. '
   + 'Try again later — or add an access token under Private repository token in the Ask panel\'s model settings, which raises the limit.';
 
+/** The refusals that read the same on every delegated call: the peer's status and code, and what the model is told. */
+const FIXED_REFUSALS: Readonly<Partial<Record<ErrorCode, { status: number; message: () => string }>>> = {
+  [ErrorCode.PLATFORM_MODEL_SCHEDULED_OFF]: { status: 503, message: platformModelOffRefusal },
+  [ErrorCode.AI_PROVIDER_REQUIRED]: { status: 409, message: () => PROVIDER_REQUIRED },
+  [ErrorCode.AI_OUTPUT_INVALID]: { status: 502, message: () => AI_OUTPUT_UNUSABLE },
+};
+
 /**
  * What a generating tool tells the user when its peer refused it, or null when
  * the failure isn't one a user can act on (the caller rethrows). One mapping for
@@ -126,15 +136,12 @@ const REPOSITORY_READ_RATE_LIMITED = 'The Git host\'s limit on anonymous reads i
  */
 export function peerRefusal(err: unknown, opts: { repository?: boolean } = {}): string | null {
   if (!(err instanceof DownstreamError)) return null;
-  if (err.status === 503 && err.code === 'PLATFORM_MODEL_SCHEDULED_OFF') return platformModelOffRefusal();
-  if (err.status === 409 && err.code === 'AI_PROVIDER_REQUIRED') return PROVIDER_REQUIRED;
+  const fixed = byCode(FIXED_REFUSALS, err.code);
+  if (fixed && fixed.status === err.status) return fixed.message();
   if (err.status === 429) {
-    return opts.repository && err.code === 'REPOSITORY_RATE_LIMITED' ? REPOSITORY_READ_RATE_LIMITED : quotaRefusalMessage(err.code);
+    return opts.repository && err.code === ErrorCode.REPOSITORY_RATE_LIMITED ? REPOSITORY_READ_RATE_LIMITED : quotaRefusalMessage(err.code);
   }
-  if (err.status === 502 && err.code === 'AI_OUTPUT_INVALID') return AI_OUTPUT_UNUSABLE;
-  if (opts.repository && err.status === 400 && err.code !== undefined && Object.hasOwn(REPOSITORY_REFUSAL_MESSAGES, err.code)) {
-    return REPOSITORY_REFUSAL_MESSAGES[err.code as keyof typeof REPOSITORY_REFUSAL_MESSAGES];
-  }
+  if (opts.repository && err.status === 400) return byCode<string>(REPOSITORY_REFUSAL_MESSAGES, err.code) ?? null;
   return null;
 }
 
@@ -178,7 +185,7 @@ export async function settle<T>(read: () => Promise<T>): Promise<{ ok: true; val
 }
 
 /** Structural equality for JSON-ish values (order-sensitive for arrays). */
-export function sameValue(a: unknown, b: unknown): boolean {
+function sameValue(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
   return JSON.stringify(sortKeys(a)) === JSON.stringify(sortKeys(b));

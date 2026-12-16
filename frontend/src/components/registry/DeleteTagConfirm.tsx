@@ -27,7 +27,7 @@ type DeleteRefusal =
   | { reason: 'digest-shared-by-tags'; digest: string; otherTags: string[] }
   | { reason: 'listed-by-tagged-index'; digest: string };
 
-function deleteRefusalOf(err: unknown): DeleteRefusal | null {
+export function deleteRefusalOf(err: unknown): DeleteRefusal | null {
   if (!(err instanceof ApiError) || err.statusCode !== 409) return null;
   const d = err.details ?? {};
   if (typeof d.digest !== 'string') return null;

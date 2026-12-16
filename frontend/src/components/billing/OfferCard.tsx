@@ -14,6 +14,7 @@ import api from '@/lib/api';
 import { OfferBasketModal } from './OfferBasketModal';
 import type { Bundle, BillingInterval } from '@/types';
 import { formatDate } from '@/lib/format';
+import { billingHref } from '@/lib/tabbed-pages';
 
 /**
  * Where an expansion offer APPEARS.
@@ -31,9 +32,9 @@ import { formatDate } from '@/lib/format';
  * work depends on that banner being believed.
  *
  * **Two verbs, not one.** "No" and "not now" are different answers: a decline
- * lengthens the quiet period, a dismissal only hides the card. Before this,
- * redemption was the only action, so "never saw it" and "said no" were the same
- * row — the single most valuable distinction the outcome log measures.
+ * lengthens the quiet period, a dismissal only hides the card — so "never saw
+ * it" and "said no" are different rows, the single most valuable distinction
+ * the outcome log measures.
  *
  * Renders NOTHING when there is no live offer, which is the normal state of an
  * account. The copy shown is the copy as SENT, read back from the record rather
@@ -112,7 +113,7 @@ export function OfferCard({ canRespond, subscriptionId, heldAddons, bundles, int
 
           <div className="mt-3 flex flex-wrap items-center gap-3">
             <Link
-              href={offer.offerType === 'upgrade' ? '/dashboard/usage?tab=billing&section=plans' : '/dashboard/usage?tab=billing&section=addons'}
+              href={billingHref({ section: offer.offerType === 'upgrade' ? 'plans' : 'addons' })}
               className="action-link text-sm font-medium"
             >
               {offer.offerType === 'upgrade' ? 'Compare plans' : 'See the add-on'}
@@ -165,6 +166,12 @@ export function OfferCard({ canRespond, subscriptionId, heldAddons, bundles, int
   );
 }
 
+const SIGNAL_LABEL: ReadonlyMap<string, string> = new Map([
+  ['crossover', 'your add-ons costing more than the next plan'],
+  ['co_occurrence', 'several limits under pressure at once'],
+  ['sustained_pressure', 'sustained use near a limit'],
+]);
+
 /**
  * The signals, in the account's own terms.
  *
@@ -174,9 +181,6 @@ export function OfferCard({ canRespond, subscriptionId, heldAddons, bundles, int
  * nothing instead of leaking an internal name.
  */
 export function readableSignal(token: string): string {
-  if (token === 'crossover') return 'your add-ons costing more than the next plan';
-  if (token === 'co_occurrence') return 'several limits under pressure at once';
-  if (token === 'sustained_pressure') return 'sustained use near a limit';
   // `pressure:<dim>`, `candidate_tier:<tier>` and anything unknown are internal.
-  return '';
+  return SIGNAL_LABEL.get(token) ?? '';
 }

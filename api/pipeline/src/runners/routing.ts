@@ -428,7 +428,7 @@ export async function probeRunnerLink(deps: RunnerDeps, input: LinkProbeInput, b
  * each eligible runner once (each delivery bounded by DELIVERY_TIMEOUT_MS), so
  * one older than this died with its process and may be started again.
  */
-export const LINK_PROBE_IN_FLIGHT_MS = 60_000;
+const LINK_PROBE_IN_FLIGHT_MS = 60_000;
 
 /** {@link startLink}'s answer: the status to report now, and the probe's outcome when it settles. */
 export interface StartedLink {

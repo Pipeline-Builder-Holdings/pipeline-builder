@@ -33,20 +33,23 @@ const DAY = (iso?: string | null) => {
 };
 
 /** What the next pass does with one version, in words. */
-function tidyStateLabel(v: TidyVersionEntry): string {
-  switch (v.state) {
-    case 'warn': return 'Warned in the next digest';
-    case 'warn_queued': return `Warned in the digest of ${DAY(v.nextDigestAt)}`;
-    case 'warned': return `Stale — deactivated on ${DAY(v.deactivateAt)}`;
-    case 'deactivate': return 'Deactivated in the next pass';
-    case 'deactivated': return `Deactivated — deleted on ${DAY(v.retireAt)}`;
-    case 'retire': return 'Deleted in the next pass (restorable)';
-    case 'reactivate': return 'Reactivated in the next pass';
-    case 'clear': return 'Warning dropped in the next pass';
-    case 'skipped': return `Kept: ${v.reason ? TIDY_SKIP_REASON_LABELS[v.reason] : 'protected'}`;
-    default: return v.state;
-  }
-}
+const TIDY_STATE_LABEL = {
+  // Never listed (the preview leaves untouched versions out); here so every state has words.
+  fresh: () => 'In use',
+  warn: () => 'Warned in the next digest',
+  warn_queued: (v) => `Warned in the digest of ${DAY(v.nextDigestAt)}`,
+  warned: (v) => `Stale — deactivated on ${DAY(v.deactivateAt)}`,
+  deactivate: () => 'Deactivated in the next pass',
+  deactivated: (v) => `Deactivated — deleted on ${DAY(v.retireAt)}`,
+  retire: () => 'Deleted in the next pass (restorable)',
+  reactivate: () => 'Reactivated in the next pass',
+  clear: () => 'Warning dropped in the next pass',
+  skipped: (v) => `Kept: ${v.reason ? TIDY_SKIP_REASON_LABELS[v.reason] : 'protected'}`,
+} satisfies Record<TidyVersionEntry['state'], (v: TidyVersionEntry) => string>;
+
+/** A version's label; a state this build does not know (a newer server) shows as sent. */
+const tidyStateLabel = (v: TidyVersionEntry): string =>
+  (TIDY_STATE_LABEL as Partial<Record<string, (v: TidyVersionEntry) => string>>)[v.state]?.(v) ?? v.state;
 
 /** The body: ONLY the fields that changed, or null. */
 export function tidySettingsChanges(saved: { autoTidy: AutoTidyMode; staleAfterDays: number }, draft: { autoTidy: AutoTidyMode; staleAfterDays: number }): TidySettingsWrite | null {

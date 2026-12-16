@@ -77,7 +77,7 @@ export type FailureClass = RunnerDeliveryFailureClass;
  * The ONE copy: the deploy-contracts suite reads this literal to check every
  * target's `.env.example` and the compose file declare the same values.
  */
-export const RUNNER_SETTING_DEFAULTS = {
+const RUNNER_SETTING_DEFAULTS = {
   RUNNER_DISPATCH_CONCURRENCY: '16',
   RUNNER_PLATFORM_EGRESS_IPS: '',
   RUNNER_REQUEST_RETENTION_DAYS: '90',

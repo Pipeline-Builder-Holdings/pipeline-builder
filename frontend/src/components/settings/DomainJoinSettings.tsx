@@ -30,6 +30,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { TIER_FEATURES } from '@pipeline-builder/api-core/feature-flags';
 import { getTierMeta, type TierKey } from '@/lib/tiers';
 import { JoinRequestsPanel } from './JoinRequestsPanel';
+import { useResetOnChange } from '@/hooks/useResetOnChange';
 
 /** The paid tiers that may register a domain, as prose ("Team, Business or
  *  Enterprise"). Derived from `TIER_FEATURES` exactly as the server's
@@ -96,13 +97,10 @@ export function DomainJoinSettings({ orgId, readOnly = false }: { orgId: string;
   // arrives in place: drop the previous org's typed domain, error and any open
   // share / remove confirmation — confirming one would act on that org's
   // domain id under this org.
-  const [seededFor, setSeededFor] = useState(orgId);
-  const orgSwitched = seededFor !== orgId;
-  if (orgSwitched) {
-    setSeededFor(orgId);
+  const orgSwitched = useResetOnChange(orgId, () => {
     setNewDomain('');
     setPendingShare(null);
-  }
+  });
 
   // The domains. Join requests are their own paged read (JoinRequestsPanel).
   const read = useFetch(

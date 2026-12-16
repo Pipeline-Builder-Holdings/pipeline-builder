@@ -1,16 +1,12 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import type { Permission } from '@pipeline-builder/api-core/permissions';
 import { useRouter } from 'next/router';
 import { GitBranch, HelpCircle, Lock, Moon, Puzzle, Search, Sun } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
-import { useFeatures } from '@/hooks/useFeatures';
-import { useBillingEnabled } from '@/hooks/useBillingEnabled';
 import { useDialogBehavior } from '@/hooks/useDialogBehavior';
 import { useBackdropDismiss } from './backdrop-dismiss';
-import { hasPermission, isMutationPermission } from '@/lib/auth-helpers';
+import { useNavContext } from './useNavContext';
 import { NAV_SECTIONS, QUICK_ACTIONS, isNavItemVisible, navItemLockedFeature } from '@/lib/nav';
-import { isSystemOrgActive } from '@/lib/ecosystem-access';
 import api from '@/lib/api';
 import { queries } from '@/lib/api-cache';
 import { runQuery } from '@/lib/query-cache';
@@ -74,11 +70,9 @@ export function CommandPaletteDialog({
     runAndClose(() => router.push(path));
   }, [router, runAndClose]);
 
-  const { user, isReadOnly } = useAuth();
-  const { isEnabled: isFeatureEnabled } = useFeatures();
-  // Same deployment gate the sidebar applies — without it every
-  // `requiresBillingEnabled` entry was missing from ⌘K even where billing runs.
-  const billingEnabled = useBillingEnabled();
+  const { user } = useAuth();
+  // The sidebar's own gating, so ⌘K reaches exactly the pages the sidebar shows.
+  const { navCtx, quickActionAllowed } = useNavContext(user, isAdmin, isSuperAdmin);
 
   const commands: CommandItem[] = useMemo(() => {
     // Quick actions first — these are the primary "start something" flows
@@ -87,8 +81,7 @@ export function CommandPaletteDialog({
     // them at the top means a user can fire "Create pipeline" without leaving
     // the keyboard, and they stay reachable when the sidebar is collapsed.
     const actionItems: CommandItem[] = QUICK_ACTIONS
-      // Permitted AND not a write blocked by read-only impersonation (nav.ts intent).
-      .filter((qa) => !qa.requiredPermission || (hasPermission(user, qa.requiredPermission) && !(isReadOnly && isMutationPermission(qa.requiredPermission))))
+      .filter((qa) => quickActionAllowed(qa.requiredPermission))
       .map((qa) => ({
       id: qa.href,
       label: qa.label,
@@ -105,7 +98,6 @@ export function CommandPaletteDialog({
     // keyword (e.g. "platform" surfaces every admin page, "commerce" the billing
     // ones) so users can find a page by area, not just name. The avatar and
     // Help menu entries are sections too, so ⌘K reaches them as well.
-    const navCtx = { isAdmin, isSuperAdmin, hasPermission: (p: Permission) => hasPermission(user, p), billingEnabled, isFeatureEnabled, isSystemOrg: isSystemOrgActive(user) };
     const navItems: CommandItem[] = NAV_SECTIONS.flatMap((section) =>
       section.items
         .filter((item) => isNavItemVisible(item, navCtx))
@@ -134,7 +126,7 @@ export function CommandPaletteDialog({
       ...navItems,
       { id: 'toggle-dark', label: isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode', icon: isDark ? Sun : Moon, section: 'Settings', keywords: 'theme', action: () => runAndClose(onToggleDark) },
     ];
-  }, [navigate, isSuperAdmin, isAdmin, isDark, onToggleDark, runAndClose, user, isReadOnly, isFeatureEnabled, billingEnabled]);
+  }, [navigate, isDark, onToggleDark, runAndClose, navCtx, quickActionAllowed]);
 
   // Cross-resource catalog search: when the palette opens, lazily load a page of
   // the org's pipelines and plugins so ⌘K can find actual RESOURCES by name — not
@@ -216,28 +208,19 @@ export function CommandPaletteDialog({
     return [...base, ...resources, ...helpSearch];
   }, [commands, resourceItems, query, navigate]);
 
-  // Group by section with flat index for keyboard navigation
-  const { sections, flatItems } = useMemo(() => {
+  // Group by section (each section's items are contiguous in `filtered`), and
+  // key every item's position in `filtered` — the keyboard selection's index.
+  const { sections, itemIndexMap } = useMemo(() => {
     const sectionMap = new Map<string, CommandItem[]>();
-    const flat: { item: CommandItem; index: number }[] = [];
-    let idx = 0;
-    for (const item of filtered) {
-      const list = sectionMap.get(item.section) || [];
-      list.push(item);
-      sectionMap.set(item.section, list);
-      flat.push({ item, index: idx++ });
-    }
-    return { sections: sectionMap, flatItems: flat };
+    const indexMap = new Map<string, number>();
+    filtered.forEach((item, index) => {
+      const list = sectionMap.get(item.section);
+      if (list) list.push(item);
+      else sectionMap.set(item.section, [item]);
+      indexMap.set(item.id, index);
+    });
+    return { sections: sectionMap, itemIndexMap: indexMap };
   }, [filtered]);
-
-  // Build a lookup from item id to flat index
-  const itemIndexMap = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const { item, index } of flatItems) {
-      map.set(item.id, index);
-    }
-    return map;
-  }, [flatItems]);
 
   // The shared overlay behaviour: focus into the search field, the page-scroll
   // lock (counted with any dialog beneath — ⌘K opens over an open Modal), focus

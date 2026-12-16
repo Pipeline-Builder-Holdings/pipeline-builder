@@ -25,8 +25,7 @@ interface OrgRef {
 /**
  * Names for exactly the org ids a page shows (sysadmin only — the org list is
  * sysadmin-scoped). Reads `GET /organizations?ids=…` through the shared query
- * cache instead of paging the first N orgs of the fleet, which left every org
- * past the page cap rendered as a bare id. Unknown ids simply stay absent.
+ * cache, so an org past any page cap is still named. Unknown ids simply stay absent.
  */
 export function useOrgNames(ids: readonly string[], enabled = true): Map<string, string> {
   const wanted = useMemo(
@@ -85,13 +84,10 @@ interface OrgPickerProps {
 }
 
 /**
- * Pick one organization, searched on the server.
- *
- * Replaces the `<select>`s that listed the first 100 orgs: past that cap an org
- * could not be chosen at all, and a user already IN one of them showed a blank
- * select — saving then silently moved them out. Here the current value is
- * always an option (named via {@link useOrgNames} when not otherwise known), and
- * every org is reachable by typing.
+ * Pick one organization, searched on the server, so every org is reachable by
+ * typing. The current value is always an option (named via {@link useOrgNames}
+ * when not otherwise known), so an org outside the search page never shows a
+ * blank value that saving would silently clear.
  */
 export function OrgPicker({
   value, onChange, none, valueName, id, disabled, className = '', placeholder = 'Search organizations…',
@@ -106,8 +102,8 @@ export function OrgPicker({
   const currentName = isNone ? none?.label ?? '' : valueName ?? lookedUp.get(value) ?? value;
 
   // The current value leads the list whether or not the search returned it.
-  const options = useMemo<Array<{ id: string; name: string }>>(() => {
-    const rows: Array<{ id: string; name: string }> = [];
+  const options = useMemo<OrgRef[]>(() => {
+    const rows: OrgRef[] = [];
     if (none && !query) rows.push({ id: none.value, name: none.label });
     if (!isNone && !search.options.some((o) => o.id === value)) rows.push({ id: value, name: currentName });
     return [...rows, ...search.options];
@@ -140,7 +136,7 @@ export function OrgPicker({
         <div role="listbox" id={box.listboxId} aria-label="Organizations" className="absolute z-50 mt-1 w-full max-h-60 overflow-auto bg-surface border border-default rounded-xl shadow-lg text-sm">
           {options.map((o, i) => (
             <button
-              key={`${o.id}-${i}`}
+              key={o.id}
               type="button"
               role="option"
               id={box.optionId(i)}
@@ -168,6 +164,14 @@ export function OrgPicker({
 
 /** The platform's own unattributed lines — the sysadmin default tenant. */
 const INFRA_TENANT = '_infra';
+/** Every org — exclusive of any other choice. */
+const ALL_ORGS = 'all';
+
+/** The choices that are not an org, offered above the search results. */
+const FIXED_TENANTS: Record<string, string> = {
+  [ALL_ORGS]: 'All organizations',
+  [INFRA_TENANT]: 'Platform infrastructure',
+};
 
 interface OrgMultiPickerProps {
   /** Selected org ids (and/or {@link INFRA_TENANT}); `['all']` for every org. */
@@ -187,19 +191,19 @@ export function OrgMultiPicker({ value, onChange, disabled, className = '', 'ari
   const box = useCombobox(setText);
   const query = useDebounce(text.trim(), 250);
   const search = useOrgSearch(query, box.open);
-  const all = value.includes('all');
+  const all = value.includes(ALL_ORGS);
   const names = useOrgNames(value);
-  const labelFor = (id: string) => (id === 'all' ? 'All organizations' : id === INFRA_TENANT ? 'Platform infrastructure' : names.get(id) ?? id);
+  const labelFor = (id: string) => FIXED_TENANTS[id] ?? names.get(id) ?? id;
 
   const options = useMemo(() => {
-    const fixed = query ? [] : [{ id: 'all', name: 'All organizations' }, { id: INFRA_TENANT, name: 'Platform infrastructure' }];
+    const fixed = query ? [] : Object.entries(FIXED_TENANTS).map(([id, name]) => ({ id, name }));
     return [...fixed, ...search.options];
   }, [query, search.options]);
 
   const toggle = (id: string) => {
-    if (id === 'all') {onChange(all ? [] : ['all']);}
+    if (id === ALL_ORGS) {onChange(all ? [] : [ALL_ORGS]);}
     else {
-      const rest = value.filter((v) => v !== 'all');
+      const rest = value.filter((v) => v !== ALL_ORGS);
       onChange(rest.includes(id) ? rest.filter((v) => v !== id) : [...rest, id]);
     }
     setText('');

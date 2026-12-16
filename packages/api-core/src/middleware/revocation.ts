@@ -6,6 +6,7 @@
  * impersonation-session liveness check `requireAuth` consults after verifying a token.
  */
 
+import { isSafeHttpMethod } from '../constants/http-methods.js';
 import { type JwtPayload } from '../types/common.js';
 import { createLogger } from '../utils/logger.js';
 
@@ -146,9 +147,6 @@ function hasRevocationCheck(decoded: JwtPayload): boolean {
   return credentialRevocationRefs(decoded) !== null;
 }
 
-/** Methods a read-only impersonation token may use. */
-const IMPERSONATION_READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
-
 /**
  * Whether a request is a WRITE under a read-only impersonation token. Fail-closed
  * on a missing method: only a request positively known to be a read passes.
@@ -157,7 +155,7 @@ export function isImpersonationWriteBlocked(
   method: string | undefined,
   claims: Pick<JwtPayload, 'impersonationReadOnly'>,
 ): boolean {
-  return claims.impersonationReadOnly === true && !IMPERSONATION_READ_METHODS.has((method ?? '').toUpperCase());
+  return claims.impersonationReadOnly === true && !isSafeHttpMethod(method);
 }
 
 /**

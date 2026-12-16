@@ -17,21 +17,12 @@ import { QUOTA_TYPE_LABEL } from '@/lib/quota-pressure';
 import api from '@/lib/api';
 import { AI_REPORT_FEATURES } from '@pipeline-builder/api-core/ai-catalog';
 import type { QuotaType, QuotaUsageGroup, QuotaUsageGroupBy, QuotaUsageParams } from '@/types';
+import { DAY_MS } from '@/lib/relative-time';
 
 /**
  * The quota types whose usage is ATTRIBUTED — derived from the catalog's own
- * `observed` field, which is where that fact already lived.
- *
- * It was a hand-written list of ten, and it omitted `cpuCredits`. Credits ARE
- * metered, and the charge records full attribution — route, principal, plugin,
- * build class and size (`build-credits.ts`, whose comment says it does so "so
- * 'why is our build budget gone?' is answerable from the ledger"). The rows were
- * being written and this picker could not select them, on the one dimension with
- * real per-unit cost.
- *
- * `storageBytes` stays out, and now for the right reason rather than by being
- * forgotten: it is `observed: 'measured'`, recomputed on demand, so no
- * attribution rows exist to break down.
+ * `observed` field. `storageBytes` is `observed: 'measured'` (recomputed on
+ * demand), so it has no attribution rows to break down.
  */
 const BREAKDOWN_TYPES: QuotaType[] = (Object.keys(QUOTA_CATALOG) as QuotaType[])
   .filter((t) => QUOTA_CATALOG[t].observed === 'metered');
@@ -57,18 +48,18 @@ function featureLabel(feature: string): string {
 /** True for a row served on the org's or the caller's own key — recorded, not charged. */
 const ownKey = (g: QuotaUsageGroup) => !!g.keySource && g.keySource !== 'platform';
 
-const PRINCIPAL_LABEL: Record<string, string> = {
+const PRINCIPAL_LABEL = {
   user: 'User',
   service_account: 'Service account',
   service: 'Internal service',
-};
+} as const satisfies Record<NonNullable<QuotaUsageGroup['principalType']>, string>;
 
 /** Range presets, in days back from now; `0` = the current usage period. */
 const RANGES = [0, 7, 30, 90] as const;
 
 /** ISO `from` for a range preset (`undefined` lets the server use the current period). */
 function rangeFrom(days: number): string | undefined {
-  return days > 0 ? new Date(Date.now() - days * 86_400_000).toISOString() : undefined;
+  return days > 0 ? new Date(Date.now() - days * DAY_MS).toISOString() : undefined;
 }
 
 /**
@@ -177,7 +168,7 @@ export function QuotaUsageBreakdown({ orgId, isTeam, periodDays }: {
                       : <span className={g.key ? 'font-mono text-xs break-all' : 'text-fg-muted italic'}>{g.key ?? 'Unattributed'}</span>}
                     {g.principalType && (
                       <span className="ml-2 text-xs text-fg-subtle">
-                        {PRINCIPAL_LABEL[g.principalType] ?? g.principalType}
+                        {PRINCIPAL_LABEL[g.principalType]}
                         {g.keyCount ? ` · ${g.keyCount} key${g.keyCount === 1 ? '' : 's'}` : ''}
                       </span>
                     )}

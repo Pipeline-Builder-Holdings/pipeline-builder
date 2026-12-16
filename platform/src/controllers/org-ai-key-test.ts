@@ -22,13 +22,13 @@
  * `ai.key.test` with provider, region, model, source and result — never key material.
  */
 
-import { AI_KEY_PROVIDER_IDS, AI_PROVIDER_CATALOG, AMAZON_BEDROCK_PROVIDER_ID, BEDROCK_BYOK_REGIONS, ErrorCode, bedrockProfileFor, sendError, sendSuccess } from '@pipeline-builder/api-core';
+import { AI_KEY_PROVIDER_IDS, AI_PROVIDER_CATALOG, AMAZON_BEDROCK_PROVIDER_ID, BEDROCK_BYOK_REGIONS, ErrorCode, bedrockProfileFor, isAIKeyProviderId, sendError, sendSuccess } from '@pipeline-builder/api-core';
 import { audit } from '../helpers/audit.js';
 import { ensureAuthenticated, withController } from '../helpers/controller-helper.js';
 import { incCounter } from '../observability/metrics.js';
 import { probeAIKey } from '../services/ai-key-probe.js';
 import { organizationService } from '../services/index.js';
-import { ORG_AI_BEDROCK_KEY_INVALID, ORG_AI_BEDROCK_KEY_SHORT_TERM, ORG_AI_KEY_INVALID, ORG_AI_KEY_TOO_LONG, OrgAIKeyUnreadableError } from '../services/org-errors.js';
+import { AI_KEY_VALUE_ERRORS, OrgAIKeyUnreadableError } from '../services/org-errors.js';
 import { assertAIProviderKey } from '../services/organization-ai-secrets.js';
 
 const FIELDS: ReadonlySet<string> = new Set(['provider', 'apiKey', 'region', 'model']);
@@ -43,7 +43,7 @@ function parseBody(body: unknown): TestBody | string {
   const unknown = Object.keys(b).find((k) => !FIELDS.has(k));
   if (unknown) return `unknown field ${unknown}`;
   const { provider, apiKey, region, model } = b;
-  if (typeof provider !== 'string' || !AI_KEY_PROVIDER_IDS.includes(provider)) {
+  if (typeof provider !== 'string' || !isAIKeyProviderId(provider)) {
     return `provider must be one of ${AI_KEY_PROVIDER_IDS.join(', ')} (the Platform model is not tested here)`;
   }
   for (const [name, v] of Object.entries({ apiKey, region, model })) {
@@ -65,22 +65,6 @@ function parseBody(body: unknown): TestBody | string {
   };
 }
 
-/** Why a typed key is malformed (the save path's own rule), or undefined. */
-function keyProblem(provider: string, apiKey: string): string | undefined {
-  try {
-    assertAIProviderKey(provider, apiKey);
-    return undefined;
-  } catch (err) {
-    switch ((err as Error).message) {
-      case ORG_AI_KEY_TOO_LONG: return 'AI provider key exceeds the maximum allowed length';
-      case ORG_AI_BEDROCK_KEY_SHORT_TERM:
-      case ORG_AI_BEDROCK_KEY_INVALID: return 'An Amazon Bedrock key must be a long-term Bedrock API key (it starts with ABSK)';
-      case ORG_AI_KEY_INVALID: return 'The key contains whitespace or a control character, or is too short';
-      default: throw err;
-    }
-  }
-}
-
 export const testOrgAIKey = withController('Test AI key', async (req, res) => {
   if (!ensureAuthenticated(req, res)) return;
   const orgId = req.user!.organizationId;
@@ -94,8 +78,8 @@ export const testOrgAIKey = withController('Test AI key', async (req, res) => {
   let region = parsed.region;
   let source: 'given' | 'saved';
   if (parsed.apiKey !== undefined) {
-    const problem = keyProblem(provider, parsed.apiKey);
-    if (problem) return sendError(res, 400, problem, ErrorCode.VALIDATION_ERROR);
+    // Refused exactly as saving it would be (AI_KEY_VALUE_ERRORS).
+    assertAIProviderKey(provider, parsed.apiKey);
     apiKey = parsed.apiKey;
     source = 'given';
   } else {
@@ -129,4 +113,4 @@ export const testOrgAIKey = withController('Test AI key', async (req, res) => {
   if (result.ok) return sendSuccess(res, 200, { ok: true, provider, model: result.model });
   if (result.kind === 'invalid') return sendError(res, 422, result.message, ErrorCode.AI_KEY_INVALID);
   return sendError(res, 502, result.message, ErrorCode.AI_PROVIDER_UNAVAILABLE);
-});
+}, AI_KEY_VALUE_ERRORS);

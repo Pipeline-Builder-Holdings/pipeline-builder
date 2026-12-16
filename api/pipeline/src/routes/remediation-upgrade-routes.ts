@@ -36,11 +36,11 @@ import { createAuthenticatedWithOrgRoute, withRoute } from '@pipeline-builder/ap
 import { runWithTenantContext, withTenantTx } from '@pipeline-builder/pipeline-data';
 import { sql } from 'drizzle-orm';
 import { Router } from 'express';
+import { UUID } from '../helpers/patterns.js';
 import { loadPipelineRows, patchRow, rolloutEngine, type RolloutEngine, type UpgradeRow } from '../helpers/remediation-rollout.js';
 import { effectiveRollout, readOrgRolloutSettings, remediationEnabled } from '../helpers/remediation-settings.js';
 import { pipelineService, type Pipeline } from '../services/pipeline-service.js';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** What the fix a row proposes clears (from the plugin service's remediation record). */
 interface RemediationAdvisories {

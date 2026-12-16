@@ -22,7 +22,7 @@ import {
 import type { QuotaService } from '@pipeline-builder/api-core';
 import { extendRequestTimeout, withAiCallReservation, withRoute, rateLimitByOrg } from '@pipeline-builder/api-server';
 import { CoreConstants } from '@pipeline-builder/pipeline-core';
-import { Router, type Request } from 'express';
+import { Router, type Request, type Response } from 'express';
 
 import { config } from '../config.js';
 import { parentOrgIdOf } from '../helpers/plugin-helpers.js';
@@ -107,7 +107,7 @@ function tierOf(req: Request): string | undefined {
  */
 export function createGeneratePluginRoutes(quotaService: QuotaService): Router {
   const router: Router = Router();
-  const reservation = (req: Request, orgId: string, res: import('express').Response, logWarn: (message: string, data?: unknown) => void, run: GenerationRun, request: GenerationModelRequest) =>
+  const reservation = (req: Request, orgId: string, res: Response, logWarn: (message: string, data?: unknown) => void, run: GenerationRun, request: GenerationModelRequest) =>
     ({ quotaService, orgId, serviceName: 'plugin', res, logWarn, req, feature: 'plugin-generate' as const, resolve: () => run.resolve(request) });
 
   // -- GET /providers the Platform model, its default and its window ---------

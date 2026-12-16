@@ -172,7 +172,7 @@ export function createUpdateQuotaRoutes(svc: QuotaService = defaultQuotaService)
     }),
   );
 
-  // POST /quotas/:orgId/increment  increment usage (INTERNAL route, #14)
+  // POST /quotas/:orgId/increment — increment usage (INTERNAL route)
   //
   // Every service meters its own inbound traffic through api-core's quota
   // client, so the caller list is the whole internal fleet — but it is still a
@@ -322,7 +322,7 @@ export function createUpdateQuotaRoutes(svc: QuotaService = defaultQuotaService)
     }),
   );
 
-  // POST /quotas/:orgId/decrement  roll back a previously reserved increment.
+  // POST /quotas/:orgId/decrement — roll back a previously reserved increment.
   // Internal-only, same auth as /increment. Used by routes that adopt the
   // "reserve before action, rollback on failure" pattern to give the
   // quota slot back when the action they were gating fails.

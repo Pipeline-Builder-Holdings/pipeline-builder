@@ -82,7 +82,7 @@ const Campaign = { exists: jest.fn<AnyFn>(async () => ({ _id: 'c' })) };
 jest.unstable_mockModule('../src/models/campaign.js', () => ({ Campaign }));
 const record = jest.fn<AnyFn>();
 
-// The recurring-discount stop is one guarded `updateOne` (#20).
+// The recurring-discount stop is one guarded `updateOne`.
 const subscriptionUpdateOne = jest.fn<AnyFn>(async () => ({ matchedCount: 1, modifiedCount: 1 }));
 jest.unstable_mockModule('../src/models/subscription.js', () => ({ Subscription: { updateOne: subscriptionUpdateOne } }));
 

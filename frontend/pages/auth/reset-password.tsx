@@ -13,11 +13,10 @@ import { LoadingSpinner } from '@/components/ui/Loading';
 import api from '@/lib/api';
 import { ApiError } from '@/lib/api/errors';
 import { useMutation } from '@/hooks/useMutation';
+import { PLATFORM_MIN_PASSWORD_LENGTH } from '@/lib/constants';
 
 /** The emailed token: 32 random bytes, hex. Anything else can only be refused. */
 const TOKEN_SHAPE = /^[0-9a-f]{64}$/;
-/** The platform's default minimum (PASSWORD_MIN_LENGTH); an org may require more. */
-const PLATFORM_MIN_LENGTH = 8;
 
 type Outcome =
   | { kind: 'form' }
@@ -70,7 +69,7 @@ export default function ResetPasswordPage() {
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (password.length < PLATFORM_MIN_LENGTH) { setError(`Use at least ${PLATFORM_MIN_LENGTH} characters.`); return; }
+    if (password.length < PLATFORM_MIN_PASSWORD_LENGTH) { setError(`Use at least ${PLATFORM_MIN_PASSWORD_LENGTH} characters.`); return; }
     if (password !== confirm) { setError('The passwords do not match.'); return; }
     await reset.run(password);
   };
@@ -124,7 +123,7 @@ export default function ResetPasswordPage() {
         <form onSubmit={submit} className="space-y-3">
           <AuthPageShell.Heading className="text-lg">Choose a new password</AuthPageShell.Heading>
           <p className="text-xs text-fg-muted">
-            At least {PLATFORM_MIN_LENGTH} characters, with an uppercase letter, a lowercase letter and a digit. Your
+            At least {PLATFORM_MIN_PASSWORD_LENGTH} characters, with an uppercase letter, a lowercase letter and a digit. Your
             organization may require a longer one. Resetting signs you out everywhere and revokes your access keys.
           </p>
           <ErrorAlert message={error} />

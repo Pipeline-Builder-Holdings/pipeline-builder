@@ -38,6 +38,21 @@ export interface PostureItem {
   detail?: string;
 }
 
+/**
+ * An org's two-factor requirement in words. The policy fields mean three
+ * DIFFERENT things (see platform's `mfa-policy.ts`): `enforced` is "on AND past
+ * any grace — a single-factor sign-in is refused now"; `graceUntil` is a
+ * deadline still running, so the requirement is announced but not yet biting;
+ * and the pair with neither set is a requirement that is on but not enforcing.
+ * Saying "Required" for all three tells people they are locked out when they
+ * are not.
+ */
+export function mfaRequirementLabel(policy: { requireMfa: boolean; enforced: boolean; graceUntil?: string }): string {
+  if (!policy.requireMfa) return 'Not required';
+  if (policy.enforced) return 'Required';
+  return policy.graceUntil ? `Required from ${formatDate(policy.graceUntil)}` : 'Not yet enforced';
+}
+
 /** One tone's icon and text colour. */
 const TONE_VIEW: Record<Tone, { Icon: LucideIcon; text: string }> = {
   good: { Icon: CheckCircle2, text: 'text-success' },
@@ -124,22 +139,13 @@ export function derivePosture({ user, recoveryCodes, activeSessions, sso, canMan
       href: canManageOrg ? ORG_MFA_SETTINGS_HREF : TOTP_ENROLMENT_HREF,
     });
   } else {
-    // The three policy fields mean three DIFFERENT things (see platform's
-    // `mfa-policy.ts`): `enforced` is "on AND past any grace — a single-factor
-    // sign-in is refused now"; `graceUntil` is a deadline still running, so the
-    // requirement is announced but not yet biting; and the pair with neither
-    // set is a requirement that is on but not yet enforcing. Saying "Required"
-    // for all three told people they were already locked out when they weren't
-    // — and, worse, would have read the same after the deadline had passed.
     // `resetGraceUntil` is this ONE person's post-reset enrolment window: the
     // policy does not refuse them until it ends, whatever the org-wide state.
-    const enforced = policy.enforced;
-    const graceUntil = !enforced && policy.graceUntil ? formatDate(policy.graceUntil) : null;
     const resetGrace = policy.resetGraceUntil ? formatDate(policy.resetGraceUntil) : null;
     items.push({
       id: 'org-mfa',
       label: 'Org two-factor',
-      value: enforced ? 'Required' : graceUntil ? `Required from ${graceUntil}` : 'Not yet enforced',
+      value: mfaRequirementLabel(policy),
       // Required and you have nothing to meet it with is the one real problem.
       tone: hasSecondFactor ? 'good' : 'warn',
       href: hasSecondFactor && canManageOrg ? ORG_MFA_SETTINGS_HREF : PASSKEY_ENROLMENT_HREF,
@@ -147,7 +153,7 @@ export function derivePosture({ user, recoveryCodes, activeSessions, sso, canMan
         ? undefined
         : resetGrace
           ? `Add a passkey or authenticator app by ${resetGrace}`
-          : enforced
+          : policy.enforced
             ? 'You have no passkey or authenticator app yet'
             : 'Add a passkey or authenticator app before it starts',
     });

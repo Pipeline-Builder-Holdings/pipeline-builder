@@ -4,7 +4,7 @@
 /**
  * The org setup guide's shell commands, built in ONE place so the first-run
  * onboarding step, the "finish setting up" popup and the Downloads page cannot
- * drift apart (they used to be three hand-written copies, and they had).
+ * drift apart.
  *
  * Every command here is meant to be copied in order into a fresh shell and work:
  *
@@ -29,6 +29,7 @@
  */
 
 import { localDay } from './local-day';
+import { DAY_MS } from './relative-time';
 
 /**
  * MAJOR.MINOR of the CLI's `engines.node` floor (packages/pipeline-manager).
@@ -139,7 +140,7 @@ export function keyStatus(accounts: ReadonlyArray<SetupAccountLike> | null, acco
 // ---------------------------------------------------------------------------
 
 /** How long "Remind me later" (and leaving first-run onboarding) holds the popup off. */
-export const SETUP_GUIDE_SNOOZE_MS = 24 * 60 * 60 * 1000;
+export const SETUP_GUIDE_SNOOZE_MS = DAY_MS;
 
 const snoozeKey = (orgId: string) => `pb.setupGuide.snoozedUntil.${orgId}`;
 

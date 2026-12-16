@@ -100,12 +100,15 @@ export async function sendAlertEmail(input: { orgId: string; to: string; subject
   }
 }
 
+/** What platform did with an alert address to confirm (see {@link sendAlertVerifyEmail}). */
+export type AlertVerifyOutcome = 'member' | 'sent' | 'failed';
+
 /**
  * Ask platform to confirm an alert email address: `member` when the address is
  * an active member's (verified at once, nothing sent), `sent` when the one
  * confirmation mail went out, `failed` otherwise. Never throws.
  */
-export async function sendAlertVerifyEmail(input: { orgId: string; to: string; verifyUrl: string }): Promise<'member' | 'sent' | 'failed'> {
+export async function sendAlertVerifyEmail(input: { orgId: string; to: string; verifyUrl: string }): Promise<AlertVerifyOutcome> {
   try {
     const result = await callInternal(client(), PLATFORM_INTERNAL.notifyEmail, {
       body: { alertVerify: true, ...input },

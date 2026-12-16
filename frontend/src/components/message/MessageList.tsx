@@ -1,3 +1,6 @@
+// Copyright 2026 Pipeline Builder Contributors
+// SPDX-License-Identifier: Apache-2.0
+
 import { Megaphone, MessageCircle, Trash2, User } from 'lucide-react';
 import { formatRelativeTime } from '@/lib/relative-time';
 import { SYSTEM_ORG_ID } from '@/lib/constants';
@@ -107,10 +110,9 @@ interface MessageListProps {
   /** Callback to delete a message by ID. */
   onDelete?: (id: string) => void;
   /**
-   * Whether THIS message is deletable by the viewer. Without it the row showed a
-   * trash icon on every message while the server allows a non-sysadmin to delete
-   * only their OWN root messages — so every inbox row offered an action that
-   * came back "Only admins or the message sender can delete messages".
+   * Whether THIS message is deletable by the viewer — the server lets a
+   * non-sysadmin delete only their OWN root messages, so the row offers the
+   * trash icon only where it would succeed.
    */
   canDelete?: (msg: Message) => boolean;
   /** True when more inbox pages exist beyond what's rendered. */
@@ -220,6 +222,8 @@ export function MessageList({ messages, onSelect, selectedId, currentOrgId, reso
         const isAnnouncement = msg.messageType === 'announcement';
         const isSelected = selectedId === msg.id;
         const isTicked = selectedIds?.has(msg.id) ?? false;
+        const deletable = !!onDelete && (!canDelete || canDelete(msg));
+        const unread = isUnreadFor(msg, currentOrgId);
 
         return (
           // The row is a plain container, not a control: the OPEN action is a
@@ -229,7 +233,7 @@ export function MessageList({ messages, onSelect, selectedId, currentOrgId, reso
           // wrapping its own buttons was nested-interactive (WCAG 4.1.2).
           <div
             key={msg.id}
-            className={`group relative w-full px-3 py-3 flex items-center gap-3 ${onDelete && (!canDelete || canDelete(msg)) ? 'pr-14 sm:pr-10' : ''} transition-colors ${
+            className={`group relative w-full px-3 py-3 flex items-center gap-3 ${deletable ? 'pr-14 sm:pr-10' : ''} transition-colors ${
               isSelected || isTicked
                 ? 'bg-info-bg'
                 : 'hover:bg-surface-muted'
@@ -281,7 +285,7 @@ export function MessageList({ messages, onSelect, selectedId, currentOrgId, reso
                 <span className="flex items-center justify-between">
                   <span
                     className={`text-sm truncate ${
-                      isUnreadFor(msg, currentOrgId)
+                      unread
                         ? 'font-semibold text-fg'
                         : 'font-medium text-fg-muted'
                     }`}
@@ -321,7 +325,7 @@ export function MessageList({ messages, onSelect, selectedId, currentOrgId, reso
                     <CaseChip supportCase={casesByThread?.[msg.id]} />
                     {/* The dot is the visual cue; the sr-only text carries it for
                         screen readers, which can't perceive a colour. */}
-                    {isUnreadFor(msg, currentOrgId) && (
+                    {unread && (
                       <span className="inline-flex items-center">
                         <span className="w-2 h-2 rounded-full bg-blue-500" aria-hidden="true" />
                         <span className="sr-only">Unread</span>
@@ -332,15 +336,10 @@ export function MessageList({ messages, onSelect, selectedId, currentOrgId, reso
               </span>
             </button>
 
-            {/* Delete button — DIMMED, never hidden, and only where the server
-                would allow it.
-                It was `opacity-0 group-hover:opacity-100`, which on a touch
-                device means it never appears at all: there is no hover on an
-                iPad, so the control was unreachable, and with no `focus:`
-                escape it was unreachable by keyboard too. Reduced emphasis does
-                the same visual job as hiding without taking the action away
-                from a whole class of input. */}
-            {onDelete && (!canDelete || canDelete(msg)) && (
+            {/* Delete button — DIMMED, never hidden (a hover-only control is
+                unreachable on touch devices and by keyboard), and only where
+                the server would allow it. */}
+            {deletable && onDelete && (
               <button
                 type="button"
                 onClick={() => onDelete(msg.id)}

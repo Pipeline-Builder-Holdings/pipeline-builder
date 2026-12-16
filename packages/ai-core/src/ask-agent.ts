@@ -10,7 +10,7 @@
 // to it and streams the result over SSE.
 
 import { streamText } from 'ai';
-import type { LanguageModel, LanguageModelUsage } from 'ai';
+import type { LanguageModel, LanguageModelUsage, TextStreamPart, ToolSet } from 'ai';
 
 import { cachedSystemPrompt } from './ai-call.js';
 
@@ -49,7 +49,7 @@ export interface HowToOptions {
   index: GroundingIndex;
   /** How many chunks to retrieve (default {@link ASK_TOP_K}). */
   topK?: number;
-  /** Optional prior turns for multi-turn context (client-held in v1). */
+  /** Optional prior turns for multi-turn context (client-held). */
   history?: AskTurn[];
   /**
    * A plan already made by {@link planHowTo} (the routes plan before the call, to
@@ -224,7 +224,7 @@ export function streamHowTo(opts: HowToOptions): { sources: AskSource[]; events:
  * ends the stream — nobody is left to answer.
  */
 async function* toAskEvents(
-  parts: AsyncIterable<{ type: string; delta?: string; error?: unknown; totalUsage?: LanguageModelUsage; finishReason?: string }>,
+  parts: AsyncIterable<TextStreamPart<ToolSet>>,
   abortSignal?: AbortSignal,
 ): AsyncIterable<AskStreamEvent> {
   for await (const part of parts) {
@@ -233,7 +233,7 @@ async function* toAskEvents(
         yield { type: 'provider-responded' };
         break;
       case 'text-delta':
-        if (part.delta) yield { type: 'text', text: part.delta };
+        if (part.text) yield { type: 'text', text: part.text };
         break;
       case 'finish':
         if (part.totalUsage || part.finishReason) {

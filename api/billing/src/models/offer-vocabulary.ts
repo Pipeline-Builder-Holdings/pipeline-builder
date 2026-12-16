@@ -40,6 +40,10 @@ export type OfferType = (typeof OFFER_TYPES)[number];
 export const OFFER_STATUSES = ['sent', 'redeemed', 'declined', 'expired', 'suppressed', 'withdrawn'] as const;
 export type OfferStatus = (typeof OFFER_STATUSES)[number];
 
+/** Who made a decision: the daily cycle, or an operator's manual run for one account. */
+export const OFFER_SOURCES = ['agent', 'manual'] as const;
+export type OfferSource = (typeof OFFER_SOURCES)[number];
+
 /**
  * Why no offer was made. Each is counted separately.
  *

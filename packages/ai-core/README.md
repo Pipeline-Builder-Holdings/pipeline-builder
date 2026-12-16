@@ -22,21 +22,21 @@ Everything below is exported from the package root (`src/index.ts`); nothing els
 
 | Export | Purpose |
 |---|---|
-| `readEveryAiCoreSetting()`, `aiCoreServiceMode()`, `platformBedrockProfiles()` | A service's start-up read of every ai-core setting (switches the Platform model gating on); the Bedrock profiles in effect |
+| `readEveryAiCoreSetting()`, `enableCliEnvKeys()`, `platformBedrockProfiles()`, `platformBedrockRegion()` | A service's start-up read of every ai-core setting (switches the Platform model gating on); the CLI's opt-in to env keys; the Bedrock profiles and region in effect |
 | `getAvailableProviders()` | Provider info for the registered providers |
 | `getProviderModels(providerId)` | The model list for a provider, from the static catalog (no env var needed) |
 | `resolveModel(providerId, modelId)` | A `LanguageModel` from the registry; throws if the provider is unconfigured or the model is unknown |
 | `resolveModelSelection(selection, now?)` | Resolve a request's `{ provider?, model?, apiKey?, region? }` to a `ResolvedModelSelection` (`model`, `provider`, `modelId`, `keySource`), applying the default rule and the window before any quota reservation |
 | `resolveOrgModelSelection(selection, deps?, now?)` | The org-aware resolver: no provider → the Platform model (or 409); a named provider → the request's key, else the org's saved key for it (with its region) — honouring the org's AI switch (`AIDisabledError`) |
-| `createModelWithKey(provider, modelId, apiKey, region?)` | A `LanguageModel` on a BYO key (refuses a key for a Platform model id) |
 | `platformDefault(now?)` | The Platform model (`{ provider, model, window }`) while it can serve, else `null`: the `default` of every `GET …/providers` |
-| `platformModelWindow(now?)`, `platformModelScheduledOff(now?)`, `parsePlatformModelSchedule(up, down)` | The schedule window (`PLATFORM_MODEL_SCHEDULE_*`): `{ state, message, resumesAt, closesAt }` |
+| `platformModelWindow(now?)`, `platformModelScheduledOff(now?)` | The Platform model's schedule window (`PLATFORM_MODEL_SCHEDULE_*`): `{ state, message, resumesAt, closesAt }` |
+| `askWindow(now?)`, `recordAskScheduleProblems()` | Ask's own schedule window (`ASK_AGENT_SCHEDULE_*`, ask-agent only), on the same implementation |
 | `platformBedrockSignedFetch(region, opts?)` | A SigV4-signed fetch with the deployment's own AWS identity (ask-agent's Bedrock proxy for plugin on aws/ec2) |
-| `aiCallSettings(opts)` | The per-call policy every AI entry point shares: abort signal / timeout, output-token cap, retries and temperature (`AI_REQUEST_TIMEOUT_MS`, `AI_MAX_OUTPUT_TOKENS`, `AI_MAX_RETRIES`, `aiCallSignal`, `capOutputTokens`, `samplingTemperature` are its parts) |
+| `aiCallSettings(opts)` | The per-call policy every AI entry point shares: abort signal / timeout, output-token cap, retries and temperature (`AI_REQUEST_TIMEOUT_MS`, `AI_ROUTE_TIMEOUT_MS`, `AI_MAX_OUTPUT_TOKENS` and `aiCallSignal` are exported beside it) |
 | `cachedSystemPrompt`, `asPromptData`, `asPromptDataBlock` | Prompt caching for the system prompt, and fencing untrusted data into a prompt |
 | `tokenUsage`, `aiUsageAuditDetails` | Normalized token usage and the audit-row details for an AI call |
 | `buildDocsIndexFromFiles(files)` | Build the "Ask" agent's grounding index from doc files |
-| `answerHowTo(opts)` / `streamHowTo(opts)` | The read-only how-to (RAG) agent, whole-answer or streamed, with its sources; `buildGroundingContext`, `ASK_HOWTO_PROMPT_VERSION` |
+| `planHowTo(opts)` / `streamHowTo(opts)` | The read-only how-to (RAG) agent: plan the grounded prompt, then stream the answer with its sources; `buildGroundingContext`, `askSources`, `normalizeHistory`, `ASK_TOP_K`, `ASK_HOWTO_PROMPT_VERSION` |
 | Types | `ModelSelection`, `ResolvedModelSelection`, `OrgModelSelection`, `OrgSelectionDeps`, `PlatformDefault`, `PlatformModelWindow`, `AICallOptions`, `AICallSettings`, `AITokenUsage`, `AIUsageAuditDetails`, `GroundingIndex`, `DocFile`, `AskSource`, `AskStreamEvent` |
 | Re-exported from the [`ai`](https://www.npmjs.com/package/ai) SDK | `generateText`, `streamText`, `Output`, `tool`, `generateObject`, `stepCountIs`; types `LanguageModel`, `LanguageModelUsage`, `SystemModelMessage`, `ToolSet` |
 

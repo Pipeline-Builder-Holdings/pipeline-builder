@@ -63,6 +63,7 @@ import {
   errorMessage,
   type QuotaService,
   type QuotaUsageAttribution,
+  type ReportSummaryRefusal,
 } from '@pipeline-builder/api-core';
 import { incCounter, reserveAiCallSlot, type AiCallReservationOptions, type AiCallSlot } from '@pipeline-builder/api-server';
 import type { ComposedSection, DataQualityNote, ReportSnapshot } from '@pipeline-builder/pipeline-data';
@@ -97,22 +98,8 @@ const SUMMARY_TEMPERATURE = 0.1;
 /** Facts included per list section. Enough to say something; not a data dump. */
 const MAX_LIST_FACTS = 5;
 
-/** Why there is no draft. Each one is shown to the lead as-is. */
-export type SummaryRefusal =
-  | 'no_feature'
-  | 'ai_disabled'
-  | 'over_quota'
-  | 'quota_unavailable'
-  | 'no_facts'
-  | 'ungrounded'
-  | 'unavailable'
-  /**
-   * The org saved no AI provider key, or none for the named provider (a scheduled
-   * report's key was removed later): the summary is drafted on the org's own key only.
-   */
-  | 'no_org_key'
-  /** A scheduled report with no `aiProvider` set: there is no draft until one is chosen. */
-  | 'no_ai_provider';
+/** Why there is no draft (api-core `ReportSummaryRefusal`). Each one is shown to the lead as-is. */
+export type SummaryRefusal = ReportSummaryRefusal;
 
 /**
  * The outcome, plus — whenever a provider was chosen — the shared AI usage block

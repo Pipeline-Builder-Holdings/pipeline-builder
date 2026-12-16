@@ -81,7 +81,7 @@ describe('askWindow', () => {
 
   it('outside it: closed with Ask\'s sentence, whether or not the Platform model is enabled', async () => {
     wedFri();
-    const { askWindow, askScheduledOff } = await load();
+    const { askWindow } = await load();
     const closed = {
       state: 'closed',
       message: 'Ask runs 08:00-17:00 EST on Wednesday and Friday, and is off right now; back Wednesday at 08:00',
@@ -89,8 +89,6 @@ describe('askWindow', () => {
       closesAt: null,
     };
     expect(askWindow(MON_1000_EST)).toEqual(closed);
-    expect(askScheduledOff(MON_1000_EST)).toEqual({ sentence: closed.message, resumesAt: closed.resumesAt });
-    expect(askScheduledOff(WED_1000_EST)).toBeNull();
   });
 
   it('the Platform model\'s window is untouched by Ask\'s', async () => {

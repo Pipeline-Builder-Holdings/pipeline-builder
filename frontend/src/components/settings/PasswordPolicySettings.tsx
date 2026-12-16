@@ -17,6 +17,7 @@ import { useFetch } from '@/hooks/useFetch';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
 import type { OrgPasswordPolicy } from '@/types';
+import { useResetOnChange } from '@/hooks/useResetOnChange';
 
 /**
  * The org's minimum password length (at or above the platform minimum, at most
@@ -40,13 +41,11 @@ export function PasswordPolicySettings({ orgId, readOnly }: { orgId: string; rea
   // The settings page stays mounted across an org switch, so a new `orgId`
   // arrives in place: drop the previous org's draft, error and open
   // confirmation at once — confirming that would save its draft to this org.
-  const [seededFor, setSeededFor] = useState(orgId);
-  if (seededFor !== orgId) {
-    setSeededFor(orgId);
+  useResetOnChange(orgId, () => {
     setDraft('');
     setError(null);
     setConfirmingSave(false);
-  }
+  });
 
   const read = useFetch(
     async (signal): Promise<OrgPasswordPolicy | null> => (await api.getPasswordPolicy(orgId, { signal })).data ?? null,

@@ -37,14 +37,13 @@
  * The grant and its ciphertext are never logged or returned.
  */
 
-import {
-  BatchGetBuildsCommand, ListBuildsForProjectCommand, StartBuildCommand, StopBuildCommand,
-} from '@aws-sdk/client-codebuild';
+import { StartBuildCommand, StopBuildCommand } from '@aws-sdk/client-codebuild';
 import { EncryptCommand } from '@aws-sdk/client-kms';
 import {
   DEPLOY_JOB_ENV, DEPLOY_JOB_IMAGE_REPOSITORY, DEPLOY_STAGES, deployBuildState, deployGrantEncryptionContext, isDeployJobResultCode,
   type DeployBuildState, type DeployJobResultCode, type DeployStage, type RunClaims,
 } from '@pipeline-builder/api-core/pipeline-runners';
+import { envOf, errName, exportedOf, projectBuild, provisioningFailed, recentBuilds, type JobBuild } from './codebuild-job.js';
 import type { Sender } from './pipeline-tag.js';
 
 /** The deploy half of the runner's configuration (all from the stack; `enabled: false` = EnableDeploy off). */
@@ -92,31 +91,6 @@ export interface DeployContext {
   alreadyDeployed(pipelineId: string): Promise<boolean>;
 }
 
-interface Build {
-  id?: string;
-  projectName?: string;
-  buildStatus?: string;
-  environment?: { environmentVariables?: Array<{ name?: string; value?: string }> };
-  exportedEnvironmentVariables?: Array<{ name?: string; value?: string }>;
-  phases?: Array<{ phaseType?: string; phaseStatus?: string }>;
-}
-
-const errName = (err: unknown): string => String((err as { name?: string })?.name ?? '');
-const envOf = (b: Build, name: string): string | undefined => b.environment?.environmentVariables?.find((v) => v.name === name)?.value;
-const exportedOf = (b: Build, name: string): string | undefined => b.exportedEnvironmentVariables?.find((v) => v.name === name)?.value;
-
-/**
- * The project's newest builds, any state. One page (100, newest first) covers
- * every build a live request can have started: ConcurrentBuildLimit is at most
- * 20 and a request lives 10 minutes.
- */
-async function recentBuilds(ctx: DeployContext, projectName: string): Promise<Build[]> {
-  const listed = await ctx.codebuild.send(new ListBuildsForProjectCommand({ projectName, sortOrder: 'DESCENDING' })) as { ids?: string[] };
-  const ids = (listed.ids ?? []).slice(0, 100);
-  if (ids.length === 0) return [];
-  const got = await ctx.codebuild.send(new BatchGetBuildsCommand({ ids })) as { builds?: Build[] };
-  return got.builds ?? [];
-}
 
 /** deploy / undeploy: start (or find) the job's build. */
 async function startJob(ctx: DeployContext, claims: RunClaims): Promise<DeployAnswer> {
@@ -130,7 +104,7 @@ async function startJob(ctx: DeployContext, claims: RunClaims): Promise<DeployAn
   // after CodeBuild's 5-minute idempotency window) must return it, not start a
   // second build that would only burn the already-used grant — and not answer
   // PIPELINE_ALREADY_DEPLOYED for the pipeline that build just deployed.
-  const builds = await recentBuilds(ctx, cfg.projectName);
+  const builds = await recentBuilds(ctx.codebuild, cfg.projectName);
   const own = builds.find((b) => b.id && envOf(b, DEPLOY_JOB_ENV.requestId) === claims.jti);
   if (own?.id) return { outcome: d.mode === 'deploy' ? 'deploying' : 'undeploying', buildId: own.id };
   if (d.mode === 'deploy' && await ctx.alreadyDeployed(pipelineId)) return { refuse: 'PIPELINE_ALREADY_DEPLOYED' };
@@ -181,30 +155,26 @@ async function startJob(ctx: DeployContext, claims: RunClaims): Promise<DeployAn
 }
 
 /** The claimed build, only when it is this runner's project's build of the claimed request and pipeline. */
-async function ownBuild(ctx: DeployContext, claims: RunClaims): Promise<Build | DeployAnswer> {
+async function ownBuild(ctx: DeployContext, claims: RunClaims): Promise<JobBuild | DeployAnswer> {
   const cfg = ctx.config;
   if (!cfg.enabled) return { refuse: 'DEPLOY_NOT_ENABLED' };
-  const buildId = claims.buildId!;
-  // A build id is `<project>:<uuid>`: another project's is refused before any call.
-  if (!buildId.startsWith(`${cfg.projectName}:`)) return { refuse: 'RUNNER_REFUSED' };
-  const got = await ctx.codebuild.send(new BatchGetBuildsCommand({ ids: [buildId] })) as { builds?: Build[] };
-  const b = (got.builds ?? []).find((x) => x.id === buildId);
-  if (!b) return { refuse: 'DEPLOY_BUILD_NOT_FOUND' };
-  if (b.projectName !== cfg.projectName) return { refuse: 'RUNNER_REFUSED' };
+  const b = await projectBuild(ctx.codebuild, cfg.projectName, claims.buildId!);
+  if (b === 'not-found') return { refuse: 'DEPLOY_BUILD_NOT_FOUND' };
+  if (b === 'refused') return { refuse: 'RUNNER_REFUSED' };
   if (envOf(b, DEPLOY_JOB_ENV.requestId) !== claims.deployRequestId) return { refuse: 'RUNNER_REFUSED' };
   if (envOf(b, DEPLOY_JOB_ENV.pipelineId) !== claims.pipelineId) return { refuse: 'RUNNER_REFUSED' };
   return b;
 }
-const isAnswer = (v: Build | DeployAnswer): v is DeployAnswer => 'refuse' in v || 'outcome' in v;
+const isAnswer = (v: JobBuild | DeployAnswer): v is DeployAnswer => 'refuse' in v || 'outcome' in v;
 
 /** The job's exported stage / result, only when inside the fixed vocabularies. */
-function reported(b: Build, state: DeployBuildState): { stage: DeployStage | null; resultCode: DeployJobResultCode | null } {
+function reported(b: JobBuild, state: DeployBuildState): { stage: DeployStage | null; resultCode: DeployJobResultCode | null } {
   const rawStage = exportedOf(b, DEPLOY_JOB_ENV.stage);
   const rawResult = exportedOf(b, DEPLOY_JOB_ENV.result);
   let stage: DeployStage | null = (DEPLOY_STAGES as readonly string[]).includes(rawStage ?? '') ? rawStage as DeployStage : null;
   let resultCode: DeployJobResultCode | null = isDeployJobResultCode(rawResult) ? rawResult : null;
   // The job never ran: the build failed bringing up its image (pull / credential).
-  if (state === 'failed' && !resultCode && b.phases?.some((p) => p.phaseType === 'PROVISIONING' && p.phaseStatus === 'FAILED')) {
+  if (state === 'failed' && !resultCode && provisioningFailed(b)) {
     resultCode = 'DEPLOY_IMAGE_PULL_FAILED';
     stage = stage ?? 'starting';
   }

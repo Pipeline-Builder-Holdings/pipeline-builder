@@ -1,10 +1,8 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// Filter input, refresh button, error block, empty-state, and the
-// bounded-results "refine the filter" hint are now provided by
-// <ResourceList> (src/components/ui/ResourceList.tsx). This file only owns
-// the table body, multi-select state, and the bulk-action toolbar.
+// The filter, refresh, error, empty state and "refine the filter" hint come from
+// <ResourceList>; this file owns the table body, multi-select and the bulk toolbar.
 
 import { useEffect, useMemo, useState } from 'react';
 import { Copy, Trash2, Tag } from 'lucide-react';

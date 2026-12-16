@@ -21,8 +21,7 @@ interface StatCardBaseProps {
  * `centered` — the summary-stat layout (big value, muted label beneath it, text-center).
  * `detailed` — the DORA-style layout (muted small-caps label + optional badge on top, big value, sub line).
  * `nav`      — an icon-leading tile (icon in a soft/accent tile on the left, label + big
- *              value on the right, optional sub); optionally a link. Replaces the
- *              bespoke icon stat-tiles on the sysadmin home + build-queue pages.
+ *              value on the right, optional sub); optionally a link.
  */
 type StatCardProps = StatCardBaseProps &
   (

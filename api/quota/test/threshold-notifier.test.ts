@@ -18,8 +18,11 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   emitCounter,
   sendSystemNotification,
   createWebhookChannel: () => ({ channel: 'quota-webhook', deliver }),
-  isEncryptedBlob: (v: any) => v?.alg === 'aes-256-gcm-v1',
-  decryptSecret: async (blob: any) => { if (blob.ciphertext === 'bad') throw new Error('auth tag'); return `plain:${blob.ciphertext}`; },
+  readSigningSecret: async (stored: string) => {
+    const blob = JSON.parse(stored);
+    if (blob.ciphertext === 'bad') throw new Error('auth tag');
+    return `plain:${blob.ciphertext}`;
+  },
   createSafeClient: () => ({ post: relayPost }),
   serviceEndpoint: () => ({ host: 'platform', port: 3000 }),
   getServiceAuthHeader: ({ serviceName, orgId }: { serviceName: string; orgId: string }) => `Bearer ${serviceName}@${orgId}`,

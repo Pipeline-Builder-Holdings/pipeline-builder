@@ -18,6 +18,7 @@ import { useMutation } from '@/hooks/useMutation';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
 import type { OrgSessionPolicy } from '@/types';
+import { useResetOnChange } from '@/hooks/useResetOnChange';
 
 /** The most an org may store for either bound (platform `SESSION_POLICY_MAX_DAYS`). */
 const SESSION_POLICY_MAX_DAYS = 365;
@@ -97,13 +98,11 @@ export function SessionPolicySettings({ orgId, readOnly }: { orgId: string; read
   // The settings page stays mounted across an org switch, so a new `orgId`
   // arrives in place: drop the previous org's drafts and open confirmation at
   // once — left set, the confirmation pops up at this org's first edit.
-  const [seededFor, setSeededFor] = useState(orgId);
-  if (seededFor !== orgId) {
-    setSeededFor(orgId);
+  useResetOnChange(orgId, () => {
     setMaxAgeDraft('');
     setIdleDraft({ choice: '', custom: '' });
     setConfirmingSave(false);
-  }
+  });
 
   const read = useFetch(
     async (signal): Promise<OrgSessionPolicy | null> => {

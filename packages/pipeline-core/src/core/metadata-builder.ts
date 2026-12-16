@@ -6,6 +6,7 @@ import { Token } from 'aws-cdk-lib';
 import type { BuildEnvironment } from 'aws-cdk-lib/aws-codebuild';
 import { Effect, PolicyStatement } from 'aws-cdk-lib/aws-iam';
 import type { CodeBuildStepProps, CodePipelineProps, ShellStepProps } from 'aws-cdk-lib/pipelines';
+import { isTrue } from './metadata-helpers.js';
 import type { NetworkConfig, SubnetTypeName } from './network-types.js';
 import { CDK_METADATA_PREFIX, MetadataKeys } from './pipeline-types.js';
 import type { MetaDataType } from './pipeline-types.js';
@@ -62,18 +63,6 @@ const EMPTY_KEY_CONFIG: NamespaceKeyConfig = { booleanKeys: [], passthroughKeys:
 
 function getCustomKey(prefix: string, key: string): string {
   return `${CDK_METADATA_PREFIX}${prefix}:${key}`.toLowerCase();
-}
-
-/**
- * THE way to read a boolean metadata value. `MetaDataType` admits strings, and
- * pipeline.json / API / CLI bodies routinely carry `"false"`, which plain
- * truthiness reads as enabled. Exported so every boolean key goes through it —
- * two in pipeline-builder didn't, and `"false"` switched them ON.
- */
-export function isTrue(value: unknown): boolean {
-  if (typeof value === 'boolean') return value;
-  if (typeof value === 'string') return value.toLowerCase() === 'true';
-  return false;
 }
 
 /** Extract CDK construct config from metadata for a given namespace. */

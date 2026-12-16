@@ -27,18 +27,6 @@ import type {
   PluginRemediationList, PluginRemediationListQuery, PluginRemediationSettings, PluginRemediationSettingsView, PluginRemediationSettingsWrite,
 } from '@/types/plugin-remediation';
 
-/**
- * Page envelope of the build-queue listings (`/plugins/queue/failed`, `/dlq`).
- * `total` is exact for system admins only — a tenant-scoped caller's total would
- * need a scan of every tenant's jobs, so the server omits it and `hasMore`
- * drives paging instead.
- */
-
-/**
- * Why bulk update skipped a row: frozen / listed (published or under a publish
- * request), a managed toolchain, or a category edit into or out of security
- * (`category_locked`, 409 PLUGIN_CATEGORY_LOCKED).
- */
 /** A build still queued or running (`GET /plugins/queue/active`). */
 export interface ActiveBuildJob {
   id: string;
@@ -55,7 +43,20 @@ export interface ActiveBuildJob {
   /** A running build whose cancel was asked for and has not landed yet. */
   cancelRequested: boolean;
 }
+
+/**
+ * Why bulk update skipped a row: frozen / listed (published or under a publish
+ * request), a managed toolchain, or a category edit into or out of security
+ * (`category_locked`, 409 PLUGIN_CATEGORY_LOCKED).
+ */
 export type BulkUpdateSkipReason = 'frozen' | 'listed' | 'managed_toolchain' | 'category_locked';
+
+/**
+ * Page envelope of the build-queue listings (`/plugins/queue/failed`, `/dlq`).
+ * `total` is exact for system admins only — a tenant-scoped caller's total would
+ * need a scan of every tenant's jobs, so the server omits it and `hasMore`
+ * drives paging instead.
+ */
 export interface QueuePagination {
   total?: number;
   limit: number;

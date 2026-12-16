@@ -53,11 +53,9 @@ export function shareLinkUrl(token: string): string {
  * with the SAME parsers a stakeholder report definition uses, or `{ error }` for a
  * 400 naming the field.
  *
- * Dashboards used to bucket in UTC with ISO Monday weeks whatever the viewer's
- * timezone, while the stakeholder report bucketed in the report's timezone — so a
- * Chicago team's dashboard week and report week disagreed by Sunday evening's
- * runs. Absent params keep the old UTC / Monday answer for API callers that send
- * neither; the dashboard sends the org's report timezone (or the browser's).
+ * Same parsers, so a dashboard week and a report week over the same timezone agree.
+ * Absent params answer in UTC with ISO Monday weeks; the dashboard sends the org's
+ * report timezone (or the browser's).
  */
 export function parseReportBucket(query: Record<string, unknown>): { tz: string; weekStart: WeekStart } | { error: string } {
   const tz = parseReportTimezone(query);

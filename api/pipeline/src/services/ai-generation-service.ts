@@ -82,7 +82,7 @@ export interface GenerationCall {
 }
 
 /** Which provider/model served a generation. */
-export interface ServedBy {
+interface ServedBy {
   provider: string;
   model: string;
 }
@@ -91,7 +91,7 @@ export interface ServedBy {
 export type GenerationUsage = AITokenUsage & { totalTokens: number };
 
 /** The validated final output of a generation. */
-export interface FinalGeneration {
+interface FinalGeneration {
   props: Record<string, unknown>;
   description?: string;
   keywords?: string[];

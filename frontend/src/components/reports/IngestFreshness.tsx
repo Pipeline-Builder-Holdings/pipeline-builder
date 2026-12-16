@@ -33,6 +33,7 @@
 import { Activity, AlertTriangle, CircleSlash, Clock } from 'lucide-react';
 import { RelativeTime } from '@/components/ui/RelativeTime';
 import type { IngestHealthResponse } from '@/lib/api/domains/reporting';
+import { DAY_MS } from '@/lib/relative-time';
 
 /**
  * How long without a heartbeat before ingestion is called stale. The forwarder
@@ -40,7 +41,7 @@ import type { IngestHealthResponse } from '@/lib/api/domains/reporting';
  * sized for "a whole working day with no pipeline activity at all", not for the
  * heartbeat interval — a tighter bound would flag every quiet weekend.
  */
-export const INGEST_STALE_AFTER_MS = 24 * 60 * 60 * 1000;
+export const INGEST_STALE_AFTER_MS = DAY_MS;
 
 type IngestState = 'never' | 'flowing' | 'stale' | 'dropping';
 

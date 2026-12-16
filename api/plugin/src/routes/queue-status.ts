@@ -3,7 +3,7 @@
 
 import {
   isoOrNull,
-  ErrorCode, audited, getParam, isSystemAdmin, isSystemOrgRequest, parsePage, parseQueryInt, refuseWeakSession, requireStepUp, requireSystemOrgPermission, sendError, sendPaginatedNested, sendSuccess, actorId, tagRouteGate, userHasPermission,
+  ErrorCode, audited, errorMessage, getParam, isSystemAdmin, isSystemOrgRequest, parsePage, parseQueryInt, refuseWeakSession, requireStepUp, requireSystemOrgPermission, sendError, sendPaginatedNested, sendSuccess, actorId, tagRouteGate, userHasPermission,
   recordAudit, recordAuthzDenial, PLUGIN_REMEDIATION_JOB_NAME, SYSTEM_ORG_ID, VALID_TIERS,
 } from '@pipeline-builder/api-core';
 import type { BuildTriageCategory, PlanTier, QuotaService } from '@pipeline-builder/api-core';
@@ -292,13 +292,57 @@ const jobBelongsToOrg = (
   return typeof oid === 'string' && oid.toLowerCase() === orgId.toLowerCase();
 };
 
+/** One job found in one tier queue. */
+interface TierJob { job: Job<PluginBuildJobData>; tier: PlanTier }
+
+/**
+ * The `:jobId` param and its optional `?tier=` qualifier, or null once the 400
+ * has been sent. BullMQ ids are minted PER tier queue, so a bare id can name a
+ * different build in each; the qualifier pins the lookup to one queue, and an
+ * unknown tier is a caller error (400), not a miss.
+ */
+function jobTargetOf(req: Request, res: Response): { jobId: string; tier?: PlanTier } | null {
+  const jobId = getParam(req.params, 'jobId');
+  if (!jobId) {
+    sendError(res, 400, 'Job ID is required', ErrorCode.MISSING_REQUIRED_FIELD);
+    return null;
+  }
+  const rawTier = (req.query as Record<string, unknown> | undefined)?.tier;
+  if (rawTier === undefined) return { jobId };
+  if (typeof rawTier !== 'string' || !(VALID_TIERS as readonly string[]).includes(rawTier)) {
+    sendError(res, 400, `Invalid tier: expected one of ${VALID_TIERS.join(', ')}`, ErrorCode.VALIDATION_ERROR);
+    return null;
+  }
+  return { jobId, tier: rawTier as PlanTier };
+}
+
+/**
+ * The ONE visible match, or null once the refusal has been sent: none is a 404
+ * (`hidden` — another org's job matched — also reaches the `authz.denied`
+ * trail), several is a 409 `AMBIGUOUS_JOB_ID` naming the tiers, since acting on
+ * the first would be a guess.
+ */
+function oneVisibleJob(
+  req: Request, res: Response, jobId: string, visible: TierJob[], hidden: boolean,
+  words: { notFound: string; ambiguous: (tiers: string) => string },
+): ({ jobId: string } & TierJob) | null {
+  if (visible.length === 0) {
+    if (hidden) recordAuthzDenial(req, 'job-owned-by-caller-org');
+    sendError(res, 404, words.notFound, ErrorCode.NOT_FOUND);
+    return null;
+  }
+  if (visible.length > 1) {
+    const tiers = visible.map((m) => m.tier);
+    sendError(res, 409, words.ambiguous(tiers.join(', ')), ErrorCode.AMBIGUOUS_JOB_ID, { tiers });
+    return null;
+  }
+  return { jobId, ...visible[0]! };
+}
+
 /**
  * The ONE failed build `POST /failed/:jobId/retry` and `DELETE /failed/:jobId`
- * act on, or null once the refusal has been sent.
- *
- * Optional `?tier=` qualifier: BullMQ ids are minted PER tier queue, so a bare
- * id can name a different build in each. The qualifier pins the lookup to one
- * queue; an unknown tier is a caller error (400), not a miss.
+ * act on, or null once the refusal has been sent ({@link jobTargetOf},
+ * {@link oneVisibleJob}).
  *
  * Tenant isolation: callers other than system-org queue operators reach only
  * their own org's jobs. The lookup itself is SCOPED to the caller's org (the
@@ -306,54 +350,27 @@ const jobBelongsToOrg = (
  * sits in a later tier), and the action then runs on exactly the job found
  * here, never a fresh lookup by bare id. Another org's job answers exactly like
  * a missing one: ids are sequential, so a distinct 403 would let a tenant
- * enumerate which exist. The denial still reaches the `authz.denied` trail.
- *
- * Several tier queues holding a visible failed job with this bare id is a 409
- * `AMBIGUOUS_JOB_ID` naming the tiers: acting on the first would be a guess.
+ * enumerate which exist.
  */
 async function resolveFailedJob(
   req: Request,
   res: Response,
   orgId: string,
   verb: 'retry' | 'dismiss',
-): Promise<{ jobId: string; job: Job<PluginBuildJobData>; tier: PlanTier } | null> {
-  const jobId = getParam(req.params, 'jobId');
-  if (!jobId) {
-    sendError(res, 400, 'Job ID is required', ErrorCode.MISSING_REQUIRED_FIELD);
-    return null;
-  }
-
-  const rawTier = (req.query as Record<string, unknown> | undefined)?.tier;
-  let tier: PlanTier | undefined;
-  if (rawTier !== undefined) {
-    if (typeof rawTier !== 'string' || !(VALID_TIERS as readonly string[]).includes(rawTier)) {
-      sendError(res, 400, `Invalid tier: expected one of ${VALID_TIERS.join(', ')}`, ErrorCode.VALIDATION_ERROR);
-      return null;
-    }
-    tier = rawTier as PlanTier;
-  }
-
+): Promise<({ jobId: string } & TierJob) | null> {
+  const target = jobTargetOf(req, res);
+  if (!target) return null;
+  const { jobId, tier } = target;
   const scoped = !seesEveryOrg(req);
   const matches = await findFailedJobs(jobId, {
     ...(scoped ? { belongsTo: (data: PluginBuildJobData | undefined) => jobBelongsToOrg(data, orgId) } : {}),
     ...(tier ? { tier } : {}),
   });
-  if (matches.length === 0) {
-    if (scoped && (await findFailedJobs(jobId, tier ? { tier } : {})).length > 0) recordAuthzDenial(req, 'job-owned-by-caller-org');
-    sendError(res, 404, `Failed job ${jobId} not found`, ErrorCode.NOT_FOUND);
-    return null;
-  }
-  if (matches.length > 1) {
-    const tiers = matches.map((m) => m.tier);
-    sendError(
-      res, 409,
-      `Job id ${jobId} matches failed jobs in several tier queues (${tiers.join(', ')}); ${verb} from the queue view with a tier-qualified id (?tier=<tier>)`,
-      'AMBIGUOUS_JOB_ID',
-      { tiers },
-    );
-    return null;
-  }
-  return { jobId, job: matches[0]!.job, tier: matches[0]!.tier };
+  const hidden = matches.length === 0 && scoped && (await findFailedJobs(jobId, tier ? { tier } : {})).length > 0;
+  return oneVisibleJob(req, res, jobId, matches, hidden, {
+    notFound: `Failed job ${jobId} not found`,
+    ambiguous: (tiers) => `Job id ${jobId} matches failed jobs in several tier queues (${tiers}); ${verb} from the queue view with a tier-qualified id (?tier=<tier>)`,
+  });
 }
 
 /** A build job (not a remediation, which owns no slot and is not the org's to cancel). */
@@ -365,44 +382,27 @@ const isRunningState = (state: string): boolean => (RUNNING_JOB_STATES as readon
 
 /**
  * The ONE live-or-finished build `POST /:jobId/cancel` acts on, or null once
- * the refusal has been sent. Same `?tier=` qualifier, tenant scoping (another
- * org's job answers 404 like a missing one) and `AMBIGUOUS_JOB_ID` rule as
- * {@link resolveFailedJob}.
+ * the refusal has been sent. Same `?tier=` qualifier, tenant scoping and
+ * `AMBIGUOUS_JOB_ID` rule as {@link resolveFailedJob}.
  */
 async function resolveBuildJob(
   req: Request,
   res: Response,
   orgId: string,
-): Promise<{ jobId: string; job: Job<PluginBuildJobData>; tier: PlanTier } | null> {
-  const jobId = getParam(req.params, 'jobId');
-  if (!jobId) {
-    sendError(res, 400, 'Job ID is required', ErrorCode.MISSING_REQUIRED_FIELD);
-    return null;
-  }
-  const rawTier = (req.query as Record<string, unknown> | undefined)?.tier;
-  if (rawTier !== undefined && (typeof rawTier !== 'string' || !(VALID_TIERS as readonly string[]).includes(rawTier))) {
-    sendError(res, 400, `Invalid tier: expected one of ${VALID_TIERS.join(', ')}`, ErrorCode.VALIDATION_ERROR);
-    return null;
-  }
-  const tiers = getAllTierQueues().filter(({ tier }) => rawTier === undefined || tier === rawTier);
-  const found = (await Promise.all(tiers.map(async ({ tier, queue }) => {
-    const job = await queue.getJob(jobId);
-    return job && isBuildJob(job) ? { tier, job } : null;
-  }))).filter((m): m is { tier: PlanTier; job: Job<PluginBuildJobData> } => m !== null);
+): Promise<({ jobId: string } & TierJob) | null> {
+  const target = jobTargetOf(req, res);
+  if (!target) return null;
+  const { jobId, tier } = target;
+  const tiers = getAllTierQueues().filter((q) => tier === undefined || q.tier === tier);
+  const found = (await Promise.all(tiers.map(async (q) => {
+    const job = await q.queue.getJob(jobId);
+    return job && isBuildJob(job) ? { tier: q.tier, job } : null;
+  }))).filter((m): m is TierJob => m !== null);
   const visible = seesEveryOrg(req) ? found : found.filter(({ job }) => jobBelongsToOrg(job.data, orgId));
-  if (visible.length === 0) {
-    if (found.length > 0) recordAuthzDenial(req, 'job-owned-by-caller-org');
-    sendError(res, 404, `Build job ${jobId} not found`, ErrorCode.NOT_FOUND);
-    return null;
-  }
-  if (visible.length > 1) {
-    const ambiguous = visible.map((m) => m.tier);
-    sendError(res, 409,
-      `Job id ${jobId} matches builds in several tier queues (${ambiguous.join(', ')}); cancel with a tier-qualified id (?tier=<tier>)`,
-      'AMBIGUOUS_JOB_ID', { tiers: ambiguous });
-    return null;
-  }
-  return { jobId, job: visible[0]!.job, tier: visible[0]!.tier };
+  return oneVisibleJob(req, res, jobId, visible, visible.length === 0 && found.length > 0, {
+    notFound: `Build job ${jobId} not found`,
+    ambiguous: (list) => `Job id ${jobId} matches builds in several tier queues (${list}); cancel with a tier-qualified id (?tier=<tier>)`,
+  });
 }
 
 /**
@@ -705,7 +705,7 @@ export function createQueueStatusRoutes(quotaService: QuotaService): Router {
         outcome = 'removed';
       } catch (err) {
         // It started (its lock is held) between the read and the remove.
-        ctx.log('INFO', 'Queued build could not be removed; it may have started', { jobId, error: (err as Error).message });
+        ctx.log('INFO', 'Queued build could not be removed; it may have started', { jobId, error: errorMessage(err) });
         state = await job.getState();
       }
     }

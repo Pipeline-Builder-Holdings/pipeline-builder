@@ -9,6 +9,7 @@ import { Textarea } from '@/components/ui/Textarea';
 import { useToast } from '@/components/ui/Toast';
 import { useMutation } from '@/hooks/useMutation';
 import api from '@/lib/api';
+import { ApiError } from '@/lib/api/errors';
 import type { PluginSummary } from '@/lib/api/domains/plugins';
 import { formatError } from '@/lib/constants';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
@@ -45,11 +46,24 @@ export function ToolchainManagedNote({ canOperateToolchain }: { canOperateToolch
   );
 }
 
-const COPY: Record<PluginLifecycleAction, { title: string; confirm: string; done: string; failed: string }> = {
-  deprecate: { title: 'Deprecate version', confirm: 'Deprecate', done: 'Version deprecated', failed: 'Failed to deprecate version' },
+/** Each action's wording; `text` is its free-text field (none for clearing a deprecation). */
+const COPY: Record<PluginLifecycleAction, {
+  title: string; confirm: string; done: string; failed: string;
+  text?: { label: string; placeholder: string };
+}> = {
+  deprecate: {
+    title: 'Deprecate version', confirm: 'Deprecate', done: 'Version deprecated', failed: 'Failed to deprecate version',
+    text: { label: 'Message for users (optional)', placeholder: 'e.g. Use 2.x — 1.x is no longer maintained' },
+  },
   undeprecate: { title: 'Clear deprecation', confirm: 'Clear deprecation', done: 'Deprecation cleared', failed: 'Failed to clear deprecation' },
-  yank: { title: 'Yank version', confirm: 'Yank', done: 'Version yanked', failed: 'Failed to yank version' },
-  unyank: { title: 'Unyank version', confirm: 'Unyank', done: 'Version unyanked', failed: 'Failed to unyank version' },
+  yank: {
+    title: 'Yank version', confirm: 'Yank', done: 'Version yanked', failed: 'Failed to yank version',
+    text: { label: 'Reason', placeholder: 'e.g. Leaks credentials in build logs; use 1.2.1' },
+  },
+  unyank: {
+    title: 'Unyank version', confirm: 'Unyank', done: 'Version unyanked', failed: 'Failed to unyank version',
+    text: { label: 'Reason (optional, kept in the audit trail)', placeholder: 'e.g. Yanked by mistake' },
+  },
 };
 
 /**
@@ -58,7 +72,7 @@ const COPY: Record<PluginLifecycleAction, { title: string; confirm: string; done
  * someone else already unyanked just needs a refresh.
  */
 function unyankError(err: unknown): string | null {
-  const code = (err as { code?: string } | null)?.code;
+  const code = err instanceof ApiError ? err.code : undefined;
   if (code === 'PLUGIN_VERSION_FROZEN') {
     return 'This version is published to the ecosystem — request the unyank from its ecosystem listing instead.';
   }
@@ -96,16 +110,12 @@ export function PluginLifecycleModal({ plugin, action, onClose, onDone, canOpera
         const res = await api.yankPlugin(plugin.id, trimmed);
         const promoted = res.data?.promotedDefault;
         toast.success(promoted ? `${copy.done}; ${plugin.name}@${promoted.version} is now the default` : copy.done);
-      } else if (action === 'unyank') {
-        await api.unyankPlugin(plugin.id, trimmed || undefined);
-        toast.success(copy.done);
-      } else if (action === 'deprecate') {
-        await api.deprecatePlugin(plugin.id, trimmed ? { deprecated: true, message: trimmed } : { deprecated: true });
-        toast.success(copy.done);
-      } else {
-        await api.deprecatePlugin(plugin.id, { deprecated: false });
-        toast.success(copy.done);
+        return;
       }
+      if (action === 'unyank') await api.unyankPlugin(plugin.id, trimmed || undefined);
+      else if (action === 'deprecate') await api.deprecatePlugin(plugin.id, trimmed ? { deprecated: true, message: trimmed } : { deprecated: true });
+      else await api.deprecatePlugin(plugin.id, { deprecated: false });
+      toast.success(copy.done);
     },
     scopeKey: plugin.id,
     formatError: (err) => (action === 'unyank' ? unyankError(err) : null) ?? formatError(err, copy.failed),
@@ -168,22 +178,17 @@ export function PluginLifecycleModal({ plugin, action, onClose, onDone, canOpera
           separately if you want it back.
         </p>
       )}
-      {action !== 'undeprecate' && (
-        <FormField
-          label={action === 'yank' ? 'Reason' : action === 'unyank' ? 'Reason (optional, kept in the audit trail)' : 'Message for users (optional)'}
-          required={action === 'yank'}
-          error={error ?? undefined}
-        >
+      {copy.text ? (
+        <FormField label={copy.text.label} required={action === 'yank'} error={error ?? undefined}>
           <Textarea
             rows={3}
             maxLength={LIFECYCLE_TEXT_MAX}
             value={text}
             onChange={(e) => setText(e.target.value)}
-            placeholder={action === 'yank' ? 'e.g. Leaks credentials in build logs; use 1.2.1' : action === 'unyank' ? 'e.g. Yanked by mistake' : 'e.g. Use 2.x — 1.x is no longer maintained'}
+            placeholder={copy.text.placeholder}
           />
         </FormField>
-      )}
-      {action === 'undeprecate' && <ErrorAlert message={error} />}
+      ) : <ErrorAlert message={error} />}
     </ConfirmDialog>
   );
 }

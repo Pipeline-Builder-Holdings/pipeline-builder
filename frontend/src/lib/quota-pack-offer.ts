@@ -79,5 +79,5 @@ export function packForQuota(
 }
 
 function priceFor(b: Bundle, interval: BillingInterval): number {
-  return interval === 'annual' ? b.prices.annual : b.prices.monthly;
+  return b.prices[interval];
 }

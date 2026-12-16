@@ -129,7 +129,7 @@ export function DoraTab({ filters, enabled, canMark, markReadOnly = false, onSta
           scoped pipeline. Only rendered once a pipeline is scoped, so the default
           view isn't cluttered by a lonely "select a pipeline" empty card. */}
       {pipelineId && (
-        <BuildHealthPanel loading={loading} buildHealth={data.buildHealth} pipelineSelected />
+        <BuildHealthPanel loading={loading} buildHealth={data.buildHealth} />
       )}
     </>
   );

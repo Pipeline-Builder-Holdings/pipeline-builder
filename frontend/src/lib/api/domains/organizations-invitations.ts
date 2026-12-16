@@ -3,7 +3,7 @@
 
 import type { ApiCore } from '../core';
 import { buildQuery } from '../util';
-import type { ApiResponse, Invitation, InvitationDelivery } from '@/types';
+import type { ApiResponse, Invitation, InvitationDelivery, InvitationStatus } from '@/types';
 import type { OrgRole } from '@pipeline-builder/api-core/wire-vocabulary';
 
 /**
@@ -33,7 +33,7 @@ export function organizationInvitationsApi(core: ApiCore) {
       return core.request<ApiResponse<{ invitation: {
         email: string;
         role: OrgRole;
-        status: 'pending' | 'accepted' | 'expired' | 'revoked';
+        status: InvitationStatus;
         expiresAt: string;
         organization: { _id: string; name: string; slug?: string } | null;
         invitedBy: { _id: string; username?: string } | null;

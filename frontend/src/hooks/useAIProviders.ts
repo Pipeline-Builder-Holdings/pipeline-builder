@@ -16,6 +16,7 @@ import {
 } from '@/lib/ai-constants';
 import api from '@/lib/api';
 import { useFetch } from '@/hooks/useFetch';
+import { DAY_MS } from '@/lib/relative-time';
 
 const NO_PROVIDERS: AIProviderInfo[] = [];
 const NO_REGIONS: readonly string[] = [];
@@ -186,7 +187,7 @@ function nextWindowEdgeMs(window: PlatformModelWindow | undefined, now: number):
   if (!Number.isFinite(target)) return null;
   const delay = target - now + 250;
   // setTimeout overflows past 2^31-1 ms; a far edge is re-scheduled on the way.
-  return Math.min(delay > 0 ? delay : 5_000, 24 * 60 * 60 * 1000);
+  return Math.min(delay > 0 ? delay : 5_000, DAY_MS);
 }
 
 /** What is missing before a request can be sent, or null when complete. */

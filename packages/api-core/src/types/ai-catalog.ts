@@ -82,7 +82,7 @@ const BEDROCK_GEOGRAPHY_REGIONS = {
  * Platform model is NOT here: it is deployment-defined (see
  * {@link PLATFORM_PROVIDER_IDS}).
  */
-export const AI_PROVIDER_CATALOG: Record<string, AIProviderInfo> = {
+const BYOK_PROVIDERS = {
   anthropic: {
     id: 'anthropic',
     name: 'Anthropic',
@@ -134,7 +134,13 @@ export const AI_PROVIDER_CATALOG: Record<string, AIProviderInfo> = {
       { id: 'amazon.nova-pro-v1:0', name: 'Amazon Nova Pro', profiles: geoProfiles('amazon.nova-pro-v1:0', ['us']) },
     ],
   },
-};
+} satisfies Record<string, AIProviderInfo>;
+
+/** A provider id an organization (or a user) can bring its own key for: a {@link AI_PROVIDER_CATALOG} key. */
+export type AIKeyProviderId = keyof typeof BYOK_PROVIDERS;
+
+/** {@link BYOK_PROVIDERS}, readable by any provider id a request names (an unknown one reads undefined). */
+export const AI_PROVIDER_CATALOG: Readonly<Record<string, AIProviderInfo>> = BYOK_PROVIDERS;
 
 /**
  * Provider ids an organization (or a user) can bring its own key for: the whole
@@ -143,18 +149,27 @@ export const AI_PROVIDER_CATALOG: Record<string, AIProviderInfo> = {
  * storage and re-encryption, `GET /internal/ai/keys/:orgId/:provider`, and
  * org-aware model selection.
  */
-export const AI_KEY_PROVIDER_IDS: readonly string[] = Object.keys(AI_PROVIDER_CATALOG);
+export const AI_KEY_PROVIDER_IDS = Object.keys(BYOK_PROVIDERS) as readonly AIKeyProviderId[];
+
+/** True for a provider id an organization can bring its own key for ({@link AI_KEY_PROVIDER_IDS}). */
+export function isAIKeyProviderId(id: string): id is AIKeyProviderId {
+  return Object.hasOwn(BYOK_PROVIDERS, id);
+}
+
+/** The BYOK Bedrock catalog entry of `modelId`, or undefined. */
+function bedrockModel(modelId: string) {
+  return AI_PROVIDER_CATALOG[AMAZON_BEDROCK_PROVIDER_ID]!.models.find((m) => m.id === modelId);
+}
 
 /** The inference profile of BYOK Bedrock `modelId` in `region`, or undefined when the catalog does not offer that pair. */
 export function bedrockProfileFor(modelId: string, region: string): string | undefined {
-  const model = AI_PROVIDER_CATALOG[AMAZON_BEDROCK_PROVIDER_ID]!.models.find((m) => m.id === modelId);
+  const model = bedrockModel(modelId);
   return model?.profiles && Object.hasOwn(model.profiles, region) ? model.profiles[region] : undefined;
 }
 
 /** The regions BYOK Bedrock `modelId` is offered in (sorted); empty for an unknown model. */
 export function bedrockModelRegions(modelId: string): string[] {
-  const model = AI_PROVIDER_CATALOG[AMAZON_BEDROCK_PROVIDER_ID]!.models.find((m) => m.id === modelId);
-  return Object.keys(model?.profiles ?? {}).sort();
+  return Object.keys(bedrockModel(modelId)?.profiles ?? {}).sort();
 }
 
 /** Every region BYOK Bedrock is offered in, derived from the catalog (sorted, unique). */

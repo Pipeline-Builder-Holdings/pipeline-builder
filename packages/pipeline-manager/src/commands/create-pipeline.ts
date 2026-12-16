@@ -254,10 +254,9 @@ function printDiff(diff: StructureDiff): void {
 /**
  * `--dry-run`: ask the server to run every create-time check and print the result.
  *
- * This used to print the request body and a green "✓ Validation complete", having
- * validated nothing server-side — so a config that a compliance rule, a plugin
- * contract or an exhausted quota would reject reported success. Nothing about a
- * payload echo is a validation.
+ * Server-side, because only the server knows what a compliance rule, a plugin
+ * contract or an exhausted quota would reject: a local payload echo validates
+ * nothing.
  *
  * THROWS when the config is invalid, so `--dry-run` exits non-zero and a CI step
  * that runs it fails instead of passing on a printed error.

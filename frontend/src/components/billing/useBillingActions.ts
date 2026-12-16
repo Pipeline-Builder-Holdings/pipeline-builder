@@ -52,8 +52,8 @@ interface UseBillingActionsOptions {
  *
  * They share one `actionLoading` signal and one post-mutation reload, which is
  * why they move together. Each write is a `useMutation`, so a double click
- * reaches the provider once — these are purchases, and two clicks in one frame
- * used to start two subscriptions or two Checkout sessions.
+ * reaches the provider once — these are purchases, so two clicks in one frame
+ * must not start two subscriptions or two Checkout sessions.
  */
 export function useBillingActions({
   subscription, plans, bundles, billingInterval, billingProvider, onReload, changeTab,

@@ -5,7 +5,7 @@
  * The remediation engine: Stage 1 (rebuild on a freshly pulled base) and Stage
  * 2 (library remediation by package type), each verified, producing at most ONE
  * candidate image for the version and the account of what it cleared and what
- * is left for the owner (plan "End-to-end flow", "Stage 1", "Stage 2").
+ * is left for the owner.
  *
  * Side-effect free apart from its ports (builds push candidate images; every
  * candidate not selected is discarded before returning). The job
@@ -66,7 +66,7 @@ import type { PluginRecordData } from '../../helpers/plugin-helpers.js';
 const logger = createLogger('plugin-remediation-engine');
 
 /** The flagged version, as the engine needs it. */
-export interface FromVersion {
+interface FromVersion {
   id: string;
   name: string;
   version: string;

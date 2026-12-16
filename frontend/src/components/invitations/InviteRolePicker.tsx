@@ -7,6 +7,7 @@ import { Checkbox } from '@/components/ui/Checkbox';
 import { useFetch } from '@/hooks/useFetch';
 import api from '@/lib/api';
 import type { OrganizationRole } from '@/types';
+import { ROLES_HREF } from '@/lib/tabbed-pages';
 
 interface InviteRolePickerProps {
   /** The org the invitation targets — Roles are org-scoped. */
@@ -20,14 +21,10 @@ interface InviteRolePickerProps {
 /**
  * Pick the Roles an invitation grants on acceptance.
  *
- * THE GAP THIS CLOSES. An invitation used to carry only the coarse
- * `admin | member` word, so onboarding anyone into a job — Developer, Billing
- * Manager, Security Officer — meant one of two bad shapes: invite them as ADMIN
- * (every org-assignable permission, `roles:manage` and `org_kms:write`
- * included) and demote afterwards, or invite as member and remember to assign
- * the Role later. The first hands over the keys; the second leaves a window
- * where they can do nothing. The user-admin API has taken `roleIds` all along —
- * the invitation was the path that had not.
+ * With it, onboarding someone into a job (Developer, Billing Manager, Security Officer)
+ * needs neither an ADMIN invitation demoted afterwards (which hands over
+ * `roles:manage` and `org_kms:write` meanwhile) nor a member invitation with
+ * the Role remembered later.
  *
  * WHAT IS NOT OFFERED. The **Super Admin** Role: granting the platform flag
  * goes through a step-up earned by a second factor, and an invitation is a
@@ -69,7 +66,7 @@ export function InviteRolePicker({ orgId, value, onChange, disabled }: InviteRol
       <legend className="label">Roles <span className="font-normal text-fg-subtle">(optional)</span></legend>
       <p className="mb-2 text-xs text-fg-muted">
         Assigned when they accept, so they can work on day one. Fine-grained permissions come from{' '}
-        <Link href="/dashboard/members?tab=roles" className="action-link">Roles</Link> — pick one here instead of
+        <Link href={ROLES_HREF} className="action-link">Roles</Link> — pick one here instead of
         granting admin and demoting later.
       </p>
       <div className="max-h-40 space-y-1 overflow-y-auto rounded-lg border border-default p-2">

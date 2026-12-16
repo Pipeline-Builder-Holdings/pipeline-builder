@@ -40,7 +40,7 @@ import { toOrgId } from '../helpers/org-id.js';
 import { Organization, UserTotp } from '../models/index.js';
 import OrgIdpConfig from '../models/org-idp-config.js';
 import SamlSpKey from '../models/saml-sp-key.js';
-import { unwrapEncrypted, wrapEncrypted } from '../utils/secret-blob.js';
+import { secretOpens, unwrapEncrypted, wrapEncrypted } from '../utils/secret-blob.js';
 
 const logger = createLogger('secret-reencrypt');
 
@@ -99,20 +99,6 @@ export async function captureOrgSecrets(orgId: string): Promise<CapturedSecrets>
   }
 
   return captured;
-}
-
-/**
- * Whether one stored secret blob decrypts for `orgId` under the provider active
- * now. Never throws for a decrypt failure and never exposes the plaintext: the
- * cheap "is it readable" check the AI-config view and the KMS verification share.
- */
-export async function secretOpens(raw: string, orgId: string, field: string): Promise<boolean> {
-  try {
-    await unwrapEncrypted(raw, orgId, field);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 /**

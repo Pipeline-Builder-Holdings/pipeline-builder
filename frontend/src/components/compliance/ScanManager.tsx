@@ -15,12 +15,23 @@ import { DataTable, type Column } from '@/components/ui/DataTable';
 import { useServerPagination } from '@/hooks/useServerPagination';
 import { useMutation } from '@/hooks/useMutation';
 import type { ComplianceScan } from '@/types/compliance';
-import type { ComplianceScanTrigger } from '@pipeline-builder/api-core/wire-vocabulary';
+import { COMPLIANCE_SCAN_TRIGGERS, type ComplianceScanTrigger } from '@pipeline-builder/api-core/wire-vocabulary';
 import { SCAN_STATUS_CONFIG as STATUS_CONFIG, RULE_TARGET_IDS, RULE_TARGET_LABELS, SCAN_STATUS_IDS } from '@/lib/compliance-styles';
 import { formatDateTime } from '@/lib/format';
 import { LoadingSpinner } from '@/components/ui/Loading';
 import { RetryError } from '@/components/ui/RetryError';
 import { formatError } from '@/lib/constants';
+
+/** What started a scan, as the trigger filter names it. */
+const SCAN_TRIGGER_LABELS = {
+  manual: 'Manual',
+  scheduled: 'Scheduled',
+  'rule-change': 'Rule change',
+  'rule-dry-run': 'Rule dry run',
+} as const satisfies Record<ComplianceScanTrigger, string>;
+
+/** What a scan button scans. */
+type ScanScope = 'plugin' | 'pipeline' | 'all';
 
 interface ScanManagerProps {
   onViewScan?: (scanId: string) => void;
@@ -31,7 +42,7 @@ export default function ScanManager({ onViewScan, readOnly = false }: ScanManage
   const toast = useToast();
   const [targetFilter, setTargetFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
-  const [triggeredByFilter, setTriggeredByFilter] = useState('');
+  const [triggeredByFilter, setTriggeredByFilter] = useState<ComplianceScanTrigger | ''>('');
   // A running or queued scan awaiting the "stop it?" confirmation.
   const [cancelTarget, setCancelTarget] = useState<ComplianceScan | null>(null);
 
@@ -43,12 +54,12 @@ export default function ScanManager({ onViewScan, readOnly = false }: ScanManage
     setOffset,
     setLimit,
     refetch: fetchScans,
-  } = useServerPagination<ComplianceScan, { target: string; status: string; triggeredBy: string }>(
+  } = useServerPagination<ComplianceScan, { target: string; status: string; triggeredBy: ComplianceScanTrigger | '' }>(
     async ({ offset, limit, filters, signal }) => {
       const params: NonNullable<Parameters<typeof api.getScans>[0]> = { limit, offset };
       if (filters.target) params.target = filters.target;
       if (filters.status) params.status = filters.status;
-      if (filters.triggeredBy) params.triggeredBy = filters.triggeredBy as ComplianceScanTrigger;
+      if (filters.triggeredBy) params.triggeredBy = filters.triggeredBy;
       const res = await api.getScans(params, { signal });
       // A refused read is an error, not "No scans found".
       if (!res.success || !res.data) throw new Error(res.message || 'Failed to load scans');
@@ -63,7 +74,7 @@ export default function ScanManager({ onViewScan, readOnly = false }: ScanManage
   );
 
   const triggerM = useMutation({
-    fn: (target: 'plugin' | 'pipeline' | 'all', dryRun: boolean) =>
+    fn: (target: ScanScope, dryRun: boolean) =>
       api.triggerScan(target, dryRun ? { dryRun: true } : undefined),
     errorFallback: 'Failed to trigger scan',
     toast: { error: true },
@@ -73,7 +84,7 @@ export default function ScanManager({ onViewScan, readOnly = false }: ScanManage
     },
   });
   const triggering = triggerM.pending;
-  const handleTrigger = (target: 'plugin' | 'pipeline' | 'all', dryRun = false) => triggerM.run(target, dryRun);
+  const handleTrigger = (target: ScanScope, dryRun = false) => triggerM.run(target, dryRun);
 
   const cancelM = useMutation({
     fn: (scan: ComplianceScan) => api.cancelScan(scan.id),
@@ -197,12 +208,9 @@ export default function ScanManager({ onViewScan, readOnly = false }: ScanManage
           <option value="">All statuses</option>
           {SCAN_STATUS_IDS.map((st) => <option key={st} value={st}>{STATUS_CONFIG[st].label}</option>)}
         </FilterSelect>
-        <FilterSelect value={triggeredByFilter} onChange={e => setTriggeredByFilter(e.target.value)} aria-label="Filter scans by trigger">
+        <FilterSelect value={triggeredByFilter} onChange={e => setTriggeredByFilter(e.target.value as ComplianceScanTrigger | '')} aria-label="Filter scans by trigger">
           <option value="">All triggers</option>
-          <option value="manual">Manual</option>
-          <option value="scheduled">Scheduled</option>
-          <option value="rule-change">Rule change</option>
-          <option value="rule-dry-run">Rule dry run</option>
+          {COMPLIANCE_SCAN_TRIGGERS.map((t) => <option key={t} value={t}>{SCAN_TRIGGER_LABELS[t]}</option>)}
         </FilterSelect>
       </div>
 

@@ -47,7 +47,7 @@ import { tierAllowsTeams, seatRemedy } from '@pipeline-builder/api-core/tier-lim
 import { seatRemedyLabel, seatsAtCapacity } from '@/lib/tiers';
 import type { OrganizationMember } from '@/types';
 import { formatError } from '@/lib/constants';
-import { BILLING_HREF, INVITATIONS_HREF } from '@/lib/tabbed-pages';
+import { USAGE_BILLING_HREF, INVITATIONS_HREF } from '@/lib/tabbed-pages';
 
 // Loaded on first render, as its own chunk.
 const TeamsCard = dynamic(() => import('@/components/teams/TeamsCard').then((mod) => mod.TeamsCard), { loading: PanelLoading });
@@ -55,6 +55,13 @@ const TeamMemberAccess = dynamic(() => import('@/components/members/TeamMemberAc
 const AddMemberModal = dynamic(() => import('@/components/members/AddMemberModal').then((mod) => mod.AddMemberModal), { ssr: false, loading: () => null });
 const CreateOrgModal = dynamic(() => import('@/components/members/CreateOrgModal').then((mod) => mod.CreateOrgModal), { ssr: false, loading: () => null });
 const RequestMfaResetModal = dynamic(() => import('@/components/members/RequestMfaResetModal').then((mod) => mod.RequestMfaResetModal), { ssr: false, loading: () => null });
+
+/**
+ * Maps a sortable DataTable column id to the backend `sortBy` whitelist key.
+ * `username`/`role`/`status` map through; the "Joined" column orders by the
+ * membership `joinedAt`.
+ */
+const MEMBER_SORT_MAP = { username: 'username', role: 'role', status: 'status', joined: 'joinedAt' } as const;
 
 /** Ties the disabled Create Team button to the sentence that says why. */
 const CREATE_TEAM_REASON_ID = 'create-team-blocked-reason';
@@ -72,8 +79,7 @@ export default function MembersTab({ view = 'members' }: { view?: 'members' | 't
   // read-only-aware (false under read-only impersonation) — use it for the WRITE
   // controls. For READ visibility (the roster fetch) use the raw permission so a
   // read-only "view-as" session can still SEE the roster (the backend permits
-  // GETs under impersonation); gating the fetch on the mutation-aware `can()`
-  // left the page permanently empty during an investigation.
+  // GETs under impersonation).
   //
   // Every member/team/Role WRITE also rides platform's `canManageOrgScope`,
   // which refuses the system org to anyone but a super admin
@@ -131,10 +137,6 @@ export default function MembersTab({ view = 'members' }: { view?: 'members' | 't
     // team's roster edit, a role change) re-reads the roster.
     tags: [queryTags.orgMembers(orgId)],
   });
-  // Maps a sortable DataTable column id to the backend `sortBy` whitelist key.
-  // `username`/`role`/`status` map through; the "Joined" column orders by the
-  // membership `joinedAt`.
-  const MEMBER_SORT_MAP: Record<string, string> = { username: 'username', role: 'role', status: 'status', joined: 'joinedAt' };
   const members = list.data;
 
   /**
@@ -316,6 +318,13 @@ export default function MembersTab({ view = 'members' }: { view?: 'members' | 't
   // find it), and disabled — with the reason in view, not only in a tooltip —
   // when the root's tier can't parent teams.
   const canCreateTeamHere = activeOrgIsRoot && canOrgSettings;
+  // The Teams list renders while there are live teams, or deleted ones still restorable.
+  const showTeamsList = (hasChildOrgs && teams.length > 0) || (canOrgSettings && deletedTeams.length > 0);
+  const openAddToTeam = (team: { orgId: string; orgName: string }) => {
+    setTeamMemberEmail('');
+    teamAddForm.reset();
+    setAddToTeam(team);
+  };
   const openCreateTeam = () => setCreateOrgOpen(true);
   const createTeamBlockedReason = activeOrgCanHaveTeams ? undefined : `Teams need a ${TEAM_PLAN_NAMES} plan.`;
 
@@ -374,7 +383,7 @@ export default function MembersTab({ view = 'members' }: { view?: 'members' | 't
                 <p id={CREATE_TEAM_REASON_ID} className="text-2xs text-fg-muted text-right max-w-[16rem]">
                   {createTeamBlockedReason}{' '}
                   {canManageBilling ? (
-                    <Link href={BILLING_HREF} className="action-link underline">Upgrade this organization</Link>
+                    <Link href={USAGE_BILLING_HREF} className="action-link underline">Upgrade this organization</Link>
                   ) : 'Ask an owner to upgrade this organization'}{' '}to create teams.
                 </p>
               )}
@@ -413,7 +422,7 @@ export default function MembersTab({ view = 'members' }: { view?: 'members' | 't
               remedy ? (
                 <> — at capacity; remove a member or{' '}
                   {canManageBilling ? (
-                    <Link href={BILLING_HREF} className="action-link font-medium underline">{remedy}</Link>
+                    <Link href={USAGE_BILLING_HREF} className="action-link font-medium underline">{remedy}</Link>
                   ) : remedy}{' '}to invite more</>
               ) : <> — at capacity; remove a member to invite more</>
             ) : ''}
@@ -452,7 +461,7 @@ export default function MembersTab({ view = 'members' }: { view?: 'members' | 't
             {canManageMembers && (
               <Button
                 variant="secondary"
-                onClick={() => { setTeamMemberEmail(''); teamAddForm.reset(); setAddToTeam(newTeam); }}
+                onClick={() => openAddToTeam(newTeam)}
               >
                 Add members
               </Button>
@@ -467,7 +476,7 @@ export default function MembersTab({ view = 'members' }: { view?: 'members' | 't
       {/* Teams list — the org's teams, each openable, manageable in place and
           deletable; plus the recently-deleted teams still restorable. Shown
           while there are deleted teams even when no live team remains. */}
-      {view === 'teams' && orgId && ((hasChildOrgs && teams.length > 0) || (canOrgSettings && deletedTeams.length > 0)) && (
+      {view === 'teams' && orgId && showTeamsList && (
         <TeamsCard
           parentOrgId={orgId}
           parentOrgName={activeOrg?.name}
@@ -477,14 +486,14 @@ export default function MembersTab({ view = 'members' }: { view?: 'members' | 't
           canOrgSettings={canOrgSettings}
           canManageSettings={canManageTeamSettings}
           onOpen={(t) => void switchTeam(t)}
-          onAddMember={(t) => { setTeamMemberEmail(''); teamAddForm.reset(); setAddToTeam(t); }}
+          onAddMember={openAddToTeam}
           onChanged={refreshTeams}
           {...(canCreateTeamHere ? { onCreateTeam: openCreateTeam } : {})}
           {...(createTeamBlockedReason ? { createTeamDisabledReason: createTeamBlockedReason } : {})}
         />
       )}
 
-      {view === 'teams' && !teamsLoadWarning && orgId && !((hasChildOrgs && teams.length > 0) || (canOrgSettings && deletedTeams.length > 0)) && (
+      {view === 'teams' && !teamsLoadWarning && orgId && !showTeamsList && (
         <Card>
           <EmptyState
             icon={Building2}
@@ -560,8 +569,7 @@ export default function MembersTab({ view = 'members' }: { view?: 'members' | 't
         defaultSortColumn="username"
         serverSort
         onSortChange={(columnId, direction) => {
-          const field = MEMBER_SORT_MAP[columnId];
-          if (field) list.setSort(field, direction);
+          if (Object.hasOwn(MEMBER_SORT_MAP, columnId)) list.setSort(MEMBER_SORT_MAP[columnId as keyof typeof MEMBER_SORT_MAP], direction);
         }}
       />
 
@@ -575,9 +583,8 @@ export default function MembersTab({ view = 'members' }: { view?: 'members' | 't
           parent admin can't view (same org). Admins of a root org with teams only —
           the server re-checks authority on every request.
           `team_access:open` as well as the admin label: the permission is in the
-          admin and owner bundles, so this is unchanged for an ordinary admin, but
-          an org can now withhold it with a custom Role and the panel goes with
-          it rather than offering a control the route refuses. */}
+          admin and owner bundles, but an org can withhold it with a custom Role,
+          and the panel goes with it rather than offering a control the route refuses. */}
       {view === 'teams' && isAdmin && can('team_access:open') && hasChildOrgs && teams.length > 0 && user && (
         <div className="mt-6">
           <TeamMemberAccess teams={teams} currentUserId={user.id} readOnly={isReadOnly} />

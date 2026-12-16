@@ -244,7 +244,7 @@ async function setCancelAtPeriodEnd(
 export function createSubscriptionRoutes(): Router {
   const router: Router = Router();
 
-  // GET /billing/subscriptions  get current org subscription
+  // GET /billing/subscriptions — get current org subscription
 
   router.get('/subscriptions', requireAuth(AUTH_OPTS) as RequestHandler, requirePermission('billing:read') as RequestHandler, withRoute(async ({ res, orgId }) => {
     // Include trialing / past_due, not just active — a trial sub grants
@@ -263,7 +263,7 @@ export function createSubscriptionRoutes(): Router {
     });
   }));
 
-  // POST /billing/subscriptions/checkout  start a hosted Checkout to collect a
+  // POST /billing/subscriptions/checkout — start a hosted Checkout to collect a
   // card + create a PAID subscription (Stripe self-serve). Returns { url } to
   // redirect to; the local subscription + entitlements are provisioned by the
   // `customer.subscription.created` webhook on completion (no cardless
@@ -305,7 +305,7 @@ export function createSubscriptionRoutes(): Router {
     return sendSuccess(res, 200, { url });
   }));
 
-  // POST /billing/subscriptions  create a new subscription
+  // POST /billing/subscriptions — create a new subscription
 
   router.post('/subscriptions', requireAuth(AUTH_OPTS) as RequestHandler, requirePermission('billing:manage') as RequestHandler, ADMIN_MFA, ROOT_ONLY, IDEMPOTENT_CREATE, audited('billing.subscription.create'), withRoute(async ({ req, res, orgId, userId }) => {
     const pre = await preflightCreate(req, res, orgId);
@@ -445,7 +445,7 @@ export function createSubscriptionRoutes(): Router {
     });
   }));
 
-  // PUT /billing/subscriptions/:id  change plan or interval
+  // PUT /billing/subscriptions/:id — change plan or interval
 
   // `billing.addon.prune` rides along: a tier upgrade auto-drops any bundle the
   // destination tier now includes (applyTierIncludedAddonPrune → finalizePrunedAddons).
@@ -680,7 +680,7 @@ export function createSubscriptionRoutes(): Router {
     });
   }));
 
-  // POST /billing/subscriptions/:id/cancel  cancel at period end
+  // POST /billing/subscriptions/:id/cancel — cancel at period end
 
   router.post('/subscriptions/:id/cancel', requireAuth(AUTH_OPTS) as RequestHandler, requirePermission('billing:manage') as RequestHandler, ADMIN_MFA, ROOT_ONLY, requireStepUp as RequestHandler, audited('billing.subscription.cancel'), withRoute(async ({ req, res, orgId, userId }) => {
     if (refuseMarketplaceManaged(res)) return;
@@ -773,7 +773,7 @@ export function createSubscriptionRoutes(): Router {
     });
   }));
 
-  // POST /billing/subscriptions/:id/reactivate  undo cancellation
+  // POST /billing/subscriptions/:id/reactivate — undo cancellation
 
   router.post('/subscriptions/:id/reactivate', requireAuth(AUTH_OPTS) as RequestHandler, requirePermission('billing:manage') as RequestHandler, ADMIN_MFA, ROOT_ONLY, audited('billing.subscription.reactivate'), withRoute(async ({ req, res, orgId, userId }) => {
     if (refuseMarketplaceManaged(res)) return;

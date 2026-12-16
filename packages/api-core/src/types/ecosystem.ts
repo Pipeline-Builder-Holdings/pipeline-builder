@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isBillingEnabled } from './plan-tiers.js';
-import { PUBLISH_REQUEST_KINDS, type PublishRequestKind } from './wire-vocabulary.js';
+import { PUBLISH_REQUEST_KIND_GATES, PUBLISH_REQUEST_KINDS, type PublishRequestKind } from './wire-vocabulary.js';
 import { envBool, envStr } from '../utils/env.js';
 
 /**
@@ -68,40 +68,6 @@ export const BUILTIN_RESERVED_HANDLES: readonly string[] = [
   // Static segments of the public directory's `/plugins/<publisher>/<name>` URL space.
   'submit', 'category',
 ];
-
-/**
- * How each publish-request kind is gated, keyed by kind — exhaustive, so a kind
- * added to `PUBLISH_REQUEST_KINDS` does not compile until it is placed here, and
- * every kind list below is DERIVED from this one table rather than transcribed
- * (a hand-copied list once left a new kind decidable in the console yet rejected
- * at the tenant's door).
- *
- * - `submit` — the tenant permission that submits it, or `null` when the system
- *   org opens it on a tenant's behalf (`moderation`, `submission`). An
- *   `advisory` request carries a security-advisory DRAFT; only the system org
- *   publishes it (approving the request) or withdraws it.
- * - `decide` — the system-org permission that decides it.
- * - `stepUp` — whether the decision requires a step-up (suspend/yank/takedown,
- *   and every `publishers:verify` decision).
- */
-const PUBLISH_REQUEST_KIND_GATES = {
-  new_listing: { submit: 'plugins:publish', decide: 'plugins:moderate', stepUp: false },
-  new_version: { submit: 'plugins:publish', decide: 'plugins:moderate', stepUp: false },
-  listing_update: { submit: 'plugins:publish', decide: 'plugins:moderate', stepUp: false },
-  yank: { submit: 'plugins:publish', decide: 'plugins:moderate', stepUp: true },
-  unpause: { submit: 'plugins:publish', decide: 'plugins:moderate', stepUp: false },
-  transfer: { submit: 'publishers:manage', decide: 'publishers:verify', stepUp: true },
-  claim: { submit: 'publishers:manage', decide: 'publishers:verify', stepUp: true },
-  profile_change: { submit: 'publishers:manage', decide: 'publishers:verify', stepUp: true },
-  advisory: { submit: 'publishers:manage', decide: 'plugins:moderate', stepUp: false },
-  verify: { submit: 'publishers:manage', decide: 'publishers:verify', stepUp: true },
-  moderation: { submit: null, decide: 'plugins:moderate', stepUp: true },
-  submission: { submit: null, decide: 'plugins:moderate', stepUp: false },
-} as const satisfies Record<PublishRequestKind, {
-  submit: 'plugins:publish' | 'publishers:manage' | null;
-  decide: 'plugins:moderate' | 'publishers:verify';
-  stepUp: boolean;
-}>;
 
 type KindGates = typeof PUBLISH_REQUEST_KIND_GATES;
 const kindsWhere = (pred: (g: KindGates[PublishRequestKind]) => boolean): PublishRequestKind[] =>

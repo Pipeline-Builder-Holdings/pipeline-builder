@@ -13,7 +13,9 @@ import {
   CommandGroup,
   FormBuilderState,
   FormNetworkConfig,
+  FormNetworkType,
   FormSecurityGroupConfig,
+  FormSecurityGroupType,
   FormPluginOptions,
   MetadataEntry,
   EnvEntry,
@@ -40,92 +42,59 @@ function assembleMetadata(entries: MetadataEntry[]): Record<string, string | boo
   return result;
 }
 
-/**
- * Converts the form's network fields into the API's typed network config object.
- * Only includes fields relevant to the selected networkType variant.
- * @param networkType - The selected variant: 'none', 'subnetIds', 'vpcId', or 'vpcLookup'.
- * @param network - The superset form network config.
- * @returns The assembled network config, or undefined if networkType is 'none'.
- */
-function assembleNetworkConfig(
-  networkType: string,
-  network: FormNetworkConfig,
-): Record<string, unknown> | undefined {
-  if (networkType === 'none') return undefined;
-
-  switch (networkType) {
-    case 'subnetIds':
-      return {
-        type: 'subnetIds',
-        options: {
-          vpcId: network.vpcId,
-          subnetIds: network.subnetIds.filter(Boolean),
-          ...(network.securityGroupIds.filter(Boolean).length > 0 && {
-            securityGroupIds: network.securityGroupIds.filter(Boolean),
-          }),
-        },
-      };
-    case 'vpcId':
-      return {
-        type: 'vpcId',
-        options: {
-          vpcId: network.vpcId,
-          ...(network.subnetType && { subnetType: network.subnetType }),
-          ...(network.availabilityZones.filter(Boolean).length > 0 && {
-            availabilityZones: network.availabilityZones.filter(Boolean),
-          }),
-          ...(network.subnetGroupName && { subnetGroupName: network.subnetGroupName }),
-          ...(network.securityGroupIds.filter(Boolean).length > 0 && {
-            securityGroupIds: network.securityGroupIds.filter(Boolean),
-          }),
-        },
-      };
-    case 'vpcLookup': {
-      const tags: Record<string, string> = {};
-      for (const tag of network.tags.filter((entry: TagEntry) => entry.key.trim())) {
-        tags[tag.key] = tag.value;
-      }
-      return {
-        type: 'vpcLookup',
-        options: {
-          tags,
-          ...(network.vpcName && { vpcName: network.vpcName }),
-          ...(network.region && { region: network.region }),
-          ...(network.subnetType && { subnetType: network.subnetType }),
-          ...(network.availabilityZones.filter(Boolean).length > 0 && {
-            availabilityZones: network.availabilityZones.filter(Boolean),
-          }),
-          ...(network.subnetGroupName && { subnetGroupName: network.subnetGroupName }),
-          ...(network.securityGroupIds.filter(Boolean).length > 0 && {
-            securityGroupIds: network.securityGroupIds.filter(Boolean),
-          }),
-        },
-      };
-    }
-    default:
-      return undefined;
-  }
+/** `{ [key]: the non-blank values }`, or nothing when every value is blank (spread into an options object). */
+function nonBlank<K extends string>(key: K, values: string[]): Partial<Record<K, string[]>> {
+  const kept = values.filter(Boolean);
+  return kept.length > 0 ? { [key]: kept } as Record<K, string[]> : {};
 }
 
+/** The API's `options` for each network variant, from the form's superset fields. */
+const NETWORK_OPTIONS = {
+  subnetIds: (network) => ({
+    vpcId: network.vpcId,
+    subnetIds: network.subnetIds.filter(Boolean),
+    ...nonBlank('securityGroupIds', network.securityGroupIds),
+  }),
+  vpcId: (network) => ({
+    vpcId: network.vpcId,
+    ...(network.subnetType && { subnetType: network.subnetType }),
+    ...nonBlank('availabilityZones', network.availabilityZones),
+    ...(network.subnetGroupName && { subnetGroupName: network.subnetGroupName }),
+    ...nonBlank('securityGroupIds', network.securityGroupIds),
+  }),
+  vpcLookup: (network) => ({
+    tags: Object.fromEntries(network.tags.filter((tag: TagEntry) => tag.key.trim()).map((tag) => [tag.key, tag.value])),
+    ...(network.vpcName && { vpcName: network.vpcName }),
+    ...(network.region && { region: network.region }),
+    ...(network.subnetType && { subnetType: network.subnetType }),
+    ...nonBlank('availabilityZones', network.availabilityZones),
+    ...(network.subnetGroupName && { subnetGroupName: network.subnetGroupName }),
+    ...nonBlank('securityGroupIds', network.securityGroupIds),
+  }),
+} satisfies Record<Exclude<FormNetworkType, 'none'>, (network: FormNetworkConfig) => Record<string, unknown>>;
+
 /**
- * Converts the form's security group fields into the API's typed security group config.
- * @param sgType - The selected variant: 'none', 'securityGroupIds', or 'securityGroupLookup'.
- * @param sg - The superset form security group config.
- * @returns The assembled security group config, or undefined if sgType is 'none'.
+ * Converts the form's network fields into the API's typed network config object.
+ * Only includes fields relevant to the selected networkType variant; undefined for `none`.
  */
-function assembleSecurityGroupConfig(
-  sgType: string,
-  sg: FormSecurityGroupConfig,
-): Record<string, unknown> | undefined {
+function assembleNetworkConfig(networkType: FormNetworkType, network: FormNetworkConfig): Record<string, unknown> | undefined {
+  if (networkType === 'none') return undefined;
+  return { type: networkType, options: NETWORK_OPTIONS[networkType](network) };
+}
+
+/** The API's `options` for each security group variant, from the form's superset fields. */
+const SECURITY_GROUP_OPTIONS = {
+  securityGroupIds: (sg) => ({ securityGroupIds: sg.securityGroupIds.filter(Boolean), mutable: sg.mutable }),
+  securityGroupLookup: (sg) => ({ securityGroupName: sg.securityGroupName, vpcId: sg.vpcId }),
+} satisfies Record<Exclude<FormSecurityGroupType, 'none'>, (sg: FormSecurityGroupConfig) => Record<string, unknown>>;
+
+/**
+ * Converts the form's security group fields into the API's typed security group
+ * config; undefined for `none`.
+ */
+function assembleSecurityGroupConfig(sgType: FormSecurityGroupType, sg: FormSecurityGroupConfig): Record<string, unknown> | undefined {
   if (sgType === 'none') return undefined;
-  switch (sgType) {
-    case 'securityGroupIds':
-      return { type: 'securityGroupIds', options: { securityGroupIds: sg.securityGroupIds.filter(Boolean), mutable: sg.mutable } };
-    case 'securityGroupLookup':
-      return { type: 'securityGroupLookup', options: { securityGroupName: sg.securityGroupName, vpcId: sg.vpcId } };
-    default:
-      return undefined;
-  }
+  return { type: sgType, options: SECURITY_GROUP_OPTIONS[sgType](sg) };
 }
 
 /**

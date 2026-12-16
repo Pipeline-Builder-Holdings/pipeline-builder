@@ -35,6 +35,7 @@ import api from '@/lib/api';
 import type { AlertDestination, AlertDestinationResponse, AlertDestinationWrite } from '@/types/observability';
 import { ALERT_CHANNEL_IDS, ALERT_CHANNEL_META, ALERT_SEVERITY_IDS, ALERT_SEVERITY_META, alertChannelMeta, alertSeverityMeta } from '@/lib/alerting';
 import { formatError } from '@/lib/constants';
+import { adminOrgHref } from '@/lib/admin-org-href';
 
 /**
  * Per-org alert destinations settings page.
@@ -157,7 +158,7 @@ export default function AlertDestinationsPage() {
       render: (d) => (
         <div className="flex items-center gap-2">
           <CopyableId value={d.orgId ?? '(unknown)'} size="sm" />
-          {d.orgId && <Link href={`/dashboard/admin/orgs/${encodeURIComponent(d.orgId)}`} className="action-link text-xs">detail</Link>}
+          {d.orgId && <Link href={adminOrgHref(d.orgId)} className="action-link text-xs">detail</Link>}
         </div>
       ),
     },

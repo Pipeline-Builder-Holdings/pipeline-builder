@@ -107,13 +107,6 @@ export function buildContentSecurityPolicy(nonce: string, { dev = false, https =
   ].join('; ');
 }
 
-/*
- * No Trusted Types (`require-trusted-types-for`), not even report-only: Next's
- * own client runtime writes to a script sink outside its `nextjs` /
- * `nextjs#bundler` policies, so every page view raised a violation. Revisit
- * when Next's runtime is Trusted-Types clean.
- */
-
 /**
  * The nonce the proxy attached to this request, for server-side code that
  * renders an inline `<script>` (`_document`, `getServerSideProps`). Undefined

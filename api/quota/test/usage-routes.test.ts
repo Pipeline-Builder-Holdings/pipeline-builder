@@ -13,6 +13,9 @@ import type { AnyFn } from '@pipeline-builder/api-core/testing';
 import { stubModule } from '@pipeline-builder/api-core/testing';
 import { apiCoreMock } from './helpers/mock-api-core.js';
 
+// The webhook signing secret is minted and encrypted by api-core for real.
+process.env.SECRET_ENCRYPTION_KEY ||= '0'.repeat(64);
+
 const queryUsage = jest.fn<AnyFn>();
 jest.unstable_mockModule('../src/services/usage-ledger.js', () => ({
   queryUsage,
@@ -55,12 +58,10 @@ jest.unstable_mockModule('../src/config.js', () => ({
 
 const recordAudit = jest.fn<AnyFn>();
 const assertSafeUrl = jest.fn<AnyFn>(async () => undefined);
-const encryptSecret = jest.fn<AnyFn>(async (plain: string) => ({ alg: 'aes-256-gcm-v1', iv: 'iv', ciphertext: `enc(${plain.length})` }));
 let sysadmin = false;
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   recordAudit,
   assertSafeUrl,
-  encryptSecret,
   isSystemAdmin: () => sysadmin,
   requireAuth: (_req: any, _res: any, next: any) => next(),
   getParam: (p: any, k: string) => p[k],

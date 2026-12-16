@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { Permission } from '@pipeline-builder/api-core/permissions';
 import { LISTING_STATES } from '@pipeline-builder/api-core/wire-vocabulary';
 import { Archive, Ban, Globe, LayoutList, RotateCcw, ShieldAlert, Stamp } from 'lucide-react';
@@ -33,17 +33,72 @@ interface Props {
   can: (permission: Permission) => boolean;
 }
 
-type SettableState = 'listed' | 'unmaintained' | 'suspended';
+/** The states a moderator sets directly (`transferred` is the transfer flow's). */
+const SETTABLE_STATES = ['listed', 'unmaintained', 'suspended'] as const satisfies readonly ListingState[];
+type SettableState = (typeof SETTABLE_STATES)[number];
+
+/** The states a listing can be moved to from `current`. A suspension is lifted
+ *  only by the two-person relist, so a suspended listing is never offered a
+ *  direct move to `unmaintained` (which would lift it single-handed). */
+const nextStates = (current: ListingState) =>
+  SETTABLE_STATES.filter((s) => s !== current && !(current === 'suspended' && s === 'unmaintained'));
+
+type VersionActionKind = 'yank' | 'unyank' | 'deprecate' | 'undeprecate';
 
 type Action =
   | { kind: 'resign' }
   | { kind: 'state'; listing: ListingView; state: SettableState }
-  | { kind: 'yank' | 'unyank' | 'deprecate' | 'undeprecate'; listing: ListingView; version: ListingVersionView };
+  | { kind: VersionActionKind; listing: ListingView; version: ListingVersionView };
 
 const STATE_ACTION_COPY: Record<SettableState, { label: string; details: string }> = {
   listed: { label: 'Relist', details: 'The listing returns to the directory.' },
   unmaintained: { label: 'Mark unmaintained', details: 'Installers see an unmaintained banner and a warning; installed versions keep resolving.' },
   suspended: { label: 'Suspend', details: 'The listing leaves the directory and its versions stop resolving for new synths.' },
+};
+
+/** A version action's dialog copy, its write and its toast. */
+const VERSION_ACTIONS: Record<VersionActionKind, {
+  title: (name: string, version: string) => string;
+  action: (ref: string, version: string) => string;
+  details: (v: ListingVersionView) => ReactNode;
+  reasonLabel?: string;
+  reasonRequired?: boolean;
+  send: (listingId: string, version: string, reason: string, token?: string) => Promise<unknown>;
+  done: (name: string, version: string) => string;
+}> = {
+  yank: {
+    title: (n, v) => `Yank ${n} v${v}?`,
+    action: (ref, v) => `Yank ${ref} v${v}`,
+    details: () => <p>The version stops resolving for new synths; pinned consumers get an error naming the reason. Unyanking takes two approvers.</p>,
+    reasonLabel: 'Reason',
+    reasonRequired: true,
+    send: (id, v, reason, token) => api.yankListingVersion(id, v, reason, token),
+    done: (n, v) => `Yanked ${n} v${v}`,
+  },
+  unyank: {
+    title: (n, v) => `Request unyank of ${n} v${v}?`,
+    action: (ref, v) => `Request unyanking ${ref} v${v}`,
+    details: () => <p>Two-person action: this creates a request that a second approver must confirm.</p>,
+    reasonLabel: 'Reason',
+    reasonRequired: true,
+    send: (id, v, reason, token) => api.requestUnyankListingVersion(id, v, reason, token),
+    done: (n, v) => `Unyanking ${n} v${v} now waits for a second approver`,
+  },
+  deprecate: {
+    title: (n, v) => `Deprecate ${n} v${v}?`,
+    action: (ref, v) => `Deprecate ${ref} v${v}`,
+    details: () => <p>The version keeps resolving; every lookup of it warns with the message.</p>,
+    reasonLabel: 'Deprecation message (optional)',
+    send: (id, v, reason, token) => api.setListingVersionDeprecation(id, v, reason ? { message: reason } : {}, token),
+    done: (n, v) => `Deprecated ${n} v${v}`,
+  },
+  undeprecate: {
+    title: (n, v) => `Clear the deprecation of ${n} v${v}?`,
+    action: (ref, v) => `Clear the deprecation of ${ref} v${v}`,
+    details: (v) => (v.deprecationMessage ? <p>Current message: {v.deprecationMessage}</p> : undefined),
+    send: (id, v, _reason, token) => api.setListingVersionDeprecation(id, v, { deprecated: false }, token),
+    done: (n, v) => `Cleared the deprecation of ${n} v${v}`,
+  },
 };
 
 /** One version in the attention list, with a jump to its listing below. */
@@ -154,18 +209,10 @@ export function ListingStatePanel({ can }: Props) {
       toast.success(res.data?.request
         ? `Lifting the suspension of ${l.name} now waits for a second approver`
         : `${l.name} is now ${LISTING_STATE[action.state].label.toLowerCase()}`);
-    } else if (action.kind === 'yank') {
-      await api.yankListingVersion(l.id, action.version.version, reason, token);
-      toast.success(`Yanked ${l.name} v${action.version.version}`);
-    } else if (action.kind === 'deprecate') {
-      await api.setListingVersionDeprecation(l.id, action.version.version, reason ? { message: reason } : {}, token);
-      toast.success(`Deprecated ${l.name} v${action.version.version}`);
-    } else if (action.kind === 'undeprecate') {
-      await api.setListingVersionDeprecation(l.id, action.version.version, { deprecated: false }, token);
-      toast.success(`Cleared the deprecation of ${l.name} v${action.version.version}`);
     } else {
-      await api.requestUnyankListingVersion(l.id, action.version.version, reason, token);
-      toast.success(`Unyanking ${l.name} v${action.version.version} now waits for a second approver`);
+      const spec = VERSION_ACTIONS[action.kind];
+      await spec.send(l.id, action.version.version, reason, token);
+      toast.success(spec.done(l.name, action.version.version));
     }
     void listingsQ.refetch();
     // A yank, deprecation or state change can take a version off the triage
@@ -234,11 +281,8 @@ export function ListingStatePanel({ can }: Props) {
                     <TrustTierBadge tier={l.publisherTier} compact />
                     <SpecBadge spec={LISTING_STATE[l.state]} />
                     {l.pausedAt && <Badge color="yellow">Paused by publisher</Badge>}
-                    {/* A moderator deciding a listing's STATE could not see
-                        what the directory currently shows for it — this panel
-                        had no public-page link at all. Present when there is a
-                        page, and saying why when there is not, so the two
-                        cases are distinguishable before acting. */}
+                    {/* What the directory shows for it: the public page when
+                        there is one, and why not when there is not. */}
                     {isInPublicDirectory(l) ? (
                       <Link
                         href={pluginPagePath(l.publisherHandle, l.name)}
@@ -254,7 +298,7 @@ export function ListingStatePanel({ can }: Props) {
                   </div>
                   {mayModerate && l.state !== 'transferred' && (
                     <div className="flex flex-wrap gap-1">
-                      {(['listed', 'unmaintained', 'suspended'] as const).filter((s) => s !== l.state).map((s) => (
+                      {nextStates(l.state).map((s) => (
                         <Button
                           key={s}
                           variant={s === 'suspended' ? 'danger-outline' : 'secondary'}
@@ -333,51 +377,22 @@ export function ListingStatePanel({ can }: Props) {
           onClose={() => setAction(null)}
         />
       )}
-      {action?.kind === 'yank' && (
-        <EcosystemActionDialog
-          title={`Yank ${action.listing.name} v${action.version.version}?`}
-          action={`Yank ${action.listing.publisherHandle}/${action.listing.name} v${action.version.version}`}
-          details={<p>The version stops resolving for new synths; pinned consumers get an error naming the reason. Unyanking takes two approvers.</p>}
-          reasonLabel="Reason"
-          reasonRequired
-          stepUp
-          onSubmit={run}
-          onClose={() => setAction(null)}
-        />
-      )}
-      {action?.kind === 'deprecate' && (
-        <EcosystemActionDialog
-          title={`Deprecate ${action.listing.name} v${action.version.version}?`}
-          action={`Deprecate ${action.listing.publisherHandle}/${action.listing.name} v${action.version.version}`}
-          details={<p>The version keeps resolving; every lookup of it warns with the message.</p>}
-          reasonLabel="Deprecation message (optional)"
-          stepUp
-          onSubmit={run}
-          onClose={() => setAction(null)}
-        />
-      )}
-      {action?.kind === 'undeprecate' && (
-        <EcosystemActionDialog
-          title={`Clear the deprecation of ${action.listing.name} v${action.version.version}?`}
-          action={`Clear the deprecation of ${action.listing.publisherHandle}/${action.listing.name} v${action.version.version}`}
-          details={action.version.deprecationMessage ? <p>Current message: {action.version.deprecationMessage}</p> : undefined}
-          stepUp
-          onSubmit={run}
-          onClose={() => setAction(null)}
-        />
-      )}
-      {action?.kind === 'unyank' && (
-        <EcosystemActionDialog
-          title={`Request unyank of ${action.listing.name} v${action.version.version}?`}
-          action={`Request unyanking ${action.listing.publisherHandle}/${action.listing.name} v${action.version.version}`}
-          details={<p>Two-person action: this creates a request that a second approver must confirm.</p>}
-          reasonLabel="Reason"
-          reasonRequired
-          stepUp
-          onSubmit={run}
-          onClose={() => setAction(null)}
-        />
-      )}
+      {action && action.kind !== 'resign' && action.kind !== 'state' && (() => {
+        const spec = VERSION_ACTIONS[action.kind];
+        const { listing: l, version: { version: v } } = action;
+        return (
+          <EcosystemActionDialog
+            title={spec.title(l.name, v)}
+            action={spec.action(`${l.publisherHandle}/${l.name}`, v)}
+            details={spec.details(action.version)}
+            reasonLabel={spec.reasonLabel}
+            reasonRequired={spec.reasonRequired}
+            stepUp
+            onSubmit={run}
+            onClose={() => setAction(null)}
+          />
+        );
+      })()}
     </SectionCard>
   );
 }

@@ -37,7 +37,7 @@ export interface RunOptions extends BuildStreamOptions {
 }
 
 /** Last-N masked build lines retained for a bounded failure summary. */
-export const BUILD_LOG_TAIL_LINES = 25;
+const BUILD_LOG_TAIL_LINES = 25;
 /** Hard cap per streamed/summarized line so a pathological line can't bloat SSE. */
 const BUILD_LOG_MAX_LINE_CHARS = 2000;
 /**

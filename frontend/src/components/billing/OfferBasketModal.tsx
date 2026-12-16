@@ -4,7 +4,7 @@
 import { Modal } from '@/components/ui/Modal';
 import { ModalFooter } from '@/components/ui/ModalFooter';
 import { useToast } from '@/components/ui/Toast';
-import { formatPrice } from './helpers';
+import { formatPrice, intervalUnit } from './helpers';
 import { useMutation } from '@/hooks/useMutation';
 import api from '@/lib/api';
 import type { AccountOffer, Bundle, BillingInterval } from '@/types';
@@ -65,8 +65,8 @@ export function OfferBasketModal({
     })
     .filter((x): x is Item => x !== null);
 
-  const per = interval === 'annual' ? 'year' : 'month';
-  const priceOf = (b: Bundle) => (interval === 'annual' ? b.prices.annual : b.prices.monthly);
+  const per = intervalUnit(interval).long;
+  const priceOf = (b: Bundle) => b.prices[interval];
   const [firstItem] = items;
   const totalCents = items.reduce((sum, i) => sum + priceOf(i.bundle) * i.added, 0);
 

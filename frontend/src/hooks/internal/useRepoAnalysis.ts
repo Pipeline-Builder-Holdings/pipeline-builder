@@ -8,11 +8,13 @@ import { useAiStreamGeneration } from '@/hooks/useAiStreamGeneration';
 import { useMutation } from '@/hooks/useMutation';
 import api from '@/lib/api';
 import { refineStream } from '@/lib/refine-draft';
+import type { StreamEvent } from '@/lib/api/client/stream';
 import { repositoryLocation, type GitProvider, type RepoVisibility, type SourceConnectionDto } from '@pipeline-builder/api-core/pipeline-source';
 import { gitUrlInputProblem, normalizeGitUrlInput } from '@/lib/git-url-input';
 import { lookupGitUrl, usableConnections } from '@/lib/source-options';
 import { useUnmountedRef } from '../useUnmountedRef';
-import type { ConnectionReadProblem, RepoReadMode, StoredTokenChoice } from '@/components/pipeline/RepoReadPrompt';
+import type { ConnectionReadProblem, RepoReadMode } from '@/components/pipeline/RepoReadPrompt';
+import { storedTokenOffered, type StoredTokenChoice } from '@/components/pipeline/stored-token';
 import { useGeneratedDraft, type DraftSnapshot, type GeneratedDraftResult } from './useGeneratedDraft';
 
 /** Analysis data returned by the backend analyzing event. */
@@ -104,11 +106,6 @@ function defaultReadMode(opts: { storedTokenAvailable: boolean; connections: num
   if (opts.storedTokenAvailable && opts.block !== 'not_inspected') return 'stored_token';
   if (opts.connections > 0) return 'connection';
   return opts.block === 'not_inspected' ? 'skip' : 'token';
-}
-
-/** Whether the stored token is a choice: a runner can read with it, or several can and one must be named. */
-export function storedTokenOffered(choice: StoredTokenChoice | null | undefined): boolean {
-  return !!choice && (choice.available || choice.reason === 'runner_choice_required');
 }
 
 /** Error code the from-URL stream answers a private or missing repository with. */
@@ -252,6 +249,16 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
     setReadModeState(defaultReadMode({ storedTokenAvailable: !!storedToken?.available, connections: readConnections.length, block: askingKind }));
   }, [askingKind, readConnections, storedToken]);
 
+  /** The stream's plugin check, sent after `done` by generation and refinement alike. */
+  const onPluginCheckEvent = useCallback((event: StreamEvent) => {
+    if (event.type === 'checking-plugins') {
+      setCheckingPlugins(true);
+    } else if (event.type === 'missing-plugins') {
+      setCheckingPlugins(false);
+      if (event.data) setMissingPlugins(event.data as MissingPluginProposal);
+    }
+  }, []);
+
   const runGenerate = useCallback(async (choice?: RepoTargetChoice) => {
     if (!gitUrl.trim()) {
       setError('Please enter a Git repository URL.');
@@ -353,13 +360,8 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
               setTarget((t) => ({ ...t, branch: a.branch ?? a.defaultBranch ?? '', subdirectory: a.subdirectory ?? '' }));
             }
             break;
-          case 'checking-plugins':
-            setCheckingPlugins(true);
-            break;
-          case 'missing-plugins':
-            setCheckingPlugins(false);
-            if (event.data) setMissingPlugins(event.data as MissingPluginProposal);
-            break;
+          default:
+            onPluginCheckEvent(event);
         }
       },
       onSettled: () => {
@@ -375,7 +377,7 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
         setKeptPrevious(true);
       },
     });
-  }, [gitUrl, requestUrl, analysis, draftGitUrl, missingPlugins, pluginStatus, target, snapshotDraft, restoreDraft, urlProblem, repoToken, repoNotAccessible, effectiveReadMode, readConnectionArn, deployTarget, ai.ready, ai.missing, ai.selectedProvider, ai.selectedModel, ai.credentials, generate, setError, resetDraft, onPartial, accept, cancelledRef]);
+  }, [gitUrl, requestUrl, analysis, draftGitUrl, missingPlugins, pluginStatus, target, snapshotDraft, restoreDraft, urlProblem, repoToken, repoNotAccessible, effectiveReadMode, readConnectionArn, deployTarget, ai.ready, ai.missing, ai.selectedProvider, ai.selectedModel, ai.credentials, generate, setError, resetDraft, onPartial, accept, cancelledRef, onPluginCheckEvent]);
 
   /**
    * Refine the draft: the instruction plus the current draft as
@@ -392,14 +394,16 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
     await generate<GeneratedDraftResult>({
       stream: (signal) => refineStream({ selectedProvider, selectedModel, credentials }, instruction.trim(), current, signal),
       cancelledRef,
-      onDone: (data) => { produced = true; accept(data, 'refine'); setBeforeRefine(before); },
+      // The refined draft's own plugin check follows `done`: the previous draft's proposal goes first.
+      onDone: (data) => { produced = true; setMissingPlugins(null); setPluginStatus(null); accept(data, 'refine'); setBeforeRefine(before); },
+      onEvent: onPluginCheckEvent,
       onSettled: () => {
         if (produced || !before) return;
         restoreDraft(before);
         setKeptPrevious(true);
       },
     });
-  }, [selectedProvider, selectedModel, credentials, aiReady, generate, cancelledRef, accept, snapshotDraft, restoreDraft]);
+  }, [selectedProvider, selectedModel, credentials, aiReady, generate, cancelledRef, accept, snapshotDraft, restoreDraft, onPluginCheckEvent]);
 
   /** Put back the draft as it was before the last refinement. */
   const undoRefine = useCallback(() => {

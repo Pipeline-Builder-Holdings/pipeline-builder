@@ -3,7 +3,7 @@
 
 import { useEffect, useState } from 'react';
 import { Wrench } from 'lucide-react';
-import { pipelineElectionAllowed, PIPELINE_REMEDIATION_ELECTIONS } from '@pipeline-builder/api-core/plugin-scan';
+import { pipelineElectionAllowed, PIPELINE_REMEDIATION_ELECTIONS, type PluginRemediationRollout } from '@pipeline-builder/api-core/plugin-scan';
 import { SectionCard } from '@/components/ui/SectionCard';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
@@ -18,7 +18,7 @@ import { useMutation } from '@/hooks/useMutation';
 import api from '@/lib/api';
 import { ApiError } from '@/lib/api/errors';
 import { formatError } from '@/lib/constants';
-import { PIPELINE_ELECTION_LABELS, pipelineUpgradeState } from '@/lib/plugin-remediation';
+import { PIPELINE_ELECTION_LABELS, pipelineUpgradeState, type PipelineUpgradeSection } from '@/lib/plugin-remediation';
 import type {
   PipelineRemediationElection, PipelineRemediationUpgrades, PipelineRemediationUpgradeView,
 } from '@/types/plugin-remediation';
@@ -26,7 +26,7 @@ import type {
 const LOCK = 'Requires pipelines:write';
 
 /** An org or effective mode (off / propose / apply) in words; the election labels carry the same words. */
-const modeWords = (mode: string): string => (PIPELINE_ELECTION_LABELS as Record<string, string>)[mode] ?? mode;
+const modeWords = (mode: PluginRemediationRollout): string => PIPELINE_ELECTION_LABELS[mode];
 
 /** "fixes 3 Critical CVEs" from what the rollout sent, else plain words. */
 export function proposalFixText(u: PipelineRemediationUpgradeView): string {
@@ -52,7 +52,7 @@ function UpgradeLine({ u }: { u: PipelineRemediationUpgradeView }) {
 }
 
 /**
- * The pipeline's side of nightly plugin CVE remediation (Stage 3): its Plugin
+ * The pipeline's side of nightly plugin CVE remediation: its Plugin
  * security fixes election, open upgrade proposals (Apply / Dismiss), the wave
  * status of an apply-mode rollout, and the rollback history. Opting out never
  * hides anything: the plugin security warnings above still show, and a
@@ -124,7 +124,7 @@ export function RemediationUpgradesPanel({ pipelineId, canWrite, kevSteps = [], 
   };
 
   const upgrades = data?.upgrades ?? [];
-  const inSection = (section: string) => upgrades.filter((u) => pipelineUpgradeState(u.state).section === section);
+  const inSection = (section: PipelineUpgradeSection) => upgrades.filter((u) => pipelineUpgradeState(u.state).section === section);
   const proposals = inSection('proposal');
   const changeRequests = inSection('change_request');
   const waves = inSection('wave');

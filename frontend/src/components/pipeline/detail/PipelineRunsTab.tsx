@@ -33,69 +33,61 @@ export function PipelineRunsTab({ data, canEdit, canceling, cancelTarget, onCanc
   // put a run's failure and its Cancel a long sideways scroll away.
   const compact = useMediaQuery(BELOW_SM);
 
-  const execColumns: Column<PipelineExecution>[] = [
-    {
-      id: 'status',
-      header: 'Status',
-      render: (ex) => (
-        <>
-          <Badge color={statusColor(ex.status)}>{ex.status}</Badge>
-          {toolchainChange && ex.execution_id === toolchainMarkerRunId && (
-            <span className="mt-1 block font-mono text-2xs text-fg-muted" data-testid={`toolchain-marker-${ex.execution_id}`}>
-              toolchain {toolchainChange.from} → {toolchainChange.to}
-            </span>
-          )}
-        </>
-      ),
-    },
-    { id: 'started', header: 'Started', render: (ex) => (ex.started_at ? <RelativeTime value={ex.started_at} /> : <span className="text-fg-subtle">—</span>) },
-    { id: 'duration', header: 'Duration', cellClassName: 'font-mono text-xs', render: (ex) => formatDuration(ex.duration_ms) },
-    {
-      id: 'failing',
-      header: 'Failing step',
-      render: (ex) => (ex.failing_stage || ex.failing_action
-        ? <span className="text-danger">{ex.failing_stage || ex.failing_action}</span>
-        : <span className="text-fg-subtle">—</span>),
-    },
-    {
-      id: 'failure',
-      header: 'Failure',
-      render: (ex) => {
-        const f = ex.status === 'failed' ? ex.failure : null;
-        if (!f || (!f.code && !f.message)) return <span className="text-fg-subtle">—</span>;
-        const plugins = failurePlugins(f);
-        return (
-          <span className="block max-w-md text-xs" data-testid={`execution-failure-${ex.execution_id}`}>
-            {f.code && <code className="mr-1 font-mono text-danger">{f.code}</code>}
-            {f.message && <span className="text-fg-muted">{f.message}</span>}
-            {plugins.length > 0 && <span className="block font-mono text-fg-subtle">{plugins.join(', ')}</span>}
+  // Each cell, by column: the table's columns and the phone's run cards render the same cells.
+  const cell = {
+    status: (ex: PipelineExecution) => (
+      <>
+        <Badge color={statusColor(ex.status)}>{ex.status}</Badge>
+        {toolchainChange && ex.execution_id === toolchainMarkerRunId && (
+          <span className="mt-1 block font-mono text-2xs text-fg-muted" data-testid={`toolchain-marker-${ex.execution_id}`}>
+            toolchain {toolchainChange.from} → {toolchainChange.to}
           </span>
-        );
-      },
+        )}
+      </>
+    ),
+    started: (ex: PipelineExecution) => (ex.started_at ? <RelativeTime value={ex.started_at} /> : <span className="text-fg-subtle">—</span>),
+    duration: (ex: PipelineExecution) => formatDuration(ex.duration_ms),
+    failing: (ex: PipelineExecution) => (ex.failing_stage || ex.failing_action
+      ? <span className="text-danger">{ex.failing_stage || ex.failing_action}</span>
+      : <span className="text-fg-subtle">—</span>),
+    failure: (ex: PipelineExecution) => {
+      const f = ex.status === 'failed' ? ex.failure : null;
+      if (!f || (!f.code && !f.message)) return <span className="text-fg-subtle">—</span>;
+      const plugins = failurePlugins(f);
+      return (
+        <span className="block max-w-md text-xs" data-testid={`execution-failure-${ex.execution_id}`}>
+          {f.code && <code className="mr-1 font-mono text-danger">{f.code}</code>}
+          {f.message && <span className="text-fg-muted">{f.message}</span>}
+          {plugins.length > 0 && <span className="block font-mono text-fg-subtle">{plugins.join(', ')}</span>}
+        </span>
+      );
     },
-    { id: 'execution', header: 'Execution', render: (ex) => <CopyableId value={ex.execution_id} size="sm" /> },
-    {
-      id: 'actions',
-      header: 'Actions',
-      headerClassName: 'text-right',
-      cellClassName: 'text-right',
-      render: (ex) => (ex.status === 'in-progress' ? (
-        <Button
-          variant="secondary"
-          onClick={() => onCancel(ex.execution_id)}
-          disabled={!canEdit || (canceling && cancelTarget === ex.execution_id)}
-          className={`inline-flex items-center gap-1.5 text-xs disabled:opacity-50 disabled:cursor-not-allowed max-sm:w-full ${TAP_TARGET}`}
-          title={canEdit ? 'Cancel this execution' : 'Read-only (public catalog entry)'}
-        >
-          {canceling && cancelTarget === ex.execution_id ? <LoadingSpinner size="sm" /> : <Ban className="w-3.5 h-3.5" />}
-          Cancel
-        </Button>
-      ) : (
-        <span className="text-fg-subtle">—</span>
-      )),
-    },
+    execution: (ex: PipelineExecution) => <CopyableId value={ex.execution_id} size="sm" />,
+    actions: (ex: PipelineExecution) => (ex.status === 'in-progress' ? (
+      <Button
+        variant="secondary"
+        onClick={() => onCancel(ex.execution_id)}
+        disabled={!canEdit || (canceling && cancelTarget === ex.execution_id)}
+        className={`inline-flex items-center gap-1.5 text-xs disabled:opacity-50 disabled:cursor-not-allowed max-sm:w-full ${TAP_TARGET}`}
+        title={canEdit ? 'Cancel this execution' : 'Read-only (public catalog entry)'}
+      >
+        {canceling && cancelTarget === ex.execution_id ? <LoadingSpinner size="sm" /> : <Ban className="w-3.5 h-3.5" />}
+        Cancel
+      </Button>
+    ) : (
+      <span className="text-fg-subtle">—</span>
+    )),
+  };
+
+  const execColumns: Column<PipelineExecution>[] = [
+    { id: 'status', header: 'Status', render: cell.status },
+    { id: 'started', header: 'Started', render: cell.started },
+    { id: 'duration', header: 'Duration', cellClassName: 'font-mono text-xs', render: cell.duration },
+    { id: 'failing', header: 'Failing step', render: cell.failing },
+    { id: 'failure', header: 'Failure', render: cell.failure },
+    { id: 'execution', header: 'Execution', render: cell.execution },
+    { id: 'actions', header: 'Actions', headerClassName: 'text-right', cellClassName: 'text-right', render: cell.actions },
   ];
-  const cell = (id: string, ex: PipelineExecution, index: number) => execColumns.find((c) => c.id === id)!.render(ex, index);
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -169,27 +161,27 @@ export function PipelineRunsTab({ data, canEdit, canceling, cancelTarget, onCanc
         )}
         {!execError && executions && executions.length > 0 && compact && (
           <ul className="-mx-5 divide-y divide-default border-t border-default" aria-label="Executions">
-            {executions.map((ex, i) => (
+            {executions.map((ex) => (
               <li key={ex.execution_id} aria-label={`Run ${ex.execution_id}`} className="px-5 py-3 space-y-2">
                 <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">{cell('status', ex, i)}</div>
-                  <span className="shrink-0 text-xs text-fg-subtle">{cell('started', ex, i)}</span>
+                  <div className="min-w-0">{cell.status(ex)}</div>
+                  <span className="shrink-0 text-xs text-fg-subtle">{cell.started(ex)}</span>
                 </div>
                 <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
                   <dt className="text-fg-muted">Duration</dt>
-                  <dd className="font-mono">{cell('duration', ex, i)}</dd>
+                  <dd className="font-mono">{cell.duration(ex)}</dd>
                   {(ex.failing_stage || ex.failing_action) && (
                     <>
                       <dt className="text-fg-muted">Failing step</dt>
-                      <dd className="break-words">{cell('failing', ex, i)}</dd>
+                      <dd className="break-words">{cell.failing(ex)}</dd>
                     </>
                   )}
                 </dl>
                 {ex.status === 'failed' && ex.failure && (ex.failure.code || ex.failure.message) && (
-                  <div className="break-words">{cell('failure', ex, i)}</div>
+                  <div className="break-words">{cell.failure(ex)}</div>
                 )}
-                <div className="text-xs">{cell('execution', ex, i)}</div>
-                {ex.status === 'in-progress' && cell('actions', ex, i)}
+                <div className="text-xs">{cell.execution(ex)}</div>
+                {ex.status === 'in-progress' && cell.actions(ex)}
               </li>
             ))}
           </ul>

@@ -70,16 +70,16 @@ const REVIEW_BURST_THRESHOLD = 5;
 const REVIEW_BURST_WINDOW_MS = 3_600_000;
 /** Spam filter: more links than this in a title + body holds the review. */
 const REVIEW_MAX_LINKS = 3;
-export const REVIEW_TITLE_MAX = 120;
-export const REVIEW_BODY_MAX = 5_000;
-export const REPLY_BODY_MAX = 5_000;
-export const REPORT_REASON_MAX = 2_000;
+const REVIEW_TITLE_MAX = 120;
+const REVIEW_BODY_MAX = 5_000;
+const REPLY_BODY_MAX = 5_000;
+const REPORT_REASON_MAX = 2_000;
 const AUTHOR_NAME_MAX = 100;
 
 /** Per-org cap on NEW reviews in a rolling day (`REVIEW_ORG_DAILY_LIMIT`, default 20). */
-export const reviewOrgDailyLimit = (): number => config.ecosystem.reviewOrgDailyLimit;
+const reviewOrgDailyLimit = (): number => config.ecosystem.reviewOrgDailyLimit;
 /** Distinct open reports (from outside the listing owner's org) that auto-hold a review (`REVIEW_AUTO_HOLD_REPORTS`, default 3). */
-export const reviewAutoHoldReports = (): number => config.ecosystem.reviewAutoHoldReports;
+const reviewAutoHoldReports = (): number => config.ecosystem.reviewAutoHoldReports;
 
 // -----------------------------------------------------------------------------
 // Verified use: swappable for tests
@@ -150,7 +150,7 @@ function assertPerson(caller: Caller): void {
 }
 
 /** The caller's org (or its root, for a team) owns the publisher. */
-export function isOwnPublisher(caller: Caller, publisher: Pick<Publisher, 'ownerOrgId'>): boolean {
+function isOwnPublisher(caller: Caller, publisher: Pick<Publisher, 'ownerOrgId'>): boolean {
   const owner = publisher.ownerOrgId?.toLowerCase();
   return !!owner && (caller.orgId === owner || caller.parentOrgId === owner);
 }
@@ -175,7 +175,7 @@ export async function loadReview(id: string): Promise<{ review: PluginReview; li
 }
 
 /** The display name shown for the author: the username, never an email address. */
-export function authorDisplayName(caller: Caller): string {
+function authorDisplayName(caller: Caller): string {
   const base = (caller.name ?? '').split('@')[0]!.trim();
   return (base || 'Pipeline Builder user').slice(0, AUTHOR_NAME_MAX);
 }

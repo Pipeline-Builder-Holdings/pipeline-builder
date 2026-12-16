@@ -1,13 +1,14 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { BEDROCK_PROXY_PREFIX } from '@pipeline-builder/ai-core';
 import { requireAuth, type QuotaService } from '@pipeline-builder/api-core';
 import { apiCallsQuota, createAuthenticatedWithOrgRoute, type CreateAppOptions } from '@pipeline-builder/api-server';
 import type { Express } from 'express';
 
 import { createAgentRoutes } from './routes/agent.js';
 import { createAskRoutes } from './routes/ask.js';
-import { BEDROCK_PROXY_PREFIX, createBedrockProxyRoutes, type BedrockProxyDeps } from './routes/bedrock-proxy.js';
+import { createBedrockProxyRoutes, type BedrockProxyDeps } from './routes/bedrock-proxy.js';
 import { createDraftOutcomeRoutes } from './routes/draft-outcome.js';
 
 /** Dependencies the route factories need. */

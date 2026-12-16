@@ -32,6 +32,7 @@ import type { IncidentSettings, IncidentListItem, IncidentTestResult } from '@/l
 import { localDay } from '@/lib/local-day';
 import { ACCESS_KEYS_HREF } from '@/lib/security-links';
 import { billingHref } from '@/lib/tabbed-pages';
+import { useResetOnChange } from '@/hooks/useResetOnChange';
 
 /** The machine scope the self-serve webhook token carries. */
 const REPORTING_INGEST_SCOPE = 'reporting:ingest';
@@ -247,15 +248,13 @@ export function IncidentReportingSettings({ readOnly }: { readOnly: boolean }) {
 
   // ── Recent incidents list (paged; the backend reports `hasMore`) ──
   const [incidentOffset, setIncidentOffset] = useState(0);
-  const [seededFor, setSeededFor] = useState(orgId);
-  if (seededFor !== orgId) {
-    setSeededFor(orgId);
+  useResetOnChange(orgId, () => {
     setWindowInput('');
     setNewToken(null);
     setPendingCreate(null);
     setTestResult(null);
     setIncidentOffset(0);
-  }
+  });
   const {
     data: incidentPage, loading: incidentsLoading, error: incidentsFetchError, refetch: reloadIncidents,
   } = useFetch(

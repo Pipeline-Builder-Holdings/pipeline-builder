@@ -5,7 +5,7 @@
  * Load billing plan configuration from environment variables.
  *
  * Per-plan prices are the most likely to vary between environments:
- *   BILLING_PLAN_{TIER}_MONTHLY / BILLING_PLAN_{TIER}_ANNUAL  (in cents)
+ *   BILLING_PLAN_{TIER}_MONTHLY / BILLING_PLAN_{TIER}_ANNUAL — (in cents)
  *
  * Optional overrides for descriptions and features:
  *   BILLING_PLAN_{TIER}_NAME          (plain string, display name)

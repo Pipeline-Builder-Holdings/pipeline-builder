@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * F3: retrying a PARTIALLY applied org-settings proposal.
+ * Retrying a PARTIALLY applied org-settings proposal.
  *
  * The three settings surfaces are three services with no transaction between
  * them. When one lands and another fails, the landed one now holds the

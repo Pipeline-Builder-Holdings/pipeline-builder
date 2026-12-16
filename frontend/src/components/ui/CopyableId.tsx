@@ -1,9 +1,9 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { Copy, Check, X } from 'lucide-react';
 import { useCopyToClipboard } from '@/hooks/useCopyToClipboard';
 import { COPY_FEEDBACK_RESET_MS } from '@/lib/constants';
+import { COPY_STATE_VIEW } from './copy-state';
 
 interface Props {
   /** The full value to copy. */
@@ -31,9 +31,9 @@ const CODE_CLASS: Record<NonNullable<Props['size']>, string> = {
  * dominate the cell. The bigger `CopyButton` from this directory is
  * still the right choice for one-off "copy command" boxes.
  */
-export function CopyableId({ value, display, size, label = 'Copy to clipboard' }: Props) {
-  const effectiveSize: NonNullable<Props['size']> = size ?? 'md';
+export function CopyableId({ value, display, size = 'md', label = 'Copy to clipboard' }: Props) {
   const { state, copy } = useCopyToClipboard(COPY_FEEDBACK_RESET_MS);
+  const { Icon, iconClass, title } = COPY_STATE_VIEW[state];
 
   const handleClick = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -43,23 +43,17 @@ export function CopyableId({ value, display, size, label = 'Copy to clipboard' }
 
   return (
     <span className="inline-flex items-center gap-1.5 align-middle">
-      <code className={`${CODE_CLASS[effectiveSize]} text-fg-muted break-all`}>
+      <code className={`${CODE_CLASS[size]} text-fg-muted break-all`}>
         {display ?? value}
       </code>
       <button
         type="button"
         onClick={handleClick}
-        title={state === 'copied' ? 'Copied!' : state === 'failed' ? 'Copy failed' : 'Copy to clipboard'}
+        title={title}
         aria-label={label}
         className="inline-flex h-5 w-5 items-center justify-center rounded text-fg-subtle hover:bg-surface-muted hover:text-fg"
       >
-        {state === 'copied' ? (
-          <Check className="h-3.5 w-3.5 text-success" />
-        ) : state === 'failed' ? (
-          <X className="h-3.5 w-3.5 text-danger" />
-        ) : (
-          <Copy className="h-3.5 w-3.5" />
-        )}
+        <Icon className={`h-3.5 w-3.5 ${iconClass}`.trimEnd()} />
       </button>
     </span>
   );

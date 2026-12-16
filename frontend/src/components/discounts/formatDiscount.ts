@@ -6,13 +6,17 @@ import type { Discount } from '@/types';
 
 /** Human-readable discount amount+kind, e.g. "50% one-time", "$25.00 recurring",
  *  "$100.00 credit". `value` is percent-points for `percent`, else whole CENTS —
- *  so dollar/credit amounts must go through `formatCents`, not raw `$${value}`
- *  (which rendered a $25 discount as "$2500"). */
+ *  so dollar/credit amounts go through `formatCents`. */
 export function formatDiscount(d: Discount): string {
   const amount = d.unit === 'percent' ? `${d.value}%` : formatCents(d.value, d.currency);
-  const kindLabel = d.kind === 'onetime' ? 'one-time' : d.kind;
-  return `${amount} ${kindLabel}`;
+  return `${amount} ${DISCOUNT_KIND_LABEL[d.kind]}`;
 }
+
+const DISCOUNT_KIND_LABEL = {
+  onetime: 'one-time',
+  recurring: 'recurring',
+  credit: 'credit',
+} as const satisfies Record<Discount['kind'], string>;
 
 /** The most redemptions one discount may cap at (billing's schema ceiling). */
 const MAX_REDEMPTIONS_CEILING = 1_000_000;

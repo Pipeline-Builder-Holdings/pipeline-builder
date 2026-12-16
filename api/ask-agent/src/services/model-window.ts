@@ -27,7 +27,7 @@
  *  - {@link assertAskOpen}: the question routes refuse on a deployment that
  *    turned Ask off (503 `ASK_DISABLED`) and outside Ask's window (503
  *    `ASK_SCHEDULED_OFF`), before anything is resolved or reserved.
- *  - {@link failureKind}: whether a failed turn was the switch or one of the two
+ *  - {@link failureOutcome}: whether a failed turn was the switch or one of the two
  *    windows, so it is metered apart from errors.
  */
 
@@ -35,6 +35,7 @@ import { askWindow, platformModelWindow } from '@pipeline-builder/ai-core';
 import { AskDisabledError, AskScheduledOffError, ErrorCode } from '@pipeline-builder/api-core';
 
 import { config } from '../config.js';
+import type { AiOutcome } from './ai-metrics.js';
 
 /** Why the assistant cannot answer, when it cannot. */
 export type AskUnavailableReason =
@@ -119,7 +120,7 @@ export function askModelAvailability(now: Date = new Date()): AskAvailability {
 }
 
 /** What the panel and a refused question are told on a deployment with `ASK_AGENT_ENABLED=false`. */
-export const ASK_DISABLED_MESSAGE = 'The assistant is turned off on this deployment. The help topics cover the same material.';
+const ASK_DISABLED_MESSAGE = 'The assistant is turned off on this deployment. The help topics cover the same material.';
 
 /**
  * Refuse a question Ask does not take right now, whatever the provider or key:
@@ -137,14 +138,21 @@ export function assertAskOpen(now: Date = new Date()): void {
 }
 
 /**
- * Which deliberate setting, if any, a failed turn ran into: the deployment's
- * switch (503 `ASK_DISABLED`), Ask's own window (503 `ASK_SCHEDULED_OFF`) or the
- * Platform model's (503 `PLATFORM_MODEL_SCHEDULED_OFF`). Null for anything else.
+ * The deliberate settings a turn can run into, by the ErrorCode its refusal
+ * carries: the deployment's switch (503 `ASK_DISABLED`), Ask's own window
+ * (503 `ASK_SCHEDULED_OFF`) and the Platform model's (503
+ * `PLATFORM_MODEL_SCHEDULED_OFF`). Metered apart from `error`.
  */
-export function failureKind(error: unknown): 'ask_disabled' | 'ask_scheduled_off' | 'scheduled_off' | null {
+const SETTING_OUTCOMES = {
+  [ErrorCode.ASK_DISABLED]: 'ask_disabled',
+  [ErrorCode.ASK_SCHEDULED_OFF]: 'ask_scheduled_off',
+  [ErrorCode.PLATFORM_MODEL_SCHEDULED_OFF]: 'scheduled_off',
+} as const satisfies Partial<Record<ErrorCode, AiOutcome>>;
+
+/** How a failed turn is metered: the setting that explains it (see {@link SETTING_OUTCOMES}), else `error`. */
+export function failureOutcome(error: unknown): AiOutcome {
   const code = (error as { code?: unknown } | null)?.code;
-  if (code === ErrorCode.ASK_DISABLED) return 'ask_disabled';
-  if (code === ErrorCode.ASK_SCHEDULED_OFF) return 'ask_scheduled_off';
-  if (code === ErrorCode.PLATFORM_MODEL_SCHEDULED_OFF) return 'scheduled_off';
-  return null;
+  return typeof code === 'string' && Object.hasOwn(SETTING_OUTCOMES, code)
+    ? SETTING_OUTCOMES[code as keyof typeof SETTING_OUTCOMES]
+    : 'error';
 }

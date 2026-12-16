@@ -31,7 +31,7 @@
 
 import { tool } from '@pipeline-builder/ai-core';
 import type { ToolSet } from '@pipeline-builder/ai-core';
-import { INSTALL_VERSION_POLICIES, RULE_TARGETS } from '@pipeline-builder/api-core/wire-vocabulary';
+import { DEFAULT_INSTALL_VERSION_POLICY, INSTALL_VERSION_POLICIES, RULE_TARGETS } from '@pipeline-builder/api-core/wire-vocabulary';
 import { z } from 'zod';
 
 import type { CommitTarget, DeclinedProposal, ExemptionRequestProposal, InstallChangeProposal } from '../proposals.js';
@@ -99,7 +99,7 @@ export function remediationTools(deps: AgentToolDeps): ToolSet {
         }
 
         const currentVersion = (row.pinnedVersion ?? row.resolvedVersion ?? null) as string | null;
-        const currentPolicy = row.versionPolicy ?? 'minor';
+        const currentPolicy = row.versionPolicy ?? DEFAULT_INSTALL_VERSION_POLICY;
         const current: Record<string, unknown> = {};
         const proposed: Record<string, unknown> = {};
         const changedFields: string[] = [];

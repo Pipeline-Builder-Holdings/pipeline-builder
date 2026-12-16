@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The Toolchain CONSOLE service end to end through the Phase 2-4 services,
+ * The Toolchain CONSOLE service end to end through the toolchain services,
  * against a REAL Postgres (PGlite, the shipped postgres-init.sql, as the
  * RLS-enforced app role): releases, adoption, canary replace + move, the
  * blast-radius preview, promotion (guards, refusals, audience-specific

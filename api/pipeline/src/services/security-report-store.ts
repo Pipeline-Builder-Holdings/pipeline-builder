@@ -43,7 +43,7 @@ export interface StoredSecurityReport {
   createdAt: Date;
 }
 
-export type SecurityReportInput = Omit<StoredSecurityReport, 'id' | 'createdAt'>;
+type SecurityReportInput = Omit<StoredSecurityReport, 'id' | 'createdAt'>;
 
 /** A stored report without its findings — what a roll-up that only sums counts reads. */
 export type SecurityReportSummary = Omit<StoredSecurityReport, 'findings'>;

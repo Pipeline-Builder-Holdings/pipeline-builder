@@ -35,7 +35,7 @@ import { DAY_MS } from '../../helpers/time.js';
  * After publish and still live: the pipeline service is (or was) rolling the fix out, so a
  * report moves it and a cancel must stop the rollout. (LIVE minus ACTIVE_BUILD.)
  */
-export const ROLLOUT_REMEDIATION_STAGES = LIVE_REMEDIATION_STAGES.filter(
+const ROLLOUT_REMEDIATION_STAGES = LIVE_REMEDIATION_STAGES.filter(
   (s) => !(ACTIVE_BUILD_REMEDIATION_STAGES as readonly string[]).includes(s),
 ) as ReadonlyArray<Exclude<(typeof LIVE_REMEDIATION_STAGES)[number], (typeof ACTIVE_BUILD_REMEDIATION_STAGES)[number]>>;
 export const isRolloutStage = (stage: PluginRemediationStage): boolean => (ROLLOUT_REMEDIATION_STAGES as readonly string[]).includes(stage);
@@ -63,7 +63,7 @@ export async function getOrgRemediation(orgId: string, id: string): Promise<Plug
   return row && row.orgId.toLowerCase() === orgId.toLowerCase() ? row : null;
 }
 
-export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Whether the versions a remediation row names — `plugin_id` (the version it

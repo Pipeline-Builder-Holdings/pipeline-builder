@@ -4,12 +4,9 @@
 /**
  * "Would a support critical actually wake anyone?"
  *
- * WHY THIS PANEL EXISTS. Before it, answering that question meant shell access
- * to a running cluster and reading `.env`, two Secrets and four copies of
- * `alertmanager.yml` — and the answer was still a guess, because nothing
- * reported whether the rota had anybody on it. Every signal the paging feature
- * emits is a Prometheus series, which is the right home for a trend and the
- * wrong one for "is it configured right now, before I rely on it".
+ * Every signal the paging feature emits is a Prometheus series, which is the
+ * right home for a trend and the wrong one for "is it configured right now,
+ * before I rely on it" — this panel answers that without shell access.
  *
  * THE HEADLINE IS THE PRODUCT. `wouldPage` is computed SERVER-SIDE and is the
  * only field worth acting on: paging can be declared on, with a provider

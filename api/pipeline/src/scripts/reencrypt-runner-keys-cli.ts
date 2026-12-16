@@ -37,7 +37,7 @@ export function parseReencryptArgs(argv: readonly string[]): ReencryptInput {
 }
 
 /** The durable audit spool the CLI writes to. */
-export type CliAuditSpool = Pick<AuditSpool, 'enqueue'> & { close(): Promise<void> };
+type CliAuditSpool = Pick<AuditSpool, 'enqueue'> & { close(): Promise<void> };
 
 /** What the run calls out to (the real ones by default; fakes in tests). */
 export interface ReencryptCliIo {

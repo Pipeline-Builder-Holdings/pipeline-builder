@@ -82,4 +82,31 @@ describe('PromptGenerateTab — missing plugins', () => {
     await waitFor(() => expect(streamPipelineFromPrompt).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByTestId('missing-plugins-proposal')).not.toBeInTheDocument());
   });
+
+  it('a draft still using a missing plugin blocks Create (the Check\'s problems), as on the Git URL tab', async () => {
+    const usesRustLint = { ...PROPS, stages: [{ stageName: 'Lint', steps: [{ plugin: { name: 'rust-lint' } }] }] };
+    streamWith([{ type: 'done', data: { props: usesRustLint } }, { type: 'missing-plugins', data: PROPOSAL }]);
+    const onCheckDraft = jest.fn<AnyFn>();
+    render(<PromptGenerateTab onCheckDraft={onCheckDraft} />);
+    await generate();
+    expect(await screen.findByText(/rust-lint.*doesn't exist/)).toBeInTheDocument();
+    await waitFor(() => expect(onCheckDraft).toHaveBeenLastCalledWith(expect.objectContaining({ tabProblems: [expect.stringContaining('rust-lint')] })));
+    // Created: nothing is missing any more.
+    fireEvent.click(screen.getByRole('button', { name: 'Create 2 placeholder plugins' }));
+    await waitFor(() => expect(screen.queryByText(/rust-lint.*doesn't exist/)).not.toBeInTheDocument());
+    expect(onCheckDraft).toHaveBeenLastCalledWith(expect.objectContaining({ tabProblems: [] }));
+  });
+
+  it('a refined draft drops the proposal made for the draft it replaces', async () => {
+    streamWith([{ type: 'done', data: { props: PROPS } }, { type: 'missing-plugins', data: PROPOSAL }]);
+    render(<PromptGenerateTab />);
+    await generate();
+    await screen.findByTestId('missing-plugins-proposal');
+    // The refined draft references no plugins: the server sends no missing-plugins event.
+    streamWith([{ type: 'done', data: { props: { ...PROPS, project: 'demo2' } } }]);
+    fireEvent.change(screen.getByLabelText('Refine'), { target: { value: 'drop the rust stages' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Refine' }));
+    await waitFor(() => expect(streamPipelineFromPrompt).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByTestId('missing-plugins-proposal')).not.toBeInTheDocument());
+  });
 });

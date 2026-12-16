@@ -21,6 +21,7 @@
 
 import express from 'express';
 import { isQuotaExemptRoute } from './quota-exempt-routes.js';
+import { isSafeHttpMethod } from '../constants/http-methods.js';
 import type { Permission } from '../types/permissions.js';
 
 /**
@@ -511,7 +512,7 @@ export function buildRouteTable(app: unknown): RouteTableEntry[] {
 
 /** Whether a method mutates state (everything except GET/HEAD/OPTIONS). */
 export function isWriteMethod(method: string): boolean {
-  return !['GET', 'HEAD', 'OPTIONS'].includes(method.toUpperCase());
+  return !isSafeHttpMethod(method);
 }
 
 /** Summary counts for a startup log line. */

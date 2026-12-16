@@ -116,7 +116,7 @@ Every AI generation (pipeline from a prompt, from a Git URL, refine; plugin; JSO
 | `PLATFORM_MODEL_SCHEDULED_OFF` | 503 | The request named the Platform model outside its schedule window ("The platform model runs 07:45-17:00 EST, Monday to Friday, and is off right now; back at 07:45"), with `details.resumesAt`. Nothing is reserved. A BYOK provider is never affected |
 | `AI_KEY_INVALID` | 422 | `POST /organization/ai-config/test`: the provider refused the key, or the key cannot use the requested model |
 | `AI_PROVIDER_UNAVAILABLE` | 502 | `POST /organization/ai-config/test`: the provider could not be reached in 8s, throttled the key (429) or failed (5xx) |
-| `ORG_AI_KEY_INVALID` | 400 | `PUT /organization/ai-config`: a key with whitespace or a control character, or under 20 characters (Amazon Bedrock keys have their own `ABSK…` rule) |
+| `ORG_AI_KEY_INVALID` | 400 | `PUT /organization/ai-config` and `POST /organization/ai-config/test`: a key with whitespace or a control character, or under 20 characters (Amazon Bedrock keys have their own `ABSK…` rule) |
 | `ORG_AI_DISABLED_BY_PARENT` | 409 | `PUT /organization/ai-config` `{ aiEnabled: true }` on a team whose parent organization has AI off |
 | `ORG_AI_KEY_UNREADABLE` | 409 | The organization's saved key no longer decrypts (a revoked or disabled per-org KMS key, a corrupt value): an admin must re-save it. Answered by platform's internal key read and the key test |
 | `ASK_DISABLED` | 503 | Ask only (`POST /ask-agent`, `/ask-agent/stream`, `/ask-agent/agent/stream`): the deployment turned Ask off (`ASK_AGENT_ENABLED=false`). Refused whatever the provider or key, before anything is reserved or charged; nothing brings it back but the operator. Help topics stay available, and the Bedrock proxy is unaffected |
@@ -286,6 +286,7 @@ The four `TOKEN_*` codes are the only 401s a client answers with a token refresh
 | `PAYLOAD_TOO_LARGE` | 413 | The request body is larger than the route accepts |
 | `COMPLIANCE_VIOLATION` | 403 | A pipeline or plugin write broke one of your organization's blocking compliance rules. See [Compliance](compliance.md) |
 | `PIPELINE_PLUGINS_UNRESOLVED` | 409 | A runner deploy (`POST /pipelines/:id/deploys`) of a pipeline whose steps name plugins that no longer resolve for the org (`details.unresolved`: step, plugin, version) or that the org may not use (`details.refusals`, with what is `missing`). Nothing is queued and no runner job is spent. Fix the steps, or upload the plugins, and deploy again |
+| `AMBIGUOUS_JOB_ID` | 409 | A bare plugin-build job id names a visible job in several tier queues (job ids are minted per tier queue). `details.tiers` lists them; repeat the request with `?tier=` |
 | `PLUGIN_BUILD_NOT_CANCELLABLE` | 409 | `POST /plugins/queue/:jobId/cancel` on a build that already finished, failed or was removed. `details.state` is the job's state |
 | `PLUGIN_BUILD_CANCELLED` | 409 | The failure code of a running build its org cancelled: it ends on the build stream and in `plugin.build.failed` (`details.errorCode`). Terminal — its plugin slot is returned and it is never retried; a pushed image is removed again |
 | `COMPLIANCE_SERVICE_UNAVAILABLE` | 503 | A pipeline create, update or deploy couldn't reach the compliance service to check the write, so it was refused rather than let through unchecked |

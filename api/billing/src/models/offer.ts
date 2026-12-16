@@ -16,9 +16,9 @@
  */
 
 import mongoose, { Schema } from 'mongoose';
-import { OFFER_STATUSES, OFFER_TYPES, SUPPRESSION_REASONS, type OfferStatus, type OfferType, type SuppressionReason } from './offer-vocabulary.js';
+import { OFFER_SOURCES, OFFER_STATUSES, OFFER_TYPES, SUPPRESSION_REASONS, type OfferSource, type OfferStatus, type OfferType, type SuppressionReason } from './offer-vocabulary.js';
 
-export { OFFER_STATUSES, OFFER_TYPES, SUPPRESSION_REASONS, type OfferStatus, type OfferType, type SuppressionReason };
+export type { OfferSource, OfferStatus, OfferType, SuppressionReason };
 
 export interface OfferDocument extends mongoose.Document {
   /** The ACCOUNT root — offers are made to accounts, not to teams. */
@@ -54,7 +54,7 @@ export interface OfferDocument extends mongoose.Document {
   /** True when the account is in the measurement holdout. */
   holdout: boolean;
   /** `agent` or `manual` — mixing them silently corrupts the only measurement that matters. */
-  source: 'agent' | 'manual';
+  source: OfferSource;
   /**
    * WHO decided: `OFFERS_AGENT_ACTOR_ID` for the cycle, the operator's
    * actor id for a manual trigger.
@@ -172,7 +172,7 @@ const offerSchema = new Schema<OfferDocument>(
     suppressedReason: { type: String, enum: SUPPRESSION_REASONS, default: undefined },
     holdUntil: { type: Date, default: undefined },
     holdout: { type: Boolean, default: false },
-    source: { type: String, enum: ['agent', 'manual'], default: 'agent' },
+    source: { type: String, enum: OFFER_SOURCES, default: 'agent' },
     actorId: { type: String, required: true },
     cycleKey: { type: String, required: true },
     subject: { type: String, default: undefined, maxlength: 200 },

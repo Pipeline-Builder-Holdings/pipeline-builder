@@ -58,7 +58,8 @@ const RECALL = MESSAGE_INTERNAL.recallNotifications;
  *
  * NOT tenant-bound to the caller's token org, deliberately: billing's token is
  * scoped to the account it is evaluating, and that IS the org in the path — the
- * handler reads only that org's cases, inside its own tenant scope.
+ * handler reads only that org's cases and messages, by explicit `org_id`
+ * predicates (see `recentCaseEvidence`).
  */
 export function createInternalOffersRoutes(): Router {
   const router: Router = Router();

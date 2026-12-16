@@ -3,10 +3,9 @@
 
 // A SERVICE's start-up read of every ai-core knob (switches the Platform model
 // gating on and records every cross-setting problem before its env check).
-export { BEDROCK_PROXY_PREFIX, enableCliEnvKeys, readEveryAiCoreSetting, aiCoreServiceMode, platformBedrockProfiles, platformBedrockRegion } from './config.js';
+export { BEDROCK_PROXY_PREFIX, enableCliEnvKeys, readEveryAiCoreSetting, platformBedrockProfiles, platformBedrockRegion } from './config.js';
 
 export {
-  createModelWithKey,
   getAvailableProviders,
   getProviderModels,
   platformDefault,
@@ -15,27 +14,13 @@ export {
 } from './provider-registry.js';
 export type { ModelSelection, PlatformDefault, ResolvedModelSelection } from './provider-registry.js';
 
-// The Platform model's schedule window (moved from ask-agent's model-window).
-export {
-  PLATFORM_MODEL_DISABLED_MESSAGE,
-  parsePlatformModelSchedule,
-  platformModelScheduledOff,
-  platformModelWindow,
-} from './platform-model-window.js';
-export type {
-  PlatformModelSchedule,
-  PlatformModelScheduleParse,
-  PlatformModelWindow,
-  PlatformModelWindowState,
-} from './platform-model-window.js';
+// The Platform model's schedule window.
+export { PLATFORM_MODEL_DISABLED_MESSAGE, platformModelScheduledOff, platformModelWindow } from './platform-model-window.js';
+export type { PlatformModelWindow } from './platform-model-window.js';
 
-// The one schedule-window implementation both schedules share, and Ask's own
-// schedule (`ASK_AGENT_SCHEDULE_*`, read by ask-agent only).
-export { parseSchedule, scheduleWindow } from './schedule-window.js';
-export type { Schedule, ScheduleParse, ScheduleWindow, ScheduleWindowSettings, ScheduleWindowState } from './schedule-window.js';
-export { askScheduleConfig } from './config.js';
-export type { AskScheduleConfig } from './config.js';
-export { askScheduledOff, askWindow, recordAskScheduleProblems } from './ask-window.js';
+// Ask's own schedule (`ASK_AGENT_SCHEDULE_*`, read by ask-agent only), on the
+// same schedule-window implementation as the Platform model's.
+export { askWindow, recordAskScheduleProblems } from './ask-window.js';
 
 // SigV4-signed fetch for relaying Bedrock calls with the deployment's own AWS identity.
 export { platformBedrockSignedFetch } from './platform-bedrock-signed-fetch.js';
@@ -54,7 +39,6 @@ export {
   AI_REQUEST_TIMEOUT_MS,
   AI_ROUTE_TIMEOUT_MS,
   AI_MAX_OUTPUT_TOKENS,
-  AI_MAX_RETRIES,
   aiCallSettings,
   aiCallSignal,
   cachedSystemPrompt,

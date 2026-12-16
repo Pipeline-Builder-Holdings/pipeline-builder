@@ -71,6 +71,19 @@ export const BUILD_SSE_MAX_RETRIES = 3;
 /** Base retry delay (ms) for message notification reconnection. */
 export const MESSAGE_SSE_BASE_RETRY_DELAY_MS = 2000;
 
+/** The platform's username minimum (`registerSchema.username`). */
+export const PLATFORM_MIN_USERNAME_LENGTH = 2;
+
+/** An organization name's bounds (the platform's `orgNameSchema`, after trimming). */
+export const ORG_NAME_MIN_LENGTH = 2;
+export const ORG_NAME_MAX_LENGTH = 100;
+
+/** The platform's default password minimum (`PASSWORD_MIN_LENGTH`); an org may require more. */
+export const PLATFORM_MIN_PASSWORD_LENGTH = 8;
+
+/** Whether `value` has the shape of an email address (`a@b.c`), for client-side form checks only. */
+export const isEmailShaped = (value: string): boolean => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+
 /** Threshold for distinguishing seconds vs milliseconds epoch timestamps. */
 export const EPOCH_MS_THRESHOLD = 1e12;
 
@@ -84,6 +97,8 @@ const PROVIDER_LABELS: Record<string, string> = {
   linkedin: 'LinkedIn',
   'generic-oidc': 'single sign-on',
   cognito: 'single sign-on',
+  // A SAML config has no provider name of its own.
+  saml: 'single sign-on',
 };
 
 /** Human label for a provider id, capitalizing an unknown one. */

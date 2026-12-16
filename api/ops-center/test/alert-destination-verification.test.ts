@@ -13,7 +13,7 @@
  *  - a webhook destination gets a signing secret shown once, and can rotate it.
  *
  * The service and platform client are spies; the controller and the token
- * helpers run for real (only the encryption of the signing secret is stubbed).
+ * helpers and the signing-secret encryption run for real.
  */
 
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
@@ -23,6 +23,8 @@ import { mockConfig } from './helpers/config-mock.js';
 import { controllerHelperMock } from './helpers/controller-helper-mock.js';
 import { featureQuotaMock } from './helpers/feature-quota-mock.js';
 import { apiCoreMock } from './helpers/mock-api-core.js';
+
+process.env.SECRET_ENCRYPTION_KEY ||= '0'.repeat(64);
 
 const svc = {
   create: jest.fn<AnyFn>(),
@@ -36,7 +38,6 @@ const claimCooldown = jest.fn<AnyFn>();
 const recordAuditEvent = jest.fn<AnyFn>();
 
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
-  encryptSecret: async (plain: string) => ({ alg: 'aes-256-gcm-v1', iv: 'iv', ciphertext: `len${plain.length}` }),
   assertSafeUrl: async () => undefined,
 }));
 jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@pipeline-builder/pipeline-data', {
@@ -61,7 +62,7 @@ jest.unstable_mockModule('../src/middleware/quota.js', () => featureQuotaMock({
 jest.unstable_mockModule('../src/config/index.js', () => mockConfig({ app: { frontendUrl: 'https://pb.example' } }));
 
 const ctl = await import('../src/controllers/alert-destinations.js');
-const { hashVerifyToken } = await import('../src/helpers/alert-destination-secrets.js');
+const { hashToken } = await import('@pipeline-builder/api-core');
 
 type Handler = (req: unknown, res: unknown) => Promise<void>;
 const call = (h: unknown, req: unknown, res: unknown) => (h as Handler)(req, res);
@@ -98,7 +99,7 @@ describe('creating an email destination', () => {
     expect(mail.to).toBe('oncall@acme.test');
     const token = new URL(mail.verifyUrl).searchParams.get('token')!;
     expect(mail.verifyUrl.startsWith('https://pb.example/alerts/confirm?token=')).toBe(true);
-    expect(hashVerifyToken(token)).toBe(stored.verifyTokenHash);
+    expect(hashToken(token)).toBe(stored.verifyTokenHash);
     expect(body(res).data.verificationEmail).toBe('sent');
   });
 
@@ -141,7 +142,7 @@ describe('POST /alert-destinations/verify (public)', () => {
     svc.confirmByTokenHash.mockResolvedValue({ id: 'd-1', orgId: 'org-a', channel: 'email', label: 'On-call' });
     const res = mockRes();
     await call(ctl.confirmAlertDestination, { body: { token } }, res);
-    expect(svc.confirmByTokenHash).toHaveBeenCalledWith(hashVerifyToken(token));
+    expect(svc.confirmByTokenHash).toHaveBeenCalledWith(hashToken(token));
     expect(res.status).toHaveBeenCalledWith(200);
     expect(recordAuditEvent).toHaveBeenCalledWith(expect.objectContaining({ action: 'alert.destination.verify', orgId: 'org-a', targetId: 'd-1' }));
   });
@@ -171,7 +172,7 @@ describe('POST /alert-destinations/:id/test', () => {
     await call(ctl.testAlertDestination, { user, params: { id: 'd-1' } }, second);
     expect(second.status).toHaveBeenCalledWith(429);
     expect(svc.sendTestNotification).toHaveBeenCalledTimes(1);
-    expect(claimCooldown).toHaveBeenCalledWith('ops-center:alert-dest-test:d-1', 60);
+    expect(claimCooldown).toHaveBeenCalledWith('ops-center:alert-dest-test:org-a:d-1', 60);
   });
 
   it('keeps an in-process window when Redis is unavailable, rather than refusing every test', async () => {
@@ -183,6 +184,18 @@ describe('POST /alert-destinations/:id/test', () => {
     const second = mockRes();
     await call(ctl.testAlertDestination, { user, params: { id: 'd-2' } }, second);
     expect(second.status).toHaveBeenCalledWith(429);
+  });
+
+  it('does not let another org spend a destination\'s test window', async () => {
+    claimCooldown.mockResolvedValue({ status: 'unavailable' });
+    svc.sendTestNotification.mockRejectedValueOnce(new DestinationNotFoundError('d-9')).mockResolvedValue({ delivered: true });
+    const probe = mockRes();
+    await call(ctl.testAlertDestination, { user: { ...user, organizationId: 'org-b' }, params: { id: 'd-9' } }, probe);
+    expect(probe.status).toHaveBeenCalledWith(404);
+
+    const owner = mockRes();
+    await call(ctl.testAlertDestination, { user, params: { id: 'd-9' } }, owner);
+    expect(owner.status).toHaveBeenCalledWith(200);
   });
 
   it('answers 409 for an unconfirmed email address (nothing is sent)', async () => {

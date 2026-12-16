@@ -11,8 +11,12 @@
 import {
   CommandGroup,
   FormBuilderState,
+  FORM_NETWORK_TYPES,
+  FORM_SECURITY_GROUP_TYPES,
   FormNetworkConfig,
+  FormNetworkType,
   FormSecurityGroupConfig,
+  FormSecurityGroupType,
   FormPluginOptions,
   FormStep,
   MetadataEntry,
@@ -78,14 +82,20 @@ function parsePluginOptions(obj: unknown): FormPluginOptions {
   };
 }
 
+/** `value` when it is one of `options`, else undefined. */
+function oneOf<T extends string>(options: readonly T[], value: unknown): T | undefined {
+  return (options as readonly unknown[]).includes(value) ? value as T : undefined;
+}
+
 /**
  * Converts an API network config (with `type` and `options`) into the flat
  * FormNetworkConfig superset plus the detected networkType discriminator.
  */
-function parseNetworkConfig(obj: unknown): { networkType: FormBuilderState['synth']['networkType']; network: FormNetworkConfig } {
+function parseNetworkConfig(obj: unknown): { networkType: FormNetworkType; network: FormNetworkConfig } {
   if (!obj || typeof obj !== 'object') return { networkType: 'none', network: createEmptyNetworkConfig() };
   const n = obj as AnyRecord;
-  const networkType = String(n.type || 'none') as FormBuilderState['synth']['networkType'];
+  // A type this form does not know is treated as no network config.
+  const networkType = oneOf(FORM_NETWORK_TYPES, n.type) ?? 'none';
   const opts = (n.options as AnyRecord) || {};
   const tags = opts.tags as AnyRecord | undefined;
   return {
@@ -108,10 +118,10 @@ function parseNetworkConfig(obj: unknown): { networkType: FormBuilderState['synt
  * Converts an API security group config into the flat FormSecurityGroupConfig
  * superset plus the detected sgType discriminator.
  */
-function parseSecurityGroupConfig(obj: unknown): { sgType: FormBuilderState['defaults']['securityGroupType']; sg: FormSecurityGroupConfig } {
+function parseSecurityGroupConfig(obj: unknown): { sgType: FormSecurityGroupType; sg: FormSecurityGroupConfig } {
   if (!obj || typeof obj !== 'object') return { sgType: 'none', sg: { securityGroupIds: [], mutable: true, securityGroupName: '', vpcId: '' } };
   const s = obj as AnyRecord;
-  const sgType = String(s.type || 'none') as FormBuilderState['defaults']['securityGroupType'];
+  const sgType = oneOf(FORM_SECURITY_GROUP_TYPES, s.type) ?? 'none';
   const opts = (s.options as AnyRecord) || {};
   return {
     sgType,

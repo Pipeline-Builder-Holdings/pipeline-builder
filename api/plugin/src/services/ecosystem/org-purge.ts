@@ -30,7 +30,7 @@ import { enqueueResign, kickResignJobs } from './resign.js';
 import { atomically, elevated, publishers } from './store.js';
 
 /** `publishers.suspend_reason` for a publisher whose owning org was purged. */
-export const OWNER_ORG_DELETED = 'owner_org_deleted';
+const OWNER_ORG_DELETED = 'owner_org_deleted';
 
 /** Counts for the purge audit / ack, keyed like the table counts beside them. */
 export interface OrgEcosystemPurgeCounts {

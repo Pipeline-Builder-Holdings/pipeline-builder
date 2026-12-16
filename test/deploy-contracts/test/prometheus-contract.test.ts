@@ -839,8 +839,8 @@ describe('alert thresholds stay inside their histogram buckets', () => {
       const bounds = [...m[2]!.matchAll(/[\d.]+/g)].map((n) => Number(n[0]));
       explicit.set(m[1]!, bounds[bounds.length - 1]!);
     }
-    // The `?? [...]` default applied to any histogram with no entry in the table.
-    const dflt = /HISTOGRAM_BUCKETS\[name\] \?\? \[([^\]]+)\]/.exec(src);
+    // DEFAULT_HISTOGRAM_BUCKETS: what any histogram with no entry in the table gets.
+    const dflt = /const DEFAULT_HISTOGRAM_BUCKETS[^=]*= \[([^\]]+)\]/.exec(src);
     expect(dflt).not.toBeNull();
     const defaults = [...dflt![1]!.matchAll(/[\d.]+/g)].map((n) => Number(n[0]));
     return { explicit, fallback: defaults[defaults.length - 1]! };
@@ -1006,7 +1006,7 @@ describe('Ask alerts read series the services actually emit', () => {
     const src = read('packages/api-server/src/api/metrics.ts');
     const table = /const HISTOGRAM_BUCKETS[\s\S]*?\n\};/.exec(src)![0];
     const explicit = /ai_generation_duration_seconds:\s*\[([^\]]+)\]/.exec(table)?.[1];
-    const fallback = /HISTOGRAM_BUCKETS\[name\] \?\? \[([^\]]+)\]/.exec(src)![1]!;
+    const fallback = /const DEFAULT_HISTOGRAM_BUCKETS[^=]*= \[([^\]]+)\]/.exec(src)![1]!;
     const bounds = (explicit ?? fallback).split(',').map((n) => Number(n.trim()));
     expect(bounds).toContain(300);
   });

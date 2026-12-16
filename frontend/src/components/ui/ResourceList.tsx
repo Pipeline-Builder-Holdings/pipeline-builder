@@ -4,29 +4,10 @@
 /**
  * <ResourceList> — shared shell for "list of things" surfaces.
  *
- * Consolidates four divergent patterns that grew up independently across
- * the Pipeline, Plugin, and Registry surfaces:
- *
- *   1. Pipeline/Plugin list pages (pages/dashboard/{pipelines,plugins}.tsx)
- *      — useListPage + DataTable + Pagination + manual error alert
- *      — offset-based pagination
- *
- *   2. RepositoryList (src/components/registry/RepositoryList.tsx)
- *      — filter input + refresh button + per-component skeleton/empty/error
- *      — cursor-based "Load more"
- *
- *   3. TagTable (src/components/registry/TagTable.tsx)
- *      — filter input + refresh button + ROW_CAP slice with "refine the filter"
- *        hint when results exceed the cap
- *
- *   4. DeployedPipelinesPanel (src/components/pipeline/DeployedPipelinesPanel.tsx)
- *      — inline list of registry rows with refresh button + ad-hoc empty/error
- *
- * Each invented its own skeleton-during-load logic, empty-state copy,
- * error-with-retry block, and refresh-button affordance. This component
- * unifies those slots behind a single shape so consumers stop reinventing
- * them — and bug fixes (a11y, retry behavior, focus management) land in
- * one place.
+ * The one shell for list surfaces (the pipeline/plugin list pages, the
+ * registry's repositories and tags, deployed pipelines): skeleton while
+ * loading, empty state, error with retry and the refresh button live here, so
+ * a11y, retry and focus fixes land in one place.
  *
  * Design principles:
  *   - Composition over inheritance: caller supplies the body (children, or
@@ -48,7 +29,7 @@ import { EmptyState } from './EmptyState';
 import { formatError } from '@/lib/constants';
 import { IconButton } from './IconButton';
 
-export interface ResourceListProps<T> {
+interface ResourceListBaseProps<T> {
   // ── Required state ──
   /** True while a fetch is in flight. Drives skeleton + refresh-spinner. */
   loading: boolean;
@@ -60,10 +41,6 @@ export interface ResourceListProps<T> {
   // ── Body: either pass `data + columns` (table mode) OR `children` (custom) ──
   /** Items to render in table mode. */
   data?: T[];
-  /** Column defs for table mode. */
-  columns?: Column<T>[];
-  /** Stable row key extractor for table mode. */
-  getRowKey?: (item: T, index: number) => string;
   /** Custom body — used when the caller doesn't fit the table shape (grouped lists, etc). */
   children?: ReactNode;
   /**
@@ -147,6 +124,17 @@ export interface ResourceListProps<T> {
    */
   variant?: 'card' | 'inline';
 }
+
+/** Table mode needs column defs and a stable row key; custom-body mode needs neither. */
+export type ResourceListProps<T> = ResourceListBaseProps<T> & (
+  | {
+    /** Column defs for table mode. */
+    columns: Column<T>[];
+    /** Stable row key extractor for table mode. */
+    getRowKey: (item: T, index: number) => string;
+  }
+  | { columns?: undefined; getRowKey?: undefined }
+);
 
 /**
  * Decides whether the body is "empty" — used to switch into the empty
@@ -278,7 +266,7 @@ export function ResourceList<T>({
         {!error && !showEmptyState && (
           <>
             {/* Table mode */}
-            {columns && data && (
+            {columns && getRowKey && data && (
               <DataTable
                 data={data}
                 columns={columns}

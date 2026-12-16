@@ -274,7 +274,9 @@ export async function recallOfferNotices(rows: ReadonlyArray<{ orgId: string; in
   const byOrg = new Map<string, string[]>();
   for (const r of rows) {
     if (!r.inboxMessageId) continue;
-    byOrg.set(r.orgId, [...(byOrg.get(r.orgId) ?? []), r.inboxMessageId]);
+    const ids = byOrg.get(r.orgId);
+    if (ids) ids.push(r.inboxMessageId);
+    else byOrg.set(r.orgId, [r.inboxMessageId]);
   }
   let recalled = 0;
   for (const [orgId, ids] of byOrg) {

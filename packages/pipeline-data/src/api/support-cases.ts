@@ -11,19 +11,15 @@
  * the workflow axis: identity, status, ownership and the response clock.
  */
 
-import { LIVE_SUPPORT_CASE_STATUSES, type SupportCaseStatus } from '@pipeline-builder/api-core';
+import { LIVE_SUPPORT_CASE_STATUSES, SUPPORT_RESPONSE_CLOCK_STATUSES, type SupportCaseStatus } from '@pipeline-builder/api-core';
 import { and, asc, desc, eq, getTableColumns, gte, inArray, isNull, lte, ne, not, sql, type SQL } from 'drizzle-orm';
 import { CURSOR_SORT_KEY, decodeCursor, encodeCursor, isCastableTo, keysetAfter } from './keyset-cursor.js';
 import { schema } from '../database/drizzle-schema.js';
 import type { SupportCase } from '../database/schema/support.js';
 import { runWithTenantContext, withTenantTx } from '../database/tenancy.js';
 
-/**
- * The statuses the staff queue asks about — the ones still on us. (The full set
- * is api-core's `SUPPORT_CASE_STATUSES`; `awaiting_customer` is what stops the
- * clock.)
- */
-export const QUEUE_STATUSES: readonly SupportCaseStatus[] = ['open', 'awaiting_support'];
+/** The statuses the staff queue asks about — the ones still on us, with the response clock running. */
+export const QUEUE_STATUSES: readonly SupportCaseStatus[] = SUPPORT_RESPONSE_CLOCK_STATUSES;
 
 /** What opening a case needs. `level` is frozen onto the row at open. */
 export interface OpenCaseInput {

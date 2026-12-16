@@ -134,7 +134,7 @@ export async function validatePipelineWrite(
  * notification topic, KMS key, artifact retention, variables) would fail the
  * deploy (pipeline-core `describeOperationsMetadata`), else null.
  */
-export function pipelineOperationsRefusal(props: unknown): PipelineWriteRejection | null {
+function pipelineOperationsRefusal(props: unknown): PipelineWriteRejection | null {
   const { errors } = describeOperationsMetadata((props ?? {}) as Parameters<typeof describeOperationsMetadata>[0]);
   return errors.length > 0
     ? { status: 400, code: ErrorCode.PIPELINE_OPERATIONS_INVALID, message: errors.map((e) => e.message).join('; '), details: { errors } }

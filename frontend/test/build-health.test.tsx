@@ -3,8 +3,8 @@
 
 /**
  * Render tests for the Build Health sub-panel shown next to DORA: the
- * per-stage table (runs / success rate / p50-p90-p99), the totals line, the
- * "pick a pipeline" hint when none is scoped, and the empty state.
+ * per-stage table (runs / success rate / p50-p90-p99), the totals line, and
+ * the empty state. The DORA tab mounts it only once a pipeline is scoped.
  */
 
 import { describe, it, expect } from '@jest/globals';
@@ -21,18 +21,13 @@ const sample: BuildHealth = {
 };
 
 describe('BuildHealthPanel', () => {
-  it('prompts to pick a pipeline when none is scoped', () => {
-    render(<BuildHealthPanel loading={false} buildHealth={null} pipelineSelected={false} />);
-    expect(screen.getByText(/Select a pipeline/i)).toBeInTheDocument();
-  });
-
   it('renders the empty state when the scoped pipeline has no stage activity', () => {
-    render(<BuildHealthPanel loading={false} buildHealth={{ stages: [], totals: { runs: 0, failures: 0, failureRate: 0 } }} pipelineSelected />);
+    render(<BuildHealthPanel loading={false} buildHealth={{ stages: [], totals: { runs: 0, failures: 0, failureRate: 0 } }} />);
     expect(screen.getByText(/No stage activity/i)).toBeInTheDocument();
   });
 
   it('renders per-stage rows, success rates, and the totals line', () => {
-    render(<BuildHealthPanel loading={false} buildHealth={sample} pipelineSelected />);
+    render(<BuildHealthPanel loading={false} buildHealth={sample} />);
     expect(screen.getByText('Build health')).toBeInTheDocument();
     expect(screen.getByText('Build')).toBeInTheDocument();
     expect(screen.getByText('Deploy')).toBeInTheDocument();

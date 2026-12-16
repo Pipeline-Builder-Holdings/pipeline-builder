@@ -10,6 +10,7 @@ import { HelpCodeBlock } from '@/components/help/HelpCodeBlock';
 import { buttonClasses } from '@/components/ui/buttonClasses';
 import { TAP_TARGET } from '@/components/ui/responsive';
 import { usePolling } from '@/hooks/usePolling';
+import { useResetOnChange } from '@/hooks/useResetOnChange';
 
 /**
  * How often a panel waiting for a runner to report `deploy:1` re-reads it. The
@@ -40,11 +41,9 @@ export function useRecheckWhileEnabling(waiting: boolean, refetch: () => unknown
   const [stoppedRound, setStoppedRound] = useState<number | null>(null);
   // A wait that starts again (another runner opened after one timed out) is a
   // new round, so it polls instead of inheriting the old round's "stopped".
-  const [prevWaiting, setPrevWaiting] = useState(waiting);
-  if (waiting !== prevWaiting) {
-    setPrevWaiting(waiting);
+  useResetOnChange(waiting, () => {
     if (waiting) setRound((r) => r + 1);
-  }
+  });
   useEffect(() => {
     if (!waiting) return;
     const timer = setTimeout(() => setStoppedRound(round), ENABLE_DEPLOY_RECHECK_LIMIT_MS);

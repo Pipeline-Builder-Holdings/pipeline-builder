@@ -10,22 +10,18 @@
 
 import { recordEnvProblem } from '@pipeline-builder/api-core';
 import { askScheduleConfig } from './config.js';
-import { evaluateSchedule, parseSchedule, scheduleWindow, type ScheduleWindow, type ScheduleWindowSettings } from './schedule-window.js';
+import { parseSchedule, scheduleWindow, type ScheduleWindow, type ScheduleWindowSettings } from './schedule-window.js';
+
+/** The prefix of Ask's schedule settings (`ASK_AGENT_SCHEDULE_UP`, …). */
+const ASK_SCHEDULE_PREFIX = 'ASK_AGENT_SCHEDULE';
 
 function settings(): ScheduleWindowSettings {
-  const c = askScheduleConfig;
-  return { subject: 'Ask', prefix: 'ASK_AGENT_SCHEDULE', enabled: c.enabled, timeZone: c.timeZone, up: c.up, down: c.down };
+  return { subject: 'Ask', prefix: ASK_SCHEDULE_PREFIX, ...askScheduleConfig };
 }
 
 /** Where Ask's window stands at `now`: `always-on`, `open` (with `closesAt`) or `closed` (with its sentence and `resumesAt`). */
 export function askWindow(now: Date = new Date()): ScheduleWindow {
   return scheduleWindow(settings(), now);
-}
-
-/** Ask's scheduled-off answer at `now` (the 503 `ASK_SCHEDULED_OFF` sentence and when it is back), or null when Ask is available. */
-export function askScheduledOff(now: Date = new Date()): { sentence: string; resumesAt: string } | null {
-  const e = evaluateSchedule(settings(), now);
-  return e.kind === 'closed' ? { sentence: e.sentence, resumesAt: e.resumesAt.toISOString() } : null;
 }
 
 /**
@@ -38,6 +34,6 @@ export function recordAskScheduleProblems(): void {
   const c = askScheduleConfig;
   if (!c.enabled) return;
   void c.timeZone;
-  const parsed = parseSchedule(c.up, c.down, 'ASK_AGENT_SCHEDULE');
+  const parsed = parseSchedule(c.up, c.down, ASK_SCHEDULE_PREFIX);
   if (!parsed.ok) recordEnvProblem(parsed.setting, parsed.problem);
 }

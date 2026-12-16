@@ -1,3 +1,6 @@
+// Copyright 2026 Pipeline Builder Contributors
+// SPDX-License-Identifier: Apache-2.0
+
 import { useState, useEffect, useEffectEvent, useId } from 'react';
 import { Sparkles, Rocket } from 'lucide-react';
 import { LoadingSpinner } from '@/components/ui/Loading';
@@ -21,6 +24,7 @@ import { useAIProviders } from '@/hooks/useAIProviders';
 import { useAiStreamGeneration } from '@/hooks/useAiStreamGeneration';
 import { useBuildStatus } from '@/hooks/useBuildStatus';
 import { BuildFailureMessage } from './BuildFailureMessage';
+import { BuildLog } from './BuildLog';
 import api from '@/lib/api';
 import { ApiError } from '@/lib/api/errors';
 import { AI_MAX_PROMPT_LENGTH, formatError, formatJSON } from '@/lib/constants';
@@ -32,8 +36,6 @@ import { useAiDraftOutcome } from '@/hooks/useAiDraftOutcome';
 interface AIPluginBuilderTabProps {
   /** `plugins:publish` — required for the `public` rung of the visibility ladder. */
   canPublish: boolean;
-  /** Whether the tab inputs should be disabled. */
-  disabled?: boolean;
   /** Callback when a plugin is successfully deployed. */
   onCreated: () => void;
   /** Callback to close the parent modal. */
@@ -107,7 +109,7 @@ export function DockerfileViolationsNotice({ violations }: { violations: string[
 }
 
 /** AI-powered plugin builder that generates config and Dockerfile from a natural language prompt. */
-export default function AIPluginBuilderTab({ canPublish, disabled, onCreated, onClose, onBuildingChange }: AIPluginBuilderTabProps) {
+export default function AIPluginBuilderTab({ canPublish, onCreated, onClose, onBuildingChange }: AIPluginBuilderTabProps) {
   const uid = useId();
   const [prompt, setPrompt] = useState('');
   const [deploying, setDeploying] = useState(false);
@@ -257,7 +259,7 @@ export default function AIPluginBuilderTab({ canPublish, disabled, onCreated, on
 
   return (
     <div className="space-y-4">
-      <AiProviderModelPicker ai={ai} disabled={disabled || isWorking} />
+      <AiProviderModelPicker ai={ai} disabled={isWorking} />
 
       {/* Prompt Input */}
       <div>
@@ -269,7 +271,7 @@ export default function AIPluginBuilderTab({ canPublish, disabled, onCreated, on
           placeholder={'Example: "A Node.js 20 build plugin that runs npm ci and npm run build. Should support TypeScript and output to the dist directory."'}
           rows={4}
           className="text-sm"
-          disabled={disabled || isWorking}
+          disabled={isWorking}
           maxLength={AI_MAX_PROMPT_LENGTH}
         />
         <div className="flex items-center justify-between mt-2">
@@ -278,7 +280,7 @@ export default function AIPluginBuilderTab({ canPublish, disabled, onCreated, on
           </p>
           <Button
             onClick={handleGenerate}
-            disabled={disabled || isWorking || ai.aiDisabled || !ai.ready || quotaBlocked || !prompt.trim()}
+            disabled={isWorking || ai.aiDisabled || !ai.ready || quotaBlocked || !prompt.trim()}
           >
             {generating ? (
               <>
@@ -306,25 +308,7 @@ export default function AIPluginBuilderTab({ canPublish, disabled, onCreated, on
       {buildStatus === 'failed' && lastEvent && <BuildFailureMessage event={lastEvent} />}
 
       {/* Build progress log */}
-      {requestId && events.length > 0 && (
-        <div className="rounded-lg border border-default bg-canvas p-3 max-h-48 overflow-y-auto">
-          <p className="text-xs font-medium text-fg-muted mb-2">Build log</p>
-          {events.map((event, i) => (
-            <div key={i} className={`text-xs font-mono py-0.5 ${
-              event.type === 'ERROR' ? 'text-danger' :
-              event.type === 'COMPLETED' ? 'text-success' :
-              'text-fg-muted'
-            }`}>
-              {event.message}
-            </div>
-          ))}
-          {isBuilding && (
-            <div role="status" className="flex items-center gap-2 mt-1 text-xs text-brand">
-              <LoadingSpinner size="sm" label={null} /> Building Docker image...
-            </div>
-          )}
-        </div>
-      )}
+      {requestId && <BuildLog events={events} building={isBuilding} buildingLabel="Building Docker image..." />}
 
       {/* Streaming Preview */}
       {generating && streamPreview && (
@@ -382,7 +366,7 @@ export default function AIPluginBuilderTab({ canPublish, disabled, onCreated, on
               rows={Math.min(16, Math.max(6, generatedDockerfile.split('\n').length + 1))}
               spellCheck={false}
               value={generatedDockerfile}
-              disabled={disabled || isWorking}
+              disabled={isWorking}
               onChange={(e) => { setGeneratedDockerfile(e.target.value); setDockerfileEdited(true); }}
             />
             {dockerfileEdited && (
@@ -413,7 +397,7 @@ export default function AIPluginBuilderTab({ canPublish, disabled, onCreated, on
               <Button
                 onClick={handleDeploy}
                 // Deployed (the modal is waiting out its close): a second click would build it again.
-                disabled={disabled || isWorking || !!success || buildCreditsBlocked(creditQuota?.summary)}
+                disabled={isWorking || !!success || buildCreditsBlocked(creditQuota?.summary)}
               >
                 {deploying || isBuilding ? (
                   <>

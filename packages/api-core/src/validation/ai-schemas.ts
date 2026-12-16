@@ -101,14 +101,11 @@ export function refineAIProviderRegion(
 
 // AI Generation Request
 
-/** The prompt and model fields every AI generation body carries. */
-const AIGenerateShape = {
-  /** Natural language description of what to generate. */
-  prompt: z
-    .string()
-    .min(1, 'A prompt with a natural language description is required')
-    .max(MAX_PROMPT_LENGTH, `Prompt must be ${MAX_PROMPT_LENGTH} characters or fewer`),
-
+/**
+ * The model-selection fields of every AI generation body (checked across fields
+ * by {@link refineAIProviderRegion}).
+ */
+const AIModelSelectionShape = {
   /**
    * AI provider identifier (e.g. "platform-bedrock", "anthropic"). Absent → the
    * default rule: the Platform model while it is available, else 409
@@ -122,8 +119,19 @@ const AIGenerateShape = {
   /** Optional custom API key to override the server/org key for this request. */
   apiKey: z.string().trim().min(1, 'apiKey must not be blank (omit it to use the organization\'s key)').max(AI_API_KEY_MAX).optional(),
 
-  /** The AWS region of a BYOK Amazon Bedrock key (see {@link AIProviderRegionShape}). */
+  /** The AWS region of a BYOK Amazon Bedrock key — NOT `region`, the runner's (see {@link AIProviderRegionShape}). */
   ...AIProviderRegionShape,
+};
+
+/** The prompt and model fields every prompted AI generation body carries. */
+const AIGenerateShape = {
+  /** Natural language description of what to generate. */
+  prompt: z
+    .string()
+    .min(1, 'A prompt with a natural language description is required')
+    .max(MAX_PROMPT_LENGTH, `Prompt must be ${MAX_PROMPT_LENGTH} characters or fewer`),
+
+  ...AIModelSelectionShape,
 };
 
 /**
@@ -308,17 +316,7 @@ export const AIGenerateFromUrlBodySchema = z.object({
   /** Git repository URL (HTTPS, SSH, or git@ format). */
   gitUrl: GitUrlSchema,
 
-  /** AI provider identifier; absent → the default rule (see {@link AIGenerateBodySchema}). */
-  provider: z.string().min(1, 'provider must not be empty').max(AI_PROVIDER_MAX).optional(),
-
-  /** AI model identifier; absent → the provider's default. Only with `provider`. */
-  model: z.string().min(1, 'model must not be empty').max(AI_MODEL_MAX).optional(),
-
-  /** Optional custom API key to override the server config. */
-  apiKey: z.string().trim().min(1, 'apiKey must not be blank (omit it to use the organization\'s key)').max(AI_API_KEY_MAX).optional(),
-
-  /** The AWS region of a BYOK Amazon Bedrock key — NOT `region`, the runner's (see {@link AIProviderRegionShape}). */
-  ...AIProviderRegionShape,
+  ...AIModelSelectionShape,
 
   /** Optional authentication token for accessing private repositories. */
   repoToken: z.string().min(1).optional(),

@@ -32,7 +32,7 @@
  * lookup reads that version once and drops the org's cached switch and keys when
  * it moved, so a cleared key or a switch turned off takes effect on the next
  * request rather than when the TTL runs out. Without Redis, or when the version
- * read fails, the TTL alone applies, as before.
+ * read fails, the TTL alone applies.
  */
 
 import type { NextFunction, Request, Response } from 'express';

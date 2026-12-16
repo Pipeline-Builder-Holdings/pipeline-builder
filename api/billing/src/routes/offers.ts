@@ -9,6 +9,7 @@ import {
   errorMessage,
   getParam,
   getServiceAuthHeader,
+  HASHED_TOKEN_PATTERN,
   normalizeOrgId,
   parsePage,
   recordAudit,
@@ -30,7 +31,7 @@ import { frequencyVerdict } from '../helpers/offers-gates.js';
 import { recallOfferNotices } from '../helpers/offers-notify.js';
 import { measureLift } from '../helpers/offers-outcome.js';
 import { runForAccount } from '../helpers/offers-run.js';
-import { redeemUnsubscribeToken, UNSUBSCRIBE_TOKEN_PATTERN } from '../helpers/offers-unsubscribe.js';
+import { redeemUnsubscribeToken } from '../helpers/offers-unsubscribe.js';
 import { refuseTeamBilling } from '../helpers/root-org-guard.js';
 import { MANAGEABLE_SUBSCRIPTION_STATUSES } from '../helpers/subscription-status.js';
 import { OfferExclusion } from '../models/offer-exclusion.js';
@@ -157,7 +158,7 @@ export function createOfferRoutes(): Router {
       now,
     });
     return sendSuccess(res, 200, {
-      offer: live && consented ? toOfferResponse(live as never) : null,
+      offer: live && consented ? toOfferResponse(live) : null,
       // Null means "nothing is holding this account back" — the card then says
       // so instead of implying a wait that does not exist.
       quietUntil: freq.allowed ? null : (freq.nextAllowedAt?.toISOString() ?? null),
@@ -186,7 +187,7 @@ export function createOfferRoutes(): Router {
     const fromQuery = typeof req.query?.token === 'string' ? req.query.token : undefined;
     const fromBody = (req.body as { token?: unknown } | undefined)?.token;
     const token = fromQuery ?? (typeof fromBody === 'string' ? fromBody : undefined);
-    if (!token || !UNSUBSCRIBE_TOKEN_PATTERN.test(token)) {
+    if (!token || !HASHED_TOKEN_PATTERN.test(token)) {
       return sendError(res, 400, 'An unsubscribe token is required', ErrorCode.VALIDATION_ERROR);
     }
     const outcome = await redeemUnsubscribeToken(token);
@@ -240,7 +241,7 @@ export function createOfferRoutes(): Router {
         details: { offerType: offer.offerType, ...(reason ? { reason } : {}) },
       });
       ctx.log('COMPLETED', 'Offer declined', { orgId, offerType: offer.offerType });
-      return sendSuccess(res, 200, { offer: toOfferResponse(offer as never) }, 'Offer declined');
+      return sendSuccess(res, 200, { offer: toOfferResponse(offer) }, 'Offer declined');
     }),
   );
 
@@ -278,7 +279,7 @@ export function createOfferRoutes(): Router {
         details: { offerType: offer.offerType },
       });
       ctx.log('COMPLETED', 'Offer dismissed', { orgId });
-      return sendSuccess(res, 200, { offer: toOfferResponse(offer as never) }, 'Offer dismissed');
+      return sendSuccess(res, 200, { offer: toOfferResponse(offer) }, 'Offer dismissed');
     }),
   );
 
@@ -324,7 +325,7 @@ export function createOfferRoutes(): Router {
       ctx.log('COMPLETED', 'Listed offer decisions', { total, limit, offset });
       return sendSuccess(res, 200, {
         offers: rows.map((r) => ({
-          ...toOfferResponse(r as never),
+          ...toOfferResponse(r),
           orgId: r.orgId,
           holdout: r.holdout,
           source: r.source,

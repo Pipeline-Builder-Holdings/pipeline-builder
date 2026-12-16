@@ -89,18 +89,18 @@ export interface HierarchyClient {
 }
 
 /** The registry write the deploy path makes (pipeline-registry-service's one idempotent upsert). */
-export interface DeployRegistry {
+interface DeployRegistry {
   registerDeployment(input: DeploymentRegistration): Promise<DeploymentRegistrationResult>;
 }
 
 /** Whether runners can be used at all right now, and why not. */
-export interface RunnersAvailability {
+interface RunnersAvailability {
   available: boolean;
   reason?: RunnersUnavailableReason;
 }
 
 /** The per-replica key caches (dropped on a pub/sub invalidation; see {@link applyKeyInvalidation}). */
-export interface RunnerKeyCaches {
+interface RunnerKeyCaches {
   signers: OrgSignerCache;
   /** Per-runner JWKS bodies: runnerId → owner org, keys and when they were read. */
   jwks: Map<string, { ownerOrgId: string; body: unknown; at: number }>;

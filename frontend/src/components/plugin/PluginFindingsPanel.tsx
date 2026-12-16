@@ -17,6 +17,7 @@ import { findingRemediationMarker, packageTypeLabel, shortLayer } from '@/lib/pl
 import { formatError } from '@/lib/constants';
 import { triggerBlobDownload } from '@/lib/download';
 import { formatDateTime } from '@/lib/format';
+import { DAY_MS } from '@/lib/relative-time';
 
 /** The plugins page's advisory search, pre-filled with one advisory id. */
 function advisorySearchHref(advisoryId: string): string {
@@ -34,7 +35,7 @@ function formatEpss(epss: number | undefined): string {
 function dbAgeDays(dbBuiltAt: string | null | undefined, now = Date.now()): number | null {
   if (!dbBuiltAt) return null;
   const t = Date.parse(dbBuiltAt);
-  return Number.isNaN(t) ? null : Math.floor((now - t) / 86_400_000);
+  return Number.isNaN(t) ? null : Math.floor((now - t) / DAY_MS);
 }
 
 /** "Needs a major upgrade" / "Not patchable": what stops remediation fixing a finding within the defaults. */

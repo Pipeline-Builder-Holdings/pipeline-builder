@@ -20,9 +20,8 @@ interface RetryErrorProps {
 }
 
 /**
- * The "something failed — Retry" box, standardized. Replaces the identical
- * red-bordered box + underlined Retry link hand-rolled in settings, incident
- * settings, and the PAT section. Announced as an alert (via `Callout`).
+ * The "something failed — Retry" box, standardized. Announced as an alert (via
+ * `Callout`).
  */
 export function RetryError({
   message = 'Something went wrong.', title, onRetry, retrying = false, retryLabel = 'Retry', className,

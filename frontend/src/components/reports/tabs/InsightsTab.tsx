@@ -1,20 +1,19 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useMemo, type ReactNode } from 'react';
-import { Lightbulb, Lock } from 'lucide-react';
+import { useEffect, type ReactNode } from 'react';
+import { Lightbulb } from 'lucide-react';
 import { Card } from '@/components/ui/Card';
-import { LinkButton } from '@/components/ui/LinkButton';
-import { FEATURE_METADATA } from '@/lib/feature-flags';
 import { formatError } from '@/lib/constants';
 import { useFetch } from '@/hooks/useFetch';
 import api from '@/lib/api';
 import type {
-  AdoptionData, FailureAnalysisData, InsightDataById, InsightSection, InsightSectionId, InsightsResult,
+  AdoptionData, FailureAnalysisData, InsightDataById, InsightSectionId, InsightsResult,
   NeedsAttentionData, OutdatedPluginsData, PromotionData, ResourceConsumptionData,
 } from '@/lib/api/domains/reporting-insights';
+import { AdvancedReportingUpsell } from '../AdvancedReportingUpsell';
 import { ExportCSVButton, ReportEmpty, SectionCardSkeleton, SectionHeading } from '../ReportHelpers';
-import { useReportBucketing, type SharedFilters, type TabDataStatus } from '../useReportData';
+import { useBucketedParams, type SharedFilters, type TabDataStatus } from '../useReportData';
 
 interface InsightsTabProps {
   filters: SharedFilters;
@@ -23,16 +22,6 @@ interface InsightsTabProps {
   /** Report loading/error/refetch up to the shell (shared banner + refresh). */
   onStatus: (status: TabDataStatus) => void;
 }
-
-/** Display order and the card titles used before the first response lands. */
-const CARDS: ReadonlyArray<{ id: InsightSectionId; title: string; csv: string }> = [
-  { id: 'needs_attention', title: 'Needs attention', csv: 'insights-needs-attention' },
-  { id: 'failure_analysis', title: 'What is breaking', csv: 'insights-failure-analysis' },
-  { id: 'promotion', title: 'What reached production, and what did not', csv: 'insights-promotion' },
-  { id: 'resource_consumption', title: 'Where the build time went', csv: 'insights-resource-consumption' },
-  { id: 'outdated_plugins', title: 'Plugins behind their latest version', csv: 'insights-outdated-plugins' },
-  { id: 'adoption', title: 'Adoption and coverage', csv: 'insights-adoption' },
-];
 
 /** Build time as "3h 20m" / "45m" / "30s". Seconds, never money. */
 export function fmtBuildTime(seconds: number): string {
@@ -46,48 +35,6 @@ export function fmtBuildTime(seconds: number): string {
 
 const shortSha = (sha: string) => sha.slice(0, 8);
 const pipelineLabel = (name: string | null, id: string) => name || id;
-
-// ─── CSV rows, one flat table per card ─────────────────
-
-/** The rows a card's CSV button exports. Pure, for the tests. */
-export function insightCsvRows<K extends InsightSectionId>(id: K, data: InsightDataById[K] | undefined): Record<string, unknown>[] {
-  if (!data) return [];
-  switch (id) {
-    case 'needs_attention':
-      return (data as NeedsAttentionData).items.flatMap((i) => i.findings.map((f) => ({
-        pipeline: pipelineLabel(i.pipelineName, i.pipelineId), pipeline_id: i.pipelineId, rule: f.rule, severity: f.severity, evidence: f.evidence,
-      })));
-    case 'failure_analysis':
-      return (data as FailureAnalysisData).categories.map((c) => ({
-        category: c.label, failures: c.count, share_pct: c.sharePct, team_actionable: c.teamActionable, change: c.change ?? '',
-        top_pipelines: c.topPipelines.map((p) => `${pipelineLabel(p.pipelineName, p.pipelineId)} (${p.count})`).join('; '),
-      }));
-    case 'promotion':
-      return (data as PromotionData).commits.map((c) => ({
-        commit: c.commitSha, furthest: c.furthest, stuck: c.stuck,
-        path: c.stops.map((s) => `${s.environment}@${s.deployedAt}`).join(' > '),
-      }));
-    case 'resource_consumption':
-      return (data as ResourceConsumptionData).pipelines.map((p) => ({
-        project: p.project ?? '', pipeline: pipelineLabel(p.pipelineName, p.pipelineId), build_seconds: p.buildSeconds, runs: p.runs, share_pct: p.sharePct,
-      }));
-    case 'outdated_plugins':
-      return (data as OutdatedPluginsData).rows.map((r) => ({
-        pipeline: pipelineLabel(r.pipelineName, r.pipelineId), stage: r.stageName, step: r.stepName, plugin: r.plugin,
-        in_use: r.inUse ?? '', latest: r.latest ?? '', gap: r.gap ?? '', within_policy: r.withinPolicy,
-      }));
-    case 'adoption': {
-      const a = data as AdoptionData;
-      return [{
-        total_pipelines: a.totalPipelines, active_pipelines: a.activePipelines, deploy_tracked_pipelines: a.deployTrackedPipelines,
-        active_teams: a.activeTeams, estimated_minutes_saved: a.estimatedMinutesSaved ?? '',
-        ...Object.fromEntries(Object.entries(a.bySource).map(([k, v]) => [`created_${k}`, v])),
-      }];
-    }
-    default:
-      return [];
-  }
-}
 
 // ─── Card bodies ───────────────────────────────────────
 
@@ -243,54 +190,101 @@ function AdoptionBody({ data }: { data: AdoptionData }) {
   );
 }
 
-function SectionBody({ section }: { section: InsightSection }) {
-  switch (section.id) {
-    case 'needs_attention': return <NeedsAttentionBody data={section.data as NeedsAttentionData} />;
-    case 'failure_analysis': return <FailureAnalysisBody data={section.data as FailureAnalysisData} />;
-    case 'promotion': return <PromotionBody data={section.data as PromotionData} />;
-    case 'resource_consumption': return <ResourceBody data={section.data as ResourceConsumptionData} />;
-    case 'outdated_plugins': return <OutdatedBody data={section.data as OutdatedPluginsData} />;
-    case 'adoption': return <AdoptionBody data={section.data as AdoptionData} />;
-    default: return null;
-  }
+// ─── Card catalog ──────────────────────────────────────
+
+/** One analysis card: its title before the first response lands, its CSV, body and export rows. */
+interface InsightCard<K extends InsightSectionId> {
+  title: string;
+  csv: string;
+  /** Spans both grid columns (a table or a long list). */
+  wide?: boolean;
+  Body: (props: { data: InsightDataById[K] }) => ReactNode;
+  /** The flat rows the card's CSV button exports. */
+  rows: (data: InsightDataById[K]) => Record<string, unknown>[];
+}
+
+/** Every insight section's card, in display order. A new section id fails to compile until it has one. */
+const INSIGHT_CARDS: { [K in InsightSectionId]: InsightCard<K> } = {
+  needs_attention: {
+    title: 'Needs attention', csv: 'insights-needs-attention', wide: true, Body: NeedsAttentionBody,
+    rows: (d) => d.items.flatMap((i) => i.findings.map((f) => ({
+      pipeline: pipelineLabel(i.pipelineName, i.pipelineId), pipeline_id: i.pipelineId, rule: f.rule, severity: f.severity, evidence: f.evidence,
+    }))),
+  },
+  failure_analysis: {
+    title: 'What is breaking', csv: 'insights-failure-analysis', Body: FailureAnalysisBody,
+    rows: (d) => d.categories.map((c) => ({
+      category: c.label, failures: c.count, share_pct: c.sharePct, team_actionable: c.teamActionable, change: c.change ?? '',
+      top_pipelines: c.topPipelines.map((p) => `${pipelineLabel(p.pipelineName, p.pipelineId)} (${p.count})`).join('; '),
+    })),
+  },
+  promotion: {
+    title: 'What reached production, and what did not', csv: 'insights-promotion', Body: PromotionBody,
+    rows: (d) => d.commits.map((c) => ({
+      commit: c.commitSha, furthest: c.furthest, stuck: c.stuck,
+      path: c.stops.map((s) => `${s.environment}@${s.deployedAt}`).join(' > '),
+    })),
+  },
+  resource_consumption: {
+    title: 'Where the build time went', csv: 'insights-resource-consumption', Body: ResourceBody,
+    rows: (d) => d.pipelines.map((p) => ({
+      project: p.project ?? '', pipeline: pipelineLabel(p.pipelineName, p.pipelineId), build_seconds: p.buildSeconds, runs: p.runs, share_pct: p.sharePct,
+    })),
+  },
+  outdated_plugins: {
+    title: 'Plugins behind their latest version', csv: 'insights-outdated-plugins', wide: true, Body: OutdatedBody,
+    rows: (d) => d.rows.map((r) => ({
+      pipeline: pipelineLabel(r.pipelineName, r.pipelineId), stage: r.stageName, step: r.stepName, plugin: r.plugin,
+      in_use: r.inUse ?? '', latest: r.latest ?? '', gap: r.gap ?? '', within_policy: r.withinPolicy,
+    })),
+  },
+  adoption: {
+    title: 'Adoption and coverage', csv: 'insights-adoption', Body: AdoptionBody,
+    rows: (a) => [{
+      total_pipelines: a.totalPipelines, active_pipelines: a.activePipelines, deploy_tracked_pipelines: a.deployTrackedPipelines,
+      active_teams: a.activeTeams, estimated_minutes_saved: a.estimatedMinutesSaved ?? '',
+      ...Object.fromEntries(Object.entries(a.bySource).map(([k, v]) => [`created_${k}`, v])),
+    }],
+  },
+};
+
+const CARD_ORDER = Object.keys(INSIGHT_CARDS) as InsightSectionId[];
+
+/** The rows a card's CSV button exports. Pure, for the tests. */
+export function insightCsvRows<K extends InsightSectionId>(id: K, data: InsightDataById[K] | undefined): Record<string, unknown>[] {
+  return data ? INSIGHT_CARDS[id].rows(data) : [];
+}
+
+function SectionBody<K extends InsightSectionId>({ id, data }: { id: K; data: InsightDataById[K] }) {
+  const { Body } = INSIGHT_CARDS[id];
+  return <Body data={data} />;
 }
 
 // ─── Upsell (non-entitled) ─────────────────────────────
 
-/** The locked teaser, in the same shape as the DORA upsell. No fetch fires behind it. */
+/** The locked teaser: a blurred sample of the first four cards. No fetch fires behind it. */
 function InsightsUpsell() {
-  const meta = FEATURE_METADATA.advanced_reporting;
   return (
-    <div>
-      <SectionHeading>Insights</SectionHeading>
-      <div className="relative overflow-hidden rounded-lg border border-default">
-        {/* Blurred, inert sample behind the overlay — decorative only. */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 p-4 blur-[3px] opacity-60 select-none pointer-events-none" aria-hidden="true">
-          {CARDS.slice(0, 4).map((c) => (
-            <Card key={c.id}>
-              <p className="h3 mb-3">{c.title}</p>
+    <AdvancedReportingUpsell
+      heading="Insights"
+      subject="Insights"
+      sample={(
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {CARD_ORDER.slice(0, 4).map((id) => (
+            <Card key={id}>
+              <p className="h3 mb-3">{INSIGHT_CARDS[id].title}</p>
               <div className="space-y-2">
                 {[70, 45, 30].map((w) => <div key={w} className="h-2 rounded-full bg-surface-muted" style={{ width: `${w}%` }} />)}
               </div>
             </Card>
           ))}
         </div>
-        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-surface/70 backdrop-blur-[1px] px-6 py-8 text-center">
-          <span className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-info-bg text-brand">
-            <Lock className="w-5 h-5" aria-hidden="true" />
-          </span>
-          <h4 className="text-base font-semibold text-fg">{meta.label} &mdash; Insights</h4>
-          <p className="max-w-md text-sm text-fg-muted">
-            See which pipelines need attention, what kind of failure is breaking builds, which commits stalled before
-            production, where build time went, which plugins are behind and how widely pipelines are adopted &mdash;
-            the same analysis your stakeholder reports carry, for any window. {meta.description}.
-          </p>
-          <LinkButton href="/dashboard/usage?tab=billing&highlight=advanced_reporting" size="sm" className="mt-1">
-            Unlock Advanced Reporting
-          </LinkButton>
-        </div>
-      </div>
-    </div>
+      )}
+    >
+      See which pipelines need attention, what kind of failure is breaking builds, which commits stalled before
+      production, where build time went, which plugins are behind and how widely pipelines are adopted &mdash;
+      the same analysis your stakeholder reports carry, for any window.
+    </AdvancedReportingUpsell>
   );
 }
 
@@ -304,18 +298,12 @@ function InsightsUpsell() {
  * A section that failed is isolated to its own card.
  */
 export function InsightsTab({ filters, enabled, onStatus }: InsightsTabProps) {
-  const { ready: bucketReady, tz, weekStart } = useReportBucketing();
-  const params = useMemo(() => ({
-    ...(filters.dateFrom ? { from: filters.dateFrom } : {}),
-    ...(filters.dateTo ? { to: filters.dateTo } : {}),
-    ...(filters.includeDescendants ? { includeDescendants: true } : {}),
-    tz,
-    ...(weekStart ? { weekStart } : {}),
-  }), [filters.dateFrom, filters.dateTo, filters.includeDescendants, tz, weekStart]);
+  // The insights route reads daily rollups over the whole window: no bucket size.
+  const { params, key, ready: bucketReady } = useBucketedParams(filters, { interval: false });
   const active = enabled && bucketReady;
   const { data, loading: fetching, error, refetch } = useFetch<InsightsResult | null>(
     (signal) => api.getInsights(params, { signal }),
-    [active, JSON.stringify(params)],
+    [active, key],
     { enabled: active },
   );
   const loading = enabled && (!bucketReady || fetching);
@@ -334,28 +322,29 @@ export function InsightsTab({ filters, enabled, onStatus }: InsightsTabProps) {
         The same analysis your stakeholder reports carry, computed from the daily rollups. Trends compare with the equal-length window before.
       </p>
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {CARDS.map((card) => {
-          const section = byId.get(card.id);
+        {CARD_ORDER.map((id) => {
+          const card = INSIGHT_CARDS[id];
+          const section = byId.get(id);
           if (!section) {
-            if (loading) return <SectionCardSkeleton key={card.id} />;
+            if (loading) return <SectionCardSkeleton key={id} />;
             // A whole-tab error is on the shared banner; keep the card frame so the
             // layout does not collapse.
             return (
-              <Card key={card.id}>
+              <Card key={id}>
                 <SectionHeading>{card.title}</SectionHeading>
                 <ReportEmpty text={errorMessage ? 'Could not load this analysis.' : 'No data for this window.'} />
               </Card>
             );
           }
           return (
-            <Card key={card.id} className={card.id === 'outdated_plugins' || card.id === 'needs_attention' ? 'lg:col-span-2' : undefined}>
+            <Card key={id} className={card.wide ? 'lg:col-span-2' : undefined}>
               <div className="flex items-center justify-between mb-3">
                 <SectionHeading>{section.title}</SectionHeading>
-                {section.state === 'ok' && <ExportCSVButton data={insightCsvRows(card.id, section.data)} filename={card.csv} />}
+                {section.state === 'ok' && <ExportCSVButton data={insightCsvRows(id, section.data)} filename={card.csv} />}
               </div>
               {section.state === 'failed' || !section.data
                 ? <ReportEmpty text="This analysis could not be computed for this window. The other cards are unaffected." />
-                : <SectionBody section={section} />}
+                : <SectionBody id={section.id} data={section.data} />}
             </Card>
           );
         })}

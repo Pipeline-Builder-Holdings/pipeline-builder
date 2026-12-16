@@ -1,5 +1,8 @@
+// Copyright 2026 Pipeline Builder Contributors
+// SPDX-License-Identifier: Apache-2.0
+
 import { useState, useCallback, useEffect, useRef } from 'react';
-import { useEventCallback, useKeyedValue } from '@/hooks/useLatest';
+import { useEventCallback, useKeyedValue, useLatest } from '@/hooks/useLatest';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
@@ -22,7 +25,7 @@ import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
 import { isSystemOrgActive } from '@/lib/ecosystem-access';
 import type { Message } from '@/types';
-import { FILTER_NOUN, MESSAGE_QUERY_KEY, type MessageFilter } from './messages-tab-shared';
+import { MESSAGE_FILTERS, MESSAGE_QUERY_KEY, type MessageFilter } from './messages-tab-shared';
 import { InboxFilterBar } from './InboxFilterBar';
 import { MessagesComposer } from './MessagesComposer';
 import { MessagesThreadList } from './MessagesThreadList';
@@ -30,6 +33,7 @@ import { MessagesThreadPanel } from './MessagesThreadPanel';
 import { useInboxBulkActions } from './useInboxBulkActions';
 import { useInboxCompose } from './useInboxCompose';
 import { useInboxFilterOptions, useInboxOrgNames, useSupportDesk } from './useInboxData';
+import { plural } from '@/lib/format';
 
 // Loaded on demand: the recently-deleted panel only for writers — it does not
 // belong in the inbox's first paint. (Compose loads on demand in MessagesComposer.)
@@ -108,11 +112,7 @@ export default function MessagesTab() {
     messages, currentOrgId, resolveOrgName, sendMessage, canWrite, showCompose,
   });
 
-  // Heading count: the SERVER's total for the active tab + search + filters —
-  // not `messages.length`, which is just the pages fetched so far. Every filter
-  // is applied server-side, so the total always describes what's rendered.
-  const noun = FILTER_NOUN[messageFilter];
-  const headingCount = total;
+  const noun = MESSAGE_FILTERS[messageFilter].noun;
 
   // Mirror the open message into the URL (shallow) so the view is linkable and
   // Back closes it; `null` drops the key. Stable identity; writes onto the CURRENT query.
@@ -171,8 +171,7 @@ export default function MessagesTab() {
   const rawLinked = router.query[MESSAGE_QUERY_KEY];
   const linkedId = router.isReady ? (Array.isArray(rawLinked) ? rawLinked[0] : rawLinked) : undefined;
   const selectedId = selectedMessage?.id;
-  const openMessageRef = useRef(openMessage);
-  openMessageRef.current = openMessage;
+  const openMessageRef = useLatest(openMessage);
   useFetch(
     async (signal) => {
       const res = await api.getMessage(linkedId!, { signal });
@@ -255,7 +254,6 @@ export default function MessagesTab() {
             bulk={bulk}
             livePaused={livePaused}
             total={total}
-            headingCount={headingCount}
             noun={noun}
             messageFilter={messageFilter}
             removedView={removedView}
@@ -354,7 +352,7 @@ export default function MessagesTab() {
           onConfirm={() => void removeFromInbox(pendingRemove)}
         >
           <p className="text-sm text-fg-muted mb-1">
-            Remove <strong className="text-fg">{removeCount} {pendingRemove.kind === 'ids' ? 'selected ' : ''}message{removeCount === 1 ? '' : 's'}</strong>
+            Remove <strong className="text-fg">{plural(removeCount, pendingRemove.kind === 'ids' ? 'selected message' : 'message')}</strong>
             {pendingRemove.kind === 'matching' && (filtersActive || debouncedSearch) ? ' matching the current filters' : ''} from your organization&apos;s inbox?
           </p>
           <p className="text-sm text-fg-muted">
@@ -365,7 +363,7 @@ export default function MessagesTab() {
       )}
       {pendingBulkDelete && (
         <DeleteConfirmModal
-          title={`Delete ${pendingBulkDelete.length} message${pendingBulkDelete.length === 1 ? '' : 's'}`}
+          title={`Delete ${plural(pendingBulkDelete.length, 'message')}`}
           itemName={pendingBulkDelete.length === 1 ? '1 selected message and its replies' : `${pendingBulkDelete.length} selected messages and their replies`}
           loading={bulkDeleting}
           onCancel={() => setPendingBulkDelete(null)}

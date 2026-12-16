@@ -8,7 +8,8 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
-import { parsePlatformModelSchedule, platformModelWindow } from '../src/platform-model-window.js';
+import { platformModelWindow } from '../src/platform-model-window.js';
+import { parseSchedule } from '../src/schedule-window.js';
 
 const KEYS = ['PLATFORM_MODEL_ENABLED', 'PLATFORM_MODEL_SCHEDULE_ENABLED', 'PLATFORM_MODEL_SCHEDULE_TIMEZONE', 'PLATFORM_MODEL_SCHEDULE_UP', 'PLATFORM_MODEL_SCHEDULE_DOWN'];
 
@@ -93,15 +94,15 @@ describe('platformModelWindow', () => {
   });
 });
 
-describe('parsePlatformModelSchedule (the cron-shape rule)', () => {
+describe('the Platform model schedule under the cron-shape rule', () => {
   it('reads a plain window', () => {
-    const r = parsePlatformModelSchedule('45 7 * * MON-FRI', '0 17 * * 1-5');
+    const r = parseSchedule('45 7 * * MON-FRI', '0 17 * * 1-5', 'PLATFORM_MODEL_SCHEDULE');
     expect(r).toMatchObject({ ok: true, schedule: { startMinute: 465, endMinute: 1020 } });
   });
 
   it('names what is wrong, and which setting', () => {
-    expect(parsePlatformModelSchedule('*/5 7 * * *', '0 17 * * *')).toMatchObject({ ok: false, setting: 'PLATFORM_MODEL_SCHEDULE_UP' });
-    expect(parsePlatformModelSchedule('45 7 * * 1-5', '0 17 * * *')).toMatchObject({ ok: false, setting: 'PLATFORM_MODEL_SCHEDULE_DOWN' });
-    expect(parsePlatformModelSchedule('0 17 * * *', '45 7 * * *')).toMatchObject({ ok: false, setting: 'PLATFORM_MODEL_SCHEDULE_DOWN' });
+    expect(parseSchedule('*/5 7 * * *', '0 17 * * *', 'PLATFORM_MODEL_SCHEDULE')).toMatchObject({ ok: false, setting: 'PLATFORM_MODEL_SCHEDULE_UP' });
+    expect(parseSchedule('45 7 * * 1-5', '0 17 * * *', 'PLATFORM_MODEL_SCHEDULE')).toMatchObject({ ok: false, setting: 'PLATFORM_MODEL_SCHEDULE_DOWN' });
+    expect(parseSchedule('0 17 * * *', '45 7 * * *', 'PLATFORM_MODEL_SCHEDULE')).toMatchObject({ ok: false, setting: 'PLATFORM_MODEL_SCHEDULE_DOWN' });
   });
 });

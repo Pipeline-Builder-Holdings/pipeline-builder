@@ -27,8 +27,8 @@
  * an `orgId` argument is a redundant second check rather than the only one.
  */
 
-import { randomUUID, createHash, randomBytes } from 'node:crypto';
-import { NotFoundError, ConflictError, ErrorCode, type WeekStart } from '@pipeline-builder/api-core';
+import { randomUUID, randomBytes } from 'node:crypto';
+import { NotFoundError, ConflictError, ErrorCode, hashToken, type WeekStart } from '@pipeline-builder/api-core';
 import { and, asc, desc, eq, gt, inArray, isNull, lt, lte, sql, type SQL } from 'drizzle-orm';
 import { schema } from '../../../database/drizzle-schema.js';
 import type {
@@ -96,7 +96,7 @@ export const MAX_REPORT_BOUNCES = 3;
  * same link and a hash cannot be turned back into it.
  */
 export function hashReportToken(token: string): string {
-  return createHash('sha256').update(token, 'utf8').digest('hex');
+  return hashToken(token);
 }
 
 /** A fresh URL-safe report token, and its hash. The raw value is returned exactly once. */

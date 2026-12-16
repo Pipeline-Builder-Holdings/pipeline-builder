@@ -4,7 +4,7 @@
 import type { GrypePackageType, PackageFixChoice } from '@pipeline-builder/api-core';
 
 /** The build context's text files (path relative to the context root → content). */
-export type SourceTree = ReadonlyMap<string, string>;
+type SourceTree = ReadonlyMap<string, string>;
 
 /** A lockfile regeneration run in an isolated tool build (see tooling.ts). */
 export interface ToolRun {
@@ -35,13 +35,13 @@ export type SourcePatcher = (tree: SourceTree, target: FixTarget, ctx: PatchCont
 /** A package with a chosen fix version. */
 export type FixTarget = PackageFixChoice & { fixVersion: string };
 
-export interface PatchContext {
+interface PatchContext {
   /** The Dockerfile's path in the context (relative). */
   dockerfile: string;
 }
 
 /** Validated-name guard for anything interpolated into a shell command. */
-export const SAFE_TOKEN = /^[A-Za-z0-9@][A-Za-z0-9@._+:~/-]{0,213}$/;
+const SAFE_TOKEN = /^[A-Za-z0-9@][A-Za-z0-9@._+:~/-]{0,213}$/;
 export const isSafeToken = (s: string): boolean => SAFE_TOKEN.test(s) && !s.includes('..');
 
 /** The directory part of a relative path ('' for the root). */

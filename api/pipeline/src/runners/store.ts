@@ -19,13 +19,13 @@ import { and, asc, count, desc, eq, inArray, isNotNull, isNull, lt, lte, ne, or,
 import { PENDING_STATUSES } from './vocabulary.js';
 
 export type RunnerRow = typeof schema.pipelineRunner.$inferSelect;
-export type RunnerInsert = typeof schema.pipelineRunner.$inferInsert;
+type RunnerInsert = typeof schema.pipelineRunner.$inferInsert;
 export type RunRequestRow = typeof schema.pipelineRunRequest.$inferSelect;
-export type RunRequestInsert = typeof schema.pipelineRunRequest.$inferInsert;
+type RunRequestInsert = typeof schema.pipelineRunRequest.$inferInsert;
 export type RunnerDeployRow = typeof schema.pipelineRunnerDeploy.$inferSelect;
 export type RunnerDeployInsert = typeof schema.pipelineRunnerDeploy.$inferInsert;
 export type RunnerUpgradeRow = typeof schema.pipelineRunnerUpgrade.$inferSelect;
-export type RunnerUpgradeInsert = typeof schema.pipelineRunnerUpgrade.$inferInsert;
+type RunnerUpgradeInsert = typeof schema.pipelineRunnerUpgrade.$inferInsert;
 
 /** One fleet row: a non-revoked runner and its latest upgrade. */
 export interface FleetRunnerRow {
@@ -54,7 +54,7 @@ export interface RegistryLink {
 }
 
 /** What one probe (discovery, rediscovery, the registration probe, Find runner again) records on the registry row. */
-export interface RunnerLinkWrite {
+interface RunnerLinkWrite {
   status: RunnerLinkStatus;
   checkedAt: Date;
   detail: RunnerLinkDetail | null;
@@ -204,7 +204,7 @@ export interface RunnerStore {
 }
 
 /** An org's explicit default connector. */
-export interface RunnerDefault {
+interface RunnerDefault {
   runnerId: string;
   setBy: string;
   setAt: Date;

@@ -39,7 +39,7 @@ const logger = createLogger('plugin-delete-jobs');
 /** How long a job's status can be read after it starts. */
 export const DELETE_JOB_TTL_SECONDS = 24 * 60 * 60;
 /** How often a running job re-stamps its heartbeat. */
-export const DELETE_JOB_HEARTBEAT_MS = 30_000;
+const DELETE_JOB_HEARTBEAT_MS = 30_000;
 /** A running job with no heartbeat for this long has lost its replica. */
 export const DELETE_JOB_STALE_MS = 4 * DELETE_JOB_HEARTBEAT_MS;
 

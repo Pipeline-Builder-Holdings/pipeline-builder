@@ -14,15 +14,10 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/router';
 import { Search } from 'lucide-react';
 import { DIRECTORY_QUERY_KEYS, directoryHref, withParam, type DirectoryQuery } from '@/lib/public-directory/query';
+import { isTypingTarget } from '@/lib/keyboard-shortcuts';
 
 export const SEARCH_DEBOUNCE_MS = 300;
 const SEARCH_INPUT_ID = 'plugin-search';
-
-/** True when a keypress target is somewhere the user is typing. */
-function isTypingTarget(el: EventTarget | null): boolean {
-  if (!(el instanceof HTMLElement)) return false;
-  return el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName);
-}
 
 interface Props {
   query: DirectoryQuery;

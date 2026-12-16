@@ -7,7 +7,6 @@ import {
   pipelineOrganizationIdentity,
   CODEPIPELINE_NAME_MAX_LENGTH,
   STACK_NAME_MAX_LENGTH,
-  derivedPipelineNameLength,
   maxProjectLength,
   pipelineNameError,
   projectNameError,
@@ -18,12 +17,6 @@ import {
 import { defaultPipelineName, pipelineStackName } from '../src/utils/pipeline-identity.js';
 
 describe('pipeline naming limits', () => {
-  it('predicts exactly the length defaultPipelineName derives (clean and lossy pairs)', () => {
-    for (const [org, project] of [['acme', 'shop'], ['acme', 'spring_boot'], ['Acme Corp', 'my.app'], ['a-b', 'c']] as const) {
-      expect(derivedPipelineNameLength(org, project)).toBe(defaultPipelineName(org, project).length);
-    }
-  });
-
   it('accepts a project whose derived names fit, at exactly the maximum length', () => {
     const clean = 'a'.repeat(maxProjectLength('acme', 'abc'));
     expect(projectNameError(clean, 'acme')).toBeNull();

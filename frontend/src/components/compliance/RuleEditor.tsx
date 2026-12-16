@@ -191,7 +191,7 @@ export default function RuleEditor({ rule, onSave, onCancel }: RuleEditorProps) 
       if (isEdit) {
         const baseForm = ruleToForm(baseRule);
         const data: ComplianceRuleUpdate = {
-          name: form.name,
+          name: form.name.trim(),
           // The update is a partial patch: a left-out description keeps the
           // stored one, so a cleared box must be sent as '' to clear it.
           description: form.description,
@@ -227,7 +227,7 @@ export default function RuleEditor({ rule, onSave, onCancel }: RuleEditorProps) 
         return res.data.rule;
       } else {
         const data: ComplianceRuleCreate = {
-          name: form.name,
+          name: form.name.trim(),
           description: form.description || undefined,
           target: form.target,
           scope: canPublish ? form.scope : undefined,
@@ -281,7 +281,8 @@ export default function RuleEditor({ rule, onSave, onCancel }: RuleEditorProps) 
   };
 
   const handleSubmit = async () => {
-    if (!form.name || !form.target) { setError('Name and target are required.'); return; }
+    // The target select always holds a value; the name box can hold only spaces.
+    if (!form.name.trim()) { setError('Name is required.'); return; }
     // Don't persist a predicate-less rule: multi-condition mode with no
     // conditions collapses `conditions` to undefined and the single-field
     // branch is skipped, saving a rule that matches nothing.
@@ -340,15 +341,7 @@ export default function RuleEditor({ rule, onSave, onCancel }: RuleEditorProps) 
     try {
       const res = await api.previewRuleImpact(rule.id);
       if (res.success && res.data) {
-        setImpactResult({
-          total: res.data.total,
-          wouldPass: res.data.wouldPass,
-          wouldFail: res.data.wouldFail,
-          notEvaluated: res.data.notEvaluated,
-          fieldAbsent: res.data.fieldAbsent,
-          samples: res.data.samples,
-          truncated: res.data.truncated,
-        });
+        setImpactResult(res.data);
       } else {
         setError(res.message || 'Failed to preview impact');
       }

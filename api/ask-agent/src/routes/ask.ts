@@ -36,12 +36,12 @@ import { CoreConstants } from '@pipeline-builder/pipeline-core';
 import { Router, type Request, type Response } from 'express';
 
 import { requireAskAccess } from '../authz.js';
-import { config } from '../config.js';
-import { AskBodySchema, AskFeedbackSchema } from '../request-schema.js';
-import { recordAi, recordAiTokens, recordAskFeedback, recordAskFeedbackReason, recordHelpSearchMiss, recordRetrieval, recordTtft, recordTurnIncomplete, type AiMetricLabels, type AiOutcome } from '../services/ai-metrics.js';
+import { config, SERVICE_NAME } from '../config.js';
+import { AskBodySchema, AskFeedbackSchema, type AskFeedback, type AskFeedbackKind } from '../request-schema.js';
+import { recordAi, recordAiTokens, recordAskFeedback, recordAskFeedbackReason, recordHelpSearchMiss, recordRetrieval, recordTtft, recordTurnIncomplete, type AiMetricLabels, type TurnIncomplete } from '../services/ai-metrics.js';
 import { askQuestionRateLimit } from '../services/ask-rate-limit.js';
 import { getDocsIndex } from '../services/docs-index.js';
-import { askModelAvailability, assertAskOpen, failureKind } from '../services/model-window.js';
+import { askModelAvailability, assertAskOpen, failureOutcome } from '../services/model-window.js';
 import { ASK_MAX_OUTPUT_TOKENS, ASK_TEMPERATURE } from '../services/model.js';
 
 const logger = createLogger('ask-agent');
@@ -125,12 +125,6 @@ export function askQuotaDetail(slot: DetailSlot | undefined, kept: boolean): Ask
   };
 }
 
-/** `ask_disabled` / `ask_scheduled_off` / `scheduled_off` when the switch or one of the two windows explains the failure, else `error`. */
-export function failureOutcome(error: unknown): AiOutcome {
-  return failureKind(error) ?? 'error';
-}
-
-
 /**
  * Whether the org's `aiCalls` for the period are spent, read with the caller's
  * own token. A PREDICTION only: anything but a confirmed, capped, exhausted
@@ -147,8 +141,8 @@ async function aiCallsExhausted(quotaService: QuotaService, orgId: string, authH
   }
 }
 
-/** A how-to answer that ended short: cut at the output cap. */
-type HowToIncomplete = 'length';
+/** A how-to answer that ended short: cut at the output cap (it takes no agent steps). */
+type HowToIncomplete = Extract<TurnIncomplete, 'length'>;
 
 /** What a finished how-to answer carries to its sink. */
 interface HowToAnswer {
@@ -232,7 +226,7 @@ function answerHowTo(quotaService: QuotaService, streamed: boolean) {
     let usage: LanguageModelUsage | undefined;
     let aiSlot: AiCallSlot | undefined;
     const sink = streamed ? sseSink(req, res) : jsonSink(res);
-    const reservation: AiCallReservationOptions = { quotaService, orgId, serviceName: 'ask-agent', res, logWarn: ctx.log.bind(null, 'WARN'), req, feature: 'ask' };
+    const reservation: AiCallReservationOptions = { quotaService, orgId, serviceName: SERVICE_NAME, res, logWarn: ctx.log.bind(null, 'WARN'), req, feature: 'ask' };
     await withAiCallReservation({
       ...reservation,
       resolve: async () => {
@@ -266,7 +260,7 @@ function answerHowTo(quotaService: QuotaService, streamed: boolean) {
         if (event.type === 'provider-responded') continue;
         if (event.type === 'usage') { usage = event.usage; finishReason = event.finishReason; continue; }
         if (sink.aborted()) break;
-        if (!text) recordTtft(route, { provider: selection.provider, model: selection.modelId }, startedAt);
+        if (!text) recordTtft(route, metricLabelsOf(selection), startedAt);
         text += event.text;
         sink.token(event.text);
       }
@@ -328,6 +322,28 @@ function answerHowTo(quotaService: QuotaService, streamed: boolean) {
     });
   });
 }
+
+/**
+ * What each kind of feedback records: its metric, and the audit detail it adds
+ * (none for a help-search miss, which is counted only). The schema guarantees
+ * `rating` for `answer` and `reason` for `answer-reason`.
+ */
+const FEEDBACK_RECORDERS = {
+  'help-search-miss': () => {
+    recordHelpSearchMiss();
+    return undefined;
+  },
+  // The reason after a thumbs-down: the vote was already counted, so this
+  // records the reason alone (an allowlisted value, never free text).
+  'answer-reason': ({ reason }) => {
+    recordAskFeedbackReason(reason!);
+    return { reason: reason! };
+  },
+  'answer': ({ rating, sources }) => {
+    recordAskFeedback(rating!, (sources?.length ?? 0) > 0);
+    return { rating: rating! };
+  },
+} satisfies Record<AskFeedbackKind, (feedback: AskFeedback) => Record<string, string> | undefined>;
 
 /**
  * Read-only "Ask" agent routes: grounded how-to answers over the docs corpus.
@@ -455,24 +471,9 @@ export function createAskRoutes(quotaService: QuotaService): Router {
   router.post('/feedback', requireAskAccess, audited('ask.feedback'), withRoute(async ({ req, res, orgId, userId }) => {
     const parsed = validateBody(req, AskFeedbackSchema);
     if (!parsed.ok) return sendBadRequest(res, parsed.error);
-    const { kind, rating, reason, sources } = parsed.value;
-
-    if (kind === 'help-search-miss') {
-      recordHelpSearchMiss();
-    } else if (kind === 'answer-reason') {
-      // The reason after a thumbs-down: the vote was already counted, so this
-      // records the reason alone (an allowlisted value, never free text).
-      recordAskFeedbackReason(reason!);
-      recordAudit({
-        action: 'ask.feedback',
-        actorId: actorId({ userId }),
-        orgId,
-        targetType: 'ask',
-        outcome: 'success',
-        details: { reason: reason!, sources: sources ?? [] },
-      });
-    } else {
-      recordAskFeedback(rating!, (sources?.length ?? 0) > 0);
+    const feedback = parsed.value;
+    const audit = FEEDBACK_RECORDERS[feedback.kind](feedback);
+    if (audit) {
       recordAudit({
         action: 'ask.feedback',
         actorId: actorId({ userId }),
@@ -480,7 +481,7 @@ export function createAskRoutes(quotaService: QuotaService): Router {
         targetType: 'ask',
         outcome: 'success',
         // `sources` are doc filenames the answer cited — the actionable half.
-        details: { rating: rating!, sources: sources ?? [] },
+        details: { ...audit, sources: feedback.sources ?? [] },
       });
     }
     return sendSuccess(res, 200, { recorded: true });

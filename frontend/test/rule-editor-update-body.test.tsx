@@ -64,4 +64,16 @@ describe('RuleEditor update body', () => {
     const body = await save();
     expect(body.description).toBe('');
   });
+
+  // A whitespace-only name passed the required-name check and was saved.
+  it('refuses a blank (whitespace-only) name, and sends the name trimmed', async () => {
+    render(<RuleEditor rule={{ ...base, field: 'name', operator: 'exists' }} onSave={() => {}} onCancel={() => {}} />);
+    fireEvent.change(screen.getByLabelText(/^name/i), { target: { value: '   ' } });
+    fireEvent.click(screen.getByRole('button', { name: /update rule/i }));
+    expect(await screen.findByText('Name is required.')).toBeInTheDocument();
+    expect(updateComplianceRule).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText(/^name/i), { target: { value: '  Renamed ' } });
+    const body = await save();
+    expect(body.name).toBe('Renamed');
+  });
 });

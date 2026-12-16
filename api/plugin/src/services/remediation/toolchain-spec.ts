@@ -31,7 +31,7 @@ import type { PluginToolchain } from '@pipeline-builder/api-core';
 
 import { treeDiff, type FileMap } from './diff.js';
 
-export const TOOLCHAIN_DIRS = ['pipeline-bootstrap', 'cdk-synth'] as const;
+const TOOLCHAIN_DIRS = ['pipeline-bootstrap', 'cdk-synth'] as const;
 export type ToolchainDir = typeof TOOLCHAIN_DIRS[number];
 /** Both halves' build inputs (top-level file name → text). */
 export type ToolchainTrees = Readonly<Record<ToolchainDir, FileMap>>;
@@ -40,7 +40,7 @@ export type ToolchainTrees = Readonly<Record<ToolchainDir, FileMap>>;
 export const TOOLCHAIN_INPUT_EXCLUDED: ReadonlySet<string> = new Set(['image.tar', 'plugin.zip', 'config.yaml', 'README.md', '.DS_Store']);
 
 /** The repository path of each half's directory (the export's root). */
-export const TOOLCHAIN_REPO_DIR = (d: ToolchainDir): string => `deploy/toolchain/${d}/`;
+const TOOLCHAIN_REPO_DIR = (d: ToolchainDir): string => `deploy/toolchain/${d}/`;
 
 const GENERATED_SPEC_KEY = /^(version|toolchain|sourceDigest|changelog):/;
 /** The cdk-synth spec's derived `pb:deploy-job:protocol` metadata line — excluded exactly as sync-image-tags.sh does. */
@@ -165,7 +165,7 @@ export function rewriteBootstrapSpec(spec: string, release: string, toolchain: P
 }
 
 /** cdk-synth's spec with its `version` line moved to the release. */
-export function rewriteSynthSpec(spec: string, release: string): string {
+function rewriteSynthSpec(spec: string, release: string): string {
   return spec.split('\n').map((l) => (/^version:/.test(l) ? `version: ${release}` : l)).join('\n');
 }
 

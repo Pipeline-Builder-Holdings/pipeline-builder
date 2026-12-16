@@ -51,7 +51,6 @@ import {
   errorMessage,
   leaderLockKey,
   recordAudit,
-  type Permission,
   type Scheduler,
   withTimeout,
 } from '@pipeline-builder/api-core';
@@ -65,6 +64,7 @@ import {
 import { attachExecutiveSummary } from './report-ai-summary.js';
 import { deliverAndRecord, notifyPaused, notifyReadyForReview, notifyRunFailed } from './report-delivery.js';
 import { reportIdentity } from './report-identity.js';
+import { missingOwnerPermission } from './report-owner.js';
 import { composeRun } from './report-runner.js';
 import { nextRunFor, reportSettleHours } from './report-schedule.js';
 import { createRetentionRootResolver } from './reporting-retention.js';
@@ -78,23 +78,6 @@ export function isReportSchedulerEnabled(): boolean {
   return config.scheduler.enabled;
 }
 
-/** The permission a definition's owner must still hold for a run to happen. */
-const REQUIRED_PERMISSION: Permission = 'reports:write';
-/**
- * The extra grant a ROLLUP definition's owner must still hold: reading descendant
- * teams' data is `reports:rollup`, a separate grant from reading your own org's.
- * The on-demand run route re-checks it on every compose; a scheduled run has to as
- * well, or a lead whose rollup grant was withdrawn keeps receiving — and auto-sending
- * — the teams' numbers every period.
- */
-const ROLLUP_PERMISSION: Permission = 'reports:rollup';
-
-/**
- * An AUTO-SEND definition publishes as its owner, so the owner must still hold
- * the permission a manual publish needs. Losing it pauses the definition rather
- * than quietly mailing on the strength of `reports:write` alone.
- */
-const PUBLISH_PERMISSION: Permission = 'reports:publish';
 /** The feature the account must still hold. */
 const REQUIRED_FEATURE = 'stakeholder_reports';
 
@@ -122,13 +105,7 @@ async function checkAuthority(definition: ReportDefinition): Promise<AuthorityVe
   // on every error, so this is the one place that decides what closed MEANS here.
   if (!authority) return { action: 'skip' };
   if (!authority.active) return { action: 'pause', reason: 'owner_inactive' };
-  if (!authority.permissions.includes(REQUIRED_PERMISSION)) return { action: 'pause', reason: 'permission_lost' };
-  if (definition.scope.kind === 'rollup' && !authority.permissions.includes(ROLLUP_PERMISSION)) {
-    return { action: 'pause', reason: 'permission_lost' };
-  }
-  if (definition.autoSend && !authority.permissions.includes(PUBLISH_PERMISSION)) {
-    return { action: 'pause', reason: 'permission_lost' };
-  }
+  if (missingOwnerPermission(definition, authority.permissions)) return { action: 'pause', reason: 'permission_lost' };
   if (!authority.features.includes(REQUIRED_FEATURE)) return { action: 'pause', reason: 'entitlement' };
   // The tier rides along for the same reason: a scheduled AI draft has no request
   // to read one from, and its token metrics are filed per tier.
@@ -343,9 +320,9 @@ async function runOne(
   try {
     // Retention is billing-synced onto the account ROOT only, so a team's report must be
     // bounded by its root's window — the same one the on-demand run route reads off the
-    // caller's token. Read against the team's own row it fell back to the env default, and
-    // a team's monthly report was refused as "past your retention horizon" every period
-    // while the same run composed fine by hand.
+    // caller's token. Read against the team's own row it would fall back to the env
+    // default, refusing a team's monthly report as "past your retention horizon" every
+    // period while the same run composes fine by hand.
     //
     // Resolved BEFORE the claim, because the claim pushes `nextRunAt` out a whole period: a
     // lookup that failed after it left the owed periods waiting until then. (`lastRunAt`,

@@ -46,7 +46,7 @@ const dateField = (iso?: string) => (iso ? localDay(new Date(iso)) : '');
  * away.
  *
  * The bottom half edits name, budget, window and the one-per-account rule in
- * place, so changing a budget no longer means ending the campaign (which
+ * place, so changing a budget does not mean ending the campaign (which
  * deactivates every code) and minting a new one. Only changed fields are sent.
  * The server refuses a budget below what is already committed; that refusal is
  * shown in its own words. Ending stays on the list's End action, because it

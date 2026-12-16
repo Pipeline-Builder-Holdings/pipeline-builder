@@ -108,11 +108,10 @@ interface CheckReport {
  * create route runs (`POST /pipelines/validate`, which writes nothing) — so the
  * proposal says whether creating it will be refused, and why.
  *
- * WHY. A pipeline draft used to carry only the compliance dry-run. For an org
- * with no rules that reads as a clean pass, so Ask called a draft "compliant and
- * ready" that the create route then refused (QA 2026-12-07: a draft from a Git
- * URL has no source connection — PIPELINE_SOURCE_INVALID). Apply commits straight
- * to create, so the refusal surfaced only after the click.
+ * A compliance dry-run alone reads as a clean pass for an org with no rules,
+ * while the create route can still refuse the draft (one drafted from a Git URL
+ * has no source connection: PIPELINE_SOURCE_INVALID). Apply commits straight to
+ * create, so the refusal must be on the card before the click.
  *
  * Never throws: an unreachable Check is `checked: false`, and the card says so.
  */

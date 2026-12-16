@@ -693,6 +693,9 @@ setPublicSurface(apiCore, {
   // The OIDC role trust rule (is a `:sub` condition scoped?), so the role form
   // refuses the subjects the API and the synth refuse.
   './oidc-subject': entry('lib/types/oidc-subject'),
+  // Step-exemption limits and statuses, so the exemption form enforces the
+  // bounds the service enforces.
+  './step-exemptions': entry('lib/types/step-exemptions'),
   './testing': entry('lib/testing/index'),
   './s3': entry('lib/services/s3-client'),
   // The env readers (envInt/envBool/envStr) as a LEAF: utils/env.ts has no
@@ -723,6 +726,7 @@ apiCore.package.addField('typesVersions', {
     'pipeline-source': ['lib/types/pipeline-source.d.ts'],
     'sensitive-keys': ['lib/types/sensitive-keys.d.ts'],
     'oidc-subject': ['lib/types/oidc-subject.d.ts'],
+    'step-exemptions': ['lib/types/step-exemptions.d.ts'],
   },
 });
 // Test helpers are workspace-only: `pnpm deploy --prod` (every service image)
@@ -1473,6 +1477,7 @@ if (frontend.jest) {
     '^@pipeline-builder/api-core/pipeline-source$': '<rootDir>/../packages/api-core/src/types/pipeline-source.ts',
     '^@pipeline-builder/api-core/sensitive-keys$': '<rootDir>/../packages/api-core/src/types/sensitive-keys.ts',
     '^@pipeline-builder/api-core/oidc-subject$': '<rootDir>/../packages/api-core/src/types/oidc-subject.ts',
+    '^@pipeline-builder/api-core/step-exemptions$': '<rootDir>/../packages/api-core/src/types/step-exemptions.ts',
     // plugin-scan.ts is the one mapped subpath with RELATIVE imports — its two
     // dependency-free leaves, written with the `.js` extension the compiled lib
     // needs. Mapped to source, those specifiers name files that do not exist
@@ -1484,8 +1489,9 @@ if (frontend.jest) {
     // ./toolchain-remediation.js (the nightly toolchain fixes' wire shapes) rides it too,
     // and ./wire-vocabulary.js (ask-proposals.ts imports its digest modes), and
     // ./pipeline-runners.js (pipeline-source.ts reads the region pattern and the
-    // source-options reasons from the runner contract).
-    '^\\./(plugin-remediation|toolchain-remediation|package-version-order|wire-vocabulary|pipeline-runners)\\.js$': '<rootDir>/../packages/api-core/src/types/$1.ts',
+    // source-options reasons from the runner contract), and ./tier-limits.js
+    // (build-catalog.ts reads the plan tier ids).
+    '^\\./(plugin-remediation|toolchain-remediation|package-version-order|wire-vocabulary|pipeline-runners|tier-limits)\\.js$': '<rootDir>/../packages/api-core/src/types/$1.ts',
     '^\\.\\./utils/semver\\.js$': '<rootDir>/../packages/api-core/src/utils/semver.ts',
     '^@pipeline-builder/pipeline-core/template$': '<rootDir>/../packages/pipeline-core/src/template/tokenizer.ts',
   };

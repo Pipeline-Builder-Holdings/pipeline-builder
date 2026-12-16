@@ -31,12 +31,8 @@ interface EntityDetailDrawerProps<T> {
 
 /**
  * A detail side-drawer that reads one entity by id and renders it as a
- * key/value list: fetch → error-with-retry → spinner → content.
- *
- * That twelve-line ceremony was copy-pasted per drawer (discounts, promotions,
- * service accounts), each with its own spelling of the loading and error
- * branches. Callers now supply only what differs — how to fetch, what to call
- * it, and what rows to show.
+ * key/value list: fetch → error-with-retry → spinner → content. Callers supply
+ * only what differs — how to fetch, what to call it, and what rows to show.
  */
 export function EntityDetailDrawer<T>({
   fetch,
@@ -66,7 +62,7 @@ export function EntityDetailDrawer<T>({
       {error ? (
         // `formatError` returns an Error's own message even when it is empty,
         // which would render a blank banner; `|| errorMessage` keeps the
-        // fallback for that case (as the service-account drawer already did).
+        // fallback for that case.
         <RetryError message={formatError(error, errorMessage) || errorMessage} onRetry={refetch} />
       ) : loading || !data ? (
         <LoadingSpinner label={loadingLabel} />

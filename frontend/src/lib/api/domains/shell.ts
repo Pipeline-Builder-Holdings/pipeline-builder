@@ -32,6 +32,10 @@ export function shellApi(core: ApiCore) {
       return true;
     },
 
+    /** Deployment-config probe: whether the billing service is enabled (and which
+     *  provider). Answers in BOTH enabled and disabled mode, so the sidebar can
+     *  auto-hide the Billing link when the service is off instead of showing a
+     *  link that dead-ends at a 503. */
     getBillingConfig: async () => {
       return core.request<ApiResponse<{ enabled: boolean; provider: string }>>('/api/billing/config');
     },

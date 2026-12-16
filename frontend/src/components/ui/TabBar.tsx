@@ -98,9 +98,8 @@ export function TabBar({ items, activeId, onSelect, disabledIds, className = '',
     }${disabled ? ' opacity-50 cursor-not-allowed' : ''}`;
 
   const classFor = (active: boolean, disabled: boolean) =>
-    // Same missing-focus-ring problem as IconButton: tabs were keyboard
-    // reachable but gave no visible focus. `rounded-sm` keeps the ring
-    // tight to the label without disturbing the underline.
+    // Keyboard focus is visible; `rounded-sm` keeps the ring tight to the
+    // label without disturbing the underline.
     // Brand tokens, not a raw blue: the selected tab is the same colour as every
     // other "this is current" signal in the app (sidebar row, focus ring).
     // Labels never wrap or shrink: on a phone the bar scrolls sideways inside

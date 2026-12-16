@@ -33,6 +33,9 @@ type PolicyCreate = { name: string; description?: string; version?: string; rule
 type PolicyUpdate = { name?: string; description?: string; version?: string; isActive?: boolean; expectedUpdatedAt?: string };
 type PolicyParams = { name?: string; limit?: number; offset?: number };
 
+/** The form's fields for a new policy. */
+const EMPTY_POLICY_FORM = { name: '', description: '', version: '1.0.0' };
+
 export default function PolicyManager({ readOnly = false }: PolicyManagerProps) {
   // Server-paged: the list route caps each read, so without a pager the
   // policies past the first page were unreachable.
@@ -68,41 +71,43 @@ export default function PolicyManager({ readOnly = false }: PolicyManagerProps) 
   }, [fetchPolicies]);
 
   const [showForm, setShowForm] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  /** The `updatedAt` of the policy the form was opened on — sent as `expectedUpdatedAt`. */
-  const [editingUpdatedAt, setEditingUpdatedAt] = useState<string | undefined>(undefined);
+  /**
+   * The policy the form edits, with the `updatedAt` it was opened on (sent as
+   * `expectedUpdatedAt`); null for a new policy. One state, so a version can
+   * never outlive the edit it belongs to.
+   */
+  const [editing, setEditing] = useState<{ id: string; updatedAt: string | undefined } | null>(null);
+  const editingId = editing?.id ?? null;
   /** After a conflict's Reload: re-seed the open form from the re-read row. */
   const [reseedPending, setReseedPending] = useState(false);
-  const [form, setForm] = useState({ name: '', description: '', version: '1.0.0' });
+  const [form, setForm] = useState(EMPTY_POLICY_FORM);
   // Deleting a policy is confirmed via a modal. `deletePolicy` never throws — a
   // failure lands in `mutationError` and renders inline above the list.
   const del = useDelete<CompliancePolicy>((policy) => deletePolicy(policy.id));
+  const closeForm = () => {
+    setShowForm(false);
+    setEditing(null);
+    setForm(EMPTY_POLICY_FORM);
+  };
   // Create/update had no in-flight state — repeated clicks fired repeated writes.
   // create/update never throw and resolve null on failure (the crud hook
   // surfaces the error); keep the form open then so input isn't discarded.
   const save = useMutation({
-    fn: (id: string | null, data: typeof form) => (id
+    fn: (target: typeof editing, data: typeof form) => (target
       // Conditional on the version the form opened: a concurrent edit is a 412, not an overwrite.
-      ? updatePolicy(id, { ...data, expectedUpdatedAt: editingUpdatedAt })
+      ? updatePolicy(target.id, { ...data, expectedUpdatedAt: target.updatedAt })
       : createPolicy(data)),
-    onSuccess: (result) => {
-      if (!result) return;
-      setShowForm(false);
-      setEditingId(null);
-      setEditingUpdatedAt(undefined);
-      setForm({ name: '', description: '', version: '1.0.0' });
-    },
+    onSuccess: (result) => { if (result) closeForm(); },
   });
   const saving = save.pending;
 
   const handleSubmit = async () => {
     if (!form.name) return;
-    await save.run(editingId, form);
+    await save.run(editing, form);
   };
 
   const handleEdit = (policy: CompliancePolicy) => {
-    setEditingId(policy.id);
-    setEditingUpdatedAt(expectedUpdatedAtOf(policy));
+    setEditing({ id: policy.id, updatedAt: expectedUpdatedAtOf(policy) });
     setForm({ name: policy.name, description: policy.description || '', version: policy.version });
     setShowForm(true);
   };
@@ -120,16 +125,10 @@ export default function PolicyManager({ readOnly = false }: PolicyManagerProps) 
     setReseedPending(false);
     const fresh = editingId ? policies.find((p) => p.id === editingId) : undefined;
     if (!fresh) return;
-    setEditingUpdatedAt(expectedUpdatedAtOf(fresh));
+    setEditing({ id: fresh.id, updatedAt: expectedUpdatedAtOf(fresh) });
     setForm({ name: fresh.name, description: fresh.description || '', version: fresh.version });
   }, [reseedPending, editingId, policies]);
 
-  const handleCancel = () => {
-    setShowForm(false);
-    setEditingId(null);
-    setEditingUpdatedAt(undefined);
-    setForm({ name: '', description: '', version: '1.0.0' });
-  };
 
   const columns: Column<CompliancePolicy>[] = [
     {
@@ -191,7 +190,7 @@ export default function PolicyManager({ readOnly = false }: PolicyManagerProps) 
         {!readOnly && (
           <Button
             variant="purple"
-            onClick={() => { setShowForm(true); setEditingId(null); setForm({ name: '', description: '', version: '1.0.0' }); }}
+            onClick={() => { setShowForm(true); setEditing(null); setForm(EMPTY_POLICY_FORM); }}
             className="gap-1.5"
           >
             <Plus className="h-4 w-4" />
@@ -224,7 +223,7 @@ export default function PolicyManager({ readOnly = false }: PolicyManagerProps) 
             <Button variant="purple" size="sm" onClick={handleSubmit} loading={saving} disabled={!form.name.trim()}>
               {editingId ? 'Update' : 'Create'} Policy
             </Button>
-            <Button variant="secondary" size="sm" onClick={handleCancel}>
+            <Button variant="secondary" size="sm" onClick={closeForm}>
               Cancel
             </Button>
           </div>

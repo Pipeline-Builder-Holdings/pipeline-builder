@@ -72,7 +72,7 @@ const machine = [observabilityLimiter];
 // superadmin flag, which is the whole point of that helper.
 
 /**
- * POST /observability/query/batch  a dashboard's catalog queries (Prometheus,
+ * POST /observability/query/batch — a dashboard's catalog queries (Prometheus,
  * or the MongoDB AUDIT trail with `audit: true`) in ONE request — one apiCalls
  * per refresh tick instead of one per panel. A READ carried on POST for its
  * body; each entry runs under the per-key catalog gate in the controller.
@@ -80,7 +80,7 @@ const machine = [observabilityLimiter];
 router.post('/query/batch', ...authed, requirePermission('observability:read'), observabilityQueryBatch);
 
 // ---------------------------------------------------------------------------
-// Logs  Loki-backed application logs. Tenancy is the Loki tenant header,
+// Logs — Loki-backed application logs. Tenancy is the Loki tenant header,
 // resolved from the VERIFIED token (never nginx's injected `x-org-id`), so an
 // org physically cannot read another org's lines.
 //
@@ -155,7 +155,7 @@ router.post('/alert-destinations/:id/signing-secret/rotate', ...authed, requireP
 router.post('/alert-destinations/verify', ...machine, audited('alert.destination.verify'), confirmAlertDestination);
 
 /**
- * Alertmanager webhook relay  shared-secret auth, not JWT. Rate-limited by its
+ * Alertmanager webhook relay — shared-secret auth, not JWT. Rate-limited by its
  * own per-IP burst bucket (`alertWebhookLimiter`, mounted ahead of this router
  * in app-routes.ts) so it never shares a tenant budget; the per-destination
  * delivery timeout in alert-relay.ts is the real backpressure.

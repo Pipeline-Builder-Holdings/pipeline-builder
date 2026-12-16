@@ -15,19 +15,33 @@ import {
 } from '@/types/step-exemptions';
 import type { BadgeColor } from '@/components/ui/Badge';
 
+/** Each stored status as its badge (an `active` exemption shows `Active` instead). */
+const STATUS_BADGE = {
+  pending: { color: 'blue', label: 'Pending approval' },
+  // Approved but no longer active: its expiry passed (the server reads it `expired` once superseded).
+  approved: { color: 'gray', label: 'Expired' },
+  rejected: { color: 'red', label: 'Rejected' },
+  revoked: { color: 'gray', label: 'Revoked' },
+  expired: { color: 'gray', label: 'Expired' },
+} as const satisfies Record<StepExemptionStatus, { color: BadgeColor; label: string }>;
+
 /** A status as the badge shows it. `active` wins over the stored `approved`. */
 export function stepExemptionBadge(e: Pick<StepExemptionView, 'status' | 'active'>): { color: BadgeColor; label: string } {
   if (e.active) return { color: 'yellow', label: 'Active' };
-  const byStatus: Record<StepExemptionStatus, { color: BadgeColor; label: string }> = {
-    pending: { color: 'blue', label: 'Pending approval' },
-    // Approved but no longer active: its expiry passed (the server reads it `expired` once superseded).
-    approved: { color: 'gray', label: 'Expired' },
-    rejected: { color: 'red', label: 'Rejected' },
-    revoked: { color: 'gray', label: 'Revoked' },
-    expired: { color: 'gray', label: 'Expired' },
-  };
-  return byStatus[e.status] ?? { color: 'gray', label: e.status };
+  return STATUS_BADGE[e.status] ?? { color: 'gray', label: e.status };
 }
+
+/** A step-exemption refusal in words, by the server's code (given the server's own message). */
+const STEP_EXEMPTION_ERROR_TEXT: Readonly<Partial<Record<string, (message: string) => string>>> = {
+  STEP_EXEMPTION_NOT_ALLOWED: (m) => `Only a security scan step of this pipeline can be exempted. ${m}`,
+  STEP_EXEMPTION_EXISTS: () => 'This step already has a pending or active exemption. Withdraw or revoke that one before requesting another.',
+  STEP_EXEMPTION_HUMAN_REQUIRED: () => 'Exemptions are requested and decided by a person signed in to the dashboard, not by an access key or service account.',
+  STEP_EXEMPTION_SELF_APPROVE: (m) => `You requested this exemption, so someone else with compliance approval rights must approve it. ${m}`,
+  STEP_EXEMPTION_NOT_PENDING: () => 'This request is no longer pending: it was already decided, withdrawn, or it expired. The list has been refreshed.',
+  STEP_EXEMPTION_STALE: () => 'The step changed since this was requested: it was removed, is no longer a security step, or now runs a different plugin or version. '
+    + 'It can no longer be approved. The requester must withdraw it and request a new exemption.',
+  VALIDATION_ERROR: (m) => `The request was not accepted: ${m}`,
+};
 
 /**
  * The refusal of a step-exemption call in words a person can act on, keyed by
@@ -37,26 +51,10 @@ export function stepExemptionBadge(e: Pick<StepExemptionView, 'status' | 'active
 export function stepExemptionErrorText(err: unknown, fallback: string): string | null {
   if (err instanceof MfaRequiredError) return null;
   if (!(err instanceof ApiError)) return formatError(err, fallback);
-  switch (err.code) {
-    case 'STEP_EXEMPTION_NOT_ALLOWED':
-      return `Only a security scan step of this pipeline can be exempted. ${err.message}`;
-    case 'STEP_EXEMPTION_EXISTS':
-      return 'This step already has a pending or active exemption. Withdraw or revoke that one before requesting another.';
-    case 'STEP_EXEMPTION_HUMAN_REQUIRED':
-      return 'Exemptions are requested and decided by a person signed in to the dashboard, not by an access key or service account.';
-    case 'STEP_EXEMPTION_SELF_APPROVE':
-      return `You requested this exemption, so someone else with compliance approval rights must approve it. ${err.message}`;
-    case 'STEP_EXEMPTION_NOT_PENDING':
-      return 'This request is no longer pending: it was already decided, withdrawn, or it expired. The list has been refreshed.';
-    case 'STEP_EXEMPTION_STALE':
-      return 'The step changed since this was requested: it was removed, is no longer a security step, or now runs a different plugin or version. '
-        + 'It can no longer be approved. The requester must withdraw it and request a new exemption.';
-    case 'VALIDATION_ERROR':
-      return `The request was not accepted: ${err.message}`;
-    default:
-      if (err.statusCode === 404) return 'This exemption is no longer pending or active, so there is nothing to revoke. The list has been refreshed.';
-      return formatError(err, fallback);
-  }
+  const text = err.code && Object.hasOwn(STEP_EXEMPTION_ERROR_TEXT, err.code) ? STEP_EXEMPTION_ERROR_TEXT[err.code] : undefined;
+  if (text) return text(err.message);
+  if (err.statusCode === 404) return 'This exemption is no longer pending or active, so there is nothing to revoke. The list has been refreshed.';
+  return formatError(err, fallback);
 }
 
 /** Why the request form can't be sent yet, or null when it can. */

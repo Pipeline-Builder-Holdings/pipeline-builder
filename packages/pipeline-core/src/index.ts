@@ -123,9 +123,6 @@ export {
   type OperationsMetadataIssue,
   type OperationsMetadataReport,
   describeOperationsMetadata,
-  scheduleExpressionProblem,
-  MAX_PIPELINE_VARIABLES,
-  NOTIFICATION_EVENT_NAMES,
 } from './pipeline/operations-metadata.js';
 // CDK-free: the stage/plugin/IAM projection the create + validate responses return
 // so a reviewer approves something concrete rather than raw props JSON.

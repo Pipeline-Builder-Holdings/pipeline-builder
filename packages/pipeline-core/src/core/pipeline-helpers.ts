@@ -9,8 +9,8 @@ import { Secret } from 'aws-cdk-lib/aws-secretsmanager';
 import { CodeBuildStep, ManualApprovalStep, ShellStep } from 'aws-cdk-lib/pipelines';
 import type { Construct } from 'constructs';
 import { type ArtifactKey } from './artifact-manager.js';
-import { asInt, isTrue, metadataForShellStep, metadataForCodeBuildStep, metadataForBuildEnvironment, networkConfigFromMetadata } from './metadata-builder.js';
-import { STEP_BOOTSTRAP_CMD, extractMetadataEnv, merge, wrapCommandsForExemption, wrapCommandsForFailureBehavior, type StepExemptionGate } from './metadata-helpers.js';
+import { asInt, metadataForShellStep, metadataForCodeBuildStep, metadataForBuildEnvironment, networkConfigFromMetadata } from './metadata-builder.js';
+import { STEP_BOOTSTRAP_CMD, extractMetadataEnv, isTrue, merge, wrapCommandsForExemption, wrapCommandsForFailureBehavior, type StepExemptionGate } from './metadata-helpers.js';
 import { resolveNetwork } from './network.js';
 import { PluginType, ComputeType, type MetaDataType } from './pipeline-types.js';
 import { pluginArtifactAlias } from './plugin-contract.js';
@@ -854,8 +854,8 @@ export function getComputeType(input: string | CDKComputeType = 'SMALL'): CDKCom
 
   const result = mapping[normalized];
   if (!result) {
-    // A typo used to build on SMALL with only a log line; the env path
-    // (CODEBUILD_COMPUTE_TYPE) already refuses one.
+    // A typo is refused, not built on SMALL, as the env path
+    // (CODEBUILD_COMPUTE_TYPE) refuses one.
     throw new Error(`Unknown compute type "${input}": use SMALL, MEDIUM, LARGE or X2_LARGE (or a BUILD_GENERAL1_* value)`);
   }
   return result;

@@ -40,6 +40,11 @@ const BLOCK_ON_ADVISORY_LABELS: Record<ConsumptionPolicy['blockOnAdvisory'], str
   never: 'Never block',
 };
 
+const OFFICIAL_INSTALLS_LABELS: Record<ConsumptionPolicy['officialInstalls'], string> = {
+  implicit: 'Installed automatically',
+  explicit: 'Must be installed deliberately',
+};
+
 const SHADOWING_LABELS: Record<ConsumptionPolicy['shadowing'], string> = {
   allow: 'Allow silently',
   warn: 'Allow and flag it',
@@ -57,8 +62,7 @@ const SHADOWING_LABELS: Record<ConsumptionPolicy['shadowing'], string> = {
  */
 export function PolicyTab({ canManage }: { canManage: boolean }) {
   const toast = useToast();
-  // A reply without a policy is a failed read: returning null left the tab on
-  // its loading line for good, with no Retry.
+  // A reply without a policy is a failed read (shown with Retry), not a load that never ends.
   const read = useFetch(async (signal): Promise<InstallPolicyResponse> => {
     const res = await api.getInstallPolicy({ signal });
     if (!res.data) throw new Error(res.message || 'Could not load the plugin policy');
@@ -76,11 +80,13 @@ export function PolicyTab({ canManage }: { canManage: boolean }) {
   const [maxHighInput, setMaxHighInput] = useState('');
   const [maxHighError, setMaxHighError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!data) return;
-    setDraft(data.policy);
-    setMaxHighInput(data.policy.warnFixableHigh == null ? '' : String(data.policy.warnFixableHigh));
+  const resetDraft = (policy: ConsumptionPolicy) => {
+    setDraft(policy);
+    setMaxHighInput(policy.warnFixableHigh == null ? '' : String(policy.warnFixableHigh));
     setMaxHighError(null);
+  };
+  useEffect(() => {
+    if (data) resetDraft(data.policy);
   }, [data]);
 
   const setMaxHigh = (raw: string) => {
@@ -182,8 +188,9 @@ export function PolicyTab({ canManage }: { canManage: boolean }) {
                 disabled={readOnly}
                 onChange={(e) => setDraft({ ...draft, officialInstalls: e.target.value as ConsumptionPolicy['officialInstalls'] })}
               >
-                <option value="implicit">Installed automatically</option>
-                <option value="explicit">Must be installed deliberately</option>
+                {(Object.keys(OFFICIAL_INSTALLS_LABELS) as Array<ConsumptionPolicy['officialInstalls']>).map((v) => (
+                  <option key={v} value={v}>{OFFICIAL_INSTALLS_LABELS[v]}</option>
+                ))}
               </Select>
             </FormField>
             <FormField
@@ -278,11 +285,7 @@ export function PolicyTab({ canManage }: { canManage: boolean }) {
               <Button
                 variant="secondary"
                 disabled={!dirty && !maxHighError}
-                onClick={() => {
-                  setDraft(data.policy);
-                  setMaxHighInput(data.policy.warnFixableHigh == null ? '' : String(data.policy.warnFixableHigh));
-                  setMaxHighError(null);
-                }}
+                onClick={() => resetDraft(data.policy)}
               >
                 Discard changes
               </Button>
@@ -322,7 +325,7 @@ function EffectivePolicy({ policy }: { policy: ConsumptionPolicy }) {
         <div><dt className="text-fg-muted">Need approval</dt><dd className="text-fg">{tiers(policy.requireApprovalTiers)}</dd></div>
         <div><dt className="text-fg-muted">May receive secrets</dt><dd className="text-fg">{tiers(policy.secretsAllowedTiers)}</dd></div>
         <div><dt className="text-fg-muted">Block on advisory</dt><dd className="text-fg">{BLOCK_ON_ADVISORY_LABELS[policy.blockOnAdvisory]}</dd></div>
-        <div><dt className="text-fg-muted">Official plugins</dt><dd className="text-fg">{policy.officialInstalls === 'implicit' ? 'Installed automatically' : 'Must be installed'}</dd></div>
+        <div><dt className="text-fg-muted">Official plugins</dt><dd className="text-fg">{OFFICIAL_INSTALLS_LABELS[policy.officialInstalls]}</dd></div>
         <div><dt className="text-fg-muted">Warn above fixable High findings</dt><dd className="text-fg">{policy.warnFixableHigh ?? 'Never warn'}</dd></div>
         <div><dt className="text-fg-muted">Name shadowing</dt><dd className="text-fg">{SHADOWING_LABELS[policy.shadowing]}</dd></div>
         <div><dt className="text-fg-muted">Blocked listings</dt><dd className="font-mono text-fg">{policy.blockedListings.map((l) => `${l.publisher}/${l.name}`).join(', ') || 'none'}</dd></div>

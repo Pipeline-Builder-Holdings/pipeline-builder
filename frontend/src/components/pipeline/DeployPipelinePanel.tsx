@@ -56,7 +56,7 @@ function DeployedCallout({ pipelineId, deploy, sourceProvider }: { pipelineId: s
   const orgId = pipeline.data?.orgId;
   // Whether that token is ALREADY stored, asked of the runner that deployed it
   // (the same account and region). The hint is shown only when the runner says
-  // it isn't there: QA 2026-12-07 saw it asked for while the secret existed.
+  // it isn't there.
   const repo = (source as { options?: { repo?: unknown } } | undefined)?.options?.repo;
   const tokenStored = useFetch(async (signal) => {
     if (!onGitHub || typeof repo !== 'string' || !repo.includes('/')) return null;

@@ -111,9 +111,7 @@ describe('ask-agent route coverage', () => {
   // tenant-scoped token, so this is the second half of an AND: the claim-only
   // org check costs nothing per request and does not depend on confinement
   // being applied correctly at every minting site.
-  //
-  // This assertion used to run in only two services, which is exactly how the
-  // platform-operations permissions arrived without it. No exception list.
+  // No exception list.
   it('guards every system-org-only route to the system org with aal2', () => {
     expect(findSystemOrgGuardViolations(table)).toEqual([]);
   });

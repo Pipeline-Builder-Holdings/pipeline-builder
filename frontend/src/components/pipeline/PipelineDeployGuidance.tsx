@@ -112,6 +112,26 @@ export function PipelineRegistrationBanner({ pipelineId, registered, hasEvents, 
   );
 }
 
+/** The next-step section's heading (and its landmark name) and lead, by where the deploy stands. */
+const NEXT_STEP_COPY = {
+  next: {
+    heading: 'Next step: deploy it',
+    label: 'Next step: deploy',
+    lead: 'The pipeline is saved but not deployed: nothing runs, and its runs, reports and DORA metrics stay empty until it is.',
+  },
+  deploying: {
+    heading: 'Deploying it',
+    label: 'Deploying it',
+    lead: 'The pipeline is saved. Confirm it\'s you to start the deploy; it registers for reporting once it finishes. If the deploy fails, the pipeline stays saved — retry it or pick another connector here, or later from its page.',
+  },
+  deployed: { heading: 'Deployed', label: 'Deployed', lead: 'The pipeline is saved and deployed.' },
+  failed: {
+    heading: 'The deploy failed',
+    label: 'The deploy failed',
+    lead: 'The pipeline stays saved — retry the deploy or pick another connector here, or later from its page.',
+  },
+} as const;
+
 /**
  * The create flows' success state: the pipeline exists, and deploying it is the
  * next step — through a pipeline runner here, or (only while no runner can
@@ -139,16 +159,9 @@ export function DeployNextStep({ pipelineId, autoStart, preselect, onDeployed, o
   const [phase, setPhaseState] = useState<DeployPanelPhase>('loading');
   const setPhase = (p: DeployPanelPhase) => { setPhaseState(p); onPhase?.(p); };
   const deploying = phase === 'confirming' || phase === 'deploying' || (phase === 'loading' && !!autoStart);
-  const heading = phase === 'deployed' ? 'Deployed' : phase === 'failed' ? 'The deploy failed' : deploying ? 'Deploying it' : 'Next step: deploy it';
-  const lead = phase === 'deployed'
-    ? 'The pipeline is saved and deployed.'
-    : phase === 'failed'
-      ? 'The pipeline stays saved — retry the deploy or pick another connector here, or later from its page.'
-      : deploying
-        ? 'The pipeline is saved. Confirm it\'s you to start the deploy; it registers for reporting once it finishes. If the deploy fails, the pipeline stays saved — retry it or pick another connector here, or later from its page.'
-        : 'The pipeline is saved but not deployed: nothing runs, and its runs, reports and DORA metrics stay empty until it is.';
+  const { heading, label, lead } = NEXT_STEP_COPY[phase === 'deployed' || phase === 'failed' ? phase : deploying ? 'deploying' : 'next'];
   return (
-    <section aria-label={heading === 'Next step: deploy it' ? 'Next step: deploy' : heading} className={['rounded-xl border border-default p-4 space-y-3 min-w-0', className].filter(Boolean).join(' ')}>
+    <section aria-label={label} className={['rounded-xl border border-default p-4 space-y-3 min-w-0', className].filter(Boolean).join(' ')}>
       {/* Announced as it changes (deploying → deployed / failed): the panel below is mostly visual progress. */}
       <div role="status" className="space-y-3">
         <div className="flex items-center gap-2">

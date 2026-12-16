@@ -39,6 +39,8 @@ const mockIdpFindOne = jest.fn<(...a: unknown[]) => unknown>();
 const mockServiceAccountCount = jest.fn<(...a: unknown[]) => unknown>();
 const mockPatCount = jest.fn<(...a: unknown[]) => unknown>();
 const mockAuditCount = jest.fn<(...a: unknown[]) => unknown>();
+const mockAudit = jest.fn();
+jest.unstable_mockModule('../src/helpers/audit.js', () => ({ audit: (...a: unknown[]) => mockAudit(...a) }));
 
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   isServicePrincipal: (req: any) => req.user?.principalType === 'service',
@@ -458,6 +460,8 @@ describe('GET /internal/reporting/report-readers/:orgId', () => {
     expect((await call(ORG, svc('cccccccccccccccccccccccc'))).status).toHaveBeenCalledWith(403);
     expect((await call(ORG, { principalType: 'user', organizationId: ORG })).status).toHaveBeenCalledWith(403);
     expect(mockMemberFind).not.toHaveBeenCalled();
+    // Each refusal is on the authz.denied trail, like every org-scoped internal read.
+    expect(mockAudit.mock.calls.filter((c) => c[1] === 'authz.denied').length).toBeGreaterThanOrEqual(2);
   });
 
   it('refuses a malformed org id (400) before any read', async () => {
@@ -531,6 +535,8 @@ describe('GET /internal/reporting/org-entitlement/:orgId', () => {
     expect((await call(ORG, svc('system'))).status).toHaveBeenCalledWith(403);
     expect((await call(ORG, { principalType: 'user', organizationId: ORG })).status).toHaveBeenCalledWith(403);
     expect(mockMemberFind).not.toHaveBeenCalled();
+    // Each refusal is on the authz.denied trail, like every org-scoped internal read.
+    expect(mockAudit.mock.calls.filter((c) => c[1] === 'authz.denied').length).toBeGreaterThanOrEqual(2);
   });
 
   it('refuses a malformed org id before any read', async () => {

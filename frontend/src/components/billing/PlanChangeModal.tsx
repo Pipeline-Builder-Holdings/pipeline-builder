@@ -6,7 +6,7 @@ import { AlertTriangle } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
 import { ModalFooter } from '@/components/ui/ModalFooter';
 import { Skeleton } from '@/components/ui/Skeleton';
-import { formatPrice } from './helpers';
+import { formatPrice, intervalUnit } from './helpers';
 import api from '@/lib/api';
 import type { Plan, BillingInterval, PlanChangePreview } from '@/types';
 
@@ -31,10 +31,8 @@ interface PlanChangeModalProps {
 /**
  * Confirmation dialog shown before switching an existing subscription's plan.
  *
- * It PRICES the change rather than quoting the list price, which it did not do
- * before: an account that accepted a 50%-off
- * offer opened this modal and saw the full figure, so every discounted offer in
- * the product was a promise the checkout contradicted.
+ * It PRICES the change rather than quoting the list price, so an account that
+ * accepted a 50%-off offer sees the discounted figure the checkout charges.
  *
  * The figure comes from `GET /billing/plan-preview`, not from arithmetic here.
  * The discount stack — interval, volume curve, combos, coupon, and the
@@ -44,7 +42,7 @@ interface PlanChangeModalProps {
  * FAILS OPEN to the list price: a preview that cannot be read still lets the
  * change be confirmed, because blocking an upgrade on an unreachable price
  * endpoint is worse than quoting the undiscounted figure. The discount line is
- * simply absent, which is the state this modal was always in.
+ * simply absent.
  *
  * While the preview loads, the price is a placeholder and Confirm is held — for
  * up to {@link PREVIEW_WAIT_MS}, then it fails open as above — so a discounted
@@ -61,7 +59,7 @@ export function PlanChangeModal({
   onConfirm,
   onClose,
 }: PlanChangeModalProps) {
-  const price = interval === 'annual' ? targetPlan.prices.annual : targetPlan.prices.monthly;
+  const price = targetPlan.prices[interval];
   const [preview, setPreview] = useState<PlanChangePreview | null>(null);
   const [previewState, setPreviewState] = useState<'loading' | 'ready' | 'failed'>('loading');
 
@@ -91,7 +89,7 @@ export function PlanChangeModal({
   }, [targetPlan.tier, interval]);
   const pricing = previewState === 'loading';
 
-  const per = interval === 'annual' ? 'year' : 'month';
+  const per = intervalUnit(interval).long;
   const discounted = preview !== null && preview.discountCents > 0;
   return (
     <Modal

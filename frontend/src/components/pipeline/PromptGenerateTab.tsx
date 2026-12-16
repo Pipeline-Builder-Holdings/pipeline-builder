@@ -26,7 +26,7 @@ import { codestarRepoGitUrl, draftSource, type SourcePick } from '@/lib/pipeline
 import type { SourceSummary } from '@/lib/source-options';
 import { SourceConnectionPicker } from '@/components/pipeline/SourceConnectionPicker';
 import { ConnectionArnField } from '@/components/pipeline/editors/ConnectionArnField';
-import { MissingPluginsPanel, PluginStatusPanel } from '@/components/pipeline/AnalysisResultPanel';
+import { MissingPluginsReview, missingPluginProblems } from '@/components/pipeline/AnalysisResultPanel';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
 import { useMissingPluginProposal } from '@/hooks/internal/useMissingPluginProposal';
 
@@ -109,7 +109,9 @@ const PromptGenerateTab = forwardRef<PromptGenerateTabRef, PromptGenerateTabProp
     useEffect(() => { if (!pickerGitUrl) onSourceSummaryChange?.(null); }, [pickerGitUrl, onSourceSummaryChange]);
     const draft = generating ? null : withOverrides();
     useReportDraftName(onDraftChange, draftNameOf(draft, projectError));
-    useReportCheckDraft(onCheckDraft, draft ? { props: draft, description: generatedDescription || undefined, generatorWarnings: validationWarnings } : null);
+    // Referenced plugins the org lacks (the stream's proposal) and the draft still uses.
+    const tabProblems = missingPluginProblems(draft, plugins.missingPlugins);
+    useReportCheckDraft(onCheckDraft, draft ? { props: draft, description: generatedDescription || undefined, generatorWarnings: validationWarnings, tabProblems } : null);
     useEffect(() => { onDirtyChange?.(!!generatedProps || generating || !!prompt.trim()); }, [generatedProps, generating, prompt, onDirtyChange]);
     const editJson = () => {
       const current = withOverrides();
@@ -181,6 +183,9 @@ const PromptGenerateTab = forwardRef<PromptGenerateTabRef, PromptGenerateTabProp
         cancelledRef,
         onEvent: plugins.onEvent,
         onDone: (data) => {
+          // The proposal was for the draft this one replaces; the new draft's
+          // missing-plugins event (if it references any) follows `done`.
+          plugins.reset();
           generated.accept(data, 'refine');
           // The refined draft is a new draft: the one it replaces is reported
           // discarded and its outcome is reported under its own id.
@@ -287,6 +292,7 @@ const PromptGenerateTab = forwardRef<PromptGenerateTabRef, PromptGenerateTabProp
           ) : undefined}
           check={check}
           generatorWarnings={validationWarnings}
+          tabProblems={tabProblems}
           incomplete={incomplete}
           onRegenerate={() => { void handleGenerate(); }}
           onEditJson={editJson}
@@ -294,19 +300,15 @@ const PromptGenerateTab = forwardRef<PromptGenerateTabRef, PromptGenerateTabProp
           aiBlocked={ai.aiDisabled || !ai.ready || quotaBlocked}
           regenerateHint="or refine your prompt and regenerate."
         >
-          {plugins.checkingPlugins && (
-            <p className="text-sm text-info-strong">Checking referenced plugins...</p>
-          )}
-          {plugins.missingPlugins && (
-            <MissingPluginsPanel
-              proposal={plugins.missingPlugins}
-              creating={plugins.creating}
-              disabled={disabled || generating}
-              canCreate={can('plugins:write')}
-              onConfirm={(names) => { void plugins.confirm(names); }}
-            />
-          )}
-          {plugins.pluginStatus && <PluginStatusPanel status={plugins.pluginStatus} />}
+          <MissingPluginsReview
+            checking={plugins.checkingPlugins}
+            proposal={plugins.missingPlugins}
+            status={plugins.pluginStatus}
+            creating={plugins.creating}
+            disabled={disabled || generating}
+            canCreate={can('plugins:write')}
+            onConfirm={(names) => { void plugins.confirm(names); }}
+          />
         </GeneratedConfigReview>
         {generatedProps && <AIServedBy servedBy={servedBy} usage={usage} />}
       </div>

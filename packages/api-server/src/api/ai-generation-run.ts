@@ -4,14 +4,7 @@
 import { actorId, recordAudit, type RemoteAuditAction } from '@pipeline-builder/api-core';
 
 import type { AiCallSelection, AiCallSlot } from './ai-call-reservation.js';
-import { aiRequestCode, type AiRequestMetrics } from './ai-request-metrics.js';
-
-/** Token usage as ai-core reports it (`AITokenUsage`). */
-export interface AiGenerationUsage {
-  inputTokens: number;
-  outputTokens: number;
-  cachedInputTokens: number;
-}
+import { aiRequestCode, type AiRequestMetrics, type AiRequestTokens } from './ai-request-metrics.js';
 
 /** What the caller asked for (the validated request body's model fields). */
 export interface AiGenerationModelRequest {
@@ -49,7 +42,7 @@ export interface AiGenerationRunOptions<S extends AiCallSelection> {
   /** ai-core `resolveOrgModelSelection`. */
   resolveSelection: (selection: { orgId: string; provider?: string; model?: string; apiKey?: string; region?: string }) => Promise<S>;
   /** ai-core `aiUsageAuditDetails`. */
-  auditDetails: (served: S, extra: { usage?: AiGenerationUsage; quotaSlot: 'kept' | 'refunded'; promptVersion: string }) => unknown;
+  auditDetails: (served: S, extra: { usage?: AiRequestTokens; quotaSlot: 'kept' | 'refunded'; promptVersion: string }) => unknown;
   /**
    * Where the request and token metrics go (`createAiRequestMetrics` over the
    * service's own `incCounter`/`observe`). Required, so this module never loads
@@ -92,7 +85,7 @@ export class AiGenerationRun<Route extends string, S extends AiCallSelection = A
    */
   sent = false;
   private slot?: AiCallSlot;
-  private tracked?: PromiseLike<AiGenerationUsage>;
+  private tracked?: PromiseLike<AiRequestTokens>;
   private settled = false;
   private readonly startedAt = Date.now();
 
@@ -126,7 +119,7 @@ export class AiGenerationRun<Route extends string, S extends AiCallSelection = A
    * this right after it starts the provider call, so a failure or an abort still
    * settles with the tokens spent.
    */
-  readonly trackUsage = (usage: PromiseLike<AiGenerationUsage>): void => {
+  readonly trackUsage = (usage: PromiseLike<AiRequestTokens>): void => {
     this.tracked = usage;
   };
 
@@ -137,9 +130,8 @@ export class AiGenerationRun<Route extends string, S extends AiCallSelection = A
   }
 
   /**
-   * Run `attempt` once on the model {@link resolve} picked. There is no failover:
-   * the Platform model is one backend, and a customer's key is never re-run on
-   * anyone else's.
+   * Run `attempt` once on the model {@link resolve} picked: the Platform model is
+   * one backend, and a customer's key is never re-run on anyone else's.
    *
    * Marks the slot consumed BEFORE the attempt starts: `attempt` is what sends the
    * request, so everything after this point is spent provider capacity.
@@ -151,7 +143,7 @@ export class AiGenerationRun<Route extends string, S extends AiCallSelection = A
   }
 
   /** Settle a generation that produced a result. */
-  succeed(usage: AiGenerationUsage, extra: Record<string, unknown> = {}): void {
+  succeed(usage: AiRequestTokens, extra: Record<string, unknown> = {}): void {
     this.settle('success', usage, extra);
   }
 
@@ -161,7 +153,7 @@ export class AiGenerationRun<Route extends string, S extends AiCallSelection = A
    * usage is the one given, else the tracked provider usage (waited for at most
    * {@link AI_GENERATION_USAGE_WAIT_MS}). Never rejects.
    */
-  async fail(extra: { aborted?: boolean; analysisFailed?: boolean; error?: unknown; usage?: AiGenerationUsage } & Record<string, unknown> = {}): Promise<void> {
+  async fail(extra: { aborted?: boolean; analysisFailed?: boolean; error?: unknown; usage?: AiRequestTokens } & Record<string, unknown> = {}): Promise<void> {
     const { error, usage, ...rest } = extra;
     const errorCode = error !== undefined ? errorCodeOf(error) : undefined;
     const spent = usage ?? await this.trackedUsage();
@@ -173,7 +165,7 @@ export class AiGenerationRun<Route extends string, S extends AiCallSelection = A
   }
 
   /** The tracked usage, or undefined when there is none or it doesn't arrive in time. */
-  private async trackedUsage(): Promise<AiGenerationUsage | undefined> {
+  private async trackedUsage(): Promise<AiRequestTokens | undefined> {
     if (!this.tracked) return undefined;
     let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<undefined>((resolve) => {
@@ -187,7 +179,7 @@ export class AiGenerationRun<Route extends string, S extends AiCallSelection = A
     }
   }
 
-  private settle(outcome: 'success' | 'failure' | 'scheduled_off', usage: AiGenerationUsage | undefined, extra: Record<string, unknown>, code = 'none'): void {
+  private settle(outcome: 'success' | 'failure' | 'scheduled_off', usage: AiRequestTokens | undefined, extra: Record<string, unknown>, code = 'none'): void {
     // One settle per run: the metrics, the ledger and the audit row are written once.
     if (this.settled) return;
     this.settled = true;

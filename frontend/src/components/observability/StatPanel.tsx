@@ -2,26 +2,24 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useObservabilityQuery } from '@/hooks/useObservabilityQuery';
-import { Panel } from './Panel';
+import { Panel, type PanelSpan } from './Panel';
+import { defaultFormat } from './_chartUtils';
 
 interface StatPanelProps {
   queryKey: string;
   title: string;
-  span?: 3 | 4 | 6 | 8 | 9 | 12;
+  span?: PanelSpan;
   format?: (v: number) => string;
 }
 
-function defaultFormat(v: number): string {
-  if (Math.abs(v) >= 1000) return v.toLocaleString(undefined, { maximumFractionDigits: 0 });
-  if (Math.abs(v) < 1 && v !== 0) return v.toFixed(2);
-  return v.toFixed(0);
-}
+/** A stat is a count more often than not: no decimal on a whole-ish value. */
+const statFormat = (v: number) => defaultFormat(v, 0);
 
 /**
  * Single big number from a Prometheus instant query (no
  * delta-vs-previous-period readout).
  */
-export function StatPanel({ queryKey, title, span = 3, format = defaultFormat }: StatPanelProps) {
+export function StatPanel({ queryKey, title, span = 3, format = statFormat }: StatPanelProps) {
   const { data, loading, error } = useObservabilityQuery(queryKey);
   // Sum across all samples — most stat queries are already aggregated, but
   // a sum-over-empty result tolerates either single-series or zero-series

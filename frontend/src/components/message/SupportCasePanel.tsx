@@ -63,6 +63,8 @@ export function SupportCasePanel({ supportCase, contacts, onChanged, readOnly = 
 
   const run = change.run;
 
+  const handoverTargets = contacts.filter((c) => c.userId !== supportCase.tenantContact);
+
   return (
     <section
       className="rounded border border-border bg-surface-muted p-3 text-xs"
@@ -96,7 +98,7 @@ export function SupportCasePanel({ supportCase, contacts, onChanged, readOnly = 
 
         {/* Handover is offered only when there IS somebody to hand to. A picker
             listing just the current owner is a control that cannot do anything. */}
-        {contacts.filter((c) => c.userId !== supportCase.tenantContact).length > 0 && (
+        {handoverTargets.length > 0 && (
           <label className="flex flex-col gap-1">
             <span className="text-fg-muted">Hand over to</span>
             <Select
@@ -107,9 +109,7 @@ export function SupportCasePanel({ supportCase, contacts, onChanged, readOnly = 
               className="text-xs"
             >
               <option value="">Choose a contact…</option>
-              {contacts
-                .filter((c) => c.userId !== supportCase.tenantContact)
-                .map((c) => <option key={c.userId} value={c.userId}>{c.userId}</option>)}
+              {handoverTargets.map((c) => <option key={c.userId} value={c.userId}>{c.userId}</option>)}
             </Select>
           </label>
         )}

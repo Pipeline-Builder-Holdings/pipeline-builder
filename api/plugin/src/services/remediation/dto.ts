@@ -10,7 +10,7 @@ export type RemediationDtoOut = PluginRemediationDto;
 const iso = (d: Date | null | undefined): string | null => (d ? d.toISOString() : null);
 
 /** The start bookkeeping a `published` row keeps in its `rollout` jsonb (beside a summary once one exists). */
-export interface StoredRolloutStart { startAttempts?: number; lastStartStatus?: string | null }
+interface StoredRolloutStart { startAttempts?: number; lastStartStatus?: string | null }
 
 /** The rollout start bookkeeping of a row's `rollout` jsonb (null when no start failed). */
 export function readRolloutStart(rollout: unknown): RemediationRolloutStart | null {

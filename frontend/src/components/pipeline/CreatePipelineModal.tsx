@@ -155,9 +155,7 @@ export default function CreatePipelineModal({
   const aiRef = useRef<GitUrlTabRef>(null);
   const promptRef = useRef<PromptGenerateTabRef>(null);
   // Everything the modal asks of the active tab, per tab, in one table — so a
-  // new tab (or a new question) cannot be wired into one place and missed in
-  // another (the wizard was once missing from the description/keywords chain,
-  // silently dropping what was typed there from the create request).
+  // new tab (or a new question) cannot be wired into one place and missed in another.
   const authoringTabs: Record<CreatePipelineTab, AuthoringTab> = {
     form: {
       createProps: async () => formRef.current?.getProps() ?? null,

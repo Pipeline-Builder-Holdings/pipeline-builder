@@ -83,19 +83,6 @@ function gateOf(item: NavItem): PageGate {
 }
 
 /**
- * pathname → gate, derived from the nav item's own `href` ONLY.
- *
- * Two nav entries MAY share an href (e.g. Members and the palette-only Teams
- * entry, which open the same page from different words). When they do they must
- * declare the SAME gate — `frontend/test/nav-read-gates.test.ts` asserts it, so
- * a second entry can never quietly redefine the first one's page gate here.
- *
- * `extraActivePaths` is deliberately NOT followed: it says "keep this nav item
- * highlighted while the user is over there", which is a highlighting concern,
- * not a shared-gate claim — a consolidated entry can legitimately cover pages
- * with different requirements. Those sibling routes are declared below instead.
- */
-/**
  * A nav `href` may carry a query string or fragment — tab state lives in the URL
  * (`useUrlTab`), so an item can point at one TAB of a page
  * (`/dashboard/organizations?tab=sso`). The gate belongs to the PAGE, so the key
@@ -113,6 +100,20 @@ const pagePathOf = (href: string): string => href.split(/[?#]/)[0] ?? href;
  * `orgs:read` Roles the page exists for and let a tenant SSO admin in.
  */
 const isTabLink = (item: NavItem): boolean => pagePathOf(item.href) !== item.href;
+
+/**
+ * pathname → gate, derived from the nav item's own `href` ONLY.
+ *
+ * Two nav entries MAY share an href (e.g. Members and the palette-only Teams
+ * entry, which open the same page from different words). When they do they must
+ * declare the SAME gate — `frontend/test/nav-read-gates.test.ts` asserts it, so
+ * a second entry can never quietly redefine the first one's page gate here.
+ *
+ * `extraActivePaths` is deliberately NOT followed: it says "keep this nav item
+ * highlighted while the user is over there", which is a highlighting concern,
+ * not a shared-gate claim — a consolidated entry can legitimately cover pages
+ * with different requirements. Those sibling routes are declared below instead.
+ */
 const NAV_GATES: Record<string, PageGate> = Object.fromEntries(
   [...NAV_ITEMS.filter(isTabLink), ...NAV_ITEMS.filter((item) => !isTabLink(item))]
     .map((item) => [pagePathOf(item.href), gateOf(item)]),

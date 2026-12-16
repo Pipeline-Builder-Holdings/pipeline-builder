@@ -32,7 +32,7 @@
 
 import { Readable } from 'node:stream';
 import {
-  AI_ROUTE_TIMEOUT_MS, BEDROCK_PROXY_PREFIX, getAvailableProviders, platformBedrockProfiles, platformBedrockRegion, platformBedrockSignedFetch,
+  AI_ROUTE_TIMEOUT_MS, getAvailableProviders, platformBedrockProfiles, platformBedrockRegion, platformBedrockSignedFetch,
   platformModelScheduledOff,
   type PlatformBedrockCredential, type PlatformBedrockSignedFetch,
 } from '@pipeline-builder/ai-core';
@@ -41,9 +41,6 @@ import {
 } from '@pipeline-builder/api-core';
 import { extendRequestTimeout, incCounter, observe } from '@pipeline-builder/api-server';
 import express, { Router, type Request, type Response } from 'express';
-
-/** Where the proxy is mounted; `PLATFORM_MODEL_BEDROCK_PROXY_URL` ends in it (ai-core checks that). */
-export { BEDROCK_PROXY_PREFIX };
 
 /**
  * Largest request body forwarded. A Converse request carries the whole prompt;

@@ -25,7 +25,7 @@ let building: Promise<GroundingIndex> | null = null;
  * it a broken image (no docs bundled) re-walked the directory on every
  * question; with it the retry is bounded and a late-mounted corpus still loads.
  */
-export const EMPTY_INDEX_RETRY_MS = 60_000;
+const EMPTY_INDEX_RETRY_MS = 60_000;
 let empty: { index: GroundingIndex; at: number } | null = null;
 
 /** Recursively collect `*.md` file paths under `dir`. */
@@ -51,12 +51,11 @@ async function walkMarkdown(dir: string, out: string[] = []): Promise<string[]> 
  * Docs that are about the REPOSITORY, not the product — excluded from the
  * grounding corpus.
  *
- * `walkMarkdown` takes everything under `docs/`, which swept in the two
- * contributor docs. The in-app help generator already excludes exactly these,
- * calling them docs that "document the test suite rather than the product", and
- * the agent answers the same users that help serves — so it was citing the test
- * suite and an internal permission table at people asking how to use the
- * product.
+ * `walkMarkdown` takes everything under `docs/`, the two contributor docs
+ * included. The in-app help generator excludes exactly these, as docs that
+ * "document the test suite rather than the product", and the agent answers the
+ * same users help serves: it must not cite the test suite or an internal
+ * permission table at people asking how to use the product.
  *
  * Everything else stays, deliberately: `docs/plugins/**` and `docs/runbooks/**`
  * are product and operator content that help omits only because other topics
@@ -84,7 +83,7 @@ export const NON_PRODUCT_DOCS: ReadonlySet<string> = new Set([
  * a README is its folder's index page (`plugins/README.md` → `docs/plugins/`,
  * `README.md` → `docs/`).
  */
-export function docsUrlOf(rel: string): string {
+function docsUrlOf(rel: string): string {
   if (rel === 'README.md') return 'docs/';
   if (rel.endsWith('/README.md')) return `docs/${rel.slice(0, -'README.md'.length)}`;
   return `docs/${rel.replace(/\.md$/, '')}`;

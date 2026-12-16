@@ -2,16 +2,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useState, useEffect, useRef } from 'react';
-import { ArrowLeft, Send, Megaphone, MessageCircle, Trash2, Paperclip, X, RefreshCw, Pencil, Check, User, CheckCheck } from 'lucide-react';
+import { ArrowLeft, Send, Megaphone, MessageCircle, Trash2, Paperclip, RefreshCw, Pencil, Check, User, CheckCheck } from 'lucide-react';
 import { Textarea } from '@/components/ui/Textarea';
 import { IconButton } from '@/components/ui/IconButton';
 import { TAP_TARGET } from '@/components/ui/responsive';
-import { formatBytes, formatDateTime } from '@/lib/format';
+import { formatDateTime } from '@/lib/format';
 import { MESSAGE_PRIORITY_META, isMessagePriority } from '@/lib/message-priority';
-import { MessageAttachments } from '@/components/message/MessageAttachments';
+import { MessageAttachments, PendingAttachmentList } from '@/components/message/MessageAttachments';
 import { SupportCasePanel } from '@/components/message/SupportCasePanel';
 import { CannedResponsePicker } from '@/components/message/CannedResponsePicker';
 import { useAuth } from '@/hooks/useAuth';
+import { useLatest } from '@/hooks/useLatest';
 import { hasPermission } from '@/lib/auth-helpers';
 import type { MemberOption } from '@/components/message/RecipientPicker';
 import type { MessageEdit } from '@/hooks/useMessages';
@@ -208,7 +209,7 @@ export function ThreadView({ rootMessage, currentOrgId, currentUserId, resolveOr
     ? orgLabel(rootMessage.recipientOrgId, rootMessage.recipientOrgName)
     : orgLabel(rootMessage.orgId, rootMessage.orgName);
 
-  // #4 — resolve a direct-message TARGET user id to a display name (best-effort).
+  // Resolve a direct-message TARGET user id to a display name (best-effort).
   // The target lives in rootMessage.recipientOrgId; a single members lookup maps
   // its id → username. Fails soft (leaves the id/"Direct" as-is).
   const targetLookup = useFetch(
@@ -238,8 +239,7 @@ export function ThreadView({ rootMessage, currentOrgId, currentUserId, resolveOr
   // never collides with a server UUID.
   const optimisticSeq = useRef(0);
   const messagesEndRef = useRef<HTMLDivElement>(null);
-  const onThreadReadRef = useRef(onThreadRead);
-  onThreadReadRef.current = onThreadRead;
+  const onThreadReadRef = useLatest(onThreadRead);
 
   // `useFetch` owns the stale-response guard: fast thread switching can resolve
   // an older read after a newer one, and it drops the superseded write.
@@ -287,7 +287,7 @@ export function ThreadView({ rootMessage, currentOrgId, currentUserId, resolveOr
   useEffect(() => {
     // Mark thread as read when viewing.
     onThreadReadRef.current(rootMessage.id);
-  }, [rootMessage.id]);
+  }, [onThreadReadRef, rootMessage.id]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: scrollBehavior() });
@@ -535,7 +535,7 @@ export function ThreadView({ rootMessage, currentOrgId, currentUserId, resolveOr
             // current user authored, AND `messages:write` (what PATCH /messages/:id
             // asks for before it ever looks at authorship). Server re-checks both.
             const canEdit = canWrite && isMine && !isSending && !isFailed && !!currentUserId && msg.createdBy === currentUserId;
-            // #9 read receipt — a settled message I sent that the RECIPIENT org has
+            // Read receipt — a settled message I sent that the RECIPIENT org has
             // stamped read (readBy is keyed by org id). Broadcasts ('*') have no
             // single recipient, so they never show a receipt.
             const seenByRecipient = isMine && !isSending && !isFailed
@@ -626,20 +626,7 @@ export function ThreadView({ rootMessage, currentOrgId, currentUserId, resolveOr
       {/* Reply input */}
       <div className="px-3 sm:px-4 py-3 border-t border-default bg-surface">
         {/* Pending reply attachments */}
-        {replyAttachments.length > 0 && (
-          <ul className="mb-2 space-y-1">
-            {replyAttachments.map((a) => (
-              <li key={a.id} className="flex items-center gap-2 text-xs bg-surface-muted rounded px-2 py-1">
-                <Paperclip className="w-3 h-3 text-fg-subtle shrink-0" />
-                <span className="truncate flex-1 text-fg-muted">{a.filename}</span>
-                <span className="text-fg-subtle shrink-0">{formatBytes(a.sizeBytes)}</span>
-                <button type="button" onClick={() => removeReplyAttachment(a.id)} className={`text-fg-subtle hover:text-danger shrink-0 ${TAP_TARGET}`} aria-label={`Remove ${a.filename}`}>
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
+        <PendingAttachmentList attachments={replyAttachments} onRemove={removeReplyAttachment} className="mb-2" />
         <ErrorAlert message={uploadError} className="mb-2" />
         {/* Only when the missing permission IS messages:write: a requester on
             their own support case may reply on messages:read alone, and a

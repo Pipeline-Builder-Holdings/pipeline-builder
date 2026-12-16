@@ -84,14 +84,8 @@ function episodeKey(alert: Alert): string | null {
  * Returns `{ delivered, skipped, failed }`; `skipped` includes deliveries an
  * earlier attempt already made.
  */
-export async function relayWebhook(payload: AlertmanagerWebhook): Promise<{
-  delivered: number;
-  skipped: number;
-  failed: number;
-}> {
-  let delivered = 0;
-  let skipped = 0;
-  let failed = 0;
+export async function relayWebhook(payload: AlertmanagerWebhook): Promise<Record<DeliveryOutcome, number>> {
+  const counts: Record<DeliveryOutcome, number> = { delivered: 0, skipped: 0, failed: 0 };
   const jobs: Array<{ d: OrgAlertDestination; alert: Alert }> = [];
 
   for (const raw of payload.alerts) {
@@ -99,7 +93,7 @@ export async function relayWebhook(payload: AlertmanagerWebhook): Promise<{
     // skipped, never thrown on: a throw 500s the webhook and Alertmanager
     // re-sends the whole group, duplicating what was already delivered.
     if (!isPlainObject(raw) || !isPlainObject(raw.labels)) {
-      skipped++;
+      counts.skipped++;
       logger.warn('Skipping malformed alert (no labels object)');
       continue;
     }
@@ -112,10 +106,10 @@ export async function relayWebhook(payload: AlertmanagerWebhook): Promise<{
     } as Alert;
     const orgId = alert.labels.org_id;
     if (!orgId) {
-      // Platform-wide alert that shouldn't have hit this relay  Alertmanager
+      // Platform-wide alert that shouldn't have hit this relay — Alertmanager
       // routing should have sent it to the ops-team Slack receiver. Count
       // as skipped + log; helps catch a routing bug if it ever happens.
-      skipped++;
+      counts.skipped++;
       logger.debug('Skipping alert without org_id', { alertname: alert.labels.alertname });
       continue;
     }
@@ -127,16 +121,16 @@ export async function relayWebhook(payload: AlertmanagerWebhook): Promise<{
     try {
       destinations = await alertDestinationService.findForDelivery(orgId, tier);
     } catch (err) {
-      // DB lookup failed  surfacing this in the response so the operator
+      // DB lookup failed — surfacing this in the response so the operator
       // knows their org's alerts aren't being delivered. The alert is still
       // visible in the in-cluster Alertmanager UI / our /alerts page.
-      failed++;
+      counts.failed++;
       logger.warn('Destination lookup failed', { orgId, error: errorMessage(err) });
       continue;
     }
 
     if (destinations.length === 0) {
-      skipped++;
+      counts.skipped++;
       continue;
     }
 
@@ -144,13 +138,10 @@ export async function relayWebhook(payload: AlertmanagerWebhook): Promise<{
   }
 
   await forEachBounded(jobs, RELAY_CONCURRENCY, async ({ d, alert }) => {
-    const outcome = await deliverClaimed(d, alert);
-    if (outcome === 'delivered') delivered++;
-    else if (outcome === 'skipped') skipped++;
-    else failed++;
+    counts[await deliverClaimed(d, alert)]++;
   });
 
-  return { delivered, skipped, failed };
+  return counts;
 }
 
 /** Claim, deliver, and keep the claim only when the delivery went out. */

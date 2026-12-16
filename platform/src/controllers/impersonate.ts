@@ -57,7 +57,7 @@ import { toOrgId } from '../helpers/org-id.js';
 import { isSameId } from '../helpers/same-id.js';
 import { publishImpersonationSessionRevocation } from '../helpers/session-revocation.js';
 import { IMPERSONATION_REASON_MAX, ImpersonationRequest, User, UserOrganization } from '../models/index.js';
-import { incCounter } from '../observability/metrics.js';
+import { countBestEffort } from '../observability/count.js';
 import { IMP_NOT_APPROVED } from '../services/impersonation-errors.js';
 import { decideInitialApproval, impersonationService } from '../services/impersonation-service.js';
 import { authFromClaims, issueImpersonationToken } from '../services/session/access-tokens.js';
@@ -74,11 +74,7 @@ type ImpersonationOutcome = 'started' | 'pending' | 'not_redeemable' | 'undelive
  * refused ones) is a graph, not an audit-log query. Never fails the request.
  */
 function meterImpersonation(kind: ImpersonationKind, outcome: ImpersonationOutcome): void {
-  try {
-    incCounter('platform_impersonation_total', { kind, outcome });
-  } catch {
-    // No registry — nothing to count into.
-  }
+  countBestEffort('platform_impersonation_total', { kind, outcome });
 }
 
 /**

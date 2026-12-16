@@ -16,14 +16,15 @@ import { normalizeLevel, type LogLevel, type LogVolumeResponse } from '@/types/l
  * for this shape.
  */
 
-const LEVEL_ORDER: LogLevel[] = ['error', 'warn', 'info', 'debug'];
-
+/** Each level's band colour, in stacking and legend order (most severe first). */
 const LEVEL_CLASS: Record<LogLevel, string> = {
   error: 'bg-red-500 dark:bg-red-500',
   warn: 'bg-amber-500 dark:bg-amber-400',
   info: 'bg-emerald-500 dark:bg-emerald-400',
   debug: 'bg-gray-400 dark:bg-gray-500',
 };
+
+const LEVEL_ORDER = Object.keys(LEVEL_CLASS) as LogLevel[];
 
 interface Bucket {
   time: number;

@@ -15,10 +15,11 @@ import { LoadingSpinner } from '@/components/ui/Loading';
 import { Modal } from '@/components/ui/Modal';
 import { StepUpModal } from '@/components/admin/StepUpModal';
 import { useToast } from '@/components/ui/Toast';
-import type { Organization, OrgIdpConfigDto } from '@/types';
+import type { IdpProvider, Organization, OrgIdpConfigDto } from '@/types';
 import { formatDateTime } from '@/lib/format';
 import { formatError } from '@/lib/constants';
 import { showIdpSaveWarnings } from '@/lib/idp-save-warnings';
+import { IDP_PROVIDER_LABEL } from '@/components/sso/providers';
 import { VerifiedDomainPicker } from '@/components/sso/VerifiedDomainPicker';
 
 interface Props {
@@ -27,12 +28,10 @@ interface Props {
   onSaved?: () => void;
 }
 
-type Provider = 'generic-oidc' | 'cognito' | 'google' | 'github';
-
 /**
  * Sysadmin modal for managing an org's SSO / IdP configuration.
  *
- * Three providers are supported. `clientSecret` is write-only — the server
+ * The OIDC provider types of `IDP_PROVIDER_LABEL`. `clientSecret` is write-only — the server
  * returns `hasClientSecret: boolean` and never echoes the value back, so
  * existing configs show a "secret on file" indicator and the input field
  * stays empty unless the operator is rotating it.
@@ -47,7 +46,7 @@ export function OrgIdpConfigModal({ org, onClose, onSaved }: Props) {
   const [error, setError] = useState<string | null>(null);
   const toast = useToast();
   const [existing, setExisting] = useState<OrgIdpConfigDto | null>(null);
-  const [provider, setProvider] = useState<Provider>('generic-oidc');
+  const [provider, setProvider] = useState<IdpProvider>('generic-oidc');
   const [clientId, setClientId] = useState('');
   const [clientSecret, setClientSecret] = useState('');
   const [discoveryUrl, setDiscoveryUrl] = useState('');
@@ -59,9 +58,8 @@ export function OrgIdpConfigModal({ org, onClose, onSaved }: Props) {
   const [confirmRemove, setConfirmRemove] = useState(false);
   // Every write is strong-factor step-up gated on the server. The validated
   // write waits here while the step-up dialog is open (this modal hides
-  // meanwhile and keeps its field values), then runs with the token. Sent bare,
-  // the refusal went to the global dialog, whose replay saved the config while
-  // this modal stayed open showing a failure.
+  // meanwhile and keeps its field values), then runs with the token — so the
+  // save's outcome lands here, not in the global dialog's replay.
   const [pendingWrite, setPendingWrite] = useState<((stepUpToken: string) => Promise<void>) | null>(null);
 
   // `config: null` = no IdP configured yet (a normal state) — the operator gets
@@ -121,7 +119,7 @@ export function OrgIdpConfigModal({ org, onClose, onSaved }: Props) {
       await runSave(async () => {
         if (existing) {
           // PATCH — only send the fields that changed; clientSecret only when supplied.
-          const patch: Partial<{ provider: Provider; clientId: string; clientSecret: string; discoveryUrl: string; region: string; userPoolId: string; allowedEmailDomains: string[]; enabled: boolean }> = {
+          const patch: Partial<{ provider: IdpProvider; clientId: string; clientSecret: string; discoveryUrl: string; region: string; userPoolId: string; allowedEmailDomains: string[]; enabled: boolean }> = {
             provider, clientId, ...providerFields,
             allowedEmailDomains: domains, enabled,
           };
@@ -204,13 +202,10 @@ export function OrgIdpConfigModal({ org, onClose, onSaved }: Props) {
             <Select
               id={`${uid}-provider`}
               value={provider}
-              onChange={(e) => setProvider(e.target.value as Provider)}
+              onChange={(e) => setProvider(e.target.value as IdpProvider)}
               disabled={submitting}
             >
-              <option value="generic-oidc">Generic OIDC</option>
-              <option value="cognito">AWS Cognito</option>
-              <option value="google">Google</option>
-              <option value="github">GitHub</option>
+              {Object.entries(IDP_PROVIDER_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </Select>
           </div>
 

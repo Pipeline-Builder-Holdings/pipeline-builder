@@ -3,16 +3,17 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, FlaskConical, XCircle } from 'lucide-react';
+import type { SsoRefusalReason } from '@pipeline-builder/api-core/wire-vocabulary';
 import { Button } from '@/components/ui/Button';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
 import { formatDateTime } from '@/lib/format';
-import type { SsoTestReport } from '@/types';
+import type { OrgIdpConfigDto, SsoTestReport } from '@/types';
 import { awaitSsoTestResult } from './test-channel';
 
 /** What each stable failure reason means for the admin running the test. */
-const REASON_HINTS: Record<string, string> = {
+const REASON_HINTS: Partial<Record<SsoRefusalReason, string>> = {
   invalid_assertion: 'Check the signing certificate(s), the entity ID and that the IdP signs both the response and the assertion, with the SP entity ID as audience.',
   encryption_required: 'This connection requires encrypted assertions, but the IdP sent a plaintext one. Turn encryption on at the IdP (using the SP encryption certificate) or turn the requirement off here.',
   unexpected_encryption: 'The IdP encrypted the assertion but encrypted assertions are off here. Turn "IdP encrypts assertions" on, or turn encryption off at the IdP.',
@@ -26,6 +27,16 @@ const REASON_HINTS: Record<string, string> = {
   seat_limit: 'The organization has no free seat for this person; a real sign-in would be refused.',
   idp_error: 'The identity provider refused or cancelled the sign-in.',
 };
+
+/** The hint for a failure reason, or undefined for one without a hint. */
+function reasonHint(reason: SsoRefusalReason | undefined): string | undefined {
+  return reason ? REASON_HINTS[reason] : undefined;
+}
+
+/** The config with a RECORDED report as its `lastTest`. */
+export function withTestReport(config: OrgIdpConfigDto, report: SsoTestReport): OrgIdpConfigDto {
+  return { ...config, lastTest: { at: report.testedAt, ok: report.ok, protocol: report.protocol, ...(report.reason ? { reason: report.reason } : {}) } };
+}
 
 /**
  * TEST CONNECTION — a real round trip to the identity provider in a popup that
@@ -115,8 +126,7 @@ export function SsoTestConnection({
  *  the report body — the raw reason enum means nothing read aloud. */
 function describeReport(report: SsoTestReport): string {
   if (report.ok) return 'Test succeeded — a sign-in would work.';
-  const hint = report.reason ? REASON_HINTS[report.reason] : undefined;
-  return ['Test failed.', report.message, hint].filter(Boolean).join(' ');
+  return ['Test failed.', report.message, reasonHint(report.reason)].filter(Boolean).join(' ');
 }
 
 /** The dry-run report. */
@@ -134,7 +144,7 @@ function SsoTestReportView({ report }: { report: SsoTestReport }) {
           : <><XCircle className="w-4 h-4 text-danger" />Test failed.</>}
       </p>
       {!report.ok && (
-        <p>{report.message}{report.reason && REASON_HINTS[report.reason] ? ` ${REASON_HINTS[report.reason]}` : ''}</p>
+        <p>{[report.message, reasonHint(report.reason)].filter(Boolean).join(' ')}</p>
       )}
       {report.identity && (
         <dl className="grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1 text-xs">

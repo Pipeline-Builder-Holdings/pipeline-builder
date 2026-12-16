@@ -249,12 +249,11 @@ export function priceBreakdown(
   tier?: PlanTier,
   floorOverride?: { seats: number; floorCents: number } | undefined,
 ): { interval: string; items: { label: string; quantity: number; cents: number }[]; totalCents: number } {
-  const key = interval === 'annual' ? 'annual' : 'monthly';
   const byId = new Map(bundles.map((b) => [b.id, b]));
-  const items = [{ label: plan.name, quantity: 1, cents: plan.prices[key] }];
+  const items = [{ label: plan.name, quantity: 1, cents: plan.prices[interval] }];
   for (const a of addons) {
     const b = byId.get(a.bundleId);
-    if (b) items.push({ label: b.name, quantity: a.quantity, cents: b.prices[key] * a.quantity });
+    if (b) items.push({ label: b.name, quantity: a.quantity, cents: b.prices[interval] * a.quantity });
   }
   // Volume-discount lines (e.g. per-seat tiers) — negative, like combo credits. The
   // pack line above stays full unit×qty; this line shows the discount so the net

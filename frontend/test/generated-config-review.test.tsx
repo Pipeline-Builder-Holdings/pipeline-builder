@@ -18,9 +18,14 @@ import type { BuilderProps } from '@/types';
 import type { AnyFn } from './helpers/mock-fn';
 import { IDLE_PIPELINE_CHECK } from '@/hooks/usePipelineCheck';
 
+// The value a combobox mounted with rides along when it differs from the one it
+// shows: a row whose component state belongs to another step says so.
 jest.mock('@/components/pipeline/editors/PluginNameCombobox', () => ({
   __esModule: true,
-  default: ({ label, value }: { label: string; value: string }) => <div>{label}: {value}</div>,
+  default: function MockCombobox({ label, value }: { label: string; value: string }) {
+    const [mountedWith] = require('react').useState(value) as [string];
+    return <div>{label}: {value}{mountedWith !== value ? ` (mounted for ${mountedWith})` : ''}</div>;
+  },
 }));
 
 // jsdom has no structuredClone; the config is plain JSON.
@@ -239,6 +244,24 @@ describe('GeneratedConfigReview', () => {
     screen.getAllByRole('button', { name: /^Remove step/ })[0]!.focus();
     rerender(<GeneratedConfigReview {...props} generating={false} removal={{ message: 'Removed step ruff from Quality' }} />);
     expect(screen.getByRole('button', { name: 'Undo' })).toHaveFocus();
+  });
+
+  it('never hands one step\'s row (and its combobox state) to another step after a removal', () => {
+    const draft = (stages: Array<{ stageName: string; steps: string[] }>) => ({
+      ...generated,
+      stages: stages.map((st) => ({ stageName: st.stageName, steps: st.steps.map((name) => ({ plugin: { name } })) })),
+    }) as unknown as BuilderProps;
+    const before = draft([{ stageName: 'Test', steps: ['jest'] }, { stageName: 'Quality', steps: ['ruff', 'mypy'] }]);
+    const { rerender } = render(<GeneratedConfigReview {...props} generatedProps={before} draft={before} generating={false} />);
+    // A step removed: mypy moves up to ruff's place.
+    const stepGone = draft([{ stageName: 'Test', steps: ['jest'] }, { stageName: 'Quality', steps: ['mypy'] }]);
+    rerender(<GeneratedConfigReview {...props} generatedProps={stepGone} draft={stepGone} generating={false} />);
+    expect(screen.queryByText(/mounted for/)).toBeNull();
+    // A stage removed: Quality moves up to Test's place.
+    const stageGone = draft([{ stageName: 'Quality', steps: ['mypy'] }]);
+    rerender(<GeneratedConfigReview {...props} generatedProps={stageGone} draft={stageGone} generating={false} />);
+    expect(screen.queryByText(/mounted for/)).toBeNull();
+    expect(screen.getByText('Step 1 Plugin: mypy')).toBeInTheDocument();
   });
 
   it('describes progress by stage count', () => {

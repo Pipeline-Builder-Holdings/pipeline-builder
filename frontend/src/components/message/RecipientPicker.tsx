@@ -52,6 +52,13 @@ interface RecipientPickerProps {
   searchTeams?: (query: string) => Promise<TeamOption[]>;
 }
 
+/** Whether `orgId` names one concrete org — not empty, the `*` broadcast or
+ *  a support alias (`aliasSet` holds the aliases lower-cased). */
+export function isConcreteOrgRecipient(orgId: string, aliasSet: ReadonlySet<string>): boolean {
+  const v = orgId.trim().toLowerCase();
+  return v !== '' && v !== '*' && !aliasSet.has(v);
+}
+
 /**
  * Two-part recipient picker for composing a message:
  *
@@ -104,11 +111,7 @@ export function RecipientPicker({
   });
 
   // Is the current recipient a CONCRETE org (eligible for per-user targeting)?
-  // Any support alias, empty, and the '*' broadcast are not.
-  const isConcreteOrg = useMemo(() => {
-    const v = recipientOrgId.trim().toLowerCase();
-    return v !== '' && v !== '*' && !aliasSet.has(v);
-  }, [recipientOrgId, aliasSet]);
+  const isConcreteOrg = useMemo(() => isConcreteOrgRecipient(recipientOrgId, aliasSet), [recipientOrgId, aliasSet]);
 
   // -- Team combobox ---------------------------------------------------------
   const team = useCombobox(setTeamText);

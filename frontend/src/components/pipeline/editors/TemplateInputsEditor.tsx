@@ -36,7 +36,8 @@ export function TemplateInputsEditor<T extends Row>({
   value, onChange, blank, disabled, withReplaces = false, description, actions,
 }: TemplateInputsEditorProps<T>) {
   const { ids, add, remove, update } = useRowIds(value, onChange, 'tpl-input');
-  const set = (i: number, patch: Partial<T>) => update(i, (row) => ({ ...row, ...patch }));
+  // A patch of the shared Row fields; T only adds fields this editor never writes.
+  const set = (i: number, patch: Partial<Row>) => update(i, (row) => ({ ...row, ...patch }));
 
   return (
     <div className="pt-2 border-t border-default">
@@ -57,9 +58,9 @@ export function TemplateInputsEditor<T extends Row>({
           {value.map((row, i) => (
             <div key={ids[i]} className="rounded-lg border border-default p-2 space-y-2">
               <div className="flex items-center gap-2">
-                <Input value={row.name} onChange={(e) => set(i, { name: e.target.value } as Partial<T>)} placeholder="name (repo)" aria-label="Input name" disabled={disabled} className="text-sm" />
-                <Input value={row.label} onChange={(e) => set(i, { label: e.target.value } as Partial<T>)} placeholder="label (Repository URL)" aria-label="Input label" disabled={disabled} className="text-sm" />
-                <Select value={row.type} onChange={(e) => set(i, { type: e.target.value as Row['type'] } as Partial<T>)} aria-label="Input type" disabled={disabled} className="text-sm !w-28">
+                <Input value={row.name} onChange={(e) => set(i, { name: e.target.value })} placeholder="name (repo)" aria-label="Input name" disabled={disabled} className="text-sm" />
+                <Input value={row.label} onChange={(e) => set(i, { label: e.target.value })} placeholder="label (Repository URL)" aria-label="Input label" disabled={disabled} className="text-sm" />
+                <Select value={row.type} onChange={(e) => set(i, { type: e.target.value as Row['type'] })} aria-label="Input type" disabled={disabled} className="text-sm !w-28">
                   {TEMPLATE_INPUT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
                 </Select>
                 <Button type="button" variant="ghost" size="xs" onClick={() => remove(i)} aria-label="Remove input" disabled={disabled} className="text-danger shrink-0">
@@ -67,13 +68,13 @@ export function TemplateInputsEditor<T extends Row>({
                 </Button>
               </div>
               <div className="flex items-center gap-2">
-                <Input value={row.default} onChange={(e) => set(i, { default: e.target.value } as Partial<T>)} placeholder="default (optional)" aria-label="Input default" disabled={disabled} className="text-sm" />
-                <Input value={row.options} onChange={(e) => set(i, { options: e.target.value } as Partial<T>)} placeholder="options: a,b,c (optional)" aria-label="Input options" disabled={disabled} className="text-sm" />
+                <Input value={row.default} onChange={(e) => set(i, { default: e.target.value })} placeholder="default (optional)" aria-label="Input default" disabled={disabled} className="text-sm" />
+                <Input value={row.options} onChange={(e) => set(i, { options: e.target.value })} placeholder="options: a,b,c (optional)" aria-label="Input options" disabled={disabled} className="text-sm" />
                 {withReplaces && (
-                  <Input value={row.replaces ?? ''} onChange={(e) => set(i, { replaces: e.target.value } as Partial<T>)} placeholder="replaces value in config" aria-label="Value to replace" disabled={disabled} className="text-sm" />
+                  <Input value={row.replaces ?? ''} onChange={(e) => set(i, { replaces: e.target.value })} placeholder="replaces value in config" aria-label="Value to replace" disabled={disabled} className="text-sm" />
                 )}
                 <label className="flex items-center gap-1 text-xs text-fg-muted whitespace-nowrap shrink-0">
-                  <Checkbox checked={row.required} onChange={(e) => set(i, { required: e.target.checked } as Partial<T>)} disabled={disabled} className="h-4 w-4" /> req
+                  <Checkbox checked={row.required} onChange={(e) => set(i, { required: e.target.checked })} disabled={disabled} className="h-4 w-4" /> req
                 </label>
               </div>
             </div>

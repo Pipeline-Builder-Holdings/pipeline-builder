@@ -14,9 +14,7 @@ import { triggerBlobDownload } from '@/lib/download';
 import { normalizeSubmissionModeration } from '@/lib/plugin-submissions/moderation';
 import { SUBMISSION_STATUS } from '@/lib/plugin-submissions/status';
 import type { EcosystemRequestDetail } from '@/types/ecosystem';
-import { Section } from './ReviewSection';
-
-const count = (n: number | null) => (n == null ? '—' : String(n));
+import { count, Section } from './ReviewSection';
 
 function DownloadButton({ path, label, fallbackName }: { path: string; label: string; fallbackName: string }) {
   const dl = useMutation({

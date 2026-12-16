@@ -520,7 +520,7 @@ describe('pipeline-owner notices', () => {
   });
 });
 
-describe('review fixes', () => {
+describe('concurrent saves and relay refusals', () => {
   it('two concurrent first saves of an org leave ONE settings row with both changes', async () => {
     await Promise.all([
       svc.putSecurityPrefs(ORG, 'admin-1', { notifyRescan: false }),

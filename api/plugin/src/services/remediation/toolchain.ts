@@ -111,7 +111,7 @@ const identity = (f: Pick<PluginScanFinding, 'id' | 'packageName'>): string => `
 const countCandidate = (outcome: 'proposed' | 'refused' | 'approved' | 'rejected'): void => incCounter(TOOLCHAIN_FIX_METRICS.candidates, { outcome });
 
 /** Record one toolchain-fix audit entry (never throws). */
-export function auditToolchainFix(action: 'toolchain.fix.proposed' | 'toolchain.fix.approved' | 'toolchain.fix.rejected', row: PluginRemediation, details: Record<string, unknown>, actorId: string = SYSTEM_PLUGIN_REMEDIATION, outcome: 'success' | 'failure' = 'success'): void {
+function auditToolchainFix(action: 'toolchain.fix.proposed' | 'toolchain.fix.approved' | 'toolchain.fix.rejected', row: PluginRemediation, details: Record<string, unknown>, actorId: string = SYSTEM_PLUGIN_REMEDIATION, outcome: 'success' | 'failure' = 'success'): void {
   try {
     recordAudit({
       action,
@@ -137,7 +137,7 @@ export function toolchainRemediationSettings(settings: PluginRemediationSettings
 }
 
 /** Both halves of `release` in the system org (live rows), or null when either is gone. */
-export async function releaseHalves(release: string): Promise<Halves | null> {
+async function releaseHalves(release: string): Promise<Halves | null> {
   const p = schema.plugin;
   const rows = await elevatedTx((tx) => tx.select().from(p).where(and(
     eq(p.orgId, SYSTEM_ORG_ID), inArray(p.name, [...HALVES]), eq(p.version, release), isNull(p.deletedAt),

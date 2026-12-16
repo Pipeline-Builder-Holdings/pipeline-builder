@@ -38,7 +38,7 @@ export function versionStorageRows(name: string, orgId: string, versions: readon
       version: v.version,
       sourceBytes: v.sourceKind === 'zip' ? (v.sourceSizeBytes ?? null) : null,
       sourceless: v.sourceKind === 'none',
-      imageBytes: image.has(v.version) ? image.get(v.version)! : null,
+      imageBytes: image.get(v.version) ?? null,
     }));
 }
 

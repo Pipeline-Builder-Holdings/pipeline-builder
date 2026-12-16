@@ -57,7 +57,26 @@ export const AskBodySchema = z.object({
  * id; the anchor is a slug. Nothing else — no spaces, no prose — so the field
  * cannot carry a question or a search term.
  */
-export const ASK_DOC_ID_PATTERN = /^[A-Za-z0-9/_.-]+\.md(#[a-z0-9-]+)?$/;
+const ASK_DOC_ID_PATTERN = /^[A-Za-z0-9/_.-]+\.md(#[a-z0-9-]+)?$/;
+
+/**
+ * What `POST /ask-agent/feedback` records. `answer-reason`: the optional reason
+ * given after a thumbs-down, sent as its own record so the vote itself is
+ * counted once.
+ */
+const ASK_FEEDBACK_KINDS = ['answer', 'answer-reason', 'help-search-miss'] as const;
+export type AskFeedbackKind = (typeof ASK_FEEDBACK_KINDS)[number];
+
+/** A reader's verdict on an answer. */
+const ASK_FEEDBACK_RATINGS = ['up', 'down'] as const;
+export type AskFeedbackRating = (typeof ASK_FEEDBACK_RATINGS)[number];
+
+/**
+ * Why a reader marked an answer "not helpful" — an allowlist, so the reason
+ * carries no free text either. `unanswered` = "Didn't answer".
+ */
+const ASK_FEEDBACK_REASONS = ['wrong', 'outdated', 'unanswered'] as const;
+export type AskFeedbackReason = (typeof ASK_FEEDBACK_REASONS)[number];
 
 /**
  * `POST /ask-agent/feedback` — a reader rating an answer, or a help search that found
@@ -68,18 +87,10 @@ export const ASK_DOC_ID_PATTERN = /^[A-Za-z0-9/_.-]+\.md(#[a-z0-9-]+)?$/;
  * answer cited (`authentication.md`), which name the thing to fix and are not
  * user input.
  */
-/**
- * Why a reader marked an answer "not helpful" — an allowlist, so the reason
- * carries no free text either. `unanswered` = "Didn't answer".
- */
-export const ASK_FEEDBACK_REASONS = ['wrong', 'outdated', 'unanswered'] as const;
-
 export const AskFeedbackSchema = z.object({
-  /** `answer-reason`: the optional reason given after a thumbs-down, sent as
-   *  its own record so the vote itself is counted once. */
-  kind: z.enum(['answer', 'answer-reason', 'help-search-miss']),
+  kind: z.enum(ASK_FEEDBACK_KINDS),
   /** Required for `answer`; meaningless for a search miss. */
-  rating: z.enum(['up', 'down']).optional(),
+  rating: z.enum(ASK_FEEDBACK_RATINGS).optional(),
   /** Required for `answer-reason`. */
   reason: z.enum(ASK_FEEDBACK_REASONS).optional(),
   /** Doc ids the rated answer cited. Bounded — an answer cites a handful. */
@@ -91,6 +102,8 @@ export const AskFeedbackSchema = z.object({
   message: 'reason is required when kind is "answer-reason"',
   path: ['reason'],
 });
+
+export type AskFeedback = z.infer<typeof AskFeedbackSchema>;
 
 /**
  * POST /ask-agent/draft-outcome — what the user did with one AI-generated draft.

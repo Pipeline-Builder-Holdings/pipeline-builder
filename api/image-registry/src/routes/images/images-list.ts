@@ -90,7 +90,7 @@ export function registerListRoutes(router: Router): void {
   // (v2/v3 don't remove empty repo dirs over HTTP), so pruned/empty repos keep
   // showing as hollow shells. This flag hides them. It costs one `tags/list`
   // call per repo on the page (bounded concurrency), so it's opt-in — the UI
-  // requests it; the default listing stays a single `_catalog` call.
+  // requests it; the default listing reads `_catalog` alone.
   router.get('/', ...read, withRoute(async ({ req, res, ctx }) => {
     const { limit } = parsePaginationParams(req.query as Record<string, unknown>);
     let last: string | undefined;

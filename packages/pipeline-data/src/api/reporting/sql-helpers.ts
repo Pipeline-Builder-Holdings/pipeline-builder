@@ -5,7 +5,7 @@
  * Small SQL fragments and input guards shared across the reporting queries.
  */
 
-import { REPORT_INTERVALS, scrubAwsIdentifiersFromString, type WeekStart } from '@pipeline-builder/api-core';
+import { CODEPIPELINE_TERMINAL_STATES, REPORT_INTERVALS, scrubAwsIdentifiersFromString, type WeekStart } from '@pipeline-builder/api-core';
 import { sql, type SQL } from 'drizzle-orm';
 
 /**
@@ -90,15 +90,8 @@ export const terminalStatusRollup = sql`CASE
               ELSE 'OTHER'
             END`;
 
-/**
- * The CodePipeline states that END an execution, stage or action. Mirrors the
- * events Lambda's `TERMINAL_STATES` (packages/pipeline-events/src/parse.ts):
- * these are the rows that carry a `completed_at`.
- */
-export const TERMINAL_EVENT_STATUSES = ['SUCCEEDED', 'FAILED', 'CANCELED', 'STOPPED', 'SUPERSEDED', 'ABANDONED'] as const;
-
-/** {@link TERMINAL_EVENT_STATUSES} as a SQL list, for `status IN (…)`. */
-export const terminalStatusList = sql.join(TERMINAL_EVENT_STATUSES.map((s) => sql`${s}`), sql`, `);
+/** api-core's `CODEPIPELINE_TERMINAL_STATES` (the rows that carry a `completed_at`) as a SQL list, for `status IN (…)`. */
+export const terminalStatusList = sql.join(CODEPIPELINE_TERMINAL_STATES.map((s) => sql`${s}`), sql`, `);
 
 /**
  * Lifecycle states that are NOT an outcome: the run, stage or action is under way

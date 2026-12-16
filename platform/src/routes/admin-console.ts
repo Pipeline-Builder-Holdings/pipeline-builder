@@ -47,11 +47,11 @@
  * drives.
  */
 
-import { audited, createLogger, dynamicAuthz, errorMessage, sendError, requireAssurance, requirePermission, requireSystemOrg } from '@pipeline-builder/api-core';
+import { audited, createLogger, dynamicAuthz, sendError, requireAssurance, requirePermission, requireSystemOrg } from '@pipeline-builder/api-core';
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import { audit } from '../helpers/audit.js';
 import { requireAuth, requireSystemAdmin } from '../middleware/index.js';
-import { incCounter } from '../observability/metrics.js';
+import { countBestEffort } from '../observability/count.js';
 
 const router: Router = Router();
 /** Built once — `requirePermission` returns a middleware. */
@@ -262,16 +262,8 @@ router.get(
     // would be a series per operator, and not by URI, which is unbounded.
     // The log line below carries the user, where cardinality does not apply.
     const consoleClass = consoleClassOf(req);
-    // GUARDED. `incCounter` throws when no metrics registry is wired, and this
-    // handler is on the hot path of EVERY request the gateway proxies — a
-    // metrics misconfiguration must not turn every admin console into a 500.
-    // Same reasoning as the audit-chain counter: losing the count is
-    // acceptable, losing the access is not.
-    try {
-      incCounter('admin_console_access_total', { console_class: consoleClass });
-    } catch (err) {
-      logger.debug('admin console access counter not emitted', { error: errorMessage(err) });
-    }
+    // Best-effort: a metrics misconfiguration must not turn every admin console into a 500.
+    countBestEffort('admin_console_access_total', { console_class: consoleClass });
     // INFO, so an incident can correlate the gateway's access log with the
     // platform's own record of who was admitted. `database` is the class worth
     // noticing: pgAdmin and mongo-express are a read/write shell over every

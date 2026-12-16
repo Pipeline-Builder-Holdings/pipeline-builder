@@ -25,6 +25,7 @@ import { LoadingSpinner } from '@/components/ui/Loading';
 import { StatusPill } from '@/components/ui/StatusPill';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import { READ_ONLY_REASON } from '@/components/ui/ReadOnlyNotice';
+import { useResetOnChange } from '@/hooks/useResetOnChange';
 
 interface SubscriptionWithRule extends ComplianceRuleSubscription {
   rule: ComplianceRule | null;
@@ -177,11 +178,7 @@ export default function SubscriptionManager({ readOnly = false, sessionReadOnly 
   // catalog read sees the new filter and offset 0 together and issues ONE
   // request (resetting in an effect first read the new filter at the old offset).
   const catalogFilterKey = `${catalogTarget}\u0000${catalogSeverity}`;
-  const [shownCatalogFilterKey, setShownCatalogFilterKey] = useState(catalogFilterKey);
-  if (shownCatalogFilterKey !== catalogFilterKey) {
-    setShownCatalogFilterKey(catalogFilterKey);
-    catalogPage.reset();
-  }
+  useResetOnChange(catalogFilterKey, catalogPage.reset);
 
   // Route mutation failures to a toast — without this a rejected promise is
   // unhandled and the user sees nothing happen.
@@ -250,17 +247,7 @@ export default function SubscriptionManager({ readOnly = false, sessionReadOnly 
     const preview = ruleRes.status === 'fulfilled' && ruleRes.value.success ? ruleRes.value.data?.preview : undefined;
     const impact = impactRes.status === 'fulfilled' && impactRes.value.success ? impactRes.value.data : undefined;
     if (preview) setPreviewResult(preview);
-    if (impact) {
-      setImpactResult({
-        total: impact.total,
-        wouldPass: impact.wouldPass,
-        wouldFail: impact.wouldFail,
-        notEvaluated: impact.notEvaluated,
-        fieldAbsent: impact.fieldAbsent,
-        samples: impact.samples,
-        truncated: impact.truncated,
-      });
-    }
+    if (impact) setImpactResult(impact);
     // Neither half answered: say so, rather than leave the row open on nothing.
     if (!preview && !impact) setPreviewError(settledFailureMessage(ruleRes, 'Could not preview this rule'));
   };
@@ -283,6 +270,31 @@ export default function SubscriptionManager({ readOnly = false, sessionReadOnly 
       {/* The tab bar stays mounted through a load, so switching views never
           blanks the whole section. */}
       <TabBar items={SUB_TABS} activeId={tab} onSelect={(id) => setTab(id as SubTab)} ariaLabel="Published rule views" className="!mb-0" />
+
+      {/* Catalog filters stay mounted through a reload or a failed read, so a
+          filter whose read failed can still be changed back. */}
+      {tab === 'catalog' && (
+        <div className="flex gap-3">
+          <Select
+            value={catalogTarget}
+            onChange={(e) => setCatalogTarget(e.target.value as RuleTarget | '')}
+            aria-label="Filter catalog by target"
+            className="rounded-lg border border-default bg-surface px-3 py-1.5 text-sm"
+          >
+            <option value="">All targets</option>
+            {RULE_TARGET_IDS.map((t) => <option key={t} value={t}>{RULE_TARGET_LABELS[t]}</option>)}
+          </Select>
+          <Select
+            value={catalogSeverity}
+            onChange={(e) => setCatalogSeverity(e.target.value as RuleSeverity | '')}
+            aria-label="Filter catalog by severity"
+            className="rounded-lg border border-default bg-surface px-3 py-1.5 text-sm"
+          >
+            <option value="">All severities</option>
+            {RULE_SEVERITY_IDS.map((sv) => <option key={sv} value={sv}>{SEVERITY_CONFIG[sv].label}</option>)}
+          </Select>
+        </div>
+      )}
 
       {loading ? (
         <div className="flex items-center justify-center py-12">
@@ -424,28 +436,6 @@ export default function SubscriptionManager({ readOnly = false, sessionReadOnly 
 
       {!loading && !loadError && tab === 'catalog' && (
         <div className="space-y-3">
-          {/* Catalog filters */}
-          <div className="flex gap-3">
-            <Select
-              value={catalogTarget}
-              onChange={(e) => setCatalogTarget(e.target.value as RuleTarget | '')}
-              aria-label="Filter catalog by target"
-              className="rounded-lg border border-default bg-surface px-3 py-1.5 text-sm"
-            >
-              <option value="">All targets</option>
-              {RULE_TARGET_IDS.map((t) => <option key={t} value={t}>{RULE_TARGET_LABELS[t]}</option>)}
-            </Select>
-            <Select
-              value={catalogSeverity}
-              onChange={(e) => setCatalogSeverity(e.target.value as RuleSeverity | '')}
-              aria-label="Filter catalog by severity"
-              className="rounded-lg border border-default bg-surface px-3 py-1.5 text-sm"
-            >
-              <option value="">All severities</option>
-              {RULE_SEVERITY_IDS.map((sv) => <option key={sv} value={sv}>{SEVERITY_CONFIG[sv].label}</option>)}
-            </Select>
-          </div>
-
           {catalog.length === 0 ? (
             <TextEmptyState>No published rules available.</TextEmptyState>
           ) : (

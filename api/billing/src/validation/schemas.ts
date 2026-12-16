@@ -3,7 +3,7 @@
 
 import { BILLING_INTERVALS, SUBSCRIPTION_STATUSES, validate } from '@pipeline-builder/api-core';
 import { z } from 'zod';
-import { OFFER_STATUSES, SUPPRESSION_REASONS } from '../models/offer-vocabulary.js';
+import { OFFER_SOURCES, OFFER_STATUSES, SUPPRESSION_REASONS } from '../models/offer-vocabulary.js';
 import { PROMOTION_EVENTS, PROMOTION_KINDS, PROMOTION_UNITS } from '../models/promotion-vocabulary.js';
 
 const BillingIntervalSchema = z.enum(BILLING_INTERVALS);
@@ -256,7 +256,7 @@ export const AdminOfferFilterSchema = z.object({
   orgId: z.string().transform((v) => v.trim().toLowerCase()).refine((v) => v.length > 0 && v.length <= 255, 'orgId must be 1-255 characters').optional(),
   status: z.enum(OFFER_STATUSES).optional(),
   reason: z.enum(SUPPRESSION_REASONS).optional(),
-  source: z.enum(['agent', 'manual']).optional(),
+  source: z.enum(OFFER_SOURCES).optional(),
   from: isoDate.optional(),
   to: isoDate.optional(),
   limit: z.unknown().optional(),

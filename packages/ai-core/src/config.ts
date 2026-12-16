@@ -4,20 +4,20 @@
 /**
  * ai-core's configuration, in one typed object.
  *
- * The limits are read ONCE when this module is first evaluated (`AI_REQUEST_TIMEOUT_MS`,
- * `AI_MAX_OUTPUT_TOKENS` and `AI_MAX_RETRIES` remain exported as aliases). The getters
+ * The limits are read ONCE when this module is first evaluated (ai-call exports them
+ * as `AI_REQUEST_TIMEOUT_MS`, `AI_MAX_OUTPUT_TOKENS` and `AI_MAX_RETRIES`). The getters
  * are read on every access: tests change them between cases, and the schedule window
  * is evaluated per request.
  *
  * TWO MODES. A SERVICE calls {@link readEveryAiCoreSetting} at start-up: that switches
  * the gating on (only the Platform model is ever registered; no env key) and records
  * every cross-setting problem so `assertEnvValid` refuses the boot. The CLI
- * (pipeline-manager) never calls it, so its env-key behaviour is unchanged.
+ * (pipeline-manager) never calls it; it opts into env keys with `enableCliEnvKeys`.
  */
 
 import {
   PLATFORM_ENV_KEY_VARS, MAX_TIMER_MS,
-  bedrockDefaultProfiles, envInt, envParsed, envStr, isUsableTimeZone, readConfigTree, recordEnvProblem,
+  bedrockDefaultProfiles, envBoolExact, envInt, envParsed, envStr, isUsableTimeZone, readConfigTree, recordEnvProblem,
 } from '@pipeline-builder/api-core';
 import { parseSchedule } from './schedule-window.js';
 
@@ -27,15 +27,6 @@ import { parseSchedule } from './schedule-window.js';
  */
 export const BEDROCK_PROXY_PREFIX = '/internal/bedrock';
 
-/** `true` | `false`, exactly; unset → `def`. */
-function exactBool<T extends boolean | null>(name: string, def: T): boolean | T {
-  return envParsed<boolean | T>(name, def, (raw) => {
-    if (raw === 'true') return true;
-    if (raw === 'false') return false;
-    throw new Error('must be exactly true or false');
-  });
-}
-
 /** Bedrock inference profile ids; a `global.` profile is refused (it may route data to any region). */
 function parseProfiles(raw: string): string[] {
   const list = raw.split(',').map((s) => s.trim()).filter(Boolean);
@@ -43,6 +34,9 @@ function parseProfiles(raw: string): string[] {
   if (global) throw new Error(`names a global. profile (${global}), which may send data to any region; use a us., eu. or apac. profile`);
   return list;
 }
+
+/** The prefix of the Platform model's schedule settings (`PLATFORM_MODEL_SCHEDULE_UP`, …), named in their problems. */
+export const PLATFORM_MODEL_SCHEDULE_PREFIX = 'PLATFORM_MODEL_SCHEDULE';
 
 export interface PlatformModelScheduleConfig {
   /** `PLATFORM_MODEL_SCHEDULE_ENABLED`, exactly true|false; null = unset (a service with the model enabled refuses that). */
@@ -90,7 +84,7 @@ export const aiCoreConfig: AiCoreConfig = {
   maxOutputTokens: envInt('AI_MAX_OUTPUT_TOKENS', 8192, { min: 64 }),
   maxRetries: envInt('AI_MAX_RETRIES', 2, { min: 0, max: 5 }),
   platformModel: {
-    get enabled() { return exactBool('PLATFORM_MODEL_ENABLED', false); },
+    get enabled() { return envBoolExact('PLATFORM_MODEL_ENABLED', false); },
     get bedrockProfiles() { return envParsed<string[]>('AI_BEDROCK_PROFILES', [], parseProfiles); },
     get awsRegion() { return envStr('AWS_REGION', envStr('AWS_DEFAULT_REGION', '')).trim(); },
     get bedrockProxyUrl() {
@@ -111,7 +105,7 @@ export const aiCoreConfig: AiCoreConfig = {
       });
     },
     schedule: {
-      get enabled() { return exactBool('PLATFORM_MODEL_SCHEDULE_ENABLED', null); },
+      get enabled() { return envBoolExact('PLATFORM_MODEL_SCHEDULE_ENABLED', null); },
       get timeZone() { return timeZoneSetting('PLATFORM_MODEL_SCHEDULE_TIMEZONE'); },
       get up() { return envStr('PLATFORM_MODEL_SCHEDULE_UP', '').trim(); },
       get down() { return envStr('PLATFORM_MODEL_SCHEDULE_DOWN', '').trim(); },
@@ -145,7 +139,7 @@ export interface AskScheduleConfig {
  * with `recordAskScheduleProblems`.
  */
 export const askScheduleConfig: AskScheduleConfig = {
-  get enabled() { return exactBool('ASK_AGENT_SCHEDULE_ENABLED', false); },
+  get enabled() { return envBoolExact('ASK_AGENT_SCHEDULE_ENABLED', false); },
   get timeZone() { return timeZoneSetting('ASK_AGENT_SCHEDULE_TIMEZONE'); },
   get up() { return envStr('ASK_AGENT_SCHEDULE_UP', '').trim(); },
   get down() { return envStr('ASK_AGENT_SCHEDULE_DOWN', '').trim(); },
@@ -221,7 +215,7 @@ function recordPlatformModelProblems(): void {
       recordEnvProblem('PLATFORM_MODEL_SCHEDULE_ENABLED', 'PLATFORM_MODEL_SCHEDULE_ENABLED must be set (true or false) when PLATFORM_MODEL_ENABLED=true');
     }
   } else if (schedule) {
-    const parsed = parseSchedule(pm.schedule.up, pm.schedule.down, 'PLATFORM_MODEL_SCHEDULE');
+    const parsed = parseSchedule(pm.schedule.up, pm.schedule.down, PLATFORM_MODEL_SCHEDULE_PREFIX);
     if (!parsed.ok) recordEnvProblem(parsed.setting, parsed.problem);
   }
 }

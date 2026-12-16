@@ -14,6 +14,7 @@ import { DEFAULT_CLI_NPM_PACKAGE } from '@/lib/constants';
 import { CLI_MIN_NODE } from '@/lib/setup-guide';
 import { isAwsTarget } from '@/lib/deploy-target';
 import { OrgSetupStep } from '@/components/onboarding/OrgSetupStep';
+import { helpTopicHref } from '@/components/help/section-anchor';
 
 function CopyInline({ text }: { text: string }) {
   // The checkmark shows only once the write resolves; a refused write
@@ -203,7 +204,7 @@ export default function DownloadsPage() {
           className="reveal flex flex-wrap gap-3"
           style={revealStyle({ fromY: '12px', delay: 0.2 })}
         >
-          <LinkButton href="/dashboard/help#topic-cli-reference" variant="secondary">
+          <LinkButton href={helpTopicHref('cli-reference')} variant="secondary">
             <ExternalLink className="w-4 h-4" />
             CLI Reference
           </LinkButton>

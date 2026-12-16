@@ -31,7 +31,7 @@
  * which is correct, and costs nothing.
  */
 
-import { createLogger, emitGauge, withTimeout } from '@pipeline-builder/api-core';
+import { createLogger, emitGauge, errorMessage, withTimeout } from '@pipeline-builder/api-core';
 import type { Pool } from 'pg';
 import { pipelineDataConfig } from '../config.js';
 
@@ -169,7 +169,7 @@ export async function maybeSampleLag(pool: Pool): Promise<void> {
     emitGauge('postgres_replica_lag_seconds', {}, lagSeconds);
     emitGauge('postgres_read_circuit_open', {}, lagVerdict() === 'ok' ? 0 : 1);
   } catch (err) {
-    recordFailure(err instanceof Error ? err.message : String(err));
+    recordFailure(errorMessage(err));
   } finally {
     inFlight = false;
   }

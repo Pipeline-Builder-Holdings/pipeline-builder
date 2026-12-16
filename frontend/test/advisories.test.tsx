@@ -277,6 +277,13 @@ describe('PublisherAdvisoriesPanel', () => {
     await waitFor(() => expect(api.withdrawPublishRequest).toHaveBeenCalledWith('req-1'));
   });
 
+  it('offers no Withdraw on a draft the rescan (not the publisher) opened: only the system org decides it', async () => {
+    api.listPublisherAdvisories.mockReturnValue(ok({ advisories: [advisoryView({ source: 'cve_rescan' })] }));
+    render(<PublisherAdvisoriesPanel canManage />);
+    await screen.findByTestId('advisory-a1');
+    expect(screen.queryByRole('button', { name: /withdraw the advisory request/i })).toBeNull();
+  });
+
   it('hides the write controls without publishers:manage', async () => {
     render(<PublisherAdvisoriesPanel canManage={false} />);
     await screen.findByTestId('advisory-a1');

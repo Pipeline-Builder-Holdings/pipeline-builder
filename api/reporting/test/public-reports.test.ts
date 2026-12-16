@@ -38,6 +38,7 @@ const store = {
 };
 const mockRecordAudit = jest.fn<(e: unknown) => void>();
 const mockWarn = jest.fn<AnyFn>();
+const mockEmitCounter = jest.fn<AnyFn>();
 
 jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', {
   withRoute: (handler: any) => async (req: any, res: any) => {
@@ -51,6 +52,7 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   sendSuccess: mockSendSuccess,
   sendError: mockSendError,
   recordAudit: (e: unknown) => mockRecordAudit(e),
+  emitCounter: (...a: unknown[]) => mockEmitCounter(...a),
   createLogger: () => ({ info: jest.fn(), warn: (...a: unknown[]) => mockWarn(...a), error: jest.fn(), debug: jest.fn() }),
 }));
 
@@ -908,6 +910,14 @@ describe('public report routes', () => {
       store.resolveShareLink.mockResolvedValue({ link: link(), run: run() });
       await pdf();
       expect(store.recordShareView).toHaveBeenCalled();
+    });
+
+    it('counts neither a view nor a download when the render fails — nobody got the file', async () => {
+      mockRenderPdf.mockResolvedValue({ ok: false, reason: 'busy', message: 'Too many reports…' });
+      store.resolveShareLink.mockResolvedValue({ link: link(), run: run() });
+      await pdf();
+      expect(store.recordShareView).not.toHaveBeenCalled();
+      expect(mockEmitCounter).not.toHaveBeenCalledWith('report_pdf_downloaded_total', expect.anything());
     });
 
     it('does not count a mail scanner fetching it', async () => {

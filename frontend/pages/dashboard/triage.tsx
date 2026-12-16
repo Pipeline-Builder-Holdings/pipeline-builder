@@ -62,8 +62,7 @@ const CATEGORY_LABELS = {
 
 export default function TriagePage() {
   /**
-   * A TENANT surface, not a sysadmin one — which the page used to get wrong in
-   * the way that matters most.
+   * A TENANT surface, not a sysadmin one.
    *
    * `GET /plugins/queue/triage` is gated on `plugins:write` and ORG-SCOPED: a
    * non-superadmin sees only failures whose job belongs to their own org, with

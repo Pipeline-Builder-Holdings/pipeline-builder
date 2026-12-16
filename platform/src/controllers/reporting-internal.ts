@@ -46,7 +46,6 @@ import {
   type Permission,
   PLATFORM_INTERNAL,
   contractErrorMessage,
-  isServicePrincipal,
   parseContractParams,
   parseContractQuery,
   sendError,
@@ -57,6 +56,7 @@ import {
 import { ADMIN_ORG_ROLES, isAdminOrgRole } from '@pipeline-builder/api-core/wire-vocabulary';
 import { envLite } from '../config/env-lite.js';
 import { withController } from '../helpers/controller-helper.js';
+import { scopedOrg } from '../helpers/internal-scope.js';
 import { toOrgId } from '../helpers/org-id.js';
 import { orgFeatureOverrides, type StoredFeatureOverrides } from '../helpers/user-response.js';
 import type { AuditAction } from '../models/audit-event.js';
@@ -291,12 +291,8 @@ export const getAccessPosture = withController('Access posture', async (req, res
  * `truncated: true` when more members hold the permission.
  */
 export const getReportReaders = withController('Report readers', async (req, res) => {
-  const params = parseContractParams(READERS, req);
-  if (!params.ok) return sendError(res, 400, contractErrorMessage(params));
-  const { orgId } = params.value;
-  if (!isServicePrincipal(req) || String(req.user?.organizationId ?? '').toLowerCase() !== orgId) {
-    return sendError(res, 403, 'The service token must be scoped to the organization it asks about');
-  }
+  const orgId = scopedOrg(READERS, req, res);
+  if (!orgId) return;
 
   const memberships = await UserOrganization.find({ organizationId: toOrgId(orgId), isActive: true })
     .select('userId').lean();
@@ -348,14 +344,10 @@ const REPORT_ENTITLEMENT = 'stakeholder_reports';
  * otherwise), exactly as report-readers.
  */
 export const getReportOrgEntitlement = withController('Report org entitlement', async (req, res) => {
-  const params = parseContractParams(ORG_ENTITLEMENT, req);
-  if (!params.ok) return sendError(res, 400, contractErrorMessage(params));
-  const { orgId } = params.value;
   // SCOPED like report-readers: a token minted for one org (or the system org)
   // cannot probe another org's entitlement.
-  if (!isServicePrincipal(req) || String(req.user?.organizationId ?? '').toLowerCase() !== orgId) {
-    return sendError(res, 403, 'The service token must be scoped to the organization it asks about');
-  }
+  const orgId = scopedOrg(ORG_ENTITLEMENT, req, res);
+  if (!orgId) return;
 
   const memberships = await UserOrganization.find({
     organizationId: toOrgId(orgId),

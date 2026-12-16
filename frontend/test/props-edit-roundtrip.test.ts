@@ -73,6 +73,17 @@ describe('props ⇄ wizard state round trip', () => {
     }
   });
 
+  it('reads a network or security group type it does not know as none, and assembles neither', () => {
+    const { state, out } = roundTrip(base(
+      { source: { type: 'github', options: { repo: 'acme/web' } }, network: { type: 'transitGateway', options: { vpcId: 'vpc-1' } } },
+      { defaults: { securityGroups: { type: 'prefixList', options: {} }, metadata: { k: 'v' } } },
+    ));
+    expect(state.synth.networkType).toBe('none');
+    expect(state.defaults.securityGroupType).toBe('none');
+    expect(out.synth.network).toBeUndefined();
+    expect(out.defaults?.securityGroups).toBeUndefined();
+  });
+
   it('keeps synth network and every per-step field', () => {
     const step = {
       plugin: { name: 'deploy', filter: { isDefault: false } },

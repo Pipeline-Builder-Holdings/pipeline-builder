@@ -591,6 +591,7 @@ describe('Publisher verification', () => {
     render(<PublisherVerificationPanel can={canAll} holds={canAll} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Lift the suspension of bad' }));
     fireEvent.click(screen.getByRole('button', { name: 'Verify step-up' }));
+    expect(screen.getByText(/a second Publisher Verifier or a superadmin must approve/)).toBeInTheDocument();
     await waitFor(() => expect(api.unsuspendPublisher).toHaveBeenCalledWith('pub2', undefined, 'step-tok'));
     expect(pageToast.success).toHaveBeenCalledWith(expect.stringMatching(/second approver/i));
 
@@ -598,6 +599,13 @@ describe('Publisher verification', () => {
     fireEvent.change(screen.getByLabelText(/reason/i), { target: { value: 'Domain verified' } });
     fireEvent.click(screen.getByRole('button', { name: 'Verify step-up' }));
     await waitFor(() => expect(api.setPublisherTier).toHaveBeenCalledWith('pub1', 'verified', 'Domain verified', 'step-tok'));
+  });
+
+  it('offers no tier change for an unverified (community-submission) publisher, whose tier is fixed, but still allows suspending it', async () => {
+    api.listEcosystemPublishers.mockResolvedValue({ success: true, data: { publishers: [pub({ handle: 'anon', tier: 'unverified' })] } });
+    render(<PublisherVerificationPanel can={canAll} holds={canAll} />);
+    expect(await screen.findByRole('button', { name: 'Suspend anon' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Make anon Verified' })).toBeNull();
   });
 
   it('opens an application in the review view', async () => {
@@ -645,6 +653,12 @@ describe('Listing state', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Verify step-up' }));
     await waitFor(() => expect(api.setListingState).toHaveBeenCalledWith('l1', 'listed', 'Fixed', 'step-tok'));
     expect(pageToast.success).toHaveBeenCalledWith(expect.stringMatching(/second approver/i));
+  });
+
+  it('a suspended listing leaves suspension only by the two-person relist, never straight to unmaintained', async () => {
+    render(<ListingStatePanel can={canAll} />);
+    expect(await screen.findByRole('button', { name: 'Relist: eslint' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Mark unmaintained: eslint' })).toBeNull();
   });
 
   it('yanks a version and requests an unyank', async () => {
@@ -768,6 +782,22 @@ describe('Per-request eligible approvers', () => {
     expect(note).toHaveTextContent('1 of 3 Ecosystem Managers with moderation rights can decide this request');
     expect(note).toHaveTextContent('2 superadmins can also act');
     expect(note).toHaveTextContent('Two-person approval will need a superadmin.');
+  });
+
+  it('names the Publisher Verifier role, not Ecosystem Managers, on a publisher-verification request', async () => {
+    render(<PublishQueuePanel can={canAll} holds={canAll} />);
+    const item = { ...baseItem, kind: 'verify', requiresTwoPerson: true, requiredPermission: 'publishers:verify' };
+    api.listEcosystemRequests.mockResolvedValue({ success: true, data: { requests: [item] } });
+    api.getEcosystemRequest.mockResolvedValue({
+      success: true,
+      data: {
+        request: item, review, eligibility: null,
+        approvers: { permission: 'publishers:verify', count: { holders: 2, eligible: 1, superadmins: 0 }, belowMinimum: true, belowTwoPerson: true },
+      },
+    });
+    fireEvent.click(await screen.findByRole('button', { name: /^review/i }));
+    expect(await screen.findByTestId('request-approvers')).toHaveTextContent('1 of 2 Publisher Verifiers with publisher-verification rights can decide this request');
+    expect(screen.getByTestId('two-person-note')).toHaveTextContent('a different Publisher Verifier or a superadmin must confirm');
   });
 });
 

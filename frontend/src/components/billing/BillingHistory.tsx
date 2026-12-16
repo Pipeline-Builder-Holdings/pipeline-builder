@@ -25,7 +25,7 @@ import type { BillingEvent } from '@/types';
  * the backend and nobody else, and every type looked identical — so the two
  * events that mean "a credit was reduced or refused" sat in a blue badge beside
  * the routine ones. An unlisted type falls back to its raw id, so a new backend
- * event degrades to the old behaviour instead of rendering blank.
+ * event still reads rather than rendering blank.
  */
 const EVENT_LABELS: Record<string, { label: string; color: BadgeColor }> = {
   credit_applied: { label: 'Credit applied', color: 'green' },

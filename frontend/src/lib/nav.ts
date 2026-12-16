@@ -55,6 +55,7 @@ import type { User } from '@/types';
 import { hasPermission, isOrgAdmin, isSystemAdmin } from './auth-helpers';
 import { ECOSYSTEM_CONSOLE_PERMISSIONS, isSystemOrgActive } from './ecosystem-access';
 import { SUPPORT_FEATURE_FLAGS } from './feature-flags';
+import { INVITATIONS_HREF, MESSAGES_HREF, ROLES_HREF, USAGE_BILLING_HREF, USAGE_QUOTAS_HREF } from './tabbed-pages';
 
 // ---------------------------------------------------------------------------
 // Single source of truth for dashboard navigation.
@@ -284,7 +285,7 @@ export const NAV_SECTIONS: NavSection[] = [
       // The Messages tab of Inbox, by name in ⌘K.
       {
         title: 'Messages',
-        href: '/dashboard/inbox?tab=messages',
+        href: MESSAGES_HREF,
         icon: MessageSquare,
         requiredPermission: 'messages:read',
         paletteOnly: true,
@@ -439,9 +440,9 @@ export const NAV_SECTIONS: NavSection[] = [
         paletteOnly: true,
         keywords: 'team teams sub-organization suborg child org hierarchy create team',
       },
-      { title: 'Roles', href: '/dashboard/members?tab=roles', icon: ShieldCheck, requiredPermission: 'roles:manage', paletteOnly: true, keywords: 'roles permissions groups rbac' },
-      { title: 'Invitations', href: '/dashboard/members?tab=invitations', icon: Mail, requiredPermission: 'invitations:manage', paletteOnly: true, keywords: 'invite invitations pending' },
-      { title: 'Quotas', href: '/dashboard/usage?tab=quotas', icon: Gauge, requiredPermission: 'quotas:read', paletteOnly: true, keywords: 'quotas limits usage' },
+      { title: 'Roles', href: ROLES_HREF, icon: ShieldCheck, requiredPermission: 'roles:manage', paletteOnly: true, keywords: 'roles permissions groups rbac' },
+      { title: 'Invitations', href: INVITATIONS_HREF, icon: Mail, requiredPermission: 'invitations:manage', paletteOnly: true, keywords: 'invite invitations pending' },
+      { title: 'Quotas', href: USAGE_QUOTAS_HREF, icon: Gauge, requiredPermission: 'quotas:read', paletteOnly: true, keywords: 'quotas limits usage' },
       // The Storage & cleanup overview: a summary of every cleanup tool, each card linking to it.
       {
         title: 'Storage & cleanup',
@@ -455,7 +456,7 @@ export const NAV_SECTIONS: NavSection[] = [
       // is enabled in this deployment (`requiresBillingEnabled` → /api/billing/config).
       // Deliberately NOT a per-user feature-flag gate — billing visibility is a
       // deployment/permission concern, not a tier entitlement.
-      { title: 'Billing', href: '/dashboard/usage?tab=billing', icon: CreditCard, requiredPermission: 'billing:read', requiresBillingEnabled: true, paletteOnly: true, keywords: 'billing plan subscription invoices payment stripe' },
+      { title: 'Billing', href: USAGE_BILLING_HREF, icon: CreditCard, requiredPermission: 'billing:read', requiresBillingEnabled: true, paletteOnly: true, keywords: 'billing plan subscription invoices payment stripe' },
       // Org owner/admin SSO self-service. Gated by the dedicated `org_idp:write`
       // permission (split out of `org_settings:write`) AND the `sso` tier entitlement;
       // the page + backend re-enforce both. Locked (not hidden) off-plan in ⌘K.

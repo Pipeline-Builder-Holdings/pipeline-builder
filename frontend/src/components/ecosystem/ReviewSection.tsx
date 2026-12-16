@@ -4,14 +4,12 @@
 import type { ReactNode } from 'react';
 
 /**
- * One titled block of a moderation review — the heading style the review
- * surfaces share.
- *
- * It was declared identically in `ReviewDiffView` and `SubmissionReviewSection`,
- * which `PublishQueuePanel` renders side by side: two copies of the same six
- * lines, so a change to the heading in one left the other reading differently on
- * the SAME screen.
+ * One titled block of a moderation review — the heading style shared by
+ * `ReviewDiffView` and `SubmissionReviewSection`, which render side by side.
  */
+/** A scan count, or a dash when there is none. */
+export const count = (n: number | null | undefined) => (n == null ? '—' : String(n));
+
 export function Section({ title, children, testId }: { title: string; children: ReactNode; testId?: string }) {
   return (
     <section className="space-y-2" data-testid={testId}>

@@ -63,7 +63,7 @@ export interface OrgToolchainPanel {
 }
 
 /** One release this org's pipelines pin. */
-export interface PinnedRelease {
+interface PinnedRelease {
   releaseVersion: string;
   pipelines: number;
 }
@@ -77,7 +77,7 @@ export interface OrgDefaultHistoryEntry {
 }
 
 /** A selectable release relative to the platform default. */
-export type EligibleReleaseRelation = 'newer' | 'older' | 'current';
+type EligibleReleaseRelation = 'newer' | 'older' | 'current';
 
 /** One row of `GET /plugins/toolchain/eligible`. */
 export interface EligibleReleaseView {
@@ -210,7 +210,7 @@ function statusOf(r: EligibleToolchainRelease): ToolchainReleaseStatus {
 }
 
 /** A release's selector row. Deprecated / yanked never reach here (eligibility excludes them). */
-export function eligibleReleaseView(r: EligibleToolchainRelease, platformDefault: string | null): EligibleReleaseView {
+function eligibleReleaseView(r: EligibleToolchainRelease, platformDefault: string | null): EligibleReleaseView {
   return {
     releaseVersion: r.releaseVersion,
     status: statusOf(r),

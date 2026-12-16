@@ -11,6 +11,7 @@ import api from '@/lib/api';
 import { continueAfterStepUp, stepUpReplayFailed } from '@/lib/api/errors';
 import { formatError } from '@/lib/constants';
 import { triggerBlobDownload } from '@/lib/download';
+import { useResetOnChange } from '@/hooks/useResetOnChange';
 
 /**
  * The organization's own data export (`GET /organization/:id/export`, the
@@ -28,14 +29,12 @@ export function OrgDataExport({ orgId, orgName }: { orgId: string; orgName?: str
   const [done, setDone] = useState(false);
   // The settings page stays mounted across an org switch, so a new `orgId`
   // arrives in place: drop the previous org's result, error and open dialog.
-  const [seededFor, setSeededFor] = useState(orgId);
-  if (seededFor !== orgId) {
-    setSeededFor(orgId);
+  useResetOnChange(orgId, () => {
     setAsking(false);
     setPending(false);
     setError(null);
     setDone(false);
-  }
+  });
   // An export still in flight when the org changes keeps its file (named for
   // the org it was taken from) but must not report into the new org's card.
   const currentOrg = useRef(orgId);

@@ -19,7 +19,7 @@ import { DEFAULT_SITE_URL } from '@/lib/config';
 import { siteUrlServerSideProps, type WithSiteUrl } from '@/lib/site-url';
 import { startOAuthLogin } from '@/lib/oauth-intent';
 import { peekReturnPath } from '@/lib/return-to';
-import { formatError, providerLabel } from '@/lib/constants';
+import { formatError, isEmailShaped, ORG_NAME_MAX_LENGTH, ORG_NAME_MIN_LENGTH, PLATFORM_MIN_PASSWORD_LENGTH, PLATFORM_MIN_USERNAME_LENGTH, providerLabel } from '@/lib/constants';
 
 /** Value/solution panel shown next to the form when there are no plans to pick —
  *  i.e. billing is off (the org gets the `unlimited` default: every feature, no
@@ -60,18 +60,13 @@ function SolutionPanel({ billingOff }: { billingOff: boolean }) {
   );
 }
 
-/** Mirrors the platform's `registerSchema.username` minimum. */
-const USERNAME_MIN = 2;
-/** Mirrors the platform's `registerSchema.organizationName` (min 2, max 100). */
-const ORG_NAME_MIN = 2;
-const ORG_NAME_MAX = 100;
 
 /** The organization-name problem, if any. Blank is fine — the field is optional. */
 function orgNameError(value: string): string {
   const name = value.trim();
   if (!name) return '';
-  if (name.length < ORG_NAME_MIN) return `Organization name must be at least ${ORG_NAME_MIN} characters`;
-  if (name.length > ORG_NAME_MAX) return `Organization name must be at most ${ORG_NAME_MAX} characters`;
+  if (name.length < ORG_NAME_MIN_LENGTH) return `Organization name must be at least ${ORG_NAME_MIN_LENGTH} characters`;
+  if (name.length > ORG_NAME_MAX_LENGTH) return `Organization name must be at most ${ORG_NAME_MAX_LENGTH} characters`;
   return '';
 }
 
@@ -100,9 +95,9 @@ export default function RegisterPage({ siteUrl = DEFAULT_SITE_URL }: Partial<Wit
 
   const validateField = (field: string, value: string) => {
     let err = '';
-    if (field === 'username' && value && value.length < USERNAME_MIN) err = `Min ${USERNAME_MIN} characters`;
-    if (field === 'email' && value && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) err = 'Invalid email';
-    if (field === 'password' && value && value.length < 8) err = 'Min 8 characters';
+    if (field === 'username' && value && value.length < PLATFORM_MIN_USERNAME_LENGTH) err = `Min ${PLATFORM_MIN_USERNAME_LENGTH} characters`;
+    if (field === 'email' && value && !isEmailShaped(value)) err = 'Invalid email';
+    if (field === 'password' && value && value.length < PLATFORM_MIN_PASSWORD_LENGTH) err = `Min ${PLATFORM_MIN_PASSWORD_LENGTH} characters`;
     if (field === 'confirmPassword' && value && password && value !== password) err = 'Passwords do not match';
     if (field === 'organizationName') err = orgNameError(value);
     setFieldErrors(prev => ({ ...prev, [field]: err }));
@@ -141,9 +136,9 @@ export default function RegisterPage({ siteUrl = DEFAULT_SITE_URL }: Partial<Wit
     e.preventDefault();
     setError(null);
     if (!username || !email || !password) { setError('Fill in all required fields'); return; }
-    if (username.length < USERNAME_MIN) { setError(`Username must be at least ${USERNAME_MIN} characters`); return; }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { setError('Enter a valid email'); return; }
-    if (password.length < 8) { setError('Password must be at least 8 characters'); return; }
+    if (username.length < PLATFORM_MIN_USERNAME_LENGTH) { setError(`Username must be at least ${PLATFORM_MIN_USERNAME_LENGTH} characters`); return; }
+    if (!isEmailShaped(email)) { setError('Enter a valid email'); return; }
+    if (password.length < PLATFORM_MIN_PASSWORD_LENGTH) { setError(`Password must be at least ${PLATFORM_MIN_PASSWORD_LENGTH} characters`); return; }
     if (password !== confirmPassword) { setError('Passwords do not match'); return; }
     // The server rejects a 1-character name with a generic validation error;
     // say what is wrong before sending it.
@@ -230,11 +225,11 @@ export default function RegisterPage({ siteUrl = DEFAULT_SITE_URL }: Partial<Wit
               {fieldErrors.email && <p className="form-error mt-1">{fieldErrors.email}</p>}
             </div>
             <div>
-              <Input id="reg-org" type="text" maxLength={ORG_NAME_MAX} className={fieldErrors.organizationName ? 'input-error' : ''} placeholder="Organization (optional, min 2 chars)" aria-label="Organization name" value={organizationName} onChange={(e) => setOrganizationName(e.target.value)} onBlur={() => validateField('organizationName', organizationName)} disabled={isSubmitting} />
+              <Input id="reg-org" type="text" maxLength={ORG_NAME_MAX_LENGTH} className={fieldErrors.organizationName ? 'input-error' : ''} placeholder="Organization (optional, min 2 chars)" aria-label="Organization name" value={organizationName} onChange={(e) => setOrganizationName(e.target.value)} onBlur={() => validateField('organizationName', organizationName)} disabled={isSubmitting} />
               {fieldErrors.organizationName && <p className="form-error mt-1">{fieldErrors.organizationName}</p>}
             </div>
             <div>
-              <Input id="reg-password" type="password" autoComplete="new-password" required className={fieldErrors.password ? 'input-error' : ''} placeholder="Password (min 8 chars)" aria-label="Password" value={password} onChange={(e) => setPassword(e.target.value)} onBlur={() => validateField('password', password)} disabled={isSubmitting} />
+              <Input id="reg-password" type="password" autoComplete="new-password" required className={fieldErrors.password ? 'input-error' : ''} placeholder={`Password (min ${PLATFORM_MIN_PASSWORD_LENGTH} chars)`} aria-label="Password" value={password} onChange={(e) => setPassword(e.target.value)} onBlur={() => validateField('password', password)} disabled={isSubmitting} />
               {fieldErrors.password && <p className="form-error mt-1">{fieldErrors.password}</p>}
             </div>
             <div>

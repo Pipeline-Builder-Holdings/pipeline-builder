@@ -35,7 +35,7 @@ import {
 import { toOrgId } from '../helpers/org-id.js';
 import { readOrgPolicyLineage, type LineageDoc } from '../helpers/org-policy-lineage.js';
 import { Organization } from '../models/index.js';
-import { unwrapEncrypted } from '../utils/secret-blob.js';
+import { secretOpens, unwrapEncrypted } from '../utils/secret-blob.js';
 
 const logger = createLogger('organization-ai-config');
 
@@ -76,20 +76,6 @@ export interface OrgAIConfigView {
 /** The org and its ancestors with their AI fields; `[]` when the org does not exist. */
 function aiLineage(orgId: string): Promise<Array<LineageDoc<AIDoc>>> {
   return readOrgPolicyLineage<AIDoc>(orgId, AI_FIELDS);
-}
-
-/**
- * Whether one stored blob decrypts for `orgId` (the same check as
- * `secretOpens` in secret-reencrypt.ts, kept local so this service does not
- * pull the re-encryption module's model graph into every importer).
- */
-async function secretOpens(raw: string, orgId: string, field: string): Promise<boolean> {
-  try {
-    await unwrapEncrypted(raw, orgId, field);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 /** Whether each of the org's own stored keys still decrypts (field names only, never a value). */

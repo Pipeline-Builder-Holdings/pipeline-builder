@@ -45,6 +45,13 @@ export interface AskStreamOptions {
 }
 
 /**
+ * Why a reader marked an answer "not helpful" — an allowlist (the server's
+ * `AskFeedbackSchema` takes these values only), so no free text is sent.
+ * `unanswered` = "Didn't answer".
+ */
+export type AskFeedbackReason = 'wrong' | 'outdated' | 'unanswered';
+
+/**
  * Whether the assistant can answer right now, from `GET /ask-agent/availability`.
  *
  * The panel asks BEFORE offering the question box, so a deployment whose
@@ -56,13 +63,6 @@ export interface AskStreamOptions {
  * `available: true` means "no reason to think it is off" — a turn can still
  * fail, and that failure carries its own explanation.
  */
-/**
- * Why a reader marked an answer "not helpful" — an allowlist (the server's
- * `AskFeedbackSchema` takes these values only), so no free text is sent.
- * `unanswered` = "Didn't answer".
- */
-export type AskFeedbackReason = 'wrong' | 'outdated' | 'unanswered';
-
 export type AskAvailability =
   | {
     readonly available: true;

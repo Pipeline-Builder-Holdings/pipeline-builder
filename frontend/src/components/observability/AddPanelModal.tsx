@@ -7,9 +7,8 @@ import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { PANEL_VIZ_KINDS, type CatalogEntry } from '@/types/observability';
+import { PANEL_SPANS } from './Panel';
 
-/** Column spans a panel may occupy in the 12-column grid. */
-const SPANS = [3, 4, 6, 8, 9, 12];
 
 /** Modal to pick a catalog query + viz + title for a new panel. */
 export function AddPanelModal(props: {
@@ -88,7 +87,7 @@ export function AddPanelModal(props: {
                   value={span}
                   onChange={(e) => setSpan(parseInt(e.target.value, 10))}
                 >
-                  {SPANS.map(s => <option key={s} value={s}>span {s}</option>)}
+                  {PANEL_SPANS.map(s => <option key={s} value={s}>span {s}</option>)}
                 </Select>
               </div>
             </div>

@@ -34,7 +34,7 @@ export interface KeyInvalidationBus {
 }
 
 /** Minimal ioredis surface. */
-export interface PubSubClient {
+interface PubSubClient {
   publish(channel: string, message: string): Promise<number>;
   subscribe(...channels: string[]): Promise<unknown>;
   on(event: string, cb: (...args: any[]) => void): unknown;

@@ -4,8 +4,7 @@
 /**
  * A stored log line, read for display.
  *
- * Alloy keeps each service's whole JSON record as the line (it used to reduce
- * it to the message and drop every other field). The viewer shows the record's
+ * Alloy keeps each service's whole JSON record as the line. The viewer shows the record's
  * `message` as the line text and every other key as a field; the fields that
  * explain a failure come first. A line that isn't a JSON object — nginx,
  * postgres, any non-Node container — is shown exactly as stored.

@@ -83,10 +83,9 @@ export interface NotificationChannel<M extends NotificationMessage = Notificatio
 
 /**
  * The signature headers for one webhook body: `X-PB-Timestamp` (unix seconds)
- * and `X-PB-Signature: sha256=<hex HMAC of "<timestamp>.<body>">`. Exported so
- * a service that signs outside the channel signs identically.
+ * and `X-PB-Signature: sha256=<hex HMAC of "<timestamp>.<body>">`.
  */
-export function signWebhookBody(secret: string, body: string, nowMs: number = Date.now()): Record<'X-PB-Timestamp' | 'X-PB-Signature', string> {
+function signWebhookBody(secret: string, body: string, nowMs: number = Date.now()): Record<'X-PB-Timestamp' | 'X-PB-Signature', string> {
   const ts = String(Math.floor(nowMs / 1000));
   return {
     'X-PB-Timestamp': ts,

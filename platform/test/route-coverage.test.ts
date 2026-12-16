@@ -87,7 +87,7 @@ const EXCEPTIONS: RouteCoverageException[] = [
   {
     path: /^POST \/auth\/key\/(rotate|revoke)$/,
     waive: 'permission',
-    reason: 'Machine self-rotation (#N2) — the `pb_sa_…` key in the body IS the credential, exactly as on /auth/token/exchange, and no permission can precede it: an unattended rotator has no session and cannot step up, which is the whole reason these exist. Bounded instead by the SAME gates as an exchange (account enabled, org live, IP allowlist, exchange budget), the same per-key and per-IP limiters, a refusal to rotate a person\'s `pb_pat_…` key, a refusal to let a key revoke ITSELF, and org.service-account.key.rotate[.failed] on both outcomes.',
+    reason: 'Machine self-rotation — the `pb_sa_…` key in the body IS the credential, exactly as on /auth/token/exchange, and no permission can precede it: an unattended rotator has no session and cannot step up, which is the whole reason these exist. Bounded instead by the SAME gates as an exchange (account enabled, org live, IP allowlist, exchange budget), the same per-key and per-IP limiters, a refusal to rotate a person\'s `pb_pat_…` key, a refusal to let a key revoke ITSELF, and org.service-account.key.rotate[.failed] on both outcomes.',
   },
   {
     path: /^POST \/auth\/device\/(code|token)$/,

@@ -7,9 +7,9 @@ import { and, eq, SQL } from 'drizzle-orm';
 import type { AnyColumn } from 'drizzle-orm/column';
 import type { PgTable } from 'drizzle-orm/pg-core';
 
-export type PipelineTemplate = typeof schema.pipelineTemplate.$inferSelect;
-export type PipelineTemplateInsert = typeof schema.pipelineTemplate.$inferInsert;
-export type PipelineTemplateUpdate = Partial<Omit<PipelineTemplate, 'id' | 'createdAt' | 'createdBy'>>;
+type PipelineTemplate = typeof schema.pipelineTemplate.$inferSelect;
+type PipelineTemplateInsert = typeof schema.pipelineTemplate.$inferInsert;
+type PipelineTemplateUpdate = Partial<Omit<PipelineTemplate, 'id' | 'createdAt' | 'createdBy'>>;
 
 /**
  * Pipeline-template CRUD service (golden-path catalog). Templates have no

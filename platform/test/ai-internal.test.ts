@@ -125,7 +125,7 @@ describe('GET /internal/ai/keys/:orgId/:provider', () => {
     });
   });
 
-  it('answers a key that does not decrypt with 409 ORG_AI_KEY_UNREADABLE, audited and counted (PLAT-4)', async () => {
+  it('answers a key that does not decrypt with 409 ORG_AI_KEY_UNREADABLE, audited and counted', async () => {
     mockKey.mockRejectedValue(new OrgAIKeyUnreadableError(ORG));
     const { res, req } = await call(getOrgAIKey, { orgId: ORG, provider: 'openai' });
     expect(res.statusCode).toBe(409);

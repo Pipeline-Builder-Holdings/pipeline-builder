@@ -49,10 +49,9 @@ export const handler = async (event: SQSEvent, context?: Pick<Context, 'awsReque
   // malformed record BODY is handled inside parseRecord (logged + skipped).
   //
   // PARTIAL BATCH FAILURE. A record whose resolution THROWS — AccessDenied on the
-  // tag lookup, a transient SCM error — used to propagate and fail the whole
-  // batch, so nine healthy events were redelivered because of one. The mapping
-  // now declares `ReportBatchItemFailures`, so only the failed messageIds are
-  // returned: the rest are deleted from the queue and, critically, are not held
+  // tag lookup, a transient SCM error — must not fail the whole batch and
+  // redeliver nine healthy events because of one. The mapping declares
+  // `ReportBatchItemFailures`, so only the failed messageIds are returned: the rest are deleted from the queue and, critically, are not held
   // past the reporting settle window waiting on a neighbour's retries.
   const settled = await Promise.all(event.Records.map(async (record) => {
     try {
@@ -128,7 +127,7 @@ export const handler = async (event: SQSEvent, context?: Pick<Context, 'awsReque
     }
     // The ingest REFUSED the batch (validation, too large). That is about the
     // events, not the moment, so retrying the batch would fail the same way —
-    // one oversized event used to hold every neighbour in the queue until the
+    // one oversized event would hold every neighbour in the queue until the
     // whole batch reached the DLQ. Send each event on its own: the good ones
     // land, a refused one is dropped (logged), a transient failure retries.
     delivered = [];

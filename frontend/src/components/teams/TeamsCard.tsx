@@ -114,10 +114,8 @@ export function TeamsCard({
   };
 
   // NOT `useDelete`: the delete is step-up gated, so `StepUpModal` IS the
-  // confirmation (the one-dialog rule) and there is no DeleteConfirmModal
-  // triplet to fold away. What was missing is the replay — if the token raced
-  // its expiry the server refuses again, the global dialog takes it over, and
-  // this used to toast a failure for a delete that then went through.
+  // confirmation (the one-dialog rule). If the token raced its expiry the
+  // server refuses again and the global dialog replays it — not a failure.
   const executeDelete = async (stepUpToken: string) => {
     const team = pendingDelete;
     setPendingDelete(null);
@@ -176,9 +174,8 @@ export function TeamsCard({
 
       {teams.length === 0 ? (
         <div className="py-2 space-y-2">
-          {/* Say only what's actually on offer: "create a new one" with no
-              control was an instruction to nowhere for a viewer who can't
-              create, and a dead end for one who can. */}
+          {/* Say only what's actually on offer: the create control shows only
+              for a viewer who may create. */}
           <p className="text-sm text-fg-muted">
             No live teams.{deletedTeams.length > 0 ? ' Restore a deleted team below.' : ''}
           </p>

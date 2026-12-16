@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useRef, useState } from 'react';
-import { Paperclip, Download } from 'lucide-react';
+import { Paperclip, Download, X } from 'lucide-react';
+import { TAP_TARGET } from '@/components/ui/responsive';
 import api from '@/lib/api';
 import { getAttachmentImageUrl } from '@/lib/attachment-image-cache';
 import { triggerBlobDownload } from '@/lib/download';
@@ -13,7 +14,8 @@ import type { MessageAttachment } from '@/types';
 /**
  * One attachment row. Images fetch their (auth-gated) bytes on mount and render
  * an inline preview via an object URL; everything else shows a download button
- * that fetches on click. Object URLs are revoked on unmount to avoid leaks.
+ * that fetches on click. The object URLs belong to the shared image cache
+ * (`attachment-image-cache`), which revokes them.
  */
 function AttachmentItem({ att }: { att: MessageAttachment }) {
   const isImage = att.contentType.startsWith('image/');
@@ -121,5 +123,28 @@ export function MessageAttachments({ messageId, attachments }: { messageId: stri
     <div className="mt-2 space-y-1.5">
       {items.map((a) => <AttachmentItem key={a.id} att={a} />)}
     </div>
+  );
+}
+
+/** Uploaded-but-unsent attachments in a composer, each with a remove button. */
+export function PendingAttachmentList({ attachments, onRemove, className = '' }: {
+  attachments: readonly MessageAttachment[];
+  onRemove: (id: string) => void;
+  className?: string;
+}) {
+  if (attachments.length === 0) return null;
+  return (
+    <ul className={`space-y-1 ${className}`}>
+      {attachments.map((a) => (
+        <li key={a.id} className="flex items-center gap-2 text-xs bg-surface-muted rounded px-2 py-1">
+          <Paperclip className="w-3 h-3 text-fg-subtle shrink-0" />
+          <span className="truncate flex-1 text-fg-muted">{a.filename}</span>
+          <span className="text-fg-subtle shrink-0">{formatBytes(a.sizeBytes)}</span>
+          <button type="button" onClick={() => onRemove(a.id)} className={`text-fg-subtle hover:text-danger shrink-0 ${TAP_TARGET}`} aria-label={`Remove ${a.filename}`}>
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }

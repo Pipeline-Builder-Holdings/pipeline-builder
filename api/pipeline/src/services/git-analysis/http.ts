@@ -13,7 +13,7 @@ import { config } from '../../config.js';
 export const MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
 
 /** The provider answered with a redirect, which is refused (never followed): a renamed or moved repository, on a metadata read. */
-export class UpstreamRedirectError extends Error {
+class UpstreamRedirectError extends Error {
   /** Where the provider pointed (`Location`), read but never followed; absent when it sent none. */
   constructor(readonly status: number, readonly location?: string) {
     super(`Upstream redirected (refused): ${status}`);

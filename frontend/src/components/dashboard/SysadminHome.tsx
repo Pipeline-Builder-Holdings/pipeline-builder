@@ -18,7 +18,7 @@ import {
   Building2, Users, KeyRound, ShieldCheck, Activity, AlertTriangle, History,
 } from 'lucide-react';
 import { LoadingSpinner } from '@/components/ui/Loading';
-import { Badge } from '@/components/ui/Badge';
+import { Badge, type BadgeColor } from '@/components/ui/Badge';
 import { Card } from '@/components/ui/Card';
 import { StatCard } from '@/components/ui/StatCard';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
@@ -29,12 +29,20 @@ import { formatError } from '@/lib/constants';
 import type { AuditLogEvent } from '@/types/audit';
 import api from '@/lib/api';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { USAGE_QUOTAS_HREF } from '@/lib/tabbed-pages';
+
+/** Badge colour per RLS context mode: only `strict` is the production posture. */
+const RLS_MODE_COLOR = {
+  strict: 'green',
+  warn: 'yellow',
+  silent: 'gray',
+} as const satisfies Record<string, BadgeColor>;
 
 interface AdminSummary {
   orgs: { total: number; perOrgKms: number; ssoEnabled: number };
   users: { total: number; sysadmins: number };
   encryption: { perOrgKmsEnabled: boolean };
-  rls: { contextMode: 'warn' | 'strict' | 'silent' };
+  rls: { contextMode: keyof typeof RLS_MODE_COLOR };
 }
 
 export function SysadminHome() {
@@ -133,11 +141,7 @@ export function SysadminHome() {
                 <div className="flex items-center justify-between rounded-md bg-surface-muted px-2.5 py-1.5">
                   <dt className="text-fg-muted">RLS context</dt>
                   <dd>
-                    {summary.rls.contextMode === 'strict'
-                      ? <Badge color="green">strict</Badge>
-                      : summary.rls.contextMode === 'warn'
-                        ? <Badge color="yellow">warn</Badge>
-                        : <Badge color="gray">{summary.rls.contextMode}</Badge>}
+                    <Badge color={RLS_MODE_COLOR[summary.rls.contextMode]}>{summary.rls.contextMode}</Badge>
                   </dd>
                 </div>
                 <div className="flex items-center justify-between rounded-md bg-surface-muted px-2.5 py-1.5">
@@ -207,7 +211,7 @@ export function SysadminHome() {
               <Link href="/dashboard/organizations" className="action-link">Organizations</Link>
               <Link href="/dashboard/users" className="action-link">All users</Link>
               <Link href="/dashboard/audit" className="action-link">Audit log</Link>
-              <Link href="/dashboard/usage?tab=quotas" className="action-link">Quotas</Link>
+              <Link href={USAGE_QUOTAS_HREF} className="action-link">Quotas</Link>
               <Link href="/dashboard/registry" className="action-link">Image registry</Link>
               <Link href="/dashboard/triage" className="action-link">Build triage</Link>
               <Link href="/dashboard/observability/alert-destinations?all=1" className="action-link">Alert destinations</Link>

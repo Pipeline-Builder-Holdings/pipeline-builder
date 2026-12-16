@@ -9,7 +9,7 @@
 import { describe, it, expect } from '@jest/globals';
 import { parseInboxQuery } from '../src/hooks/useInboxQuery';
 import { featureUpsellHref } from '../src/lib/feature-gates';
-import { billingHref, BILLING_HREF, INVITATIONS_HREF, invitationsHref } from '../src/lib/tabbed-pages';
+import { billingHref, USAGE_BILLING_HREF, INVITATIONS_HREF, invitationsHref } from '../src/lib/tabbed-pages';
 
 describe('Messages reads its view from ?view=', () => {
   it('parses the view key and leaves the page tab alone', () => {
@@ -20,7 +20,7 @@ describe('Messages reads its view from ?view=', () => {
 
 describe('canonical hrefs', () => {
   it('names the merged page and its tab', () => {
-    expect(BILLING_HREF).toBe('/dashboard/usage?tab=billing');
+    expect(USAGE_BILLING_HREF).toBe('/dashboard/usage?tab=billing');
     expect(INVITATIONS_HREF).toBe('/dashboard/members?tab=invitations');
   });
 

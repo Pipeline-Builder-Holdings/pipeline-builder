@@ -127,8 +127,8 @@ function scratchDir(): string {
  *
  * `profileDir` is a FRESH directory per render, under the scratch mount. Chromium locks
  * its user-data dir (ProcessSingleton): a second instance pointed at the same one hands
- * off to the first and exits, so a shared profile made every concurrent render past the
- * first fail as soon as `REPORT_PDF_CONCURRENCY` was raised above 1.
+ * off to the first and exits, so a shared profile would fail every concurrent render past
+ * the first once `REPORT_PDF_CONCURRENCY` is above 1.
  */
 export function chromiumArgs(profileDir: string): string[] {
   return [

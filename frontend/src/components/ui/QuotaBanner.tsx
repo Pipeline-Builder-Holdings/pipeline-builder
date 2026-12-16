@@ -15,6 +15,7 @@ import { config } from '@/lib/config';
 import { sameOriginPath } from '@/lib/same-origin';
 import { STORAGE_CLEANUP_HREF } from '@/lib/storage-cleanup';
 import { formatDateTime } from '@/lib/format';
+import { USAGE_BILLING_HREF, USAGE_QUOTAS_HREF } from '@/lib/tabbed-pages';
 
 const DISMISS_KEY = 'quotaBannerDismissed';
 
@@ -30,44 +31,11 @@ function FreeUpStorageLink() {
   );
 }
 
-interface BannerStyle {
-  /** Container classes for background + border. */
-  container: string;
-  /** Icon component. */
-  Icon: typeof Info;
-  /** CTA copy. */
-  cta: string;
-  /** CTA href. */
-  href: string;
-}
-
-const STYLES: Record<Exclude<QuotaPressureLevel, 'none'>, BannerStyle> = {
-  info: {
-    container: 'bg-warning-bg border-warning-border text-warning-strong',
-    Icon: Info,
-    cta: 'View quotas',
-    href: '/dashboard/usage?tab=quotas',
-  },
-  warning: {
-    container: 'bg-warning-bg border-warning-border text-warning-strong',
-    Icon: AlertTriangle,
-    cta: 'Upgrade tier',
-    href: '/dashboard/usage?tab=billing',
-  },
-  critical: {
-    container: 'bg-danger-bg border-danger-border text-danger-strong',
-    Icon: AlertOctagon,
-    cta: 'Upgrade tier',
-    href: '/dashboard/usage?tab=billing',
-  },
-};
-
 /**
  * "this 3-day period" — the period of the quota being described, which is PER
  * TYPE: the global window for every flow quota but `cpuCredits`, which is
- * monthly. An earlier version read the ORG-level figure, which was right only
- * while every quota shared one window; headlining credits with it would describe
- * a monthly limit as a three-day one.
+ * monthly — never the org-level figure, which would describe a monthly limit
+ * as a three-day one.
  *
  * A monthly window reads as "monthly" rather than "30-day", because the phrase
  * is what tells a reader this dimension does not share the others'.
@@ -78,10 +46,41 @@ function periodPhrase(periodDays: number | undefined): string {
   return `this ${periodDays}-day period's limit`;
 }
 
-const MESSAGE: Record<Exclude<QuotaPressureLevel, 'none'>, (p: QuotaPressure, periodDays?: number) => string> = {
-  info: (p, periodDays) => `${p.label} usage at ${p.percent}% of ${periodPhrase(periodDays)}.`,
-  warning: (p) => `${p.label} usage at ${p.percent}% — you'll hit the limit soon.`,
-  critical: (p) => `${p.label} quota exceeded (${p.percent}%). New requests will be rejected until reset.`,
+interface BannerStyle {
+  /** Container classes for background + border. */
+  container: string;
+  /** Icon component. */
+  Icon: typeof Info;
+  /** CTA copy. */
+  cta: string;
+  /** CTA href. */
+  href: string;
+  /** The notice, for the most pressured quota and ITS period. */
+  message: (p: QuotaPressure) => string;
+}
+
+const STYLES: Record<Exclude<QuotaPressureLevel, 'none'>, BannerStyle> = {
+  info: {
+    container: 'bg-warning-bg border-warning-border text-warning-strong',
+    Icon: Info,
+    cta: 'View quotas',
+    href: USAGE_QUOTAS_HREF,
+    message: (p) => `${p.label} usage at ${p.percent}% of ${periodPhrase(p.periodDays)}.`,
+  },
+  warning: {
+    container: 'bg-warning-bg border-warning-border text-warning-strong',
+    Icon: AlertTriangle,
+    cta: 'Upgrade tier',
+    href: USAGE_BILLING_HREF,
+    message: (p) => `${p.label} usage at ${p.percent}% — you'll hit the limit soon.`,
+  },
+  critical: {
+    container: 'bg-danger-bg border-danger-border text-danger-strong',
+    Icon: AlertOctagon,
+    cta: 'Upgrade tier',
+    href: USAGE_BILLING_HREF,
+    message: (p) => `${p.label} quota exceeded (${p.percent}%). New requests will be rejected until reset.`,
+  },
 };
 
 /**
@@ -143,10 +142,7 @@ export function QuotaBanner({ className = '' }: QuotaBannerProps = {}) {
   return (
     <div className={`flex items-center gap-3 border-b px-4 py-2 text-sm ${style.container} ${className}`} role="alert">
       <Icon className="h-4 w-4 flex-shrink-0" aria-hidden="true" />
-      {/* The PRESSURE's period, not the org's: the banner names whichever
-          dimension is most pressured, and that dimension's window may not be
-          the global one. */}
-      <span className="flex-1">{MESSAGE[pressure.level](pressure, pressure.periodDays)}</span>
+      <span className="flex-1">{style.message(pressure)}</span>
       {pressure.type === 'storageBytes' && <FreeUpStorageLink />}
       <Link
         href={style.href}
@@ -182,8 +178,7 @@ export interface QuotaExceededDetail {
 /**
  * Global notice for a refused request: ANY call the api client sees come back
  * 429 `QUOTA_EXCEEDED` dispatches `quota-exceeded`, and this renders which quota
- * ran out, when it resets and the upgrade link — on every page, not just the
- * few forms that used to special-case the code. The page's own toast still
+ * ran out, when it resets and the upgrade link — on every page. The page's own toast still
  * carries the server's sentence; this is the persistent, actionable copy.
  */
 export function QuotaExceededNotice({ className = '' }: { className?: string } = {}) {
@@ -213,7 +208,7 @@ export function QuotaExceededNotice({ className = '' }: { className?: string } =
           ? <span className="tabular-nums"> ({detail.used.toLocaleString()} / {detail.limit.toLocaleString()})</span>
           : null}
       </span>
-      <Link href="/dashboard/usage?tab=quotas" className="font-medium underline underline-offset-2 hover:no-underline">
+      <Link href={STYLES.info.href} className="font-medium underline underline-offset-2 hover:no-underline">
         What used it
       </Link>
       {detail.quotaType === 'storageBytes' && <FreeUpStorageLink />}

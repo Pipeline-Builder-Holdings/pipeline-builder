@@ -29,6 +29,9 @@ import { validateBody, registerSchema, loginSchema, completeOnboardingSchema, jo
 
 const logger = createLogger('auth-controller');
 
+/** Registration and onboarding both name an org; a reserved name is refused alike. */
+const RESERVED_ORG_NAME_REFUSAL = { status: 403, message: 'That organization name is reserved' };
+
 /** Auto-subscribe a new org to all published compliance rules (inactive, fire-and-forget). */
 async function autoSubscribeToPublishedRules(orgId: string): Promise<void> {
   try {
@@ -146,7 +149,7 @@ export const register = withController('Register', async (req, res) => {
   // POST /invitation/accept's do.
   ...INVITATION_ACCEPT_ERRORS,
   [DUPLICATE_CREDENTIALS]: { status: 409, message: 'Credentials already in use' },
-  [RESERVED_ORG_NAME]: { status: 403, message: 'That organization name is reserved' },
+  [RESERVED_ORG_NAME]: RESERVED_ORG_NAME_REFUSAL,
 });
 
 /**
@@ -174,7 +177,7 @@ export const completeOnboarding = withController('Complete onboarding', async (r
 }, {
   [ONBOARDING_USER_NOT_FOUND]: { status: 404, message: 'User not found' },
   [ONBOARDING_NO_ORG]: { status: 409, message: 'No active organization to onboard' },
-  [RESERVED_ORG_NAME]: { status: 403, message: 'That organization name is reserved' },
+  [RESERVED_ORG_NAME]: RESERVED_ORG_NAME_REFUSAL,
 });
 
 /**

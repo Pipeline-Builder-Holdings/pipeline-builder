@@ -17,7 +17,7 @@
 
 import { describe, it, expect, jest, beforeEach, afterEach } from '@jest/globals';
 import { stubModule } from '@pipeline-builder/api-core/testing';
-import { LIVE_SUPPORT_CASE_STATUSES } from '@pipeline-builder/api-core/wire-vocabulary';
+import { LIVE_SUPPORT_CASE_STATUSES, SUPPORT_RESPONSE_CLOCK_STATUSES } from '@pipeline-builder/api-core/wire-vocabulary';
 import type { SQL } from 'drizzle-orm';
 import { integer, PgDialect, pgTable, text, timestamp, uuid, varchar } from 'drizzle-orm/pg-core';
 
@@ -88,8 +88,9 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => stubModule('@pipeli
   incrWindow: actualApiCore.incrWindow,
   createLogger: () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }),
   errorMessage: (e: unknown) => String(e),
-  // A real vocabulary, not a stub: the case query spreads it.
+  // Real vocabularies, not stubs: the case query spreads one, the response clock reads the other.
   LIVE_SUPPORT_CASE_STATUSES,
+  SUPPORT_RESPONSE_CLOCK_STATUSES,
 }));
 /** `ai_requests_total`, through api-server's metric sink. */
 const incCounter = jest.fn<(name: string, labels?: Record<string, string>, value?: number) => void>();

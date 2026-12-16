@@ -38,13 +38,14 @@ export function isOrgAdmin(user: User | null): boolean {
 }
 
 /**
- * Whether the user holds a fine-grained permission in the active org (RBAC).
+ * Whether `user` holds a fine-grained permission in the active org (RBAC).
  * Superadmins implicitly hold all. UI-gating only — the server re-checks every
  * privileged action against the verified token (see the isSystemAdmin note).
+ *
+ * The parameter is api-core's `Permission`, not a string, so a typo'd
+ * capability fails to compile instead of resolving to `false` forever (a
+ * feature that is simply absent, with nothing logged).
  */
-/** Whether `user` holds `permission`. The parameter is api-core's `Permission`,
- *  not a string: a typo'd capability used to resolve to `false` forever, which
- *  renders as a feature that is simply absent — no error, nothing logged. */
 export function hasPermission(user: User | null, permission: Permission): boolean {
   return isSystemAdmin(user) || !!user?.permissions?.includes(permission);
 }

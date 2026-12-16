@@ -50,7 +50,7 @@ export interface TidySummaryReport {
 }
 
 /** A report in brief: a run's `retiring` is what it actually retired. */
-export function summarizeTidyReport(report: TidySummaryReport, source: TidySummarySource): TidySummary {
+function summarizeTidyReport(report: TidySummaryReport, source: TidySummarySource): TidySummary {
   const t = report.totals;
   return {
     source,

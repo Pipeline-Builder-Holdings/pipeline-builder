@@ -20,6 +20,7 @@ import {
 } from '@pipeline-builder/api-core/pipeline-runners';
 import { PIPELINE_SOURCE_TRIGGERS, type PipelineSourceTrigger } from '@pipeline-builder/api-core/pipeline-source';
 import { connectorSecondary, runnerErrorCopy, type RunnerErrorLink } from '@/lib/pipeline-runners';
+import { helpTopicHref } from '@/components/help/section-anchor';
 
 export { DEPLOY_SETUP_COMMAND };
 
@@ -214,7 +215,7 @@ export function pipelineRunsHref(pipelineId: string): string {
 }
 
 /** The DORA metrics help topic. */
-export const DORA_HELP_HREF = '/dashboard/help#topic-dora-metrics';
+export const DORA_HELP_HREF = helpTopicHref('dora-metrics');
 
 /**
  * How a deployed pipeline runs, from its `synth.source`: on every push (AUTO on
@@ -304,7 +305,6 @@ export function deployStageSteps(stage: DeployStage, status: DeployRequestStatus
   }));
 }
 
-/** "prod (us-east-1)", plus ", shared by Acme" for a parent's runner. */
 /**
  * A connector as a runner picker lists it — Deploy with and the deploy panel
  * alike: its name, then the secondary "<account> · <home region>", and whose it

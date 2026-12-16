@@ -41,7 +41,7 @@ const EXCEPTIONS: RouteCoverageException[] = [
     method: 'POST',
     path: '/quotas/:orgId/increment',
     waive: 'all',
-    reason: 'Internal S2S counter reserve (#14): `requireInternalCaller` admits only a named internal service — no user token, not even a superadmin\'s — and a usage-counter tick carries no audit value; the ACTION that consumed the quota is audited by its own service.',
+    reason: 'Internal S2S counter reserve: `requireInternalCaller` admits only a named internal service — no user token, not even a superadmin\'s — and a usage-counter tick carries no audit value; the ACTION that consumed the quota is audited by its own service.',
   },
   {
     method: 'POST',
@@ -52,7 +52,7 @@ const EXCEPTIONS: RouteCoverageException[] = [
 ];
 
 /**
- * The INTERNAL routes this service exposes (#14) and the services allowed to
+ * The INTERNAL routes this service exposes and the services allowed to
  * call them — the same list `deploy/*​/k8s/istio-internal-routes.yaml` names, and
  * the ONE place it is written down. `findInternalRouteViolations` checks it
  * against the code in both directions, so a new internal route, or a widened

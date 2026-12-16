@@ -451,7 +451,7 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
     }),
 
     // ONE page of the catalog fields — never every pipeline's whole props: a
-    // large org's list blew the context window, and each description is
+    // large org's list would blow the context window, and each description is
     // free text someone else wrote, so it is quoted as data and capped.
     // `hasMore` tells the model the list is a page, not the catalog.
     list_pipelines: tool({

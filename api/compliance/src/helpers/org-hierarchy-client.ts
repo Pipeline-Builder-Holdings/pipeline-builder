@@ -19,7 +19,7 @@ const logger = createLogger('org-hierarchy-client');
  * skip the parent's `propagateToChildren` blocking rules and stamp a false-pass
  * green scan. The scan executor's try/catch turns the throw into a `failed`
  * scan (honest gating), which is the correct fail-CLOSED posture for a
- * compliance-enforcement service — mirroring `fetchEntities`/`fetchExemptions`.
+ * compliance-enforcement service — mirroring `entityPages`/`fetchExemptions`.
  *
  * The HTTP mechanics (URL, signed service-token auth, timeout+retry) live in
  * the shared api-core helper.

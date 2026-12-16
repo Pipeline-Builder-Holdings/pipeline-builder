@@ -113,7 +113,7 @@ export async function withdrawalImpact(
 }
 
 /** The notice one org's approvers get: only that org's own pipelines. */
-export function renderWithdrawalNotice(
+function renderWithdrawalNotice(
   label: string,
   kind: WithdrawalKind,
   pipelines: readonly AffectedPipeline[],

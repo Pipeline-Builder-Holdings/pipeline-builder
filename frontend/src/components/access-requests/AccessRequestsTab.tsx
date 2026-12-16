@@ -227,6 +227,7 @@ export default function AccessRequestsTab() {
 
   const isYou = (id: string) => id === user.id;
   const who = (p: { id: string; name: string }) => (isYou(p.id) ? 'you' : p.name);
+  const whose = (p: { id: string; name: string }) => (isYou(p.id) ? 'your account' : `${p.name}'s account`);
 
   return (
     <DashboardLayout
@@ -263,7 +264,7 @@ export default function AccessRequestsTab() {
                       <p className="text-sm">
                         <span className="font-medium">{who(r.requester)}</span>
                         {' wants to view '}
-                        <span className="font-medium">{isYou(r.target.id) ? 'your account' : `${r.target.name}'s account`}</span>
+                        <span className="font-medium">{whose(r.target)}</span>
                       </p>
                       {r.breakglass && (
                         <Badge color="red">
@@ -325,7 +326,7 @@ export default function AccessRequestsTab() {
                     <p className="text-sm">
                       <span className="font-medium">{who(s.requester)}</span>
                       {' is viewing '}
-                      <span className="font-medium">{isYou(s.target.id) ? 'your account' : `${s.target.name}'s account`}</span>
+                      <span className="font-medium">{whose(s.target)}</span>
                       {s.breakglass && <Badge color="red" className="ml-2">Emergency</Badge>}
                     </p>
                     {s.consumedAt && (
@@ -407,7 +408,7 @@ export default function AccessRequestsTab() {
         >
           <p>
             <strong>{who(ending.requester)}</strong> stops seeing{' '}
-            <strong>{isYou(ending.target.id) ? 'your account' : `${ending.target.name}'s account`}</strong>{' '}
+            <strong>{whose(ending.target)}</strong>{' '}
             on their next request.
           </p>
           <p>This can&apos;t be undone — to look again they must ask again, and be approved again.</p>
@@ -428,7 +429,7 @@ export default function AccessRequestsTab() {
           <div className="space-y-2 text-sm">
             <p>
               <strong>{who(confirming.requester)}</strong> will be able to see{' '}
-              <strong>{isYou(confirming.target.id) ? 'your account' : `${confirming.target.name}'s account`}</strong>{' '}
+              <strong>{whose(confirming.target)}</strong>{' '}
               exactly as it appears, for up to {SESSION_MINUTES} minutes.
             </p>
             <p>It&apos;s view-only: nothing can be changed. You can end the session at any time from this page.</p>

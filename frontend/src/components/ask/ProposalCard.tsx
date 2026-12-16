@@ -9,6 +9,7 @@ import type { Proposal } from './proposal';
 import { PROPOSAL_META, isDiffProposal, proposalReady, requiredPermissions } from './proposal';
 import { ProposalDetails } from './ProposalDetails';
 import { ProposalNotes } from './ProposalNotes';
+import { RepositoryReadNote } from './RepositoryReadNote';
 
 interface ProposalCardProps {
   /** The draft the agent proposed on this message. */
@@ -56,6 +57,7 @@ export function ProposalCard({ proposal, status, error, commitAllowed, isReadOnl
       {proposal.error && (
         <p className="mt-1 text-xs text-warning-strong">{proposal.error}</p>
       )}
+      <RepositoryReadNote p={proposal} />
       {/* The org's own policy verdict, and whether the create route
           would refuse the draft — above the fold, not behind a summary. */}
       <ProposalNotes p={proposal} />

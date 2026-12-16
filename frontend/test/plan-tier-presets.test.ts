@@ -2,40 +2,25 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * pkg#9 — the quota-admin editor's tier presets are served from the platform
+ * The quota-admin editor's tier presets are served from the platform
  * `/config` payload (env-override-aware) with the hardcoded table as a fail-soft
  * fallback. `buildTierPresets` overlays server-provided limits onto that fallback:
  * undefined → fallback unchanged; a partial payload merges per-field; the static
  * `TIER_PRESETS` export is the fallback source.
  */
 
-import { readFileSync } from 'fs';
-import path from 'path';
 import { describe, it, expect } from '@jest/globals';
-import { buildTierPresets, TIER_KEYS, TIER_PRESETS } from '../src/components/quotas/constants';
-import { tierAllowsTeams } from '@pipeline-builder/api-core/tier-limits';
+import { buildTierPresets, TIER_PRESETS } from '../src/components/quotas/constants';
+import { DEFAULT_TIER_LIMITS, tierAllowsTeams } from '@pipeline-builder/api-core/tier-limits';
 import { ALL_TIER_KEYS, TIER_KEYS as SELECTABLE_TIER_KEYS, TIER_META, getTierMeta } from '../src/lib/tiers';
-import { at } from './helpers/at';
 
-/**
- * api-core's tier union, read from SOURCE rather than imported: the package
- * barrel pulls in express, which does not load under jsdom, and the union is a
- * type (no runtime list to import from a browser subpath).
- */
-const CORE = readFileSync(path.join(__dirname, '../../packages/api-core/src/types/plan-tiers.ts'), 'utf8');
-
-/** The `PlanTier` union members. `VALID_TIERS` is DERIVED (Object.keys), so the
- *  type union is the only literal list of tiers in that file. */
-function coreTiers(): string[] {
-  const m = /export type PlanTier =([^;]*);/.exec(CORE);
-  if (!m) throw new Error('PlanTier union not found in api-core plan-tiers.ts');
-  return [...at(m, 1).matchAll(/'([a-z]+)'/g)].map((x) => at(x, 1));
-}
+/** api-core's tier ids — its limits table is keyed by every `PlanTier`. */
+const coreTiers = (): string[] => Object.keys(DEFAULT_TIER_LIMITS);
 
 /** The quota pages' tier pill is the shared TIER_META one. */
 const pillClassFor = (tier: string) => getTierMeta(tier).pillClass;
 
-describe('buildTierPresets (pkg#9 server-sourced tier presets)', () => {
+describe('buildTierPresets (server-sourced tier presets)', () => {
   it('returns the hardcoded fallback when no server presets are provided', () => {
     expect(buildTierPresets(undefined)).toBe(TIER_PRESETS);
   });
@@ -95,7 +80,7 @@ describe('the `unlimited` tier', () => {
   });
 
   it('is never offered as a selectable tier', () => {
-    expect(TIER_KEYS).not.toContain('unlimited');
+    expect(SELECTABLE_TIER_KEYS).not.toContain('unlimited');
   });
 });
 
@@ -136,32 +121,19 @@ describe('`unlimited` across the tier maps', () => {
 
 /**
  * The frontend keeps its OWN tier catalog in src/lib/tiers.ts — labels, colours
- * and sort order are presentation and do not belong in api-core. Its tier LISTS
- * are copies of api-core's union, and one had already drifted: `TIER_KEYS`
- * omitted a newly added tier, so it was absent from EVERY picker (change-tier,
- * create-org, quota presets) while the backend sold it. (The team-capable and
- * seat-pack tiers are no longer copies: the frontend imports api-core's own from
- * the `tier-limits` subpath.)
+ * and sort order are presentation and do not belong in api-core. A tier missing
+ * from `TIER_KEYS` is absent from EVERY picker (change-tier, create-org, quota
+ * presets) while the backend sells it.
  *
  * Presentation stays local; membership is asserted against api-core.
  */
 describe('tier catalog — frontend mirror of api-core', () => {
-  it('parses api-core at all (guards a vacuous pass)', () => {
-    // Without this, a renamed export or reformatted union yields [] and every
-    // comparison below passes by comparing nothing.
-    expect(coreTiers().length).toBeGreaterThan(1);
-  });
-
   it('knows every tier api-core defines (ALL_TIER_KEYS)', () => {
     expect([...ALL_TIER_KEYS].sort()).toEqual(coreTiers().sort());
   });
 
   it('offers every SELLABLE tier in pickers — api-core minus `unlimited`', () => {
-    // This is the one that broke: a tier present in api-core but missing here is
-    // unreachable in the UI even though the backend fully supports it.
     expect([...SELECTABLE_TIER_KEYS].sort()).toEqual(coreTiers().filter((t) => t !== 'unlimited').sort());
-    // The quota page re-exports the same list; keep the two from diverging.
-    expect([...TIER_KEYS].sort()).toEqual([...SELECTABLE_TIER_KEYS].sort());
   });
 
   it('gives every api-core tier display metadata and a unique sort position', () => {

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { MetadataKeys } from '@pipeline-builder/api-core';
+import { isTrue } from '../core/metadata-helpers.js';
 import { pipelineScopeMetadata, type ContractScopeProps } from '../core/plugin-contract.js';
 
 /**
@@ -22,8 +23,9 @@ import { pipelineScopeMetadata, type ContractScopeProps } from '../core/plugin-c
 
 /** The notification event names `aws:cdk:notifications:events` accepts (case-insensitive). */
 export const NOTIFICATION_EVENT_NAMES = ['FAILED', 'SUCCEEDED', 'STARTED', 'CANCELED', 'SUPERSEDED'] as const;
+export type NotificationEventName = (typeof NOTIFICATION_EVENT_NAMES)[number];
 /** CodePipeline V2: at most this many pipeline-level variables. */
-export const MAX_PIPELINE_VARIABLES = 50;
+const MAX_PIPELINE_VARIABLES = 50;
 /** CodePipeline V2's variable-name rule. */
 const VARIABLE_NAME_RE = /^[A-Za-z0-9@\-_]{1,128}$/;
 const KMS_ARN_RE = /^arn:aws[a-z-]*:kms:[a-z0-9-]+:\d{12}:(key|alias)\/.+$/;
@@ -77,11 +79,11 @@ export function scheduleExpressionProblem(expr: string): string | null {
     for (const [i, f] of fields.entries()) {
       if (!CRON_FIELD_RE.test(f)) return `"${s}": field ${i + 1} ("${f}") holds a character cron does not accept`;
       const [lo, hi] = CRON_BOUNDS[i]!;
-      // Plain numbers in the field (a list, a range, an increment's start): within the field's bounds.
-      for (const num of f.split(/[,\-/#]/).filter((t) => /^\d+$/.test(t))) {
+      // Plain numbers in the field (a list, a range, an increment's start; not
+      // the increment itself, after the `/`): within the field's bounds.
+      for (const num of f.split('/')[0]!.split(/[,\-#]/).filter((t) => /^\d+$/.test(t))) {
         const n = Number(num);
-        const isIncrement = f.includes('/') && f.split('/')[1] === num;
-        if (!isIncrement && (n < lo || n > hi)) return `"${s}": field ${i + 1} value ${n} is outside ${lo}-${hi}`;
+        if (n < lo || n > hi) return `"${s}": field ${i + 1} value ${n} is outside ${lo}-${hi}`;
       }
     }
     if (fields[2] !== '?' && fields[4] !== '?') return `"${s}": either day-of-month or day-of-week must be "?"`;
@@ -193,11 +195,11 @@ export function describeOperationsMetadata(props: OperationsMetadataInput): Oper
   }
 
   const executionEvents = meta[MetadataKeys.ENABLE_EXECUTION_EVENTS];
-  if ((executionEvents === true || String(executionEvents).toLowerCase() === 'true') && !present(topic)) {
+  if (isTrue(executionEvents) && !present(topic)) {
     warnings.push({ key: MetadataKeys.ENABLE_EXECUTION_EVENTS, message: `${MetadataKeys.ENABLE_EXECUTION_EVENTS} needs ${MetadataKeys.NOTIFICATION_TOPIC_ARN}: without a topic no execution events are forwarded` });
   }
   const metrics = meta[MetadataKeys.ENABLE_METRICS];
-  if ((metrics === true || String(metrics).toLowerCase() === 'true') && !present(topic)) {
+  if (isTrue(metrics) && !present(topic)) {
     warnings.push({ key: MetadataKeys.ENABLE_METRICS, message: `${MetadataKeys.ENABLE_METRICS}: the failure alarm has no ${MetadataKeys.NOTIFICATION_TOPIC_ARN} to notify, so it only changes state in the CloudWatch console` });
   }
 

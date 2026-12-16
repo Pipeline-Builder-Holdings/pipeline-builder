@@ -52,11 +52,9 @@ export function AdminConsoleLinks({ user }: { user: Pick<User, 'isSuperAdmin' | 
       const win = window.open('about:blank', '_blank');
       try {
         await api.ensureFreshToken();
-        // THE SERVER MINTS THE COOKIE, and audits it. This used to be a local
-        // `document.cookie` write, which meant opening a cross-tenant database
-        // shell produced no server-side record — platform can only count the
-        // gateway's per-asset check, not audit it. One call per console entry is
-        // the one point where that access is a discrete act.
+        // THE SERVER MINTS THE COOKIE, and audits it: platform can only count the
+        // gateway's per-asset check, not audit it, so one call per console entry
+        // is the one point where that access is a discrete, recorded act.
         //
         // It also re-checks the class's permission, the system org and AAL2, so
         // a refusal lands HERE with a message instead of as a bare 401 from the

@@ -6,7 +6,7 @@
  * catalog) and deploy/toolchain/ (the managed toolchain release — uploaded
  * through the same API) must pass the template validator unchanged.
  *
- * This guards against regressions in phase 3's upload-time template
+ * This guards against regressions in the upload-time template
  * validator. If a plugin uses `{{ ... }}` tokens, the scope must be
  * allowed; if it doesn't, validation is a no-op.
  */

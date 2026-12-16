@@ -36,6 +36,7 @@ import { RUNNER_LINK_REFRESHES_PER_MINUTE, type RegisterRunnersDto, type RunnerL
 import { createAuthenticatedWithOrgRoute, rateLimitByOrg, withRoute } from '@pipeline-builder/api-server';
 import { Router, type RequestHandler } from 'express';
 import { requireRunnersAvailable } from './runner-routes.js';
+import { UUID } from '../helpers/patterns.js';
 import { ownRunner } from '../runners/admin.js';
 import { runnerDeps, type RunnerDeps } from '../runners/deps.js';
 import { asRunnerRouteError, eligibleRunners, probeRunnerLink } from '../runners/routing.js';
@@ -43,7 +44,6 @@ import type { RegistryLink } from '../runners/store.js';
 import { pipelineRegistryService } from '../services/pipeline-registry-service.js';
 import { pipelineService } from '../services/pipeline-service.js';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** The registry link of a pipeline the caller can see, or null (unknown, not registered, not visible). */
 async function visibleLink(deps: RunnerDeps, pipelineId: string, orgId: string): Promise<RegistryLink | null> {

@@ -4,29 +4,17 @@
 /**
  * The frontend's tier-limit fallback, and the tier ladder's product invariants.
  *
- * WHAT CHANGED. This suite used to parse the SOURCE TEXT of two files — a
- * hand-written `TIER_LIMITS` table in `frontend/src/components/quotas/constants.ts`
- * and `DEFAULT_TIER_LIMITS` in api-core — and assert the numbers matched. The
- * table was a copy under a "keep in sync" comment, and the failure it guarded was
- * quiet: the server's effective limits are overlaid at runtime, so a drifted copy
- * only surfaced as a quota-admin preset an admin clicked and SAVED onto a real
- * org.
- *
- * The limits now live in a dependency-free module the browser imports
- * (`@pipeline-builder/api-core/tier-limits`), the frontend PROJECTS them onto the
- * quota types it renders, and there is no second copy to drift. So the first half
- * of this suite is no longer a parity check between two literals — it checks the
- * projection itself, which is the only thing left that can be wrong (a missing
- * key, or an `as` cast hiding one).
- *
- * The ladder invariants below are the part worth keeping, and they are STRONGER
- * for being imported: the old parse skipped `storageBytes` entirely, because
- * `2 * GB` is not a number literal.
+ * The limits live in a dependency-free module the browser imports
+ * (`@pipeline-builder/api-core/tier-limits`) and the frontend PROJECTS them onto
+ * the quota types it renders, so the first half checks that projection (a
+ * missing key, or an `as` cast hiding one). The second half pins the tier
+ * ladder's product invariants.
  */
 
 import { describe, it, expect } from '@jest/globals';
 import { DEFAULT_TIER_LIMITS } from '@pipeline-builder/api-core/tier-limits';
-import { QUOTA_KEYS, TIER_PRESETS } from '../src/components/quotas/constants';
+import { TIER_PRESETS } from '../src/components/quotas/constants';
+import { DISPLAYED_QUOTA_TYPES } from '../src/types';
 import { ALL_TIER_KEYS, TIER_KEYS } from '../src/lib/tiers';
 import { at } from './helpers/at';
 
@@ -42,14 +30,14 @@ describe('the frontend tier-limit fallback projects api-core', () => {
     // nothing. Checking it against the list it was built from would be vacuous.
     expect(Object.keys(TIER_PRESETS).sort()).toEqual(Object.keys(DEFAULT_TIER_LIMITS).sort());
     for (const tier of ALL_TIER_KEYS) {
-      expect(Object.keys(TIER_PRESETS[tier].limits).sort()).toEqual([...QUOTA_KEYS].sort());
+      expect(Object.keys(TIER_PRESETS[tier].limits).sort()).toEqual([...DISPLAYED_QUOTA_TYPES].sort());
     }
   });
 
   it.each([...ALL_TIER_KEYS])('%s prefills the real code defaults', (tier) => {
     const mine = TIER_PRESETS[tier].limits;
     const theirs = DEFAULT_TIER_LIMITS[tier];
-    for (const key of QUOTA_KEYS) {
+    for (const key of DISPLAYED_QUOTA_TYPES) {
       expect({ tier, key, value: mine[key] }).toEqual({ tier, key, value: theirs[key] });
     }
   });

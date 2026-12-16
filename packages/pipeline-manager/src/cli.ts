@@ -435,10 +435,9 @@ function registerCommands(): void {
   // help output, so those always work; API-only commands declare no requirements
   // and pass through untouched.
   program.hook('preAction', (_thisCommand, actionCommand) => preflightCommandTools(actionCommand));
-  // Renew an EXPIRED stored `auth login` session before ANY command runs. Only the
-  // async credential path used to refresh, so commands on the sync client
-  // (`pipeline list`, …) exited "Not signed in" while `status` promised the
-  // session would be "renewed on the next command". Commander chains a returned
+  // Renew an EXPIRED stored `auth login` session before ANY command runs, so
+  // commands on the sync client (`pipeline list`, …) do not exit "Not signed in"
+  // while `status` promises the session is "renewed on the next command". Commander chains a returned
   // promise before the action, so this completes first. Best-effort: a network
   // blip leaves the session as it was and the command reports what it finds.
   program.hook('preAction', async () => {

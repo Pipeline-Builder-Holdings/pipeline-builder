@@ -73,28 +73,31 @@ function StepsTable({ steps, exemptions }: { steps: PipelineSecurityStep[]; exem
           </tr>
         </thead>
         <tbody>
-          {steps.map((s) => (
-            <tr key={s.stepKey} className="border-b border-default align-top last:border-0" data-testid={`security-step-${s.stepKey}`}>
-              <td className="py-2 pr-3 font-mono text-xs">
-                {s.stepKey}
-                {exemptions.get(s.stepKey) && <span className="mt-1 block font-sans"><StepExemptionBadge exemption={exemptions.get(s.stepKey) as StepExemptionView} /></span>}
-              </td>
-              <td className="py-2 pr-3 font-mono text-xs">
-                {s.plugin ?? '—'}{s.version ? `@${s.version}` : ''}
-                {s.declaredVersion && s.declaredVersion !== s.version && <span className="block font-sans text-2xs text-fg-subtle">declared {s.declaredVersion}</span>}
-                {s.catalogState && s.catalogState !== 'live' && <span className="block font-sans text-2xs text-warning-strong">{s.catalogState}</span>}
-              </td>
-              <td className="py-2 pr-3 font-mono text-xs" title={s.digest ?? undefined}>{shortDigest(s.digest)}</td>
-              <td className="py-2 pr-3"><VulnSeverityBadge grade={s.severity} /></td>
-              <td className="py-2 pr-3"><ScanFacts step={s} /></td>
-              <td className="py-2 pr-3 min-w-[16rem]">
-                {s.currentWarnings.length > 0
-                  ? <VulnWarningList warnings={s.currentWarnings} label={`Warnings for ${s.stepKey}`} itemTestId={(w) => `step-warning-${w.code.toLowerCase()}`} />
-                  : <span className="text-xs text-fg-subtle">None</span>}
-              </td>
-              <td className="py-2 text-xs text-fg-muted">{s.lastLookupAt ? <RelativeTime value={s.lastLookupAt} /> : 'Never'}</td>
-            </tr>
-          ))}
+          {steps.map((s) => {
+            const exemption = exemptions.get(s.stepKey);
+            return (
+              <tr key={s.stepKey} className="border-b border-default align-top last:border-0" data-testid={`security-step-${s.stepKey}`}>
+                <td className="py-2 pr-3 font-mono text-xs">
+                  {s.stepKey}
+                  {exemption && <span className="mt-1 block font-sans"><StepExemptionBadge exemption={exemption} /></span>}
+                </td>
+                <td className="py-2 pr-3 font-mono text-xs">
+                  {s.plugin ?? '—'}{s.version ? `@${s.version}` : ''}
+                  {s.declaredVersion && s.declaredVersion !== s.version && <span className="block font-sans text-2xs text-fg-subtle">declared {s.declaredVersion}</span>}
+                  {s.catalogState && s.catalogState !== 'live' && <span className="block font-sans text-2xs text-warning-strong">{s.catalogState}</span>}
+                </td>
+                <td className="py-2 pr-3 font-mono text-xs" title={s.digest ?? undefined}>{shortDigest(s.digest)}</td>
+                <td className="py-2 pr-3"><VulnSeverityBadge grade={s.severity} /></td>
+                <td className="py-2 pr-3"><ScanFacts step={s} /></td>
+                <td className="py-2 pr-3 min-w-[16rem]">
+                  {s.currentWarnings.length > 0
+                    ? <VulnWarningList warnings={s.currentWarnings} label={`Warnings for ${s.stepKey}`} itemTestId={(w) => `step-warning-${w.code.toLowerCase()}`} />
+                    : <span className="text-xs text-fg-subtle">None</span>}
+                </td>
+                <td className="py-2 text-xs text-fg-muted">{s.lastLookupAt ? <RelativeTime value={s.lastLookupAt} /> : 'Never'}</td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>

@@ -4,7 +4,7 @@
 import { useState } from 'react';
 import { KeyRound } from 'lucide-react';
 import { StepUpModal } from '@/components/admin/StepUpModal';
-import { MIN_RESET_REASON } from '@/components/members/RequestMfaResetModal';
+import { MAX_RESET_REASON, MFA_RESET_GRACE_HOURS, MIN_RESET_REASON } from '@/components/members/mfa-reset';
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
 import { FormField } from '@/components/ui/FormField';
@@ -19,7 +19,7 @@ import { MfaRequiredError } from '@/lib/api/errors';
  * organization with no second owner/admin to approve a two-person request (the
  * members page's "Reset MFA…"). Everything else is the same reset: every
  * passkey, the authenticator app and the recovery codes are removed, every
- * session ends, and the person gets a 72-hour enrolment grace.
+ * session ends, and the person gets the enrolment grace ({@link MFA_RESET_GRACE_HOURS}).
  *
  * Because no second person approves it, the server asks for more of the one who
  * does: a session opened with a second factor, a step-up earned with one, and a
@@ -71,7 +71,7 @@ export function DirectMfaResetModal({
         <div className="space-y-4">
           <p className="text-sm text-fg-muted">
             Removes every passkey, the authenticator app and the recovery codes, and signs them out everywhere.
-            They then have 72 hours to sign in with their password and set up a new factor.
+            They then have {MFA_RESET_GRACE_HOURS} hours to sign in with their password and set up a new factor.
           </p>
           <Callout variant="warning">
             Prefer the two-person reset on the organization&apos;s Members page whenever the organization has a
@@ -82,7 +82,7 @@ export function DirectMfaResetModal({
             <textarea
               value={reason}
               onChange={(e) => setReason(e.target.value)}
-              maxLength={500}
+              maxLength={MAX_RESET_REASON}
               rows={3}
               className="w-full rounded-lg border border-default bg-surface p-2 text-sm"
               placeholder="e.g. Sole admin of a one-person org; identity confirmed via support ticket #1234"

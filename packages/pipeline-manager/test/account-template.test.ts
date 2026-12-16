@@ -643,7 +643,9 @@ describe('account-stack.json: deploys (opt-in)', () => {
   });
 
   it('the runner sends exactly the CodeBuild and KMS commands its role / the key policy allow', () => {
-    const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'lambda', 'runner-deploy.ts'), 'utf-8');
+    // runner-deploy.ts and the CodeBuild reads it shares with the upgrade action.
+    const src = ['runner-deploy.ts', 'codebuild-job.ts']
+      .map((f) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'lambda', f), 'utf-8')).join('\n');
     const used = [...new Set([...src.matchAll(/new (\w+)Command\(/g)].map((m) => m[1]!))].sort();
     const codebuild = used.filter((n) => n !== 'Encrypt' && n !== 'GetResources').map((n) => `codebuild:${n}`).sort();
     expect(codebuild).toEqual([...RUNNER_DEPLOY_BUILD_ACTIONS].sort());

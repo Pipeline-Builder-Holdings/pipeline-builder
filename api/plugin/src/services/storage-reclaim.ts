@@ -47,7 +47,7 @@ import { config } from '../config.js';
 const logger = createLogger('storage-reclaim');
 
 /** One version's storage facts, as the registry measured them. */
-export interface BreakdownEntry {
+interface BreakdownEntry {
   repo: string;
   tag: string;
   totalBytes: number;
@@ -64,7 +64,7 @@ interface RegistryBreakdown {
 }
 
 /** Why a version cannot be pruned. `null` means it can. */
-export type IneligibleReason =
+type IneligibleReason =
   /** A pipeline still references it. Update the pipeline first. */
   | 'in_use'
   /** A published copy: its bytes stay billed until the listing is withdrawn. */
@@ -73,7 +73,7 @@ export type IneligibleReason =
   | 'unknown_version';
 
 /** One row of the "what is using my storage" view. */
-export interface ReclaimCandidate {
+interface ReclaimCandidate {
   repo: string;
   tag: string;
   /** The plugin row this version belongs to, when we own one. */
@@ -99,7 +99,7 @@ export interface ReclaimCandidate {
 }
 
 /** One version's kept build source (plugin-sources), counted toward the org's storage. */
-export interface KeptSourceUsage {
+interface KeptSourceUsage {
   pluginId: string;
   pluginName: string;
   version: string;

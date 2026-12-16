@@ -35,6 +35,7 @@ import api from '@/lib/api';
 import type { RunnerFleetListQuery } from '@/lib/api/domains/pipelines';
 import { formatError } from '@/lib/constants';
 import { runnerBadge, runnerUpgradeErrorCopy } from '@/lib/pipeline-runners';
+import { adminOrgHref } from '@/lib/admin-org-href';
 
 const PAGE_SIZE = 50;
 
@@ -100,7 +101,7 @@ export default function RunnerFleetPage() {
     {
       id: 'org',
       header: 'Organization',
-      render: (r) => <Link href={`/dashboard/admin/orgs/${encodeURIComponent(r.orgId)}`} className="action-link">{r.orgName ?? r.orgId}</Link>,
+      render: (r) => <Link href={adminOrgHref(r.orgId)} className="action-link">{r.orgName ?? r.orgId}</Link>,
     },
     { id: 'version', header: 'Version', render: (r) => <RunnerVersionCell version={r.version} latestVersion={r.latestVersion} updateAvailable={r.outdated} /> },
     {

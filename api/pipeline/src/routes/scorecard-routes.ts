@@ -43,11 +43,11 @@ import {
   type ScorecardWindow,
 } from '../helpers/scorecard.js';
 import { securitySignals } from '../helpers/security-signal.js';
+import { DAY_MS } from '../helpers/time.js';
 import { pipelineService } from '../services/pipeline-service.js';
 
 const complianceClient = createComplianceClient();
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 /** Default scoring window: DORA over the trailing 30 days (when no `?from&to`). */
 const SCORECARD_DEFAULT_DAYS = 30;
 

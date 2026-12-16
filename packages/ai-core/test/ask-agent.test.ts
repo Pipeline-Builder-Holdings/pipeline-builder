@@ -102,8 +102,8 @@ describe('streamHowTo', () => {
       { type: 'start' },
       { type: 'start-step' },
       { type: 'text-start', id: 't' },
-      { type: 'text-delta', id: 't', delta: 'grounded ' },
-      { type: 'text-delta', id: 't', delta: 'answer' },
+      { type: 'text-delta', id: 't', text: 'grounded ' },
+      { type: 'text-delta', id: 't', text: 'answer' },
       { type: 'text-end', id: 't' },
       { type: 'finish-step' },
       { type: 'finish', totalUsage: { inputTokens: 120, outputTokens: 7 } },
@@ -128,7 +128,7 @@ describe('streamHowTo', () => {
   it('carries the finishReason with the usage, so an answer cut at the output cap is not a plain success', async () => {
     streamParts = [
       { type: 'start-step' },
-      { type: 'text-delta', delta: 'half an ans' },
+      { type: 'text-delta', text: 'half an ans' },
       { type: 'finish-step' },
       { type: 'finish', finishReason: 'length', totalUsage: { inputTokens: 120, outputTokens: 2048 } },
     ];
@@ -162,7 +162,7 @@ describe('call settings + stream edges', () => {
   });
 
   it('ignores an empty delta and a finish without usage; wraps a non-Error failure', async () => {
-    streamParts = [{ type: 'start-step' }, { type: 'text-delta', delta: '' }, { type: 'finish' }];
+    streamParts = [{ type: 'start-step' }, { type: 'text-delta', text: '' }, { type: 'finish' }];
     const index = buildGroundingIndex(docs);
     const seen: string[] = [];
     for await (const e of streamHowTo({ model: fakeModel, query: 'stripe', index }).events) seen.push(e.type);
@@ -173,7 +173,7 @@ describe('call settings + stream edges', () => {
   });
   it('THROWS the TimeoutError when the call times out instead of ending as a truncated answer', async () => {
     // The SDK reports an abort as a closing `abort` part, not an error.
-    streamParts = [{ type: 'start-step' }, { type: 'text-delta', delta: 'partial' }, { type: 'abort', reason: 'timed out' }];
+    streamParts = [{ type: 'start-step' }, { type: 'text-delta', text: 'partial' }, { type: 'abort', reason: 'timed out' }];
     const controller = new AbortController();
     controller.abort(new DOMException('The operation timed out.', 'TimeoutError'));
     const index = buildGroundingIndex(docs);
@@ -182,7 +182,7 @@ describe('call settings + stream edges', () => {
   });
 
   it('ends quietly when the CLIENT aborted (nobody is left to answer)', async () => {
-    streamParts = [{ type: 'start-step' }, { type: 'text-delta', delta: 'partial' }, { type: 'abort' }];
+    streamParts = [{ type: 'start-step' }, { type: 'text-delta', text: 'partial' }, { type: 'abort' }];
     const controller = new AbortController();
     controller.abort();
     const index = buildGroundingIndex(docs);

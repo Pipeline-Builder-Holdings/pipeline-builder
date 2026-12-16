@@ -32,8 +32,10 @@ import { incCounter } from '@pipeline-builder/api-server';
 import { ecosystemDeps, EcosystemError } from './context.js';
 import { platformReads } from './platform-reads.js';
 
+/** @public Paired with its frontend copy in frontend/test/wire-type-drift.test.ts. */
 export type VerifiedCheckId = 'plan' | 'domain' | 'owner_mfa';
 
+/** @public Paired with its frontend copy in frontend/test/wire-type-drift.test.ts. */
 export interface VerifiedCheck {
   id: VerifiedCheckId;
   /** `null` when it could not be checked (platform unreachable). */

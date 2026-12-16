@@ -8,6 +8,7 @@ import type { UsageRollup } from '@/types';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
+import { intervalUnit } from './helpers';
 
 /** ISO timestamp → `yyyy-mm-dd` for a native date input. */
 const toDateInput = (iso: string) => (iso ? iso.slice(0, 10) : '');
@@ -15,12 +16,6 @@ const toDateInput = (iso: string) => (iso ? iso.slice(0, 10) : '');
 /**
  * One consumable's used/limit line and bar — for quota types and for seats
  * alike, since the card draws them identically.
- *
- * Seats used to carry a second copy of this markup, with its own label, its own
- * unlimited handling and its own bar-colour lookup. The copies had already
- * diverged: the quota rows formatted their values through the catalog's render
- * mode while the seats row called `fmtNum` directly, so a byte-rendered
- * consumable added beside seats would have printed raw bytes.
  *
  * `percent` stays a prop rather than being recomputed here: the quota rows get
  * it from the server, which knows about pooling, and recomputing from
@@ -94,7 +89,7 @@ export function UsageCard({ rollup, onPeriodChange, overridden = false }: UsageC
         <div>
           <p className="text-sm text-fg-muted">Subscription</p>
           <p className="text-lg font-medium text-fg">
-            {rollup.subscription ? `${dollars(rollup.cost.subscriptionCents)} / ${rollup.subscription.interval === 'annual' ? 'year' : 'month'}` : 'No active plan'}
+            {rollup.subscription ? `${dollars(rollup.cost.subscriptionCents)} / ${intervalUnit(rollup.subscription.interval).long}` : 'No active plan'}
           </p>
         </div>
         <div>

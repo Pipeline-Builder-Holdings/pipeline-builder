@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `GET /organization/:id/support-usage` (X1) — the read billing's support
+ * `GET /organization/:id/support-usage` — the read billing's support
  * over-cap gate and entitlement-drift reconciler depend on. Billing rejects a
  * partial payload (and then skips every subscription), so the shape is pinned:
  * both dimensions, both numbers, read at the ACCOUNT ROOT and pooled over its

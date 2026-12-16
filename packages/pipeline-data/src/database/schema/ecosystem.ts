@@ -26,6 +26,7 @@
 // out of the aggregate `schema` object, which lists tables only.
 //
 
+import { DEFAULT_INSTALL_VERSION_POLICY } from '@pipeline-builder/api-core';
 import type {
   PublisherTier,
   ListingState,
@@ -810,7 +811,7 @@ export const pluginInstall = pgTable('plugin_installs', {
   id: uuid('id').primaryKey().defaultRandom(),
   orgId: varchar('org_id', { length: 255 }).notNull(),
   listingId: uuid('listing_id').notNull().references(() => pluginListing.id, { onDelete: 'cascade' }),
-  versionPolicy: varchar('version_policy', { length: 10 }).$type<InstallVersionPolicy>().default('minor').notNull(),
+  versionPolicy: varchar('version_policy', { length: 10 }).$type<InstallVersionPolicy>().default(DEFAULT_INSTALL_VERSION_POLICY).notNull(),
   pinnedVersion: varchar('pinned_version', { length: 50 }),
   resolvedVersion: varchar('resolved_version', { length: 50 }),
   status: varchar('status', { length: 20 }).$type<InstallStatus>().default('active').notNull(),

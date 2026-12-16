@@ -134,4 +134,17 @@ describe('an org admin\'s own at-risk callout', () => {
     await waitFor(() => expect(getOrgAtRisk).toHaveBeenCalledWith('org-1', 100));
     expect(await screen.findByText(/Limits you have used up/i)).toBeInTheDocument();
   });
+
+  it('keeps the threshold picker when a stricter cut-off matches nothing', async () => {
+    asOrgAdmin();
+    getOrgAtRisk.mockImplementation(async (_org: unknown, t: unknown) => (
+      { success: true, data: { atRisk: t === 90 ? [] : NEWER_KINDS } }
+    ));
+    render(<QuotasPage />);
+    fireEvent.change(await screen.findByLabelText('At-risk threshold'), { target: { value: '90' } });
+    await waitFor(() => expect(getOrgAtRisk).toHaveBeenCalledWith('org-1', 90));
+    // The picker that narrowed the list must survive, or the admin cannot widen it again.
+    expect(await screen.findByText(/Nothing is at 90% or more/i)).toBeInTheDocument();
+    expect(screen.getByLabelText('At-risk threshold')).toBeInTheDocument();
+  });
 });

@@ -20,7 +20,9 @@ import { z } from 'zod';
 import { CASCADE_LEG_AUTH, CascadeOrgParams, CascadeUserParams, OrgPurgeResponse } from './cascade.js';
 import { defineInternalEndpoint } from './define.js';
 import { REGISTRY_ORG_ID_RE } from './image-registry.js';
-import { REMEDIATION_ROLLOUT_PAUSE_REASONS, REMEDIATION_ROLLOUT_STATUSES } from '../types/plugin-remediation.js';
+import {
+  REMEDIATION_ROLLOUT_PAUSE_REASONS, REMEDIATION_ROLLOUT_STATUSES, REMEDIATION_WAVE_KINDS, REMEDIATION_WAVE_OUTCOMES,
+} from '../types/plugin-remediation.js';
 
 /** Digests one image-pipeline-references read may ask about (the caller chunks). */
 export const MAX_REFERENCE_DIGESTS = 50;
@@ -211,11 +213,11 @@ export const PLUGIN_INTERNAL = {
         toVersion: z.string().min(1).max(50),
         waves: z.array(z.object({
           index: z.number().int().nonnegative(),
-          kind: z.enum(['canary', 'batch']),
+          kind: z.enum(REMEDIATION_WAVE_KINDS),
           pipelineIds: z.array(z.string().uuid()).max(50),
           startedAt: z.string(),
           finishedAt: z.string().nullable(),
-          outcome: z.enum(['running', 'succeeded', 'failed']),
+          outcome: z.enum(REMEDIATION_WAVE_OUTCOMES),
         })).max(1000),
         counts: z.object({
           eligible: z.number().int().nonnegative(),

@@ -50,8 +50,8 @@ import { printSection, printKeyValue, printInfo, printWarning, printError, print
  *   - `manual` — don't self-init; surface the exact step for you to run yourself.
  *   - `skip`   — don't initialize at all (no register, no loads).
  */
-export type InitMode = 'auto' | 'manual' | 'skip';
-export const INIT_MODES: readonly InitMode[] = ['auto', 'manual', 'skip'];
+export const INIT_MODES = ['auto', 'manual', 'skip'] as const;
+export type InitMode = (typeof INIT_MODES)[number];
 
 /** All of stdin, as text. */
 async function readAllStdin(): Promise<string> {

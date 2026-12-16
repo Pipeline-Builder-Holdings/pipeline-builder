@@ -62,7 +62,7 @@ describe('comboBasisCents', () => {
 });
 
 /**
- * #19: the combo basis is the members' INVOICED net at the combo minimum — the
+ * The combo basis is the members' INVOICED net at the combo minimum — the
  * line total at the volume rate, rounded once and net-snapped exactly as
  * `volumeCredits` invoices it — not a per-unit rounded price times quantity,
  * which drifted from the charge by cents.

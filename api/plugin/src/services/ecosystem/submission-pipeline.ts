@@ -78,7 +78,7 @@ const logger = createLogger('ecosystem-submission-pipeline');
 
 
 /** What the build + image checks produced. */
-export interface QuarantineBuildOutcome {
+interface QuarantineBuildOutcome {
   /** `quarantine/<submissionId>` */
   imageRepository: string;
   digest: string;

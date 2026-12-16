@@ -200,7 +200,7 @@ export function loadDockerConfig(): BuildConfig {
  * Environment variables:
  * - `CODEBUILD_COMPUTE_TYPE` — CodeBuild compute type (default: `'SMALL'`):
  *   `SMALL`/`MEDIUM`/`LARGE`/`X2_LARGE` or AWS's `BUILD_GENERAL1_*` spelling,
- *   stored as ours. Anything else throws (it used to warn and build on SMALL).
+ *   stored as ours. Anything else throws.
  * - `PIPELINE_VPC_ID` / `PIPELINE_SUBNET_IDS` / `PIPELINE_SECURITY_GROUP_IDS` —
  *   see {@link loadPipelineNetworkConfig}.
  *

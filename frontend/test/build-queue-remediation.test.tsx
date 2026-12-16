@@ -29,6 +29,11 @@ describe('remediation builds in the failed-builds table', () => {
     expect(remediationJobOf({ id: 7 })).toBeNull();
   });
 
+  it('links an approved-publish run (`remediation-<id>-approved`) to its remediation, not to "<id>-approved"', () => {
+    const id = '0b6f2c1e-7d1a-4c5e-9f00-123456789abc';
+    expect(remediationJobOf({ id: `remediation-${id}-approved`, name: 'plugin-remediation' })).toEqual({ remediationId: id });
+  });
+
   it('labels it, marks it credit-free, links to the remediation and filters to it', () => {
     render(<FailedJobsTable jobs={JOBS} pagination={PAGE} onPageChange={() => {}} title="failed jobs" />);
     const link = screen.getByRole('link', { name: 'Remediation' });

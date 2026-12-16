@@ -6,7 +6,7 @@
  * tool module can depend on the deps without depending on the composer.
  */
 
-import type { GroundingIndex, ResolvedModelSelection } from '@pipeline-builder/ai-core';
+import type { AITokenUsage, GroundingIndex, ResolvedModelSelection } from '@pipeline-builder/ai-core';
 import type { Permission } from '@pipeline-builder/api-core';
 import { z } from 'zod';
 
@@ -147,7 +147,7 @@ export interface AiToolCharge {
   /** The request is being SENT to the provider: the call is paid for from here on. */
   markConsumed(): void;
   /** Settle once: refund unless consumed, and record the tokens the provider reported. */
-  settle(usage: { inputTokens: number; outputTokens: number; cachedInputTokens: number } | undefined): void;
+  settle(usage: AITokenUsage | undefined): void;
 }
 
 /**

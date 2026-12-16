@@ -99,7 +99,7 @@ export function recordFromRow(p: Plugin): PluginRecordData {
 }
 
 /** The fix version's record: the flagged version's, renumbered, with provenance and its built Dockerfile. */
-export function fixRecord(from: Plugin, row: PluginRemediation, candidate: Pick<EngineCandidate, 'version' | 'dockerfile'>): PluginRecordData {
+function fixRecord(from: Plugin, row: PluginRemediation, candidate: Pick<EngineCandidate, 'version' | 'dockerfile'>): PluginRecordData {
   const base = recordFromRow(from);
   const ids = advisoryIds(row.cleared ?? []);
   const provenance = `Security fix of ${from.version} by Pipeline Builder remediation ${row.id}: clears ${ids.join(', ') || 'its targeted findings'}.`;

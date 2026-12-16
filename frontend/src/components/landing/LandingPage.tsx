@@ -10,6 +10,9 @@ import { Card } from '@/components/ui/Card';
 import { SignInCard } from '@/components/auth/SignInCard';
 import { DOCS_SITE_URL } from '@/lib/public-directory/links';
 
+/** The plugin catalog's size, as the docs state it. */
+const PLUGIN_COUNT = 118;
+
 // ---------------------------------------------------------------------------
 // Nav
 // ---------------------------------------------------------------------------
@@ -102,7 +105,7 @@ function Hero() {
             style={revealStyle({ duration: 0.4, delay: 0.1 })}
           >
             Turn a Git URL or a prompt into a working pipeline — deployed as native
-            AWS CodePipeline in your own account. 118 plugins, per-org compliance,
+            AWS CodePipeline in your own account. {PLUGIN_COUNT} plugins, per-org compliance,
             zero lock-in.
           </p>
 
@@ -230,7 +233,7 @@ const featureGroups = [
   {
     icon: Sparkles,
     title: 'Generate',
-    items: ['AI from a Git URL or prompt', '118 plugins across 10 categories', 'Golden-path templates', 'Dashboard, CLI, REST API & CDK'],
+    items: ['AI from a Git URL or prompt', `${PLUGIN_COUNT} plugins across 10 categories`, 'Golden-path templates', 'Dashboard, CLI, REST API & CDK'],
   },
   {
     icon: Cloud,

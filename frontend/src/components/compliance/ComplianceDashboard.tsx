@@ -23,10 +23,8 @@ const ScanDetail = lazy(() => import('./ScanDetail'));
 const ScanScheduleManager = lazy(() => import('./ScanScheduleManager'));
 const NotificationPreferencesManager = lazy(() => import('./NotificationPreferencesManager'));
 
-const COMPLIANCE_TABS = ['overview', 'rules', 'policies', 'subscriptions', 'enforced', 'exemptions', 'step-exemptions', 'scans', 'schedules', 'templates', 'notifications'] as const;
-type Tab = (typeof COMPLIANCE_TABS)[number];
-
-const TAB_META: Record<Tab, { label: string; icon: typeof Shield }> = {
+/** Every compliance view (`?view=`), its sub-tab label and icon. */
+const TAB_META = {
   overview: { label: 'Overview', icon: Activity },
   rules: { label: 'Rules', icon: Shield },
   policies: { label: 'Policies', icon: FileText },
@@ -38,9 +36,11 @@ const TAB_META: Record<Tab, { label: string; icon: typeof Shield }> = {
   schedules: { label: 'Schedules', icon: Clock },
   templates: { label: 'Templates', icon: Sparkles },
   notifications: { label: 'Notifications', icon: Bell },
-};
+} satisfies Record<string, { label: string; icon: typeof Shield }>;
+type Tab = keyof typeof TAB_META;
+const COMPLIANCE_TABS = Object.keys(TAB_META) as Tab[];
 
-// Two-level navigation: 4 top-level SECTIONS instead of a flat run of 10 tabs, so
+// Two-level navigation: a few top-level SECTIONS instead of a flat run of every view, so
 // the top level stays scannable and related panels live together. The section is
 // derived from the active tab (`?view=` stays the one source of truth), and a
 // sub-tab row shows only for a section with more than one member.
@@ -73,8 +73,8 @@ interface ComplianceDashboardProps {
 export default function ComplianceDashboard({
   canManage = false, sessionReadOnly = false, canReadPipelines = false, currentUserId, organizationId,
 }: ComplianceDashboardProps) {
-  // Tab lives in the URL: compliance has 10 views across 2 levels, and none of
-  // them could be linked, bookmarked or returned to with browser Back.
+  // Tab lives in the URL, so every view can be linked, bookmarked and returned
+  // to with browser Back.
   const [tab, setTab] = useUrlTab<Tab>('view', COMPLIANCE_TABS, 'overview');
   // Sub-views for drill-downs
   const [historyRule, setHistoryRule] = useState<{ id: string; name: string } | null>(null);
@@ -82,10 +82,9 @@ export default function ComplianceDashboard({
   const [editorRule, setEditorRule] = useState<ComplianceRule | undefined>(undefined);
   const [showEditor, setShowEditor] = useState(false);
 
-  // Clear sub-views on tab change. NOTE (N37): the RuleHistory view is
-  // intentionally only reachable through this gate (rules tab + a selected
-  // history rule). Tab navigation resets the gate so the user always lands
-  // on the list view, not a stale drill-down.
+  // Clear sub-views on tab change. The RuleHistory view is only reachable
+  // through this gate (rules tab + a selected history rule); tab navigation
+  // resets it so the user always lands on the list view, not a stale drill-down.
   useEffect(() => {
     setHistoryRule(null);
     setDetailScanId(null);
@@ -125,7 +124,7 @@ export default function ComplianceDashboard({
 
   return (
     <div className="space-y-4">
-      {/* Level 1 — top-level sections (4, not a flat run of 10 tabs). Selecting a
+      {/* Level 1 — top-level sections. Selecting a
           section opens its first view; the view itself lives in `?view=`. */}
       <TabBar
         items={SECTIONS.map(({ id, label, icon: Icon }) => ({

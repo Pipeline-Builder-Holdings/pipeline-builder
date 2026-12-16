@@ -1,6 +1,6 @@
 // GENERATED FROM docs/api-reference.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 0b27aecaebecbabde553af40a937836e6457b761fb3cb0984e3d493b2e5ca86a
+// SOURCE-SHA256: 948eb843230cfc7b1c2f4218ea5dc909e902f9471ea7989b64f7226a2cd706dc
 // SPDX-License-Identifier: Apache-2.0
 import { Code } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -1052,7 +1052,7 @@ export const apiReferenceTopic: HelpTopic = {
               "/plugins/ecosystem/listings/:id/state",
               "`{ state: listed \\",
               "unmaintained \\",
-              "suspended, reason } — lifting a suspension is a two-person request. Suspending: an in-use listing answers 200 with warnings: [{ code: 'PLUGIN_VERSION_IN_USE', severity: 'warning', pipelineCount, orgCount, pipelines }]` (never a refusal) and the affected orgs are notified (N14). (step-up)"
+              "suspended, reason } — lifting a suspension is a two-person request (suspended → unmaintained answers 409 CONFLICT). Suspending: an in-use listing answers 200 with warnings: [{ code: 'PLUGIN_VERSION_IN_USE', severity: 'warning', pipelineCount, orgCount, pipelines }]` (never a refusal) and the affected orgs are notified (N14). (step-up)"
             ],
             [
               "POST",
@@ -2061,7 +2061,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/organization/ai-config/test",
-              "Test a key with one minimal provider call (8s bound): { provider, apiKey?, region?, model? } — apiKey omitted tests the key the org would use (its own, else its parent's); model defaults to the provider's first catalog model; region (Amazon Bedrock) to the saved one. → 200 { ok: true, provider, model }; 422 AI_KEY_INVALID (the provider refused the key, or it cannot use the model); 502 AI_PROVIDER_UNAVAILABLE (unreachable, throttling, failing); 404 no saved key; 409 ORG_AI_KEY_UNREADABLE. The Platform model is not testable here. No step-up (nothing is stored); 10 a minute per org; audited ai.key.test",
+              "Test a key with one minimal provider call (8s bound): { provider, apiKey?, region?, model? } — apiKey omitted tests the key the org would use (its own, else its parent's); model defaults to the provider's first catalog model; region (Amazon Bedrock) to the saved one. → 200 { ok: true, provider, model }; a malformed typed key → 400, refused exactly as saving it (ORG_AI_KEY_INVALID, or the Amazon Bedrock ABSK… rule); 422 AI_KEY_INVALID (the provider refused the key, or it cannot use the model); 502 AI_PROVIDER_UNAVAILABLE (unreachable, throttling, failing); 404 no saved key; 409 ORG_AI_KEY_UNREADABLE. The Platform model is not testable here. No step-up (nothing is stored); 10 a minute per org; audited ai.key.test",
               "org_settings:write"
             ],
             [

@@ -235,7 +235,7 @@ export const addSupportContact = withController('Designate support contact', asy
  *
  * Revoke a designation, freeing the slot.
  *
- * Deliberately NOT blocked on the contact's open cases (scope C4): refusing to
+ * Deliberately NOT blocked on the contact's open cases: refusing to
  * remove a departed employee because they still own cases would be worse than
  * handing the cases on. The response carries those cases so the caller can
  * reassign them, and the count is audited — an orphaned case is then a known

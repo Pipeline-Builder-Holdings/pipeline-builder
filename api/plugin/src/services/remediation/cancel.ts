@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Cancelling remediations when versions are deleted (plan "Remediation and
- * deletion"): every LIVE remediation of the deleted versions — and of any
+ * Cancelling remediations when versions are deleted: every LIVE remediation of the deleted versions — and of any
  * version a live remediation was about to replace with one of them (its
  * `to_plugin_id`) — ends `failed` / `cancelled`. Its queued job is removed, a
  * running one sees the stage change and stops before publishing, and a rollout
@@ -17,7 +16,7 @@
  * Called by every delete path (DELETE /plugins/:id, bulk delete, by-name delete).
  */
 
-import { createLogger, errorMessage, LIVE_REMEDIATION_STAGES, pluginRemediationJobId } from '@pipeline-builder/api-core';
+import { createLogger, errorMessage, LIVE_REMEDIATION_STAGES, pluginRemediationApprovedJobId, pluginRemediationJobId } from '@pipeline-builder/api-core';
 
 import { countStage } from './lifecycle.js';
 import { cancelRollout } from './rollout.js';
@@ -28,7 +27,7 @@ const logger = createLogger('plugin-remediation-cancel');
 
 /** Remove a remediation's queued jobs (build and approved-publish) from every tier queue. Best-effort. */
 export async function removeQueuedRemediationJobs(remediationId: string): Promise<void> {
-  const ids = [pluginRemediationJobId(remediationId), `${pluginRemediationJobId(remediationId)}-approved`];
+  const ids = [pluginRemediationJobId(remediationId), pluginRemediationApprovedJobId(remediationId)];
   for (const { queue } of getAllTierQueues()) {
     for (const id of ids) {
       try {

@@ -175,7 +175,7 @@ describe('newGenerationRun model selection: the Platform model while available, 
     expect(fetchOrgAIKey).not.toHaveBeenCalled();
   });
 
-  it('a failed attempt is final: there is no failover', async () => {
+  it('a failed attempt is final: it is not retried', async () => {
     const attempt = jest.fn<AnyFn>().mockRejectedValue(Object.assign(new Error('overloaded'), { statusCode: 529 }));
     await expect(newRun().run({}, attempt)).rejects.toThrow('overloaded');
     expect(attempt).toHaveBeenCalledTimes(1);

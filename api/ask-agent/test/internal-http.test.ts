@@ -180,7 +180,7 @@ describe('internal-http error surface', () => {
 
   it('keeps only the allowlisted structured details of a coded refusal — flags and identifiers, never text', async () => {
     // The card shows the stored-token offer for a private
-    // repository (QA 2026-12-07); nothing a peer wrote as text may ride along.
+    // repository; nothing a peer wrote as text may ride along.
     handler = reply({
       success: false,
       message: 'repo o/secret-name is private',

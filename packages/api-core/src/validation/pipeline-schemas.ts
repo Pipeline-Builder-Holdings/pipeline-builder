@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { z } from 'zod';
-import { BaseFilterSchema, BooleanQuerySchema, VisibilitySchema, CatalogMetadataShape } from './common-schemas.js';
+import {
+  BaseFilterSchema, BooleanQuerySchema, VisibilitySchema, CatalogMetadataShape, PipelineDescriptionSchema, PipelineKeywordsSchema,
+} from './common-schemas.js';
 import { PUBLISHER_HANDLE_PATTERN } from '../types/ecosystem.js';
 import { isUnscopedOidcSubjectCondition, UNSCOPED_OIDC_SUBJECT_REASON } from '../types/oidc-subject.js';
 import {
-  CODEPIPELINE_MAX_ACTIONS_PER_STAGE, CODEPIPELINE_MAX_STAGES, PIPELINE_DESCRIPTION_MAX, PIPELINE_KEYWORD_MAX_LENGTH, PIPELINE_KEYWORDS_MAX,
+  CODEPIPELINE_MAX_ACTIONS_PER_STAGE, CODEPIPELINE_MAX_STAGES,
   PIPELINE_MAX_STAGES, PIPELINE_MAX_STEPS_PER_STAGE, stageNameError,
 } from '../types/pipeline-naming.js';
 import { PIPELINE_REMEDIATION_ELECTIONS } from '../types/plugin-remediation.js';
@@ -362,16 +364,6 @@ const BuilderPropsSchema = z.object({
     });
   }
 });
-
-/**
- * A pipeline's description and keywords ride on every list row, so they carry
- * the same bounds as a pipeline template's (which instantiates into one).
- */
-const PipelineDescriptionSchema = z.string()
-  .max(PIPELINE_DESCRIPTION_MAX, `Description must be at most ${PIPELINE_DESCRIPTION_MAX} characters`);
-const PipelineKeywordsSchema = z.array(
-  z.string().max(PIPELINE_KEYWORD_MAX_LENGTH, `Each keyword must be at most ${PIPELINE_KEYWORD_MAX_LENGTH} characters`),
-).max(PIPELINE_KEYWORDS_MAX, `At most ${PIPELINE_KEYWORDS_MAX} keywords`);
 
 /**
  * Pipeline creation schema

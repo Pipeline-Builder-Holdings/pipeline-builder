@@ -1,7 +1,7 @@
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { useEffect, useEffectEvent, useState } from 'react';
-import { formatError } from '@/lib/constants';
+import { formatError, ORG_NAME_MAX_LENGTH, ORG_NAME_MIN_LENGTH } from '@/lib/constants';
 import { CheckCircle, MailWarning, User, Building2, Trash2, Clock } from 'lucide-react';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
 import { canManageActiveOrg, hasPermission } from '@/lib/auth-helpers';
@@ -554,8 +554,8 @@ function OrgIdentitySettings({ onSaved, readOnly = false }: { onSaved: () => Pro
       form.setError('No changes to save');
       return;
     }
-    if (trimmedName.length < 2) {
-      form.setError('Organization name must be at least 2 characters');
+    if (trimmedName.length < ORG_NAME_MIN_LENGTH) {
+      form.setError(`Organization name must be at least ${ORG_NAME_MIN_LENGTH} characters`);
       return;
     }
 
@@ -600,7 +600,7 @@ function OrgIdentitySettings({ onSaved, readOnly = false }: { onSaved: () => Pro
       submitDisabled={!loaded || readOnly}
     >
       <FormField label="Organization name">
-        <Input type="text" value={name} onChange={(e) => setName(e.target.value)} disabled={!loaded || form.loading || readOnly} />
+        <Input type="text" maxLength={ORG_NAME_MAX_LENGTH} value={name} onChange={(e) => setName(e.target.value)} disabled={!loaded || form.loading || readOnly} />
       </FormField>
       <FormField label="URL slug" hint={ORG_SLUG_FIXED_HINT}>
         <Input type="text" value={slug} readOnly placeholder={loaded ? '' : 'Loading…'} />

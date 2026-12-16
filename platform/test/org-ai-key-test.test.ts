@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `POST /organization/ai-config/test` (C1): test a typed key, or the org's saved
+ * `POST /organization/ai-config/test`: test a typed key, or the org's saved
  * key for a provider, with one minimal provider call. 200 `{ ok, provider, model }`,
  * 422 `AI_KEY_INVALID` for a refused key, 502 `AI_PROVIDER_UNAVAILABLE` for an
  * unreachable / throttling provider. Audited `ai.key.test` with provider and region,
@@ -28,6 +28,7 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   BEDROCK_BYOK_REGIONS: actualApiCore.BEDROCK_BYOK_REGIONS,
   bedrockKeyProblem: actualApiCore.bedrockKeyProblem,
   bedrockProfileFor: actualApiCore.bedrockProfileFor,
+  isAIKeyProviderId: actualApiCore.isAIKeyProviderId,
   isReasonableString: actualApiCore.isReasonableString,
   ErrorCode: actualApiCore.ErrorCode,
   sendError: (res: any, status: number, message: string, code?: string) => res.status(status).json({ success: false, message, code }),
@@ -123,6 +124,16 @@ describe('POST /organization/ai-config/test', () => {
     }
     expect(mockProbe).not.toHaveBeenCalled();
     expect(mockRead).not.toHaveBeenCalled();
+  });
+
+  it('refuses a malformed typed key with the SAME message and code as saving it', async () => {
+    let { res } = await post({ provider: 'openai', apiKey: KEY + '\n' });
+    expect(res.statusCode).toBe(400);
+    expect(res.body.code).toBe('ORG_AI_KEY_INVALID');
+    ({ res } = await post({ provider: 'amazon-bedrock', apiKey: 'bedrock-api-key-' + 'Qm'.repeat(30), region: 'us-east-1' }));
+    expect(res.statusCode).toBe(400);
+    expect(res.body.message).toMatch(/^Short-term Amazon Bedrock API keys/);
+    expect(mockProbe).not.toHaveBeenCalled();
   });
 
   it('404s when the org holds no saved key, and 409s one that does not decrypt', async () => {

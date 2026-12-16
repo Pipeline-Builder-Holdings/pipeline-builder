@@ -25,9 +25,8 @@ jest.unstable_mockModule('../src/models/offer.js', () => ({
 const mockOptOut = jest.fn<AnyFn>(async () => true);
 jest.unstable_mockModule('../src/helpers/downstream-client.js', () => ({ optOutOfOffers: mockOptOut }));
 
-const {
-  hashUnsubscribeToken, mintUnsubscribeToken, offerUnsubscribeUrl, redeemUnsubscribeToken, UNSUBSCRIBE_TOKEN_PATTERN,
-} = await import('../src/helpers/offers-unsubscribe.js');
+const { mintUnsubscribeToken, offerUnsubscribeUrl, redeemUnsubscribeToken } = await import('../src/helpers/offers-unsubscribe.js');
+const { HASHED_TOKEN_PATTERN, hashToken } = await import('@pipeline-builder/api-core');
 
 const NOW = new Date('2026-12-01T00:00:00Z');
 
@@ -38,8 +37,8 @@ describe('minting', () => {
     const a = mintUnsubscribeToken(NOW);
     const b = mintUnsubscribeToken(NOW);
     expect(a.token).not.toBe(b.token);
-    expect(a.token).toMatch(UNSUBSCRIBE_TOKEN_PATTERN);
-    expect(a.hash).toBe(hashUnsubscribeToken(a.token));
+    expect(a.token).toMatch(HASHED_TOKEN_PATTERN);
+    expect(a.hash).toBe(hashToken(a.token));
     expect(a.hash).not.toContain(a.token);
     expect(a.expiresAt.getTime() - NOW.getTime()).toBe(90 * 24 * 60 * 60 * 1000);
   });
@@ -53,7 +52,7 @@ describe('redeeming', () => {
   it('looks the token up by hash among unexpired rows and switches that account\'s offers off', async () => {
     mockFindOne.mockResolvedValue({ orgId: 'acct-1' });
     await expect(redeemUnsubscribeToken('tok', NOW)).resolves.toBe('done');
-    expect(mockFindOne).toHaveBeenCalledWith({ unsubscribeTokenHash: hashUnsubscribeToken('tok'), unsubscribeExpiresAt: { $gt: NOW } });
+    expect(mockFindOne).toHaveBeenCalledWith({ unsubscribeTokenHash: hashToken('tok'), unsubscribeExpiresAt: { $gt: NOW } });
     expect(mockOptOut).toHaveBeenCalledWith('acct-1', 'Bearer svc');
   });
 

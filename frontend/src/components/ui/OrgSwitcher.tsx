@@ -13,6 +13,7 @@ import { OrgReauthDialog } from '@/components/ui/OrgReauthDialog';
 import { isSessionPolicyReauth } from '@/lib/sign-in-reason';
 import type { UserOrgMembership } from '@/types';
 import { formatError } from '@/lib/constants';
+import { handleMenuKey } from './menu-keys';
 
 /**
  * Order memberships so teams (orgs with a `parentOrgId` present in the list)
@@ -118,26 +119,7 @@ export function OrgSwitcher({ className = '', collapsed = false, variant = 'side
 
   const onMenuKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (!open || organizations.length <= 1) return;
-    const items = menuItems();
-    const index = items.indexOf(document.activeElement as HTMLElement);
-
-    if (e.key === 'Escape') {
-      e.stopPropagation();
-      closeMenu();
-    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      if (items.length === 0) return;
-      const next = e.key === 'ArrowDown'
-        ? (index < 0 ? 0 : (index + 1) % items.length)
-        : (index <= 0 ? items.length - 1 : index - 1);
-      items[next]?.focus();
-    } else if (e.key === 'Home' || e.key === 'End') {
-      e.preventDefault();
-      (e.key === 'Home' ? items[0] : items[items.length - 1])?.focus();
-    } else if (e.key === 'Tab') {
-      // Tabbing out of a menu is a dismissal, not navigation within it.
-      setOpen(false);
-    }
+    handleMenuKey(e, menuItems(), { onEscape: closeMenu, onTab: () => setOpen(false) });
   };
 
   // Move focus into the menu on open, so the arrow keys have a starting point.
@@ -149,16 +131,12 @@ export function OrgSwitcher({ className = '', collapsed = false, variant = 'side
   /**
    * Land the switch, once the new identity has arrived.
    *
-   * THE FAILURE THIS REMOVES. Permissions are per-organization, and the switch
-   * used to re-render the SAME path. Switch into an org whose Role lacks
-   * `billing:read` while standing on the Billing tab and the page the person
-   * was already reading turns into `<AccessDenied>` — a refusal produced by
-   * their own working click, with no hint that the click is what did it.
-   *
-   * So the gate is re-evaluated against the POST-switch identity and, when it no
-   * longer holds, the person goes to the dashboard with a toast that names the
-   * page that did not come along. When it does hold, the original behaviour
-   * stands: re-render in place.
+   * Permissions are per-organization, so the page's gate is re-evaluated
+   * against the POST-switch identity: when it no longer holds (an org whose
+   * Role lacks `billing:read`, switched into from the Billing tab), the person
+   * goes to the dashboard with a toast saying why, rather than an
+   * `<AccessDenied>` their own click produced. When it holds, the page
+   * re-renders in place.
    *
    * Keyed on the user object: `switchOrganization` resolves only after a forced
    * refresh, so the first render carrying the new `organizationId` is the one
@@ -275,6 +253,7 @@ export function OrgSwitcher({ className = '', collapsed = false, variant = 'side
       <div className="py-1 max-h-64 overflow-y-auto">
         {nestOrgs(organizations).map(({ org, depth }) => {
           const isActive = org.id === user.organizationId;
+          const authority = authorityLabel(org, depth > 0);
           return (
             <button
               key={org.id}
@@ -316,9 +295,9 @@ export function OrgSwitcher({ className = '', collapsed = false, variant = 'side
               )}
               <span
                 className="text-xs text-fg-subtle shrink-0 max-w-[8rem] truncate"
-                title={authorityLabel(org, depth > 0).title}
+                title={authority.title}
               >
-                {authorityLabel(org, depth > 0).text}
+                {authority.text}
               </span>
               {isActive && <Check className="w-4 h-4 text-brand shrink-0" />}
             </button>

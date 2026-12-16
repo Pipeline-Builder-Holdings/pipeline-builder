@@ -10,20 +10,31 @@ import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
 import type { BulkUpdateSkipReason } from '@/lib/api/domains/plugins';
 
-/** The warning for the rows a bulk update skipped (each reason, with its count), or null. */
-export function bulkUpdateSkipSummary(skipped: ReadonlyArray<{ reason: BulkUpdateSkipReason }>, verb: string): string | null {
+/** Why a bulk update or delete left a row alone (a delete also skips versions pipelines use). */
+type BulkSkipReason = BulkUpdateSkipReason | 'in_use';
+
+/** The skip groups, in the order the warning names them: each one's reasons and its sentence for `n` rows. */
+const SKIP_GROUPS: ReadonlyArray<{ reasons: readonly BulkSkipReason[]; say: (n: number) => string }> = [
+  { reasons: ['in_use'], say: (n) => `${n} still used by pipelines (delete each on its own to see which, then upgrade them)` },
+  { reasons: ['frozen', 'listed'], say: (n) => `${n} published or under a publish request` },
+  { reasons: ['managed_toolchain'], say: (n) => `${n} managed toolchain${n === 1 ? '' : 's'} (use the Toolchain console)` },
+  { reasons: ['category_locked'], say: (n) => `${n} would move into or out of Security (PLUGIN_CATEGORY_LOCKED: publish a new plugin name instead)` },
+];
+
+/** The warning for the rows a bulk update or delete skipped (each reason, with its count), or null. */
+export function bulkUpdateSkipSummary(skipped: ReadonlyArray<{ reason: BulkSkipReason }>, verb: string): string | null {
   if (skipped.length === 0) return null;
-  const count = (...reasons: BulkUpdateSkipReason[]) => skipped.filter((s) => reasons.includes(s.reason)).length;
-  const frozen = count('frozen', 'listed');
-  const toolchain = count('managed_toolchain');
-  const locked = count('category_locked');
-  const why = [
-    frozen > 0 && `${frozen} published or under a publish request`,
-    toolchain > 0 && `${toolchain} managed toolchain${toolchain === 1 ? '' : 's'} (use the Toolchain console)`,
-    locked > 0 && `${locked} would move into or out of Security (PLUGIN_CATEGORY_LOCKED: publish a new plugin name instead)`,
-  ].filter(Boolean).join('; ');
+  const why = SKIP_GROUPS
+    .map(({ reasons, say }) => {
+      const n = skipped.filter((s) => reasons.includes(s.reason)).length;
+      return n > 0 ? say(n) : null;
+    })
+    .filter(Boolean).join('; ');
   return `${skipped.length} not ${verb} — ${why}.`;
 }
+
+/** A skip warning stays up long enough to read every reason. */
+const SKIP_TOAST_MS = 12_000;
 
 interface Options {
   /** Re-read the list (and drop the cached catalog) after a write. */
@@ -52,18 +63,8 @@ export function usePluginBulkActions({ afterWrite, setError }: Options) {
       const deleted = res.data?.deleted ?? 0;
       const skipped = res.data?.skipped ?? [];
       if (deleted > 0) toast.success(`${deleted} plugin${deleted > 1 ? 's' : ''} deleted`);
-      if (skipped.length > 0) {
-        const count = (reason: string) => skipped.filter((s) => s.reason === reason).length;
-        const inUseCount = count('in_use');
-        const toolchain = count('managed_toolchain');
-        const published = skipped.length - inUseCount - toolchain;
-        const why = [
-          inUseCount > 0 && `${inUseCount} still used by pipelines (delete each on its own to see which, then upgrade them)`,
-          published > 0 && `${published} published or under a publish request`,
-          toolchain > 0 && `${toolchain} managed toolchain${toolchain === 1 ? '' : 's'} (use the Toolchain console)`,
-        ].filter(Boolean).join('; ');
-        toast.warning(`${skipped.length} not deleted — ${why}.`, 12000);
-      }
+      const skipNote = bulkUpdateSkipSummary(skipped, 'deleted');
+      if (skipNote) toast.warning(skipNote, SKIP_TOAST_MS);
     } catch (err) {
       setError(formatError(err, 'Failed to delete plugins'));
     } finally {
@@ -85,7 +86,7 @@ export function usePluginBulkActions({ afterWrite, setError }: Options) {
       const verb = isActive ? 'activated' : 'deactivated';
       if (count > 0) toast.success(`${count} plugin${count === 1 ? '' : 's'} ${verb}`);
       const skipNote = bulkUpdateSkipSummary(skipped, verb);
-      if (skipNote) toast.warning(skipNote, 12000);
+      if (skipNote) toast.warning(skipNote, SKIP_TOAST_MS);
     } catch (err) {
       setError(formatError(err, `Failed to ${isActive ? 'activate' : 'deactivate'} plugins`));
     } finally {

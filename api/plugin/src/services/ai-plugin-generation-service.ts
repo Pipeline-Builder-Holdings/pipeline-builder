@@ -70,13 +70,13 @@ export interface PluginGenerationCall {
 }
 
 /** Which provider/model served a generation. */
-export interface ServedBy {
+interface ServedBy {
   provider: string;
   model: string;
 }
 
 /** Token usage of one generation, as returned to the client. */
-export type GenerationUsage = AITokenUsage & { totalTokens: number };
+type GenerationUsage = AITokenUsage & { totalTokens: number };
 
 /** Who served a generation, what it cost, and which prompt ran — returned with every result. */
 export interface GenerationProvenance {
@@ -250,7 +250,7 @@ For a "Python test plugin":
 - Dockerfile: \`FROM ${baseImage('python')}\`, \`RUN pip install --no-cache-dir pytest==8.3.3\`, \`WORKDIR /app\`, \`USER 1000:1000\``;
 
 /** The system messages for one generation: the cacheable static prompt, then (when any) the similar plugins. */
-export function buildSystemMessages(similar?: readonly SimilarPlugin[]): SystemModelMessage[] {
+function buildSystemMessages(similar?: readonly SimilarPlugin[]): SystemModelMessage[] {
   const section = buildSimilarPluginsSection(similar);
   return [
     cachedSystemPrompt(STATIC_SYSTEM_PROMPT),
@@ -267,7 +267,7 @@ export function buildSystemMessages(similar?: readonly SimilarPlugin[]): SystemM
  * `done` frame go through here, so a client can't see the same generation
  * described two different ways depending on which route produced it.
  */
-export function toPluginGenerationResult(output: z.infer<typeof PluginGenerationSchema>): PluginGenerationResult {
+function toPluginGenerationResult(output: z.infer<typeof PluginGenerationSchema>): PluginGenerationResult {
   const { dockerfile, ...config } = output;
   return {
     config: {

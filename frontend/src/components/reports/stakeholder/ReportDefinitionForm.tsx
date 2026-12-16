@@ -24,27 +24,31 @@ import type {
   ReportTemplate,
 } from '@/lib/api/domains/stakeholder-reports';
 
-/** The three templates, with what each is FOR rather than what it contains. */
-const TEMPLATES: { id: ReportTemplate; label: string; cadence: ReportCadence; blurb: string }[] = [
-  {
-    id: 'weekly_delivery',
+/** The three templates, with what each is FOR rather than what it contains, in menu order. */
+const TEMPLATES = {
+  weekly_delivery: {
     label: 'Weekly delivery',
     cadence: 'weekly',
     blurb: 'What shipped and what broke, for a manager who wants one screen on Monday.',
   },
-  {
-    id: 'monthly_health',
+  monthly_health: {
     label: 'Monthly health',
     cadence: 'monthly',
     blurb: 'Delivery plus reliability and plugin health, with the month-over-month move.',
   },
-  {
-    id: 'quarterly_review',
+  quarterly_review: {
     label: 'Quarterly review',
     cadence: 'quarterly',
     blurb: 'The full picture for a review conversation, including trends.',
   },
-];
+} as const satisfies Record<ReportTemplate, { label: string; cadence: ReportCadence; blurb: string }>;
+
+/** The cadences, in menu order. */
+const CADENCE_LABELS = {
+  weekly: 'Weekly',
+  monthly: 'Monthly',
+  quarterly: 'Quarterly',
+} as const satisfies Record<ReportCadence, string>;
 
 /**
  * A short, honest timezone list plus whatever the browser is set to.
@@ -65,14 +69,18 @@ function timezoneOptions(...lead: (string | undefined)[]): string[] {
   return [...new Set([...lead, local, ...common].filter((z): z is string => !!z))];
 }
 
-/** Why an address would be skipped, in words a lead can act on. */
+/** Why an address would be skipped, in words a lead can act on, per stored `blockedReason`. */
+const BLOCKED_LABELS: Readonly<Record<string, string>> = {
+  pending_verification: 'not confirmed yet',
+  pending_approval: 'awaiting admin approval',
+  unsubscribed: 'unsubscribed',
+  bouncing: 'bouncing',
+  removed: 'removed',
+};
+
+/** Why an address would be skipped; a reason this build does not know reads as "not deliverable". */
 export function blockedLabel(reason?: string): string {
-  if (reason === 'pending_verification') return 'not confirmed yet';
-  if (reason === 'pending_approval') return 'awaiting admin approval';
-  if (reason === 'unsubscribed') return 'unsubscribed';
-  if (reason === 'bouncing') return 'bouncing';
-  if (reason === 'removed') return 'removed';
-  return 'not deliverable';
+  return reason && Object.hasOwn(BLOCKED_LABELS, reason) ? BLOCKED_LABELS[reason]! : 'not deliverable';
 }
 
 interface ReportDefinitionFormProps {
@@ -136,13 +144,11 @@ export function ReportDefinitionForm({
   // The seeded zone is always an option, even one outside the short list (a
   // report saved in, or an org default of, `America/Phoenix`).
   const [zones] = useState(() => timezoneOptions(timezone));
-  const chosenTemplate = TEMPLATES.find((t) => t.id === template);
 
   /** Picking a template moves the cadence with it — that is what the template means. */
   const pickTemplate = (id: ReportTemplate) => {
     setTemplate(id);
-    const spec = TEMPLATES.find((t) => t.id === id);
-    if (spec) setCadence(spec.cadence);
+    setCadence(TEMPLATES[id].cadence);
   };
 
   const toggleRecipient = (id: string) => {
@@ -190,18 +196,16 @@ export function ReportDefinitionForm({
           <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={200} required placeholder="Platform team — weekly delivery" />
         </FormField>
 
-        <FormField label="Template" hint={chosenTemplate?.blurb}>
+        <FormField label="Template" hint={TEMPLATES[template].blurb}>
           <Select value={template} onChange={(e) => pickTemplate(e.target.value as ReportTemplate)}>
-            {TEMPLATES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+            {(Object.keys(TEMPLATES) as ReportTemplate[]).map((id) => <option key={id} value={id}>{TEMPLATES[id].label}</option>)}
           </Select>
         </FormField>
 
         <div className="grid gap-4 sm:grid-cols-2">
           <FormField label="Cadence">
             <Select value={cadence} onChange={(e) => setCadence(e.target.value as ReportCadence)}>
-              <option value="weekly">Weekly</option>
-              <option value="monthly">Monthly</option>
-              <option value="quarterly">Quarterly</option>
+              {(Object.keys(CADENCE_LABELS) as ReportCadence[]).map((c) => <option key={c} value={c}>{CADENCE_LABELS[c]}</option>)}
             </Select>
           </FormField>
           <FormField

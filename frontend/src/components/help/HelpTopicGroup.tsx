@@ -4,6 +4,7 @@
 import type { HelpTopic } from '@/lib/help/types';
 import { Card } from '@/components/ui/Card';
 import { HelpAccordionTopic } from './HelpAccordionTopic';
+import { topicElementId } from './section-anchor';
 
 interface HelpTopicGroupProps {
   category: string;
@@ -30,7 +31,7 @@ export function HelpTopicGroup({ category, topics, openFirst = false, openId }: 
       </h2>
       <Card className="p-0 overflow-hidden divide-y divide-default">
         {topics.map((topic, i) => (
-          <div key={topic.id} id={`topic-${topic.id}`} className="scroll-mt-24">
+          <div key={topic.id} id={topicElementId(topic.id)} className="scroll-mt-24">
             <HelpAccordionTopic
               topic={topic}
               // A deep-linked topic wins over the "expand the first one" default,

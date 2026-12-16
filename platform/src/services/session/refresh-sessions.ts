@@ -9,7 +9,7 @@
  */
 
 import crypto from 'crypto';
-import { createLogger, type TokenScope } from '@pipeline-builder/api-core';
+import { createLogger, hashToken, type TokenScope } from '@pipeline-builder/api-core';
 import type { Types } from 'mongoose';
 import { accessTokenTtlSeconds, createAccessTokenPayload, enforceOrgAssurance, type SessionAuth } from './access-tokens.js';
 import { resolveMembership, resolveOrgMembership, signInLandingOrg, type MembershipContext } from './membership-context.js';
@@ -78,7 +78,7 @@ function secondsUntil(at: Date, now: Date = new Date()): number {
  * Hash a refresh token using SHA-256 for secure storage.
  */
 export function hashRefreshToken(token: string): string {
-  return crypto.createHash('sha256').update(token).digest('hex');
+  return hashToken(token);
 }
 
 /**

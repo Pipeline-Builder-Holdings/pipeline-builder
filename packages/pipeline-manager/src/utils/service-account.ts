@@ -34,6 +34,7 @@ import { errorMessage } from '@pipeline-builder/api-core';
 import type { SeedBundleId } from '@pipeline-builder/api-core';
 import type { ApiClient } from './api-client.js';
 import { printSuccess, printWarning } from './output-utils.js';
+import { unwrapData } from './response-utils.js';
 
 /** Step-up header the platform reads (see api-core `requireStepUp`). */
 export const STEP_UP_HEADER = 'X-Step-Up-Token';
@@ -88,18 +89,12 @@ interface AccountSummary {
   keys?: Array<{ id: string; status: string; createdAt: string; scope?: string | null }>;
 }
 
-/** Unwrap api-core's `{ success, data }` envelope (some paths return data bare). */
-function unwrap<T>(response: unknown): T {
-  const body = response as { data?: T };
-  return (body?.data ?? response) as T;
-}
-
 /** Step-up with the operator's password (`POST /auth/step-up`). */
 export function passwordStepUp(client: ApiClient, password: string): StepUpProvider {
   return async () => {
     try {
       const res = await client.post<unknown>('/api/auth/step-up', { password });
-      const token = unwrap<{ stepUpToken?: string }>(res)?.stepUpToken;
+      const token = unwrapData<{ stepUpToken?: string }>(res)?.stepUpToken;
       if (!token) throw new Error('no stepUpToken in response');
       return token;
     } catch (err) {
@@ -122,7 +117,7 @@ export function totpStepUp(client: ApiClient, askCode: () => Promise<string>): S
     const code = (await askCode()).replace(/\s+/g, '');
     try {
       const res = await client.post<unknown>('/api/auth/step-up/totp', { code });
-      const token = unwrap<{ stepUpToken?: string }>(res)?.stepUpToken;
+      const token = unwrapData<{ stepUpToken?: string }>(res)?.stepUpToken;
       if (!token) throw new Error('no stepUpToken in response');
       return token;
     } catch (err) {
@@ -152,7 +147,7 @@ export function browserStepUp(approve: () => Promise<string | undefined>): StepU
 /** The org the operator's token is active in. */
 export async function resolveOrganizationId(client: Pick<ApiClient, 'get'>): Promise<string> {
   const res = await client.get<unknown>('/api/organization');
-  const orgId = unwrap<{ organization?: { id?: string } }>(res)?.organization?.id;
+  const orgId = unwrapData<{ organization?: { id?: string } }>(res)?.organization?.id;
   if (!orgId) {
     throw new Error('Could not resolve your active organization — the platform returned no organization for this token.');
   }
@@ -190,7 +185,7 @@ export async function provisionServiceAccountKey(opts: ProvisionKeyOptions): Pro
 
   // One call, one step-up: find-or-create + issue (+ retire the oldest at the
   // cap) server-side.
-  const res = unwrap<{
+  const res = unwrapData<{
     serviceAccount: { id: string; name: string; created: boolean };
     key: string;
     accessKey: { id: string; expiresAt: string; scope: string | null };
@@ -279,7 +274,7 @@ export async function adoptServiceAccountKey(opts: AdoptKeyOptions): Promise<Pro
 
   let pastedKeyId: string | undefined;
   try {
-    pastedKeyId = unwrap<{ keyId?: string }>(await opts.client.post<unknown>('/api/auth/token/exchange', { key: rawKey }))?.keyId;
+    pastedKeyId = unwrapData<{ keyId?: string }>(await opts.client.post<unknown>('/api/auth/token/exchange', { key: rawKey }))?.keyId;
   } catch (err) {
     throw new Error(
       `The platform refused the key (${errorMessage(err)}). It may be revoked or expired, its account disabled, `
@@ -290,7 +285,7 @@ export async function adoptServiceAccountKey(opts: AdoptKeyOptions): Promise<Pro
 
   const organizationId = await resolveOrganizationId(opts.client);
   const res = await opts.client.get<unknown>(`/api/organization/${organizationId}/service-accounts`);
-  const accounts = unwrap<{ serviceAccounts?: AccountSummary[] }>(res)?.serviceAccounts ?? [];
+  const accounts = unwrapData<{ serviceAccounts?: AccountSummary[] }>(res)?.serviceAccounts ?? [];
   const owner = accounts.find((a) => (a.keys ?? []).some((k) => k.id === pastedKeyId));
   if (!owner) {
     throw new Error(
@@ -312,7 +307,7 @@ export async function adoptServiceAccountKey(opts: AdoptKeyOptions): Promise<Pro
     );
   }
 
-  const rotated = unwrap<{ key: string; keyId: string; expiresAt: string; scope: string | null }>(
+  const rotated = unwrapData<{ key: string; keyId: string; expiresAt: string; scope: string | null }>(
     await opts.client.post<unknown>('/api/auth/key/rotate', { key: rawKey, name: opts.keyName, expiresIn: opts.expiresInSeconds }),
   );
   if (!rotated?.key || !rotated.keyId) throw new Error('Key rotation returned no key.');

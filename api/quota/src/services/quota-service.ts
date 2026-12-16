@@ -389,17 +389,17 @@ export interface StorageBreakdown {
  * Quota service encapsulating all Mongoose operations for organizations.
  *
  * Provides:
- * - findAtRisk()  every account at/over a threshold, evaluated by pool
- * - findAll()  one page of every organisation with quotas (admin view)
- * - findOwnByOrgId()  one org's OWN numbers, no pooling
- * - findByOrgId()  single-org quota summary (pooled)
- * - findStorageBreakdown()  registry storage split into own + descendant teams
- * - getQuotaStatus()  per-type status for an org
- * - update() / syncEntitlements()  update tier/limits (staff / billing's watermarked sync)
- * - resetUsage()  zero-out usage counters
- * - delete()  drop the org document entirely
- * - incrementUsage() / incrementMetered()  atomic increment with limit enforcement
- * - decrementUsage()  roll back a previously reserved increment
+ * - findAtRisk() — every account at/over a threshold, evaluated by pool
+ * - findAll() — one page of every organisation with quotas (admin view)
+ * - findOwnByOrgId() — one org's OWN numbers, no pooling
+ * - findByOrgId() — single-org quota summary (pooled)
+ * - findStorageBreakdown() — registry storage split into own + descendant teams
+ * - getQuotaStatus() — per-type status for an org
+ * - update() / syncEntitlements() — update tier/limits (staff / billing's watermarked sync)
+ * - resetUsage() — zero-out usage counters
+ * - delete() — drop the org document entirely
+ * - incrementUsage() / incrementMetered() — atomic increment with limit enforcement
+ * - decrementUsage() — roll back a previously reserved increment
  */
 export class QuotaService {
   // Read operations
@@ -928,7 +928,7 @@ export class QuotaService {
    * 1. **Auto-reset**  atomically resets expired periods before incrementing.
    * 2. **Flat org**  one conditional update on the org's own document that only
    *    succeeds when its own limit allows.
-   * 3. **Pooled org** (a root with teams, or a team)  one conditional update on
+   * 3. **Pooled org** (a root with teams, or a team) — one conditional update on
    *    the ROOT document's pooled counter against the root's limit
    *    ({@link incrementPooled}); the org's own counter follows as attribution.
    *

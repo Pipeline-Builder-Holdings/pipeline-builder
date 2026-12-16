@@ -10,6 +10,7 @@
 import { localDay, localDayStartIso } from './local-day';
 import type { ExposureTriageBody, PipelineExposureView, PipelineSecurity } from './api/pipeline-security-types';
 import { SEVERITY_LABELS, asVulnSeverity, sortBySeverity } from './plugin-vulns';
+import { DAY_MS } from './relative-time';
 
 /**
  * The longest a risk acceptance may run — the plugin service's default
@@ -18,7 +19,6 @@ import { SEVERITY_LABELS, asVulnSeverity, sortBySeverity } from './plugin-vulns'
  */
 export const RISK_ACCEPTANCE_MAX_DAYS = 90;
 
-const DAY_MS = 86_400_000;
 
 /** The `min` / `max` of the acceptance date picker: tomorrow … today + max days. */
 export function acceptanceWindow(now: Date = new Date(), maxDays = RISK_ACCEPTANCE_MAX_DAYS): { min: string; max: string; defaultValue: string } {

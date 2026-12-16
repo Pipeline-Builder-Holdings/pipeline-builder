@@ -37,12 +37,16 @@ import type {
   TrendDirection,
 } from '@/lib/api/domains/stakeholder-reports';
 
-/** The change arrow. `unknown` gets no arrow at all — an absent comparison is not "flat". */
-function TrendArrow({ direction }: { direction: TrendDirection }) {
-  if (direction === 'up') return <ArrowUp className="w-4 h-4 text-success-strong" aria-label="up" />;
-  if (direction === 'down') return <ArrowDown className="w-4 h-4 text-danger-strong" aria-label="down" />;
-  if (direction === 'flat') return <ArrowRight className="w-4 h-4 text-fg-subtle" aria-label="unchanged" />;
-  return null;
+/** The change arrow per direction. `unknown` has none — an absent comparison is not "flat". */
+const TREND_ARROWS = {
+  up: { Icon: ArrowUp, className: 'text-success-strong', label: 'up' },
+  down: { Icon: ArrowDown, className: 'text-danger-strong', label: 'down' },
+  flat: { Icon: ArrowRight, className: 'text-fg-subtle', label: 'unchanged' },
+} as const satisfies Record<Exclude<TrendDirection, 'unknown'>, { Icon: typeof ArrowUp; className: string; label: string }>;
+
+function TrendArrow({ direction }: { direction: Exclude<TrendDirection, 'unknown'> }) {
+  const { Icon, className, label } = TREND_ARROWS[direction];
+  return <Icon className={`w-4 h-4 ${className}`} aria-label={label} />;
 }
 
 /**

@@ -47,7 +47,8 @@ import {
 import { and, isNull } from 'drizzle-orm';
 import { resolveContractPlugin } from './plugin-contract-check.js';
 
-/** Why a step needs an upgrade (what its resolved version's scan says). */
+/** Why a step needs an upgrade (what its resolved version's scan says).
+ * @public Paired with its frontend copy in frontend/test/wire-type-drift.test.ts. */
 export interface UpgradeReason {
   flagged: boolean;
   kev: number;

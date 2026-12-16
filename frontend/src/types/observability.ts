@@ -308,6 +308,7 @@ export function pickableDashboardVisibilities(isSuperAdmin: boolean, current: Da
 
 /** How a dashboard panel renders its query (the panel renderer switches on it). */
 export const PANEL_VIZ_KINDS = ['stat', 'line', 'table', 'stacked-bar'] as const;
+export type PanelVizKind = (typeof PANEL_VIZ_KINDS)[number];
 
 /** A DB-stored, user-editable dashboard. */
 export interface Dashboard {

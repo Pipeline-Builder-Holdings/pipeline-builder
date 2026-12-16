@@ -7,7 +7,7 @@
  * worker runs (helpers/image-facts, image-gates), kept sources (plugin-sources),
  * and the shared-base pass.
  *
- * Builds differ from an upload build in exactly the two ways the plan asks for:
+ * Builds differ from an upload build in exactly two ways:
  * `--no-cache` and `image-resolve-mode=pull` (a fresh base of the same tag).
  * Lockfile regeneration runs in its own throwaway buildkit build (the tool image
  * for the ecosystem, the context copied in, the lockfile exported with

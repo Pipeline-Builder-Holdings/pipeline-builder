@@ -7,7 +7,7 @@ import { RetryError } from '@/components/ui/RetryError';
 import { TAP_TARGET } from '@/components/ui/responsive';
 import type { ChannelFilter, FromFilter, InboxQuery, PriorityFilter, ReadFilter } from '@/hooks/useInboxQuery';
 import { MESSAGE_PRIORITY_IDS, MESSAGE_PRIORITY_META } from '@/lib/message-priority';
-import { FILTER_TABS, type MessageFilter } from './messages-tab-shared';
+import { MESSAGE_FILTERS, MESSAGE_FILTER_KEYS, type MessageFilter } from './messages-tab-shared';
 
 /** A full tap target on a phone (the 16px that keeps iOS from zooming is global: globals.css). */
 const FILTER_SELECT_CLASS = 'text-xs max-sm:min-h-11';
@@ -75,7 +75,7 @@ export function InboxFilterBar({
 
       {/* Filter tabs — message type */}
       <div className="flex items-center gap-1 px-3 py-2 border-b border-default overflow-x-auto">
-        {FILTER_TABS.map(({ key, label }) => (
+        {MESSAGE_FILTER_KEYS.map((key) => (
           <button
             key={key}
             type="button"
@@ -87,7 +87,7 @@ export function InboxFilterBar({
                 : 'text-fg-muted hover:text-fg hover:bg-surface-muted'
             }`}
           >
-            {label}
+            {MESSAGE_FILTERS[key].label}
           </button>
         ))}
       </div>

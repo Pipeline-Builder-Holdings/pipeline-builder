@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `probeAIKey`: one minimal call per provider that proves a key works (C1, the
+ * `probeAIKey`: one minimal call per provider that proves a key works (the
  * org AI key test). What matters: the right endpoint and auth header per provider,
  * a bounded wait, a refusal read as a BAD KEY and an outage read as UNAVAILABLE,
  * and no response body or key ever in a message.

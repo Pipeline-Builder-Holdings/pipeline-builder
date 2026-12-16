@@ -36,7 +36,7 @@ function getPluginClient(): ReturnType<typeof createSafeClient> {
 }
 
 /** One plugin that will not get a placeholder, and why. */
-export interface RefusedPlugin { name: string; error: string }
+interface RefusedPlugin { name: string; error: string }
 
 /**
  * What creating placeholders for a generated config WOULD do — computed, never
@@ -91,7 +91,7 @@ export function extractPluginNames(props: Record<string, unknown>): string[] {
 const ROOT_PLUGIN_BASE = PLUGIN_BASE_IMAGES.find((b) => b.key === 'plugin')!.image;
 
 /** The placeholder plugin's version: one placeholder per name. */
-export const PLACEHOLDER_PLUGIN_VERSION = '1.0.0';
+const PLACEHOLDER_PLUGIN_VERSION = '1.0.0';
 
 /**
  * The deploy-generated body for an auto-created PLACEHOLDER plugin.

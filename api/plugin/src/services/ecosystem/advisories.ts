@@ -71,10 +71,10 @@ import { DAY_MS } from '../../helpers/time.js';
 
 const logger = createLogger('ecosystem-advisories');
 
-export const ADVISORY_SUMMARY_MAX = 300;
+const ADVISORY_SUMMARY_MAX = 300;
 /** Details markdown cap (bytes, UTF-8). */
 const ADVISORY_DETAILS_MAX_BYTES = 32 * 1024;
-export const ADVISORY_MAX_IDS = 50;
+const ADVISORY_MAX_IDS = 50;
 /** A vulnerability id: `CVE-2026-1234`, `GHSA-xxxx-xxxx-xxxx`, `RUSTSEC-2026-0001`, `ALAS-2026-1234`, … */
 const VULN_ID = /^[A-Za-z][A-Za-z0-9]*-[A-Za-z0-9._:-]{1,60}$/;
 /** How long after publication the maintenance pass keeps retrying an unfinished fan-out. */
@@ -126,7 +126,7 @@ function details(raw: unknown): { detailsMd: string | null; detailsHtml: string 
  * Validate advisory fields. `base` is the draft being edited (a partial body
  * then keeps its other values); without it every required field must be given.
  */
-export function parseAdvisoryFields(body: Record<string, unknown>, base?: AdvisoryFields): AdvisoryFields {
+function parseAdvisoryFields(body: Record<string, unknown>, base?: AdvisoryFields): AdvisoryFields {
   const has = (k: string) => Object.prototype.hasOwnProperty.call(body, k) && body[k] !== undefined;
 
   let affectedRange = base?.affectedRange ?? '';
@@ -181,7 +181,7 @@ const fieldsOf = (a: Advisory): AdvisoryFields => ({
 // -----------------------------------------------------------------------------
 
 
-export function advisoryView(
+function advisoryView(
   a: Advisory,
   ctx: { listing: Pick<PluginListing, 'name'> | null; publisher: Pick<Publisher, 'handle'> | null; requestId: string | null; listedVersions: readonly string[] },
 ) {

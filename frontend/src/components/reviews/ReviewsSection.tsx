@@ -27,7 +27,6 @@ import { ReviewItem } from './ReviewItem';
 /** Also the page size the plugin page server-renders, so the SSR page and the
  *  first client page are the same page. */
 export const REVIEWS_PAGE_SIZE = 10;
-const PAGE_SIZE = REVIEWS_PAGE_SIZE;
 /** The view the server renders: the defaults of the sort and rating controls. */
 export const DEFAULT_REVIEW_SORT: ReviewSort = 'helpful';
 
@@ -74,7 +73,7 @@ export function ReviewsSection({ listing, initial }: { listing: ListingDetail; i
     const seq = ++requestSeq.current;
     setList((l) => ({ ...(cursor ? l : EMPTY), loading: true, error: null }));
     const res = await getListingReviews(publisher, name, {
-      sort, ...(ratingFilter ? { rating: ratingFilter } : {}), ...(cursor ? { cursor } : {}), limit: PAGE_SIZE,
+      sort, ...(ratingFilter ? { rating: ratingFilter } : {}), ...(cursor ? { cursor } : {}), limit: REVIEWS_PAGE_SIZE,
       // After the viewer's own write, the CDN-cached page would still show the
       // list as it was before it — so that re-read goes around every cache.
       ...(opts.fresh ? { fresh: true } : {}),

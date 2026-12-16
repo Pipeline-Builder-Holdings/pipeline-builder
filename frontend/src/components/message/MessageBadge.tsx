@@ -1,3 +1,6 @@
+// Copyright 2026 Pipeline Builder Contributors
+// SPDX-License-Identifier: Apache-2.0
+
 /** Props for the MessageBadge component. */
 interface MessageBadgeProps {
   /** Number of unread messages to display; badge is hidden when zero or negative. */

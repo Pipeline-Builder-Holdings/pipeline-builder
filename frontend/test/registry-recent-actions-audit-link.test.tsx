@@ -40,3 +40,19 @@ describe('RecentActionsPanel — the audit deep link', () => {
     expect(screen.queryByRole('link', { name: 'View in audit log' })).toBeNull();
   });
 });
+
+describe('RecentActionsPanel — row keys', () => {
+  it('keeps tags a bulk delete removed together (same time, same digest) as distinct rows', () => {
+    const errors = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const at = '2026-12-14T10:00:00.000Z';
+    render(<RecentActionsPanel actions={[
+      { kind: 'delete', at, repo: 'app', ref: 'v1', digest: 'sha256:abc' },
+      { kind: 'delete', at, repo: 'app', ref: 'latest', digest: 'sha256:abc' },
+    ]} />);
+    fireEvent.click(screen.getByText(/Recent actions/));
+    expect(screen.getByText('app:v1')).toBeInTheDocument();
+    expect(screen.getByText('app:latest')).toBeInTheDocument();
+    expect(errors.mock.calls.some((c) => String(c[0]).includes('same key'))).toBe(false);
+    errors.mockRestore();
+  });
+});

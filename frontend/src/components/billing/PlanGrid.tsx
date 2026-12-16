@@ -6,7 +6,7 @@ import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { LoadingSpinner } from '@/components/ui/Loading';
 import { getTierMeta } from '@/lib/tiers';
-import { formatPrice } from './helpers';
+import { formatPrice, intervalUnit } from './helpers';
 import type { Plan, Subscription, BillingInterval } from '@/types';
 
 // Plan badge AND card accent come from the shared TIER_META catalog
@@ -44,7 +44,7 @@ export function PlanGrid({
         // takes (an interval-only switch), so it stays offerable.
         const cadenceSwitch = isCurrent && !!subscription?.interval && subscription.interval !== billingInterval;
         const unavailable = (isCurrent && !cadenceSwitch) || !canChangePlan || !selfService;
-        const price = billingInterval === 'annual' ? plan.prices.annual : plan.prices.monthly;
+        const price = plan.prices[billingInterval];
 
         return (
           <Card
@@ -72,7 +72,7 @@ export function PlanGrid({
               </p>
               {price > 0 && (
                 <p className="text-sm text-fg-muted">
-                  per {billingInterval === 'annual' ? 'year' : 'month'}
+                  per {intervalUnit(billingInterval).long}
                 </p>
               )}
               <p className="mt-2 text-sm text-fg-muted">{plan.description}</p>

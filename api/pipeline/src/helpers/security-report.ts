@@ -188,10 +188,12 @@ function parseGrype(report: Record<string, unknown>): NormalizedSecurityReport {
 
 /** Normalize a raw report of `format` (see the module doc). Throws on a report that is not that format. */
 export function normalizeSecurityReport(format: SecurityReportFormat, report: unknown): NormalizedSecurityReport {
-  const r = asRecord(report);
-  switch (format) {
-    case 'sarif': return parseSarif(r);
-    case 'trivy-json': return parseTrivy(r);
-    case 'grype-json': return parseGrype(r);
-  }
+  return REPORT_PARSERS[format](asRecord(report));
 }
+
+/** The parser per report format. */
+const REPORT_PARSERS = {
+  'sarif': parseSarif,
+  'trivy-json': parseTrivy,
+  'grype-json': parseGrype,
+} satisfies Record<SecurityReportFormat, (r: Record<string, unknown>) => NormalizedSecurityReport>;

@@ -175,7 +175,7 @@ suite('organization AI config (real Mongo)', () => {
     await expect(organizationService.updateAIConfig(orgId, { openai: OPENAI_KEY })).resolves.toBeNull();
   });
 
-  describe('the org-to-team hierarchy (PLAT-1)', () => {
+  describe('the org-to-team hierarchy', () => {
     let teamId: string;
     beforeEach(async () => {
       const team = await m.Organization.create({ name: 'Acme Team', owner: new mongoose.Types.ObjectId(), tier: 'pro', parentOrgId: orgId });
@@ -211,21 +211,21 @@ suite('organization AI config (real Mongo)', () => {
     });
   });
 
-  it('a key that does not decrypt is reported unreadable, never a bare failure (PLAT-4)', async () => {
+  it('a key that does not decrypt is reported unreadable, never a bare failure', async () => {
     await organizationService.updateAIConfig(orgId, { openai: OPENAI_KEY });
     await m.Organization.updateOne({ _id: orgId }, { $set: { 'aiProviderKeys.openai': '{"v":1,"broken":true}' } });
     await expect(organizationService.readAIProviderKey(orgId, 'openai')).rejects.toMatchObject({ message: 'ORG_AI_KEY_UNREADABLE', sourceOrgId: orgId });
     expect((await organizationService.getAIConfig(orgId)).providers.openai).toEqual(expect.objectContaining({ configured: true, readable: false }));
   });
 
-  it('returns the switch before and after from the write itself (PLAT-10)', async () => {
+  it('returns the switch before and after from the write itself', async () => {
     const first = await organizationService.updateAIConfig(orgId, { aiEnabled: false });
     expect(first.aiSwitch).toEqual({ before: true, after: false });
     const second = await organizationService.updateAIConfig(orgId, { openai: OPENAI_KEY });
     expect(second.aiSwitch).toEqual({ before: false, after: false });
   });
 
-  it('records when a key was set, by whom, and when it was last read (PLAT-11)', async () => {
+  it('records when a key was set, by whom, and when it was last read', async () => {
     const actor = String(new mongoose.Types.ObjectId());
     const t0 = Date.now();
     await organizationService.updateAIConfig(orgId, { openai: OPENAI_KEY }, actor);

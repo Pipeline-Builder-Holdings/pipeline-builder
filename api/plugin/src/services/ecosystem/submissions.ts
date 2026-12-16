@@ -115,7 +115,7 @@ export async function communityPublisher(): Promise<Publisher> {
   return p;
 }
 
-export type NameRefusal = 'reserved' | 'trusted_listing' | 'taken' | 'confusable';
+type NameRefusal = 'reserved' | 'trusted_listing' | 'taken' | 'confusable';
 
 export interface NameGateResult extends Gate {
   reason?: NameRefusal;
@@ -196,7 +196,7 @@ async function parseSubmittedZip(zipPath: string): Promise<ParsedPlugin> {
 }
 
 /** The raw spec text (for the text-level lint rules); empty when the spec lives elsewhere. */
-export async function specText(extractDir: string): Promise<string> {
+async function specText(extractDir: string): Promise<string> {
   return fs.readFile(path.join(extractDir, 'plugin-spec.yaml'), 'utf-8').catch(() => '');
 }
 

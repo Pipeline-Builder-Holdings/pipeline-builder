@@ -16,7 +16,7 @@ import { HelpTopicGroup } from '@/components/help/HelpTopicGroup';
 import { WhatsNewPanel } from '@/components/help/WhatsNewPanel';
 import { ContactSupportCard } from '@/components/help/ContactSupportCard';
 import { useHelpSearch } from '@/lib/help/use-help-search';
-import { sectionElementId } from '@/components/help/section-anchor';
+import { sectionElementId, topicElementId } from '@/components/help/section-anchor';
 
 /**
  * The topic (and optional section) a `#topic-<id>[/<section>]` hash names, or
@@ -159,7 +159,7 @@ export default function HelpPage() {
   // back to the topic itself.
   useEffect(() => {
     if (!openId || groups === null) return;
-    const topicEl = document.getElementById(`topic-${openId}`);
+    const topicEl = document.getElementById(topicElementId(openId));
     if (!topicEl) return;
     const findSection = () => (openSection ? document.getElementById(sectionElementId(openId, openSection)) : null);
     const now = findSection();

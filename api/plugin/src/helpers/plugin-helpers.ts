@@ -24,6 +24,11 @@ export function parentOrgIdOf(req: Request): string | undefined {
   return (req.user as { parentOrganizationId?: string } | undefined)?.parentOrganizationId;
 }
 
+/** `?force=true` — remove a version (or name) that is in use or listed. */
+export function isForce(req: Request): boolean {
+  return String(req.query.force ?? '').toLowerCase() === 'true';
+}
+
 /**
  * Compute the namespace-relative image URI for a plugin:
  *   - system-org plugins → `system/<name>:<version>`
@@ -161,7 +166,7 @@ export interface PluginCatalogDocFields {
  * the catalog documentation. Plain data so it survives the BullMQ trip to the
  * build worker.
  */
-export interface PluginDocFields extends PluginContractFields, PluginCatalogDocFields {}
+interface PluginDocFields extends PluginContractFields, PluginCatalogDocFields {}
 
 /** Failure classification for DLQ routing. */
 export type FailureCategory = 'retryable' | 'permanent';

@@ -4,15 +4,15 @@
 /**
  * The Ask panel's reliability and accessibility behaviour:
  *
- *  - a late "unavailable" never hides a conversation already on screen (F1);
+ *  - a late "unavailable" never hides a conversation already on screen;
  *  - the dead ends (own-key-only, scheduled off) offer "Use an AI
- *    provider" with nothing preselected, and an org with AI off is help-only (F7);
+ *    provider" with nothing preselected, and an org with AI off is help-only;
  *  - the composer stays focusable while a turn streams, ignores an IME's
- *    Enter, and failures are announced (F6);
+ *    Enter, and failures are announced;
  *  - a turn can be stopped, a close mid-turn keeps the transcript, and a failed
- *    question comes back to the box (F8);
- *  - a placeholder restored at another path is called out on the card (F9);
- *  - streaming a new answer does not re-render the earlier bubbles (F11).
+ *    question comes back to the box;
+ *  - a placeholder restored at another path is called out on the card;
+ *  - streaming a new answer does not re-render the earlier bubbles.
  */
 
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
@@ -51,7 +51,7 @@ jest.mock('@/lib/help', () => ({
     topics: [{ id: 'first', title: 'First pipeline', description: 'd', icon: BookOpen, sections: [] }],
   }]),
 }));
-// Counted, not changed: F11 asserts the diff is not recomputed for a bubble that did not change.
+// Counted, not changed: the streaming test asserts the diff is not recomputed for a bubble that did not change.
 const proposalDiffCalls = { n: 0 };
 jest.mock('../src/components/ask/proposal', () => {
   const actual = jest.requireActual<typeof import('../src/components/ask/proposal')>('../src/components/ask/proposal');
@@ -115,7 +115,7 @@ beforeEach(() => {
   askAgentStream.mockImplementation(() => gen([{ type: 'token', data: 'ok' }, { type: 'done' }]));
 });
 
-describe('F1 — a late "unavailable" keeps the conversation', () => {
+describe('a late "unavailable" keeps the conversation', () => {
   it('shows the notice above a restored conversation instead of swapping to topics', async () => {
     saveTranscript([{ role: 'user', content: 'earlier question' }, { role: 'assistant', content: 'earlier answer' }]);
     getAskAvailability.mockResolvedValue(SCHEDULED_OFF);
@@ -151,7 +151,7 @@ describe('F1 — a late "unavailable" keeps the conversation', () => {
   });
 });
 
-describe('F7 — dead ends offer "Use an AI provider"', () => {
+describe('dead ends offer "Use an AI provider"', () => {
   it('scheduled off: "Use an AI provider" opens the agent with settings open and nothing preselected; sending needs a provider and key', async () => {
     getAskAvailability.mockResolvedValue(SCHEDULED_OFF);
     getAskProviders.mockResolvedValue(platformScheduledOff());
@@ -207,7 +207,7 @@ describe('F7 — dead ends offer "Use an AI provider"', () => {
   });
 });
 
-describe('F2 — the Platform model takes no key', () => {
+describe('the Platform model takes no key', () => {
   it('never forwards a key typed for another provider', async () => {
     await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'anthropic' } });
@@ -223,7 +223,7 @@ describe('F2 — the Platform model takes no key', () => {
   });
 });
 
-describe('F6 — accessibility', () => {
+describe('accessibility', () => {
   it('keeps the composer focusable while busy: readOnly + aria-disabled, not disabled', async () => {
     askAgentStream.mockImplementation(hangingStream('partial'));
     await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
@@ -256,7 +256,7 @@ describe('F6 — accessibility', () => {
   });
 });
 
-describe('F8 — stop and close', () => {
+describe('stop and close', () => {
   it('Stop ends the turn and keeps the partial answer, marked stopped', async () => {
     askAgentStream.mockImplementation(hangingStream('Half an answer'));
     await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
@@ -294,7 +294,7 @@ describe('F8 — stop and close', () => {
   });
 });
 
-describe('F9 — relocated secrets', () => {
+describe('relocated secrets', () => {
   it('warns on the card when a secret placeholder was restored at another path', async () => {
     askAgentStream.mockImplementation(() => gen([
       { type: 'proposal', data: {
@@ -311,7 +311,7 @@ describe('F9 — relocated secrets', () => {
   });
 });
 
-describe('F11 — streaming does not re-render settled bubbles', () => {
+describe('streaming does not re-render settled bubbles', () => {
   it('an earlier proposal\'s diff is not recomputed per streamed token', async () => {
     askAgentStream.mockImplementationOnce(() => gen([
       { type: 'proposal', data: { kind: 'pipeline-edit', id: 'p1', current: { pipelineName: 'a' }, proposed: { pipelineName: 'b' }, changedFields: ['pipelineName'] } },

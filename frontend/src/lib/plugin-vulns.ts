@@ -253,9 +253,8 @@ export function buildFailureInfo(event: { message: string; data?: Record<string,
     return {
       code: 'BUILD_SLOT_TIMEOUT',
       title: 'No build slot was free in time',
-      // The remedy is a WAIT. Saying so explicitly is the point: this refusal
-      // used to arrive with no reason at all, and once a credit budget sits on
-      // the same page a silent wait gets blamed on the quota.
+      // The remedy is a WAIT. Saying so explicitly is the point: once a credit
+      // budget sits on the same page, a silent wait gets blamed on the quota.
       message: `This organization already had ${slotCap} ${cls} build${slotCap === 1 ? '' : 's'} running for the whole wait window, `
         + 'so this one was never started. There is nothing to buy and nothing to fix — submit it again once one finishes'
         + (cls === 'flexible' ? ', or run it in the standard class.' : ', or defer it to the flexible class, which has more room.'),

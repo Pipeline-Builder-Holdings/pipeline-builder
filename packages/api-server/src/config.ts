@@ -15,7 +15,7 @@
  * picked up by the docs-drift test.
  */
 
-import { envFloat, envInt, MAX_TIMER_MS, envStr, readConfigTree } from '@pipeline-builder/api-core';
+import { envFloat, envInt, MAX_TIMER_MS, envStr, readConfigTree, sseKeepaliveMs } from '@pipeline-builder/api-core';
 
 export interface ApiServerConfig {
   /** Per-pod quota-check cache (`checkQuota`). */
@@ -140,7 +140,8 @@ export const apiServerConfig: ApiServerConfig = {
     get maxClientsPerOrg() { return envInt('SSE_MAX_CLIENTS_PER_ORG', 50, { min: 1 }); },
     get clientTimeoutMs() { return envInt('SSE_CLIENT_TIMEOUT_MS', 1_800_000, { min: 1, max: MAX_TIMER_MS }); }, // 30 minutes
     get cleanupIntervalMs() { return envInt('SSE_CLEANUP_INTERVAL_MS', 300_000, { min: 1, max: MAX_TIMER_MS }); }, // 5 minutes
-    get keepaliveMs() { return envInt('SSE_KEEPALIVE_MS', 25_000, { min: 1_000, max: 55_000 }); },
+    // The one reader of SSE_KEEPALIVE_MS, shared with api-core's `initSSEStream`.
+    get keepaliveMs() { return sseKeepaliveMs(); },
     subscribeRetryMinMs: envInt('SSE_SUBSCRIBE_RETRY_MIN_MS', 500, { min: 1, max: MAX_TIMER_MS }),
     subscribeRetryMaxMs: envInt('SSE_SUBSCRIBE_RETRY_MAX_MS', 30_000, { min: 1, max: MAX_TIMER_MS }),
     streamOwnerTtlMs: envInt('SSE_STREAM_OWNER_TTL_MS', 24 * 3_600_000, { min: 60_000, max: MAX_TIMER_MS }),

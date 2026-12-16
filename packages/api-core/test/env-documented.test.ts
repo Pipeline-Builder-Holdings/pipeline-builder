@@ -67,7 +67,7 @@ function walk(dir: string, out: string[] = []): string[] {
 /** `envInt('NAME'` / `envBool("NAME"` / `envStr('NAME'` — literal names only.
  *  A computed name (`PLAN_TIER_${tier}_PLUGINS`) can't be checked statically;
  *  those families are documented as a pattern instead. */
-const READER = /\benv(?:Int|Bool|Str|Float|List|OneOf)(?:Strict)?\(\s*['"]([A-Z][A-Z0-9_]*)['"]/g;
+const READER = /\benv(?:Int|Bool|Str|Float|List|OneOf)(?:Strict|Exact)?\(\s*['"]([A-Z][A-Z0-9_]*)['"]/g;
 
 function collectEnvVars(): Map<string, string[]> {
   const found = new Map<string, string[]>();

@@ -14,6 +14,7 @@ import {
 } from './retry-strategy.js';
 import { apiCoreConfig } from '../config.js';
 import { SAFE_CLIENT_INNER } from './safe-client-inner.js';
+import { isSafeHttpMethod } from '../constants/http-methods.js';
 import { HttpStatus } from '../constants/http-status.js';
 import type { ServiceConfig } from '../types/common.js';
 import { sleep } from '../utils/concurrency.js';
@@ -83,10 +84,6 @@ export class InvalidResponseBodyError extends Error {
     this.name = 'InvalidResponseBodyError';
   }
 }
-
-// HTTP methods that are idempotent by definition — safe to auto-retry on a
-// 5xx/connection/timeout without risking a duplicate side effect.
-const IDEMPOTENT_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 /**
  * HTTP request options.
@@ -362,7 +359,7 @@ export class InternalHttpClient {
     // a request carrying an Idempotency-Key are auto-retried on those failures.
     // (429 is always retried — see below — since it was rejected, not processed.)
     const retrySafe =
-      IDEMPOTENT_METHODS.has(method.toUpperCase()) ||
+      isSafeHttpMethod(method) ||
       options?.idempotent === true ||
       !!(options?.headers && (options.headers['Idempotency-Key'] || options.headers['idempotency-key']));
 

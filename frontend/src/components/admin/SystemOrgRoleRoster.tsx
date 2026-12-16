@@ -35,11 +35,8 @@ export interface SystemOrgRoleRosterProps {
 /**
  * The roster of one built-in SYSTEM-ORG Role: who holds it, and add/remove.
  *
- * ONE implementation for every job Role rather than a panel each. It began as
- * `EcosystemManagersPanel`, and when the system org grew from two Roles to six
- * the choice was six near-identical copies or this: the only thing that differed
- * between them was the Role's name and its prose, and a copy per Role is a copy
- * per Role to keep in step with the assignment rules below.
+ * ONE implementation for every job Role: only the Role's name and its prose
+ * differ between them, and the assignment rules below stay in one place.
  *
  * WHY IT READS THE ROLE BY NAME. The Role ids are per-install (seeded when the
  * system org is created), so there is nothing stable to reference. The seeded

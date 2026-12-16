@@ -1,12 +1,15 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { AITokenUsage } from '@pipeline-builder/ai-core';
 import { aiRequestCode, incCounter, observe, recordAiRequest, recordAiRequestTokens } from '@pipeline-builder/api-server';
+
+import type { AskFeedbackRating, AskFeedbackReason } from '../request-schema.js';
 
 /**
  * Who served a turn, as the metrics label it. `provider`/`model` are the RESOLVED
- * ones — never the request's `undefined`/'default', which hid which provider was
- * actually browning out. Both are bounded by the catalog (plus the deployment's
+ * ones — never the request's `undefined`/'default', which would hide which
+ * provider is browning out. Both are bounded by the catalog (plus the deployment's
  * Platform model), so the cardinality is the catalog's size. `'unresolved'` marks
  * a turn that failed before any provider was chosen (AI off, no provider named
  * while the Platform model is unavailable).
@@ -53,16 +56,13 @@ export function recordAi(route: string, served: AiMetricLabels, outcome: AiOutco
 export function recordAiTokens(
   route: string,
   served: AiMetricLabels & { tier?: string },
-  tokens: { inputTokens: number; outputTokens: number; cachedInputTokens: number },
+  tokens: AITokenUsage,
 ): void {
   recordAiRequestTokens(route, served, tokens);
 }
 
-/** Token counts, as every AI call in this service reports them. */
-export interface TurnTokens { inputTokens: number; outputTokens: number; cachedInputTokens: number }
-
 /** `a + b`, field by field. */
-export function addTokens(a: TurnTokens, b: TurnTokens): TurnTokens {
+export function addTokens(a: AITokenUsage, b: AITokenUsage): AITokenUsage {
   return {
     inputTokens: a.inputTokens + b.inputTokens,
     outputTokens: a.outputTokens + b.outputTokens,
@@ -71,7 +71,7 @@ export function addTokens(a: TurnTokens, b: TurnTokens): TurnTokens {
 }
 
 /** No tokens. */
-export const NO_TOKENS: TurnTokens = Object.freeze({ inputTokens: 0, outputTokens: 0, cachedInputTokens: 0 });
+export const NO_TOKENS: AITokenUsage = Object.freeze({ inputTokens: 0, outputTokens: 0, cachedInputTokens: 0 });
 
 /**
  * A reader's verdict on an answer.
@@ -81,7 +81,7 @@ export const NO_TOKENS: TurnTokens = Object.freeze({ inputTokens: 0, outputToken
  * per organization; a Prometheus label per doc would multiply the series by the
  * size of the corpus.
  */
-export function recordAskFeedback(rating: 'up' | 'down', grounded: boolean): void {
+export function recordAskFeedback(rating: AskFeedbackRating, grounded: boolean): void {
   incCounter('ask_feedback_total', { rating, grounded: String(grounded) });
 }
 
@@ -90,7 +90,7 @@ export function recordAskFeedback(rating: 'up' | 'down', grounded: boolean): voi
  * one bounded label from the request schema's ASK_FEEDBACK_REASONS allowlist. The docs
  * involved go to the audit trail, like the vote's.
  */
-export function recordAskFeedbackReason(reason: 'wrong' | 'outdated' | 'unanswered'): void {
+export function recordAskFeedbackReason(reason: AskFeedbackReason): void {
   incCounter('ask_feedback_reason_total', { reason });
 }
 

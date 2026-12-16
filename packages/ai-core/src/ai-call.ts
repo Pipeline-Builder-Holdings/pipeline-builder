@@ -5,8 +5,7 @@
  * The per-CALL policy every AI request in the platform shares: how long it may run,
  * how much it may write, how often the SDK retries, whether the provider may cache
  * the static prompt, how untrusted text is fenced into a prompt, and what the audit
- * trail records about the call afterwards. There is no cross-provider failover: the
- * Platform model is one provider, and a customer's key is never re-run on another.
+ * trail records about the call afterwards.
  *
  * One module so that a new AI entry point gets every one of these by calling
  * {@link aiCallSettings} and {@link aiUsageAuditDetails}, rather than re-deciding each

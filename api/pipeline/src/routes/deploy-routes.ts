@@ -34,6 +34,7 @@ import { ManagedToolchainError, resolveManagedToolchain } from '@pipeline-builde
 import { Router, type Request, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
 import { requireRunnersAvailable, sendRunnerError } from './runner-routes.js';
+import { UUID } from '../helpers/patterns.js';
 import { pipelineOrganizationOf } from '../helpers/pipeline-organization.js';
 import { checkPipelineUpdateCompliance } from '../helpers/pipeline-update-compliance.js';
 import { checkPipelinePlugins } from '../helpers/plugin-save-check.js';
@@ -47,7 +48,6 @@ import { pipelineRegistryService } from '../services/pipeline-registry-service.j
 import { pipelineService } from '../services/pipeline-service.js';
 import { findPlaceholderPluginNames } from '../services/plugin-lookup-service.js';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const NewTargetsQuery = z.object({
   project: z.string().trim().min(1, 'project is required').max(200),

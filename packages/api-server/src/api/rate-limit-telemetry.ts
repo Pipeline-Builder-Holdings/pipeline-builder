@@ -17,7 +17,7 @@
  *  - one structured warning per limiter per minute instead of a console flood.
  */
 
-import { createLogger, emitCounter } from '@pipeline-builder/api-core';
+import { createLogger, emitCounter, errorMessage } from '@pipeline-builder/api-core';
 import type { Logger } from 'express-rate-limit';
 
 const logger = createLogger('rate-limit');
@@ -39,10 +39,6 @@ function throttledWarn(limiter: string, kind: string, message: string, fields: R
   logger.warn(message, { limiter, ...fields });
 }
 
-function describe(value: unknown): string {
-  return value instanceof Error ? value.message : String(value);
-}
-
 /**
  * The `logger` option for a limiter named `limiter`: a store error on the
  * pass-on path is counted and warned (throttled); anything else the library
@@ -54,13 +50,13 @@ export function rateLimitLogger(limiter: string): Logger {
       const [first, second] = args;
       if (typeof second === 'string' && second.includes(STORE_ERROR_MARKER)) {
         emitCounter('api_rate_limit_store_errors_total', { limiter });
-        throttledWarn(limiter, 'store', 'Rate-limit store error: requests pass UNLIMITED until it recovers', { error: describe(first) });
+        throttledWarn(limiter, 'store', 'Rate-limit store error: requests pass UNLIMITED until it recovers', { error: errorMessage(first) });
         return;
       }
-      throttledWarn(limiter, 'other', 'Rate limiter reported an error', { error: describe(first) });
+      throttledWarn(limiter, 'other', 'Rate limiter reported an error', { error: errorMessage(first) });
     },
     warn: (...args: unknown[]): void => {
-      throttledWarn(limiter, 'warn', 'Rate limiter warning', { warning: describe(args[0]) });
+      throttledWarn(limiter, 'warn', 'Rate limiter warning', { warning: errorMessage(args[0]) });
     },
   };
 }

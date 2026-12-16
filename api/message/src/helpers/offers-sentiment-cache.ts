@@ -22,7 +22,7 @@
 import { createEnvRedisClient } from '@pipeline-builder/api-core';
 
 /** One day: the cycle is daily, so a reading is reused by the next cycle at most. */
-export const SENTIMENT_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const SENTIMENT_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const KEY_PREFIX = 'offers-sentiment:answer:';
 /** In-process entries kept at most; the oldest are evicted first. */
 const LOCAL_MAX_ENTRIES = 10_000;

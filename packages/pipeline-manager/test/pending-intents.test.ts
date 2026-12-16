@@ -41,6 +41,13 @@ describe('pending registration intents are scoped', () => {
     expect((await readPendingIntents(dir)).map((i) => i.payload.pipelineId)).toEqual(['p-1']);
   });
 
+  it('skips an intent whose pipeline id is not its file name, so a drain never deletes another file', async () => {
+    const intent = { ...SCOPE, createdAt: new Date().toISOString(), payload: payload('../victim') };
+    writeFileSync(join(dir, 'p-2.json'), JSON.stringify(intent));
+    writeFileSync(join(dir, 'p-3.json'), JSON.stringify({ ...intent, payload: payload('p-other') }));
+    expect(await readPendingIntents(dir)).toEqual([]);
+  });
+
   it('sorts intents into this platform and org, another one, and expired', () => {
     const now = new Date('2026-12-15T00:00:00Z');
     const fresh = now.toISOString();

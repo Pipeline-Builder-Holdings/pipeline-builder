@@ -4,7 +4,7 @@
 /**
  * The subscription status catalog: every status is classified, the derived
  * sets and predicates agree with it, and the model's partial unique indexes
- * (which spell the manageable set inline to avoid a model→helper cycle) match.
+ * are on the manageable set.
  */
 
 import { describe, it, expect } from '@jest/globals';

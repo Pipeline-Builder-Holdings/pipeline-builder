@@ -34,7 +34,7 @@ export interface BootstrapState {
 }
 
 /** How long the bootstrap window stays open once the first Official request rides it. */
-export function bootstrapWindowMs(): number {
+function bootstrapWindowMs(): number {
   return config.ecosystem.bootstrapWindowMs;
 }
 

@@ -62,9 +62,9 @@ export interface PluginSummary {
   scan?: PluginScanCaveat;
 }
 
-export type PluginTrust = 'own' | PublisherTier;
-export type PluginLifecycle = 'active' | 'paused' | 'unmaintained';
-export type PluginScanCaveat = 'unscanned' | 'stale';
+type PluginTrust = 'own' | PublisherTier;
+type PluginLifecycle = 'active' | 'paused' | 'unmaintained';
+type PluginScanCaveat = 'unscanned' | 'stale';
 
 // -- Scan standing ------------------------------------------------------------
 
@@ -89,7 +89,7 @@ export interface ScanColumns {
  * An image-less version (metadata-only, manual approval) has nothing to scan
  * and is clean. Pure.
  */
-export function scanStanding(
+function scanStanding(
   v: ScanColumns & { name: string; version: string; pluginType?: string | null },
   now: Date = new Date(),
 ): 'exclude' | 'clean' | PluginScanCaveat {
@@ -295,7 +295,7 @@ async function getAvailablePluginRows(orgId: string): Promise<PluginSummary[]> {
  * One summary per `(org, name)` — the default version, else the newest — in
  * the order the rows came. Pure.
  */
-export function onePerName<T>(rows: ReadonlyArray<{ rowOrg?: string | null; isDefault: boolean; createdAt: number; summary: T & { name: string } }>): T[] {
+function onePerName<T>(rows: ReadonlyArray<{ rowOrg?: string | null; isDefault: boolean; createdAt: number; summary: T & { name: string } }>): T[] {
   const best = new Map<string, (typeof rows)[number]>();
   for (const row of rows) {
     const key = `${row.rowOrg ?? ''}\u0000${row.summary.name}`;

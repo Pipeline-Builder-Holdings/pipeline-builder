@@ -3,11 +3,23 @@
 
 import { Card } from '@/components/ui/Card';
 import type { PlanTier } from '@/types';
-import { TIER_KEYS, TIER_PRESETS } from './constants';
+import { TIER_KEYS, getTierMeta } from '@/lib/tiers';
+import { TIER_PRESETS, type TierPreset } from './constants';
+
+/** The tier's coloured pill for a page header. `preset` is passed in so the
+ *  editor can show its server-overlaid presets. */
+export function TierPill({ tier, preset }: { tier: PlanTier; preset: TierPreset }) {
+  return (
+    <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium ${getTierMeta(tier).pillClass}`}>
+      <span className={`w-1.5 h-1.5 rounded-full ${preset.color}`} />
+      {preset.label}
+    </span>
+  );
+}
 
 /**
  * Prominent "Current tier" indicator. Unlike the selectable Plan Tier cards
- * (which only cover developer/pro/team/enterprise), this always renders the
+ * (`TIER_KEYS`, which excludes `unlimited`), this always renders the
  * org's ACTUAL tier — including the hidden `unlimited` tier that billing uses
  * as its off-by-default and which the selector never highlights. Unlimited
  * gets an ∞ / "no limits" treatment so it never reads as "unset".
@@ -30,7 +42,7 @@ export function CurrentTierPanel({
 }) {
   const preset = TIER_PRESETS[tier];
   const isUnlimited = tier === 'unlimited';
-  const isSelectable = (TIER_KEYS as readonly PlanTier[]).includes(tier);
+  const isSelectable = TIER_KEYS.includes(tier);
   const changing = pendingTier != null && pendingTier !== tier;
   const pendingPreset = changing ? TIER_PRESETS[pendingTier] : null;
 

@@ -3,7 +3,7 @@
 
 import { apiCoreConfig } from '../config.js';
 import type { QuotaType } from './common.js';
-import { DEFAULT_TIER_LIMITS, tierLabel, type PlanTierLimits } from './tier-limits.js';
+import { DEFAULT_TIER_LIMITS, PLAN_TIER_IDS, tierLabel, type PlanTier, type PlanTierLimits } from './tier-limits.js';
 import { envBool, envInt, envNameFragment, envOneOf, envStr } from '../utils/env.js';
 
 /**
@@ -18,15 +18,7 @@ import { envBool, envInt, envNameFragment, envOneOf, envStr } from '../utils/env
 export {
   AUTOMATION_CALLS_SIZING, automationCallsFor, DEFAULT_TIER_LIMITS, SEAT_PACK_TIERS, seatRemedy, TEAM_CAPABLE_TIERS, tierAllowsTeams, tierLabel,
 } from './tier-limits.js';
-export type { PlanTierLimits, SeatRemedy } from './tier-limits.js';
-
-/** Available plan tier identifiers.
- *
- * `unlimited` is a special tier: every quota is `-1` (uncapped) and it includes
- * every feature/add-on bundle. It is the DEFAULT when billing is disabled (no
- * metering/enforcement surface exists, so nothing is capped), and it is NEVER
- * shown or selectable when billing is enabled — see `STANDARD_TIERS`. */
-export type PlanTier = 'developer' | 'pro' | 'team' | 'business' | 'enterprise' | 'unlimited';
+export type { PlanTier, PlanTierLimits, SeatRemedy } from './tier-limits.js';
 
 /** Full preset for a single tier (label + limits). */
 export interface PlanTierPreset {
@@ -136,9 +128,8 @@ function tierLimits(tier: PlanTier): PlanTierLimits {
 
 /** All valid tier names (incl. `unlimited`), in ladder order. Used for validation
  *  of a *stored* tier — `unlimited` is a valid value even though it's never
- *  offered for sale. Derived from the code-default limits table, which is the one
- *  place a tier cannot be added without being given numbers. */
-export const VALID_TIERS: readonly PlanTier[] = Object.keys(DEFAULT_TIER_LIMITS) as PlanTier[];
+ *  offered for sale. */
+export const VALID_TIERS: readonly PlanTier[] = PLAN_TIER_IDS;
 
 /**
  * Every tier's preset, keyed off {@link VALID_TIERS} rather than written out

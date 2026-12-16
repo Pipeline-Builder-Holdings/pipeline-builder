@@ -237,7 +237,7 @@ describe('handleNotifyEmail — ecosystem notices (plugin)', () => {
     expect(mockDeliver).not.toHaveBeenCalled();
   });
 
-  it('SECURITY: admits a raw address only on the plugin security notices (N30/N31), never on other events', async () => {
+  it('SECURITY: admits a raw address only on the plugin security notices, never on other events', async () => {
     mockDeliver.mockResolvedValue({ recipientCount: 1, inApp: 0, emailed: 1, suppressed: 0, failed: 0 });
     const address = [{ kind: 'address', email: 'sec@example.com' }];
     const ok = mockRes();

@@ -80,7 +80,7 @@ export interface VersionUsageRef {
  * tombstone check (which precedes the gate, so not even a system admin
  * resurrects one implicitly) and the per-verdict message.
  */
-export function assertMayOverwritePlugin(
+function assertMayOverwritePlugin(
   existing: { visibility: string | null; createdBy: string | null; deletedAt: Date | null },
   userId: string,
   access: WriteAccess,

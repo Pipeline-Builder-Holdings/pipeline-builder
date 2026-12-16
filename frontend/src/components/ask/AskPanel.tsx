@@ -33,16 +33,24 @@ import { useProposalActions } from './useProposalActions';
  * nothing; a drafted proposal is applied only by the reader's own Apply,
  * through the same write routes (and permissions) as the dashboard.
  */
-/**
- * Why-unavailable reasons an AI provider of the reader's choosing gets around
- * (the organization's saved key or their own): only the Platform model is
- * missing. Not `disabled` — the org turned AI off, and the server refuses every
- * key; not `ask-scheduled-off` — Ask itself is outside its window, whatever the key.
- */
-/** Reasons that pass by themselves at a window edge (the notice shows a clock). */
-const TEMPORARY: ReadonlySet<string> = new Set<Extract<AskAvailability, { available: false }>['reason']>(['scheduled-off', 'ask-scheduled-off']);
 
-const PROVIDER_RESCUABLE: ReadonlySet<string> = new Set<Extract<AskAvailability, { available: false }>['reason']>(['own-key-only', 'scheduled-off']);
+type UnavailableReason = Extract<AskAvailability, { available: false }>['reason'];
+
+/**
+ * What each why-unavailable reason allows. `temporary`: it passes by itself at
+ * a window edge (the notice shows a clock). `rescuable`: an AI provider of the
+ * reader's choosing (the organization's saved key or their own) gets around
+ * it, because only the Platform model is missing. Not `disabled` (the org
+ * turned AI off and the server refuses every key), and not `ask-scheduled-off`
+ * or `disabled-by-deployment` (Ask itself is closed, whatever the key).
+ */
+const REASONS = {
+  'own-key-only': { temporary: false, rescuable: true },
+  'scheduled-off': { temporary: true, rescuable: true },
+  'ask-scheduled-off': { temporary: true, rescuable: false },
+  'disabled-by-deployment': { temporary: false, rescuable: false },
+  disabled: { temporary: false, rescuable: false },
+} as const satisfies Record<UnavailableReason, { temporary: boolean; rescuable: boolean }>;
 
 export function AskPanel({ onClose }: { onClose: () => void }) {
   // Committing a proposal calls the SAME create route the dashboard's own button
@@ -62,8 +70,7 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
   // held only for this panel's lifetime — it is what lets "draft me a pipeline
   // for <private repo>" work at all.
   const [repoToken, setRepoToken] = useState('');
-  // Seeded from sessionStorage, so closing the drawer no longer discards the
-  // conversation. The lazy initialiser matters: reading storage on every render
+  // Seeded from sessionStorage, so closing the drawer keeps the conversation. The lazy initialiser matters: reading storage on every render
   // would be wasted work, and this must run before the first paint so the
   // transcript does not flash empty.
   const [messages, setMessages] = useState<ChatMessage[]>(() => loadTranscript<ChatMessage>());
@@ -130,11 +137,10 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
   // unavailable and replace the assistant with a help page — failing CLOSED,
   // which is the opposite of what the probe promises everywhere else.
   const blocked = availability?.available === false ? availability : null;
-  const providerRescuable = blocked !== null && PROVIDER_RESCUABLE.has(blocked.reason);
-  // Ask itself is outside its own window: nothing opens the question box. A turn
-  // already streaming when it closes is left to finish (only Send is blocked).
-  const askClosed = blocked?.reason === 'ask-scheduled-off';
-  const temporary = blocked !== null && TEMPORARY.has(blocked.reason);
+  // A reason this panel does not know (a newer server) is neither: fail safe.
+  const traits = blocked ? REASONS[blocked.reason] as { temporary: boolean; rescuable: boolean } | undefined : undefined;
+  const providerRescuable = traits?.rescuable ?? false;
+  const temporary = traits?.temporary ?? false;
   // A complete BYOK choice (an org-saved key, or one the reader typed — plus a
   // region for Amazon Bedrock) is what gets a turn past an unavailable Platform model.
   const ownProviderReady = ai.ready && ai.currentSource !== 'platform';
@@ -306,9 +312,11 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
   // reader has started (or the transcript was restored); swapping then hid the
   // conversation they were reading. An org with AI off is help-only outright —
   // the server refuses every turn, the reader's own key included.
-  // Ask outside its own window ignores "Use an AI provider" (no key opens it).
+  // "Use an AI provider" counts only while the reason is one a provider gets
+  // around: Ask outside its own window (or turned off) opens for no key. A turn
+  // already streaming when Ask closes is left to finish (only Send is blocked).
   const helpOnly = !askAgentEnabled || ai.aiDisabled
-    || (blocked !== null && messages.length === 0 && !busy && (!byoKey || askClosed));
+    || (blocked !== null && messages.length === 0 && !busy && (!byoKey || !providerRescuable));
   const disabledByOrg = blocked?.reason === 'disabled' || ai.aiDisabled;
 
   // NOT gated on the probe finishing. ASK_AGENT_ENABLED=false is known synchronously

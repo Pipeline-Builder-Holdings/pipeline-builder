@@ -155,7 +155,6 @@ export function complianceApi(core: ApiCore) {
       });
     },
 
-    /** Update a compliance policy */
     /** Update a compliance policy. `expectedUpdatedAt` (the `updatedAt` the edit
      *  was based on) makes it a conditional write: 412 PRECONDITION_FAILED when
      *  the policy changed since. Absent: last write wins. */
@@ -378,7 +377,6 @@ export function complianceApi(core: ApiCore) {
       return core.request<ApiResponse<{ scan: ComplianceScan }>>(`/api/compliance/scans/${encodeURIComponent(id)}`, { signal: opts?.signal });
     },
 
-    /** Trigger a compliance scan */
     /**
      * Start an org-wide scan of `target`. `dryRun` evaluates every entity against
      * the current rules WITHOUT blocking or notifying (recorded as

@@ -3,7 +3,7 @@
 
 /** The views of the in-app catalog and an org's installs: install state, upgrades, notes, the catalog entry. */
 
-import { isoOrNull, compareSemverLenient, parseSemver } from '@pipeline-builder/api-core';
+import { DEFAULT_INSTALL_VERSION_POLICY, isoOrNull, compareSemverLenient, parseSemver } from '@pipeline-builder/api-core';
 import {
   advisoriesCovering,
   installAdmits,
@@ -78,7 +78,7 @@ export function installView(state: OrgListingState, ownOrgId: string) {
     icon: listing.icon ?? null,
     state: listing.state,
     paused: listing.pausedAt !== null,
-    versionPolicy: (row?.versionPolicy ?? 'minor') as InstallVersionPolicy,
+    versionPolicy: (row?.versionPolicy ?? DEFAULT_INSTALL_VERSION_POLICY) as InstallVersionPolicy,
     pinnedVersion: row?.pinnedVersion ?? null,
     resolvedVersion: state.resolved?.version ?? null,
     latestVersion: listing.latestVersion,
@@ -96,7 +96,6 @@ export function installView(state: OrgListingState, ownOrgId: string) {
     ...installNotes(state),
   };
 }
-export type InstallView = ReturnType<typeof installView>;
 
 /**
  * What an install's resolved version carries: the lookup warnings
@@ -178,7 +177,6 @@ export function catalogEntry(caller: Caller, state: OrgListingState, policy: Con
     shadowedBy: shadowed ? { pluginIds: shadowIds } : null,
   };
 }
-export type CatalogEntry = ReturnType<typeof catalogEntry>;
 
 interface ListingStatsSummary {
   rating: { score: number; count: number } | null;

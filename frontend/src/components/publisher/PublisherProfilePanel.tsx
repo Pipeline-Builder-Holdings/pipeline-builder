@@ -19,7 +19,7 @@ import api from '@/lib/api';
 import { ApiError } from '@/lib/api/errors';
 import { formatListingsQuota, isListingsQuotaFull } from '@/lib/ecosystem';
 import type { PublisherContext } from '@/types/ecosystem';
-import { describePublishError } from './publish-errors';
+import { describePublishError, explainPublishError } from './publish-errors';
 
 /** Light client check only — the server validates handles. */
 const HANDLE_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -118,11 +118,7 @@ function CreatePublisherForm({ ctx, canManage, onChanged }: Props) {
           stepUp={false}
           confirmLabel="Submit claim"
           onSubmit={async (reason) => {
-            try {
-              await api.submitPublishRequest({ kind: 'claim', target: { handle: reserved }, reason });
-            } catch (err) {
-              throw new Error(describePublishError(err).message);
-            }
+            await explainPublishError(() => api.submitPublishRequest({ kind: 'claim', target: { handle: reserved }, reason }));
             toast.success('Claim submitted. The ecosystem team will review it.');
             onChanged();
           }}
@@ -207,11 +203,7 @@ export function PublisherProfilePanel({ ctx, canManage, onChanged }: Props) {
   };
 
   const submitRequest = async (fn: () => Promise<unknown>, what: string) => {
-    try {
-      await fn();
-    } catch (err) {
-      throw new Error(describePublishError(err).message);
-    }
+    await explainPublishError(fn);
     toast.success(`${what} requested. The ecosystem team will review it.`);
     onChanged();
   };

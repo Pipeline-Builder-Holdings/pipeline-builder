@@ -129,10 +129,10 @@ export function editTools(deps: AgentToolDeps): ToolSet {
     payload: PayloadSchema;
     label: (current: Record<string, unknown>) => string;
   }): Promise<EditProposal | DeclinedProposal> {
-    const read = await settle(opts.read);
-    if (!read.ok) return declined(opts.kind, `Could not read the current ${opts.kind.replace('-edit', '')}: ${read.reason}`);
-    const current = read.value;
     const noun = opts.kind.replace('-edit', '');
+    const read = await settle(opts.read);
+    if (!read.ok) return declined(opts.kind, `Could not read the current ${noun}: ${read.reason}`);
+    const current = read.value;
 
     // Put the real secrets back where the model left placeholders — before the
     // diff, so an untouched secret is not a change and a placeholder is never

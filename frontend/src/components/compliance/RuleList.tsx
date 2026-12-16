@@ -27,6 +27,7 @@ import { Pagination } from '@/components/ui/Pagination';
 import { RecentlyDeletedPanel } from '@/components/RecentlyDeletedPanel';
 import { ruleFieldLabel } from './ruleFieldLabel';
 import { InheritedBadge, inheritedReason } from './InheritedBadge';
+import { useResetOnChange } from '@/hooks/useResetOnChange';
 
 interface RuleListProps {
   onEdit?: (rule: ComplianceRule) => void;
@@ -58,11 +59,7 @@ export default function RuleList({ onEdit, onCreateNew, onViewHistory }: RuleLis
   // request. (Resetting in an effect first fetched the new filters at the old
   // offset, then again at 0.)
   const filterKey = [targetFilter, severityFilter, scopeFilter, debouncedName, debouncedTag, sortBy, sortOrder].join('\u0000');
-  const [shownFilterKey, setShownFilterKey] = useState(filterKey);
-  if (shownFilterKey !== filterKey) {
-    setShownFilterKey(filterKey);
-    page.reset();
-  }
+  useResetOnChange(filterKey, page.reset);
 
   // Every filter, the sort and the page go to the server, so they apply across
   // ALL of the org's rules rather than just the rows already on screen.

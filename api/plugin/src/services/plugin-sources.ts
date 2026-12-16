@@ -119,7 +119,7 @@ export interface SourceColumns {
 }
 
 /** The columns for a kept source, or the source-less ones (`none`) for null. */
-export function sourceColumns(kept: KeptSource | null, keptAt: Date = new Date()): SourceColumns {
+function sourceColumns(kept: KeptSource | null, keptAt: Date = new Date()): SourceColumns {
   return kept
     ? { sourceKey: kept.key, sourceSha256: kept.sha256, sourceSizeBytes: kept.sizeBytes, sourceKind: 'zip', sourceKeptAt: keptAt }
     : { sourceKey: null, sourceSha256: null, sourceSizeBytes: null, sourceKind: 'none', sourceKeptAt: null };
@@ -157,7 +157,7 @@ async function copyObject(from: { bucket: string; key: string; etag?: string }, 
  * `<orgId>/<pluginId>/<version>/<sha256>.zip`. Throws when it can't (the
  * caller decides — the build tail stores the version source-less and alerts).
  */
-export async function keepPluginSource(input: { orgId: string; pluginId: string; version: string; stagingKey: string }): Promise<KeptSource> {
+async function keepPluginSource(input: { orgId: string; pluginId: string; version: string; stagingKey: string }): Promise<KeptSource> {
   const staged = await hashObject(artifactStorage.PLUGIN_ARTIFACT_BUCKET, input.stagingKey);
   const key = pluginSourceKey(input.orgId, input.pluginId, input.version, staged.sha256);
   await copyObject({ bucket: artifactStorage.PLUGIN_ARTIFACT_BUCKET, key: input.stagingKey, etag: staged.etag }, key);
@@ -297,7 +297,7 @@ export async function fetchPluginSource(row: SourceRow, destPath: string): Promi
  * A kept source whose object is gone: the row becomes source-less and the
  * loss alerts. Best-effort on the row write (logged); the count always lands.
  */
-export async function markPluginSourceMissing(row: SourceRow): Promise<void> {
+async function markPluginSourceMissing(row: SourceRow): Promise<void> {
   incCounter('plugin_source_missing_total', { reason: 'missing' });
   logger.error('Kept source is missing (restored without it?); the version is now source-less, overlay-only', {
     pluginId: row.id ?? null, listingId: row.listingId ?? null, key: row.sourceKey,

@@ -5,34 +5,19 @@ import { orgRoleColor } from '@/lib/org-roles';
 import { Badge, type BadgeColor } from '@/components/ui/Badge';
 import { Checkbox } from '@/components/ui/Checkbox';
 import { RelativeTime } from '@/components/ui/RelativeTime';
-import { type Column } from '@/components/ui/DataTable';
-import type { OrgRole } from '@pipeline-builder/api-core/wire-vocabulary';
+import type { Column } from '@/components/ui/DataTable';
+import type { Invitation, InvitationStatus } from '@/types';
 
-/** One row of the invitations roster, as the list endpoint returns it. */
-export interface InvitationListItem {
-  id: string;
-  email: string;
-  role: OrgRole;
-  /** Roles assigned on acceptance, resolved to names by the listing. */
-  roleNames?: string[];
-  status: 'pending' | 'accepted' | 'expired' | 'revoked';
-  invitedBy: string;
-  inviterName: string;
-  expiresAt: string;
-  createdAt: string;
-}
-
-// `pending` is YELLOW, as it is on every other status surface (MFA resets,
-// publish requests, compliance scans and exemptions): it means "waiting on
-// someone", which is what the yellow token says. It was blue only here.
-/** Keyed off the row's own `status` union, so a status added to it is a compile
- *  error here rather than a row that falls through to the grey default. */
-const STATUS_BADGE_COLOR: Record<InvitationListItem['status'], BadgeColor> = {
-  pending: 'yellow',
-  accepted: 'green',
-  expired: 'gray',
-  revoked: 'red',
-};
+/**
+ * Each invitation status: the filter's label and the badge colour. `pending` is
+ * YELLOW, as on every other status surface: it means "waiting on someone".
+ */
+export const INVITATION_STATUS_META = {
+  pending: { label: 'Pending', color: 'yellow' },
+  accepted: { label: 'Accepted', color: 'green' },
+  expired: { label: 'Expired', color: 'gray' },
+  revoked: { label: 'Revoked', color: 'red' },
+} as const satisfies Record<InvitationStatus, { label: string; color: BadgeColor }>;
 
 interface BuildInvitationColumnsOptions {
   /** Read-only-aware `can('invitations:manage')` — gates the selection
@@ -45,18 +30,11 @@ interface BuildInvitationColumnsOptions {
   allPendingSelected: boolean;
   toggleSelected: (id: string) => void;
   toggleSelectAllPending: () => void;
-  onResend: (inv: InvitationListItem) => void;
-  onRevoke: (inv: InvitationListItem) => void;
+  onResend: (inv: Invitation) => void;
+  onRevoke: (inv: Invitation) => void;
 }
 
-/**
- * Builds the Invitations roster DataTable columns.
- *
- * A pure helper so the page reads as orchestration, matching
- * `buildMemberColumns` — the two rosters are the same shape of surface, and the
- * page had 76 lines of column definition inline between its handlers and its
- * render.
- */
+/** Builds the Invitations roster DataTable columns (the counterpart of `buildMemberColumns`). */
 export function buildInvitationColumns({
   canManageInvitations,
   resendLoadingId,
@@ -66,7 +44,7 @@ export function buildInvitationColumns({
   toggleSelectAllPending,
   onResend,
   onRevoke,
-}: BuildInvitationColumnsOptions): Column<InvitationListItem>[] {
+}: BuildInvitationColumnsOptions): Column<Invitation>[] {
   return [
     ...(canManageInvitations ? [{
       id: 'select',
@@ -82,7 +60,7 @@ export function buildInvitationColumns({
       ),
       headerClassName: 'w-10',
       cellClassName: 'w-10',
-      render: (inv: InvitationListItem) => inv.status === 'pending' ? (
+      render: (inv: Invitation) => inv.status === 'pending' ? (
         <Checkbox
           aria-label={`Select invitation for ${inv.email}`}
           checked={selectedIds.has(inv.id)}
@@ -90,11 +68,9 @@ export function buildInvitationColumns({
           className="h-4 w-4 cursor-pointer"
         />
       ) : null,
-    } as Column<InvitationListItem>] : []),
-    // NOTE: no `sortValue` on these columns. The list is server-paginated and
-    // the invitations list endpoint has no sort param, so a client sort would
-    // only reorder the current page — misleading. Sort affordance intentionally
-    // dropped until/unless the backend supports it.
+    } as Column<Invitation>] : []),
+    // No `sortValue` on these columns: the list is server-paginated and the
+    // endpoint has no sort param, so a client sort would only reorder one page.
     {
       id: 'email',
       header: 'Email',
@@ -103,14 +79,7 @@ export function buildInvitationColumns({
     {
       id: 'role',
       header: 'Grants',
-      /**
-       * The coarse role AND the Roles the invitation will assign on acceptance.
-       *
-       * An invitation can carry Roles now, and the queue showed only the coarse
-       * word — so a reviewer could not tell that accepting this one also confers
-       * `Security Officer`. "What will this actually grant?" is the question a
-       * pending-invitation list exists to answer.
-       */
+      /** The coarse role AND the Roles the invitation assigns on acceptance: what accepting it grants. */
       render: (inv) => (
         <span className="inline-flex flex-wrap items-center gap-1">
           <Badge color={orgRoleColor(inv.role)}>{inv.role}</Badge>
@@ -123,7 +92,7 @@ export function buildInvitationColumns({
     {
       id: 'status',
       header: 'Status',
-      render: (inv) => <Badge color={STATUS_BADGE_COLOR[inv.status] || 'gray'}>{inv.status}</Badge>,
+      render: (inv) => <Badge color={INVITATION_STATUS_META[inv.status]?.color ?? 'gray'}>{inv.status}</Badge>,
     },
     {
       id: 'invitedBy',

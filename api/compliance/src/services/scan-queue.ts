@@ -13,9 +13,9 @@ type ScanRow = typeof schema.complianceScan.$inferSelect;
  * returned with `created: false`.
  *
  * A RULE-CHANGE scan folds into a pending scan only. A running scan loaded its
- * rules when it reached the target, before this change, so folding into it left
- * the change unevaluated until some later scan happened to run — a new blocking
- * rule could sit unscanned for a whole schedule interval. The scheduler runs
+ * rules when it reached the target, before this change, so folding into it would
+ * leave the change unevaluated until some later scan happened to run — a new
+ * blocking rule could sit unscanned for a whole schedule interval. The scheduler runs
  * pending scans one after another, so the queued one starts once the running one
  * ends.
  *

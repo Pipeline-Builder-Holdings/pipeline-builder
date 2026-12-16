@@ -6,6 +6,7 @@ import Link from 'next/link';
 import type { AskSource } from '@/lib/api/domains/ask';
 import { HELP_TOPIC_BY_DOC } from '@/lib/help/generated/doc-map';
 import { DOCS_SITE_URL } from '@/lib/public-directory/links';
+import { helpTopicHref } from '@/components/help/section-anchor';
 
 /** The anchor part of a chunk url (`docs/x#anchor` → `anchor`), or ''. */
 function anchorOf(url: string): string {
@@ -23,16 +24,6 @@ export function docsSiteHref(url: string): string {
   const path = i < 0 ? url : url.slice(0, i);
   const anchor = i < 0 ? '' : url.slice(i);
   return `${DOCS_SITE_URL}/${path}${path.endsWith('/') ? '' : '.html'}${anchor}`;
-}
-
-/**
- * The in-app Help link for a topic: `#topic-<id>`, plus `/<section>` for the
- * cited section. The Help page scrolls to that section when the topic has it
- * and to the topic otherwise, so an anchor the topic does not carry costs
- * nothing.
- */
-function helpTopicHref(topicId: string, anchor: string): string {
-  return `/dashboard/help#topic-${topicId}${anchor ? `/${anchor}` : ''}`;
 }
 
 /**

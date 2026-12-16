@@ -14,6 +14,17 @@ import { isFailOnlyCategory, STEP_EXEMPTION_UNTIL_ENV, type PluginFailureBehavio
 import { CDK_METADATA_PREFIX, type MetaDataType } from './pipeline-types.js';
 
 /**
+ * THE way to read a boolean metadata value. `MetaDataType` admits strings, and
+ * pipeline.json / API / CLI bodies routinely carry `"false"`, which plain
+ * truthiness reads as enabled, so every boolean key goes through this.
+ */
+export function isTrue(value: unknown): boolean {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'string') return value.toLowerCase() === 'true';
+  return false;
+}
+
+/**
  * Merge multiple metadata objects into one. Later sources override earlier ones.
  */
 export function merge(...sources: Array<Partial<MetaDataType>>): MetaDataType {

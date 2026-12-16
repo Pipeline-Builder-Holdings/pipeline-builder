@@ -3,7 +3,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { Permission } from '@pipeline-builder/api-core/permissions';
-import { PUBLISH_REQUEST_KINDS } from '@pipeline-builder/api-core/wire-vocabulary';
+import { PUBLISH_REQUEST_KINDS, PUBLISH_REQUEST_LANES } from '@pipeline-builder/api-core/wire-vocabulary';
 import { ArrowLeft, BookOpen, Check, CheckCheck, Inbox, ShieldAlert, X } from 'lucide-react';
 import { Badge, SpecBadge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
@@ -26,7 +26,7 @@ import {
 } from '@/lib/ecosystem';
 import type { DecisionResponse, EcosystemOverview, PublishRequestKind, PublishRequestLane, QueueItem, QueueStatusFilter } from '@/types/ecosystem';
 import { EcosystemActionDialog } from './EcosystemActionDialog';
-import { ApproverStandingNotice, VerifiedEligibilityChecks } from './EcosystemEligibility';
+import { APPROVER_ROLE, ApproverStandingNotice, VerifiedEligibilityChecks } from './EcosystemEligibility';
 import { ReviewDiffView } from './ReviewDiffView';
 import { ClaimEmailMatchNotice, SubmissionReviewSection } from './SubmissionReviewSection';
 
@@ -41,6 +41,14 @@ interface Props {
    */
   holds: (permission: Permission) => boolean;
 }
+
+const LANE_LABELS = { standard: 'Standard', security: 'Security' } as const satisfies Record<PublishRequestLane, string>;
+
+const BOOTSTRAP_STATE_LABELS = {
+  open: 'open',
+  closed: 'closed',
+  never_opened: 'never opened',
+} as const satisfies Record<EcosystemOverview['bootstrap']['state'], string>;
 
 const STATUS_OPTIONS: ReadonlyArray<{ value: QueueStatusFilter; label: string }> = [
   { value: 'open', label: 'Open' },
@@ -79,10 +87,8 @@ function formatAge(hours: number): string {
 /** The queue overview: approver headroom, pending counts, bootstrap and Official auto-approval state. */
 function OverviewHeader({ overview }: { overview: EcosystemOverview }) {
   const moderate = overview.approvers.moderate;
-  // The server returns BOTH standings; only `moderate` was ever read. A
-  // `publishers:verify` shortage stalls two-person Verified and unsuspend
-  // approvals exactly as a `plugins:moderate` shortage stalls the queue, and it
-  // was the one nobody could see.
+  // A `publishers:verify` shortage stalls two-person Verified and unsuspend
+  // approvals exactly as a `plugins:moderate` shortage stalls the queue.
   const verify = overview.approvers.verify;
   const managers = moderate.count?.holders ?? null;
   const resignPending = overview.resignJobs?.length ?? 0;
@@ -91,11 +97,9 @@ function OverviewHeader({ overview }: { overview: EcosystemOverview }) {
     { label: 'Standard lane', value: overview.pending.standard },
     { label: 'Security lane', value: overview.pending.security, tone: overview.pending.security > 0 ? 'danger' : undefined },
     { label: 'Awaiting second approval', value: overview.pending.secondApproval },
-    // COUNTS FOUR KINDS, and the list below it shows one. `pending.verify` is
-    // the server's count over VERIFY_REQUEST_KINDS — transfer, claim,
-    // profile_change, verify — while the Verified-applications list fetches
-    // `kind: 'verify'` alone. "Verification: 7" beside a list of 2 was not a
-    // bug in either number; nothing said they were counting different things.
+    // COUNTS FOUR KINDS: `pending.verify` is the server's count over
+    // VERIFY_REQUEST_KINDS (transfer, claim, profile_change, verify), while the
+    // Verified-applications list fetches `kind: 'verify'` alone.
     { label: 'Verification queue', value: overview.pending.verify },
   ];
   return (
@@ -114,7 +118,7 @@ function OverviewHeader({ overview }: { overview: EcosystemOverview }) {
         <span>
           Bootstrap exception:{' '}
           <span className="font-medium text-fg">
-            {overview.bootstrap.state === 'open' ? 'open' : overview.bootstrap.state === 'closed' ? 'closed' : 'never opened'}
+            {BOOTSTRAP_STATE_LABELS[overview.bootstrap.state]}
           </span>
           {overview.bootstrap.reason && <> ({overview.bootstrap.reason})</>}
           {overview.bootstrap.approved != null && <>, {overview.bootstrap.approved} approved under it</>}
@@ -180,6 +184,7 @@ export function QueueItemDetail({ id, can, holds, onBack, onDecided, backLabel =
   const open = item.status === 'pending' || item.status === 'pending_second_approval';
   const blocked = item.conflictOfInterest;
   const blockedTitle = blocked ? item.conflictReason ?? 'You may not decide this request.' : undefined;
+  const approverRole = APPROVER_ROLE[item.requiredPermission].holder;
 
   const decide = async (kind: Decision, text: string, token?: string) => {
     if (kind === 'reject') {
@@ -233,14 +238,14 @@ export function QueueItemDetail({ id, can, holds, onBack, onDecided, backLabel =
         <div className="space-y-2 rounded-lg border border-default p-3" data-testid="queue-decision">
           {blocked && (
             <Callout variant="warning" icon={ShieldAlert} title="You can't decide this request">
-              {item.conflictReason ?? 'Separation of duties: another Ecosystem Manager must decide it.'}
+              {item.conflictReason ?? `Separation of duties: another ${approverRole} must decide it.`}
             </Callout>
           )}
           <ApproverStandingNotice standing={approvers} scope="request" requiresTwoPerson={item.requiresTwoPerson} />
           {item.requiresTwoPerson && (
             <p className="text-xs text-fg-muted" data-testid="two-person-note">
               {item.status === 'pending'
-                ? 'Two-person approval: your approval moves it to "Awaiting second approval"; a different Ecosystem Manager or a superadmin must confirm before it takes effect.'
+                ? `Two-person approval: your approval moves it to "Awaiting second approval"; a different ${approverRole} or a superadmin must confirm before it takes effect.`
                 : `First approved${item.firstApprovedBy ? ` by ${item.firstApprovedBy}` : ''}. A second, different approver completes it.`}
             </p>
           )}
@@ -401,8 +406,7 @@ export function PublishQueuePanel({ can, holds }: Props) {
               <FormField label="Lane" className="min-w-[10rem]">
                 <Select value={lane} onChange={(e) => setLane(e.target.value as PublishRequestLane | '')}>
                   <option value="">Both lanes</option>
-                  <option value="security">Security</option>
-                  <option value="standard">Standard</option>
+                  {PUBLISH_REQUEST_LANES.map((l) => <option key={l} value={l}>{LANE_LABELS[l]}</option>)}
                 </Select>
               </FormField>
             </div>

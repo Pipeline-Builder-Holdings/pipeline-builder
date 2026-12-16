@@ -13,14 +13,14 @@ import { runnerDeps, type RunnerDeps } from './deps.js';
 import {
   discoverRunner, eligibleRunners, enqueueRun, linkedRunner, RunnerRouteError, runnersUnavailable, RUNNERS_UNAVAILABLE_MESSAGES, type EligibleRunner, type QueuedRun, type RouteInput,
 } from './routing.js';
+import { UUID } from '../helpers/patterns.js';
 import { pipelineService } from '../services/pipeline-service.js';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** A stop's execution id: a CodePipeline execution id, within the run-request column (varchar(100)). */
 const EXECUTION_ID = /^[A-Za-z0-9_-]{1,100}$/;
 
 /** 409 RUNNERS_UNAVAILABLE unless the deployment can sign and deliver right now. */
-export async function assertRunnersAvailable(deps: RunnerDeps): Promise<void> {
+async function assertRunnersAvailable(deps: RunnerDeps): Promise<void> {
   const state = await deps.runnersAvailable();
   if (state.available) return;
   throw runnersUnavailable(state.reason && Object.hasOwn(RUNNERS_UNAVAILABLE_MESSAGES, state.reason) ? state.reason : 'paused');

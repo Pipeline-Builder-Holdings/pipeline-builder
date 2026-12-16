@@ -1,25 +1,9 @@
-import Link from 'next/link';
 import { GitBranch } from 'lucide-react';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Card } from '@/components/ui/Card';
-import { fmtDate, ReportEmpty, SectionHeading, TwoColumnSkeleton, ExportCSVButton } from './ReportHelpers';
+import { fmtDate, PipelineLink, ReportEmpty, SectionHeading, TwoColumnSkeleton, ExportCSVButton } from './ReportHelpers';
 import { MAX_LIST_ROWS } from './constants';
 import type { StageFailure, ActionFailure, ErrorEntry } from './types';
-import { pipelineRunsHref } from './report-copy';
-
-/**
- * The pipeline a failure row belongs to, linking to that pipeline's Runs tab
- * (the executions page takes no filter params, so the Runs tab is where a
- * reader finds the failing runs). Rows are grouped per (pipeline, stage), so a
- * stage name alone no longer says where to look.
- */
-function PipelineLink({ id, name }: { id: string; name: string | null }) {
-  return (
-    <Link href={pipelineRunsHref(id)} className="text-xs text-fg-subtle hover:text-brand hover:underline truncate" title="Open this pipeline's runs">
-      {name || id}
-    </Link>
-  );
-}
 
 interface PipelineFailuresProps {
   loading: boolean;

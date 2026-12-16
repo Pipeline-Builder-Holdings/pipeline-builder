@@ -10,15 +10,16 @@
 
 import {
   organizationNameSegment,
-  pipelineDescriptionError,
+  PIPELINE_DESCRIPTION_MAX,
+  PIPELINE_KEYWORD_MAX_LENGTH,
+  PIPELINE_KEYWORDS_MAX,
   pipelineIdentityIsLossy,
-  pipelineKeywordsError,
   pipelineNameError,
   pipelineNameSegment,
   projectNameError,
 } from '@pipeline-builder/api-core/pipeline-naming';
 
-export { PIPELINE_DESCRIPTION_MAX } from '@pipeline-builder/api-core/pipeline-naming';
+export { PIPELINE_DESCRIPTION_MAX };
 
 /** A `{{ … }}` template: the server checks the value it resolves to, not the template. */
 const isTemplated = (value: string) => value.includes('{{');
@@ -36,12 +37,18 @@ export function projectFieldError(project: string, organization: string | null):
 
 /** Why the description field's value would be refused by the pipeline service, or null. */
 export function descriptionFieldError(description: string): string | null {
-  return pipelineDescriptionError(description.trim());
+  const value = description.trim();
+  return value.length > PIPELINE_DESCRIPTION_MAX
+    ? `Description must be at most ${PIPELINE_DESCRIPTION_MAX} characters (it is ${value.length}).`
+    : null;
 }
 
 /** Why the comma-separated keywords field would be refused by the pipeline service, or null. */
 export function keywordsFieldError(keywords: string): string | null {
-  return pipelineKeywordsError(keywords.split(',').map((k) => k.trim()).filter(Boolean));
+  const list = keywords.split(',').map((k) => k.trim()).filter(Boolean);
+  if (list.length > PIPELINE_KEYWORDS_MAX) return `At most ${PIPELINE_KEYWORDS_MAX} keywords (there are ${list.length}).`;
+  const long = list.find((k) => k.length > PIPELINE_KEYWORD_MAX_LENGTH);
+  return long !== undefined ? `Each keyword must be at most ${PIPELINE_KEYWORD_MAX_LENGTH} characters ("${long.slice(0, 20)}…" is ${long.length}).` : null;
 }
 
 /** Why a typed pipeline name cannot be used, or null (empty = derived by the server). */

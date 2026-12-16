@@ -16,8 +16,7 @@
  * `offersEnabled` off in quota, the same switch the settings card flips.
  */
 
-import { createHash, randomBytes } from 'node:crypto';
-import { createLogger, emitCounter, getServiceAuthHeader } from '@pipeline-builder/api-core';
+import { createLogger, emitCounter, errorMessage, getServiceAuthHeader, hashToken, mintHashedToken } from '@pipeline-builder/api-core';
 import { config } from '../config.js';
 import { optOutOfOffers } from './downstream-client.js';
 import { Offer } from '../models/offer.js';
@@ -25,23 +24,14 @@ import { Offer } from '../models/offer.js';
 const logger = createLogger('offers-unsubscribe');
 
 /** How long an emailed unsubscribe link keeps working. Well past the offer's own life. */
-export const UNSUBSCRIBE_TOKEN_TTL_DAYS = 90;
+const UNSUBSCRIBE_TOKEN_TTL_DAYS = 90;
 
-/** The shape a token must have before it is looked up (32 random bytes, base64url). */
-export const UNSUBSCRIBE_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
-
-export function hashUnsubscribeToken(token: string): string {
-  return createHash('sha256').update(token).digest('hex');
-}
-
-/** A fresh token, its hash for the row, and when it expires. */
+/**
+ * A fresh token, its hash for the row, and when it expires. The endpoint
+ * checks a token against api-core's `HASHED_TOKEN_PATTERN` before redeeming it.
+ */
 export function mintUnsubscribeToken(now: Date = new Date()): { token: string; hash: string; expiresAt: Date } {
-  const token = randomBytes(32).toString('base64url');
-  return {
-    token,
-    hash: hashUnsubscribeToken(token),
-    expiresAt: new Date(now.getTime() + UNSUBSCRIBE_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000),
-  };
+  return mintHashedToken(UNSUBSCRIBE_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000, now);
 }
 
 /**
@@ -63,7 +53,7 @@ export function offerUnsubscribeUrl(token: string): string | null {
 export async function redeemUnsubscribeToken(token: string, now: Date = new Date()): Promise<'done' | 'unknown' | 'failed'> {
   try {
     const offer = await Offer.findOne({
-      unsubscribeTokenHash: hashUnsubscribeToken(token),
+      unsubscribeTokenHash: hashToken(token),
       unsubscribeExpiresAt: { $gt: now },
     }).select({ orgId: 1 }).lean();
     if (!offer) {
@@ -77,7 +67,7 @@ export async function redeemUnsubscribeToken(token: string, now: Date = new Date
     emitCounter('billing_offer_unsubscribes_total', { outcome: ok ? 'done' : 'failed' });
     return ok ? 'done' : 'failed';
   } catch (err) {
-    logger.warn('Offer unsubscribe failed', { error: err instanceof Error ? err.message : String(err) });
+    logger.warn('Offer unsubscribe failed', { error: errorMessage(err) });
     emitCounter('billing_offer_unsubscribes_total', { outcome: 'failed' });
     return 'failed';
   }

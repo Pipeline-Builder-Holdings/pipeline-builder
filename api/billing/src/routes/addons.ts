@@ -552,7 +552,7 @@ export function createAddonRoutes(): Router {
     // settle. Matters most on the free (developer) tier, which may have no card
     // yet. Providers that don't manage cards (stub) expose no check → allowed.
     const currentQty = current.find((a) => a.bundleId === bundleId)?.quantity ?? 0;
-    const unitPrice = subscription.interval === 'annual' ? bundle.prices.annual : bundle.prices.monthly;
+    const unitPrice = priceForInterval(bundle.prices, subscription.interval);
     if (qty > currentQty && unitPrice > 0) {
       const provider = getPaymentProvider();
       const chargeable = provider.hasPaymentMethod
@@ -656,9 +656,9 @@ export function createAddonRoutes(): Router {
     const bundles = getBundleCatalog();
     const current = (subscription.addons ?? []) as Addon[];
     let next = current;
-    // The quantity each item will actually HOLD (a boolean bundle is always 1),
-    // which is what the payment gate below must compare against.
-    const appliedQty = new Map<string, number>();
+    // The quantity each item will actually HOLD (a boolean bundle is always 1)
+    // and its unit price, which is what the payment gate below compares against.
+    const applied = new Map<string, { qty: number; unitPrice: number }>();
     for (const item of items) {
       const resolved = resolvePurchasableBundle(bundles, item.bundleId, plan.tier);
       if ('error' in resolved) return sendError(res, 400, resolved.error, ErrorCode.VALIDATION_ERROR);
@@ -666,7 +666,7 @@ export function createAddonRoutes(): Router {
       const qty = bundle.stackable ? Math.max(1, Math.trunc(item.quantity)) : 1;
       const capError = bundleQuantityCapError(bundle, qty);
       if (capError) return sendError(res, 400, capError, ErrorCode.VALIDATION_ERROR);
-      appliedQty.set(item.bundleId, qty);
+      applied.set(item.bundleId, { qty, unitPrice: priceForInterval(bundle.prices, subscription.interval) });
       next = applyAddon(next, item.bundleId, qty);
     }
 
@@ -686,14 +686,10 @@ export function createAddonRoutes(): Router {
     // The payment gate, once, on whether the basket costs anything MORE than
     // what is held today. A basket of eight free bundles needs no card; a basket
     // with one paid increase does.
-    const priceOf = (bundleId: string) => {
-      const b = bundles.find((x) => x.id === bundleId);
-      if (!b) return 0;
-      return subscription.interval === 'annual' ? b.prices.annual : b.prices.monthly;
-    };
+    const heldQty = new Map(current.map((a) => [a.bundleId, a.quantity]));
     const paidIncreases = items.filter((i) => {
-      const held = current.find((a) => a.bundleId === i.bundleId)?.quantity ?? 0;
-      return (appliedQty.get(i.bundleId) ?? 0) > held && priceOf(i.bundleId) > 0;
+      const a = applied.get(i.bundleId);
+      return !!a && a.qty > (heldQty.get(i.bundleId) ?? 0) && a.unitPrice > 0;
     });
     if (paidIncreases.length > 0) {
       const provider = getPaymentProvider();

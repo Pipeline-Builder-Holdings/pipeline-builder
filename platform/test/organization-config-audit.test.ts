@@ -185,19 +185,19 @@ describe('updateOrgAIConfig audit — admin.org.ai-config.update', () => {
     await (updateOrgAIConfig as any)(req, mockRes());
     const call = mockAudit.mock.calls.find((c) => c[1] === 'admin.org.ai-config.update')!;
     expect((call[2] as { details: unknown }).details).toMatchObject({ aiEnabled: { before: true, after: false } });
-    // The before/after come from the write itself: no separate pre-read (PLAT-10).
+    // The before/after come from the write itself: no separate pre-read.
     expect(mockGetAIConfig).not.toHaveBeenCalled();
-    // The actor is recorded with the key slots it saves (PLAT-11).
+    // The actor is recorded with the key slots it saves.
     expect(mockUpdateAIConfig).toHaveBeenCalledWith('org-acme', { aiEnabled: false }, 'admin-1');
   });
 
-  it('publishes the change to every AI service cache after a successful save (PLAT-5)', async () => {
+  it('publishes the change to every AI service cache after a successful save', async () => {
     mockUpdateAIConfig.mockResolvedValue(updated());
     await (updateOrgAIConfig as any)({ user: { sub: 'admin-1', organizationId: 'org-acme' }, body: { openai: null } }, mockRes());
     expect(mockPublishAIChange).toHaveBeenCalledWith('org-acme');
   });
 
-  it('400s an unknown top-level field, naming it, before any write (PLAT-9)', async () => {
+  it('400s an unknown top-level field, naming it, before any write', async () => {
     for (const body of [{ amazon_bedrock: 'x' }, { Anthropic: 'x' }, { region: 'us-east-1' }]) {
       const res = mockRes();
       await (updateOrgAIConfig as any)({ user: { sub: 'admin-1', organizationId: 'org-acme' }, body }, res);

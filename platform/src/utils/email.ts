@@ -7,7 +7,7 @@ import nodemailer, { type Transporter } from 'nodemailer';
 import { invitationTemplate, invitationAcceptedTemplate, addedToOrganizationTemplate, htmlEscape } from './email-templates.js';
 import { config } from '../config/index.js';
 import type { InvitationType } from '../constants/vocabulary.js';
-import { incCounter } from '../observability/metrics.js';
+import { countBestEffort } from '../observability/count.js';
 import type { OAuthProviderName } from '../types/oauth-provider.js';
 
 const logger = createLogger('email-service');
@@ -21,11 +21,7 @@ function sendTimeoutMs(): number {
 
 /** Count one send outcome — never at the cost of the send (no registry in a script/test). */
 function countSend(transport: string, outcome: 'success' | 'failure' | 'skipped'): void {
-  try {
-    incCounter(EMAIL_SEND_METRIC, { transport, outcome });
-  } catch {
-    // No registry — nothing to count into.
-  }
+  countBestEffort(EMAIL_SEND_METRIC, { transport, outcome });
 }
 
 export interface EmailOptions {

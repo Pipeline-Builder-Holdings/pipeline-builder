@@ -3,14 +3,14 @@
 
 import { useObservabilityLogs } from '@/hooks/useObservabilityLogs';
 import type { DataSeries } from '@/types/observability';
-import { Panel } from './Panel';
+import { Panel, type PanelSpan } from './Panel';
 import { cyclic } from '@/lib/arrays';
 import { CHART_BOX, SERIES_COLORS } from './_chartUtils';
 
 interface StackedBarPanelProps {
   queryKey: string;
   title: string;
-  span?: 3 | 4 | 6 | 8 | 9 | 12;
+  span?: PanelSpan;
   /** Label-set key used to color/stack series (default: 'event'). */
   groupBy?: string;
 }
@@ -32,6 +32,8 @@ export function StackedBarPanel({ queryKey, title, span = 12, groupBy = 'event' 
     return <Panel title={title} span={span} loading={loading} error={error} empty={empty}>{null}</Panel>;
   }
 
+  const labels = series.map((s, i) => s.labels[groupBy] ?? `series ${i + 1}`);
+
   // Collect all unique timestamps, then sum each series at each timestamp.
   const timesSet = new Set<number>();
   for (const s of series) for (const p of s.values) timesSet.add(p.time);
@@ -39,7 +41,7 @@ export function StackedBarPanel({ queryKey, title, span = 12, groupBy = 'event' 
   const seriesByTime: Map<number, Array<{ label: string; color: string; value: number }>> = new Map();
   for (const t of times) seriesByTime.set(t, []);
   series.forEach((s, i) => {
-    const label = s.labels[groupBy] ?? `series ${i + 1}`;
+    const label = labels[i]!;
     const color = cyclic(SERIES_COLORS, i);
     const map = new Map(s.values.map((p) => [p.time, parseFloat(p.value)]));
     for (const [t, stack] of seriesByTime) {
@@ -63,7 +65,7 @@ export function StackedBarPanel({ queryKey, title, span = 12, groupBy = 'event' 
   // Per-series totals over the window — the summary a sighted reader takes from
   // the stack heights, and the only form a screen reader can get it in.
   const totals = series.map((s, i) => ({
-    label: s.labels[groupBy] ?? `series ${i + 1}`,
+    label: labels[i]!,
     total: s.values.reduce((acc, p) => acc + (parseFloat(p.value) || 0), 0),
   }));
 
@@ -115,7 +117,7 @@ export function StackedBarPanel({ queryKey, title, span = 12, groupBy = 'event' 
         {series.map((s, i) => (
           <span key={i} className="inline-flex items-center gap-1.5">
             <span className="w-3 h-3 rounded-sm" style={{ backgroundColor: cyclic(SERIES_COLORS, i) }} />
-            {s.labels[groupBy] ?? `series ${i + 1}`}
+            {labels[i]}
           </span>
         ))}
       </div>

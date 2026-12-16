@@ -15,7 +15,7 @@ export interface AiRequestLabels {
   keySource?: string;
 }
 
-/** Token counts, as every AI call reports them. */
+/** Token counts, as every AI call reports them (ai-core `AITokenUsage`). */
 export interface AiRequestTokens {
   inputTokens: number;
   outputTokens: number;

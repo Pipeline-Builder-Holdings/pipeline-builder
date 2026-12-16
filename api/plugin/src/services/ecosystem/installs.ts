@@ -57,7 +57,7 @@ import { listingTargets, notifyWithdrawal, withdrawalImpact } from '../version-w
 
 
 /** The resolution scope of a caller: its org, and (for a team) the root org. */
-export function scopeOf(caller: Pick<Caller, 'orgId' | 'parentOrgId'>): ResolutionScope {
+function scopeOf(caller: Pick<Caller, 'orgId' | 'parentOrgId'>): ResolutionScope {
   return { orgId: caller.orgId, ...(caller.parentOrgId ? { rootOrgId: caller.parentOrgId } : {}) };
 }
 
@@ -71,7 +71,7 @@ export function codeOf(refusal: Pick<ResolutionRefusal, 'code'>): ErrorCode {
 }
 
 /** Throw a resolver refusal as an {@link EcosystemError} (its `reason` in `details`). */
-export function refuse(refusal: ResolutionRefusal): never {
+function refuse(refusal: ResolutionRefusal): never {
   throw new EcosystemError(codeOf(refusal), refusal.message, { reason: refusal.reason, ...(refusal.details ?? {}) });
 }
 

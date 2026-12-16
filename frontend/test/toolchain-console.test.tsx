@@ -468,6 +468,7 @@ describe('Toolchain console: Set as default', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Set as default 1.4.1' }));
     await within(stepUp()).findByTestId('toolchain-guards');
     expect(screen.getByTestId('step-up-blocked')).toHaveTextContent('The canary gate has not passed: give an override reason.');
+    expect(screen.getByLabelText('Override reason')).toHaveAttribute('maxLength', '1000');
     fireEvent.change(screen.getByLabelText('Override reason'), { target: { value: '   ' } });
     expect(within(stepUp()).getByRole('button', { name: 'Confirm identity' })).toBeDisabled();
     fireEvent.change(screen.getByLabelText('Override reason'), { target: { value: 'canary too small' } });
@@ -607,6 +608,15 @@ describe('Toolchain console: Yank, Adoption, Affected, History, Cleanup', () => 
     confirmStepUp();
     await waitFor(() => expect(fns.yankToolchainRelease).toHaveBeenCalledWith('1.4.2', 'synth crashes on cdk-assets 3.1', 'step-up-token'));
     expect(await screen.findByTestId('toolchain-yank-result')).toHaveTextContent('The platform default was restored to 1.4.1.');
+  });
+
+  it('caps the yank reason at the server limit (1000), and the notes at 20000', async () => {
+    await renderConsole();
+    fireEvent.click(screen.getByRole('button', { name: 'Yank 1.4.2' }));
+    expect(screen.getByLabelText('Yank reason')).toHaveAttribute('maxLength', '1000');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel step-up' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit notes 1.4.2' }));
+    expect(screen.getByLabelText('Release notes')).toHaveAttribute('maxLength', '20000');
   });
 
   it('adoption shows counts by resolvedVia and per org, and exports CSV', async () => {

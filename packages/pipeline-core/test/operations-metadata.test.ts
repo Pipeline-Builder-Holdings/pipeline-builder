@@ -28,6 +28,8 @@ describe('scheduleExpressionProblem', () => {
     ['cron(0 12 * * * *)', /"\?"/],
     ['cron(0 12 ? * ? *)', /only one/],
     ['cron(61 12 * * ? *)', /outside 0-59/],
+    ['cron(70/70 * * * ? *)', /outside 0-59/],
+    ['cron(5/5 25 * * ? *)', /outside 0-23/],
     ['0 12 * * ?', /not a schedule expression/],
   ])('refuses %s', (e, why) => {
     expect(scheduleExpressionProblem(e)).toMatch(why);

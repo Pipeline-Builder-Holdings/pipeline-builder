@@ -10,10 +10,11 @@
  */
 
 import crypto from 'crypto';
+import { hashToken } from '@pipeline-builder/api-core';
 
 /** SHA-256 (hex) of a plaintext invitation token. */
 export function hashInvitationToken(token: string): string {
-  return crypto.createHash('sha256').update(token).digest('hex');
+  return hashToken(token);
 }
 
 /** A fresh invitation token: the plaintext for the link and the hash to store. */

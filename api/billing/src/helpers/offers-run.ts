@@ -51,6 +51,7 @@ import { getBillingConfig } from '../config/billing-config.js';
 import { config } from '../config.js';
 import type { Addon } from './addon-catalog.js';
 import { getBundleCatalog } from './billing-helpers.js';
+import { priceForInterval } from './combo-pricing.js';
 import { evaluateCrossover } from './crossover.js';
 import { fetchFrustrationSignal, fetchUsageProfile } from './downstream-client.js';
 import {
@@ -69,7 +70,7 @@ import { PRESSURE_RATIO, type ProfileLike } from './offers-rules.js';
 import { mintUnsubscribeToken, offerUnsubscribeUrl } from './offers-unsubscribe.js';
 import { ENTITLED_SUBSCRIPTION_STATUSES } from './subscription-status.js';
 import { OfferExclusion } from '../models/offer-exclusion.js';
-import { Offer, type OfferSignal } from '../models/offer.js';
+import { Offer, type OfferSignal, type OfferSource } from '../models/offer.js';
 import { Subscription, type SubscriptionDocument } from '../models/subscription.js';
 import { UsageProfile } from '../models/usage-profile.js';
 
@@ -266,7 +267,7 @@ export async function runForAccount(
    * matters", so a hand-triggered offer must never be counted as the agent's in
    * the outcome log or in the lift comparison.
    */
-  source: 'agent' | 'manual' = 'agent',
+  source: OfferSource = 'agent',
   /**
    * WHO decided. The cycle leaves this alone and the agent's own actor id
    * is used; the operator trigger passes the person who asked.
@@ -519,7 +520,7 @@ export function emailFactsFor(input: {
     pressure,
     pack: {
       name: pack.name,
-      priceCents: input.interval === 'annual' ? pack.prices.annual : pack.prices.monthly,
+      priceCents: priceForInterval(pack.prices, input.interval),
       grantDisplay: formatGrant(first.dimension, grant),
     },
   };

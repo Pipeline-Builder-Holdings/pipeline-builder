@@ -2,21 +2,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useMemo, useState } from 'react';
-import { Lock, Users } from 'lucide-react';
+import { Users } from 'lucide-react';
 import { Callout } from '@/components/ui/Callout';
 import { Card } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
-import { LinkButton } from '@/components/ui/LinkButton';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
-import { FEATURE_METADATA } from '@/lib/feature-flags';
 import { formatDurationSeconds } from '@/lib/format';
 import { useFetch } from '@/hooks/useFetch';
 import type { DoraLevel } from '@/lib/api/domains/reporting';
 import type { TeamBenchmarkRow } from '@/lib/api/domains/reporting-benchmark';
 import { DoraLevelBadge, DoraCountingNote, fmtWindow } from '../DoraParts';
+import { AdvancedReportingUpsell } from '../AdvancedReportingUpsell';
 import { ExportCSVButton, SectionCardSkeleton, SectionHeading } from '../ReportHelpers';
-import { useReportBucketing, type SharedFilters, type TabDataStatus } from '../useReportData';
+import { useBucketedParams, type SharedFilters, type TabDataStatus } from '../useReportData';
 
 interface TeamsTabProps {
   filters: SharedFilters;
@@ -33,18 +32,16 @@ export type TeamSortKey = 'name' | 'deployFrequency' | 'changeFailureRate' | 'le
 /** Display name: the team's name, else its id. */
 const nameOf = (r: TeamBenchmarkRow) => r.name ?? r.orgId;
 
-/** A row's value for a column; null = no value (sorts last either way). */
-function sortValue(r: TeamBenchmarkRow, key: TeamSortKey): number | string | null {
-  switch (key) {
-    case 'name': return nameOf(r).toLowerCase();
-    case 'deployFrequency': return r.deploymentFrequency?.value.perDay ?? null;
-    case 'changeFailureRate': return r.changeFailureRate && r.changeFailureRate.value.attempts > 0 ? r.changeFailureRate.value.rate : null;
-    case 'leadTime': return r.leadTime?.value.medianSeconds ?? null;
-    case 'timeToRestore': return r.timeToRestore?.value.medianSeconds ?? null;
-    case 'successRate': return r.successRate?.pct ?? null;
-    case 'runs': return r.successRate?.runs ?? null;
-  }
-}
+/** A row's value for each column; null = no value (sorts last either way). */
+const SORT_VALUE = {
+  name: (r) => nameOf(r).toLowerCase(),
+  deployFrequency: (r) => r.deploymentFrequency?.value.perDay ?? null,
+  changeFailureRate: (r) => (r.changeFailureRate && r.changeFailureRate.value.attempts > 0 ? r.changeFailureRate.value.rate : null),
+  leadTime: (r) => r.leadTime?.value.medianSeconds ?? null,
+  timeToRestore: (r) => r.timeToRestore?.value.medianSeconds ?? null,
+  successRate: (r) => r.successRate?.pct ?? null,
+  runs: (r) => r.successRate?.runs ?? null,
+} satisfies Record<TeamSortKey, (r: TeamBenchmarkRow) => number | string | null>;
 
 /**
  * Sort the rows by one column. The parent org stays pinned first (it is the
@@ -56,8 +53,8 @@ export function sortTeamRows(rows: readonly TeamBenchmarkRow[], key: TeamSortKey
   const teams = rows.filter((r) => r.role !== 'parent');
   const sign = dir === 'asc' ? 1 : -1;
   teams.sort((a, b) => {
-    const va = sortValue(a, key);
-    const vb = sortValue(b, key);
+    const va = SORT_VALUE[key](a);
+    const vb = SORT_VALUE[key](b);
     if (va == null && vb == null) return nameOf(a).localeCompare(nameOf(b));
     if (va == null) return 1;
     if (vb == null) return -1;
@@ -92,40 +89,6 @@ export function teamCsvRows(rows: readonly TeamBenchmarkRow[]): Array<Record<str
     success_rate_pct: r.successRate?.pct ?? '',
     runs: r.successRate?.runs ?? '',
   }));
-}
-
-/** The locked state, matching the DORA / Security upsell: same lock, same CTA. Nothing behind it is real data. */
-function TeamsUpsell() {
-  const meta = FEATURE_METADATA.advanced_reporting;
-  return (
-    <div>
-      <SectionHeading>Team benchmarking</SectionHeading>
-      <div className="relative overflow-hidden rounded-lg border border-default">
-        <div className="p-4 blur-[3px] opacity-60 select-none pointer-events-none" aria-hidden="true">
-          <table className="w-full text-sm">
-            <tbody>
-              {['Team A', 'Team B', 'Team C'].map((t) => (
-                <tr key={t}><td>{t}</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-surface/70 backdrop-blur-[1px] px-6 py-8 text-center">
-          <span className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-info-bg text-brand">
-            <Lock className="w-5 h-5" aria-hidden="true" />
-          </span>
-          <h4 className="text-base font-semibold text-fg">{meta.label} &mdash; team benchmarking</h4>
-          <p className="max-w-md text-sm text-fg-muted">
-            Compare deployment frequency, change failure rate, lead time, time to restore and success rate
-            across your organization&apos;s teams. {meta.description}.
-          </p>
-          <LinkButton href="/dashboard/usage?tab=billing&highlight=advanced_reporting" size="sm" className="mt-1">
-            Unlock Advanced Reporting
-          </LinkButton>
-        </div>
-      </div>
-    </div>
-  );
 }
 
 const COLUMNS: Array<{ key: TeamSortKey; label: string; numeric?: boolean }> = [
@@ -234,28 +197,40 @@ export function TeamsTable({ rows }: { rows: TeamBenchmarkRow[] }) {
  * → a note; neither fetches.
  */
 export function TeamsTab({ filters, enabled, canRollup, onStatus }: TeamsTabProps) {
-  const bucketing = useReportBucketing();
-  const params = useMemo(() => ({
-    ...(filters.dateFrom ? { from: filters.dateFrom } : {}),
-    ...(filters.dateTo ? { to: filters.dateTo } : {}),
-    interval: filters.interval,
-    tz: bucketing.tz,
-    ...(bucketing.weekStart ? { weekStart: bucketing.weekStart } : {}),
-  }), [filters.dateFrom, filters.dateTo, filters.interval, bucketing.tz, bucketing.weekStart]);
-  const key = JSON.stringify(params);
-  const active = enabled && canRollup && bucketing.ready;
+  // The benchmark IS the rollup: it reads each team itself, so it takes no `includeDescendants`.
+  const { params, key, ready, tz } = useBucketedParams(filters, { rollup: false });
+  const active = enabled && canRollup && ready;
 
   const bench = useFetch(
     (signal) => (active ? api.getTeamBenchmark(params, { signal }) : Promise.resolve(null)), [active, key],
   );
-  const loading = enabled && canRollup && (!bucketing.ready || bench.loading);
+  const loading = enabled && canRollup && (!ready || bench.loading);
   const error = bench.error ? formatError(bench.error, 'Failed to load the team benchmark') : null;
   const { refetch } = bench;
   useEffect(() => {
     onStatus({ loading, error, refetch: () => { void refetch(); } });
   }, [loading, error, refetch, onStatus]);
 
-  if (!enabled) return <TeamsUpsell />;
+  if (!enabled) {
+    return (
+      <AdvancedReportingUpsell
+        heading="Team benchmarking"
+        subject="team benchmarking"
+        sample={(
+          <table className="w-full text-sm">
+            <tbody>
+              {['Team A', 'Team B', 'Team C'].map((t) => (
+                <tr key={t}><td>{t}</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      >
+        Compare deployment frequency, change failure rate, lead time, time to restore and success rate
+        across your organization&apos;s teams.
+      </AdvancedReportingUpsell>
+    );
+  }
   if (!canRollup) {
     return (
       <Callout variant="info" title="Team benchmarking needs the reports:rollup permission">
@@ -285,7 +260,7 @@ export function TeamsTab({ filters, enabled, canRollup, onStatus }: TeamsTabProp
         <ExportCSVButton data={teamCsvRows(data.rows)} filename="team-benchmark" />
       </div>
       <p className="-mt-1 mb-3 text-xs text-fg-subtle">
-        {data.window && fmtWindow(data.window.dora, bucketing.tz)} &middot; each row is that team&apos;s own figures (its DORA and
+        {data.window && fmtWindow(data.window.dora, tz)} &middot; each row is that team&apos;s own figures (its DORA and
         Pipelines tabs show the same numbers); this organization&apos;s row excludes its teams. DORA cells describe the
         headline environment.
       </p>

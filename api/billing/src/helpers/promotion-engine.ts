@@ -391,7 +391,7 @@ export async function previewPromotion(
   for await (const sub of activeSubscriptionCursor()) {
     const plan = await loadPlan(sub.planId);
     if (!plan) continue;
-    const interval: BillingInterval = sub.interval === 'annual' ? 'annual' : 'monthly';
+    const { interval } = sub;
     const ctx: PromotionContext = { tier: plan.tier, interval, planPriceCents: plan.prices[interval] };
     if (!matchesConditions(promo.trigger?.conditions, ctx)) continue;
     eligibleOrgs += 1;
@@ -430,7 +430,7 @@ export async function batchEvaluatePromotion(promo: PromotionDocument): Promise<
     res.total += 1;
     const plan = await loadPlan(sub.planId);
     if (!plan) continue;
-    const interval: BillingInterval = sub.interval === 'annual' ? 'annual' : 'monthly';
+    const { interval } = sub;
     const isFirstSubscription = needsFirstSub ? (await Subscription.countDocuments({ orgId: sub.orgId })) <= 1 : undefined;
     const ctx: PromotionContext = { tier: plan.tier, interval, planPriceCents: plan.prices[interval], isFirstSubscription };
     if (!matchesConditions(promo.trigger?.conditions, ctx)) continue;
@@ -749,7 +749,7 @@ export async function grantRecurringPromotions(subscription: SubscriptionDocumen
 async function contextForSubscription(subscription: SubscriptionDocument): Promise<PromotionContext | null> {
   const plan = await Plan.findById(subscription.planId).lean();
   if (!plan) return null;
-  const interval: BillingInterval = subscription.interval === 'annual' ? 'annual' : 'monthly';
+  const { interval } = subscription;
   return { tier: plan.tier, interval, planPriceCents: plan.prices[interval] };
 }
 

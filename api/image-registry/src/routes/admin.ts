@@ -88,6 +88,11 @@ const GcSchema = z.object({
  */
 export function createAdminRoutes(): Router {
   const router = Router();
+  /** The GC gate: superadmin-only `registry:purge` on an MFA-grade session. */
+  const purge: RequestHandler[] = [
+    requirePermission('registry:purge') as RequestHandler,
+    requireAssurance({ minAssurance: 2 }) as RequestHandler,
+  ];
 
   // GET /api/admin/storage/:prefix — per-namespace storage rollup.
   // Cached for 60s (see storage-usage.ts).
@@ -113,7 +118,7 @@ export function createAdminRoutes(): Router {
   // GET /api/admin/gc/status — the GC configuration and its recent runs (manual
   // and scheduled). A READ, but gated exactly like POST /gc: the history names
   // every tenant namespace that was pruned and who pruned it. Not audited.
-  router.get('/gc/status', requirePermission('registry:purge') as RequestHandler, requireAssurance({ minAssurance: 2 }) as RequestHandler, withRoute(async ({ res, ctx }) => {
+  router.get('/gc/status', ...purge, withRoute(async ({ res, ctx }) => {
     let stored: GcRunRecord[];
     try {
       stored = await withTimeout(listGcRuns(), HISTORY_READ_TIMEOUT_MS, 'GC run history read');
@@ -151,7 +156,7 @@ export function createAdminRoutes(): Router {
   // A REAL run deletes manifests with no undo, so it also takes a step-up (the
   // re-verify compliance's purge demands): an aal2 session of any age is not proof
   // a person is there now. A dry run changes nothing and stays a single click.
-  router.post('/gc', requirePermission('registry:purge') as RequestHandler, requireAssurance({ minAssurance: 2 }) as RequestHandler, stepUpUnlessDryRun, audited('registry.gc'), withRoute(async ({ req, res, ctx }) => {
+  router.post('/gc', ...purge, stepUpUnlessDryRun, audited('registry.gc'), withRoute(async ({ req, res, ctx }) => {
     const validation = validateBody(req, GcSchema);
     if (!validation.ok) return sendBadRequest(res, validation.error, ErrorCode.VALIDATION_ERROR);
     const { prefix, maxAgeDays, dryRun } = validation.value;

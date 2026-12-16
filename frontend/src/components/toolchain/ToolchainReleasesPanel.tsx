@@ -22,10 +22,78 @@ import type { ToolchainConsoleRelease, ToolchainReleaseHalf, ToolchainReleasesVi
 import { SetPlatformDefaultFlow } from './SetPlatformDefaultFlow';
 import { shellOwnsRefusal } from './shell-refusal';
 
-type Pending = { kind: 'notes' | 'deprecate' | 'undeprecate' | 'yank' | 'delete'; release: ToolchainConsoleRelease };
+/** What a lifecycle write answers: only a yank's carries anything (the restored default). */
+type Sent = { data?: unknown };
 
-/** Max release-notes length (server: same). */
-const NOTES_MAX = 20_000;
+/** The text a write takes: the notes, or the yank reason (max lengths: the server's). */
+interface TextField { label: string; ariaLabel: string; hint: string; rows: number; maxLength: number }
+
+interface ReleaseAction {
+  /** `text` is the notes, or the yank reason. */
+  send: (v: string, text: string, token: string) => Promise<Sent>;
+  copy: (v: string, platformDefault: string | null) => { title: string; action: string; body?: string };
+  success: (v: string) => string;
+  /** "Could not <failVerb> <v>". */
+  failVerb: string;
+  field?: TextField;
+}
+
+type ReleaseKind = 'notes' | 'deprecate' | 'undeprecate' | 'yank' | 'delete';
+
+const RELEASE_ACTIONS: Record<ReleaseKind, ReleaseAction> = {
+  notes: {
+    send: (v, text, token) => api.updateToolchainReleaseNotes(v, text, token),
+    copy: (v) => ({ title: `Release notes for ${v}`, action: `Save the release notes for ${v}` }),
+    success: (v) => `Release notes for ${v} saved`,
+    failVerb: 'save the notes for',
+    field: { label: 'Release notes', ariaLabel: 'Release notes', hint: 'Shown to org admins and on each pipeline\'s Build image row.', rows: 5, maxLength: 20_000 },
+  },
+  deprecate: {
+    send: (v, _text, token) => api.deprecateToolchainRelease(v, token),
+    copy: (v) => ({
+      title: `Deprecate ${v}?`,
+      action: `Deprecate toolchain release ${v}`,
+      body: 'It can no longer be newly pinned or chosen as an org default. Pipelines and orgs already on it keep resolving it, with a warning.',
+    }),
+    success: (v) => `Release ${v} deprecated`,
+    failVerb: 'deprecate',
+  },
+  undeprecate: {
+    send: (v, _text, token) => api.undeprecateToolchainRelease(v, token),
+    copy: (v) => ({
+      title: `Un-deprecate ${v}?`,
+      action: `Un-deprecate toolchain release ${v}`,
+      body: 'It can be pinned and chosen as an org default again, and the deprecation warning stops. The canary orgs removed when it was deprecated are NOT restored — add them again from the Canary panel.',
+    }),
+    success: (v) => `Release ${v} is no longer deprecated`,
+    failVerb: 'un-deprecate',
+  },
+  yank: {
+    send: (v, text, token) => api.yankToolchainRelease(v, text, token),
+    copy: (v, platformDefault) => ({
+      title: `Yank ${v}?`,
+      action: `Yank toolchain release ${v}`,
+      body: v === platformDefault
+        ? `${v} is the platform default: yanking it restores the previous default, and pipelines following the platform default move on their next run.`
+        : 'Pipelines pinned to it and orgs defaulting to it keep resolving it, with a warning, until they move.',
+    }),
+    success: (v) => `Release ${v} yanked`,
+    failVerb: 'yank',
+    field: { label: 'Reason', ariaLabel: 'Yank reason', hint: 'Required. Recorded in the audit log.', rows: 2, maxLength: 1000 },
+  },
+  delete: {
+    send: (v, _text, token) => api.deleteToolchainRelease(v, token),
+    copy: (v) => ({
+      title: `Delete ${v}?`,
+      action: `Delete toolchain release ${v}`,
+      body: 'Both halves are deleted. A release any deployed pipeline, pin or org default still references is refused.',
+    }),
+    success: (v) => `Release ${v} deleted`,
+    failVerb: 'delete',
+  },
+};
+
+type Pending = { kind: ReleaseKind; release: ToolchainConsoleRelease };
 
 interface Props {
   view: ToolchainReleasesView;
@@ -64,35 +132,23 @@ export function ToolchainReleasesPanel({ view, canWrite, onChanged, onOpenCanary
 
   const run = async (p: Pending, token: string) => {
     const v = p.release.releaseVersion;
+    const action = RELEASE_ACTIONS[p.kind];
     const done = async (res: Sent | undefined) => {
-      switch (p.kind) {
-        case 'notes':
-          toast.success(`Release notes for ${v} saved`);
-          break;
-        case 'deprecate':
-          toast.success(`Release ${v} deprecated`);
-          break;
-        case 'undeprecate':
-          toast.success(`Release ${v} is no longer deprecated`);
-          break;
-        case 'yank': {
-          const restoredDefault = (res?.data as { restoredDefault?: string | null } | undefined)?.restoredDefault ?? null;
-          setYanked({ releaseVersion: v, restoredDefault, wasDefault: p.release.status === 'default' });
-          toast.success(restoredDefault ? `Release ${v} yanked; ${restoredDefault} is the platform default again` : `Release ${v} yanked`);
-          break;
-        }
-        case 'delete':
-          toast.success(`Release ${v} deleted`);
-          break;
+      if (p.kind === 'yank') {
+        const restoredDefault = (res?.data as { restoredDefault?: string | null } | undefined)?.restoredDefault ?? null;
+        setYanked({ releaseVersion: v, restoredDefault, wasDefault: p.release.status === 'default' });
+        toast.success(restoredDefault ? `Release ${v} yanked; ${restoredDefault} is the platform default again` : action.success(v));
+      } else {
+        toast.success(action.success(v));
       }
       await onChanged();
     };
     let res: Sent;
     try {
-      res = await send(p, text.trim(), token);
+      res = await action.send(v, text.trim(), token);
     } catch (err) {
       if (!shellOwnsRefusal<Sent>(err, (r) => { void done(r); })) {
-        setError(formatError(err, `Could not ${p.kind === 'notes' ? 'save the notes for' : p.kind === 'undeprecate' ? 'un-deprecate' : p.kind} ${v}`));
+        setError(formatError(err, `Could not ${action.failVerb} ${v}`));
       }
       return;
     } finally {
@@ -191,7 +247,8 @@ export function ToolchainReleasesPanel({ view, canWrite, onChanged, onOpenCanary
     },
   ];
 
-  const pendingProps = pending ? modalCopy(pending, view.platformDefault) : null;
+  const pendingProps = pending ? RELEASE_ACTIONS[pending.kind].copy(pending.release.releaseVersion, view.platformDefault) : null;
+  const field = pending ? RELEASE_ACTIONS[pending.kind].field : undefined;
 
   return (
     <div className="space-y-3" data-testid="toolchain-releases">
@@ -226,17 +283,14 @@ export function ToolchainReleasesPanel({ view, canWrite, onChanged, onOpenCanary
           details={(
             <div className="space-y-2 text-sm">
               {pendingProps.body && <p>{pendingProps.body}</p>}
-              {(pending.kind === 'notes' || pending.kind === 'yank') && (
-                <FormField
-                  label={pending.kind === 'notes' ? 'Release notes' : 'Reason'}
-                  hint={pending.kind === 'notes' ? 'Shown to org admins and on each pipeline\'s Build image row.' : 'Required. Recorded in the audit log.'}
-                >
+              {field && (
+                <FormField label={field.label} hint={field.hint}>
                   <Textarea
                     value={text}
-                    maxLength={NOTES_MAX}
-                    rows={pending.kind === 'notes' ? 5 : 2}
+                    maxLength={field.maxLength}
+                    rows={field.rows}
                     onChange={(e) => setText(e.target.value)}
-                    aria-label={pending.kind === 'notes' ? 'Release notes' : 'Yank reason'}
+                    aria-label={field.ariaLabel}
                   />
                 </FormField>
               )}
@@ -257,53 +311,4 @@ export function ToolchainReleasesPanel({ view, canWrite, onChanged, onOpenCanary
       )}
     </div>
   );
-}
-
-/** What a lifecycle write answers: only a yank's carries anything (the restored default). */
-type Sent = { data?: unknown };
-
-/** Send one lifecycle write; `text` is the notes, or the yank reason. */
-function send(p: Pending, text: string, token: string): Promise<Sent> {
-  const v = p.release.releaseVersion;
-  switch (p.kind) {
-    case 'notes': return api.updateToolchainReleaseNotes(v, text, token);
-    case 'deprecate': return api.deprecateToolchainRelease(v, token);
-    case 'undeprecate': return api.undeprecateToolchainRelease(v, token);
-    case 'yank': return api.yankToolchainRelease(v, text, token);
-    case 'delete': return api.deleteToolchainRelease(v, token);
-  }
-}
-
-function modalCopy(p: Pending, platformDefault: string | null): { title: string; action: string; body?: string } {
-  const v = p.release.releaseVersion;
-  switch (p.kind) {
-    case 'notes':
-      return { title: `Release notes for ${v}`, action: `Save the release notes for ${v}` };
-    case 'deprecate':
-      return {
-        title: `Deprecate ${v}?`,
-        action: `Deprecate toolchain release ${v}`,
-        body: 'It can no longer be newly pinned or chosen as an org default. Pipelines and orgs already on it keep resolving it, with a warning.',
-      };
-    case 'undeprecate':
-      return {
-        title: `Un-deprecate ${v}?`,
-        action: `Un-deprecate toolchain release ${v}`,
-        body: 'It can be pinned and chosen as an org default again, and the deprecation warning stops. The canary orgs removed when it was deprecated are NOT restored — add them again from the Canary panel.',
-      };
-    case 'yank':
-      return {
-        title: `Yank ${v}?`,
-        action: `Yank toolchain release ${v}`,
-        body: v === platformDefault
-          ? `${v} is the platform default: yanking it restores the previous default, and pipelines following the platform default move on their next run.`
-          : 'Pipelines pinned to it and orgs defaulting to it keep resolving it, with a warning, until they move.',
-      };
-    case 'delete':
-      return {
-        title: `Delete ${v}?`,
-        action: `Delete toolchain release ${v}`,
-        body: 'Both halves are deleted. A release any deployed pipeline, pin or org default still references is refused.',
-      };
-  }
 }

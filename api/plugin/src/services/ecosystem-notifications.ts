@@ -126,7 +126,7 @@ async function insertRow(
  * included — a plugin name or a reason is user text) collapsed to one space.
  * The body is plain text and keeps its line breaks.
  */
-export function headerSafeSubject(subject: string): string {
+function headerSafeSubject(subject: string): string {
   // eslint-disable-next-line no-control-regex
   return subject.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
 }

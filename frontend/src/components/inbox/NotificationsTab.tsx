@@ -18,14 +18,15 @@ import api from '@/lib/api';
 import { queries } from '@/lib/api-cache';
 import { remediationHref } from '@/lib/remediation-basics';
 import { refreshUnreadCount, useUnreadCount } from '@/lib/unread-count-store';
-import type { PluginRemediationDto } from '@/types/plugin-remediation';
+import type { PluginRemediationDto, PluginRemediationStage } from '@/types/plugin-remediation';
 import type { LucideIcon } from 'lucide-react';
+import { MESSAGES_HREF } from '@/lib/tabbed-pages';
+import { plural } from '@/lib/format';
 
 type Severity = 'high' | 'medium' | 'low';
 
 interface InboxItem {
   id: string;
-  kind: 'pipeline-failure' | 'exemption' | 'messages' | 'remediation';
   title: string;
   detail?: string;
   href: string;
@@ -49,47 +50,53 @@ const EXEMPTION_PREVIEW = 20;
 
 const COMPLIANCE_EXEMPTIONS_HREF = '/dashboard/compliance?view=exemptions';
 
-/** The remediation stages that ask something of a person (N36 / N37 / N39), plus rolling out (N38 rollbacks). */
-const REMEDIATION_ACTION_STAGES = 'awaiting_approval,needs_owner,needs_review,rolling_out';
 const REMEDIATION_PREVIEW = 50;
 /** The full Remediations list, for what the preview did not read. */
 const REMEDIATIONS_HREF = '/dashboard/plugins?tab=security&section=remediations';
 
+
+const fixLabel = (r: PluginRemediationDto) => (r.toVersion ? `${r.pluginName} ${r.toVersion}` : r.pluginName);
+
+type InboxItemDraft = Omit<InboxItem, 'href'>;
+
 /**
- * The inbox items one remediation raises, matching the notices the platform
- * sends: N36 a fix awaiting approval, N39 a request to the owner, N37 a paused
- * rollout, N38 pipelines rolled back. Each links to the remediation card.
+ * The remediation stages that ask something of a person, and the inbox item
+ * each raises, matching the notices the platform sends: N36 a fix awaiting
+ * approval, N39 a request to the owner, N37 a paused rollout. `rolling_out` is
+ * read for its rollbacks (N38) alone. The keys are the list query's `stage`.
  */
+const REMEDIATION_STAGE_ITEM: Partial<Record<PluginRemediationStage, (r: PluginRemediationDto) => InboxItemDraft | null>> = {
+  awaiting_approval: (r) => ({
+    id: `remediation:${r.id}:approval`, severity: 'medium', icon: Wrench,
+    title: `Security fix for ${r.pluginName} ${r.fromVersion} is awaiting approval`,
+    detail: `${plural(r.cleared.length, 'finding')} cleared${r.toVersion ? ` · publishes ${r.toVersion}` : ''}`,
+  }),
+  needs_owner: (r) => ({
+    id: `remediation:${r.id}:owner`, severity: 'medium', icon: Wrench,
+    title: `${r.pluginName} ${r.fromVersion} needs its owner to fix ${plural(r.remaining.length, 'finding')}`,
+    detail: 'Remediation could not fix these automatically.',
+  }),
+  needs_review: (r) => ({
+    id: `remediation:${r.id}:review`, severity: 'high', icon: Wrench,
+    title: `Rollout of ${fixLabel(r)} is paused and needs review`,
+  }),
+  rolling_out: () => null,
+};
+
+const REMEDIATION_ACTION_STAGES = Object.keys(REMEDIATION_STAGE_ITEM).join(',');
+
+/** The inbox items one remediation raises; each links to the remediation card. */
 function remediationInboxItems(r: PluginRemediationDto): InboxItem[] {
-  const href = remediationHref(r.id);
-  const fix = r.toVersion ? `${r.pluginName} ${r.toVersion}` : r.pluginName;
-  const items: InboxItem[] = [];
-  if (r.stage === 'awaiting_approval') {
-    items.push({
-      id: `remediation:${r.id}:approval`, kind: 'remediation', href, severity: 'medium', icon: Wrench,
-      title: `Security fix for ${r.pluginName} ${r.fromVersion} is awaiting approval`,
-      detail: `${r.cleared.length} finding${r.cleared.length === 1 ? '' : 's'} cleared${r.toVersion ? ` · publishes ${r.toVersion}` : ''}`,
-    });
-  } else if (r.stage === 'needs_owner') {
-    items.push({
-      id: `remediation:${r.id}:owner`, kind: 'remediation', href, severity: 'medium', icon: Wrench,
-      title: `${r.pluginName} ${r.fromVersion} needs its owner to fix ${r.remaining.length} finding${r.remaining.length === 1 ? '' : 's'}`,
-      detail: 'Remediation could not fix these automatically.',
-    });
-  } else if (r.stage === 'needs_review') {
-    items.push({
-      id: `remediation:${r.id}:review`, kind: 'remediation', href, severity: 'high', icon: Wrench,
-      title: `Rollout of ${fix} is paused and needs review`,
-    });
-  }
+  const drafts = [REMEDIATION_STAGE_ITEM[r.stage]?.(r) ?? null];
   const rolledBack = r.rollout?.counts.rolledBack ?? 0;
   if (rolledBack > 0) {
-    items.push({
-      id: `remediation:${r.id}:rollback`, kind: 'remediation', href, severity: 'high', icon: AlertTriangle,
-      title: `${rolledBack} pipeline${rolledBack === 1 ? ' was' : 's were'} rolled back from ${fix}`,
+    drafts.push({
+      id: `remediation:${r.id}:rollback`, severity: 'high', icon: AlertTriangle,
+      title: `${rolledBack} pipeline${rolledBack === 1 ? ' was' : 's were'} rolled back from ${fixLabel(r)}`,
     });
   }
-  return items;
+  const href = remediationHref(r.id);
+  return drafts.filter((d): d is InboxItemDraft => d !== null).map((d) => ({ ...d, href }));
 }
 
 /**
@@ -165,8 +172,7 @@ export default function NotificationsTab() {
       .filter((row) => ownedIds.has(row.id) && row.failed > 0)
       .map((row): InboxItem => ({
         id: `pipeline:${row.id}`,
-        kind: 'pipeline-failure',
-        title: `${row.pipeline_name || row.project} has ${row.failed} failed run${row.failed === 1 ? '' : 's'}`,
+        title: `${row.pipeline_name || row.project} has ${plural(row.failed, 'failed run')}`,
         detail: `${row.succeeded} succeeded · ${row.total} total`,
         href: `/dashboard/pipelines/${row.id}`,
         severity: 'high',
@@ -180,7 +186,6 @@ export default function NotificationsTab() {
     if (!exemptions.data) return undefined;
     const listed = exemptions.data.exemptions.map((ex): InboxItem => ({
       id: `exemption:${ex.id}`,
-      kind: 'exemption',
       title: `Exemption request pending review (${ex.entityType})`,
       detail: ex.reason,
       href: COMPLIANCE_EXEMPTIONS_HREF,
@@ -191,8 +196,7 @@ export default function NotificationsTab() {
     return more > 0
       ? [...listed, {
         id: 'exemption:more',
-        kind: 'exemption',
-        title: `${more} more exemption request${more === 1 ? '' : 's'} pending review`,
+        title: `${plural(more, 'more exemption request')} pending review`,
         detail: 'Review them all on the Compliance → Exemptions tab.',
         href: COMPLIANCE_EXEMPTIONS_HREF,
         severity: 'medium',
@@ -208,9 +212,8 @@ export default function NotificationsTab() {
     return unreadCount > 0
       ? [{
         id: 'messages:unread',
-        kind: 'messages',
-        title: `${unreadCount} unread message${unreadCount === 1 ? '' : 's'}`,
-        href: '/dashboard/inbox?tab=messages',
+        title: plural(unreadCount, 'unread message'),
+        href: MESSAGES_HREF,
         severity: 'low',
         icon: MessageSquare,
       }]
@@ -225,7 +228,6 @@ export default function NotificationsTab() {
     return remediations.data.nextCursor
       ? [...listed, {
         id: 'remediation:more',
-        kind: 'remediation',
         title: 'More plugin security fixes may need attention',
         detail: `Only the first ${REMEDIATION_PREVIEW} were read here. See them all on the Remediations tab.`,
         href: REMEDIATIONS_HREF,
@@ -250,11 +252,8 @@ export default function NotificationsTab() {
     return collected.sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity]);
   }, [pipelineItems, exemptionItems, messageItems, remediationItems]);
 
-  // Only surface an error when EVERY attempted source failed — a partial
-  // failure still shows whatever loaded, and a total failure must not read as
-  // "Inbox zero" (indistinguishable from a clean inbox).
-  // A PARTIAL failure is named above whatever did load: with the other sources
-  // empty it would otherwise read as "Inbox zero" too.
+  // A total failure replaces the list, and a partial one is named above
+  // whatever did load: either way an empty result must not read as "Inbox zero".
   const allFailed = attempted.length > 0 && failedSources.length === attempted.length;
 
   const refetchOwned = owned.refetch;
@@ -304,7 +303,7 @@ export default function NotificationsTab() {
           <Card>
             <div className="flex items-center gap-2 mb-3">
               <InboxIcon className="w-5 h-5 text-fg-muted" />
-              <h2 className="text-base font-semibold text-fg">{items.length} action item{items.length === 1 ? '' : 's'}</h2>
+              <h2 className="text-base font-semibold text-fg">{plural(items.length, 'action item')}</h2>
             </div>
             <ul className="divide-y divide-default">
               {items.map((item) => {

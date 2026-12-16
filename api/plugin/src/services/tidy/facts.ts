@@ -110,7 +110,7 @@ function newestOf(rows: readonly Plugin[]): Set<string> {
   return keep;
 }
 
-export function clockOf(r: Pick<Plugin, 'createdAt' | 'lastUsedAt' | 'tidyKeptAt' | 'tidyWarnedAt' | 'tidyDeactivateAfter' | 'tidyDeactivatedAt'>): TidyClock {
+function clockOf(r: Pick<Plugin, 'createdAt' | 'lastUsedAt' | 'tidyKeptAt' | 'tidyWarnedAt' | 'tidyDeactivateAfter' | 'tidyDeactivatedAt'>): TidyClock {
   return {
     createdAt: asDate(r.createdAt)!,
     lastUsedAt: asDate(r.lastUsedAt),

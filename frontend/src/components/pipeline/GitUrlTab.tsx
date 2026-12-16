@@ -1,5 +1,5 @@
 import { useImperativeHandle, forwardRef, useId, useEffect, useEffectEvent, useRef, useState } from 'react';
-import { GitBranch, Loader } from 'lucide-react';
+import { GitBranch } from 'lucide-react';
 import { LoadingSpinner } from '@/components/ui/Loading';
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
@@ -9,7 +9,7 @@ import { AiProviderModelPicker } from '@/components/ui/AiProviderModelPicker';
 import { useRepoAnalysis } from '@/hooks/internal/useRepoAnalysis';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
 import { RepoReadPrompt } from '@/components/pipeline/RepoReadPrompt';
-import { AnalysisResultPanel, MissingPluginsPanel, PluginStatusPanel } from '@/components/pipeline/AnalysisResultPanel';
+import { AnalysisResultPanel, MissingPluginsReview, missingPluginProblems } from '@/components/pipeline/AnalysisResultPanel';
 import { AIServedBy } from '@/components/ui/AIServedBy';
 import { AIQuotaHint } from '@/components/ui/AIQuotaHint';
 import { useAIQuota } from '@/hooks/useAIQuota';
@@ -27,7 +27,7 @@ import { gitBranchProblem, repositoryLocation, subdirectoryProblem } from '@pipe
 import { normalizeGitUrlInput } from '@/lib/git-url-input';
 import { FormField } from '@/components/ui/FormField';
 import { Switch } from '@/components/ui/Switch';
-import { asGeneratedStages, asGeneratedSynth, type BuilderProps } from '@/types';
+import type { BuilderProps } from '@/types';
 
 /** What the runner's clone is doing, as the progress line says it. */
 const INSPECT_STATE_TEXT: Readonly<Record<string, string>> = {
@@ -194,8 +194,7 @@ const GitUrlTab = forwardRef<GitUrlTabRef, GitUrlTabProps>(
 
     // Referenced plugins the org lacks (the stream's proposal) and the draft
     // still uses: the create would build a pipeline whose steps cannot resolve.
-    const stillMissing = missingPlugins ? missingNamesIn(draft, [...missingPlugins.proposed, ...missingPlugins.refused.map((r) => r.name)]) : [];
-    const tabProblems = stillMissing.map((name) => `The plugin "${name}" doesn't exist in your organization yet — create its placeholder above, or pick another plugin in Review Plugins.`);
+    const tabProblems = missingPluginProblems(draft, missingPlugins);
     useReportCheckDraft(onCheckDraft, draft ? { props: draft, description: generatedDescription || undefined, generatorWarnings: validationWarnings, tabProblems } : null);
     useEffect(() => { onDirtyChange?.(!!generatedProps || generating); }, [generatedProps, generating, onDirtyChange]);
     const analyzedProvider = analysis?.provider ?? null;
@@ -404,8 +403,7 @@ const GitUrlTab = forwardRef<GitUrlTabRef, GitUrlTabProps>(
                   <Input type="text" value={target.subdirectory} onChange={(e) => updateTarget({ subdirectory: e.target.value })} placeholder="services/api" className="text-sm" disabled={disabled || generating} />
                 </FormField>
               </div>
-              {/* No project at the root, several in subdirectories: say so, and let one be picked
-                  (QA 2026-12-07 — a samples repository was built from its empty root). */}
+              {/* No project at the root, several in subdirectories: say so, and let one be picked. */}
               {analysis && !analysis.subdirectory && (analysis.projectDirectories?.length ?? 0) > 0 && (
                 <div className="rounded-lg bg-info-bg border border-info-border p-3 text-xs text-info-strong" data-testid="project-directories">
                   <p>This repository has no project at its root. It holds separate projects in:</p>
@@ -447,24 +445,15 @@ const GitUrlTab = forwardRef<GitUrlTabRef, GitUrlTabProps>(
           onRefine={(instruction) => { const current = withOverrides(); if (current) void refine(instruction, current); }}
           regenerateHint="or regenerate with a different URL."
         >
-          {checkingPlugins && (
-            <div className="rounded-xl bg-info-bg border border-info-border p-4">
-              <div className="flex items-center gap-2">
-                <Loader className="w-4 h-4 text-brand animate-spin" />
-                <span className="text-sm text-info-strong font-medium">Checking referenced plugins...</span>
-              </div>
-            </div>
-          )}
-          {missingPlugins && (
-            <MissingPluginsPanel
-              proposal={missingPlugins}
-              creating={creatingPlugins}
-              disabled={disabled || generating}
-              canCreate={can('plugins:write')}
-              onConfirm={(names) => { void confirmMissingPlugins(names); }}
-            />
-          )}
-          {pluginStatus && <PluginStatusPanel status={pluginStatus} />}
+          <MissingPluginsReview
+            checking={checkingPlugins}
+            proposal={missingPlugins}
+            status={pluginStatus}
+            creating={creatingPlugins}
+            disabled={disabled || generating}
+            canCreate={can('plugins:write')}
+            onConfirm={(names) => { void confirmMissingPlugins(names); }}
+          />
         </GeneratedConfigReview>
         {generatedProps && <AIServedBy servedBy={servedBy} usage={usage} />}
         {confirmRegenerate && (
@@ -492,18 +481,6 @@ const GitUrlTab = forwardRef<GitUrlTabRef, GitUrlTabProps>(
     );
   },
 );
-
-/** Which of `names` the draft's synth or stage steps still reference. */
-function missingNamesIn(props: BuilderProps | null, names: readonly string[]): string[] {
-  if (!props || names.length === 0) return [];
-  const used = new Set<string>();
-  const synth = props.synth ? asGeneratedSynth(props.synth) : null;
-  if (synth?.plugin?.name) used.add(synth.plugin.name);
-  for (const stage of asGeneratedStages(props.stages)) {
-    for (const step of stage.steps ?? []) if (step.plugin?.name) used.add(step.plugin.name);
-  }
-  return [...new Set(names)].filter((n) => used.has(n));
-}
 
 GitUrlTab.displayName = 'GitUrlTab';
 export default GitUrlTab;

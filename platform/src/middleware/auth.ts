@@ -12,6 +12,7 @@ import { resolveOrgAuthority } from '../helpers/org-authority.js';
 import { toOrgId } from '../helpers/org-id.js';
 import { CLIENT_TYPE_HEADER, clearRefreshCookie, clientType, readRefreshCookie } from '../helpers/session-cookie.js';
 import { User, Organization, UserOrganization, ImpersonationRequest, PersonalAccessToken } from '../models/index.js';
+import { countBestEffort } from '../observability/count.js';
 import { incCounter } from '../observability/metrics.js';
 import { SESSION_EXPIRED_ERROR } from '../services/auth-errors.js';
 import { findSlot, slotIsLive, type RefreshSession } from '../services/session/session-store.js';
@@ -146,14 +147,8 @@ async function populateRequestUser(req: Request, user: UserLike, slot: RefreshSe
  * guard asks for.
  */
 function denyToken(res: Response, reason: 'verify_failed' | 'wrong_token_type' | 'bad_identity_claims'): void {
-  // Best-effort, for the same reason `recordAuthzDenial` is: observability must
-  // never break the gate it observes. `incCounter` THROWS when no metrics
-  // registry is installed, and an uncaught throw here would turn a clean 401
-  // into a 500 — a worse answer than the one it is counting, on the hottest
-  // path in the service.
-  try {
-    incCounter('platform_token_auth_refused_total', { reason });
-  } catch { /* no registry (a context that never booted metrics) — count nothing, refuse anyway */ }
+  // Best-effort, like `recordAuthzDenial`: observability never breaks the gate it observes.
+  countBestEffort('platform_token_auth_refused_total', { reason });
   // The MESSAGE stays uniform on purpose: telling a caller which check their
   // forged token failed is a probing oracle. The reason rides the metric,
   // which is ours.

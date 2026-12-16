@@ -22,6 +22,7 @@
 
 import { createLogger, errorMessage, OFFERS_AGENT_ACTOR_ID, type BillingInterval } from '@pipeline-builder/api-core';
 import { config } from '../config.js';
+import { priceForInterval } from './combo-pricing.js';
 import {
   chooseOffer,
   frequencyVerdict,
@@ -30,7 +31,7 @@ import {
   type OfferCandidate,
 } from './offers-gates.js';
 import { evaluateUsage, isDisengaging, type ProfileLike } from './offers-rules.js';
-import { Offer, type OfferSignal, type OfferStatus, type SuppressionReason } from '../models/offer.js';
+import { Offer, type OfferSignal, type OfferSource, type OfferStatus, type SuppressionReason } from '../models/offer.js';
 
 const logger = createLogger('offers-cycle');
 
@@ -203,7 +204,7 @@ export const FRUSTRATION_CONFIDENCE_FLOOR = 0.6;
 export async function recordDecision(
   decision: CycleDecision,
   cycleKey: string,
-  source: 'agent' | 'manual' = 'agent',
+  source: OfferSource = 'agent',
   /**
    * WHO decided. Defaults to the agent, which is the only correct answer
    * for the cycle; the manual trigger passes the operator.
@@ -379,7 +380,7 @@ export function packForDimension(
   tier: string,
   interval: BillingInterval = 'annual',
 ): PackLike | null {
-  const priceOf = (b: PackLike) => (interval === 'annual' ? b.prices.annual : b.prices.monthly);
+  const priceOf = (b: PackLike) => priceForInterval(b.prices, interval);
   const candidates = bundles.filter((b) =>
     // A feature bundle that happens to carry a grant is not "a pack of N".
     b.stackable

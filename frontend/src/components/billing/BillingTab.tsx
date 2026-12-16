@@ -1,10 +1,13 @@
+// Copyright 2026 Pipeline Builder Contributors
+// SPDX-License-Identifier: Apache-2.0
+
 import { useEffect, useState, type ReactNode } from 'react';
 import { formatError } from '@/lib/constants';
 import { useRouter } from 'next/router';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
 import { AccessDenied } from '@/components/ui/AccessDenied';
 import { useOrgHierarchy } from '@/hooks/useOrgHierarchy';
-import { useBillingEnabledState, useBillingProvider } from '@/hooks/useBillingEnabled';
+import { useBillingEnabledState, useBillingProvider, type BillingProvider } from '@/hooks/useBillingEnabled';
 import { useQuery } from '@/hooks/useQuery';
 import { useFetch } from '@/hooks/useFetch';
 import { hasPermission } from '@/lib/auth-helpers';
@@ -20,7 +23,7 @@ import { StepUpModal } from '@/components/admin/StepUpModal';
 import { RetryError } from '@/components/ui/RetryError';
 import { InlineLoading, LoadingPage } from '@/components/ui/Loading';
 import { CreditCard } from 'lucide-react';
-import { Badge } from '@/components/ui/Badge';
+import { Badge, type BadgeColor } from '@/components/ui/Badge';
 import { Callout } from '@/components/ui/Callout';
 import type { Plan, Bundle, BillingInterval } from '@/types';
 import api from '@/lib/api';
@@ -47,9 +50,8 @@ import { useBillingActions } from '@/components/billing/useBillingActions';
 // can warn that caps/features may drop.
 //
 // Ranked by the tier catalog's own `sort`, which includes `unlimited` at the
-// TOP. It used to be TIER_KEYS, which omits `unlimited` — so an org on it
-// ranked -1 and every move off it read as an upgrade, when leaving an uncapped
-// tier for any sold one is the largest downgrade the page can offer.
+// TOP: leaving an uncapped tier for any sold one is the largest downgrade the
+// page can offer.
 const PLAN_RANK: readonly string[] = [...ALL_TIER_KEYS].sort((a, b) => getTierMeta(a).sort - getTierMeta(b).sort);
 
 // Billing is organized into sections (same bar as the Reports page). Each is
@@ -65,9 +67,6 @@ type BillingTab = (typeof BILLING_TABS)[number]['id'];
 
 const BILLING_TAB_IDS: readonly BillingTab[] = BILLING_TABS.map((t) => t.id);
 
-/** True only when BOTH plans are ranked and the target ranks below the current.
- *  An unknown plan id (custom/enterprise → rank -1) is never treated as a
- *  downgrade, so the caps/features warning can't fire on a false positive. */
 /**
  * The annual-billing badge, from the catalog: the largest saving any plan with
  * a monthly price gives for paying yearly (`1 - annual / (monthly * 12)`,
@@ -83,11 +82,24 @@ export function annualSavingLabel(plans: readonly Plan[]): string | null {
   return new Set(savings).size > 1 ? `Save up to ${best}%` : `Save ${best}%`;
 }
 
+/** True only when BOTH plans are ranked and the target ranks below the current.
+ *  An unknown plan id (custom/enterprise → rank -1) is never treated as a
+ *  downgrade, so the caps/features warning can't fire on a false positive. */
 function isPlanDowngrade(fromPlanId: string, toPlanId: string): boolean {
   const from = PLAN_RANK.indexOf(fromPlanId);
   const to = PLAN_RANK.indexOf(toPlanId);
   return from >= 0 && to >= 0 && to < from;
 }
+
+/** The payment provider card's copy, per deployment provider. */
+const PROVIDER_INFO = {
+  stripe: { label: 'Stripe', color: 'blue', desc: 'Card payments are collected through Stripe Checkout.' },
+  'aws-marketplace': { label: 'AWS Marketplace', color: 'purple', desc: 'Plans and payments are managed through your AWS Marketplace subscription.' },
+  stub: { label: 'Local / dev (stub)', color: 'gray', desc: 'No real payment provider is configured — subscriptions activate immediately with no card. Set BILLING_PROVIDER to stripe or aws-marketplace (in the billing service env) to enable real billing.' },
+} as const satisfies Record<BillingProvider, { label: string; color: BadgeColor; desc: string }>;
+
+/** Why a team admin cannot change the plan or add-ons here. */
+const TEAM_BILLING_NOTE = 'This is a team. Its plan, add-ons and billing are managed by an admin at the parent organization.';
 
 // ---------------------------------------------------------------------------
 // Page
@@ -104,6 +116,7 @@ export default function BillingTab() {
   // `false`, not while the probe is still resolving.
   const billingEnabled = useBillingEnabledState();
   const billingProvider = useBillingProvider();
+  const providerInfo = PROVIDER_INFO[billingProvider ?? 'stub'];
   // Billing lives at the ROOT org (pooled-at-root): the subscription, tier,
   // quota pool and add-ons all belong to the account boundary. A team (child
   // org) admin manages members within their team but cannot change the plan or
@@ -212,6 +225,7 @@ export default function BillingTab() {
     changeTab,
     onReload: () => { void bundlesQ.refetch(); void usageQ.refetch(); },
   });
+  const addonTiers = addonIntent ? tierAvailabilityText(addonIntent) : null;
 
   // While auth or the billing-enabled probe is still resolving, show loading.
   if (accessDenied) return <AccessDenied denial={accessDenied} />;
@@ -306,27 +320,18 @@ export default function BillingTab() {
                 dashboard setting. Surfaced read-only so operators can see which
                 provider a deployment runs (e.g. local/docker ships `stub`, which is
                 why there are no Stripe / Marketplace controls or a card prompt). */}
-            {(() => {
-              const info = {
-                stripe: { label: 'Stripe', color: 'blue' as const, desc: 'Card payments are collected through Stripe Checkout.' },
-                'aws-marketplace': { label: 'AWS Marketplace', color: 'purple' as const, desc: 'Plans and payments are managed through your AWS Marketplace subscription.' },
-                stub: { label: 'Local / dev (stub)', color: 'gray' as const, desc: 'No real payment provider is configured — subscriptions activate immediately with no card. Set BILLING_PROVIDER to stripe or aws-marketplace (in the billing service env) to enable real billing.' },
-              }[billingProvider ?? 'stub'];
-              return (
-                <Card className="flex items-center justify-between gap-3 p-4">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <CreditCard className="w-5 h-5 shrink-0 text-fg-subtle" />
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-fg">Payment provider</p>
-                      <p className="text-xs text-fg-muted">
-                        {billingProvider === undefined ? 'Detecting…' : info.desc}
-                      </p>
-                    </div>
-                  </div>
-                  <Badge color={info.color}>{info.label}</Badge>
-                </Card>
-              );
-            })()}
+            <Card className="flex items-center justify-between gap-3 p-4">
+              <div className="flex items-center gap-3 min-w-0">
+                <CreditCard className="w-5 h-5 shrink-0 text-fg-subtle" />
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-fg">Payment provider</p>
+                  <p className="text-xs text-fg-muted">
+                    {billingProvider === undefined ? 'Detecting…' : providerInfo.desc}
+                  </p>
+                </div>
+              </div>
+              <Badge color={providerInfo.color}>{providerInfo.label}</Badge>
+            </Card>
 
             {/* Current subscription status */}
             {subscription && (
@@ -407,7 +412,7 @@ export default function BillingTab() {
               <div className="flex items-start justify-between gap-3 rounded-lg border border-info-border bg-info-bg px-4 py-3">
                 <p className="text-sm text-info-strong">
                   Pick a plan to add <span className="font-medium">{addonIntent.name}</span>
-                  {tierAvailabilityText(addonIntent) ? ` — sold on ${tierAvailabilityText(addonIntent)}` : ''}.
+                  {addonTiers ? ` — sold on ${addonTiers}` : ''}.
                   {' '}You&apos;ll come back here to buy it.
                 </p>
                 <Button variant="secondary" size="sm" onClick={clearAddonIntent}>Dismiss</Button>
@@ -430,7 +435,7 @@ export default function BillingTab() {
                 {tierNotSold
                   ? `This organization is on the ${getTierMeta(activeOrg?.tier).label} tier, which isn't sold as a plan. Its limits don't come from a subscription, so there is nothing to change here.`
                   : activeOrgIsTeam
-                    ? 'This is a team. Its plan, add-ons and billing are managed by an admin at the parent organization.'
+                    ? TEAM_BILLING_NOTE
                     : 'Contact an organization admin to change your plan.'}
               </p>
             )}
@@ -473,7 +478,7 @@ export default function BillingTab() {
                   ? (tierNotSold
                     ? `Add-ons raise a plan's caps, and the ${getTierMeta(activeOrg?.tier).label} tier has none to raise.`
                     : activeOrgIsTeam
-                      ? 'This is a team. Its plan, add-ons and billing are managed by an admin at the parent organization.'
+                      ? TEAM_BILLING_NOTE
                       : 'Contact an organization admin to manage add-ons.')
                   : 'No add-ons are available for your plan.'}
               </p>

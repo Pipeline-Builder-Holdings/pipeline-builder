@@ -3,6 +3,32 @@
 
 import type { IdpProtocol, IdpProvider, SamlAttributeMapping } from '@/types';
 
+/** Each protocol's name, as the wizard and the status summary show it. */
+export const IDP_PROTOCOL_LABEL = {
+  oidc: 'OpenID Connect',
+  saml: 'SAML 2.0',
+} as const satisfies Record<IdpProtocol, string>;
+
+/** Each OIDC provider type's name (the provider pickers and the status summary). */
+export const IDP_PROVIDER_LABEL = {
+  'generic-oidc': 'Generic OIDC',
+  cognito: 'AWS Cognito',
+  google: 'Google',
+  github: 'GitHub',
+} as const satisfies Record<IdpProvider, string>;
+
+/**
+ * Whether each OIDC provider type issues a group claim. Google (and GitHub,
+ * which isn't an OpenID provider at all) issue none, so group-to-role mapping
+ * cannot work there; the server refuses it independently.
+ */
+export const IDP_PROVIDER_GROUP_CLAIMS = {
+  'generic-oidc': true,
+  cognito: true,
+  google: false,
+  github: false,
+} as const satisfies Record<IdpProvider, boolean>;
+
 /**
  * Provider PRESETS for the SSO setup wizard — what to pre-select and what to
  * tell the administrator, per identity provider. A preset never writes anything

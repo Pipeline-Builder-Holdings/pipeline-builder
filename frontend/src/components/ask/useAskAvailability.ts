@@ -4,13 +4,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import api from '@/lib/api';
 import type { AskAvailability } from '@/lib/api/domains/ask';
+import { DAY_MS } from '@/lib/relative-time';
 
 /** A re-read lands just after the edge, not on it, so the server already sees the new side. */
 const EDGE_SLACK_MS = 250;
 /** An edge already past (a client clock ahead of the server's): retry soon, never in a tight loop. */
 const PAST_EDGE_RETRY_MS = 5_000;
 /** setTimeout overflows past ~24.8 days; a day is far enough ahead to re-plan from. */
-const MAX_EDGE_WAIT_MS = 24 * 60 * 60 * 1000;
+const MAX_EDGE_WAIT_MS = DAY_MS;
 
 /**
  * How long until the next window edge this answer names — Ask's (or the
@@ -77,8 +78,12 @@ export function useAskAvailability(askAgentEnabled: boolean): AskAvailabilitySta
     void (async () => {
       try {
         const res = await api.getAskAvailability();
-        if (alive && res.success && res.data) setAvailability(res.data);
-      } catch { /* fail open — see above */ }
+        if (alive) setAvailability(res.success && res.data ? res.data : null);
+      } catch {
+        // Fail open — see above. A failed RE-read too: keeping the last answer
+        // would leave a closed window shown as closed after it reopened.
+        if (alive) setAvailability(null);
+      }
     })();
     return () => { alive = false; };
   }, [askAgentEnabled, generation]);

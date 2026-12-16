@@ -43,18 +43,6 @@ interface DeletedRow {
   purgeAfter?: string | null;
 }
 
-/**
- * Resources this panel supports. A resource qualifies ONLY if the backend
- * exposes ALL THREE of list-deleted (`GET …/deleted`), restore
- * (`POST …/:id/restore`) and purge (`POST …/:id/purge`) — the panel is
- * list-driven, so a resource with only restore-by-id cannot appear here, and
- * every row offers both actions.
- */
-type Resource =
-  | 'pipeline' | 'plugin' | 'template' | 'message'
-  | 'compliance-rule' | 'compliance-policy'
-  | 'dashboard' | 'alert-rule' | 'alert-destination';
-
 /** One page request. Ignored by an unpaged loader (its route returns every tombstone). */
 interface PageRequest { limit: number; offset: number }
 
@@ -138,32 +126,20 @@ function pluginToRow(p: Plugin): DeletedRow {
   return { id: p.id, name: p.name || p.id, version: p.version, visibility: p.visibility, createdBy: p.createdBy, deletedAt: p.deletedAt, deletedBy: p.deletedBy };
 }
 
-function templateToRow(t: PipelineTemplate): DeletedRow {
+/** A tombstone carrying a sharing rung and an author (templates, dashboards —
+ *  the same 3-rung visibility ladder as pipelines/plugins). */
+function sharedToRow(t: PipelineTemplate | Dashboard): DeletedRow {
   return { id: t.id, name: t.name || t.id, visibility: t.visibility, createdBy: t.createdBy, deletedAt: t.deletedAt, deletedBy: t.deletedBy };
 }
 
 function messageToRow(m: Message): DeletedRow {
-  // Messages carry no sharing rung — the Access column renders empty for them.
+  // Messages carry no sharing rung — the Visibility column renders empty for them.
   return { id: m.id, name: m.subject || m.id, deletedAt: m.deletedAt, deletedBy: m.deletedBy };
 }
 
-function ruleToRow(r: ComplianceRule): DeletedRow {
-  return { id: r.id, name: r.name || r.id, deletedAt: r.deletedAt, deletedBy: r.deletedBy };
-}
-
-function policyToRow(p: CompliancePolicy): DeletedRow {
-  return { id: p.id, name: p.name || p.id, deletedAt: p.deletedAt, deletedBy: p.deletedBy };
-}
-
-function dashboardToRow(d: Dashboard): DeletedRow {
-  // Dashboards ride the same 3-rung visibility ladder as pipelines/plugins, so
-  // the Visibility badge is meaningful here.
-  return { id: d.id, name: d.name || d.id, visibility: d.visibility, createdBy: d.createdBy, deletedAt: d.deletedAt, deletedBy: d.deletedBy };
-}
-
-function alertRuleToRow(r: AlertRule): DeletedRow {
-  // Alert rules/destinations are plain per-org rows (no sharing rung) — the
-  // Visibility column renders empty for them.
+/** A plain per-org tombstone with no sharing rung (compliance rules/policies,
+ *  alert rules) — the Visibility column renders empty for it. */
+function plainToRow(r: ComplianceRule | CompliancePolicy | AlertRule): DeletedRow {
   return { id: r.id, name: r.name || r.id, deletedAt: r.deletedAt, deletedBy: r.deletedBy };
 }
 
@@ -175,11 +151,15 @@ function alertDestinationToRow(d: AlertDestination): DeletedRow {
 
 /**
  * Per-resource registry: labels + a list-deleted loader (throws on failure so
- * `useFetch` surfaces it) + step-up-gated restore and purge calls. Adding a resource
- * (once its backend grows a list-deleted route) is a single entry here plus a
- * widening of the `Resource` union — no branching in the component body.
+ * `useFetch` surfaces it) + step-up-gated restore and purge calls.
+ *
+ * A resource qualifies ONLY if the backend exposes ALL THREE of list-deleted
+ * (`GET …/deleted`), restore (`POST …/:id/restore`) and purge
+ * (`POST …/:id/purge`) — the panel is list-driven, so a resource with only
+ * restore-by-id cannot appear here, and every row offers both actions. Adding
+ * one is a single entry here — no branching in the component body.
  */
-const RESOURCES: Record<Resource, ResourceConfig> = {
+const RESOURCES = {
   pipeline: {
     labels: { singular: 'pipeline', plural: 'pipelines' },
     load: paged((params) => api.listDeletedPipelines(params), (d) => d.pipelines.map(pipelineToRow), 'Failed to load deleted pipelines'),
@@ -209,7 +189,7 @@ const RESOURCES: Record<Resource, ResourceConfig> = {
   },
   template: {
     labels: { singular: 'template', plural: 'templates' },
-    load: paged((params) => api.listDeletedTemplates(params), (d) => d.templates.map(templateToRow), 'Failed to load deleted templates'),
+    load: paged((params) => api.listDeletedTemplates(params), (d) => d.templates.map(sharedToRow), 'Failed to load deleted templates'),
     restore: (id, stepUpToken) => api.restorePipelineTemplate(id, stepUpToken),
     purge: (id, stepUpToken) => api.purgePipelineTemplate(id, stepUpToken),
   },
@@ -221,25 +201,25 @@ const RESOURCES: Record<Resource, ResourceConfig> = {
   },
   'compliance-rule': {
     labels: { singular: 'rule', plural: 'rules' },
-    load: paged((params) => api.listDeletedComplianceRules(params), (d) => d.rules.map(ruleToRow), 'Failed to load deleted rules'),
+    load: paged((params) => api.listDeletedComplianceRules(params), (d) => d.rules.map(plainToRow), 'Failed to load deleted rules'),
     restore: (id, stepUpToken) => api.restoreComplianceRule(id, stepUpToken),
     purge: (id, stepUpToken) => api.purgeComplianceRule(id, stepUpToken),
   },
   'compliance-policy': {
     labels: { singular: 'policy', plural: 'policies' },
-    load: paged((params) => api.listDeletedCompliancePolicies(params), (d) => d.policies.map(policyToRow), 'Failed to load deleted policies'),
+    load: paged((params) => api.listDeletedCompliancePolicies(params), (d) => d.policies.map(plainToRow), 'Failed to load deleted policies'),
     restore: (id, stepUpToken) => api.restoreCompliancePolicy(id, stepUpToken),
     purge: (id, stepUpToken) => api.purgeCompliancePolicy(id, stepUpToken),
   },
   dashboard: {
     labels: { singular: 'dashboard', plural: 'dashboards' },
-    load: unpaged(() => api.listDeletedDashboards(), (d) => d.dashboards.map(dashboardToRow), 'Failed to load deleted dashboards'),
+    load: unpaged(() => api.listDeletedDashboards(), (d) => d.dashboards.map(sharedToRow), 'Failed to load deleted dashboards'),
     restore: (id, stepUpToken) => api.restoreDashboard(id, stepUpToken),
     purge: (id, stepUpToken) => api.purgeDashboard(id, stepUpToken),
   },
   'alert-rule': {
     labels: { singular: 'alert rule', plural: 'alert rules' },
-    load: unpaged(() => api.listDeletedAlertRules(), (d) => d.rules.map(alertRuleToRow), 'Failed to load deleted alert rules'),
+    load: unpaged(() => api.listDeletedAlertRules(), (d) => d.rules.map(plainToRow), 'Failed to load deleted alert rules'),
     restore: (id, stepUpToken) => api.restoreAlertRule(id, stepUpToken),
     purge: (id, stepUpToken) => api.purgeAlertRule(id, stepUpToken),
   },
@@ -249,7 +229,10 @@ const RESOURCES: Record<Resource, ResourceConfig> = {
     restore: (id, stepUpToken) => api.restoreAlertDestination(id, stepUpToken),
     purge: (id, stepUpToken) => api.purgeAlertDestination(id, stepUpToken),
   },
-};
+} satisfies Record<string, ResourceConfig>;
+
+/** Resources this panel supports: the {@link RESOURCES} keys. */
+type Resource = keyof typeof RESOURCES;
 
 /**
  * "Recently deleted" restore panel for a resource kind. Lists the org's
@@ -271,7 +254,7 @@ export function RecentlyDeletedPanel({ resource, canRestoreRow, onRestored }: {
   onRestored?: () => void;
 }) {
   const toast = useToast();
-  const config = RESOURCES[resource];
+  const config: ResourceConfig = RESOURCES[resource];
   const { labels } = config;
   const [restoring, setRestoring] = useState<string | null>(null);
   // Hold the row awaiting a step-up re-verify; the restore runs in executeRestore.

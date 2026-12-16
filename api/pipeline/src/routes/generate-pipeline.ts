@@ -328,12 +328,15 @@ function repositoryReadAuditOf(parsed: ParsedGitUrl, target: AnalysisTarget, bod
   };
 }
 
+/** The routes that read a repository — the `route` on its `pipeline.repository.analyze` row. */
+type RepositoryReadRoute = Extract<GenerationRoute, 'from-url' | 'from-url-stream'> | 'analyze';
+
 /**
  * One `pipeline.repository.analyze` row: a repository read on a user's behalf —
  * with the org's credential for `stored_token` / `connection` — success or
  * failure (`outcome` code), by route. The org's admins see who read what with which credential.
  */
-function auditRepositoryRead(asker: Asker, route: string, read: RepositoryReadAudit, outcome: { ok: true; branch?: string } | { ok: false; code: string }): void {
+function auditRepositoryRead(asker: Asker, route: RepositoryReadRoute, read: RepositoryReadAudit, outcome: { ok: true; branch?: string } | { ok: false; code: string }): void {
   recordAudit({
     action: 'pipeline.repository.analyze',
     actorId: actorId({ userId: asker.userId }),
@@ -356,7 +359,7 @@ const INVALID_GIT_URL = 'Invalid Git URL. Supported: https://host/owner/repo, gi
  * the URL parses (and carries no credentials), its branch / directory are
  * safe, and the read plan is possible. Null when a failure was already answered.
  */
-async function prepareFromUrl(res: ExpressResponse, asker: Asker, body: FromUrlBody, route: string): Promise<FromUrlRequest | null> {
+async function prepareFromUrl(res: ExpressResponse, asker: Asker, body: FromUrlBody, route: RepositoryReadRoute): Promise<FromUrlRequest | null> {
   const parsed = parseGitUrl(body.gitUrl);
   if (!parsed) {
     sendBadRequest(res, INVALID_GIT_URL);

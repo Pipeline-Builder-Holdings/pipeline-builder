@@ -38,7 +38,7 @@
  * of surfacing an opaque auth-tag failure.
  */
 
-import { createCipheriv, createDecipheriv, hkdfSync, randomBytes, randomUUID } from 'crypto';
+import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes, randomUUID } from 'crypto';
 import { normalizeOrgId } from './identity.js';
 import { createLogger } from './logger.js';
 import { errorMessage } from './response.js';
@@ -780,4 +780,38 @@ export function isEncryptedBlob(value: unknown): value is EncryptedBlob {
     && typeof (value as { iv?: unknown }).iv === 'string'
     && typeof (value as { ciphertext?: unknown }).ciphertext === 'string'
   );
+}
+
+/**
+ * A fresh HMAC signing secret for an outbound webhook (`whsec_` + 32 random
+ * bytes, base64url) and its encrypted form for the settings row. The secret is
+ * shown to the caller once; only `stored` is kept.
+ */
+export async function mintSigningSecret(orgId: string): Promise<{ secret: string; stored: string }> {
+  const secret = `whsec_${randomBytes(32).toString('base64url')}`;
+  return { secret, stored: JSON.stringify(await encryptSecret(secret, orgId)) };
+}
+
+/** Decrypt a signing secret `mintSigningSecret` stored. Throws when it cannot be read. */
+export async function readSigningSecret(stored: string, orgId: string): Promise<string> {
+  const blob: unknown = JSON.parse(stored);
+  if (!isEncryptedBlob(blob)) throw new Error('signing secret is not an encrypted blob');
+  return decryptSecret(blob, orgId);
+}
+
+/** The shape a `mintHashedToken` token has (32 random bytes, base64url); check it before any lookup. */
+export const HASHED_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+
+/** The sha256 hex a single-use token is stored (and looked up) as. */
+export function hashToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
+}
+
+/**
+ * A fresh single-use bearer token (mailed, never stored), its hash for the
+ * row, and when it stops working (`ttlMs` after `now`).
+ */
+export function mintHashedToken(ttlMs: number, now: Date = new Date()): { token: string; hash: string; expiresAt: Date } {
+  const token = randomBytes(32).toString('base64url');
+  return { token, hash: hashToken(token), expiresAt: new Date(now.getTime() + ttlMs) };
 }

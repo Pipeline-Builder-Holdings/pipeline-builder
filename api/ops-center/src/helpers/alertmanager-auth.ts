@@ -26,7 +26,7 @@ import { config, type AlertWebhookInstance } from '../config/index.js';
  * simply is not set up, and a 401 would send an operator hunting for a bad
  * token that does not exist.
  */
-export const ALERTMANAGER_AUTH_FAILURES = {
+const ALERTMANAGER_AUTH_FAILURES = {
   'no-instances': { status: 503, message: 'Alert relay not configured' },
   'no-instance-header': { status: 401, message: 'X-Alertmanager-Instance header required' },
   'unknown-instance': { status: 401, message: 'Unauthorized' },

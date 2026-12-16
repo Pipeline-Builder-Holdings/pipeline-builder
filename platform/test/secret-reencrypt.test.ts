@@ -74,6 +74,7 @@ jest.unstable_mockModule('../src/models/org-idp-config.js', () => ({
 jest.unstable_mockModule('../src/utils/secret-blob.js', () => ({
   wrapEncrypted: (...a: unknown[]) => mockWrap(...a),
   unwrapEncrypted: (...a: unknown[]) => mockUnwrap(...a),
+  secretOpens: async (...a: unknown[]) => { try { await mockUnwrap(...a); return true; } catch { return false; } },
 }));
 
 const { reencryptOrgSecrets, captureOrgSecrets, findUnreadableOrgSecrets, reencryptAllStoredSecrets, OrgSecretsReencryptError } = await import('../src/services/secret-reencrypt.js');

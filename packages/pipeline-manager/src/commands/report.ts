@@ -25,6 +25,7 @@
  */
 
 import { writeFileSync } from 'node:fs';
+import { WEEK_STARTS } from '@pipeline-builder/api-core';
 import { Command, Option } from 'commander';
 import pico from 'picocolors';
 import type { ApiClient } from '../utils/api-client.js';
@@ -34,11 +35,10 @@ import { printInfo, printKeyValue, printSection, printSuccess, printWarning } fr
 
 const { bold, dim, green, yellow } = pico;
 
-/** The choices the API accepts (pipeline-data's REPORT_TEMPLATES / REPORT_CADENCES / REPORT_SCOPE_KINDS, api-core's WEEK_STARTS). */
+/** The choices the API accepts (pipeline-data's REPORT_TEMPLATES / REPORT_CADENCES / REPORT_SCOPE_KINDS; test/report.test.ts keeps them equal). */
 export const REPORT_TEMPLATE_CHOICES = ['weekly_delivery', 'monthly_health', 'quarterly_review'] as const;
 export const REPORT_CADENCE_CHOICES = ['weekly', 'monthly', 'quarterly'] as const;
 export const REPORT_SCOPE_CHOICES = ['org', 'projects', 'rollup'] as const;
-export const REPORT_WEEK_START_CHOICES = ['monday', 'sunday'] as const;
 /** A share link's lifetime bound in days (pipeline-data MAX_SHARE_LINK_TTL_DAYS). */
 export const SHARE_LINK_MAX_DAYS = 180;
 /** Each template's natural cadence: the default when `--cadence` is not given. */
@@ -147,6 +147,9 @@ export function parseExpiresDays(value: unknown): number | undefined {
   return days;
 }
 
+/** A paused report's state with its reason: "paused" on its own is a support ticket. */
+const pauseLabel = (d: ReportDefinition): string => `paused${d.pausedReason ? ` (${d.pausedReason})` : ''}`;
+
 /** `"a, b ,c"` → `['a','b','c']`; empty or absent → `[]`. */
 function splitList(value: unknown): string[] {
   if (typeof value !== 'string') return [];
@@ -207,10 +210,7 @@ export function report(program: Command): void {
         printInfo('No saved reports yet. Create one with `pipeline-manager report create`.');
       }
       for (const d of data.definitions) {
-        // The pause REASON, not just the state: "paused" on its own is a support ticket.
-        const state = d.isActive
-          ? green('active')
-          : yellow(`paused${d.pausedReason ? ` (${d.pausedReason})` : ''}`);
+        const state = d.isActive ? green('active') : yellow(pauseLabel(d));
         printKeyValue({
           [bold(d.name)]: `${state} ${dim(`· ${d.cadence} · ${d.timezone} · ${d.recipients.length} recipient(s)${d.autoSend ? ' · auto-send' : ''}`)}`,
           '  id': d.id,
@@ -228,7 +228,7 @@ export function report(program: Command): void {
     .addOption(new Option('-t, --template <template>', 'The report template').choices(REPORT_TEMPLATE_CHOICES).default('weekly_delivery'))
     .addOption(new Option('--cadence <cadence>', 'How often it runs (default: the template\'s own — weekly, monthly or quarterly)').choices(REPORT_CADENCE_CHOICES))
     .option('-z, --timezone <tz>', 'IANA timezone the period is cut in (defaults to the server\'s report default)')
-    .addOption(new Option('--week-start <day>', 'The first day of a weekly period').choices(REPORT_WEEK_START_CHOICES))
+    .addOption(new Option('--week-start <day>', 'The first day of a weekly period').choices(WEEK_STARTS))
     .addOption(new Option('--scope <kind>', 'What the report covers').choices(REPORT_SCOPE_CHOICES).default('org'))
     .option('--projects <names>', 'Comma-separated project names (with --scope projects)')
     .option('--recipients <ids>', 'Comma-separated recipient IDs from the org\'s distribution list (`report recipients`)')
@@ -288,7 +288,7 @@ export function report(program: Command): void {
       printSection('Report Updated');
       printKeyValue({
         Name: green(bold(data.definition.name)),
-        State: data.definition.isActive ? 'active' : `paused${data.definition.pausedReason ? ` (${data.definition.pausedReason})` : ''}`,
+        State: data.definition.isActive ? 'active' : pauseLabel(data.definition),
         Recipients: String(data.definition.recipients.length),
       });
       printSuccess('Report updated');
