@@ -158,12 +158,11 @@ describe('the code label', () => {
 });
 
 describe('the Ask reliability metrics', () => {
-  it('ai_requests_total carries outcome="scheduled_off" for a scheduled outage (not "error")', () => {
-    recordAi('howto', { provider: 'platform-bedrock', model: 'us.anthropic.claude-haiku-4-5' }, 'scheduled_off', Date.now());
-    expect(emitted('ai_requests_total')[0]![1]).toEqual({ route: 'howto', provider: 'platform-bedrock', model: 'us.anthropic.claude-haiku-4-5', outcome: 'scheduled_off', key_source: 'unresolved', code: 'unknown' });
+  it('ai_requests_total carries outcome="ask_scheduled_off" for a scheduled outage (not "error")', () => {
+    recordAi('howto', {}, 'ask_scheduled_off', Date.now());
+    expect(emitted('ai_requests_total')[0]![1]).toEqual({ route: 'howto', provider: 'unresolved', model: 'unresolved', outcome: 'ask_scheduled_off', key_source: 'unresolved', code: 'unknown' });
     expect(observe).not.toHaveBeenCalled();
   });
-
 
   it('ask_retrieval_hits{route} histogram, and ask_retrieval_empty_total{route} when nothing matched', () => {
     recordRetrieval('howto', 3);

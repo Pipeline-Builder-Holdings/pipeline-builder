@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { join } from 'node:path';
+import { AI_ROUTE_TIMEOUT_MS } from '@pipeline-builder/ai-core';
 import { envBoolExact, envInt, MAX_TIMER_MS, envStr } from '@pipeline-builder/api-core';
 import { CoreConstants } from '@pipeline-builder/pipeline-core';
 
@@ -11,13 +12,16 @@ export const SERVICE_NAME = 'ask-agent';
 /**
  * ask-agent's shutdown budget (runServer's force-exit), ms: its longest request
  * plus 10 s. An agent turn or a how-to stream runs up to SSE_STREAM_TIMEOUT_MS
- * (a proxied `converse` up to AI_ROUTE_TIMEOUT_MS, shorter), so the fleet-wide
- * 15 s SHUTDOWN_TIMEOUT_MS would cut live answers on every rollout, scale-down
- * and node recycle, after their aiCalls slot was already spent. The pod's
- * terminationGracePeriodSeconds (and compose's stop_grace_period) sit above it
- * (test/deploy-contracts holds the three in order).
+ * and a proxied `converse` up to AI_ROUTE_TIMEOUT_MS (shorter by default; the
+ * longer of the two once either is raised), so the fleet-wide 15 s
+ * SHUTDOWN_TIMEOUT_MS would cut live answers on every rollout, scale-down and
+ * node recycle, after their aiCalls slot was already spent. The pod's
+ * terminationGracePeriodSeconds (and compose's stop_grace_period) sit above the
+ * default (test/deploy-contracts holds the three in order).
  */
-export const ASK_AGENT_SHUTDOWN_TIMEOUT_MS = CoreConstants.SSE_STREAM_TIMEOUT_MS + 10_000;
+export function askAgentShutdownTimeoutMs(): number {
+  return Math.max(CoreConstants.SSE_STREAM_TIMEOUT_MS, AI_ROUTE_TIMEOUT_MS) + 10_000;
+}
 
 /**
  * The Ask service's env-tunable settings, in one place.

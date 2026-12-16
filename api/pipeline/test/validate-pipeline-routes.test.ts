@@ -32,7 +32,8 @@ jest.unstable_mockModule('../src/helpers/plugin-contract-check.js', () => ({
   recordPipelineResolution: async () => undefined,
 }));
 jest.unstable_mockModule('../src/helpers/toolchain-pin-check.js', () => ({ checkToolchainPin: async () => null }));
-jest.unstable_mockModule('../src/helpers/remediation-settings.js', () => ({ electionRefusal: async () => null }));
+const mockElectionRefusal = jest.fn<AnyFn>().mockResolvedValue(null);
+jest.unstable_mockModule('../src/helpers/remediation-settings.js', () => ({ electionRefusal: (...a: unknown[]) => mockElectionRefusal(...a) }));
 const mockFindOneBySlot = jest.fn<AnyFn>().mockResolvedValue(null);
 const mockFindById = jest.fn<AnyFn>().mockResolvedValue(null);
 jest.unstable_mockModule('../src/services/pipeline-service.js', () => ({
@@ -88,6 +89,7 @@ beforeEach(() => {
   mockFindById.mockResolvedValue(null);
   mockFindOneBySlot.mockResolvedValue(null);
   mockCheckPlugins.mockResolvedValue({ refusals: [], warnings: [], unresolved: [] });
+  mockElectionRefusal.mockResolvedValue(null);
 });
 
 describe('POST /pipelines/validate', () => {
@@ -174,7 +176,7 @@ describe('POST /pipelines/validate', () => {
  * /pipelines/:id` for an update body, writing nothing: the plugin references
  * and template checks with the pipeline's own id, and its identity (a project
  * change, a frozen CodePipeline / stack name once registered). The Ask
- * assistant attaches the verdict to a pipeline edit draft (ASK-ROUTES-7).
+ * assistant attaches the verdict to a pipeline edit draft.
  */
 describe('POST /pipelines/validate?id= (update mode)', () => {
   const SOURCE = { type: 'codestar', options: { repo: 'acme/app', connectionArn: ARN } };
@@ -186,9 +188,9 @@ describe('POST /pipelines/validate?id= (update mode)', () => {
     props: { project: 'app', organization: 'acme', pipelineName: 'app-main', synth: { source: SOURCE, plugin: { name: 'cdk-synth' } } },
   };
 
-  async function validateUpdate(body: Record<string, unknown>) {
+  async function validateUpdate(body: Record<string, unknown>, user: Record<string, unknown> = {}) {
     const res: any = { status: jest.fn(() => res), json: jest.fn() };
-    await handler({ body, query: { id: 'p-1' }, headers: {}, user: {} }, res);
+    await handler({ body, query: { id: 'p-1' }, headers: {}, user }, res);
     return { status: res.status.mock.calls[0]?.[0], data: (res.json.mock.calls[0]?.[0] as { data?: any }).data };
   }
 
@@ -214,6 +216,27 @@ describe('POST /pipelines/validate?id= (update mode)', () => {
     const { data } = await validateUpdate({ props: EXISTING.props });
     expect(mockCheckPlugins).toHaveBeenCalledWith(EXISTING.props, 'org-1', undefined, 'p-1');
     expect(data.problems).toEqual([expect.objectContaining({ stage: 'plugin', details: expect.objectContaining({ code: 'PLUGIN_RESOLUTION_FAILED' }) })]);
+  });
+
+  it('an edit of a PUBLIC pipeline by a caller without pipelines:publish is an `access` problem, as PUT would 403', async () => {
+    mockFindById.mockResolvedValue({ ...EXISTING, visibility: 'public', createdBy: 'u-1' });
+    const { data } = await validateUpdate({ description: 'x' }, { permissions: ['pipelines:write'] });
+    expect(data.valid).toBe(false);
+    expect(data.problems).toEqual([expect.objectContaining({ stage: 'access', details: { code: 'INSUFFICIENT_PERMISSIONS' } })]);
+    const allowed = await validateUpdate({ description: 'x' }, { permissions: ['pipelines:write', 'pipelines:publish'] });
+    expect(allowed.data.valid).toBe(true);
+  });
+
+  it('choosing Apply for security fixes where the org does not allow it is an `access` problem, as PUT would 403', async () => {
+    mockElectionRefusal.mockResolvedValue('Your organization does not allow pipelines to choose Apply.');
+    const { data } = await validateUpdate({ remediationUpgrades: 'apply' });
+    expect(mockElectionRefusal).toHaveBeenCalledWith('apply', 'org-1', undefined);
+    expect(data.problems).toEqual([expect.objectContaining({ stage: 'access', details: { code: 'PIPELINE_REMEDIATION_APPLY_NOT_ALLOWED' } })]);
+    // The election it already holds is not re-checked (PUT checks only a change).
+    mockElectionRefusal.mockClear();
+    mockFindById.mockResolvedValue({ ...EXISTING, remediationUpgrades: 'apply' });
+    expect((await validateUpdate({ remediationUpgrades: 'apply' })).data.valid).toBe(true);
+    expect(mockElectionRefusal).not.toHaveBeenCalled();
   });
 
   it('a pipeline the caller\'s org does not hold is a 404', async () => {

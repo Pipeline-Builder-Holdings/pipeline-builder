@@ -24,39 +24,10 @@
  */
 
 import { askAnswerWindow, resolveModelSelection, type AskAnswerWindow, type ResolvedModelSelection } from '@pipeline-builder/ai-core';
-import { AskDisabledError, AskScheduledOffError, ErrorCode, assertOrgAISwitchOn, fetchOrgAISwitch } from '@pipeline-builder/api-core';
+import { AskDisabledError, AskScheduledOffError, ErrorCode, assertOrgAISwitchOn, fetchOrgAISwitch, type AskAvailability } from '@pipeline-builder/api-core';
 
 import { config } from '../config.js';
 import type { AiOutcome } from './ai-metrics.js';
-
-/** Why the assistant cannot answer, when it cannot. Help topics stay in every case. */
-export type AskUnavailableReason =
-  /** This deployment turned Ask off (`ASK_AGENT_ENABLED=false`): nothing brings it back but the operator. */
-  | 'disabled-by-deployment'
-  /** Ask is outside its own window (`ASK_AGENT_SCHEDULE_*`). Comes back by itself (`resumesAt`). */
-  | 'ask-scheduled-off'
-  /** This deployment has no Platform model (`PLATFORM_MODEL_ENABLED` is not true), the only model Ask answers with. */
-  | 'platform-model-disabled'
-  /** The Platform model is outside its window. Comes back by itself (`resumesAt`). */
-  | 'scheduled-off'
-  /** The organization's administrators switched AI features off. */
-  | 'disabled';
-
-/** The answer `GET /ask-agent/availability` serves. */
-export type AskAvailability =
-  | {
-    readonly available: true;
-    /** When Ask stops answering (ISO): the earlier of Ask's close and the Platform model's. Absent when neither closes. */
-    readonly closesAt?: string;
-  }
-  | {
-    readonly available: false;
-    readonly reason: AskUnavailableReason;
-    /** A sentence for the user, already naming times in the schedule's zone. */
-    readonly message: string;
-    /** The first instant both windows are open again (ISO); absent when they do not overlap in the coming week. */
-    readonly resumesAt?: string;
-  };
 
 /** What the panel and a refused question are told on a deployment with `ASK_AGENT_ENABLED=false`. */
 const ASK_DISABLED_MESSAGE = 'The assistant is turned off on this deployment. The help topics cover the same material.';
@@ -150,16 +121,16 @@ export async function resolveAskModel(orgId: string, now: Date = new Date()): Pr
  * The deliberate settings a turn can run into, by the ErrorCode its refusal
  * carries: Ask off on this deployment (503 `ASK_DISABLED`; no Platform model is
  * told apart by {@link NoPlatformModelError}), the org's AI switch (403
- * `AI_DISABLED`, including one switched off mid-turn), outside Ask's or the
- * Platform model's window (503 `ASK_SCHEDULED_OFF`), and the Platform model's
- * window closing at a delegated generator (503 `PLATFORM_MODEL_SCHEDULED_OFF`).
- * Metered apart from `error`.
+ * `AI_DISABLED`, including one switched off mid-turn) and outside Ask's or the
+ * Platform model's window (503 `ASK_SCHEDULED_OFF`). Metered apart from
+ * `error`. A delegated generator's own window refusal is a declined draft, not
+ * a failed turn, and the turn's model is resolved at the instant the windows
+ * were read, so no turn fails `PLATFORM_MODEL_SCHEDULED_OFF`.
  */
 const SETTING_OUTCOMES = {
   [ErrorCode.ASK_DISABLED]: 'ask_disabled',
   [ErrorCode.AI_DISABLED]: 'ai_disabled',
   [ErrorCode.ASK_SCHEDULED_OFF]: 'ask_scheduled_off',
-  [ErrorCode.PLATFORM_MODEL_SCHEDULED_OFF]: 'scheduled_off',
 } as const satisfies Partial<Record<ErrorCode, AiOutcome>>;
 
 /** How a failed turn is metered: the setting that explains it (see {@link SETTING_OUTCOMES}), else `error`. */

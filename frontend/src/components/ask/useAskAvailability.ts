@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import api from '@/lib/api';
-import type { AskAvailability } from '@/lib/api/domains/ask';
+import type { AskAvailability } from '@pipeline-builder/api-core/ai-catalog';
 import { DAY_MS } from '@/lib/relative-time';
 
 /** A re-read lands just after the edge, not on it, so the server already sees the new side. */

@@ -1,6 +1,6 @@
 // GENERATED FROM docs/ai-generation.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: d8a800d065fe3044a1008cb15d3d67ae37eb8dbd2afa3738d30279bc0364d353
+// SOURCE-SHA256: 718f4175a8f498bc3a12ae3a3a82949aa9f1c8286fd229ec9098cf315b841833
 // SPDX-License-Identifier: Apache-2.0
 import { Sparkles } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -105,7 +105,7 @@ export const aiGenerationTopic: HelpTopic = {
       "blocks": [
         {
           "type": "text",
-          "content": "Your organization's saved key comes first in the create pickers. In From prompt, Git URL and the plugin AI Builder, when your organization (or, for a team, its parent organization) has saved a key, that provider is selected and listed first, whether or not the Platform model is available. With several saved keys, the first in catalog order is selected: Anthropic, OpenAI, Google, xAI, Amazon Bedrock. For a saved Amazon Bedrock key, the first model offered in its saved region is selected. You can still pick the Platform model or another provider. The window opening or closing never changes a saved-key selection."
+          "content": "Your organization's saved key comes first in the create pickers. In From prompt, Git URL and the plugin AI Builder, when your organization (or, for a team, its parent organization) has saved a key, that provider is selected and listed first, whether or not the Platform model is available. With several saved keys, the first in catalog order is selected: Anthropic, OpenAI, Google, xAI, Amazon Bedrock. For a saved Amazon Bedrock key, the first model offered in its saved region is selected. You can still pick the Platform model or another provider. The window opening or closing never changes a saved-key selection, and a Platform model you picked stays selected until its window closes."
         },
         {
           "type": "text",

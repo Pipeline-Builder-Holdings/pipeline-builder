@@ -307,3 +307,53 @@ export const AI_CALLER_TYPE_LABELS: Record<AiCallerType, string> = {
   service_account: 'Service accounts',
   system: 'System',
 };
+
+/**
+ * Why the Ask assistant cannot answer (`GET /ask-agent/availability`'s
+ * `reason`). Ask answers ONLY with the Platform model, so no reason is ever got
+ * around with a provider or key: help topics stay in every case.
+ * `temporary`: the reason passes by itself at a window edge (`resumesAt`), so
+ * the panel shows a clock; the others last until someone changes a setting.
+ *  - `disabled-by-deployment` — the deployment turned Ask off (`ASK_AGENT_ENABLED=false`);
+ *  - `platform-model-disabled` — the deployment has no Platform model (`PLATFORM_MODEL_ENABLED`);
+ *  - `disabled` — the organization's administrators switched AI off;
+ *  - `ask-scheduled-off` — outside Ask's own window (`ASK_AGENT_SCHEDULE_*`);
+ *  - `scheduled-off` — outside the Platform model's window (`PLATFORM_MODEL_SCHEDULE_*`).
+ */
+export const ASK_UNAVAILABLE_REASONS = {
+  'disabled-by-deployment': { temporary: false },
+  'platform-model-disabled': { temporary: false },
+  'disabled': { temporary: false },
+  'ask-scheduled-off': { temporary: true },
+  'scheduled-off': { temporary: true },
+} as const satisfies Record<string, { temporary: boolean }>;
+export type AskUnavailableReason = keyof typeof ASK_UNAVAILABLE_REASONS;
+
+/** Whether `reason` passes by itself (see {@link ASK_UNAVAILABLE_REASONS}); false for one this build does not know. */
+export function askUnavailableTemporary(reason: string): boolean {
+  return Object.hasOwn(ASK_UNAVAILABLE_REASONS, reason) && ASK_UNAVAILABLE_REASONS[reason as AskUnavailableReason].temporary;
+}
+
+/** The answer `GET /ask-agent/availability` serves. */
+export type AskAvailability =
+  | {
+    readonly available: true;
+    /** When Ask stops answering (ISO): the earlier of Ask's close and the Platform model's. Absent when neither closes. */
+    readonly closesAt?: string;
+  }
+  | {
+    readonly available: false;
+    readonly reason: AskUnavailableReason;
+    /** A sentence for the user, already naming times in the schedule's zone. */
+    readonly message: string;
+    /** The first instant both windows are open again (ISO); absent when they do not overlap in the coming week. */
+    readonly resumesAt?: string;
+  };
+
+/**
+ * Why a reader marked an Ask answer "not helpful" (`POST /ask-agent/feedback`,
+ * kind `answer-reason`): an allowlist, so no free text is ever sent.
+ * `unanswered` = "Didn't answer".
+ */
+export const ASK_FEEDBACK_REASONS = ['wrong', 'outdated', 'unanswered'] as const;
+export type AskFeedbackReason = (typeof ASK_FEEDBACK_REASONS)[number];

@@ -699,9 +699,13 @@ fi
 # their own roles from the `<svc>-aws-credentials` Secrets that
 # bin/workload-credentials.sh writes (startup.sh runs it before every apply).
 # One hour is the most role chaining allows, so this timer re-assumes both roles
-# every 30 minutes: a refresh that fails once still leaves the pods half an hour
-# of valid credentials, and the next run (or the BedrockProxyCallsFailing alert)
-# catches it. The pods' SDK re-reads the mounted file as Expiration nears.
+# every 30 minutes: a refresh that fails still leaves the pods half an hour of
+# valid credentials. The script retries STS itself (3 attempts); a run that still
+# fails is restarted every 5 minutes (Restart=on-failure) until one succeeds, so
+# an STS outage costs credentials only if it outlasts that half hour (then Ask
+# fails, AskErrorRatioHigh and BedrockProxyCallsFailing `unreachable` fire, and
+# `journalctl -u pipeline-workload-credentials.service` says why). The pods'
+# SDK re-reads the mounted file as Expiration nears; no restart is needed.
 echo ""
 echo "========================================"
 echo "Phase 13: Install workload credentials timer"
@@ -717,6 +721,8 @@ After=pipeline-minikube.service
 Type=oneshot
 ExecStart=/usr/bin/env bash ${INSTALL_DIR}/deploy/aws/ec2/bin/workload-credentials.sh ${DEPLOY_DIR}/.env
 TimeoutStartSec=120
+Restart=on-failure
+RestartSec=5min
 CREDSSVC
 cat > /etc/systemd/system/pipeline-workload-credentials.timer <<CREDSTIMER
 [Unit]

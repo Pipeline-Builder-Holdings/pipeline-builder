@@ -4,7 +4,7 @@
 /**
  * A fetch that SigV4-signs a bedrock-runtime call with the deployment's own AWS
  * identity, for a service that relays Bedrock calls it did not build (ask-agent's
- * Bedrock proxy, which serves plugin on aws/ec2).
+ * Bedrock proxy, which serves message on every target and plugin on aws/ec2).
  *
  * Signing is the AWS SDK's (`@smithy/signature-v4` with the SDK's Node SHA-256)
  * and the credential is the SDK's default chain (`fromNodeProviderChain`: env

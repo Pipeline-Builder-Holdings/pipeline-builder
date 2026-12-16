@@ -5,7 +5,7 @@ import { createLogger, createQuotaService, wireServiceSecurity } from '@pipeline
 import { createApp, runServer, attachRequestContext } from '@pipeline-builder/api-server';
 
 import { askAgentAppOptions, mountRoutes } from './app-routes.js';
-import { ASK_AGENT_SHUTDOWN_TIMEOUT_MS, SERVICE_NAME } from './config.js';
+import { askAgentShutdownTimeoutMs, SERVICE_NAME } from './config.js';
 import { readEveryAskAgentSetting } from './read-every-setting.js';
 import { getDocsIndex } from './services/docs-index.js';
 
@@ -43,4 +43,4 @@ readEveryAskAgentSetting();
 // let ask-agent reach Postgres, so it never would.
 // The shutdown budget covers an Ask stream (config.ts): a rollout lets live
 // answers and proxied Bedrock calls finish instead of cutting them at 15 s.
-runServer(app, { name: 'Ask Agent Service', testDatabase: false, closeDatabase: false, shutdownTimeoutMs: ASK_AGENT_SHUTDOWN_TIMEOUT_MS });
+runServer(app, { name: 'Ask Agent Service', testDatabase: false, closeDatabase: false, shutdownTimeoutMs: askAgentShutdownTimeoutMs() });

@@ -5,12 +5,12 @@ import { memo, useLayoutEffect, useRef, type Ref } from 'react';
 import { AlertTriangle, Check, Clock, Copy, Sparkles, ThumbsUp, ThumbsDown, X } from 'lucide-react';
 import { useCopyToClipboard } from '@/hooks/useCopyToClipboard';
 import { COPY_FEEDBACK_RESET_MS } from '@/lib/constants';
-import type { AskFeedbackReason } from '@/lib/api/domains/ask';
+import { ASK_FEEDBACK_REASONS, type AskFeedbackReason } from '@pipeline-builder/api-core/ai-catalog';
 import { AIServedBy } from '@/components/ui/AIServedBy';
 import { READ_ONLY_REASON } from '@/components/ui/ReadOnlyNotice';
 import { AskAnswer } from './AskAnswer';
 import { AskSources, sourcesByDoc } from './AskSources';
-import { EXAMPLES, type ChatMessage } from './ask-chat';
+import { EXAMPLES, proposalKey, type ChatMessage } from './ask-chat';
 import type { Proposal } from './proposal';
 import { ProposalCard } from './ProposalCard';
 
@@ -75,12 +75,12 @@ function UnavailableNotice({ message, temporary }: { message: string; temporary:
   );
 }
 
-/** The optional reasons offered after a thumbs-down, in display order. */
-const REASONS: ReadonlyArray<{ value: AskFeedbackReason; label: string }> = [
-  { value: 'wrong', label: 'Wrong' },
-  { value: 'outdated', label: 'Outdated' },
-  { value: 'unanswered', label: "Didn't answer" },
-];
+/** The optional reasons offered after a thumbs-down, shown in the allowlist's order. */
+const REASON_LABELS = {
+  wrong: 'Wrong',
+  outdated: 'Outdated',
+  unanswered: "Didn't answer",
+} as const satisfies Record<AskFeedbackReason, string>;
 
 /** Copies a settled answer's text; says Copied / Failed briefly. */
 function CopyAnswerButton({ text }: { text: string }) {
@@ -192,14 +192,14 @@ const AskMessage = memo(function AskMessageBubble({ message: m, index: i, isRead
             )}
             {m.rated === 'down' && !m.ratedReason && (
               <div role="group" aria-label="What was wrong?" className="flex flex-wrap items-center gap-1">
-                {REASONS.map((r) => (
+                {ASK_FEEDBACK_REASONS.map((reason) => (
                   <button
-                    key={r.value}
+                    key={reason}
                     type="button"
-                    onClick={() => onReason(i, r.value, ratedDocs())}
+                    onClick={() => onReason(i, reason, ratedDocs())}
                     className="px-2 py-0.5 rounded-full border border-default text-2xs text-fg-muted hover:border-brand hover:text-brand transition-colors"
                   >
-                    {r.label}
+                    {REASON_LABELS[reason]}
                   </button>
                 ))}
               </div>
@@ -209,9 +209,7 @@ const AskMessage = memo(function AskMessageBubble({ message: m, index: i, isRead
         {/* One card per draft the answer produced, in the order they arrived. */}
         {m.proposals?.map((entry, k) => (
           <ProposalCard
-            // Position is identity here: drafts only append, and a dismissed
-            // one is removed together with every later key re-rendering.
-            key={k}
+            key={proposalKey(entry.proposal)}
             proposal={entry.proposal}
             status={entry.status}
             error={entry.error}

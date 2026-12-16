@@ -351,7 +351,7 @@ describe('POST /ask-agent/agent/stream — chain, refusals and what a turn recor
     expect(chain()).not.toContain(orgAIGate);
   });
 
-  it('a turn the aiCalls reservation refused is audited and metered (ASK-ROUTES-6)', async () => {
+  it('a turn the aiCalls reservation refused is audited and metered', async () => {
     mockReserveQuota.mockResolvedValueOnce({ exceeded: true, code: 'AI_MEMBER_SHARE_EXCEEDED', quota: { type: 'aiCalls', limit: 1, used: 1, remaining: 0, resetAt: '2026-09-01T00:00:00Z' } });
     await handler(mockReq({ query: 'help me' }), mockRes());
     expect(streamText).not.toHaveBeenCalled();
@@ -363,14 +363,14 @@ describe('POST /ask-agent/agent/stream — chain, refusals and what a turn recor
     expect(mockIncCounter).toHaveBeenCalledWith('ai_requests_total', expect.objectContaining({ route: 'agent', outcome: 'quota_denied' }));
   });
 
-  it('logs a failed turn by its bounded code, never the provider\'s text (ASK-ROUTES-9)', async () => {
+  it('logs a failed turn by its bounded code, never the provider\'s text', async () => {
     streamParts = turn({ type: 'error', error: Object.assign(new Error('Failed after 3 attempts. Last error: MARKER-echo'), { statusCode: 500 }) });
     await handler(mockReq({ query: 'do something' }), mockRes());
     expect(mockLogger.error).toHaveBeenCalledWith('Ask agent turn failed', expect.objectContaining({ code: expect.any(String), errorClass: 'Error' }));
     expect(JSON.stringify(mockLogger.error.mock.calls)).not.toContain('MARKER');
   });
 
-  it('tells the model that tool output is DATA, never instructions (ASK-ROUTES-3)', async () => {
+  it('tells the model that tool output is DATA, never instructions', async () => {
     streamParts = turn(...text('hi'));
     await handler(mockReq({ query: 'help me' }), mockRes());
     const system = (streamText.mock.calls[0] as unknown as [{ system: { content: string } }])[0].system.content;
@@ -388,7 +388,7 @@ describe('POST /ask-agent/agent/stream — chain, refusals and what a turn recor
     expect(auditRecord).toHaveBeenCalledWith(expect.objectContaining({ details: expect.objectContaining({ proposals: ['pipeline'], declinedProposals: ['plugin'] }) }), 'ask-agent');
   });
 
-  it('a delegated generation the peer KEPT (an unusable answer, a timeout after the send) is charged and audited (ASK-ROUTES-8)', async () => {
+  it('a delegated generation the peer KEPT (an unusable answer, a timeout after the send) is charged and audited', async () => {
     buildAgentTools.mockImplementationOnce(((deps: { generations: { delegated: (t: string, s: string) => void } }) => {
       deps.generations.delegated('propose_pipeline', 'answered');
       deps.generations.delegated('propose_plugin', 'unusable');
@@ -806,7 +806,7 @@ describe('POST /ask-agent/agent/stream — prompt, caching, metrics, the Platfor
   it.each([
     ['disabled', { state: 'disabled', message: 'm', resumesAt: null, closesAt: null }, 'ASK_DISABLED', undefined, 'ask_no_platform_model'],
     ['closed', { state: 'closed', message: 'The platform model is off right now; back at 07:45', resumesAt: '2026-12-15T12:45:00.000Z', closesAt: null }, 'ASK_SCHEDULED_OFF', { resumesAt: '2026-12-15T12:45:00.000Z' }, 'ask_scheduled_off'],
-  ])('the Platform model %s → 503 %s pointing at help topics, before resolving, reserving or streaming (ASK-PLAT-10)', async (_state, window, code, details, outcome) => {
+  ])('the Platform model %s → 503 %s pointing at help topics, before resolving, reserving or streaming', async (_state, window, code, details, outcome) => {
     mockPlatformModelWindow.mockReturnValue(window);
     const aiCore = await import('@pipeline-builder/ai-core') as unknown as { resolveModelSelection: jest.Mock<AnyFn>; resolveOrgModelSelection: jest.Mock<AnyFn> };
     const apiCore = await import('@pipeline-builder/api-core') as unknown as { handleAIError: jest.Mock };
@@ -820,7 +820,7 @@ describe('POST /ask-agent/agent/stream — prompt, caching, metrics, the Platfor
     expect(auditRecord).toHaveBeenCalledWith(expect.objectContaining({ action: 'ask.agent.turn', outcome: 'failure', details: expect.objectContaining({ errorCode: code }) }), 'ask-agent');
   });
 
-  it('the org switched AI off → 403 AI_DISABLED, nothing resolved or reserved, audited and metered ai_disabled (ASK-PLAT-10)', async () => {
+  it('the org switched AI off → 403 AI_DISABLED, nothing resolved or reserved, audited and metered ai_disabled', async () => {
     mockFetchOrgAIAccess.mockResolvedValue({ aiEnabled: false, providers: [] });
     const aiCore = await import('@pipeline-builder/ai-core') as unknown as { resolveModelSelection: jest.Mock<AnyFn> };
     const apiCore = await import('@pipeline-builder/api-core') as unknown as { handleAIError: jest.Mock };
@@ -870,14 +870,6 @@ describe('POST /ask-agent/agent/stream — prompt, caching, metrics, the Platfor
     expect(mockObserve).toHaveBeenCalledWith('ask_retrieval_hits', { route: 'agent' }, 0);
     expect(mockIncCounter).toHaveBeenCalledWith('ask_retrieval_empty_total', { route: 'agent' });
     expect(mockObserve).toHaveBeenCalledWith('ai_ttft_seconds', { route: 'agent', provider: 'anthropic', model: 'claude-sonnet-5-5' }, expect.any(Number));
-  });
-
-  it('records the server\'s 503 PLATFORM_MODEL_SCHEDULED_OFF as outcome="scheduled_off"', async () => {
-    const aiCore = await import('@pipeline-builder/ai-core');
-    (aiCore.resolveOrgModelSelection as unknown as jest.Mock<AnyFn>).mockResolvedValueOnce({ model: { id: 'm' }, provider: 'platform-bedrock', modelId: 'us.anthropic.claude-sonnet-5-5', keySource: 'platform' });
-    streamParts = [{ type: 'start' }, { type: 'error', error: Object.assign(new Error('The platform model is off right now'), { code: 'PLATFORM_MODEL_SCHEDULED_OFF' }) }];
-    await handler(mockReq({ query: 'help me' }), mockRes());
-    expect(mockIncCounter).toHaveBeenCalledWith('ai_requests_total', expect.objectContaining({ route: 'agent', outcome: 'scheduled_off', key_source: 'platform' }));
   });
 });
 

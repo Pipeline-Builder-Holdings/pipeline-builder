@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { AI_DRAFT_FEATURES, AI_DRAFT_ID_PATTERN, AI_DRAFT_OUTCOMES } from '@pipeline-builder/api-core';
+import { AI_DRAFT_FEATURES, AI_DRAFT_ID_PATTERN, AI_DRAFT_OUTCOMES, ASK_FEEDBACK_REASONS } from '@pipeline-builder/api-core';
 import { z } from 'zod';
 
 /**
@@ -87,13 +87,6 @@ const ASK_FEEDBACK_RATINGS = ['up', 'down'] as const;
 export type AskFeedbackRating = (typeof ASK_FEEDBACK_RATINGS)[number];
 
 /**
- * Why a reader marked an answer "not helpful" — an allowlist, so the reason
- * carries no free text either. `unanswered` = "Didn't answer".
- */
-const ASK_FEEDBACK_REASONS = ['wrong', 'outdated', 'unanswered'] as const;
-export type AskFeedbackReason = (typeof ASK_FEEDBACK_REASONS)[number];
-
-/**
  * `POST /ask-agent/feedback` — a reader rating an answer, or a help search that found
  * nothing.
  *
@@ -106,7 +99,7 @@ export const AskFeedbackSchema = z.object({
   kind: z.enum(ASK_FEEDBACK_KINDS),
   /** Required for `answer`; meaningless for a search miss. */
   rating: z.enum(ASK_FEEDBACK_RATINGS).optional(),
-  /** Required for `answer-reason`. */
+  /** Required for `answer-reason`: an allowlist (api-core ASK_FEEDBACK_REASONS), never free text. */
   reason: z.enum(ASK_FEEDBACK_REASONS).optional(),
   /** Doc ids the rated answer cited. Bounded — an answer cites a handful. */
   sources: z.array(z.string().max(200).regex(ASK_DOC_ID_PATTERN, 'each source must be a doc id (e.g. authentication.md)')).max(20).optional(),

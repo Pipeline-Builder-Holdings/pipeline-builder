@@ -57,7 +57,7 @@ describe('AskBodySchema takes no model choice: Ask answers only with the Platfor
   });
 });
 
-describe('an unknown field is refused on its own name, with the fields the body DOES take (ASK-PLAT-7)', () => {
+describe('an unknown field is refused on its own name, with the fields the body DOES take', () => {
   it('a typo is told the accepted fields, not about providers', () => {
     const r = AskBodySchema.safeParse({ query: 'q', histroy: [] });
     expect(r.error?.issues).toEqual([expect.objectContaining({ path: ['histroy'], message: 'not accepted: the body takes only query, history and repoToken' })]);
@@ -70,7 +70,7 @@ describe('an unknown field is refused on its own name, with the fields the body 
   });
 });
 
-describe('the how-to routes take no repoToken: they never read a repository (ASK-ROUTES-14)', () => {
+describe('the how-to routes take no repoToken: they never read a repository', () => {
   it('refuses repoToken with an issue on that field', () => {
     const r = AskHowToBodySchema.safeParse({ query: 'q', repoToken: 't' });
     expect(r.success).toBe(false);

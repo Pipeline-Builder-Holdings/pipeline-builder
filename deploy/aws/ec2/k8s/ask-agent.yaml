@@ -47,10 +47,11 @@ spec:
     spec:
       serviceAccountName: ask-agent
       automountServiceAccountToken: false
-      # Above ask-agent's own shutdown budget (SSE_STREAM_TIMEOUT_MS + 10 s =
-      # 310 s, api/ask-agent/src/config.ts), which sits above its longest
-      # request: an agent turn or how-to stream runs up to SSE_STREAM_TIMEOUT_MS,
-      # a proxied Bedrock call up to AI_ROUTE_TIMEOUT_MS. A rollout, scale-down
+      # Above ask-agent's own shutdown budget (the longer of
+      # SSE_STREAM_TIMEOUT_MS and AI_ROUTE_TIMEOUT_MS, + 10 s = 310 s by default,
+      # api/ask-agent/src/config.ts), which sits above its longest request: an
+      # agent turn or how-to stream runs up to SSE_STREAM_TIMEOUT_MS, a proxied
+      # Bedrock call up to AI_ROUTE_TIMEOUT_MS. Raise this with either. A rollout, scale-down
       # or node recycle then lets live answers finish instead of cutting them
       # after their aiCalls slot was spent (test/deploy-contracts holds the order).
       terminationGracePeriodSeconds: 320

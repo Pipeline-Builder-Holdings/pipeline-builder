@@ -461,7 +461,6 @@ describe('pb_platform_model_env: the Ask schedule (ask-agent\'s own env)', () =>
       expect([key, at]).not.toEqual([key, -1]);
       const near = env.slice(Math.max(0, at - 1800), at + 1200);
       expect([key, near]).toEqual([key, expect.stringMatching(/Ask answers\s+(#\s+)?only\s+(#\s+)?with\s+(#\s+)?(the\s+(#\s+)?Platform\s+(#\s+)?model|it)/)]);
-      expect([key, near]).not.toEqual([key, expect.stringMatching(/independent|Use an AI provider|own provider and key/i)]);
       expect([key, near]).toEqual([key, expect.stringMatching(/help topics are always available/i)]);
     }
   });

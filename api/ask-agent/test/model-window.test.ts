@@ -3,7 +3,7 @@
 
 /**
  * services/model-window: ONE precedence for the availability probe and the
- * question routes (ASK-PLAT-3) — the deployment (Ask off, no Platform model),
+ * question routes — the deployment (Ask off, no Platform model),
  * then the org's AI switch, then the joined window — and the Platform model is
  * resolved WITHOUT the org-key resolver (no provider is ever named).
  */

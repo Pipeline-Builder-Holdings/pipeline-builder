@@ -13,6 +13,11 @@ function stableJson(value: unknown): string {
     : v));
 }
 
+/** How an accepted draft reports: `edited_accepted` when what was submitted differs from what was offered. */
+function acceptedOutcome(snapshot: string, final: unknown): AiDraftOutcome {
+  return final !== undefined && stableJson(final) !== snapshot ? 'edited_accepted' : 'accepted';
+}
+
 /** Retries of one outcome the server answered 503 (it could not record it yet). */
 const OUTCOME_MAX_RETRIES = 3;
 /** Wait when the 503 named no Retry-After, and the most any Retry-After may hold an outcome back. */
@@ -89,7 +94,7 @@ export function useAiDraftOutcome() {
     const p = pending.current;
     if (!p) return;
     pending.current = null;
-    send(p.feature, final !== undefined && stableJson(final) !== p.snapshot ? 'edited_accepted' : 'accepted', p.draftId);
+    send(p.feature, acceptedOutcome(p.snapshot, final), p.draftId);
   }, []);
 
   const mounted = useRef(false);
@@ -134,7 +139,7 @@ export function useAiDraftOutcomes() {
     const p = draftId ? pending.current.get(draftId) : undefined;
     if (!p || !draftId) return;
     pending.current.delete(draftId);
-    send(p.feature, final !== undefined && stableJson(final) !== p.snapshot ? 'edited_accepted' : 'accepted', draftId);
+    send(p.feature, acceptedOutcome(p.snapshot, final), draftId);
   }, []);
 
   const discarded = useCallback((draftId: string | undefined) => {

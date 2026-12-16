@@ -4,12 +4,12 @@
 /**
  * mergeAIProviders / pickDefaultProvider: the AI picker's entries and its default.
  *
- *  - ONE "Platform model" entry (Amazon Bedrock on the deployment's role) while
- *    it is available, then the BYOK providers the organization saved a key for,
- *    then the rest — each group in CATALOG order (Anthropic, OpenAI, Google,
- *    xAI, Amazon Bedrock).
- *  - The Platform model is THE default while it is available (`default` on
- *    `GET …/providers` is non-null), even when the organization saved keys.
+ *  - The BYOK providers the organization saved a key for, then ONE "Platform
+ *    model" entry (Amazon Bedrock on the deployment's role), then the rest —
+ *    each group in CATALOG order (Anthropic, OpenAI, Google, xAI, Amazon
+ *    Bedrock). With no saved key an available Platform model is first.
+ *  - A saved key is the default; with none, the Platform model while it is
+ *    available (`default` on `GET …/providers` is non-null).
  *  - Otherwise there is NO default: nothing is preselected and the user picks.
  *  - Outside its window the entry is listed but disabled with the window's
  *    message; with the platform model disabled it is not listed at all.
@@ -42,17 +42,22 @@ const orgRes = (providers: Record<string, unknown>) => ({ success: true, statusC
 const BYOK_ORDER = ['anthropic', 'openai', 'google', 'xai', 'amazon-bedrock'];
 
 describe('mergeAIProviders', () => {
-  it('lists the available Platform model first, then the org-key providers, then the rest — each group in catalog order', () => {
+  it('lists the org-key providers first, then the Platform model, then the rest — each group in catalog order', () => {
     const merged = mergeAIProviders(providersRes([bedrockPlatform], bedrockDefault, OPEN), orgRes({ openai: { configured: true }, 'amazon-bedrock': { configured: true, region: 'us-east-1' } }));
     expect(merged.map((p) => `${p.id}:${p.source}`)).toEqual([
-      'platform-bedrock:platform',
       'openai:org',
       'amazon-bedrock:org',
+      'platform-bedrock:platform',
       'anthropic:none',
       'google:none',
       'xai:none',
     ]);
-    expect(merged[0]).toMatchObject({ name: 'Platform model', models: bedrockPlatform.models });
+    expect(merged[2]).toMatchObject({ name: 'Platform model', models: bedrockPlatform.models });
+  });
+
+  it('lists an available Platform model first when the organization saved no key', () => {
+    const merged = mergeAIProviders(providersRes([bedrockPlatform], bedrockDefault, OPEN), orgRes({}));
+    expect(merged.map((p) => p.id)).toEqual(['platform-bedrock', ...BYOK_ORDER]);
   });
 
   it('labels an org-saved Amazon Bedrock key `org` and carries its saved region', () => {
@@ -95,21 +100,21 @@ describe('mergeAIProviders', () => {
 });
 
 describe('pickDefaultProvider', () => {
-  it('preselects the Platform model while it is available, even when the organization saved keys', () => {
+  it('preselects the organization\'s saved key over an available Platform model', () => {
     const merged = mergeAIProviders(providersRes([bedrockPlatform], bedrockDefault, OPEN), orgRes({ anthropic: { configured: true } }));
+    expect(pickDefaultProvider(merged, bedrockDefault)).toMatchObject({ id: 'anthropic', source: 'org' });
+  });
+
+  it('with no saved key, preselects the Platform model while it is available', () => {
+    const merged = mergeAIProviders(providersRes([bedrockPlatform], bedrockDefault, OPEN), orgRes({}));
     const picked = pickDefaultProvider(merged, bedrockDefault)!;
     expect(picked).toMatchObject({ id: 'platform-bedrock', source: 'platform' });
     expect(pickDefaultModel(picked, bedrockDefault)).toBe('us.anthropic.claude-sonnet-5-5');
   });
 
-  it('preselects NOTHING when the platform model is disabled — org keys are never picked implicitly', () => {
-    const merged = mergeAIProviders(providersRes([], null, DISABLED), orgRes({ anthropic: { configured: true } }));
-    expect(pickDefaultProvider(merged, null)).toBeUndefined();
-  });
-
-  it('preselects NOTHING outside the window, even with the org-key providers listed first', () => {
-    const merged = mergeAIProviders(providersRes([bedrockPlatform], null, CLOSED), orgRes({ openai: { configured: true } }));
-    expect(pickDefaultProvider(merged, null)).toBeUndefined();
+  it('with no saved key, preselects NOTHING when the platform model is disabled or outside its window', () => {
+    expect(pickDefaultProvider(mergeAIProviders(providersRes([], null, DISABLED), orgRes({})), null)).toBeUndefined();
+    expect(pickDefaultProvider(mergeAIProviders(providersRes([bedrockPlatform], null, CLOSED), orgRes({})), null)).toBeUndefined();
   });
 });
 

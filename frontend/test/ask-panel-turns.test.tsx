@@ -3,16 +3,16 @@
 
 /**
  * What one agent turn leaves in the transcript, and what the NEXT turn sends
- * back as history (ASK-ROUTES review):
+ * back as history:
  *
  *  - every `proposal` event of a turn is kept as its own card, and each draft's
- *    outcome is tracked under its own draft id (ASK-ROUTES-1);
+ *    outcome is tracked under its own draft id;
  *  - history never carries an empty turn, nor the panel's own "(stopped)" and
- *    "No answer was generated." markers (ASK-ROUTES-2);
+ *    "No answer was generated." markers;
  *  - a proposal-only turn is sent back as a one-line summary of its drafts, with
- *    no field value (ASK-ROUTES-12);
+ *    no field value;
  *  - `tool-call` / `tool-error` events show what the assistant is doing
- *    (ASK-ROUTES-11);
+ *   ;
  *  - sources from several lookups in one turn are merged, one per chunk id.
  */
 
@@ -74,7 +74,7 @@ beforeEach(() => {
   recordAiDraftOutcome.mockResolvedValue({ success: true });
 });
 
-describe('every draft of a turn is kept (ASK-ROUTES-1)', () => {
+describe('every draft of a turn is kept', () => {
   it('a declined draft after a paid one: both cards render, and the paid one is not reported discarded', async () => {
     askAgentStream.mockReturnValue(gen([
       { type: 'proposal', data: PLUGIN, draftId: DRAFT_1 },
@@ -126,7 +126,7 @@ describe('every draft of a turn is kept (ASK-ROUTES-1)', () => {
   });
 });
 
-describe('what the next turn sends back (ASK-ROUTES-2, ASK-ROUTES-12)', () => {
+describe('what the next turn sends back', () => {
   it('a turn that failed after its draft arrived leaves no empty turn in the next history', async () => {
     askAgentStream.mockReturnValueOnce(gen([
       { type: 'proposal', data: PLUGIN, draftId: DRAFT_1 },
@@ -190,7 +190,7 @@ describe('what the next turn sends back (ASK-ROUTES-2, ASK-ROUTES-12)', () => {
   });
 });
 
-describe('the bubble says what the assistant is doing (ASK-ROUTES-11)', () => {
+describe('the bubble says what the assistant is doing', () => {
   it('names the tool while it runs, then says the step failed', async () => {
     let step: () => void = () => {};
     let gate = new Promise<void>((r) => { step = r; });

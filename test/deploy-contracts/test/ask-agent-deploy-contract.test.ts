@@ -36,8 +36,11 @@ const seconds = (v: string) => {
 describe('the shutdown budget covers the longest Ask request', () => {
   it('ask-agent\'s own budget is above SSE_STREAM_TIMEOUT_MS (api/ask-agent/src/config.ts)', () => {
     const cfg = read('api/ask-agent/src/config.ts');
-    expect(cfg).toMatch(/ASK_AGENT_SHUTDOWN_TIMEOUT_MS = CoreConstants\.SSE_STREAM_TIMEOUT_MS \+ 10_000/);
+    expect(cfg).toMatch(/return Math\.max\(CoreConstants\.SSE_STREAM_TIMEOUT_MS, AI_ROUTE_TIMEOUT_MS\) \+ 10_000;/);
     expect(read('packages/pipeline-core/src/config/app-config.ts')).toMatch(/SSE_STREAM_TIMEOUT_MS = envInt\('SSE_STREAM_TIMEOUT_MS', 300_000/);
+    // AI_ROUTE_TIMEOUT_MS = AI_REQUEST_TIMEOUT_MS + 15 s = 135 s by default: under the stream budget.
+    expect(read('packages/ai-core/src/config.ts')).toMatch(/envInt\('AI_REQUEST_TIMEOUT_MS', 120_000/);
+    expect(read('packages/ai-core/src/ai-call.ts')).toMatch(/AI_ROUTE_TIMEOUT_MS = AI_REQUEST_TIMEOUT_MS \+ 15_000/);
   });
 
   it.each(K8S_TARGETS)('%s: terminationGracePeriodSeconds is above the budget', (target) => {

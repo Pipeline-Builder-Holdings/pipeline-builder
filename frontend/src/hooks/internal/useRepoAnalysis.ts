@@ -161,7 +161,7 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
   const [target, setTarget] = useState<RepoTargetChoice>({ branch: '', subdirectory: '', runOnPush: true, connectionArn: '' });
   const updateTarget = useCallback((patch: Partial<RepoTargetChoice>) => setTarget((t) => ({ ...t, ...patch })), []);
 
-  const ai = useAIProviders(() => api.getAIProviders(), { preferOrgKey: true });
+  const ai = useAIProviders(() => api.getAIProviders());
   const { generating, error, preview: previewJson, setError, setPreview: setPreviewJson, incomplete, failed, cancel, generate } = useAiStreamGeneration();
   const draft = useGeneratedDraft(setPreviewJson);
   const { reset: resetDraft, onPartial, accept, snapshot: snapshotDraft, restore: restoreDraft } = draft;

@@ -8,9 +8,9 @@ const auth = [{ bearerAuth: [] }];
 
 /**
  * OpenAPI definitions for the "Ask" assistant service (api/ask-agent), mounted at
- * `/ask-agent`. All routes are gated by the `ai_generation` feature and are READ /
- * PROPOSE only — the agent never mutates; `propose_*` tool results are drafts the
- * user confirms in the UI.
+ * `/ask-agent`. Every route but `/feedback` is gated by the `ai_generation`
+ * feature. The question routes are READ / PROPOSE only — the agent never
+ * mutates; `propose_*` tool results are drafts the user confirms in the UI.
  */
 export function registerAskAgentRoutes(): void {
   registry.registerPath({
@@ -68,6 +68,37 @@ export function registerAskAgentRoutes(): void {
       403: { description: 'ai_generation feature required' },
       429: { description: 'aiCalls quota exceeded or rate limited' },
       503: { description: 'ASK_DISABLED or ASK_SCHEDULED_OFF: help topics only' },
+    },
+  });
+
+  registry.registerPath({
+    method: 'post',
+    path: '/ask-agent/feedback',
+    summary: 'Rate an answer, or report a help search that found nothing',
+    description: 'Body: `{ kind, rating?, reason?, sources? }`, with no free-text field: `kind` is `answer` | `answer-reason` | `help-search-miss`, `rating` (`up` | `down`) is required for `answer`, `reason` (a fixed list) for `answer-reason`, and `sources` are the doc ids the rated answer cited. Calls no model and reserves no aiCalls; NOT gated on `ai_generation`, because help serves everyone. Capped per user.',
+    tags,
+    security: auth,
+    responses: {
+      200: { description: '`{ recorded: true }`' },
+      400: { description: 'Invalid body' },
+      429: { description: 'Too many feedback reports, or apiCalls quota exceeded' },
+    },
+  });
+
+  registry.registerPath({
+    method: 'post',
+    path: '/ask-agent/draft-outcome',
+    summary: 'Record what became of an AI-generated draft',
+    description: 'Body: `{ feature, outcome, draftId }`: `feature` one of `agent` | `pipeline-generate` | `plugin-generate`, `outcome` one of `accepted` | `edited_accepted` | `discarded`, and the single-use `draftId` the generator issued with the draft (bound to the org, the user and the feature, about an hour). Counted per org and feature in the AI usage report, never attributed to a person, and not billed (no apiCalls, no Ask rate limit). 409 `CONFLICT` for an id already used, 400 for an unknown, expired or foreign one. 503 `SERVICE_UNAVAILABLE` (`Retry-After: 5`) when the id cannot be verified, or the count could not be recorded: the id is given back, so the same outcome can be sent again and is counted once.',
+    tags,
+    security: auth,
+    responses: {
+      200: { description: '`{ recorded: true }`' },
+      400: { description: 'Invalid body, or an unknown, expired or foreign draft id' },
+      403: { description: 'ai_generation feature required, or the organization switched AI off' },
+      409: { description: 'This draft\'s outcome was already recorded' },
+      429: { description: 'Too many draft outcomes' },
+      503: { description: 'The outcome could not be verified or recorded right now; send it again' },
     },
   });
 }

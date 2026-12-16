@@ -86,18 +86,6 @@ export interface UseAIProvidersResult {
 
 type ProvidersResponse = { data?: Partial<AIProvidersResponseData> | null };
 
-/** How a picker chooses its default. */
-export interface AIProviderPickerOptions {
-  /**
-   * Prefer the organization's saved key over the Platform model: the create
-   * pickers (From prompt, Git URL, the plugin AI Builder) preselect the first
-   * provider, in catalog order, the organization (or its parent) saved a key
-   * for, and list the saved keys first. Without a saved key the Platform model
-   * stays the default.
-   */
-  preferOrgKey?: boolean;
-}
-
 /** The Platform model a providers response lists (only the chosen backend is registered), if any. */
 function platformProviderOf(res: ProvidersResponse | null): AIProvidersResponseData['providers'][number] | undefined {
   return (res?.data?.providers ?? []).find((p) => isPlatformProviderId(p.id));
@@ -122,20 +110,16 @@ function platformEntry(server: ProvidersResponse | null): AIProviderInfo | null 
 type OrgAIConfigResponse = Awaited<ReturnType<typeof api.getOrgAIConfig>>;
 
 /**
- * The picker's entries: the single "Platform model" entry first
- * while it can serve (see {@link platformEntry}), then the BYOK providers the
- * organization saved a key for (`org`, with the saved Bedrock region), then the
- * other BYOK providers (`none`: the user's own key) — each group in CATALOG
- * order (Anthropic, OpenAI, Google, xAI, Amazon Bedrock). An unavailable
- * Platform model is listed after the org-key providers. Each source is `null`
- * when its request failed. The Platform model and BYOK Amazon Bedrock are
- * different providers and are never merged.
+ * The picker's entries: the BYOK providers the organization (or its parent)
+ * saved a key for (`org`, with the saved Bedrock region), then the single
+ * "Platform model" entry (see {@link platformEntry}), then the other BYOK
+ * providers (`none`: the user's own key) — each group in CATALOG order
+ * (Anthropic, OpenAI, Google, xAI, Amazon Bedrock). With no saved key an
+ * available Platform model comes first. Each source is `null` when its request
+ * failed. The Platform model and BYOK Amazon Bedrock are different providers
+ * and are never merged.
  */
-export function mergeAIProviders(
-  server: ProvidersResponse | null,
-  org: OrgAIConfigResponse | null,
-  options: AIProviderPickerOptions = {},
-): AIProviderInfo[] {
+export function mergeAIProviders(server: ProvidersResponse | null, org: OrgAIConfigResponse | null): AIProviderInfo[] {
   const statuses = org?.data?.providers ?? {};
   // A team also calls on the keys it inherits from its parent organization.
   const inherited = org?.data?.inherited?.providers ?? {};
@@ -144,37 +128,22 @@ export function mergeAIProviders(
     if (!status?.configured) return { id, name, source: 'none' as const, models };
     return { id, name, source: 'org' as const, models, ...(status.region ? { orgRegion: status.region } : {}) };
   });
-  // The Platform model first while it can serve; then the providers the org saved
-  // a key for; then the rest (an unavailable Platform model sits between them).
   const saved = byok.filter((p) => p.source === 'org');
   const rest = byok.filter((p) => p.source !== 'org');
   const entry = platformEntry(server);
   if (!entry) return [...saved, ...rest];
-  return entry.unavailable || (options.preferOrgKey && saved.length > 0)
-    ? [...saved, entry, ...rest]
-    : [entry, ...saved, ...rest];
+  return entry.unavailable || saved.length > 0 ? [...saved, entry, ...rest] : [entry, ...saved, ...rest];
 }
 
 /**
- * The provider to preselect. With `preferOrgKey`, the first provider the
- * organization saved a key for (catalog order) that has a model it can use.
- * Otherwise, or with no saved key: the Platform model while it is THE default
- * (`default` on `GET …/providers` is non-null and its entry can serve), else
- * NOTHING, and the user chooses a provider; its org key (when saved) is used
- * once they do.
+ * The provider to preselect: the first provider the organization saved a key
+ * for (catalog order) that has a model it can use; with none, the Platform
+ * model while it is THE default (`default` on `GET …/providers` is non-null and
+ * its entry can serve); else NOTHING, and the user chooses a provider.
  */
-export function pickDefaultProvider(
-  merged: AIProviderInfo[],
-  serverDefault: PlatformDefault | null | undefined,
-  options: AIProviderPickerOptions = {},
-): AIProviderInfo | undefined {
-  if (options.preferOrgKey) {
-    const saved = merged.find((p) => p.source === 'org' && pickDefaultModel(p, serverDefault) !== undefined);
-    if (saved) return saved;
-  }
-  if (!serverDefault) return undefined;
-  const entry = merged.find((p) => p.source === 'platform');
-  return entry && !entry.unavailable && entry.models.length > 0 ? entry : undefined;
+export function pickDefaultProvider(merged: AIProviderInfo[], serverDefault: PlatformDefault | null | undefined): AIProviderInfo | undefined {
+  const saved = merged.find((p) => p.source === 'org' && pickDefaultModel(p, serverDefault) !== undefined);
+  return saved ?? servingPlatform(merged, serverDefault)?.entry;
 }
 
 /**
@@ -191,6 +160,13 @@ export function pickDefaultModel(entry: AIProviderInfo, serverDefault: PlatformD
   const region = entry.source === 'org' && isBedrockByok(entry.id) ? entry.orgRegion : undefined;
   if (region) return entry.models.find((m) => bedrockModelRegions(m.id).includes(region))?.id;
   return entry.models[0]?.id;
+}
+
+/** The Platform model's entry while it can serve, and the model it defaults to; null otherwise. */
+function servingPlatform(merged: AIProviderInfo[], serverDefault: PlatformDefault | null | undefined): { entry: AIProviderInfo; model: string | undefined } | null {
+  const entry = merged.find((p) => p.source === 'platform');
+  if (!serverDefault || !entry || entry.unavailable || entry.models.length === 0) return null;
+  return { entry, model: pickDefaultModel(entry, serverDefault) };
 }
 
 /** Why there is no Platform model default, from the window (null while there is one). */
@@ -244,25 +220,22 @@ function missingOf(provider: AIProviderInfo | undefined, model: string, key: str
  * Fetch and merge the Platform model, the org's saved keys and the BYOK catalog,
  * and manage the picker's selection:
  *
- *  - With `preferOrgKey` and a key the organization saved: that provider is
- *    preselected (see {@link pickDefaultProvider}), and the window's edges
- *    never change it.
+ * The create pickers (From prompt, Git URL, the plugin AI Builder):
+ *
+ *  - A key the organization saved: that provider is preselected (see
+ *    {@link pickDefaultProvider}), and the window's edges never change it.
  *  - Otherwise, Platform model available: it is preselected.
  *  - Otherwise nothing is preselected; the user picks a provider, and its org
  *    key (when saved) or a key they type (plus a region for Amazon Bedrock) is
  *    required before {@link UseAIProvidersResult.ready}.
  *  - The window CLOSING clears a Platform selection; OPENING fills the picker
- *    only when the user never picked. A timer at the window's next edge and a
+ *    only when the user never picked. A Platform model the user picked stays
+ *    picked while it can serve. A timer at the window's next edge and a
  *    re-read on window focus drive both.
  *
- * @param fetchServerProviders - The service's `GET …/providers` (pipeline, plugin or ask-agent)
- * @param options - How the default is chosen ({@link AIProviderPickerOptions})
+ * @param fetchServerProviders - The service's `GET …/providers` (pipeline or plugin)
  */
-export function useAIProviders(
-  fetchServerProviders: () => Promise<ProvidersResponse>,
-  options: AIProviderPickerOptions = {},
-): UseAIProvidersResult {
-  const preferOrgKey = options.preferOrgKey ?? false;
+export function useAIProviders(fetchServerProviders: () => Promise<ProvidersResponse>): UseAIProvidersResult {
   const [selectedProvider, setSelectedProviderState] = useState('');
   const [selectedModel, setSelectedModel] = useState('');
   const [customApiKey, setCustomApiKey] = useState('');
@@ -285,13 +258,16 @@ export function useAIProviders(
     ]);
     const value = <T,>(r: PromiseSettledResult<T>): T | null => (r.status === 'fulfilled' ? r.value : null);
     const serverRes = value(server);
-    const providers = mergeAIProviders(serverRes, value(org), { preferOrgKey });
+    const providers = mergeAIProviders(serverRes, value(org));
     const serverDefault = serverRes?.data?.default ?? null;
-    const picked = pickDefaultProvider(providers, serverDefault, { preferOrgKey });
+    const picked = pickDefaultProvider(providers, serverDefault);
     return {
       providers,
       picked,
       pickedModel: picked ? pickDefaultModel(picked, serverDefault) : undefined,
+      // The Platform model while it can serve, with its default model — what a
+      // user's own Platform pick follows across re-reads.
+      platform: servingPlatform(providers, serverDefault),
       window: serverRes?.data?.window,
       // A saved key in use needs no "choose a provider" notice.
       platformNotice: picked?.source === 'org' ? null : platformNoticeOf(picked ? serverDefault : null, serverRes?.data?.window),
@@ -300,25 +276,34 @@ export function useAIProviders(
       // the server still refuses a disabled org, and says why.
       aiDisabled: value(org)?.data?.aiEnabled === false,
     };
-  }, [preferOrgKey], {
-    onSuccess: ({ picked, pickedModel }) => {
-      if (picked) {
-        // Opening (or first load): fill an untouched picker. A Platform selection
-        // keeps the model the user chose while it is still offered; a user's own
-        // pick of another provider stays.
-        if (!touchedRef.current || platformSelectedRef.current) {
-          const keep = selectedRef.current === picked.id;
-          selectedRef.current = picked.id;
-          setSelectedProviderState(picked.id);
-          setSelectedModel((m) => (keep && picked.models.some((x) => x.id === m) ? m : pickedModel ?? ''));
-          platformSelectedRef.current = picked.source === 'platform';
-        }
-      } else if (platformSelectedRef.current) {
-        // Closing: the Platform model cannot serve — clear it, and require a pick.
+  }, [], {
+    onSuccess: ({ picked, pickedModel, platform }) => {
+      const clear = () => {
         setSelectedProviderState('');
         setSelectedModel('');
         platformSelectedRef.current = false;
         selectedRef.current = '';
+      };
+      if (touchedRef.current) {
+        // The user's own pick stays. Their Platform pick keeps its model while
+        // it is still offered, and is cleared (a pick required) once the
+        // Platform model cannot serve — never swapped for the saved key.
+        if (!platformSelectedRef.current) return;
+        if (!platform) return clear();
+        setSelectedModel((m) => (platform.entry.models.some((x) => x.id === m) ? m : platform.model ?? ''));
+        return;
+      }
+      if (picked) {
+        // First load, or the window opening: fill the untouched picker, keeping
+        // the model already shown when the provider is the same.
+        const keep = selectedRef.current === picked.id;
+        selectedRef.current = picked.id;
+        setSelectedProviderState(picked.id);
+        setSelectedModel((m) => (keep && picked.models.some((x) => x.id === m) ? m : pickedModel ?? ''));
+        platformSelectedRef.current = picked.source === 'platform';
+      } else if (platformSelectedRef.current) {
+        // Closing: the Platform model cannot serve — clear it, and require a pick.
+        clear();
       }
     },
   });

@@ -1,7 +1,8 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { AskFeedbackReason, AskSource, AskTurn } from '@/lib/api/domains/ask';
+import type { AskFeedbackReason } from '@pipeline-builder/api-core/ai-catalog';
+import type { AskSource, AskTurn } from '@/lib/api/domains/ask';
 import type { AIServedByInfo, AIUsageInfo } from '@/components/ui/AIServedBy';
 import { PROPOSAL_META, type Proposal } from './proposal';
 
@@ -26,6 +27,24 @@ export interface ProposalEntry {
    * nothing is written twice).
    */
   applied?: string[];
+}
+
+/** A stable React key per draft, by the proposal OBJECT (commit and dismiss address it the same way). */
+const proposalKeys = new WeakMap<Proposal, number>();
+let nextProposalKey = 0;
+
+/**
+ * The key a draft's card renders under. Not its position: dismissing a card
+ * shifts every later one down, and an index key would hand a card's DOM state
+ * (an open diff) to the draft that took its place.
+ */
+export function proposalKey(proposal: Proposal): number {
+  let key = proposalKeys.get(proposal);
+  if (key === undefined) {
+    key = nextProposalKey++;
+    proposalKeys.set(proposal, key);
+  }
+  return key;
 }
 
 /** One bubble of the Ask transcript (a question, or an answer and what came with it). */

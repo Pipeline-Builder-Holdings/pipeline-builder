@@ -35,7 +35,7 @@ On **Settings → Organization → AI providers**, **Test key** checks a saved k
 
 ## Which model answers
 
-**Your organization's saved key comes first in the create pickers.** In From prompt, Git URL and the plugin AI Builder, when your organization (or, for a team, its parent organization) has saved a key, that provider is selected and listed first, whether or not the Platform model is available. With several saved keys, the first in catalog order is selected: Anthropic, OpenAI, Google, xAI, Amazon Bedrock. For a saved Amazon Bedrock key, the first model offered in its saved region is selected. You can still pick the Platform model or another provider. The window opening or closing never changes a saved-key selection.
+**Your organization's saved key comes first in the create pickers.** In From prompt, Git URL and the plugin AI Builder, when your organization (or, for a team, its parent organization) has saved a key, that provider is selected and listed first, whether or not the Platform model is available. With several saved keys, the first in catalog order is selected: Anthropic, OpenAI, Google, xAI, Amazon Bedrock. For a saved Amazon Bedrock key, the first model offered in its saved region is selected. You can still pick the Platform model or another provider. The window opening or closing never changes a saved-key selection, and a Platform model you picked stays selected until its window closes.
 
 **Ask answers only with the Platform model.** It never uses your organization's saved key or a key you type, and it has no provider, model or key setting; see [Ask](#ask-answers-only-with-the-platform-model) below.
 

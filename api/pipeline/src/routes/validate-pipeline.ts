@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
+  checkVisibilityWriteAccess,
   createComplianceClient,
   ErrorCode,
   errorMessage,
@@ -16,12 +17,14 @@ import {
   validateBody,
   PipelineCreateSchema,
   PipelineUpdateSchema,
+  VISIBILITY_WRITE_REFUSAL,
 } from '@pipeline-builder/api-core';
 import type { PipelineCheckFinding, QuotaService } from '@pipeline-builder/api-core';
 import { createAuthenticatedWithOrgRoute, withRoute } from '@pipeline-builder/api-server';
 import { CoreConstants, describeDeployAttribution, describeOperationsMetadata, diffStructure, previewStructure } from '@pipeline-builder/pipeline-core';
 import { Router, type Request, type Response } from 'express';
 import { alignPipelineUpdateIdentity, buildPipelineUpdateData, pipelineSourceRefusal, pipelineUpdateIdentityRefusal, preparePipelineCreate, validatePipelineWrite } from '../helpers/pipeline-write.js';
+import { electionRefusal } from '../helpers/remediation-settings.js';
 import { pipelineService } from '../services/pipeline-service.js';
 
 const complianceClient = createComplianceClient();
@@ -51,8 +54,10 @@ const CONTRACT_CODES: ReadonlySet<string> = new Set([
  * UPDATE mode, `?id=<pipelineId>`: the body is an UPDATE (what `PUT
  * /pipelines/:id` takes) and the report is that update's own checks — the
  * write checks with the pipeline's id (templates, plugin references and
- * contracts, operations, toolchain pin, source) and its identity (a project
- * change, a CodePipeline / stack name frozen once registered). No slot, quota
+ * contracts, operations, toolchain pin, source), what PUT would refuse the
+ * CALLER (`access`: a public pipeline without `pipelines:publish`, an Apply
+ * election the org does not allow) and its identity (a project change, a
+ * CodePipeline / stack name frozen once registered). No slot, quota
  * or compliance leg: an update takes no slot, spends no `pipelines` unit, and
  * its compliance re-check is the caller's own dry run (the Ask assistant runs
  * one against the merged document).
@@ -65,7 +70,7 @@ export function createValidatePipelineRoutes(quotaService: QuotaService): Router
     // Same permission as create: this reports whether YOUR create would land,
     // and it evaluates the org's compliance rules against a submitted config.
     requirePermission('pipelines:write'),
-    withRoute(async ({ req, res, ctx, orgId }) => {
+    withRoute(async ({ req, res, ctx, orgId, userId }) => {
       const problems: PipelineCheckFinding[] = [];
       const warnings: PipelineCheckFinding[] = [];
 
@@ -75,7 +80,7 @@ export function createValidatePipelineRoutes(quotaService: QuotaService): Router
         return sendBadRequest(res, 'Request body must be a pipeline configuration object', ErrorCode.VALIDATION_ERROR);
       }
       const updateId = typeof req.query.id === 'string' && req.query.id ? req.query.id : undefined;
-      if (updateId) return validateUpdate(req, res, orgId, updateId);
+      if (updateId) return validateUpdate(req, res, orgId, userId, updateId);
 
       const validation = validateBody(req, PipelineCreateSchema);
       if (!validation.ok) {
@@ -258,7 +263,7 @@ export function createValidatePipelineRoutes(quotaService: QuotaService): Router
 }
 
 /** The update mode of `POST /pipelines/validate` (see {@link createValidatePipelineRoutes}). */
-async function validateUpdate(req: Request, res: Response, orgId: string, id: string): Promise<void> {
+async function validateUpdate(req: Request, res: Response, orgId: string, userId: string, id: string): Promise<void> {
   const validation = validateBody(req, PipelineUpdateSchema);
   if (!validation.ok) {
     return sendSuccess(res, 200, { valid: false, problems: [{ stage: 'schema', message: validation.error }], warnings: [] }, 'Pipeline update is not valid');
@@ -269,6 +274,17 @@ async function validateUpdate(req: Request, res: Response, orgId: string, id: st
 
   const problems: PipelineCheckFinding[] = [];
   const warnings: PipelineCheckFinding[] = [];
+  // What PUT refuses the caller before it writes: the visibility ladder (a
+  // private pipeline the caller did not author is already hidden by findById),
+  // and an election change the org does not allow.
+  const access = checkVisibilityWriteAccess(req, existing, userId, 'pipelines:publish');
+  if (access !== 'ok') {
+    problems.push({ stage: 'access', message: VISIBILITY_WRITE_REFUSAL[access], details: { code: ErrorCode.INSUFFICIENT_PERMISSIONS } });
+  }
+  if (body.remediationUpgrades !== undefined && body.remediationUpgrades !== (existing.remediationUpgrades ?? 'inherit')) {
+    const refusal = await electionRefusal(body.remediationUpgrades, orgId, req.user?.parentOrganizationId);
+    if (refusal) problems.push({ stage: 'access', message: refusal, details: { code: ErrorCode.PIPELINE_REMEDIATION_APPLY_NOT_ALLOWED } });
+  }
   const check = await validatePipelineWrite(body, orgId, req.user?.parentOrganizationId, id);
   if (check.rejection) {
     problems.push({

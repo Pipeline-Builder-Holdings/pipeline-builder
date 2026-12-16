@@ -42,7 +42,7 @@ describe('boundAskHistory', () => {
   });
 });
 
-// ASK-ROUTES-2: the service refuses an empty turn (`content.min(1)`), so one
+// The service refuses an empty turn (`content.min(1)`), so one
 // empty assistant turn — a proposal that arrived before the turn failed — made
 // every later question a 400 until Clear.
 describe('boundAskHistory drops empty turns', () => {

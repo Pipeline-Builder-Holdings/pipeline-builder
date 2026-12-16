@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The default-selection rule, on the AI pickers:
+ * The default-selection rule, on the AI create pickers:
  *
- *  - the Platform model AVAILABLE (`default` non-null): it is preselected;
+ *  - a key the organization saved: that provider is preselected (and listed
+ *    first), whatever the Platform model's window;
+ *  - otherwise, the Platform model AVAILABLE (`default` non-null): it is preselected;
  *  - the Platform model disabled or outside its window (`default` null): nothing
  *    is preselected ("Choose an AI provider"), the window's message is shown, and
  *    Generate stays disabled until provider, model and key (plus a region for
@@ -81,7 +83,6 @@ beforeEach(() => {
 
 describe('useAIProviders: the default', () => {
   it('preselects the Platform model while it is available', async () => {
-    getOrgAIConfig.mockResolvedValue(orgKeys({ anthropic: { configured: true } }));
     const { result } = renderHook(() => useAIProviders(async () => available as never));
     await waitFor(() => expect(result.current.selectedProvider).toBe('platform-bedrock'));
     expect(result.current.selectedModel).toBe('us.anthropic.claude-haiku-5-5');
@@ -235,10 +236,10 @@ describe('useAIProviders: a re-read keeps the user\'s choices', () => {
   });
 });
 
-describe('useAIProviders({ preferOrgKey }): the create pickers prefer the organization\'s saved key', () => {
+describe('useAIProviders: the organization\'s saved key is preferred', () => {
   it('preselects the saved key over an available Platform model, listed first', async () => {
     getOrgAIConfig.mockResolvedValue(orgKeys({ openai: { configured: true } }));
-    const { result } = renderHook(() => useAIProviders(async () => available as never, { preferOrgKey: true }));
+    const { result } = renderHook(() => useAIProviders(async () => available as never));
     await waitFor(() => expect(result.current.selectedProvider).toBe('openai'));
     expect(result.current.providers.map((p) => p.id).slice(0, 2)).toEqual(['openai', 'platform-bedrock']);
     expect(result.current.currentSource).toBe('org');
@@ -249,26 +250,26 @@ describe('useAIProviders({ preferOrgKey }): the create pickers prefer the organi
 
   it('with several saved keys, preselects the first in catalog order', async () => {
     getOrgAIConfig.mockResolvedValue(orgKeys({ 'amazon-bedrock': { configured: true, region: 'us-east-1' }, google: { configured: true } }));
-    const { result } = renderHook(() => useAIProviders(async () => available as never, { preferOrgKey: true }));
+    const { result } = renderHook(() => useAIProviders(async () => available as never));
     await waitFor(() => expect(result.current.selectedProvider).toBe('google'));
   });
 
   it('a saved Amazon Bedrock key preselects a model offered in its saved region', async () => {
     getOrgAIConfig.mockResolvedValue(orgKeys({ 'amazon-bedrock': { configured: true, region: 'eu-west-1' } }));
-    const { result } = renderHook(() => useAIProviders(async () => available as never, { preferOrgKey: true }));
+    const { result } = renderHook(() => useAIProviders(async () => available as never));
     await waitFor(() => expect(result.current.selectedProvider).toBe('amazon-bedrock'));
     expect(result.current.ready).toBe(true);
   });
 
   it('a team uses the key it inherits from its parent organization', async () => {
     getOrgAIConfig.mockResolvedValue({ success: true, data: { providers: {}, aiEnabled: true, inherited: { providers: { anthropic: {} } } } });
-    const { result } = renderHook(() => useAIProviders(async () => available as never, { preferOrgKey: true }));
+    const { result } = renderHook(() => useAIProviders(async () => available as never));
     await waitFor(() => expect(result.current.selectedProvider).toBe('anthropic'));
   });
 
   it('preselects the saved key while the Platform model is off, with no "choose a provider" notice', async () => {
     getOrgAIConfig.mockResolvedValue(orgKeys({ anthropic: { configured: true } }));
-    const { result } = renderHook(() => useAIProviders(async () => scheduledOff('2099-01-01T12:45:00.000Z') as never, { preferOrgKey: true }));
+    const { result } = renderHook(() => useAIProviders(async () => scheduledOff('2099-01-01T12:45:00.000Z') as never));
     await waitFor(() => expect(result.current.selectedProvider).toBe('anthropic'));
     expect(result.current.platformNotice).toBeNull();
     expect(result.current.ready).toBe(true);
@@ -280,7 +281,7 @@ describe('useAIProviders({ preferOrgKey }): the create pickers prefer the organi
     const fetchServer = jest.fn<AnyFn>()
       .mockResolvedValueOnce(openUntil(closesAt))
       .mockResolvedValue(scheduledOff('2099-01-01T12:45:00.000Z'));
-    const { result } = renderHook(() => useAIProviders(fetchServer as never, { preferOrgKey: true }));
+    const { result } = renderHook(() => useAIProviders(fetchServer as never));
     await waitFor(() => expect(result.current.selectedProvider).toBe('anthropic'));
     await waitFor(() => expect(fetchServer).toHaveBeenCalledTimes(2), { timeout: 3000 });
     await flush();
@@ -288,13 +289,25 @@ describe('useAIProviders({ preferOrgKey }): the create pickers prefer the organi
   });
 
   it('with no saved key, the Platform model is still the default', async () => {
-    const { result } = renderHook(() => useAIProviders(async () => available as never, { preferOrgKey: true }));
+    const { result } = renderHook(() => useAIProviders(async () => available as never));
     await waitFor(() => expect(result.current.selectedProvider).toBe('platform-bedrock'));
+  });
+
+  it('a re-read (window focus, a window edge) keeps the Platform model the user picked over the saved key', async () => {
+    getOrgAIConfig.mockResolvedValue(orgKeys({ anthropic: { configured: true } }));
+    const fetchServer = jest.fn<AnyFn>().mockResolvedValue(openUntil('2099-01-01T12:00:00.000Z'));
+    const { result } = renderHook(() => useAIProviders(fetchServer as never));
+    await waitFor(() => expect(result.current.selectedProvider).toBe('anthropic'));
+    act(() => { result.current.setSelectedProvider('platform-bedrock'); });
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    await waitFor(() => expect(fetchServer).toHaveBeenCalledTimes(2));
+    await flush();
+    expect(result.current.selectedProvider).toBe('platform-bedrock');
   });
 
   it('the user can still pick the Platform model', async () => {
     getOrgAIConfig.mockResolvedValue(orgKeys({ anthropic: { configured: true } }));
-    const { result } = renderHook(() => useAIProviders(async () => available as never, { preferOrgKey: true }));
+    const { result } = renderHook(() => useAIProviders(async () => available as never));
     await waitFor(() => expect(result.current.selectedProvider).toBe('anthropic'));
     act(() => { result.current.setSelectedProvider('platform-bedrock'); });
     expect(result.current.selectedProvider).toBe('platform-bedrock');

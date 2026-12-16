@@ -17,8 +17,9 @@ describe('generated OpenAPI spec coverage', () => {
   it('covers the Ask assistant service', () => {
     expect(paths).toContain('/ask-agent/availability');
     expect(paths).toContain('/ask-agent/agent/stream');
-    // Ask answers only with the Platform model: there is no provider list to pick from.
-    expect(paths).not.toContain('/ask-agent/providers');
+    // Every public route ask-agent serves, the two that call no model included.
+    expect(paths).toContain('/ask-agent/feedback');
+    expect(paths).toContain('/ask-agent/draft-outcome');
   });
 
   it('covers the image-registry service', () => {

@@ -763,9 +763,16 @@ providers. See [AI Generation](ai-generation.md#which-model-answers).
    the credentials into the pod's `ask-agent-aws-credentials` /
    `pipeline-aws-credentials` Secret (`bin/workload-credentials.sh`: run by
    `startup.sh` before the apply, then every 30 minutes by
-   `pipeline-workload-credentials.timer`). The pod reads them through
-   `AWS_CONFIG_FILE` and `credential_process`, with
-   `AWS_EC2_METADATA_DISABLED=true`. This is the shape eks gets from Pod
+   `pipeline-workload-credentials.timer`), calling STS in `.env`'s
+   `AWS_REGION`. Each run tries STS up to three times, and a run that still
+   fails is restarted every 5 minutes until one succeeds, so an STS outage only
+   costs credentials if it outlasts the half hour the last ones have left; then
+   Ask's calls fail (`AskErrorRatioHigh`, and `BedrockProxyCallsFailing` with
+   `unreachable`). The pod reads them through `AWS_CONFIG_FILE` and
+   `credential_process`, with `AWS_EC2_METADATA_DISABLED=true`; the Secret is
+   mounted as a directory, so a refreshed one reaches a running pod within a
+   minute or two and the SDK picks it up five minutes before the old one
+   expires, with no restart. This is the shape eks gets from Pod
    Identity. `bootstrap.sh` writes the two role ARNs into `.env`
    (`ASK_AGENT_AWS_ROLE_ARN`, `PIPELINE_AWS_ROLE_ARN`). Check a refresh with
    `systemctl list-timers pipeline-workload-credentials.timer` and

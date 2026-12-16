@@ -186,7 +186,7 @@ describe('askAnswerWindow (Ask\'s window joined with the Platform model\'s)', ()
     expect(askAnswerWindow(MON_1000_EST)).toEqual({ state: 'open', closesAt: null });
   });
 
-  it('Ask always on, the Platform model open: closes when the MODEL closes (ASK-PLAT-1)', async () => {
+  it('Ask always on, the Platform model open: closes when the MODEL closes', async () => {
     platformModel('45 7 * * 1-5', '0 17 * * 1-5');
     const { askAnswerWindow } = await load();
     expect(askAnswerWindow(WED_1100_EST)).toEqual({ state: 'open', closesAt: '2026-12-16T22:00:00.000Z' });
@@ -199,7 +199,7 @@ describe('askAnswerWindow (Ask\'s window joined with the Platform model\'s)', ()
     expect(askAnswerWindow(WED_1100_EST)).toEqual({ state: 'open', closesAt: '2026-12-16T21:00:00.000Z' });
   });
 
-  it('Ask closed, the model still closed when Ask reopens: back when BOTH are open (ASK-PLAT-2)', async () => {
+  it('Ask closed, the model still closed when Ask reopens: back when BOTH are open', async () => {
     wedFri(); // Ask 08:00-17:00
     platformModel('0 10 * * 3,5', '0 18 * * 3,5');
     const { askAnswerWindow } = await load();

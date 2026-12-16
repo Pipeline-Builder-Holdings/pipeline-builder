@@ -104,8 +104,8 @@ describe('GET /config', () => {
 
   // Ask answers only with the Platform model, so a deployment without one is a
   // help-topics-only deployment: the box is not offered, rather than offered and
-  // refused on every question (ASK-ROUTES / ASK-PLAT: no Platform model is the
-  // same as Ask turned off).
+  // refused on every question (no Platform model is the same as Ask turned
+  // off).
   describe('askAgentEnabled needs BOTH Ask and the Platform model on', () => {
     it.each([
       [true, true, true],

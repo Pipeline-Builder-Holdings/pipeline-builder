@@ -180,13 +180,13 @@ describe('a turn refused with ASK_DISABLED (Ask off, or no Platform model)', () 
   });
 });
 
-// ASK-PLAT review: the Platform model's own window edge, the org's AI switch
+// The Platform model's own window edge, the org's AI switch
 // turning off mid-session, a deployment with no Platform model, and the notices
 // a screen reader hears.
 
 const PM_OFF_MESSAGE = 'The platform model runs 07:45-17:00 EST on weekdays and is off right now; back Monday at 07:45 EST';
 
-describe('the Platform model\'s window closing while the drawer is open (ASK-PLAT-1)', () => {
+describe('the Platform model\'s window closing while the drawer is open', () => {
   it('re-reads at the closesAt availability carries, and turns to help topics with the Platform model\'s message', async () => {
     getAskAvailability
       .mockResolvedValueOnce({ success: true, data: { available: true, closesAt: soon(300) } })
@@ -199,7 +199,7 @@ describe('the Platform model\'s window closing while the drawer is open (ASK-PLA
   });
 });
 
-describe('a turn refused with AI_DISABLED (ASK-PLAT-4)', () => {
+describe('a turn refused with AI_DISABLED', () => {
   const ORG_OFF = 'AI features are turned off for this organization.';
 
   it('re-reads availability, so the drawer follows the switch: help topics, and the header says why', async () => {
@@ -241,7 +241,7 @@ describe('a deployment with no Platform model is help topics only, like Ask turn
   });
 });
 
-describe('the notices are announced, and the disabled box says why (ASK-PLAT-9)', () => {
+describe('the notices are announced, and the disabled box says why', () => {
   it('help topics: the notice is a status region', async () => {
     getAskAvailability.mockResolvedValue(askClosed());
     render(<AskPanel onClose={jest.fn<AnyFn>()} />);

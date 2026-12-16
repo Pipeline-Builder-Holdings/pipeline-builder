@@ -1,6 +1,6 @@
 // GENERATED FROM docs/environment-variables.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: ef41a6a364aa9911a70d4dedec15f338f1216758cd1b2a39db68ac75dfe94166
+// SOURCE-SHA256: 12d45cf3184eb0629c95e737e0d777ac3c82c0e83acadcc82aedf5182dbcc096
 // SPDX-License-Identifier: Apache-2.0
 import { FileCode } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -5103,7 +5103,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "SSE_STREAM_TIMEOUT_MS",
               "300000",
-              "SSE stream timeout (5 min). At least 1, at most 2147483647; a value outside that refuses startup."
+              "SSE stream timeout (5 min). At least 1, at most 2147483647; a value outside that refuses startup. ask-agent's shutdown budget is the longer of this and AI_REQUEST_TIMEOUT_MS + 15 s, plus 10 s (310 s by default); its terminationGracePeriodSeconds / compose stop_grace_period (320 s) must stay above it, so raise them with either setting."
             ],
             [
               "SSE_BACKPRESSURE_THRESHOLD",
@@ -5568,7 +5568,7 @@ export const envVariablesTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "On aws/ec2 neither ask-agent nor pipeline can reach the instance metadata service, which would hand them the whole instance role (the session-signing key included). The host assumes AskAgentAwsRole and PipelineAwsRole for one hour and writes the credentials into those Secrets (deploy/aws/ec2/bin/workload-credentials.sh, run by startup.sh and every 30 minutes by pipeline-workload-credentials.timer). A temporary credential is reused until five minutes before it expires."
+          "content": "On aws/ec2 neither ask-agent nor pipeline can reach the instance metadata service, which would hand them the whole instance role (the session-signing key included). The host assumes AskAgentAwsRole and PipelineAwsRole for one hour and writes the credentials into those Secrets (deploy/aws/ec2/bin/workload-credentials.sh, run by startup.sh and every 30 minutes by pipeline-workload-credentials.timer, at the STS endpoint of AWS_REGION, with up to three attempts per run and a restart every 5 minutes after a failed run). A temporary credential is reused until five minutes before it expires; the refreshed Secret reaches a running pod without a restart."
         },
         {
           "type": "text",

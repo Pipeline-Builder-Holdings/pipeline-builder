@@ -6,7 +6,8 @@ import { Sparkles } from 'lucide-react';
 import { SideDrawer } from '@/components/ui/SideDrawer';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
 import api from '@/lib/api';
-import type { AskAvailability, AskFeedbackReason, AskSource, AskTurn } from '@/lib/api/domains/ask';
+import { askUnavailableTemporary, type AskFeedbackReason } from '@pipeline-builder/api-core/ai-catalog';
+import type { AskSource, AskTurn } from '@/lib/api/domains/ask';
 import { useFeatures } from '@/hooks/useFeatures';
 import { AskHelpTopics } from './AskHelpTopics';
 import { clearTranscript, getTranscriptEpoch, loadTranscript, saveTranscript } from './transcript-store';
@@ -37,24 +38,24 @@ import { useProposalActions } from './useProposalActions';
  * model (or Ask itself) cannot answer, the drawer offers help topics only.
  */
 
-type UnavailableReason = Extract<AskAvailability, { available: false }>['reason'];
-
-/**
- * Which why-unavailable reasons pass by themselves at a window edge (the notice
- * shows a clock). No reason is ever got around by a provider or key: Ask
- * answers only with the Platform model.
- */
 /**
  * What the bubble says while a tool runs, by tool name (the `tool-call` event).
  * A delegated draft can take minutes; a blank bubble for that long reads as hung.
+ * Any other `propose_*` tool drafts a change; any other tool reads.
  */
+const TOOL_ACTIVITY: Readonly<Record<string, string>> = {
+  propose_pipeline: 'Drafting a pipeline…',
+  propose_pipeline_from_repo: 'Drafting a pipeline…',
+  propose_pipeline_from_template: 'Drafting a pipeline…',
+  propose_plugin: 'Drafting a plugin…',
+  propose_plugin_from_repo: 'Drafting a plugin…',
+  propose_template: 'Drafting a template…',
+  answer_how_to: 'Searching the docs…',
+};
+
 function toolActivity(toolName: string): string {
-  if (/^propose_pipeline(_from_repo|_from_template)?$/.test(toolName)) return 'Drafting a pipeline…';
-  if (/^propose_plugin(_from_repo)?$/.test(toolName)) return 'Drafting a plugin…';
-  if (toolName === 'propose_template') return 'Drafting a template…';
-  if (toolName.startsWith('propose_')) return 'Drafting a change for you to review…';
-  if (toolName === 'answer_how_to') return 'Searching the docs…';
-  return 'Looking into it…';
+  const known = Object.hasOwn(TOOL_ACTIVITY, toolName) ? TOOL_ACTIVITY[toolName] : undefined;
+  return known ?? (toolName.startsWith('propose_') ? 'Drafting a change for you to review…' : 'Looking into it…');
 }
 
 /** What the bubble says when a tool failed (`tool-error`): the turn goes on. */
@@ -71,14 +72,6 @@ function mergeSources(prev: readonly AskSource[] | undefined, next: readonly Ask
   }
   return merged;
 }
-
-const TEMPORARY = {
-  'platform-model-disabled': false,
-  'scheduled-off': true,
-  'ask-scheduled-off': true,
-  'disabled-by-deployment': false,
-  disabled: false,
-} as const satisfies Record<UnavailableReason, boolean>;
 
 export function AskPanel({ onClose }: { onClose: () => void }) {
   // Committing a proposal calls the SAME create route the dashboard's own button
@@ -155,8 +148,9 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
   // unavailable and replace the assistant with a help page — failing CLOSED,
   // which is the opposite of what the probe promises everywhere else.
   const blocked = availability?.available === false ? availability : null;
-  // A reason this panel does not know (a newer server) shows no clock.
-  const temporary = blocked ? (TEMPORARY as Record<string, boolean>)[blocked.reason] ?? false : false;
+  // Whether the reason passes by itself at a window edge (the notice shows a
+  // clock); one this panel does not know (a newer server) shows none.
+  const temporary = blocked ? askUnavailableTemporary(blocked.reason) : false;
   const unavailable = blocked !== null;
   const sendBlocked = quotaBlocked || unavailable;
 

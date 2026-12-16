@@ -3379,9 +3379,10 @@ groups:
       # window or the Platform model's), ask_disabled (ASK_AGENT_ENABLED=false),
       # ask_no_platform_model (no Platform model, the only one Ask answers with)
       # and ai_disabled (the org switched AI off) are refused before a model is
-      # chosen (key_source="unresolved"), so they are in neither. Platform-model turns
-      # only (key_source="platform"): a tenant's own key failing never pages. The
-      # floor of 3 turns keeps one failed question on a quiet deployment silent.
+      # chosen (key_source="unresolved"), so they are in neither: the ratio reads
+      # only turns that reached the Platform model (key_source="platform"), the
+      # one model Ask answers with. The floor of 3 turns keeps one failed
+      # question on a quiet deployment silent.
       - alert: AskErrorRatioHigh
         expr: |
           sum(rate(ai_requests_total{route=~"agent|howto|howto-stream",key_source="platform",outcome="error"}[15m]))

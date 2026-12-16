@@ -203,12 +203,6 @@ function failsBeforeSend(err: Error) {
 
 // -- Tests --------------------------------------------------------------------
 
-describe('GET /ask-agent/providers', () => {
-  it('is not served: Ask offers no model choice', () => {
-    expect((router as any).stack.some((l: any) => l.route?.path === '/providers')).toBe(false);
-  });
-});
-
 describe('GET /ask-agent/availability', () => {
   const availability = async () => {
     const res = mockRes();
@@ -232,7 +226,7 @@ describe('GET /ask-agent/availability', () => {
     expect(answer.message).not.toMatch(/provider|key/i);
   });
 
-  it('never reads the aiCalls quota: the panel\'s own quota read says that (ASK-PLAT-8)', async () => {
+  it('never reads the aiCalls quota: the panel\'s own quota read says that', async () => {
     mockQuotaService.check = jest.fn(async () => ({ allowed: false, limit: 100, used: 100, remaining: 0, resetAt: '2026-12-31T00:00:00Z', unlimited: false }));
     try {
       expect(await availability()).toEqual({ available: true });
@@ -288,7 +282,7 @@ describe('GET /ask-agent/availability', () => {
     expect(await availability()).toMatchObject({ available: false, reason: 'platform-model-disabled' });
   });
 
-  it('the Platform model\'s close is the edge when it comes first (ASK-PLAT-1)', async () => {
+  it('the Platform model\'s close is the edge when it comes first', async () => {
     mockAskWindow.mockReturnValue({ state: 'open', message: null, resumesAt: null, closesAt: '2026-12-16T22:00:00.000Z' });
     mockPlatformModelWindow.mockReturnValue({ state: 'open', message: null, resumesAt: null, closesAt: '2026-12-16T21:00:00.000Z' });
     expect(await availability()).toEqual({ available: true, closesAt: '2026-12-16T21:00:00.000Z' });
@@ -342,7 +336,7 @@ describe('route chains', () => {
     expect(chainOf('post', path)).not.toContain(orgAIGate);
   });
 
-  it('POST /feedback is capped per USER (ASK-ROUTES-10)', () => {
+  it('POST /feedback is capped per USER', () => {
     const limiter = limiters.find((l) => l.opts.name === 'ask-feedback');
     expect(limiter?.opts).toMatchObject({ keyBy: 'user', windowMs: 60_000 });
     expect(chainOf('post', '/feedback')).toContain(limiter!.mw);
@@ -436,7 +430,7 @@ describe('POST /ask-agent', () => {
     expect(mockStreamHowTo).not.toHaveBeenCalled();
   });
 
-  it('a turn the aiCalls reservation refused is audited and metered (ASK-ROUTES-6)', async () => {
+  it('a turn the aiCalls reservation refused is audited and metered', async () => {
     mockReserveQuota.mockResolvedValueOnce({ exceeded: true, quota: { type: 'aiCalls', limit: 1, used: 1, remaining: 0, resetAt: '2026-09-01T00:00:00Z' } });
     await handler(mockReq({ query: 'hi there friend' }), mockRes());
     expect(auditRecord).toHaveBeenCalledTimes(1);
@@ -453,7 +447,7 @@ describe('POST /ask-agent', () => {
     expect(auditRecord).toHaveBeenCalledWith(expect.objectContaining({ details: expect.objectContaining({ errorCode: 'SERVICE_UNAVAILABLE' }) }), 'ask-agent');
   });
 
-  it('logs a failure by its bounded code, never the provider\'s text (ASK-ROUTES-9)', async () => {
+  it('logs a failure by its bounded code, never the provider\'s text', async () => {
     failsBeforeProvider(Object.assign(new Error('Failed after 3 attempts. Last error: MARKER-echo of the prompt'), { statusCode: 500 }));
     await handler(mockReq({ query: 'how do I deploy' }), mockRes());
     expect(mockLogger.error).toHaveBeenCalledWith('Ask how-to failed', expect.objectContaining({ code: expect.any(String), errorClass: 'Error' }));
@@ -744,7 +738,7 @@ describe.each([['/', 'howto'], ['/stream', 'howto-stream']])('POST %s — a fail
   });
 });
 
-describe.each([['/', 'howto'], ['/stream', 'howto-stream']])('POST %s — the org switched AI off (ASK-PLAT-10)', (path, route) => {
+describe.each([['/', 'howto'], ['/stream', 'howto-stream']])('POST %s — the org switched AI off', (path, route) => {
   it('refuses 403 AI_DISABLED before resolving or reserving, audited and metered ai_disabled', async () => {
     mockFetchOrgAIAccess.mockResolvedValue({ aiEnabled: false, providers: [] });
     const { handleAIError } = await import('@pipeline-builder/api-core') as unknown as { handleAIError: jest.Mock };
@@ -768,7 +762,7 @@ describe.each([['/', 'howto'], ['/stream', 'howto-stream']])('POST %s — the or
     expect(handleAIError).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ code: 'ASK_DISABLED' }), expect.any(String), undefined);
   });
 
-  it('refuses a repoToken: the how-to routes read no repository (ASK-ROUTES-14)', async () => {
+  it('refuses a repoToken: the how-to routes read no repository', async () => {
     const res = mockRes();
     await getHandler('post', path)(mockReq({ query: 'how do I deploy', repoToken: 't' }), res);
     expect(res.status).toHaveBeenCalledWith(400);

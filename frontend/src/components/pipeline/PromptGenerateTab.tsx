@@ -81,7 +81,7 @@ const PromptGenerateTab = forwardRef<PromptGenerateTabRef, PromptGenerateTabProp
     // A codestar draft's source: a listed connection, the stored GitHub token, or a pasted ARN (the Git URL tab's picker).
     const [sourcePick, setSourcePick] = useState<SourcePick>({ type: 'codestar', connectionArn: '' });
 
-    const ai = useAIProviders(() => api.getAIProviders(), { preferOrgKey: true });
+    const ai = useAIProviders(() => api.getAIProviders());
     const { generating, error, preview: previewJson, setError, setPreview: setPreviewJson, incomplete, failed, generate } = useAiStreamGeneration();
     const { can } = useAuthGuard();
     // The plugins the draft needs that the org lacks (the stream's missing-plugins event).

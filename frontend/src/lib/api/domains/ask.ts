@@ -3,7 +3,7 @@
 
 import type { ApiCore } from '../core';
 import type { ApiResponse } from '@/types';
-import type { AiDraftFeature, AiDraftOutcome } from '@pipeline-builder/api-core/ai-catalog';
+import type { AiDraftFeature, AiDraftOutcome, AskAvailability, AskFeedbackReason } from '@pipeline-builder/api-core/ai-catalog';
 import { boundAskHistory } from '@/lib/ask-history';
 
 /**
@@ -41,72 +41,6 @@ export interface AskStreamOptions {
   /** Aborts the stream (see `streamRequest`). */
   signal?: AbortSignal;
 }
-
-/**
- * Why a reader marked an answer "not helpful" — an allowlist (the server's
- * `AskFeedbackSchema` takes these values only), so no free text is sent.
- * `unanswered` = "Didn't answer".
- */
-export type AskFeedbackReason = 'wrong' | 'outdated' | 'unanswered';
-
-/**
- * Whether the assistant can answer right now, from `GET /ask-agent/availability`.
- *
- * The panel asks BEFORE offering the question box, so a deployment whose
- * Platform model cannot serve opens straight into help topics instead of
- * inviting a question that will fail.
- *
- * The server PREDICTS this from configuration (the org's AI switch, Ask's own
- * schedule window and the Platform model's) rather than probing the model, so
- * `available: true` means "no reason to think it is off" — a turn can still
- * fail, and that failure carries its own explanation.
- */
-export type AskAvailability =
-  | {
-    readonly available: true;
-    /**
-     * When Ask can next NOT answer (ISO): the earlier close of Ask's own window
-     * and the Platform model's. Present only while a scheduled window is open.
-     */
-    readonly closesAt?: string;
-  }
-  | {
-    readonly available: false;
-    readonly reason: AskUnavailableReason;
-    /** A ready sentence for the user, with times already stated in the schedule's timezone. */
-    readonly message: string;
-    /**
-     * When Ask can answer again (ISO): the first instant both Ask's window and
-     * the Platform model's are open, not merely when the closed one reopens.
-     * Absent when the two windows do not overlap in the coming week.
-     */
-    readonly resumesAt?: string;
-  };
-
-/**
- * Why the assistant cannot answer. Ask answers only with the Platform model —
- * never an organization's saved key or one the user types — so in every case
- * the panel offers help topics only:
- * - `platform-model-disabled` — this deployment has no Platform model: a
- *   deliberate configuration, so the panel treats it like Ask turned off (help
- *   topics, no notice);
- * - `scheduled-off` — the Platform model is outside its window and returns by
- *   itself (`resumesAt`);
- * - `disabled`      — the organization's administrators turned AI off
- *   (`AI_DISABLED`); it returns only when one turns it back on in Settings;
- * - `ask-scheduled-off` — Ask itself is outside its own window
- *   (`ASK_AGENT_SCHEDULE_*`); no provider or key opens it, and it returns by itself
- *   (`resumesAt`). Help topics stay available.
- * - `disabled-by-deployment` — the deployment turned Ask off
- *   (`ASK_AGENT_ENABLED=false` on ask-agent); outranks every other reason, and no
- *   provider or key opens it. Help topics stay available.
- */
-type AskUnavailableReason =
-  | 'disabled-by-deployment'
-  | 'ask-scheduled-off'
-  | 'platform-model-disabled'
-  | 'scheduled-off'
-  | 'disabled';
 
 /**
  * "Ask" agent client — read-only, grounded how-to over the platform docs. Talks to

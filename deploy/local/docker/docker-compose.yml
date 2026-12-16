@@ -415,8 +415,9 @@ services:
       track: stable
     container_name: ask-agent
     restart: always
-    # Above ask-agent's own shutdown budget (SSE_STREAM_TIMEOUT_MS + 10 s =
-    # 310 s): a restart lets live Ask streams and proxied Bedrock calls finish.
+    # Above ask-agent's own shutdown budget (the longer of SSE_STREAM_TIMEOUT_MS
+    # and AI_ROUTE_TIMEOUT_MS, + 10 s = 310 s by default; raise this with
+    # either): a restart lets live Ask streams and proxied Bedrock calls finish.
     stop_grace_period: 320s
     environment:
       # Redis (x-redis-env) is how this service learns an impersonation session

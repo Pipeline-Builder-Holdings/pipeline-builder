@@ -26,7 +26,6 @@ function renderConversation(messages: ChatMessage[], overrides: Partial<Paramete
     error: null,
     sendBlocked: false,
     isReadOnly: false,
-    noProviderHint: null,
     commitAllowed: () => true,
     onSend: jest.fn<AnyFn>(),
     onRate: jest.fn<AnyFn>(),
@@ -36,8 +35,8 @@ function renderConversation(messages: ChatMessage[], overrides: Partial<Paramete
     onClose: jest.fn<AnyFn>(),
     ...overrides,
   };
-  render(<AskConversation {...props} />);
-  return props;
+  const view = render(<AskConversation {...props} />);
+  return { ...props, rerender: (next: ChatMessage[]) => view.rerender(<AskConversation {...props} messages={next} />) };
 }
 
 const MARKDOWN = [
@@ -108,6 +107,18 @@ describe('AskConversation — restored drafts', () => {
   it('says a restored answer\'s draft was not kept', () => {
     renderConversation([{ role: 'assistant', content: 'I drafted a pipeline for review.', hadProposal: true }]);
     expect(screen.getByText(/The draft from this answer isn.t kept after closing Ask/)).toBeInTheDocument();
+  });
+});
+
+describe('AskConversation — draft cards', () => {
+  it('keeps each card bound to ITS draft when an earlier sibling is dismissed (a card\'s DOM state never moves to another draft)', () => {
+    const first = { kind: 'pipeline', target: 'first-draft', description: 'first' } as never;
+    const second = { kind: 'pipeline', target: 'second-draft', description: 'second' } as never;
+    const { rerender } = renderConversation([{ role: 'assistant', content: 'drafted two', proposals: [{ proposal: first }, { proposal: second }] }]);
+    const secondCard = screen.getByText('second-draft').closest('div.rounded-xl');
+    expect(secondCard).not.toBeNull();
+    rerender([{ role: 'assistant', content: 'drafted two', proposals: [{ proposal: second }] }]);
+    expect(screen.getByText('second-draft').closest('div.rounded-xl')).toBe(secondCard);
   });
 });
 
