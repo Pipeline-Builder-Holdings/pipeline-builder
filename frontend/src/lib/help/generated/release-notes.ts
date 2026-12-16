@@ -1,6 +1,6 @@
 // GENERATED FROM docs/release-notes.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: f547b5c9cfdc7d9e96d8a3fd87828835dc3d7de799384aa08db0faf17a5b204a
+// SOURCE-SHA256: 9c78c5f3b241795de93e7a41ff997fce84aa965082e33b872f761b00ec57cebf
 // SPDX-License-Identifier: Apache-2.0
 import { Megaphone } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -29,6 +29,7 @@ export const releaseNotesTopic: HelpTopic = {
         {
           "type": "list",
           "items": [
+            "Create pickers start on your saved key (December 2026): in From prompt, Git URL and the plugin AI Builder, a provider your organization saved a key for is now selected ahead of the Platform model, so generation runs on your own key without picking it each time. With no saved key the Platform model is still the default, and Ask is unchanged. See Which model answers.",
             "Alert destinations: confirmed email, signed webhooks, no lost or doubled alerts (December 2026): a new email alert destination receives nothing until its owner clicks the emailed confirmation link (a member's own address is confirmed at once), and Send test is limited to once a minute per destination. Webhook alert destinations and the quota quota.threshold webhook are now signed (X-PB-Timestamp + X-PB-Signature, secret shown once, Rotate secret); compliance and plugin-security webhooks use the same timestamped signature. The alert relay delivers in parallel, answers 503 when a delivery fails so Alertmanager retries, and never re-sends what already went out; a resolve then re-fire pages again. See Alert destinations.",
             "Expansion offers: one-click unsubscribe and full recall (December 2026): offer email carries a one-click unsubscribe that turns offers off for the account; withdrawing or expiring an offer also removes its inbox notice, and an account that turned offers off no longer sees its open offer. Billing admin's Offers tab filters by account, status, reason, source and date, and shows how many offers went out while the frustration signal was degraded. The frustration signal reads only orgs with AI on, includes replies on recently updated cases, and holds an offer back on a low satisfaction score or an overdue first response without asking the model.",
             "One Platform model, and your own key for every provider (December 2026): the deployment's own model on Amazon Bedrock is the default while it is on; while it is off or outside its schedule window, you choose a provider and key, Amazon Bedrock included. See Which model answers",

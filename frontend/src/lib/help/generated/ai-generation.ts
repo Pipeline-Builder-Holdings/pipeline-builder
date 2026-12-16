@@ -1,6 +1,6 @@
 // GENERATED FROM docs/ai-generation.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: e473b705163997fad4c298e54ba7e37b89a96d6dad4fb06bb42fc53c84fea24b
+// SOURCE-SHA256: 4caf58c38beeb15c16e21a56b9df59d15c208cc4b2956d4f0ff8222854395111
 // SPDX-License-Identifier: Apache-2.0
 import { Sparkles } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -105,7 +105,11 @@ export const aiGenerationTopic: HelpTopic = {
       "blocks": [
         {
           "type": "text",
-          "content": "The rule is the same in every picker (From prompt, Git URL, the plugin AI Builder, Ask) and on the server."
+          "content": "Your organization's saved key comes first in the create pickers. In From prompt, Git URL and the plugin AI Builder, when your organization (or, for a team, its parent organization) has saved a key, that provider is selected and listed first, whether or not the Platform model is available. With several saved keys, the first in catalog order is selected: Anthropic, OpenAI, Google, xAI, Amazon Bedrock. For a saved Amazon Bedrock key, the first model offered in its saved region is selected. You can still pick the Platform model or another provider. The window opening or closing never changes a saved-key selection."
+        },
+        {
+          "type": "text",
+          "content": "The rest of this section applies to Ask in every case, to the create pickers when your organization has no saved key, and to the API."
         },
         {
           "type": "text",
@@ -114,8 +118,8 @@ export const aiGenerationTopic: HelpTopic = {
         {
           "type": "list",
           "items": [
-            "\"Platform model — default\" is selected in every picker.",
-            "A request that names no provider is answered by the Platform model, even when your organization has saved keys.",
+            "\"Platform model — default\" is selected (in the create pickers, only when your organization has no saved key).",
+            "A request through the API that names no provider is answered by the Platform model, even when your organization has saved keys.",
             "Your organization's saved key, or a key you type, is used only when you pick that provider."
           ]
         },
@@ -134,7 +138,7 @@ export const aiGenerationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Your organization's saved keys are never picked for you, and a failed call is never retried on another provider: there is no failover."
+          "content": "Ask never picks your organization's saved key for you; the create pickers do, as above. A failed call is never retried on another provider: there is no failover."
         },
         {
           "type": "text",

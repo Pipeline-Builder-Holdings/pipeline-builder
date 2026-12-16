@@ -139,7 +139,7 @@ export default function AIPluginBuilderTab({ canPublish, onCreated, onClose, onB
 
   const { status: buildStatus, events, lastEvent } = useBuildStatus(requestId);
 
-  const ai = useAIProviders(() => api.getPluginAIProviders());
+  const ai = useAIProviders(() => api.getPluginAIProviders(), { preferOrgKey: true });
   const { generating, error, preview: streamPreview, setError, setPreview: setStreamPreview, generate } = useAiStreamGeneration();
   // Read on open and after each generation — "N AI calls left" before the click.
   const { quota } = useAIQuota(generating);

@@ -35,12 +35,14 @@ On **Settings → Organization → AI providers**, **Test key** checks a saved k
 
 ## Which model answers
 
-The rule is the same in every picker (From prompt, Git URL, the plugin AI Builder, Ask) and on the server.
+**Your organization's saved key comes first in the create pickers.** In From prompt, Git URL and the plugin AI Builder, when your organization (or, for a team, its parent organization) has saved a key, that provider is selected and listed first, whether or not the Platform model is available. With several saved keys, the first in catalog order is selected: Anthropic, OpenAI, Google, xAI, Amazon Bedrock. For a saved Amazon Bedrock key, the first model offered in its saved region is selected. You can still pick the Platform model or another provider. The window opening or closing never changes a saved-key selection.
+
+The rest of this section applies to Ask in every case, to the create pickers when your organization has no saved key, and to the API.
 
 **While the Platform model is available**, that is, enabled and inside its schedule window (or with no schedule):
 
-- "Platform model — default" is selected in every picker.
-- A request that names no provider is answered by the Platform model, even when your organization has saved keys.
+- "Platform model — default" is selected (in the create pickers, only when your organization has no saved key).
+- A request through the API that names no provider is answered by the Platform model, even when your organization has saved keys.
 - Your organization's saved key, or a key you type, is used only when you pick that provider.
 
 **While the Platform model is unavailable**, that is, disabled or outside its window:
@@ -50,7 +52,7 @@ The rule is the same in every picker (From prompt, Git URL, the plugin AI Builde
 - A request that names no provider is refused with `409 AI_PROVIDER_REQUIRED`, and nothing is charged. Outside the window the message says when the model is back (`details.resumesAt`), for example "The platform model is off right now (back at 07:45 EST) — choose an AI provider and key." When it is disabled: "This platform has no model of its own — choose an AI provider and key."
 - A request that names the Platform model outside its window is refused with `503 PLATFORM_MODEL_SCHEDULED_OFF`: "The platform model runs 07:45-17:00 EST, Monday to Friday, and is off right now; back at 07:45".
 
-Your organization's saved keys are never picked for you, and a failed call is never retried on another provider: there is no failover.
+Ask never picks your organization's saved key for you; the create pickers do, as above. A failed call is never retried on another provider: there is no failover.
 
 **When the window changes while a dialog is open**, the picker follows it. At the close, a dialog on the Platform model clears its selection, shows why, and asks you to pick. A request already in flight finishes. At the opening, a dialog where you never picked a provider switches to the Platform model; a provider you picked yourself is never replaced.
 
