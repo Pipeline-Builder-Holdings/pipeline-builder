@@ -156,6 +156,11 @@ export function platformBedrockProfiles(): string[] {
   return bedrockDefaultProfiles(aiCoreConfig.platformModel.awsRegion) ?? [];
 }
 
+/** Whether this deployment has the Platform model (`PLATFORM_MODEL_ENABLED`, exactly true|false; unset = false). */
+export function platformModelEnabled(): boolean {
+  return aiCoreConfig.platformModel.enabled;
+}
+
 /** The Platform model's AWS region (`AWS_REGION`, else `AWS_DEFAULT_REGION`); '' = unset. */
 export function platformBedrockRegion(): string {
   return aiCoreConfig.platformModel.awsRegion;

@@ -1,9 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import {
-  AI_DRAFT_FEATURES, AI_DRAFT_ID_PATTERN, AI_DRAFT_OUTCOMES, AIProviderRegionShape, refineAIProviderRegion,
-} from '@pipeline-builder/api-core';
+import { AI_DRAFT_FEATURES, AI_DRAFT_ID_PATTERN, AI_DRAFT_OUTCOMES } from '@pipeline-builder/api-core';
 import { z } from 'zod';
 
 /**
@@ -18,27 +16,19 @@ export const MAX_HISTORY_CHARS = 32_000;
  * Request body shared by the read-only how-to routes (`/ask-agent`, `/ask-agent/stream`) and the
  * tool-calling agent (`/ask-agent/agent/stream`). `history` is the client-held transcript
  * (there is no server-side conversation store); it is bounded to keep the prompt sane.
+ *
+ * Ask answers ONLY with the Platform model, so the body carries no model choice:
+ * no provider, model, key or key region. Every field not listed here is refused
+ * on its own name (a 400 `VALIDATION_ERROR` naming it), never quietly dropped, so
+ * a client that still sends a key learns it was not used.
  */
-export const AskBodySchema = z.object({
+const ASK_BODY_SHAPE = {
   // Sized to carry a full generation prompt (5000 chars) plus a short instruction.
   query: z.string().trim().min(1, 'query is required').max(6000),
-  // Bounded like every other free-form input: each value reaches provider
-  // resolution (and `apiKey` an outbound request header), so an oversized one
-  // is refused here rather than carried that far.
-  provider: z.string().max(64).optional(),
-  model: z.string().max(256).optional(),
-  // A blank key is a 400, never "no key": that would quietly bill the org's saved key.
-  apiKey: z.string().trim().min(1, 'apiKey must not be blank (omit it to use the organization\'s key)').max(1000).optional(),
-  /**
-   * The AWS region of a BYOK Amazon Bedrock key — required exactly when
-   * `provider === 'amazon-bedrock'` carries an `apiKey` (the generators' own rule,
-   * `refineAIProviderRegion`). Forwarded to the delegated generators with the key.
-   */
-  ...AIProviderRegionShape,
   /**
    * Private-repo access token for `propose_pipeline_from_repo`. Handed to that
-   * tool out-of-band (like provider/model) — it is never placed in the model's
-   * context, so the model can neither see nor echo it.
+   * tool out-of-band — it is never placed in the model's context, so the model
+   * can neither see nor echo it.
    */
   repoToken: z.string().min(1).max(500).optional(),
   history: z
@@ -47,8 +37,20 @@ export const AskBodySchema = z.object({
     .max(20)
     .refine((h) => h.reduce((n, m) => n + m.content.length, 0) <= MAX_HISTORY_CHARS, `history may total at most ${MAX_HISTORY_CHARS} characters`)
     .optional(),
-}).superRefine((body, ctx) => {
-  refineAIProviderRegion(body, ctx);
+};
+const ASK_BODY_FIELDS: ReadonlySet<string> = new Set(Object.keys(ASK_BODY_SHAPE));
+
+/**
+ * Why a field off {@link ASK_BODY_SHAPE} is refused. The issue sits ON that
+ * field (`provider: not accepted …`), which zod's own strict-object issue does
+ * not: it is reported at the body's root.
+ */
+const NOT_ACCEPTED = 'not accepted: the assistant answers only with the platform model, and takes no provider, model or key';
+
+export const AskBodySchema = z.looseObject(ASK_BODY_SHAPE).superRefine((body, ctx) => {
+  for (const key of Object.keys(body)) {
+    if (!ASK_BODY_FIELDS.has(key)) ctx.addIssue({ code: 'custom', path: [key], message: NOT_ACCEPTED });
+  }
 });
 
 /**

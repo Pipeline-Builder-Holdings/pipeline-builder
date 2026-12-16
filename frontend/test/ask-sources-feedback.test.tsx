@@ -33,8 +33,6 @@ jest.mock('@/lib/api', () => ({
   __esModule: true,
   default: {
     getAskAvailability: async () => ({ success: true, data: { available: true } }),
-    getAskProviders: async () => require('./helpers/aiProviderFixtures').platformAvailable(),
-    getOrgAIConfig: async () => ({ success: true, data: {} }),
     askAgentStream: (...a: unknown[]) => askAgentStream(...a),
     sendAskFeedback: (...a: unknown[]) => sendAskFeedback(...a),
   },
@@ -87,10 +85,10 @@ async function ask() {
 }
 
 
-/** Render the panel and wait for its AI choice to settle: Send stays disabled until it does. */
+/** Render the panel and wait for its question box. */
 async function renderReady(ui: Parameters<typeof render>[0]) {
   const view = render(ui);
-  await waitFor(() => expect(screen.getByLabelText('Provider')).not.toHaveValue(''));
+  await screen.findByLabelText('Ask a question');
   return view;
 }
 

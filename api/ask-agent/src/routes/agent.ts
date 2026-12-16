@@ -8,7 +8,6 @@ import {
   aiUsageAuditDetails,
   cachedSystemPrompt,
   normalizeHistory,
-  resolveOrgModelSelection,
   stepCountIs,
   streamText,
   tokenUsage,
@@ -49,7 +48,7 @@ import { askQuestionRateLimit } from '../services/ask-rate-limit.js';
 import { getDocsIndex } from '../services/docs-index.js';
 import { DownstreamError } from '../services/downstream-error.js';
 import { complianceClient, GENERATION_TIMEOUT_MS, opsCenterClient, pipelineClient, platformClient, pluginClient, quotaClient, readInstanceEmailStatus, reportingClient } from '../services/internal-http.js';
-import { assertAskOpen, failureOutcome } from '../services/model-window.js';
+import { failureOutcome, resolveAskModel } from '../services/model-window.js';
 import { ASK_MAX_AGENT_STEPS, ASK_MAX_OUTPUT_TOKENS, ASK_MAX_TURN_GENERATIONS, ASK_TEMPERATURE } from '../services/model.js';
 
 const logger = createLogger('ask-agent');
@@ -152,9 +151,13 @@ function turnMessages(history: AskTurn[], query: string) {
  * token, and `propose_pipeline` only DRAFTS — the create is a separate confirmed
  * action in the UI. Reuses `ai_generation` gating.
  *
+ * Model: the Platform model only — never an organization's saved key or one the
+ * user types; while it (or Ask) is unavailable the turn is a 503 and the panel
+ * offers help topics.
+ *
  * Quota: the turn's model is resolved FIRST, then ONE `aiCalls` slot is reserved
  * for the agent's own reasoning (`withAiCallReservation` — the model's weight in
- * units, or nothing for a BYOK key / impersonation / weight-0 model; kept once the
+ * units, or nothing for an impersonation session / weight-0 model; kept once the
  * provider has responded, refunded on an abort/error before it did). The
  * delegated generators — `propose_pipeline`/`propose_pipeline_from_repo`/
  * `propose_plugin`/`propose_plugin_from_repo` → the pipeline/plugin
@@ -194,7 +197,7 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
     if (!userAuth) {
       return sendBadRequest(res, 'Missing Authorization header');
     }
-    const { query, provider, model, apiKey, providerRegion, history, repoToken } = parsed.value;
+    const { query, history, repoToken } = parsed.value;
 
     // The turn's slot is consumed when the request is SENT (just before
     // `streamText`): an abort, a timeout or a provider error after the send keeps
@@ -269,25 +272,17 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
 
     const logWarn = ctx.log.bind(null, 'WARN');
     const reservation: AiCallReservationOptions = { quotaService, orgId, serviceName: SERVICE_NAME, res, logWarn, req, feature: 'agent' };
-    // Ask's own window first: outside it the turn is refused (503
-    // ASK_SCHEDULED_OFF) before a model is resolved or anything reserved.
-    // Then org-aware: no provider named → the Platform model (a 409 while
-    // it is unavailable); a named provider → the caller's own key (with its
-    // region for Amazon Bedrock), else the org's saved key. An AI-off org, an
-    // unloadable org key, a missing provider or the Platform model outside its
-    // window fails HERE, before any reservation or stream. Resolved FIRST because
-    // it decides the charge (a BYOK key reserves nothing). The RESOLVED
-    // selection tells the error path whose key served the turn.
+    // The Platform model, and nothing else (`resolveAskModel`): Ask off, outside
+    // its own window or the Platform model's, or with no Platform model, the turn
+    // is refused (503 ASK_DISABLED / ASK_SCHEDULED_OFF) before a model is
+    // resolved or anything reserved; an AI-off org fails here too. Resolved
+    // FIRST because it decides the charge (the model's weight).
     await withAiCallReservation({
       ...reservation,
-      resolve: async () => {
-        // Outside Ask's own window no question is taken: 503, nothing reserved.
-        assertAskOpen();
-        return (served = await resolveOrgModelSelection({ orgId, provider, model, apiKey, region: providerRegion }));
-      },
+      resolve: async () => (served = await resolveAskModel(orgId)),
     }, async (slot, selection) => {
       aiSlot = slot;
-      ctx.log('INFO', 'Ask agent turn requested', { queryLength: query.length, provider, model, waived: slot.waived });
+      ctx.log('INFO', 'Ask agent turn requested', { queryLength: query.length, model: selection.modelId, waived: slot.waived });
       const index = await getDocsIndex();
       // Each forwarded call also carries ask-agent's signed on-behalf marker for THIS
       // verified caller, so the peers don't bill the turn's tool calls as
@@ -322,10 +317,10 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
         emailStatus: readInstanceEmailStatus,
         selection: () => selection,
         abortSignal: turnSignal,
-        // The caller's own key (with its Bedrock region) and private-repo token,
-        // out-of-band — never in the model's context. Delegated generators get
-        // the turn's provider/model from `selection`.
-        defaults: { apiKey, providerRegion, repoToken },
+        // The private-repo token, out-of-band — never in the model's context.
+        // Delegated generators are asked for the turn's Platform model by name
+        // (`selection`), so they never fall back to an org key either.
+        defaults: { repoToken },
         // The authenticated org, for tool inputs that name it — so a draft never
         // carries a model-chosen org. Tenancy is enforced downstream by the
         // caller's forwarded token, not by this value.

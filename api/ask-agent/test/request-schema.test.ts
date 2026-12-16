@@ -32,19 +32,28 @@ describe('AskBodySchema history entries', () => {
   });
 });
 
-describe('AskBodySchema model selection', () => {
-  it('carries no repository read choice: repoRead, connectionArn, runnerId and region are dropped, repoToken kept', () => {
-    const arn = 'arn:aws:codeconnections:us-east-1:123456789012:connection/abc';
-    const parsed = AskBodySchema.safeParse({ query: 'q', repoToken: 't', repoRead: 'connection', connectionArn: arn, runnerId: '6b0f874f-e396-4e21-a540-4f2529000000', region: 'us-east-1' });
+describe('AskBodySchema takes no model choice: Ask answers only with the Platform model', () => {
+  it('accepts a question with its history and private-repo token', () => {
+    const parsed = AskBodySchema.safeParse({ query: 'q', repoToken: 't', history: [{ role: 'user', content: 'x' }] });
     expect(parsed.success).toBe(true);
-    expect(parsed.data).toEqual({ query: 'q', repoToken: 't' });
+    expect(parsed.data).toEqual({ query: 'q', repoToken: 't', history: [{ role: 'user', content: 'x' }] });
   });
 
-  it('bounds provider, model and apiKey so an oversized value is a 400, not a provider call', () => {
-    expect(AskBodySchema.safeParse({ query: 'q', provider: 'anthropic', model: 'claude-sonnet-5-5', apiKey: 'k'.repeat(200) }).success).toBe(true);
-    expect(AskBodySchema.safeParse({ query: 'q', provider: 'p'.repeat(65) }).success).toBe(false);
-    expect(AskBodySchema.safeParse({ query: 'q', model: 'm'.repeat(257) }).success).toBe(false);
-    expect(AskBodySchema.safeParse({ query: 'q', apiKey: 'k'.repeat(1001) }).success).toBe(false);
+  it.each([
+    ['provider', 'anthropic'],
+    ['model', 'claude-sonnet-5-5'],
+    ['apiKey', 'k'.repeat(24)],
+    ['providerRegion', 'eu-west-1'],
+  ])('refuses %s with an issue on that field, never quietly dropping it', (field, value) => {
+    const r = AskBodySchema.safeParse({ query: 'q', [field]: value });
+    expect(r.success).toBe(false);
+    expect(r.error?.issues[0]?.path).toEqual([field]);
+    expect(r.error?.issues[0]?.message).toMatch(/platform model/i);
+  });
+
+  it('refuses any other unknown field the same way (repoRead, region)', () => {
+    expect(AskBodySchema.safeParse({ query: 'q', repoRead: 'connection' }).success).toBe(false);
+    expect(AskBodySchema.safeParse({ query: 'q', region: 'us-east-1' }).success).toBe(false);
   });
 });
 
@@ -86,30 +95,4 @@ describe('AskDraftOutcomeSchema', () => {
     expect(AskDraftOutcomeSchema.safeParse({ feature: 'agent', outcome: 'accepted' }).success).toBe(false);
     expect(AskDraftOutcomeSchema.safeParse({ feature: 'agent', outcome: 'accepted', draftId: 'short' }).success).toBe(false);
   });
-});
-
-describe('AskBodySchema providerRegion (BYOK Amazon Bedrock)', () => {
-  const key = `ABSK${'Q'.repeat(32)}`;
-
-  it('requires providerRegion with an Amazon Bedrock key, and accepts it', () => {
-    expect(AskBodySchema.safeParse({ query: 'q', provider: 'amazon-bedrock', apiKey: key }).success).toBe(false);
-    const ok = AskBodySchema.safeParse({ query: 'q', provider: 'amazon-bedrock', apiKey: key, providerRegion: 'eu-west-1' });
-    expect(ok.success).toBe(true);
-    expect(ok.data?.providerRegion).toBe('eu-west-1');
-  });
-
-  it('refuses providerRegion without an apiKey (the org\'s saved key keeps its saved region)', () => {
-    expect(AskBodySchema.safeParse({ query: 'q', provider: 'amazon-bedrock', providerRegion: 'us-east-1' }).success).toBe(false);
-  });
-
-  it('refuses a blank apiKey rather than silently using the org\'s saved key', () => {
-    expect(AskBodySchema.safeParse({ query: 'q', provider: 'openai', apiKey: '' }).success).toBe(false);
-    expect(AskBodySchema.safeParse({ query: 'q', provider: 'openai', apiKey: '  ' }).success).toBe(false);
-  });
-
-  it('refuses providerRegion for any other provider, and a short-term Bedrock key', () => {
-    expect(AskBodySchema.safeParse({ query: 'q', provider: 'anthropic', apiKey: 'k'.repeat(24), providerRegion: 'us-east-1' }).success).toBe(false);
-    expect(AskBodySchema.safeParse({ query: 'q', provider: 'amazon-bedrock', apiKey: `bedrock-api-key-${'x'.repeat(24)}`, providerRegion: 'us-east-1' }).success).toBe(false);
-  });
-
 });

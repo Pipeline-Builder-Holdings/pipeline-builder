@@ -13,7 +13,6 @@ import type { AnyFn } from './helpers/mock-fn';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { mockAuthGuard } from './helpers/pageMocks';
 import { AskPanel } from '../src/components/ask/AskPanel';
-import { platformAvailable, platformDisabled } from './helpers/aiProviderFixtures';
 
 // The panel gates each proposal's Create on the permission its create route
 // wants (`plugins:write` for POST /plugins/deploy-generated, `pipelines:write`
@@ -31,8 +30,6 @@ jest.mock('@/lib/api-cache', () => ({
 }));
 // The picker reads the ASK service's own providers (plus the org's saved keys)
 // through the same hook the pipeline / plugin AI tabs use.
-const getAskProviders = jest.fn<AnyFn>();
-const getOrgAIConfig = jest.fn<AnyFn>();
 jest.mock('@/lib/api', () => ({
   __esModule: true,
   default: {
@@ -42,8 +39,6 @@ jest.mock('@/lib/api', () => ({
     createPipeline: (...a: unknown[]) => createPipeline(...a),
     deployGeneratedPlugin: (...a: unknown[]) => deployGeneratedPlugin(...a),
     recordAiDraftOutcome: (...a: unknown[]) => recordAiDraftOutcome(...a),
-    getAskProviders: (...a: unknown[]) => getAskProviders(...a),
-    getOrgAIConfig: (...a: unknown[]) => getOrgAIConfig(...a),
   },
 }));
 
@@ -66,10 +61,10 @@ function ask(question: string) {
 }
 
 
-/** Render the panel and wait for its AI choice to settle: Send stays disabled until it does. */
+/** Render the panel and wait for its question box. */
 async function renderReady(ui: Parameters<typeof render>[0]) {
   const view = render(ui);
-  await waitFor(() => expect(screen.getByLabelText('Provider')).not.toHaveValue(''));
+  await screen.findByLabelText('Ask a question');
   return view;
 }
 
@@ -82,15 +77,11 @@ describe('AskPanel', () => {
     window.sessionStorage.clear();
     // A viewer holding every write permission, unless a test says otherwise.
     mockAuthGuard({ can: () => true });
-    getAskProviders.mockResolvedValue(platformAvailable([{ id: 'claude-x', name: 'Claude X' }, { id: 'claude-y', name: 'Claude Y' }]));
-    getOrgAIConfig.mockResolvedValue({ data: { providers: {} } });
   });
 
   it('shows example prompts in the empty state', async () => {
     await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
     expect(screen.getByText(/in-cluster Alertmanager/i)).toBeInTheDocument();
-    // Settle the provider fetch the picker kicks off on mount.
-    await screen.findByLabelText('Provider');
   });
 
   it('streams a grounded answer: sources up-front, then tokens', async () => {
@@ -333,9 +324,8 @@ describe('AskPanel', () => {
 });
 
 /**
- * The stream has always taken `provider` / `model` / `apiKey` / `repoToken`;
- * until now the panel sent none of them, so chat could not use a different
- * model from the AI tabs and could not look at a private repository at all.
+ * The panel's only control besides the question: the private-repository token.
+ * There is no provider, model or key: Ask answers only with the Platform model.
  */
 describe('AskPanel model + repository controls', () => {
   beforeEach(() => {
@@ -345,32 +335,19 @@ describe('AskPanel model + repository controls', () => {
     // the same proposal card on screen. Each test starts from no history.
     window.sessionStorage.clear();
     mockAuthGuard({ can: () => true });
-    getAskProviders.mockResolvedValue(platformAvailable([{ id: 'claude-x', name: 'Claude X' }, { id: 'claude-y', name: 'Claude Y' }]));
-    getOrgAIConfig.mockResolvedValue({ data: { providers: {} } });
     askAgentStream.mockReturnValue(gen([{ type: 'token', data: 'ok' }, { type: 'done' }]));
   });
 
-  it('offers the ask-agent service\'s providers and models', async () => {
+  it('offers no provider, model or key — only "Repository access"', async () => {
     await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
-    const provider = await screen.findByLabelText('Provider');
-    expect(await within(provider).findByRole('option', { name: /Anthropic/ })).toBeInTheDocument();
-    const model = await screen.findByLabelText('Model');
-    await waitFor(() => expect(within(model).getAllByRole('option').map((o) => o.textContent)).toEqual(['Claude X', 'Claude Y']));
-  });
-
-  it('sends the chosen model with the turn', async () => {
-    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
-    fireEvent.change(await screen.findByLabelText('Model'), { target: { value: 'claude-y' } });
-    ask('which model are you?');
-    await waitFor(() => expect(askAgentStream).toHaveBeenCalledWith(
-      'which model are you?',
-      expect.objectContaining({ provider: 'platform-bedrock', model: 'claude-y' }),
-    ));
+    expect(screen.queryByLabelText('Provider')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Model')).not.toBeInTheDocument();
+    expect(screen.queryByText('Model and repository access')).not.toBeInTheDocument();
+    expect(screen.getByText('Repository access')).toBeInTheDocument();
   });
 
   it('sends a private-repo token when one is supplied, and omits it when not', async () => {
     await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
-    await screen.findByLabelText('Provider');
 
     ask('public repo please');
     await waitFor(() => expect(askAgentStream).toHaveBeenCalled());
@@ -382,32 +359,6 @@ describe('AskPanel model + repository controls', () => {
     // Trimmed, and never echoed into the transcript.
     expect(at(askAgentStream.mock.calls, 1)[1]).toMatchObject({ repoToken: 'ghp_secret' });
     expect(screen.queryByText(/ghp_secret/)).not.toBeInTheDocument();
-  });
-
-  it('a BYO key is forwarded as `apiKey` with its provider, not stored in the message', async () => {
-    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
-    fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'anthropic' } });
-    fireEvent.change(screen.getByLabelText('API key for Anthropic'), { target: { value: 'sk-mine' } });
-    ask('hello');
-    await waitFor(() => expect(askAgentStream).toHaveBeenCalledWith('hello', expect.objectContaining({ provider: 'anthropic', apiKey: 'sk-mine' })));
-    expect(screen.queryByText(/sk-mine/)).not.toBeInTheDocument();
-  });
-
-  it('opens "Model and repository access" when providers arrive after mount with no default', async () => {
-    let resolveProviders: (v: unknown) => void = () => {};
-    getAskProviders.mockReturnValue(new Promise((r) => { resolveProviders = r; }));
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
-    const details = screen.getByText('Model and repository access').closest('details') as HTMLDetailsElement;
-    expect(details.open).toBe(false);
-    resolveProviders(platformDisabled());
-    await waitFor(() => expect(details.open).toBe(true));
-  });
-
-  it('says why there is no provider once, in the conversation, not again in the picker', async () => {
-    getAskProviders.mockResolvedValue(platformDisabled());
-    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
-    await screen.findByText(/Choose an AI provider under/);
-    expect(screen.getAllByText(/This platform has no model of its own/)).toHaveLength(1);
   });
 
   describe('draft outcomes (the AI usage report\'s acceptance rate)', () => {

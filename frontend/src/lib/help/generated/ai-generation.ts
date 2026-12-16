@@ -1,6 +1,6 @@
 // GENERATED FROM docs/ai-generation.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 4caf58c38beeb15c16e21a56b9df59d15c208cc4b2956d4f0ff8222854395111
+// SOURCE-SHA256: d8a800d065fe3044a1008cb15d3d67ae37eb8dbd2afa3738d30279bc0364d353
 // SPDX-License-Identifier: Apache-2.0
 import { Sparkles } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -109,7 +109,11 @@ export const aiGenerationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "The rest of this section applies to Ask in every case, to the create pickers when your organization has no saved key, and to the API."
+          "content": "Ask answers only with the Platform model. It never uses your organization's saved key or a key you type, and it has no provider, model or key setting; see Ask below."
+        },
+        {
+          "type": "text",
+          "content": "The rest of this section applies to the create pickers when your organization has no saved key, and to the generation API."
         },
         {
           "type": "text",
@@ -131,14 +135,14 @@ export const aiGenerationTopic: HelpTopic = {
           "type": "list",
           "items": [
             "There is no default. Pickers start on \"Choose an AI provider\" and list every BYOK provider, each marked \"org key saved\" or \"key required\". When the Platform model is only outside its window, it is listed but disabled, with the time it is back; when it is disabled, it is not listed.",
-            "You pick a provider. Its key is your organization's saved key when there is one; otherwise you type a key (and a region for Amazon Bedrock). Generate, Ask's send button and Regenerate stay disabled until the provider, model and key (and region) are complete.",
+            "You pick a provider. Its key is your organization's saved key when there is one; otherwise you type a key (and a region for Amazon Bedrock). Generate and Regenerate stay disabled until the provider, model and key (and region) are complete.",
             "A request that names no provider is refused with 409 AI_PROVIDER_REQUIRED, and nothing is charged. Outside the window the message says when the model is back (details.resumesAt), for example \"The platform model is off right now (back at 07:45 EST) — choose an AI provider and key.\" When it is disabled: \"This platform has no model of its own — choose an AI provider and key.\"",
             "A request that names the Platform model outside its window is refused with 503 PLATFORM_MODEL_SCHEDULED_OFF: \"The platform model runs 07:45-17:00 EST, Monday to Friday, and is off right now; back at 07:45\"."
           ]
         },
         {
           "type": "text",
-          "content": "Ask never picks your organization's saved key for you; the create pickers do, as above. A failed call is never retried on another provider: there is no failover."
+          "content": "A failed call is never retried on another provider: there is no failover."
         },
         {
           "type": "text",
@@ -146,7 +150,24 @@ export const aiGenerationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Ask runs on the Platform model while it is available. While it is not, the panel opens on the help topics with the reason and a Use an AI provider button, which opens the model settings with no provider selected; you can send once a provider and key (and region) are set. When your organization has saved a key, the button names it instead (Use your organization's Anthropic key) and selects that provider. An answer cut at the output cap, or an agent turn that ran out of steps, ends with \"Answer cut short. Ask a narrower question\"."
+          "content": "Ask answers only with the Platform model"
+        },
+        {
+          "type": "text",
+          "content": "Ask, the assistant and its agent, runs on the Platform model and nothing else. It never uses your organization's saved key, and it takes no key from you: the panel has no provider or model setting, only Repository access for a private-repository token. Drafts the agent writes for you (pipelines, plugins, templates) are generated on the Platform model too."
+        },
+        {
+          "type": "list",
+          "items": [
+            "While the Platform model is available, Ask answers, and each question draws on your organization's AI calls.",
+            "While it is disabled, the panel offers help topics only: \"The assistant answers only with the platform model, which this deployment does not have.\" Availability answers reason: 'platform-model-disabled', and a question sent anyway is refused with 503 ASK_DISABLED.",
+            "While it is outside its window, the panel offers help topics only, with the window's message and when it is back. Availability answers reason: 'scheduled-off' with resumesAt, and a question sent anyway is refused with 503 ASK_SCHEDULED_OFF (with details.resumesAt).",
+            "A question that names a provider, model or key (provider, model, apiKey, providerRegion) is refused with 400 VALIDATION_ERROR naming the field. Nothing is reserved or charged by any of these refusals."
+          ]
+        },
+        {
+          "type": "text",
+          "content": "An answer cut at the output cap, or an agent turn that ran out of steps, ends with \"Answer cut short. Ask a narrower question\"."
         },
         {
           "type": "text",
@@ -154,24 +175,32 @@ export const aiGenerationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Ask's own schedule. An operator can also give Ask a weekly window of its own (ASK_AGENT_SCHEDULE_*; see Environment variables), independent of the Platform model's, each with its own time zone. For example, the Platform model can run Monday to Friday while Ask runs only on Wednesday and Friday. It is off by default, so Ask is available 24/7."
+          "content": "Ask's own schedule. An operator can also give Ask a weekly window of its own (ASK_AGENT_SCHEDULE_*; see Environment variables), beside the Platform model's, each with its own time zone. Because Ask answers only with the Platform model, its schedule needs the Platform model on: ASK_AGENT_SCHEDULE_ENABLED=true is refused while it is disabled or while ASK_AGENT_ENABLED=false. For example, the Platform model can run Monday to Friday while Ask runs only on Wednesday and Friday. It is off by default, so Ask is available 24/7."
         },
         {
           "type": "list",
           "items": [
-            "Outside Ask's window, questions are not offered at all, whatever the provider or key. The panel opens on the help topics with the message, for example \"Ask runs 08:00-17:00 EST on Wednesday and Friday, and is off right now; back Wednesday at 08:00\", and offers no Use an AI provider button. A question sent anyway is refused with 503 ASK_SCHEDULED_OFF (with details.resumesAt), and nothing is reserved or charged.",
+            "Outside Ask's window, questions are not offered at all. The panel opens on the help topics with the message, for example \"Ask runs 08:00-17:00 EST on Wednesday and Friday, and is off right now; back Wednesday at 08:00\". A question sent anyway is refused with 503 ASK_SCHEDULED_OFF (with details.resumesAt), and nothing is reserved or charged.",
             "Help topics are always available. They call no model, so neither schedule hides them.",
-            "Inside Ask's window, the Platform model's window still applies on top. Ask answers on the Platform model only while that window is open too; otherwise you pick a provider and key as above.",
+            "Inside Ask's window, the Platform model's window still applies on top. Ask answers only while that window is open too; otherwise the panel offers help topics only, as above.",
             "At the window's edges the open panel re-reads its availability. When Ask closes during a session, Send is blocked and the notice shown; an answer already streaming finishes.",
             "Pipeline and plugin create dialogs and the offers sentiment read are not affected by Ask's schedule. They follow only the Platform model's."
           ]
         },
         {
           "type": "text",
+          "content": "Background features"
+        },
+        {
+          "type": "text",
           "content": "Background features have no picker. Stakeholder-report AI summaries are drafted only on a key your organization saved, for the provider the report names (chosen when drafting by hand, or set as the report's aiProvider for scheduled runs), with that provider's catalog default model. They never use the Platform model and never switch to another provider. With no provider set, or its key removed, the lead is asked to write the summary. The offers sentiment read is the platform's own: it sends masked support-ticket text to the Platform model (inside the platform's AWS account or cluster), charges no customer, and only ever holds an offer back. It reads nothing for an organization that switched AI off. It reads cases updated in the window, any status, with their replies; a case scored 1–2 for satisfaction, or one still waiting past its first-response deadline, holds the offer back without asking the model. A model answer is cached for 24 hours per organization and evidence, so an unchanged set of cases is not read twice. An operator turns it off with OFFERS_SENTIMENT_ENABLED=false."
         }
       ],
-      "anchor": "which-model-answers"
+      "anchor": "which-model-answers",
+      "subAnchors": [
+        "ask-answers-only-with-the-platform-model",
+        "background-features"
+      ]
     },
     {
       "id": "use-your-own-amazon-bedrock-api-key",

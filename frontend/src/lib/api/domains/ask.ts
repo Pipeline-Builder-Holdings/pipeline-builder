@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ApiCore } from '../core';
-import type { AIProvidersResponseData } from '@/lib/ai-constants';
 import type { ApiResponse } from '@/types';
 import type { AiDraftFeature, AiDraftOutcome } from '@pipeline-builder/api-core/ai-catalog';
 import { boundAskHistory } from '@/lib/ask-history';
@@ -31,12 +30,11 @@ export interface AskTurn {
   content: string;
 }
 
+/**
+ * What a turn sends besides the question. No provider, model or key: Ask answers
+ * only with the Platform model, and the server refuses any of them (400).
+ */
 export interface AskStreamOptions {
-  provider?: string;
-  model?: string;
-  apiKey?: string;
-  /** The AWS region of a BYOK Amazon Bedrock `apiKey` (required with one; never otherwise). */
-  providerRegion?: string;
   history?: AskTurn[];
   /** Private-repo token for the agent's repo-analysis tool (never shown to the model). */
   repoToken?: string;
@@ -78,20 +76,15 @@ export type AskAvailability =
     readonly message: string;
     /** When the window that closed reopens (ISO): Ask's for `ask-scheduled-off`, the Platform model's for `scheduled-off`. */
     readonly resumesAt?: string;
-    /** True for `own-key-only` / `scheduled-off` (a turn must name a provider and key); false for `ask-scheduled-off` and `disabled-by-deployment`. */
-    readonly requiresProvider?: boolean;
-    /** Provider ids the organization has saved a key for, present only while a provider would help. */
-    readonly orgProviders?: readonly string[];
-    /** The org's `aiCalls` are spent: a Platform-model question would be refused (429). */
-    readonly aiCallsExhausted?: boolean;
   };
 
 /**
- * Why the assistant cannot answer:
- * - `own-key-only`  — the platform has no model of its own (disabled): a
- *   provider must be chosen, with the organization's or the user's own key;
+ * Why the assistant cannot answer. Ask answers only with the Platform model —
+ * never an organization's saved key or one the user types — so in every case
+ * the panel offers help topics only:
+ * - `platform-model-disabled` — this deployment has no Platform model;
  * - `scheduled-off` — the Platform model is outside its window and returns by
- *   itself (`resumesAt`); a provider can be chosen meanwhile;
+ *   itself (`resumesAt`);
  * - `disabled`      — the organization's administrators turned AI off
  *   (`AI_DISABLED`); it returns only when one turns it back on in Settings;
  * - `ask-scheduled-off` — Ask itself is outside its own window
@@ -104,7 +97,7 @@ export type AskAvailability =
 type AskUnavailableReason =
   | 'disabled-by-deployment'
   | 'ask-scheduled-off'
-  | 'own-key-only'
+  | 'platform-model-disabled'
   | 'scheduled-off'
   | 'disabled';
 
@@ -149,24 +142,16 @@ export function askApi(core: ApiCore) {
       return core.request<ApiResponse<{ recorded: boolean }>>('/api/ask-agent/draft-outcome', { method: 'POST', body: JSON.stringify({ feature, outcome, draftId }) });
     },
 
-    /** List the AI providers (and their models) configured on the ask-agent service. */
-    getAskProviders: async () => {
-      return core.request<ApiResponse<AIProvidersResponseData>>('/api/ask-agent/providers');
-    },
-
     /**
      * Stream a tool-calling agent turn — the assistant can answer how-to questions
      * AND draft resources (pipelines). Yields `token`, `sources`, `tool-call`, and
      * `proposal` events (a proposal is a DRAFT the user confirms; nothing is created
-     * until the user commits it via the normal create API).
+     * until the user commits it via the normal create API). Always answered on
+     * the Platform model: the body carries no provider, model or key.
      */
     askAgentStream: async function* (query: string, opts: AskStreamOptions = {}) {
       yield* core.streamRequest('/api/ask-agent/agent/stream', {
         query,
-        ...(opts.provider ? { provider: opts.provider } : {}),
-        ...(opts.model ? { model: opts.model } : {}),
-        ...(opts.apiKey ? { apiKey: opts.apiKey } : {}),
-        ...(opts.providerRegion ? { providerRegion: opts.providerRegion } : {}),
         ...(opts.history ? { history: boundAskHistory(opts.history) } : {}),
         ...(opts.repoToken ? { repoToken: opts.repoToken } : {}),
       }, { signal: opts.signal });

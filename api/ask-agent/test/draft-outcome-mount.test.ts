@@ -39,10 +39,8 @@ jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipelin
   BEDROCK_PROXY_PREFIX: '/internal/bedrock',
   // Ask's own window: always on here (its behaviour is ai-core's schedule suite).
   askWindow: jest.fn(() => ({ state: 'always-on', message: null, resumesAt: null, closesAt: null })),
-  // GET /providers reports the Platform model default (none here) and its window.
-  platformDefault: jest.fn(() => null),
+  // GET /availability reads the Platform model's window (disabled here).
   platformModelWindow: jest.fn(() => ({ state: 'disabled', message: 'm', resumesAt: null, closesAt: null })),
-  getAvailableProviders: jest.fn<AnyFn>(() => [{ id: 'anthropic', name: 'Anthropic', models: [] }]),
   AI_REQUEST_TIMEOUT_MS: 120_000,
 }));
 

@@ -17,7 +17,7 @@ import { platformAvailable } from './helpers/aiProviderFixtures';
 const getOrgAIConfig = jest.fn(async () => ({ success: true, data: { providers: {} } }));
 jest.mock('@/lib/api', () => ({
   __esModule: true,
-  default: { getOrgAIConfig: () => getOrgAIConfig(), getAskProviders: async () => null },
+  default: { getOrgAIConfig: () => getOrgAIConfig() },
 }));
 
 import { useAIProviders } from '../src/hooks/useAIProviders';

@@ -255,8 +255,11 @@ pb_platform_model_env() {
   fi
 
   # ---- Ask's own schedule (ask-agent only) ----
-  # Independent of the Platform model's: allowed whether or not the Platform
-  # model is on, and help topics stay available outside it (no model).
+  # A window of its own, beside the Platform model's (help topics stay available
+  # outside it). Ask answers only with the Platform model, so the schedule is
+  # refused while Ask can never answer — ASK_AGENT_ENABLED=false, or the Platform
+  # model disabled — exactly as PLATFORM_MODEL_SCHEDULE_ENABLED=true is refused
+  # with the model disabled, and as ask-agent's own start-up refuses it.
   _ask=$(_pb_pm_value "$_f" ASK_AGENT_SCHEDULE_ENABLED)
   case "$_ask" in
     true|false) ;;
@@ -264,6 +267,14 @@ pb_platform_model_env() {
     *) echo "ERROR: ASK_AGENT_SCHEDULE_ENABLED must be exactly 'true', 'false' or empty (= false) (got '$_ask')." >&2
        return 1 ;;
   esac
+  if [ "$_ask" = true ] && [ "$(_pb_pm_value "$_f" ASK_AGENT_ENABLED)" = false ]; then
+    echo "ERROR: ASK_AGENT_SCHEDULE_ENABLED=true but Ask is turned off (ASK_AGENT_ENABLED=false) — there is no assistant to schedule." >&2
+    return 1
+  fi
+  if [ "$_ask" = true ] && [ "$_enabled" = false ]; then
+    echo "ERROR: ASK_AGENT_SCHEDULE_ENABLED=true but the Platform model is disabled (PLATFORM_MODEL_ENABLED=false) — Ask answers only with the Platform model, so it could never answer." >&2
+    return 1
+  fi
   # While on, UP and DOWN are required; TIMEZONE defaults to America/New_York,
   # exactly as ai-core reads it (the same as the Platform model's schedule).
   _ask_tz=""; _ask_up=""; _ask_down=""

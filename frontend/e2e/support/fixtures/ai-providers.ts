@@ -2,9 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `GET …/providers` bodies for the AI journeys: the Platform
- * model available (and so THE default — preselected), or scheduled off
- * (listed but disabled, nothing preselected, the window's message shown).
+ * `GET …/providers` bodies for the AI create journeys: the Platform model
+ * available (and so THE default — preselected).
  */
 
 type Model = { id: string; name: string };
@@ -19,14 +18,5 @@ export function platformModelAvailable(model: Model = CLAUDE_HAIKU) {
     providers: [{ id: 'platform-bedrock', name: 'Platform model (Amazon Bedrock)', models: [model] }],
     default: { provider: 'platform-bedrock', model: model.id, window: ALWAYS_ON },
     window: ALWAYS_ON,
-  };
-}
-
-/** The Platform model outside its window: listed, no default. */
-export function platformModelScheduledOff(message: string, resumesAt: string, model: Model = CLAUDE_HAIKU) {
-  return {
-    providers: [{ id: 'platform-bedrock', name: 'Platform model (Amazon Bedrock)', models: [model] }],
-    default: null,
-    window: { state: 'closed', message, resumesAt, closesAt: null },
   };
 }

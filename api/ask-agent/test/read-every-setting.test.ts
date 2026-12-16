@@ -10,7 +10,7 @@
 
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
 
-const KEYS = ['ASK_AGENT_SCHEDULE_ENABLED', 'ASK_AGENT_SCHEDULE_TIMEZONE', 'ASK_AGENT_SCHEDULE_UP', 'ASK_AGENT_SCHEDULE_DOWN'];
+const KEYS = ['ASK_AGENT_ENABLED', 'PLATFORM_MODEL_ENABLED', 'ASK_AGENT_SCHEDULE_ENABLED', 'ASK_AGENT_SCHEDULE_TIMEZONE', 'ASK_AGENT_SCHEDULE_UP', 'ASK_AGENT_SCHEDULE_DOWN'];
 
 afterEach(() => { for (const name of KEYS) delete process.env[name]; });
 
@@ -31,6 +31,7 @@ describe('readEveryAskAgentSetting: the Ask schedule', () => {
 
   it('records a valid enabled schedule as no problem', async () => {
     Object.assign(process.env, {
+      PLATFORM_MODEL_ENABLED: 'true',
       ASK_AGENT_SCHEDULE_ENABLED: 'true',
       ASK_AGENT_SCHEDULE_TIMEZONE: 'America/New_York',
       ASK_AGENT_SCHEDULE_UP: '0 8 * * 3,5',
@@ -57,5 +58,33 @@ describe('readEveryAskAgentSetting: the Ask schedule', () => {
       else process.env[name] = value;
     }
     expect((await problemsAfterRead()).length).toBeGreaterThan(0);
+  });
+});
+
+describe('readEveryAskAgentSetting: the Ask schedule needs an Ask that can answer', () => {
+  const SCHEDULE = {
+    ASK_AGENT_SCHEDULE_ENABLED: 'true',
+    ASK_AGENT_SCHEDULE_TIMEZONE: 'America/New_York',
+    ASK_AGENT_SCHEDULE_UP: '0 8 * * 3,5',
+    ASK_AGENT_SCHEDULE_DOWN: '0 17 * * 3,5',
+  };
+
+  it.each([
+    ['the Platform model is disabled', { PLATFORM_MODEL_ENABLED: 'false' }, 'PLATFORM_MODEL_ENABLED'],
+    ['the Platform model is unset (off)', {}, 'PLATFORM_MODEL_ENABLED'],
+    ['Ask is turned off', { PLATFORM_MODEL_ENABLED: 'true', ASK_AGENT_ENABLED: 'false' }, 'ASK_AGENT_ENABLED'],
+  ])('records ASK_AGENT_SCHEDULE_ENABLED when %s', async (_label, env, named) => {
+    Object.assign(process.env, SCHEDULE, env);
+    jest.resetModules();
+    const { envProblems, resetEnvProblems } = await import('@pipeline-builder/api-core');
+    resetEnvProblems();
+    const { readEveryAskAgentSetting } = await import('../src/read-every-setting.js');
+    readEveryAskAgentSetting();
+    expect(envProblems().get('ASK_AGENT_SCHEDULE_ENABLED')).toEqual(expect.stringContaining(named));
+  });
+
+  it('records nothing for the schedule left off while either is off', async () => {
+    Object.assign(process.env, { PLATFORM_MODEL_ENABLED: 'false', ASK_AGENT_ENABLED: 'false' });
+    expect(await problemsAfterRead()).toEqual([]);
   });
 });

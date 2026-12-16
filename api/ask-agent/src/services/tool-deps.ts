@@ -38,20 +38,17 @@ export interface AgentToolDeps {
    */
   emailStatus: () => Promise<EmailSwitch>;
   /**
-   * The turn's model selection — the model the tools that generate IN-PROCESS
-   * use, plus who serves it (provider, model id, whose key) for the per-call
-   * settings and the provider/model a delegated generator is asked for.
+   * The turn's model selection — always the Platform model — which the tools
+   * that generate IN-PROCESS use, plus who serves it (provider, model id) for the
+   * per-call settings and the provider/model a delegated generator is asked for.
    */
   selection: () => ResolvedModelSelection;
   /**
    * Out-of-band request values a tool adds to its peer call — never model input,
-   * never logged: the caller's own bring-your-own key (`apiKey`, with
-   * `providerRegion` for an Amazon Bedrock key) and a private-repo token for the
-   * from-repo tools.
+   * never logged: the private-repo token for the from-repo tools. There is no
+   * key here: Ask answers only with the Platform model.
    */
   defaults: {
-    apiKey?: string;
-    providerRegion?: string;
     repoToken?: string;
   };
   /**

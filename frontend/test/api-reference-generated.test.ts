@@ -68,7 +68,7 @@ describe('docs/api-reference.md route index', () => {
     const current = readFileSync(DOC, 'utf8');
     // Drop one row from INSIDE the generated section (the hand-written Ask table
     // above it names the same route, so take the last occurrence).
-    const at = current.lastIndexOf('| `GET` | `/ask-agent/providers` |');
+    const at = current.lastIndexOf('| `GET` | `/ask-agent/availability` |');
     writeFileSync(stale, current.slice(0, at) + current.slice(current.indexOf('\n', at) + 1));
 
     expect(run(['--check'], stale).status).toBe(1);

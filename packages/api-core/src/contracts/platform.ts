@@ -602,7 +602,7 @@ export const PLATFORM_INTERNAL = {
     service: 'platform',
     method: 'GET',
     path: '/internal/ai/keys/:orgId/:provider',
-    callers: ['ask-agent', 'pipeline', 'plugin', 'reporting'],
+    callers: ['pipeline', 'plugin', 'reporting'],
     auth: AI_AUTH,
     params: z.object({
       orgId: z.string({ error: ORG_ID_MESSAGE }).regex(AI_ORG_ID, ORG_ID_MESSAGE).transform((s) => s.toLowerCase()),

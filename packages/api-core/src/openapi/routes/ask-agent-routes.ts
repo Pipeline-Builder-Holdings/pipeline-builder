@@ -15,25 +15,27 @@ const auth = [{ bearerAuth: [] }];
 export function registerAskAgentRoutes(): void {
   registry.registerPath({
     method: 'get',
-    path: '/ask-agent/providers',
-    summary: 'List configured AI providers',
-    description: 'The Platform model available to the Ask assistant (`platform-bedrock`), and `default`: `{ provider, model, window }` — the Platform model when it can serve right now, else null (disabled, outside its schedule window, or not configured), in which case a request must name a provider and key (409 `AI_PROVIDER_REQUIRED` otherwise) — and `window`: `{ state, message, resumesAt, closesAt }` with `state` one of `disabled` | `always-on` | `open` | `closed`, `resumesAt` (closed) and `closesAt` (open) ISO instants a picker times its edges by. A client must follow `default` and never pick an org key implicitly.',
+    path: '/ask-agent/availability',
+    summary: 'Whether the assistant can answer right now',
+    description: 'A configuration-only prediction the Ask panel reads before offering the question box. `{ available: true, closesAt?, aiCallsExhausted? }`, or `{ available: false, reason, message, resumesAt? }` with `reason` one of `disabled-by-deployment` (ASK_AGENT_ENABLED=false), `disabled` (the organization switched AI off), `ask-scheduled-off` (outside ASK_AGENT_SCHEDULE_*), `platform-model-disabled` (no Platform model) or `scheduled-off` (the Platform model outside its window). Ask answers only with the Platform model, so in every unavailable case the panel offers help topics only.',
     tags,
     security: auth,
-    responses: { 200: { description: 'Configured providers' }, 403: { description: 'ai_generation feature required' } },
+    responses: { 200: { description: 'The prediction' }, 403: { description: 'ai_generation feature required' }, 429: { description: 'Too many availability checks' } },
   });
 
   registry.registerPath({
     method: 'post',
     path: '/ask-agent',
     summary: 'Grounded how-to answer (non-streaming)',
-    description: 'Answer a platform how-to question grounded in the docs corpus. Reserves one aiCalls quota slot.',
+    description: 'Answer a platform how-to question grounded in the docs corpus, on the Platform model. Reserves the model\'s aiCalls weight. Body: `{ query, history?, repoToken? }`. Answered only with the Platform model: any other field (`provider`, `model`, `apiKey`, `providerRegion`, …) is a 400 `VALIDATION_ERROR` naming it. While Ask or the Platform model is unavailable the turn is a 503 — `ASK_DISABLED` (Ask off on this deployment, or no Platform model) or `ASK_SCHEDULED_OFF` with `details.resumesAt` — and nothing is reserved.',
     tags,
     security: auth,
     responses: {
       200: { description: 'Answer with grounded sources' },
+      400: { description: 'Invalid body, including any model choice (provider, model, apiKey, providerRegion)' },
       403: { description: 'ai_generation feature required' },
       429: { description: 'aiCalls quota exceeded or rate limited' },
+      503: { description: 'ASK_DISABLED or ASK_SCHEDULED_OFF: help topics only' },
     },
   });
 
@@ -41,13 +43,15 @@ export function registerAskAgentRoutes(): void {
     method: 'post',
     path: '/ask-agent/stream',
     summary: 'Grounded how-to answer (SSE stream)',
-    description: 'Same as POST /ask-agent but streams the grounded sources then answer tokens as Server-Sent Events.',
+    description: 'Same as POST /ask-agent (same body and refusals) but streams the grounded sources then answer tokens as Server-Sent Events.',
     tags,
     security: auth,
     responses: {
       200: { description: 'text/event-stream of sources + answer tokens' },
+      400: { description: 'Invalid body, including any model choice (provider, model, apiKey, providerRegion)' },
       403: { description: 'ai_generation feature required' },
       429: { description: 'aiCalls quota exceeded or rate limited' },
+      503: { description: 'ASK_DISABLED or ASK_SCHEDULED_OFF: help topics only' },
     },
   });
 
@@ -55,13 +59,15 @@ export function registerAskAgentRoutes(): void {
     method: 'post',
     path: '/ask-agent/agent/stream',
     summary: 'Tool-calling Ask agent (SSE stream)',
-    description: 'Runs the tool-calling assistant loop and streams reasoning tokens, tool-call events, and reviewable `propose_*` drafts (pipeline/plugin/template) as SSE. Read-only: proposals are confirmed separately in the UI.',
+    description: 'Runs the tool-calling assistant loop on the Platform model and streams reasoning tokens, tool-call events, and reviewable `propose_*` drafts (pipeline/plugin/template) as SSE. Read-only: proposals are confirmed separately in the UI. Same body and refusals as POST /ask-agent; delegated drafts are generated on the Platform model too.',
     tags,
     security: auth,
     responses: {
       200: { description: 'text/event-stream of tokens, tool-calls, and proposal drafts' },
+      400: { description: 'Invalid body, including any model choice (provider, model, apiKey, providerRegion)' },
       403: { description: 'ai_generation feature required' },
       429: { description: 'aiCalls quota exceeded or rate limited' },
+      503: { description: 'ASK_DISABLED or ASK_SCHEDULED_OFF: help topics only' },
     },
   });
 }

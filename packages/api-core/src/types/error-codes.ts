@@ -375,13 +375,14 @@ export enum ErrorCode {
   /** A request named the Platform model outside its schedule window. Comes back by
    *  itself at `details.resumesAt` (ISO); a BYOK provider still works meanwhile. */
   PLATFORM_MODEL_SCHEDULED_OFF = 'PLATFORM_MODEL_SCHEDULED_OFF',
-  /** Ask was asked a question outside its own schedule window (`ASK_AGENT_SCHEDULE_*`),
-   *  whatever the provider or key. Comes back by itself at `details.resumesAt` (ISO);
-   *  help topics stay available meanwhile. */
+  /** Ask was asked a question outside its own schedule window (`ASK_AGENT_SCHEDULE_*`)
+   *  or the Platform model's — Ask answers only with the Platform model. Comes back
+   *  by itself at `details.resumesAt` (ISO); help topics stay available meanwhile. */
   ASK_SCHEDULED_OFF = 'ASK_SCHEDULED_OFF',
   COMPLIANCE_SERVICE_UNAVAILABLE = 'COMPLIANCE_SERVICE_UNAVAILABLE',
-  /** This deployment turned Ask off (`ASK_AGENT_ENABLED=false` on ask-agent): no
-   *  question is taken, whatever the provider or key. Help topics stay. */
+  /** Ask takes no question on this deployment: it was turned off
+   *  (`ASK_AGENT_ENABLED=false` on ask-agent), or there is no Platform model
+   *  (`PLATFORM_MODEL_ENABLED` not true), the only model Ask answers with. Help topics stay. */
   ASK_DISABLED = 'ASK_DISABLED',
   /** An AI-generated plugin deploy (`POST /plugins/deploy-generated`) whose
    *  Dockerfile or commands break the catalog's plugin rules (422).

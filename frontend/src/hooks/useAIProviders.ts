@@ -93,7 +93,7 @@ export interface AIProviderPickerOptions {
    * pickers (From prompt, Git URL, the plugin AI Builder) preselect the first
    * provider, in catalog order, the organization (or its parent) saved a key
    * for, and list the saved keys first. Without a saved key the Platform model
-   * stays the default. Ask leaves this off.
+   * stays the default.
    */
   preferOrgKey?: boolean;
 }

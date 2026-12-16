@@ -3750,12 +3750,14 @@ groups:
       # The routes the Ask panel serves: `agent` (the tool-using agent) and
       # `howto` / `howto-stream` (grounded how-to answers), from
       # api/ask-agent/src/services/ai-metrics.ts. `outcome` is success | error |
-      # aborted | scheduled_off | ask_scheduled_off. scheduled_off — the Platform
-      # model outside its PLATFORM_MODEL_SCHEDULE_* window — is a supported state,
-      # not a failure: it counts in the denominator, never the numerator.
-      # ask_scheduled_off — a question outside Ask's own ASK_AGENT_SCHEDULE_* window —
-      # is refused before a model is chosen (key_source="unresolved"), so it is
-      # in neither. Platform-model turns
+      # aborted | scheduled_off | ask_scheduled_off | ask_disabled. scheduled_off
+      # — the Platform model outside its PLATFORM_MODEL_SCHEDULE_* window — is a
+      # supported state, not a failure: it counts in the denominator, never the
+      # numerator. ask_scheduled_off — a question outside Ask's own
+      # ASK_AGENT_SCHEDULE_* window or the Platform model's — and ask_disabled —
+      # ASK_AGENT_ENABLED=false, or no Platform model (Ask answers only with it)
+      # — are refused before a model is chosen (key_source="unresolved"), so they
+      # are in neither. Platform-model turns
       # only (key_source="platform"): a tenant's own key failing never pages. The
       # floor of 3 turns keeps one failed question on a quiet deployment silent.
       - alert: AskErrorRatioHigh
@@ -3775,10 +3777,12 @@ groups:
 
       # p90 Ask latency above 300s, per provider — written as "more than 10% of
       # successful turns took longer than 300s", which IS p90 > 300 and is exact:
-      # ai_generation_duration_seconds uses the default buckets, whose last
-      # finite boundary is 300, so histogram_quantile can never return more than
-      # 300 and a `histogram_quantile(...) > 300` rule could never fire. The
-      # le="300" bucket is pinned by prometheus-contract.test.ts.
+      # ai_generation_duration_seconds has explicit buckets (api-server
+      # metrics.ts) in which 300 is a boundary, followed by 450, 600 and 900 for
+      # a raised SSE_STREAM_TIMEOUT_MS. Reading the le="300" bucket answers the
+      # question directly, with no interpolation between 300 and 450 as
+      # histogram_quantile would do. The le="300" bucket is pinned by
+      # prometheus-contract.test.ts.
       - alert: AskLatencyHigh
         expr: |
           (

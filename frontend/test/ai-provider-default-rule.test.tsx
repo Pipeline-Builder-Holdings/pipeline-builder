@@ -12,8 +12,9 @@
  *    picked — no retyping;
  *  - the window CLOSING clears a Platform selection; OPENING fills only a picker
  *    the user never touched;
- *  - Ask: unavailable → "Use an AI provider" opens the settings with nothing
- *    preselected, and Send stays disabled until a provider is chosen.
+ *  - Ask is NOT a picker: it answers only with the Platform model, never reads
+ *    the provider list or the org's saved keys, and while the Platform model is
+ *    off it offers help topics only.
  */
 
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
@@ -23,7 +24,6 @@ import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@te
 jest.mock('@/hooks/useAuthGuard', () => require('./helpers/pageMocks').authGuardModule());
 
 const getAIProviders = jest.fn<AnyFn>();
-const getAskProviders = jest.fn<AnyFn>();
 const getAskAvailability = jest.fn<AnyFn>();
 const getOrgAIConfig = jest.fn<AnyFn>();
 const getOwnQuotas = jest.fn<AnyFn>();
@@ -33,7 +33,6 @@ jest.mock('@/lib/api', () => ({
   __esModule: true,
   default: {
     getAIProviders: (...a: unknown[]) => getAIProviders(...a),
-    getAskProviders: (...a: unknown[]) => getAskProviders(...a),
     getAskAvailability: (...a: unknown[]) => getAskAvailability(...a),
     getOrgAIConfig: (...a: unknown[]) => getOrgAIConfig(...a),
     getOwnQuotas: (...a: unknown[]) => getOwnQuotas(...a),
@@ -77,7 +76,6 @@ beforeEach(() => {
   mockAuthGuard({ can: () => true });
   getOrgAIConfig.mockResolvedValue(noOrgKeys);
   getOwnQuotas.mockResolvedValue({ success: true, data: null });
-  getAskProviders.mockResolvedValue({ success: true, data: { providers: [], default: null, window: DISABLED } });
   getAskAvailability.mockResolvedValue({ success: true, data: { available: true } });
 });
 
@@ -314,11 +312,21 @@ describe('From prompt picker: the saved key is the default', () => {
   });
 });
 
-describe('AskPanel keeps the Platform model as its default', () => {
-  it('does not take the saved key', async () => {
+describe('AskPanel answers only with the Platform model', () => {
+  it('reads no saved key, offers no picker, and sends no provider, model or key', async () => {
     getOrgAIConfig.mockResolvedValue(orgKeys({ anthropic: { configured: true } }));
-    const { result } = renderHook(() => useAIProviders(async () => available as never));
-    await waitFor(() => expect(result.current.selectedProvider).toBe('platform-bedrock'));
+    askAgentStream.mockImplementation(async function* () { /* nothing */ });
+    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+
+    const box = await screen.findByPlaceholderText(/Ask a question/i);
+    await flush();
+    expect(screen.queryByLabelText('Provider')).not.toBeInTheDocument();
+    fireEvent.change(box, { target: { value: 'how do I deploy?' } });
+    fireEvent.click(screen.getByLabelText('Send'));
+    await waitFor(() => expect(askAgentStream).toHaveBeenCalled());
+    const opts = askAgentStream.mock.calls[0]![1] as Record<string, unknown>;
+    for (const field of ['provider', 'model', 'apiKey', 'providerRegion']) expect(opts).not.toHaveProperty(field);
+    expect(getOrgAIConfig).not.toHaveBeenCalled();
   });
 });
 
@@ -378,29 +386,19 @@ describe('PromptGenerateTab: Generate is disabled until the choice is complete',
   });
 });
 
-describe('AskPanel: unavailable → "Use an AI provider", nothing preselected', () => {
-  it('own-key-only: Send stays disabled until a provider is chosen; an org key then sends', async () => {
-    getAskAvailability.mockResolvedValue({ success: true, data: {
-      available: false, reason: 'own-key-only', requiresProvider: true,
-      message: 'This platform has no model of its own; use your organization\'s or your own API key.',
-    } });
-    getAskProviders.mockResolvedValue(disabled);
+describe('AskPanel: the Platform model unavailable → help topics only, even with an org-saved key', () => {
+  it.each([
+    ['platform-model-disabled', { message: 'The assistant answers only with the platform model, which this deployment does not have. The help topics cover the same material.' }],
+    ['scheduled-off', { message: `${CLOSED_MESSAGE}. The assistant answers only with the platform model; the help topics cover the same material until then.`, resumesAt: '2099-01-02T12:45:00.000Z' }],
+  ])('%s: the reason, help topics, and no provider, key or question box', async (reason, extra) => {
+    getAskAvailability.mockResolvedValue({ success: true, data: { available: false, reason, ...extra } });
     getOrgAIConfig.mockResolvedValue(orgKeys({ anthropic: { configured: true } }));
-    askAgentStream.mockImplementation(async function* () { /* nothing */ });
     render(<AskPanel onClose={jest.fn<AnyFn>()} />);
 
-    fireEvent.click(await screen.findByRole('button', { name: /Use an AI provider/ }));
-    const provider = await screen.findByLabelText('Provider');
-    expect(provider).toHaveValue('');
-    fireEvent.change(screen.getByPlaceholderText(/Ask a question/i), { target: { value: 'how do I deploy?' } });
-    expect(screen.getByLabelText('Send')).toBeDisabled();
-
-    fireEvent.change(provider, { target: { value: 'anthropic' } });
-    expect(screen.getByLabelText('Send')).toBeEnabled();
-    fireEvent.click(screen.getByLabelText('Send'));
-    await waitFor(() => expect(askAgentStream).toHaveBeenCalled());
-    const opts = askAgentStream.mock.calls[0]![1] as Record<string, unknown>;
-    expect(opts.provider).toBe('anthropic');
-    expect(opts.apiKey).toBeUndefined();
+    expect(await screen.findByText(/answers only with the platform model/)).toBeInTheDocument();
+    expect(await screen.findByPlaceholderText('Search help topics…')).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText(/Ask a question/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Use an AI provider|Use your organization/i })).not.toBeInTheDocument();
+    expect(getOrgAIConfig).not.toHaveBeenCalled();
   });
 });

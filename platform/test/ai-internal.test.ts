@@ -38,7 +38,16 @@ jest.unstable_mockModule('../src/services/index.js', () => ({
   },
 }));
 
+// The real gate chain (middleware/auth.ts) around a stub for the signature check:
+// the route test below drives the mounted router, so the contract's callers decide.
+const stubServiceAuth = (_req: unknown, _res: unknown, next: () => void) => { next(); };
+jest.unstable_mockModule('../src/middleware/index.js', async () => {
+  const { requireInternalService } = await import('@pipeline-builder/api-core');
+  return { internalServiceOnly: (callers: readonly string[]) => [stubServiceAuth, requireInternalService({ callers: [...callers] })] };
+});
+
 const { getOrgAIAccess, getOrgAIKey } = await import('../src/controllers/ai-internal.js');
+const aiRouter = (await import('../src/routes/ai-internal.js')).default as any;
 const { OrgAIKeyUnreadableError } = await import('../src/services/org-errors.js');
 
 function mockRes() {
@@ -48,7 +57,7 @@ function mockRes() {
   return res;
 }
 
-const svc = (orgId = ORG) => ({ principalType: 'service', sub: 'service:ask-agent', organizationId: orgId });
+const svc = (orgId = ORG, service = 'pipeline') => ({ principalType: 'service', sub: `service:${service}`, organizationId: orgId });
 const call = async (fn: unknown, params: Record<string, string>, user: unknown = svc()) => {
   const res = mockRes();
   const req: any = { method: 'GET', originalUrl: '/internal/ai/x', params, user, headers: {} };
@@ -162,5 +171,29 @@ describe('GET /internal/ai/keys/:orgId/:provider', () => {
     expect(mockAudit).toHaveBeenCalledWith(req, 'authz.denied', expect.objectContaining({
       outcome: 'failure', affectedOrgId: ORG, details: expect.objectContaining({ method: 'GET', required: expect.stringContaining('scoped') }),
     }));
+  });
+});
+
+describe('the mounted /internal/ai router admits its contract callers only', () => {
+  /** Drive the router for GET `url` as `service`, resolving with the captured res. */
+  const route = (url: string, service: string): Promise<any> => {
+    const res = mockRes();
+    const req: any = { method: 'GET', url, originalUrl: `/internal/ai${url}`, params: {}, headers: {}, header: () => undefined, user: svc(ORG, service) };
+    return new Promise((resolve) => {
+      aiRouter(req, res, () => undefined);
+      setImmediate(() => resolve(res));
+    });
+  };
+
+  it('refuses ask-agent the decrypted key: Ask answers only with the platform model', async () => {
+    const res = await route(`/keys/${ORG}/anthropic`, 'ask-agent');
+    expect(res.statusCode).toBe(403);
+    expect(mockKey).not.toHaveBeenCalled();
+  });
+
+  it('still answers ask-agent the org AI switch, and still answers pipeline the key', async () => {
+    expect((await route(`/access/${ORG}`, 'ask-agent')).statusCode).toBe(200);
+    expect((await route(`/keys/${ORG}/anthropic`, 'pipeline')).statusCode).toBe(200);
+    expect(mockKey).toHaveBeenCalledTimes(1);
   });
 });

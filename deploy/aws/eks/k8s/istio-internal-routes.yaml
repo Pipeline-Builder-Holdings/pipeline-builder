@@ -199,11 +199,13 @@ spec:
 ---
 # GET /internal/ai/* — the org half of every AI call: the org's AI switch and
 # which providers it holds its own key for, and the DECRYPTED org provider key
-# (audited on platform as org.ai-key.read). The key read is for the four
-# services that make AI calls on an org's key: ask-agent (Ask + the agent),
-# pipeline and plugin (generation), reporting (report summaries). The switch
-# read (/internal/ai/access/*) also admits message, whose offers sentiment read
-# checks the org's aiEnabled switch before reading any support text.
+# (audited on platform as org.ai-key.read). The key read is for the three
+# services that make AI calls on an org's key: pipeline and plugin
+# (generation), reporting (report summaries). The switch read
+# (/internal/ai/access/*) also admits ask-agent, which answers only with the
+# Platform model and so never reads a key but honours the org's aiEnabled
+# switch, and message, whose offers sentiment read checks the org's aiEnabled
+# switch before reading any support text.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata:
@@ -230,7 +232,6 @@ spec:
     - from:
         - source:
             notPrincipals:
-              - cluster.local/ns/pipeline-builder/sa/ask-agent
               - cluster.local/ns/pipeline-builder/sa/pipeline
               - cluster.local/ns/pipeline-builder/sa/plugin
               - cluster.local/ns/pipeline-builder/sa/reporting

@@ -119,8 +119,9 @@ export class PlatformModelScheduledOffError extends AppError {
 
 /**
  * 503 `ASK_SCHEDULED_OFF` — a question reached Ask outside its own schedule window
- * (`ASK_AGENT_SCHEDULE_*`), whatever the provider or key. Thrown before any quota is
- * reserved. `details.resumesAt` (ISO) is when Ask is back.
+ * (`ASK_AGENT_SCHEDULE_*`) or the Platform model's, the only model Ask answers
+ * with. Thrown before any quota is reserved. `details.resumesAt` (ISO) is when
+ * Ask can answer again.
  */
 export class AskScheduledOffError extends AppError {
   constructor(message: string, resumesAt: string | null) {
@@ -130,9 +131,10 @@ export class AskScheduledOffError extends AppError {
 }
 
 /**
- * 503 `ASK_DISABLED` — this deployment turned Ask off (`ASK_AGENT_ENABLED=false`
- * on ask-agent): no question is taken, whatever the provider or key, and nothing
- * comes back by itself. Thrown before any quota is reserved.
+ * 503 `ASK_DISABLED` — Ask takes no question on this deployment: it was turned
+ * off (`ASK_AGENT_ENABLED=false` on ask-agent), or there is no Platform model,
+ * the only model Ask answers with. Nothing comes back by itself. Thrown before
+ * any quota is reserved.
  */
 export class AskDisabledError extends AppError {
   constructor(message = 'The assistant is turned off on this deployment. The help topics cover the same material.') {

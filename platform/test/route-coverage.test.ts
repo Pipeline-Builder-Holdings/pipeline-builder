@@ -377,7 +377,7 @@ const INTERNAL_ROUTES: InternalRouteDeclaration[] = [
   // The org half of every AI call: the AI switch + configured provider names, and the
   // org's decrypted provider key (audited). The four services that make AI calls.
   { method: 'GET', path: '/internal/ai/access/:orgId', callers: ['ask-agent', 'message', 'pipeline', 'plugin', 'reporting'] },
-  { method: 'GET', path: '/internal/ai/keys/:orgId/:provider', callers: ['ask-agent', 'pipeline', 'plugin', 'reporting'] },
+  { method: 'GET', path: '/internal/ai/keys/:orgId/:provider', callers: ['pipeline', 'plugin', 'reporting'] },
   // An org's per-org KMS config (CMK id + KMS-wrapped master, never plaintext
   // key material): the pipeline service encrypts the org's runner signing keys
   // under it when SECRET_ENCRYPTION_PER_ORG_KMS=true.

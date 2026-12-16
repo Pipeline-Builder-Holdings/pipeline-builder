@@ -193,7 +193,6 @@ Dropping a `gateWhen`, or weakening what it wraps, changes these rows like any o
 | ask-agent | GET | `/ask-agent/availability` | `any(pipelines:read|plugins:read|templates:read) + feature(ai_generation)` |
 | ask-agent | POST | `/ask-agent/draft-outcome` | `any(pipelines:read|plugins:read|templates:read) + feature(ai_generation)` |
 | ask-agent | POST | `/ask-agent/feedback` | `any(pipelines:read|plugins:read|templates:read)` |
-| ask-agent | GET | `/ask-agent/providers` | `any(pipelines:read|plugins:read|templates:read) + feature(ai_generation)` |
 | ask-agent | POST | `/ask-agent/stream` | `any(pipelines:read|plugins:read|templates:read) + feature(ai_generation)` |
 | ask-agent | POST | `/internal/bedrock/model/:modelId/:operation` | `service-principal + internal(message,plugin)` |
 | billing | GET | `/billing/admin/campaigns` | `system-org + any(billing:operate) + aal2` |
@@ -526,7 +525,7 @@ Dropping a `gateWhen`, or weakening what it wraps, changes these rows like any o
 | ops-center | POST | `/dashboards/:id/clone` | `any(dashboards:write)` |
 | ops-center | GET | `/dashboards/deleted` | `any(dashboards:read)` |
 | platform | GET | `/internal/ai/access/:orgId` | `service-principal + internal(ask-agent,message,pipeline,plugin,reporting)` |
-| platform | GET | `/internal/ai/keys/:orgId/:provider` | `service-principal + internal(ask-agent,pipeline,plugin,reporting)` |
+| platform | GET | `/internal/ai/keys/:orgId/:provider` | `service-principal + internal(pipeline,plugin,reporting)` |
 | platform | GET | `/internal/ecosystem/approvers` | `service-principal + internal(plugin)` |
 | platform | GET | `/internal/ecosystem/publisher-eligibility/:orgId` | `service-principal + internal(plugin)` |
 | platform | GET | `/internal/kms-config/:orgId` | `service-principal + internal(pipeline)` |

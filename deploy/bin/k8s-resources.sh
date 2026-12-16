@@ -439,10 +439,12 @@ pb_nginx_config() {
   # ask-agent-upstream.conf  the `upstream pb_ask_agent` block, from ASK_AGENT_SERVICE_HOST /
   # ASK_AGENT_SERVICE_PORT. These two were DOCUMENTED knobs that nothing read: the
   # convention elsewhere is that `<NAME>_SERVICE_HOST/PORT` is consumer-side
-  # discovery honoured by the api-core service clients, and nothing in the fleet
+  # discovery honoured by the api-core service clients, and no api-core client
   # calls ask-agent — the browser reaches it through nginx, which had the address
-  # hard-coded. So nginx is ask-agent's only caller, and this is where the knobs become
-  # real. Defaults match the documented ones, so an install that sets neither
+  # hard-coded. Its other callers, message (every target) and plugin (ec2), reach
+  # its Bedrock proxy directly at PLATFORM_MODEL_BEDROCK_PROXY_URL (set by
+  # platform-model.sh), which these knobs do not change. So nginx is where the knobs
+  # become real. Defaults match the documented ones, so an install that sets neither
   # produces exactly the literal that was there before.
   if grep -q 'include /etc/nginx/ask-agent-upstream.conf' "$_nginx/nginx.conf"; then
     local _ask_host="${ASK_AGENT_SERVICE_HOST:-ask-agent.${PB_NAMESPACE:-pipeline-builder}.svc.cluster.local}"

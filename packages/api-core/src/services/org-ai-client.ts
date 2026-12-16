@@ -8,8 +8,9 @@
  *
  * Platform holds both facts (the org's `aiEnabled` switch and its encrypted
  * `aiProviderKeys`), so they are two INTERNAL reads on platform, gated by
- * `requireInternalService` to the AI callers (ask-agent, pipeline, plugin,
- * reporting; message reads the switch only, for its offers sentiment read) and by
+ * `requireInternalService` to the AI callers (pipeline, plugin, reporting; ask-agent
+ * reads the switch only, since Ask answers only with the Platform model, and message
+ * reads the switch only, for its offers sentiment read) and by
  * the mesh on the Istio targets:
  *
  *  - `GET /internal/ai/access/:orgId`         → `{ aiEnabled, providers: string[] }`

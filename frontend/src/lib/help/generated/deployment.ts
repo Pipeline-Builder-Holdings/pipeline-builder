@@ -1,6 +1,6 @@
 // GENERATED FROM docs/aws-deployment.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: a995fc2ad37b208a201587dc4ba99f955639009e4f4564283e25644495ecd75e
+// SOURCE-SHA256: ca0a60dfd5fbc8d0ba600f30157966d9a5b22bf669e62d8e38972f130355455f
 // SPDX-License-Identifier: Apache-2.0
 import { Server } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -1521,7 +1521,7 @@ export const deploymentTopic: HelpTopic = {
             [
               "ASK_AGENT_SCHEDULE_ENABLED",
               "false",
-              "Ask's own weekly window, independent of the Platform model's: false = Ask is available 24/7; true = outside the window Ask takes no questions, whatever the provider or key (503 ASK_SCHEDULED_OFF), while help topics stay available. Read by ask-agent only, through the ask-agent-schedule-env ConfigMap"
+              "Ask's own weekly window, beside the Platform model's: false = Ask is available 24/7; true = outside the window Ask takes no questions (503 ASK_SCHEDULED_OFF), while help topics stay available. Refused while ASK_AGENT_ENABLED=false or PLATFORM_MODEL_ENABLED=false (Ask answers only with the Platform model). Read by ask-agent only, through the ask-agent-schedule-env ConfigMap"
             ],
             [
               "ASK_AGENT_SCHEDULE_TIMEZONE / _UP / _DOWN",

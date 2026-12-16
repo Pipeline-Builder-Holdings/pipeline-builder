@@ -24,7 +24,6 @@ jest.mock('@/lib/api', () => ({
   default: {
     getOwnQuotas: async () => ({ success: true, data: { quota: { quotas: {} } } }),
     getAIProviders: async () => require('./helpers/aiProviderFixtures').platformAvailable([{ id: 'm', name: 'M' }]),
-    getAskProviders: async () => require('./helpers/aiProviderFixtures').platformDisabled(),
     getOrgAIConfig: async () => ({ data: { providers: {}, aiEnabled: true } }),
     getAskAvailability: async () => ({ success: true, data: { available: true } }),
     recordAiDraftOutcome: async () => ({ success: true }),

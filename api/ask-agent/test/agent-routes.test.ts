@@ -320,15 +320,12 @@ describe('POST /ask-agent/agent/stream', () => {
 });
 
 describe('POST /ask-agent/agent/stream outside Ask\'s own window', () => {
-  it.each([
-    ['no provider', {}],
-    ['a BYOK key', { provider: 'anthropic', apiKey: 'k'.repeat(24) }],
-  ])('refuses with 503 ASK_SCHEDULED_OFF (%s), before resolving a model, reserving or streaming', async (_label, extra) => {
+  it('refuses with 503 ASK_SCHEDULED_OFF before resolving a model, reserving or streaming', async () => {
     mockAskWindow.mockReturnValue(ASK_CLOSED);
     const aiCore = await import('@pipeline-builder/ai-core') as unknown as { resolveOrgModelSelection: jest.Mock<AnyFn> };
     const apiCore = await import('@pipeline-builder/api-core') as unknown as { handleAIError: jest.Mock };
     const res = mockRes();
-    await handler(mockReq({ query: 'help me', ...extra }), res);
+    await handler(mockReq({ query: 'help me' }), res);
     expect(aiCore.resolveOrgModelSelection).not.toHaveBeenCalled();
     expect(mockReserveQuota).not.toHaveBeenCalled();
     expect(streamText).not.toHaveBeenCalled();
@@ -362,12 +359,12 @@ describe('POST /ask-agent/agent/stream — a failed turn says WHY', () => {
 describe('POST /ask-agent/agent/stream on a deployment with ASK_AGENT_ENABLED=false', () => {
   afterEach(() => { delete process.env.ASK_AGENT_ENABLED; });
 
-  it('refuses with 503 ASK_DISABLED before resolving a model, reserving or streaming — whatever the key', async () => {
+  it('refuses with 503 ASK_DISABLED before resolving a model, reserving or streaming', async () => {
     process.env.ASK_AGENT_ENABLED = 'false';
     const aiCore = await import('@pipeline-builder/ai-core') as unknown as { resolveOrgModelSelection: jest.Mock<AnyFn> };
     const apiCore = await import('@pipeline-builder/api-core') as unknown as { handleAIError: jest.Mock };
     const res = mockRes();
-    await handler(mockReq({ query: 'help me', provider: 'anthropic', apiKey: 'k'.repeat(24) }), res);
+    await handler(mockReq({ query: 'help me' }), res);
     expect(aiCore.resolveOrgModelSelection).not.toHaveBeenCalled();
     expect(mockReserveQuota).not.toHaveBeenCalled();
     expect(streamText).not.toHaveBeenCalled();
@@ -545,25 +542,7 @@ describe('POST /ask-agent/agent/stream — refused-field signal (the injection s
   });
 });
 
-describe('POST /ask-agent/agent/stream — BYOK and in-process tool usage', () => {
-  it('a BYOK turn reserves nothing — for the turn AND its in-process tool generation', async () => {
-    const aiCore = await import('@pipeline-builder/ai-core');
-    (aiCore.resolveOrgModelSelection as unknown as jest.Mock<AnyFn>).mockResolvedValueOnce({ model: { id: 'model' }, provider: 'anthropic', modelId: 'claude-sonnet-5-5', keySource: 'request' });
-    streamParts = turn(...text('hi'));
-    await handler(mockReq({ query: 'help me', provider: 'anthropic', apiKey: 'sk-own' }), mockRes());
-    expect(mockReserveQuota).not.toHaveBeenCalled();
-    const deps = (buildAgentTools.mock.calls[0] as unknown as [{ chargeAiCall: (t: string) => Promise<{ settle: (u?: unknown) => void } | null> }])[0];
-    const charge = await deps.chargeAiCall('propose_template');
-    expect(charge).not.toBeNull();
-    charge!.settle({ inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 });
-    expect(mockReserveQuota).not.toHaveBeenCalled();
-    expect(mockDecrementQuota).not.toHaveBeenCalled();
-    expect(auditRecord).toHaveBeenCalledWith(
-      expect.objectContaining({ details: expect.objectContaining({ quota: { type: 'aiCalls', slot: 'waived', waived: 'byok', amount: 0 } }) }),
-      'ask-agent',
-    );
-  });
-
+describe('POST /ask-agent/agent/stream — in-process tool usage', () => {
   it('the template tool\'s tokens land on the TURN\'s audit row and ai_tokens_total', async () => {
     // The tool settles DURING the turn — drive it from the tool-building step.
     buildAgentTools.mockImplementationOnce(((deps: { chargeAiCall: (t: string, v?: string) => Promise<{ markConsumed: () => void; settle: (u?: unknown) => void } | null> }) => {
@@ -713,22 +692,50 @@ describe('POST /ask-agent/agent/stream — prompt, caching, metrics, the Platfor
     expect(mockReserveQuota).toHaveBeenCalledTimes(1);
   });
 
-  it('forwards the caller\'s Amazon Bedrock providerRegion to model selection and to the tools', async () => {
+  it('resolves the Platform model only: no provider, model or key reaches model selection', async () => {
     streamParts = turn(...text('hi'));
-    const key = `ABSK${'Q'.repeat(32)}`;
-    await handler(mockReq({ query: 'help me', provider: 'amazon-bedrock', apiKey: key, providerRegion: 'eu-west-1' }), mockRes());
+    await handler(mockReq({ query: 'help me' }), mockRes());
     const aiCore = await import('@pipeline-builder/ai-core') as unknown as { resolveOrgModelSelection: jest.Mock<AnyFn> };
-    expect(aiCore.resolveOrgModelSelection).toHaveBeenCalledWith(expect.objectContaining({ provider: 'amazon-bedrock', apiKey: key, region: 'eu-west-1' }));
-    const deps = (buildAgentTools.mock.calls[0] as unknown as [{ defaults: Record<string, unknown> }])[0];
-    expect(deps.defaults).toMatchObject({ apiKey: key, providerRegion: 'eu-west-1' });
+    expect(aiCore.resolveOrgModelSelection).toHaveBeenCalledTimes(1);
+    expect(aiCore.resolveOrgModelSelection.mock.calls[0]?.[0]).toEqual({ orgId: 'org-1' });
   });
 
-  it('hands the tools only the caller\'s key, its region and repoToken: no repository read choice', async () => {
+  it.each([
+    ['provider', 'anthropic'],
+    ['model', 'claude-sonnet-5-5'],
+    ['apiKey', 'k'.repeat(24)],
+    ['providerRegion', 'eu-west-1'],
+  ])('refuses a body naming %s with a 400 on that field, before resolving, reserving or streaming', async (field, value) => {
+    const aiCore = await import('@pipeline-builder/ai-core') as unknown as { resolveOrgModelSelection: jest.Mock<AnyFn> };
+    const res = mockRes();
+    await handler(mockReq({ query: 'help me', [field]: value }), res);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect((res.json.mock.calls[0]?.[0] as { message: string }).message).toMatch(new RegExp(`^${field}: .*platform model`, 'i'));
+    expect(aiCore.resolveOrgModelSelection).not.toHaveBeenCalled();
+    expect(mockReserveQuota).not.toHaveBeenCalled();
+    expect(streamText).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['disabled', { state: 'disabled', message: 'm', resumesAt: null, closesAt: null }, 'ASK_DISABLED', undefined],
+    ['closed', { state: 'closed', message: 'The platform model is off right now; back at 07:45', resumesAt: '2026-12-15T12:45:00.000Z', closesAt: null }, 'ASK_SCHEDULED_OFF', { resumesAt: '2026-12-15T12:45:00.000Z' }],
+  ])('the Platform model %s → 503 %s pointing at help topics, before resolving, reserving or streaming', async (_state, window, code, details) => {
+    mockPlatformModelWindow.mockReturnValue(window);
+    const aiCore = await import('@pipeline-builder/ai-core') as unknown as { resolveOrgModelSelection: jest.Mock<AnyFn> };
+    const apiCore = await import('@pipeline-builder/api-core') as unknown as { handleAIError: jest.Mock };
+    const res = mockRes();
+    await handler(mockReq({ query: 'help me' }), res);
+    expect(aiCore.resolveOrgModelSelection).not.toHaveBeenCalled();
+    expect(mockReserveQuota).not.toHaveBeenCalled();
+    expect(streamText).not.toHaveBeenCalled();
+    expect(apiCore.handleAIError).toHaveBeenCalledWith(res, expect.objectContaining({ statusCode: 503, code, message: expect.stringMatching(/help topics/), details }), expect.any(String), undefined);
+  });
+
+  it('hands the tools only the private-repo token: no key, region or repository read choice', async () => {
     streamParts = turn(...text('hi'));
-    await handler(mockReq({ query: 'help me', repoToken: 'tok', repoRead: 'stored_token', runnerId: '6b0f874f-e396-4e21-a540-4f2529000000', region: 'us-east-1' }), mockRes());
+    await handler(mockReq({ query: 'help me', repoToken: 'tok' }), mockRes());
     const deps = (buildAgentTools.mock.calls[0] as unknown as [{ defaults: Record<string, unknown> }])[0];
-    expect(Object.fromEntries(Object.entries(deps.defaults).filter(([, v]) => v !== undefined))).toEqual({ repoToken: 'tok' });
-    expect(Object.keys(deps.defaults).sort()).toEqual(['apiKey', 'providerRegion', 'repoToken']);
+    expect(deps.defaults).toEqual({ repoToken: 'tok' });
   });
 
   it('labels ai_requests_total with whose key served the turn, and hands handleAIError the key source', async () => {

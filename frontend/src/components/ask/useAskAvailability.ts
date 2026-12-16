@@ -29,7 +29,7 @@ function msUntilAskEdge(availability: AskAvailability, now: number): number | nu
 /** What {@link useAskAvailability} returns. */
 interface AskAvailabilityState {
   availability: AskAvailability | null;
-  /** Re-read now (e.g. after a turn was refused with `ASK_SCHEDULED_OFF`). */
+  /** Re-read now (e.g. after a turn was refused with `ASK_SCHEDULED_OFF` or `ASK_DISABLED`). */
   refresh: () => void;
 }
 
@@ -43,10 +43,11 @@ interface AskAvailabilityState {
  * user should not have to discover either by asking a question that fails:
  *   * ASK_AGENT_ENABLED=false — this deployment never offers the agent;
  *   * the agent is on but cannot answer — Ask itself is outside its own window
- *     (`ask-scheduled-off`: nothing opens it), the platform has no model of its
- *     own (`own-key-only`), the Platform model is outside its window
- *     (`scheduled-off`), or the org turned AI off. Only `own-key-only` and
- *     `scheduled-off` are rescued by choosing an AI provider ("Use an AI provider").
+ *     (`ask-scheduled-off`), the platform has no model of its own
+ *     (`platform-model-disabled`), the Platform model is outside its window
+ *     (`scheduled-off`), or the org turned AI off. Ask answers only with the
+ *     Platform model, so no provider or key gets around any of them: help
+ *     topics are what the drawer offers until the reason passes.
  *
  * While the drawer is open the answer is re-read at the next window edge it
  * names (see {@link msUntilAskEdge}), so Ask closing (or reopening) mid-session

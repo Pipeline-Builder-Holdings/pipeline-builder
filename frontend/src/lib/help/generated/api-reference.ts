@@ -1,6 +1,6 @@
 // GENERATED FROM docs/api-reference.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 948eb843230cfc7b1c2f4218ea5dc909e902f9471ea7989b64f7226a2cd706dc
+// SOURCE-SHA256: a64d75fd942c412f16bc5fa68bfa8c5d9770bdc81320a00b22d877856b15cb75
 // SPDX-License-Identifier: Apache-2.0
 import { Code } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -1181,11 +1181,11 @@ export const apiReferenceTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "The docs-grounded assistant (how-to answers) and its agent (read tools plus reviewable drafts). Every route needs one of pipelines:read, plugins:read or templates:read; the answering routes also need the ai_generation feature and AI enabled for the org. Questions (POST /ask-agent, /ask-agent/stream, /ask-agent/agent/stream) are rate limited per org (ASK_RATE_LIMIT_PER_MIN, default 30 a minute); every route costs one apiCalls except GET /ask-agent/providers and GET /ask-agent/availability, which the panel reads on every open and which are free (quota-exempt). Each answer also reserves an aiCalls slot (the model's weight; nothing when the caller's or org's own key pays): kept once the request is sent to the provider (an abort, timeout or provider error afterwards does not refund), refunded only when the call failed before the send."
+          "content": "The docs-grounded assistant (how-to answers) and its agent (read tools plus reviewable drafts). Every route needs one of pipelines:read, plugins:read or templates:read; the answering routes also need the ai_generation feature and AI enabled for the org. Questions (POST /ask-agent, /ask-agent/stream, /ask-agent/agent/stream) are rate limited per org (ASK_RATE_LIMIT_PER_MIN, default 30 a minute); every route costs one apiCalls except GET /ask-agent/availability, which the panel reads on every open and which is free (quota-exempt). Ask answers only with the Platform model — never an organization's saved key, never a key the caller sends. Each answer reserves an aiCalls slot (the Platform model's weight; nothing for an impersonation session): kept once the request is sent to the provider (an abort, timeout or provider error afterwards does not refund), refunded only when the call failed before the send."
         },
         {
           "type": "text",
-          "content": "The three answering routes take one body: { query (1–6000 chars), provider?, model?, apiKey?, providerRegion? (required with an Amazon Bedrock apiKey), history?: [{ role: 'user' | 'assistant', content (≤ 8000) }] (≤ 20 entries, ≤ 32000 chars in all), repoToken? (agent only, ≤ 500; handed to the repository tools, never shown to the model) }."
+          "content": "The three answering routes take one body: { query (1–6000 chars), history?: [{ role: 'user' | 'assistant', content (≤ 8000) }] (≤ 20 entries, ≤ 32000 chars in all), repoToken? (agent only, ≤ 500; handed to the repository tools, never shown to the model) }. Any other field — provider, model, apiKey, providerRegion or anything else — is a 400 VALIDATION_ERROR naming it. Before anything is reserved, all three refuse with 503 ASK_DISABLED when the deployment turned Ask off (ASK_AGENT_ENABLED=false) or has no Platform model, and with 503 ASK_SCHEDULED_OFF (with details.resumesAt) outside Ask's own window (ASK_AGENT_SCHEDULE_) or the Platform model's (PLATFORM_MODEL_SCHEDULE_); help topics are what remains."
         },
         {
           "type": "table",
@@ -1197,36 +1197,28 @@ export const apiReferenceTopic: HelpTopic = {
           "rows": [
             [
               "GET",
-              "/ask-agent/providers",
-              "{ providers, default, window } — the AI providers this deployment can answer with. default is the Platform model ({ provider, model, backend, window }) while it can serve, else null (name a provider and key); window is `{ state: 'disabled' \\",
-              "'always-on' \\",
-              "'open' \\",
-              "'closed', message, resumesAt, closesAt }`"
-            ],
-            [
-              "GET",
               "/ask-agent/availability",
-              "{ available: true, closesAt? }, or `{ available: false, reason: 'disabled-by-deployment' \\",
+              "{ available: true, closesAt?, aiCallsExhausted? }, or `{ available: false, reason: 'disabled-by-deployment' \\",
               "'disabled' \\",
               "'ask-scheduled-off' \\",
-              "'own-key-only' \\",
-              "'scheduled-off', message, resumesAt?, requiresProvider? } — asked when the panel opens; reads no key. The reasons, in order of precedence: disabled-by-deployment means the deployment turned Ask off (ASK_AGENT_ENABLED=false), with requiresProvider: false; disabled means the organization switched AI off; ask-scheduled-off means outside Ask's own window (ASK_AGENT_SCHEDULE_*), with resumesAt and requiresProvider: false — no provider or key lets a question through, and only help topics are offered; own-key-only (the Platform model is disabled) and scheduled-off (outside the Platform model's window, with resumesAt) carry requiresProvider: true: a turn must name a provider and key. closesAt is present while Ask's own scheduled window is open: when it closes (the panel re-reads availability then). While a provider would help (own-key-only, scheduled-off), orgProviders lists the provider ids the organization has saved a key for, so the panel can offer one by name. aiCallsExhausted: true says the org's aiCalls are spent, so a Platform-model question would be refused (429); it is read from the quota service with the caller's token and omitted when unknown. Otherwise a configuration-only read: no provider is contacted. Capped per user too (ASK_AVAILABILITY_RATE_LIMIT_PER_MIN`, default 30 a minute)"
+              "'platform-model-disabled' \\",
+              "'scheduled-off', message, resumesAt? } — asked when the panel opens. The reasons, in order of precedence: disabled-by-deployment means the deployment turned Ask off (ASK_AGENT_ENABLED=false); disabled means the organization switched AI off; ask-scheduled-off means outside Ask's own window (ASK_AGENT_SCHEDULE_*), with resumesAt; platform-model-disabled means this deployment has no Platform model (PLATFORM_MODEL_ENABLED is not true); scheduled-off means outside the Platform model's window, with resumesAt. Ask answers only with the Platform model, so in every case no provider or key lets a question through and the panel offers help topics only. closesAt is present while Ask's own scheduled window is open: when it closes (the panel re-reads availability then). aiCallsExhausted: true (only while available) says the org's aiCalls are spent, so a question would be refused (429); it is read from the quota service with the caller's token and omitted when unknown. Otherwise a configuration-only read: no model is contacted. Capped per user too (ASK_AVAILABILITY_RATE_LIMIT_PER_MIN`, default 30 a minute)"
             ],
             [
               "POST",
               "/ask-agent",
-              "One JSON answer: { text, sources: [{ id, title?, url? }], incomplete? } (the docs it cited; incomplete: 'length' when the answer was cut at the output cap). Outside Ask's own window it is refused with 503 ASK_SCHEDULED_OFF (with details.resumesAt), like the two streaming routes below; on a deployment with ASK_AGENT_ENABLED=false all three refuse with 503 ASK_DISABLED, before anything is reserved. Audited ask.query"
+              "One JSON answer: { text, sources: [{ id, title?, url? }], incomplete? } (the docs it cited; incomplete: 'length' when the answer was cut at the output cap). Refusals as above. Audited ask.query"
             ],
             [
               "POST",
               "/ask-agent/stream",
-              "The same answer as SSE: { type: 'sources' }, then { type: 'token', data } deltas, then { type: 'done', data: { servedBy: { provider, model }, usage, incomplete? } } and [DONE] (incomplete: 'length': cut at the output cap). A turn naming no provider while the Platform model is unavailable is refused with 409 AI_PROVIDER_REQUIRED; one naming the Platform model outside its window with 503 PLATFORM_MODEL_SCHEDULED_OFF (both with details.resumesAt when scheduled off). A scheduled-off model mid-stream ends with { type: 'error', message }. Outside Ask's own window (ASK_AGENT_SCHEDULE_*) every turn, whatever the provider or key, is refused with 503 ASK_SCHEDULED_OFF and details.resumesAt, before anything is reserved or charged. Audited ask.query"
+              "The same answer as SSE: { type: 'sources' }, then { type: 'token', data } deltas, then { type: 'done', data: { servedBy: { provider, model }, usage, incomplete? } } and [DONE] (incomplete: 'length': cut at the output cap; servedBy is always the Platform model). Refusals as above; a window closing mid-stream ends with { type: 'error', message }. Audited ask.query"
             ],
             [
               "POST",
               "/ask-agent/agent/stream",
               "One agent turn as SSE: token, tool-call ({ toolName }), tool-error ({ toolName }: the tool threw; the turn goes on, and the audit row's toolErrors names the tool and a bounded code), sources, proposal (a draft pipeline, plugin or template for the user to review, with its draftId — the agent writes nothing; the client applies a draft through the owning service), then done (with `incomplete: 'length'",
-              "'step-limit' when the answer was cut at the output cap or the turn ran out of steps while still calling tools) and [DONE]. list_pipelines and list_templates take optional name, project (pipelines) and keyword filters (≤ 128 characters), so a named item beyond the first page is found. A generating tool declines, before it claims or charges anything, when the turn has too little time left to finish a draft; a delegated draft's timeout is bounded by what is left of the turn, and a template draft gets the pipeline output cap (AI_MAX_OUTPUT_TOKENS). Tools run as the caller, with the caller's own token and permissions. Each generating tool reserves its own aiCalls slot on top of the turn's. Outside Ask's own window, refused with 503 ASK_SCHEDULED_OFF (with details.resumesAt) before anything is reserved. Audited ask.agent.turn`"
+              "'step-limit' when the answer was cut at the output cap or the turn ran out of steps while still calling tools) and [DONE]. list_pipelines and list_templates take optional name, project (pipelines) and keyword filters (≤ 128 characters), so a named item beyond the first page is found. A generating tool declines, before it claims or charges anything, when the turn has too little time left to finish a draft; a delegated draft's timeout is bounded by what is left of the turn, and a template draft gets the pipeline output cap (AI_MAX_OUTPUT_TOKENS). Tools run as the caller, with the caller's own token and permissions. Each generating tool reserves its own aiCalls slot on top of the turn's, and a delegated draft is generated on the Platform model too (the turn names it; no key is ever forwarded). Refusals as above. Audited ask.agent.turn`"
             ],
             [
               "POST",
@@ -4581,7 +4573,7 @@ export const apiReferenceTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "7 routes, from frontend/src/generated/route-table/ask-agent.json."
+          "content": "6 routes, from frontend/src/generated/route-table/ask-agent.json."
         },
         {
           "type": "table",
@@ -4627,13 +4619,6 @@ export const apiReferenceTopic: HelpTopic = {
               "pipelines:read or plugins:read or templates:read",
               "apiCalls",
               "ask.feedback"
-            ],
-            [
-              "GET",
-              "/ask-agent/providers",
-              "pipelines:read or plugins:read or templates:read; feature ai_generation",
-              "—",
-              "—"
             ],
             [
               "POST",

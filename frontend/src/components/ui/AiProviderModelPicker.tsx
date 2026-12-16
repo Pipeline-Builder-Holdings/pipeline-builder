@@ -14,19 +14,15 @@ interface AiProviderModelPickerProps {
   ai: UseAIProvidersResult;
   /** Whether the picker inputs should be disabled. */
   disabled?: boolean;
-  /**
-   * Leave out the "no Platform model default" notice — for a consumer that
-   * already says it (Ask's conversation hint), so it is not shown twice.
-   */
-  hideNotice?: boolean;
 }
 
 /** The placeholder while nothing is chosen (no Platform model default). */
 const CHOOSE_PROVIDER_LABEL = 'Choose an AI provider';
 
 /**
- * Shared provider/model selector, used by every AI surface (prompt, Git URL,
- * plugin, Ask) to keep the picker identical.
+ * Shared provider/model selector, used by every AI create surface (prompt,
+ * Git URL, plugin) to keep the picker identical. Ask has none: it answers only
+ * with the Platform model.
  *
  * Renders a Provider `<Select>` — "Platform model — default" first while it is
  * available, then the providers marked "Org key" (a Bedrock key with its
@@ -44,7 +40,7 @@ const CHOOSE_PROVIDER_LABEL = 'Choose an AI provider';
  * of the picker — every consumer then also disables its generate button on
  * `ai.aiDisabled`, so there is no control left that can only fail.
  */
-export function AiProviderModelPicker({ ai, disabled, hideNotice }: AiProviderModelPickerProps) {
+export function AiProviderModelPicker({ ai, disabled }: AiProviderModelPickerProps) {
   if (ai.aiDisabled) return <AIDisabledNotice />;
   const current = ai.providers.find((p) => p.id === ai.selectedProvider);
   const providerName = current?.name;
@@ -60,7 +56,7 @@ export function AiProviderModelPicker({ ai, disabled, hideNotice }: AiProviderMo
           as the partial case, and is otherwise stuck until a reload. */}
       {ai.error && <RetryError message={ai.error} onRetry={ai.refetch} className="mb-4" />}
       {/* No Platform model default: why, and that a provider must be chosen. */}
-      {!hideNotice && ai.platformNotice && !ai.selectedProvider && <InfoAlert message={ai.platformNotice} className="mb-4" />}
+      {ai.platformNotice && !ai.selectedProvider && <InfoAlert message={ai.platformNotice} className="mb-4" />}
       {/* One column on a phone: two selects of long provider/model names
           side by side at 390px truncate both. */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

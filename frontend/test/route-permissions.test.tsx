@@ -358,9 +358,8 @@ const SSO_CONFIG = {
   allowedEmailDomains: [], issuer: 'https://idp.test', clientId: 'cid',
 };
 const API_DEFAULTS: Record<string, unknown> = {
-  // The Platform model, available: THE default in every AI picker,
-  // so the Ask panel and the AI tabs can send without a pick.
-  getAskProviders: platformAvailable().data,
+  // The Platform model, available: THE default in every AI picker, so the AI
+  // tabs can send without a pick (Ask answers only with it, and has no picker).
   getAIProviders: platformAvailable().data,
   getPluginAIProviders: platformAvailable().data,
   listPipelines: { pipelines: [], pagination: EMPTY_PAGE },
@@ -2276,7 +2275,7 @@ const CONTROLS: Control[] = [
         + 'that can open the dashboard already satisfies it — there is nothing to pre-check.',
     }],
     features: ['ai_generation'],
-    routes: ['ask-agent POST /ask-agent/agent/stream', 'ask-agent GET /ask-agent/providers', 'ask-agent GET /ask-agent/availability'],
+    routes: ['ask-agent POST /ask-agent/agent/stream', 'ask-agent GET /ask-agent/availability'],
     behaviour: {
       renders: 'the UNMOCKED DashboardLayout — the launcher is its chrome, so no page owns it.',
       mount: real('../src/components/ui/DashboardLayout', 'DashboardLayout', { title: 'Ask host', children: null }),

@@ -1,6 +1,6 @@
 // GENERATED FROM docs/environment-variables.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: beda3c261e293aad0d896b346b21d6cf7a068078d3bcd4895e9b0e76fc3540a4
+// SOURCE-SHA256: de97e4bf614c7df2b22bd0890562e19310cef863ead56060c5bbcfb281cfa39e
 // SPDX-License-Identifier: Apache-2.0
 import { FileCode } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -3017,7 +3017,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "ASK_RATE_LIMIT_PER_MIN",
               "30",
-              "Per-org ceiling on Ask questions (POST /ask-agent, /ask-agent/stream, /ask-agent/agent/stream, one shared bucket). These run an LLM per request, so the cap is about model spend and latency, not abuse. The panel's probes (GET /ask-agent/providers, /availability) and POST /ask-agent/feedback call no model and never draw from it. Minimum 1."
+              "Per-org ceiling on Ask questions (POST /ask-agent, /ask-agent/stream, /ask-agent/agent/stream, one shared bucket). These run an LLM per request, so the cap is about model spend and latency, not abuse. The panel's availability probe (GET /ask-agent/availability) and POST /ask-agent/feedback call no model and never draw from it. Minimum 1."
             ],
             [
               "ASK_DRAFT_OUTCOME_RATE_LIMIT_PER_MIN",
@@ -3629,7 +3629,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "ASK_AGENT_SERVICE_HOST",
               "in-cluster FQDN",
-              "Where nginx proxies /api/ask-agent. Unlike the pairs above — which the api-core service clients read so one service can call another — nothing in the fleet calls Ask: the browser reaches it through nginx. So nginx is its only caller, and these are honoured there, rendered by pb_nginx_config into the upstream pb_ask_agent block nginx.conf includes. Unset = the address that used to be hard-coded, so leaving it alone changes nothing. Kubernetes targets only; on docker the host is the compose service name, fixed by the compose file."
+              "Where nginx proxies /api/ask-agent. Unlike the pairs above — which the api-core service clients read so one service can call another — no api-core client calls Ask: the browser reaches it through nginx, and message (every target) and plugin (aws/ec2) call its Bedrock proxy directly at PLATFORM_MODEL_BEDROCK_PROXY_URL, which the deploy sets and these two do not change. So they are honoured by nginx only, rendered by pb_nginx_config into the upstream pb_ask_agent block nginx.conf includes. Unset = the address that used to be hard-coded, so leaving it alone changes nothing. Kubernetes targets only; on docker the host is the compose service name, fixed by the compose file."
             ],
             [
               "ASK_AGENT_SERVICE_PORT",
@@ -5498,7 +5498,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "PLATFORM_MODEL_SCHEDULE_ENABLED",
               "false in every .env.example (available 24/7)",
-              "Whether the Platform model runs in a weekly window; false = available 24/7. Must be exactly true or false. The deploy resolves an empty value to false and hands the result to the services. A service with the Platform model enabled refuses to start without the setting, and also refuses true while the model is disabled. Outside the window, a request naming no provider gets 409 AI_PROVIDER_REQUIRED with resumesAt; one naming the Platform model gets 503 PLATFORM_MODEL_SCHEDULED_OFF. An organization's own key keeps working. Nothing is scaled: Bedrock bills per token, so the window limits when the model may be used."
+              "Whether the Platform model runs in a weekly window; false = available 24/7. Must be exactly true or false. The deploy resolves an empty value to false and hands the result to the services. A service with the Platform model enabled refuses to start without the setting, and also refuses true while the model is disabled. Outside the window, a request naming no provider gets 409 AI_PROVIDER_REQUIRED with resumesAt; one naming the Platform model gets 503 PLATFORM_MODEL_SCHEDULED_OFF. An organization's own key keeps working for generation; Ask, which answers only with the Platform model, refuses with 503 ASK_SCHEDULED_OFF and offers help topics only. Nothing is scaled: Bedrock bills per token, so the window limits when the model may be used."
             ],
             [
               "PLATFORM_MODEL_SCHEDULE_TIMEZONE",
@@ -5800,13 +5800,13 @@ export const envVariablesTopic: HelpTopic = {
             [
               "ASK_AGENT_ENABLED",
               "true",
-              "true offers the Ask agent, with help topics one click away. It is on by default and follows the Platform model's availability, which is 24/7 by default. false offers the help topics only: no question box and no model calls. Must be exactly true or false, parsed like PLATFORM_MODEL_ENABLED; any other value refuses the startup of platform and ask-agent, which both read it. With false, platform hides the question box and ask-agent refuses every question (POST /ask-agent, /ask-agent/stream, /ask-agent/agent/stream) with 503 ASK_DISABLED before anything is reserved, whatever the provider or key; GET /ask-agent/availability answers { available: false, reason: 'disabled-by-deployment', requiresProvider: false }. Help topics and POST /ask-agent/feedback stay. The ask-agent service still runs, because it also hosts the Bedrock proxy that message and plugin use, which false does not touch. Docker passes it to both services; the Kubernetes targets carry it in app-env, which both read."
+              "true offers the Ask agent, with help topics one click away. It is on by default and follows the Platform model's availability, which is 24/7 by default: Ask answers only with the Platform model, never an organization's saved key or one a user types, so while that model is disabled or outside its window the panel offers help topics only. false offers the help topics only: no question box and no model calls. Must be exactly true or false, parsed like PLATFORM_MODEL_ENABLED; any other value refuses the startup of platform and ask-agent, which both read it. With false, platform hides the question box and ask-agent refuses every question (POST /ask-agent, /ask-agent/stream, /ask-agent/agent/stream) with 503 ASK_DISABLED before anything is reserved; GET /ask-agent/availability answers { available: false, reason: 'disabled-by-deployment' }. Help topics and POST /ask-agent/feedback stay. The ask-agent service still runs, because it also hosts the Bedrock proxy that message and plugin use, which false does not touch. Docker passes it to both services; the Kubernetes targets carry it in app-env, which both read."
             ]
           ]
         },
         {
           "type": "text",
-          "content": "ASK_AGENT_ENABLED=false is for a deployment that does not want to run the assistant at all: no Platform model, no provider key, or a policy against sending questions to a model. It is not a schedule switch: the Platform model's is PLATFORM_MODEL_SCHEDULE_* and Ask's own is ASK_AGENT_SCHEDULE_*, both below, and the panel already offers an organization's own key or help topics on its own while the Platform model is off."
+          "content": "ASK_AGENT_ENABLED=false is for a deployment that does not want to run the assistant at all, for example a policy against sending questions to a model. A deployment with no Platform model needs no switch: Ask already refuses questions there (503 ASK_DISABLED) and the panel offers help topics only. It is not a schedule switch either: the Platform model's is PLATFORM_MODEL_SCHEDULE_* and Ask's own is ASK_AGENT_SCHEDULE_*, both below, and the panel already offers help topics on its own while either window is closed."
         },
         {
           "type": "text",
@@ -5822,7 +5822,7 @@ export const envVariablesTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "The dashboard does not wait for a failed request to find out. Opening Ask calls GET /ask-agent/availability first, a configuration-only read that contacts no provider. Its answer is either { available: true, closesAt? } (closesAt while Ask's own window is open) or { available: false, reason, message, resumesAt?, requiresProvider? }, where reason is, in order of precedence, disabled (the organization switched AI off), ask-scheduled-off (outside Ask's own window), own-key-only or scheduled-off. The panel then offers the organization's own provider and key, or help topics. The check shares its window arithmetic with the 409 and 503 above, so the two cannot disagree."
+          "content": "The dashboard does not wait for a failed request to find out. Opening Ask calls GET /ask-agent/availability first, a configuration-only read that contacts no provider. Its answer is either { available: true, closesAt? } (closesAt while Ask's own window is open) or { available: false, reason, message, resumesAt? }, where reason is, in order of precedence, disabled (the organization switched AI off), ask-scheduled-off (outside Ask's own window), platform-model-disabled or scheduled-off (outside the Platform model's window). Ask answers only with the Platform model, so the panel then offers help topics only; it never offers a provider or key. The check shares its window arithmetic with the 503s above, so the two cannot disagree."
         },
         {
           "type": "text",
@@ -5843,7 +5843,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "ASK_AGENT_SCHEDULE_ENABLED",
               "false in every .env.example (Ask available 24/7)",
-              "Whether Ask runs in a weekly window; false = available 24/7. Must be exactly true or false; unset or empty is false. Outside the window the question box is not offered at all, whatever the provider or key: GET /ask-agent/availability answers { available: false, reason: 'ask-scheduled-off', message, resumesAt, requiresProvider: false }, and POST /ask-agent, /ask-agent/stream and /ask-agent/agent/stream answer 503 ASK_SCHEDULED_OFF with details.resumesAt, before anything is reserved or charged. Help topics are always available (they call no model). Inside the window the Platform model's own window still applies on top. Pipeline and plugin create dialogs and offers sentiment follow only the Platform model's schedule."
+              "Whether Ask runs in a weekly window; false = available 24/7. Must be exactly true or false; unset or empty is false. true is refused at deploy and at ask-agent's boot while ASK_AGENT_ENABLED=false or PLATFORM_MODEL_ENABLED is not true: Ask answers only with the Platform model, so the window could never open on an answer. Outside the window the question box is not offered at all: GET /ask-agent/availability answers { available: false, reason: 'ask-scheduled-off', message, resumesAt }, and POST /ask-agent, /ask-agent/stream and /ask-agent/agent/stream answer 503 ASK_SCHEDULED_OFF with details.resumesAt, before anything is reserved or charged. Help topics are always available (they call no model). Inside the window the Platform model's own window still applies on top. Pipeline and plugin create dialogs and offers sentiment follow only the Platform model's schedule."
             ],
             [
               "ASK_AGENT_SCHEDULE_TIMEZONE",
@@ -5868,7 +5868,7 @@ export const envVariablesTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "The AI routes emit ai_requests_total{route,provider,model,outcome,key_source,code}. outcome is success, error, aborted, scheduled_off (the Platform model named outside its window), ask_scheduled_off (an Ask request outside Ask's own window) or ask_disabled (ASK_AGENT_ENABLED=false); none of the last three is counted as an error. key_source is platform, org, request or unresolved, so a tenant's own key failing never pages. code is none on success, else the failure's bounded error code (RATE_LIMIT_EXCEEDED, TIMEOUT, …) or unknown; ask-agent, pipeline and plugin generation share one emitter (api-server ai-request-metrics). The Ask routes (agent, howto, howto-stream) also emit:"
+          "content": "The AI routes emit ai_requests_total{route,provider,model,outcome,key_source,code}. outcome is success, error, aborted, scheduled_off (the Platform model named outside its window), ask_scheduled_off (an Ask request outside Ask's own window or the Platform model's) or ask_disabled (ASK_AGENT_ENABLED=false, or no Platform model); none of the last three is counted as an error. key_source is platform, org, request or unresolved, so a tenant's own key failing never pages. code is none on success, else the failure's bounded error code (RATE_LIMIT_EXCEEDED, TIMEOUT, …) or unknown; ask-agent, pipeline and plugin generation share one emitter (api-server ai-request-metrics). The Ask routes (agent, howto, howto-stream) also emit:"
         },
         {
           "type": "list",

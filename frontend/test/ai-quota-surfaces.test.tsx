@@ -16,7 +16,7 @@ import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import type { AnyFn } from './helpers/mock-fn';
 import { act, render, renderHook, screen, waitFor, fireEvent } from '@testing-library/react';
 import { mockAuthGuard } from './helpers/pageMocks';
-import { platformAvailable, platformDisabled } from './helpers/aiProviderFixtures';
+import { platformAvailable } from './helpers/aiProviderFixtures';
 import type { QuotaSummary } from '../src/types';
 import { aiKeySource, aiQuotaBlocked, isAITrialTier } from '../src/lib/ai-quota';
 import { AIQuotaHint } from '../src/components/ui/AIQuotaHint';
@@ -32,7 +32,6 @@ jest.mock('@/hooks/useAuthGuard', () => require('./helpers/pageMocks').authGuard
 
 const getOwnQuotas = jest.fn<AnyFn>();
 const getAIProviders = jest.fn<AnyFn>();
-const getAskProviders = jest.fn<AnyFn>();
 const getOrgAIConfig = jest.fn<AnyFn>();
 const draftReportSummary = jest.fn<AnyFn>();
 jest.mock('@/lib/api', () => ({
@@ -40,7 +39,6 @@ jest.mock('@/lib/api', () => ({
   default: {
     getOwnQuotas: (...a: unknown[]) => getOwnQuotas(...a),
     getAIProviders: (...a: unknown[]) => getAIProviders(...a),
-    getAskProviders: (...a: unknown[]) => getAskProviders(...a),
     getOrgAIConfig: (...a: unknown[]) => getOrgAIConfig(...a),
     draftReportSummary: (...a: unknown[]) => draftReportSummary(...a),
     getAskAvailability: async () => ({ success: true, data: { available: true } }),
@@ -181,7 +179,6 @@ describe('PromptGenerateTab', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     getAIProviders.mockResolvedValue(platformAvailable());
-    getAskProviders.mockResolvedValue(platformDisabled());
     getOrgAIConfig.mockResolvedValue({ data: { providers: {}, aiEnabled: true } });
   });
 
@@ -216,7 +213,6 @@ describe('AskPanel', () => {
     jest.clearAllMocks();
     window.sessionStorage.clear();
     mockAuthGuard({ can: () => true });
-    getAskProviders.mockResolvedValue(platformAvailable());
     getOrgAIConfig.mockResolvedValue({ data: { providers: {} } });
   });
 

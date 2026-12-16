@@ -361,7 +361,7 @@ describe('every target runs pb_platform_model_env (through pb_check_ai_env or th
   });
 });
 
-// ---- Ask's own schedule (ASK_AGENT_SCHEDULE_*): ask-agent only, independent of the Platform model's
+// ---- Ask's own schedule (ASK_AGENT_SCHEDULE_*): ask-agent only; Ask answers only with the Platform model
 
 const ASK_ON = 'ASK_AGENT_SCHEDULE_ENABLED=true\nASK_AGENT_SCHEDULE_TIMEZONE="America/New_York"\nASK_AGENT_SCHEDULE_UP="0 8 * * 3,5"\nASK_AGENT_SCHEDULE_DOWN="0 17 * * 3,5"\n';
 
@@ -381,8 +381,24 @@ describe('pb_platform_model_env: the Ask schedule (ask-agent\'s own env)', () =>
     for (const out of [r.out, r.plugin, r.message]) expect(Object.keys(out).filter((k) => k.startsWith('ASK_'))).toEqual([]);
   });
 
-  it('is independent of the Platform model: allowed with it disabled, and with the Platform model\'s own schedule on', () => {
-    expect(resolve(`${DISABLED}${ASK_ON}`, 'eks').status).toBe(0);
+  it.each(['eks', 'ec2', 'minikube', 'docker'])('%s: refuses the schedule on while the Platform model is disabled (Ask answers only with it)', (t) => {
+    const r = resolve(`${DISABLED}${ASK_ON}`, t);
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain('ASK_AGENT_SCHEDULE_ENABLED=true');
+    expect(r.stderr).toContain('PLATFORM_MODEL_ENABLED');
+  });
+
+  it.each(['eks', 'ec2', 'minikube', 'docker'])('%s: refuses the schedule on while Ask itself is off (ASK_AGENT_ENABLED=false)', (t) => {
+    const r = resolve(`${BEDROCK}ASK_AGENT_ENABLED=false\n${ASK_ON}`, t);
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain('ASK_AGENT_SCHEDULE_ENABLED=true');
+    expect(r.stderr).toContain('ASK_AGENT_ENABLED');
+  });
+
+  it('allows the schedule off with either switched off, and on beside the Platform model\'s own schedule', () => {
+    expect(resolve(`${DISABLED}ASK_AGENT_SCHEDULE_ENABLED=false\n`).status).toBe(0);
+    expect(resolve(`${BEDROCK}ASK_AGENT_ENABLED=false\nASK_AGENT_SCHEDULE_ENABLED=false\n`).status).toBe(0);
+    expect(resolve(`${BEDROCK}ASK_AGENT_ENABLED=true\n${ASK_ON}`).status).toBe(0);
     const both = resolve(`${BEDROCK}${PM_ON}${ASK_ON}`);
     expect([both.status, both.out.PLATFORM_MODEL_SCHEDULE_UP, both.ask.ASK_AGENT_SCHEDULE_UP]).toEqual([0, '45 7 * * 1-5', '0 8 * * 3,5']);
   });
@@ -438,13 +454,14 @@ describe('pb_platform_model_env: the Ask schedule (ask-agent\'s own env)', () =>
     expect(r.ask.ASK_AGENT_SCHEDULE_UP).toBe('0 8 * * 3,5');
   });
 
-  it.each(TARGETS)('%s/.env.example says, beside ASK_AGENT_ENABLED and beside the Platform model schedule, that the two schedules are independent and help topics are always available', (target) => {
+  it.each(TARGETS)('%s/.env.example says, beside ASK_AGENT_ENABLED and beside the Platform model schedule, that Ask answers only with the Platform model and help topics are always available', (target) => {
     const env = read(`${target}/.env.example`);
     for (const key of ['ASK_AGENT_ENABLED=true', 'PLATFORM_MODEL_SCHEDULE_ENABLED=false']) {
       const at = env.indexOf(`\n${key}\n`);
       expect([key, at]).not.toEqual([key, -1]);
       const near = env.slice(Math.max(0, at - 1800), at + 1200);
-      expect([key, near]).toEqual([key, expect.stringMatching(/independent/i)]);
+      expect([key, near]).toEqual([key, expect.stringMatching(/Ask answers\s+(#\s+)?only\s+(#\s+)?with\s+(#\s+)?(the\s+(#\s+)?Platform\s+(#\s+)?model|it)/)]);
+      expect([key, near]).not.toEqual([key, expect.stringMatching(/independent|Use an AI provider|own provider and key/i)]);
       expect([key, near]).toEqual([key, expect.stringMatching(/help topics are always available/i)]);
     }
   });

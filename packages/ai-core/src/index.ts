@@ -3,7 +3,7 @@
 
 // A SERVICE's start-up read of every ai-core knob (switches the Platform model
 // gating on and records every cross-setting problem before its env check).
-export { BEDROCK_PROXY_PREFIX, enableCliEnvKeys, readEveryAiCoreSetting, platformBedrockProfiles, platformBedrockRegion } from './config.js';
+export { BEDROCK_PROXY_PREFIX, enableCliEnvKeys, readEveryAiCoreSetting, platformBedrockProfiles, platformBedrockRegion, platformModelEnabled } from './config.js';
 
 export {
   getAvailableProviders,

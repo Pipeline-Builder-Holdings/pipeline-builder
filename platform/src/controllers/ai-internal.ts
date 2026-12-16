@@ -3,7 +3,8 @@
 
 /**
  * `/internal/ai/*` — the org half of every AI call, for the services that make one
- * (ask-agent, pipeline, plugin, reporting). INTERNAL: their signed service tokens only
+ * (pipeline, plugin and reporting read both; ask-agent, which answers only with the
+ * Platform model, and message read the switch only). INTERNAL: their signed service tokens only
  * (`requireInternalService`), and the mesh names the same callers on the Istio targets.
  *
  *  - `GET /internal/ai/access/:orgId` — the org's AI switch and WHICH providers it holds

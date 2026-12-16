@@ -87,7 +87,6 @@ beforeEach(() => {
   resetApiMock();
   mockAuthGuard({ can: () => true });
   apiFn('getOrgAIConfig').mockResolvedValue({ success: true, data: { providers: {}, aiEnabled: true } });
-  apiFn('getAskProviders').mockResolvedValue(platformAvailable());
   apiFn('askAgentStream').mockImplementation(() => (async function* none() { /* no events */ })());
 });
 
@@ -109,7 +108,7 @@ describe.each(SURFACES)('$name: the single "Platform model" option', (s) => {
     expect(screen.getByRole('option', { name: 'Claude Haiku 5.5' })).toBeInTheDocument();
   });
 
-  it('drafts straight on the service\'s Platform model, even when the Ask agent lists the same Platform model', async () => {
+  it('drafts straight on the service\'s Platform model, never through the Ask agent', async () => {
     s.mount();
     const option = await screen.findByRole('option', { name: 'Platform model — default' });
     await waitFor(() => expect(screen.getByLabelText('Provider')).toHaveValue((option as HTMLOptionElement).value));
@@ -119,7 +118,6 @@ describe.each(SURFACES)('$name: the single "Platform model" option', (s) => {
     await waitFor(() => expect(apiFn(s.directStream)).toHaveBeenCalledTimes(1));
     expect(at(apiFn(s.directStream).mock.calls, 0).slice(0, 3)).toEqual(s.directArgs('platform-bedrock', MODEL));
     expect(apiFn('askAgentStream')).not.toHaveBeenCalled();
-    expect(apiFn('getAskProviders')).not.toHaveBeenCalled();
   });
 
   it('outside its window: listed but disabled with the window\'s message, and nothing preselected', async () => {

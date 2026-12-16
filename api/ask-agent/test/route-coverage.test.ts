@@ -10,6 +10,7 @@
  * explicit and carry a reason; a stale one fails the test too.
  */
 
+import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it, expect, beforeAll } from '@jest/globals';
@@ -145,5 +146,26 @@ describe('ask-agent route coverage', () => {
 
   it('matches the route table the frontend reads', () => {
     expect(compareRouteTableSnapshot(table, snapshotFile)).toBeNull();
+  });
+});
+
+describe('the README endpoint table is the mounted route table', () => {
+  /** Probes every service serves, documented once for the fleet rather than per README. */
+  const PROBES = new Set(['/health', '/metrics', '/ready', '/warmup']);
+  const readme = readFileSync(resolve(here, '../README.md'), 'utf-8');
+  /** `| METHOD | \`path\` | purpose |` rows of the Endpoints table. */
+  const rows = [...readme.matchAll(/^\| (GET|POST|PUT|PATCH|DELETE) \| `([^`]+)` \| (.*) \|$/gm)]
+    .map((m) => ({ key: `${m[1]} ${m[2]}`, purpose: m[3]! }));
+
+  it('lists every mounted route once, and nothing that is not mounted', () => {
+    const mounted = table.filter((r) => !PROBES.has(r.path)).map((r) => `${r.method} ${r.path}`).sort();
+    expect(rows.map((r) => r.key).sort()).toEqual(mounted);
+  });
+
+  it('names each internal route\'s callers exactly as its gate admits them', () => {
+    for (const r of table.filter((x) => x.internalCallers.length > 0)) {
+      const row = rows.find((x) => x.key === `${r.method} ${r.path}`);
+      expect([r.path, row?.purpose]).toEqual([r.path, expect.stringContaining(`internal(${[...r.internalCallers].sort().join(',')})`)]);
+    }
   });
 });

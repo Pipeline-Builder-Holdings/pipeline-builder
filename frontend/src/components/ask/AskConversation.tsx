@@ -26,15 +26,9 @@ interface AskConversationProps {
    * arrive after the reader has started, or with a restored transcript).
    */
   notice?: { message: string; temporary: boolean } | null;
-  /** Sending is not possible right now (quota, or the model is unavailable and no own key is in use). */
+  /** Sending is not possible right now (quota spent, or the Platform model is unavailable). */
   sendBlocked: boolean;
   isReadOnly: boolean;
-  /**
-   * No provider is chosen (no Platform model default): say so
-   * before a turn is sent, with why (the window's message, may be empty). Null
-   * when a provider is chosen.
-   */
-  noProviderHint: string | null;
   commitAllowed: (p: Proposal) => boolean;
   onSend: (question: string) => void;
   onRate: (index: number, rating: 'up' | 'down', sources: string[]) => void;
@@ -190,7 +184,7 @@ const AskMessage = memo(function AskMessageBubble({ message: m, index: i, isRead
 
 /** The Ask transcript: the availability notice, example prompts, the bubbles, and the turn's error. */
 export function AskConversation({
-  scrollRef, messages, error, notice, sendBlocked, isReadOnly, noProviderHint, commitAllowed, onSend, onRate, onReason, onCommit, onDismiss, onClose,
+  scrollRef, messages, error, notice, sendBlocked, isReadOnly, commitAllowed, onSend, onRate, onReason, onCommit, onDismiss, onClose,
 }: AskConversationProps) {
   return (
     <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto space-y-4 pr-1">
@@ -247,18 +241,6 @@ export function AskConversation({
         </div>
       )}
 
-      {/* Said BEFORE a turn is sent, not after one fails. `ai.loading` gates it
-          so it does not flash while the provider list is still being fetched. */}
-      {noProviderHint !== null && (
-        <div className="flex items-start gap-2 text-sm text-fg-muted">
-          <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0 text-warning" aria-hidden="true" />
-          <span>
-            {noProviderHint ? `${noProviderHint} ` : ''}
-            Choose an AI provider under <strong>Model and repository access</strong> below — your
-            organization&apos;s saved key is used when it has one; otherwise enter your own.
-          </span>
-        </div>
-      )}
     </div>
   );
 }

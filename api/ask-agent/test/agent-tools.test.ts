@@ -781,14 +781,14 @@ describe('create proposals', () => {
     expect(Object.keys(tools.propose_pipeline_from_repo.inputSchema.shape ?? {})).toEqual(['gitUrl']);
   });
 
-  it('forwards the caller\'s OWN key to delegated generators out-of-band (the body\'s apiKey), never via the model', async () => {
+  it('asks a delegated generator for the turn\'s Platform model by name, and never sends a key or region', async () => {
     pipeline.post.mockResolvedValue({ data: { props: { project: 'p' } } });
     plugin.post.mockResolvedValue({ data: { config: { name: 'x' } } });
-    const tools = makeTools({ selection: () => ({ model: { id: 'm' }, provider: 'openai', modelId: 'gpt-5.6-sol', keySource: 'request' }) as never, defaults: { apiKey: 'sk-byo' } });
+    const tools = makeTools({ selection: () => ({ model: { id: 'm' }, provider: 'platform-bedrock', modelId: 'us.anthropic.claude-sonnet-5-5', keySource: 'platform' }) as never });
     await tools.propose_pipeline.execute({ prompt: 'ci' }, {});
     await tools.propose_plugin.execute({ prompt: 'scan' }, {});
-    expect(pipeline.post).toHaveBeenCalledWith('/pipelines/generate', { prompt: 'ci', provider: 'openai', model: 'gpt-5.6-sol', apiKey: 'sk-byo' }, GEN);
-    expect(plugin.post).toHaveBeenCalledWith('/plugins/generate', { prompt: 'scan', provider: 'openai', model: 'gpt-5.6-sol', apiKey: 'sk-byo' }, GEN);
+    expect(pipeline.post).toHaveBeenCalledWith('/pipelines/generate', { prompt: 'ci', provider: 'platform-bedrock', model: 'us.anthropic.claude-sonnet-5-5' }, GEN);
+    expect(plugin.post).toHaveBeenCalledWith('/plugins/generate', { prompt: 'scan', provider: 'platform-bedrock', model: 'us.anthropic.claude-sonnet-5-5' }, GEN);
     // No tool takes a key as MODEL input.
     for (const t of ['propose_pipeline', 'propose_plugin', 'propose_pipeline_from_repo', 'propose_plugin_from_repo']) {
       expect(Object.keys(tools[t].inputSchema.shape ?? {})).not.toContain('apiKey');
@@ -806,7 +806,7 @@ describe('create proposals', () => {
   it('propose_plugin_from_repo analyses the repo FIRST (AI-free, no aiCalls slot) and feeds the analysis to the plugin generator', async () => {
     pipeline.post.mockResolvedValue({ data: { analysis: { languages: ['go'], packageManager: 'go mod' } } });
     plugin.post.mockResolvedValue({ data: { config: { name: 'go-build' }, dockerfile: 'FROM golang' } });
-    const tools = makeTools({ defaults: { apiKey: 'sk-own', repoToken: 'ghp_secret' } });
+    const tools = makeTools({ defaults: { repoToken: 'ghp_secret' } });
     const out = await tools.propose_plugin_from_repo.execute({ gitUrl: 'https://github.com/o/app' }, {});
 
     // The analysis-only endpoint: no model fields, no key — only the repo + its token.
@@ -874,29 +874,25 @@ describe('create proposals', () => {
     pipeline.post.mockRejectedValue(new DownstreamError('POST /pipelines/generate -> 503', 503, 'PLATFORM_MODEL_SCHEDULED_OFF', { resumesAt: '2026-12-15T12:45:00.000Z' }));
     const out = await call(tool, input);
     expect(out).toMatchObject({ kind, error: expect.stringContaining('back at 07:45') });
-    expect(String(out.error)).toMatch(/choose an AI provider and key/);
+    // Ask answers only with the Platform model: no provider or key to switch to.
+    expect(String(out.error)).not.toMatch(/provider|key|model settings/i);
     expect(String(out.error)).not.toContain('503');
   });
 
-  it('a peer 409 AI_PROVIDER_REQUIRED DECLINES asking for a provider, never a bare status', async () => {
+  it('a peer 409 AI_PROVIDER_REQUIRED (no Platform model) DECLINES without offering a provider, never a bare status', async () => {
     plugin.post.mockRejectedValue(new DownstreamError('POST /plugins/generate -> 409', 409, 'AI_PROVIDER_REQUIRED'));
     const out = await call('propose_plugin', { prompt: 'lint' });
-    expect(out).toMatchObject({ kind: 'plugin', error: expect.stringMatching(/choose an AI provider and key/) });
+    expect(out).toMatchObject({ kind: 'plugin', error: expect.stringMatching(/platform model is not available/) });
+    expect(String(out.error)).not.toMatch(/provider|key|model settings/i);
     expect(String(out.error)).not.toContain('409');
-  });
-
-  it('forwards the caller\'s Amazon Bedrock key WITH its providerRegion to a delegated generator', async () => {
-    pipeline.post.mockResolvedValue({ data: { props: { project: 'p' } } });
-    compliance.post.mockResolvedValue(CLEAN);
-    const tools = makeTools({ defaults: { apiKey: `ABSK${'Q'.repeat(32)}`, providerRegion: 'eu-west-1' } });
-    await tools.propose_pipeline.execute({ prompt: 'ci' }, {});
-    expect(pipeline.post).toHaveBeenCalledWith('/pipelines/generate', expect.objectContaining({ apiKey: `ABSK${'Q'.repeat(32)}`, providerRegion: 'eu-west-1' }), GEN);
   });
 
   it('a generator\'s unusable model answer (502 AI_OUTPUT_INVALID) DECLINES with what to do, never a bare status', async () => {
     pipeline.post.mockRejectedValue(new DownstreamError('POST /pipelines/generate/from-url -> 502', 502, 'AI_OUTPUT_INVALID'));
     const out = await call('propose_pipeline_from_repo', { gitUrl: 'https://github.com/o/app' });
-    expect(out).toMatchObject({ kind: 'pipeline', error: expect.stringMatching(/larger or more capable model/) });
+    expect(out).toMatchObject({ kind: 'pipeline', error: expect.stringMatching(/not a usable draft.*smaller or more specific/s) });
+    // The reader cannot choose a model in Ask.
+    expect(String(out.error)).not.toMatch(/choose .*model/i);
     expect(String(out.error)).not.toContain('502');
   });
 
@@ -904,6 +900,9 @@ describe('create proposals', () => {
     pipeline.post.mockRejectedValue(new DownstreamError('POST /pipelines/generate/from-url -> 400', 400, 'REPOSITORY_NOT_ACCESSIBLE'));
     const out = await call('propose_pipeline_from_repo', { gitUrl: 'https://github.com/o/app' });
     expect(out).toMatchObject({ kind: 'pipeline', error: expect.stringMatching(/private or doesn't exist.*Private repository token/s) });
+    // The panel has no model settings any more: the token lives under Repository access.
+    expect(String(out.error)).toMatch(/Repository access/);
+    expect(String(out.error)).not.toMatch(/model settings/);
     expect(String(out.error)).not.toContain('400');
   });
 
@@ -949,6 +948,7 @@ describe('create proposals', () => {
     pipeline.post.mockRejectedValue(new DownstreamError(`POST ${path} -> 429`, 429, 'REPOSITORY_RATE_LIMITED'));
     const out = await call(toolName, { gitUrl: 'https://github.com/o/app' });
     expect(out).toMatchObject({ kind, error: expect.stringMatching(/Git host's limit on anonymous reads.*Private repository token/s) });
+    expect(String(out.error)).not.toMatch(/model settings/);
     expect(String(out.error)).not.toContain('429');
     expect(String(out.error)).not.toContain('Try again in a minute');
     expect(plugin.post).not.toHaveBeenCalled();

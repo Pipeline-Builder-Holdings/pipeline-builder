@@ -7,7 +7,6 @@ import { BookOpen, Send, Square, Trash2 } from 'lucide-react';
 import { AIQuotaHint } from '@/components/ui/AIQuotaHint';
 import { ReadOnlyNotice, READ_ONLY_REASON } from '@/components/ui/ReadOnlyNotice';
 import type { AIQuota } from '@/hooks/useAIQuota';
-import type { AIKeySource } from '@/lib/ai-quota';
 
 interface AskComposerProps {
   input: string;
@@ -19,13 +18,12 @@ interface AskComposerProps {
   onClear: () => void;
   hasMessages: boolean;
   busy: boolean;
-  /** Sending is not possible right now: quota spent, or the model is unavailable and no own key is in use. */
+  /** Sending is not possible right now: quota spent, or the Platform model is unavailable. */
   sendBlocked: boolean;
-  /** The platform's model cannot answer and no own key is in use: nothing typed here could be sent. */
+  /** The Platform model — the only one Ask answers with — cannot answer: nothing typed here could be sent. */
   unavailable: boolean;
   isReadOnly: boolean;
   quota: AIQuota | null;
-  keySource: AIKeySource;
   onClose: () => void;
 }
 
@@ -39,7 +37,7 @@ interface AskComposerProps {
  * composer for every answer and had to find their way back.
  */
 export function AskComposer({
-  input, onInputChange, onSend, onStop, onClear, hasMessages, busy, sendBlocked, unavailable, isReadOnly, quota, keySource, onClose,
+  input, onInputChange, onSend, onStop, onClear, hasMessages, busy, sendBlocked, unavailable, isReadOnly, quota, onClose,
 }: AskComposerProps) {
   const boxRef = useRef<HTMLTextAreaElement>(null);
   const submit = () => {
@@ -55,7 +53,8 @@ export function AskComposer({
       onSubmit={(e) => { e.preventDefault(); submit(); }}
     >
       <ReadOnlyNotice show={isReadOnly} className="mb-2" />
-      <AIQuotaHint quota={quota} keySource={keySource} className="mb-2" />
+      {/* Every turn runs on the Platform model, so it always draws on the org's AI calls. */}
+      <AIQuotaHint quota={quota} keySource="platform" className="mb-2" />
       <div className="flex items-end gap-2">
         <textarea
           ref={boxRef}

@@ -266,6 +266,26 @@ describe('internal contract callers are admitted by the mesh', () => {
   });
 });
 
+describe('the DECRYPTED org AI key is admitted to its contract callers only', () => {
+  // A grant a service has no use for is a grant a compromise of it can spend:
+  // the key read returns every tenant's BYOK key, so the mesh must refuse
+  // every workload the contract does not name, not merely admit those it does.
+  it.each(K8S_TARGETS)('%s: the waypoint refuses every non-caller, and the switch read stays open to ask-agent', (target) => {
+    const topo = topology(target);
+    const key = contracts().find((c) => c.id === 'platform.orgAIKey')!;
+    const access = contracts().find((c) => c.id === 'platform.orgAIAccess')!;
+    const port = String(topo.serviceOf.get('platform')!.spec.ports[0].targetPort ?? topo.serviceOf.get('platform')!.spec.ports[0].port);
+    const req = (c: Contract, sa: string): MeshRequest => ({ namespace: NS, method: c.method, path: concretePath(c.path), port, principal: principalOf(sa) });
+    const admitted = [...topo.serviceAccountOf.entries()]
+      .filter(([, sa]) => evaluate(waypointPolicies(topo, 'platform'), req(key, sa)).allowed)
+      .map(([name]) => name)
+      .sort();
+    expect(admitted).toEqual([...key.callers].sort());
+    expect(key.callers).not.toContain('ask-agent');
+    expect(evaluate(waypointPolicies(topo, 'platform'), req(access, 'ask-agent')).allowed).toBe(true);
+  });
+});
+
 describe('the evaluator catches what it is meant to (self-check against mutated policies)', () => {
   const target = 'deploy/local/minikube';
   /** The gaps the mutation ADDS (the real tree's own gaps are the suite above's business). */

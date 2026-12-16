@@ -58,9 +58,9 @@ export function mountRoutes(app: Express, { quotaService, bedrockProxy }: AskRou
   // `apiCallsQuota` meters each 2xx and arms an apiCalls check that runs right
   // after requireAuth (docs/quotas.md): an Ask costs ONE apiCall on top of the
   // aiCalls reservation each handler makes for the LLM spend itself. Mounted
-  // ONCE ahead of both routers so no route meters twice. `GET /providers` and
-  // `GET /availability` are QUOTA_EXEMPT_ROUTES (api-core): the panel reads them
-  // on every open, so they are neither billed nor refused.
+  // ONCE ahead of both routers so no route meters twice. `GET /availability`
+  // is a QUOTA_EXEMPT_ROUTE (api-core): the panel reads it on every open, so it
+  // is neither billed nor refused.
   app.use('/ask-agent', ...apiCallsQuota(quotaService));
   app.use(
     '/ask-agent',

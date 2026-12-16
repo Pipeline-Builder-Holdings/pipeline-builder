@@ -152,20 +152,15 @@ export function createTools(deps: AgentToolDeps): ToolSet {
   };
 
   /**
-   * The provider/model the turn resolved, plus the caller's OWN key when they
-   * supplied one (and its `providerRegion`, for an Amazon Bedrock key), added to a
-   * delegated generator's body. `apiKey` / `providerRegion` are the generators'
-   * existing bring-your-own fields (`AIGenerateBodySchema`): they travel
-   * out-of-band exactly like `repoToken` — set here from the request, never from
-   * model output, never in the model's context — so a delegated draft is billed to
-   * the same key, in the same region, as the turn that asked for it.
+   * The provider/model the turn resolved — the Platform model — named in a
+   * delegated generator's body. Naming it is what keeps a delegated draft on the
+   * Platform model: a generator asked for no provider could not fall back to an
+   * org key either, but this way its window refusal (503
+   * `PLATFORM_MODEL_SCHEDULED_OFF`) says exactly why. No key is ever sent.
    */
   const generationBody = (base: Record<string, unknown>): Record<string, unknown> => {
     const current = selection();
-    const body: Record<string, unknown> = { ...base, provider: current.provider, model: current.modelId };
-    if (defaults.apiKey) body.apiKey = defaults.apiKey;
-    if (defaults.providerRegion) body.providerRegion = defaults.providerRegion;
-    return body;
+    return { ...base, provider: current.provider, model: current.modelId };
   };
 
   /**

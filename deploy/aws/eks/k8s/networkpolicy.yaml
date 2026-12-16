@@ -1647,8 +1647,9 @@ spec:
 
 ---
 # =============================================================================
-# Ask External Egress — hosted AI providers (Anthropic, OpenAI, Google, xAI,
-# Bedrock) over 443, plus the EKS Pod Identity agent (169.254.170.23:80), which
+# Ask External Egress — Amazon Bedrock over 443 (Ask answers only with the
+# Platform model, and the Bedrock proxy relays it for message; no
+# organization's own key is ever used here), plus the EKS Pod Identity agent (169.254.170.23:80), which
 #   hands the pod its ServiceAccount's Bedrock role (bin/bedrock-grant.sh).
 # =============================================================================
 apiVersion: networking.k8s.io/v1
