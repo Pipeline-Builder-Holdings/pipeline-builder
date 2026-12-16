@@ -17,11 +17,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BookOpen } from 'lucide-react';
 // The backend's own chunker is the reference, so the two slug algorithms
-// cannot drift apart silently. Loaded from the package's BUILD output, untyped:
-// importing its source would pull it into the frontend's typecheck (outside its
-// rootDir, under different strictness flags).
+// cannot drift apart silently. Loaded from its SOURCE through jest's transform
+// (grounding.ts imports nothing), untyped: an `import` would pull it into the
+// frontend's typecheck (outside its rootDir, under different strictness flags).
+// The package's ESM build output cannot be `require`d by jest.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { chunkMarkdown } = require('../../packages/ai-core/lib/grounding.js') as {
+const { chunkMarkdown } = require('../../packages/ai-core/src/grounding.ts') as {
   chunkMarkdown: (markdown: string, meta: { id: string }) => Array<{ id: string; anchor?: string }>;
 };
 import { HelpAccordionTopic } from '../src/components/help/HelpAccordionTopic';

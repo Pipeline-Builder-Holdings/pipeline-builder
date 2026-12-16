@@ -21,7 +21,7 @@ jest.unstable_mockModule('@aws-sdk/credential-providers', () => ({ fromNodeProvi
 
 const { platformBedrockSignedFetch } = await import('../src/platform-bedrock-signed-fetch.js');
 
-const KEY = { accessKeyId: 'AKID' + 'EXAMPLE', secretAccessKey: 'wJalrXUtnFEMI/K7MDENG+bPxRfiCY' + 'EXAMPLEKEY', sessionToken: 't'.repeat(24) };
+const KEY = { accessKeyId: 'AKID' + 'EXAMPLE', secretAccessKey: 'k'.repeat(40), sessionToken: 't'.repeat(24) };
 const PROFILE_ARN = 'arn:aws:bedrock:eu-west-1:123456789012:inference-profile/eu.anthropic.claude-sonnet-5-5';
 const URL_OF = (id: string, op = 'converse') => `https://bedrock-runtime.eu-west-1.amazonaws.com/model/${encodeURIComponent(id)}/${op}`;
 
