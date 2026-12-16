@@ -645,20 +645,25 @@ describe('POST /quotas/:orgId/increment', () => {
   it('an AI DRAFT OUTCOME counts one (org, feature, outcome) and moves no counter — no user id is read or stored', async () => {
     const req = mockReq({
       params: { orgId: 'team-a' },
-      body: { quotaType: 'aiCalls', draftOutcome: { feature: 'pipeline-generate', outcome: 'edited_accepted' } },
+      body: { quotaType: 'aiCalls', draftOutcome: { feature: 'pipeline-generate', outcome: 'edited_accepted', outcomeId: 'f'.repeat(64) } },
       user: { organizationId: 'team-a', sub: 'u-should-not-be-stored' },
     });
     const res = mockRes();
     await handler(req, res);
     expect(mockFindOneAndUpdate).not.toHaveBeenCalled();
     expect(mockRecordUsageEvent).not.toHaveBeenCalled();
-    expect(mockRecordDraftOutcome).toHaveBeenCalledWith({ orgId: 'team-a', rootOrgId: 'team-a', feature: 'pipeline-generate', outcome: 'edited_accepted' });
+    expect(mockRecordDraftOutcome).toHaveBeenCalledWith({ orgId: 'team-a', rootOrgId: 'team-a', feature: 'pipeline-generate', outcome: 'edited_accepted', outcomeId: 'f'.repeat(64) });
     expect(JSON.stringify(mockRecordDraftOutcome.mock.calls)).not.toContain('u-should-not-be-stored');
     expect(mockSendSuccess).toHaveBeenCalledWith(res, 200, { recorded: true }, 'Draft outcome recorded');
   });
 
   it('a draft outcome outside the bounded catalogs is a 400', async () => {
-    for (const draftOutcome of [{ feature: 'pipeline-generate', outcome: 'loved_it' }, { feature: 'ask', outcome: 'accepted' }, { feature: 'pipeline-generate' }]) {
+    const outcomeId = 'f'.repeat(64);
+    for (const draftOutcome of [
+      { feature: 'pipeline-generate', outcome: 'loved_it', outcomeId }, { feature: 'ask', outcome: 'accepted', outcomeId }, { feature: 'pipeline-generate', outcomeId },
+      // The dedup key is required, and is a hash, never a raw draft id.
+      { feature: 'pipeline-generate', outcome: 'accepted' }, { feature: 'pipeline-generate', outcome: 'accepted', outcomeId: 'Z'.repeat(32) },
+    ]) {
       const res = mockRes();
       await handler(mockReq({ params: { orgId: 'org-123' }, body: { quotaType: 'aiCalls', draftOutcome }, user: { organizationId: 'org-123' } }), res);
       expect(mockSendError).toHaveBeenCalledWith(res, 400, expect.any(String), 'VALIDATION_ERROR');

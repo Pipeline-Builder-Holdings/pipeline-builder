@@ -266,23 +266,30 @@ describe('internal contract callers are admitted by the mesh', () => {
   });
 });
 
-describe('the DECRYPTED org AI key is admitted to its contract callers only', () => {
+describe('the org\'s AI provider list and DECRYPTED key are admitted to their contract callers only', () => {
   // A grant a service has no use for is a grant a compromise of it can spend:
-  // the key read returns every tenant's BYOK key, so the mesh must refuse
-  // every workload the contract does not name, not merely admit those it does.
-  it.each(K8S_TARGETS)('%s: the waypoint refuses every non-caller, and the switch read stays open to ask-agent', (target) => {
+  // the key read returns every tenant's BYOK key, and the access read which
+  // providers each tenant holds keys for, so the mesh must refuse every
+  // workload the contract does not name, not merely admit those it does.
+  // ask-agent and message honour the org's AI switch and need nothing else:
+  // they read the switch alone.
+  it.each(K8S_TARGETS)('%s: the waypoint refuses every non-caller; ask-agent and message read the switch only', (target) => {
     const topo = topology(target);
-    const key = contracts().find((c) => c.id === 'platform.orgAIKey')!;
-    const access = contracts().find((c) => c.id === 'platform.orgAIAccess')!;
+    const byId = (id: string) => contracts().find((c) => c.id === id)!;
     const port = String(topo.serviceOf.get('platform')!.spec.ports[0].targetPort ?? topo.serviceOf.get('platform')!.spec.ports[0].port);
     const req = (c: Contract, sa: string): MeshRequest => ({ namespace: NS, method: c.method, path: concretePath(c.path), port, principal: principalOf(sa) });
-    const admitted = [...topo.serviceAccountOf.entries()]
-      .filter(([, sa]) => evaluate(waypointPolicies(topo, 'platform'), req(key, sa)).allowed)
+    const admitted = (c: Contract) => [...topo.serviceAccountOf.entries()]
+      .filter(([, sa]) => evaluate(waypointPolicies(topo, 'platform'), req(c, sa)).allowed)
       .map(([name]) => name)
       .sort();
-    expect(admitted).toEqual([...key.callers].sort());
-    expect(key.callers).not.toContain('ask-agent');
-    expect(evaluate(waypointPolicies(topo, 'platform'), req(access, 'ask-agent')).allowed).toBe(true);
+    for (const id of ['platform.orgAIKey', 'platform.orgAIAccess', 'platform.orgAISwitch']) {
+      expect([id, admitted(byId(id))]).toEqual([id, [...byId(id).callers].sort()]);
+    }
+    for (const reader of ['ask-agent', 'message']) {
+      expect(byId('platform.orgAIKey').callers).not.toContain(reader);
+      expect(byId('platform.orgAIAccess').callers).not.toContain(reader);
+      expect(byId('platform.orgAISwitch').callers).toContain(reader);
+    }
   });
 });
 

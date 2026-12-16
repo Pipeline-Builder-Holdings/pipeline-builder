@@ -524,7 +524,8 @@ Dropping a `gateWhen`, or weakening what it wraps, changes these rows like any o
 | ops-center | GET | `/dashboards/:id` | `any(dashboards:read)` |
 | ops-center | POST | `/dashboards/:id/clone` | `any(dashboards:write)` |
 | ops-center | GET | `/dashboards/deleted` | `any(dashboards:read)` |
-| platform | GET | `/internal/ai/access/:orgId` | `service-principal + internal(ask-agent,message,pipeline,plugin,reporting)` |
+| platform | GET | `/internal/ai/switch/:orgId` | `service-principal + internal(ask-agent,message,pipeline,plugin,reporting)` |
+| platform | GET | `/internal/ai/access/:orgId` | `service-principal + internal(pipeline,plugin,reporting)` |
 | platform | GET | `/internal/ai/keys/:orgId/:provider` | `service-principal + internal(pipeline,plugin,reporting)` |
 | platform | GET | `/internal/ecosystem/approvers` | `service-principal + internal(plugin)` |
 | platform | GET | `/internal/ecosystem/publisher-eligibility/:orgId` | `service-principal + internal(plugin)` |

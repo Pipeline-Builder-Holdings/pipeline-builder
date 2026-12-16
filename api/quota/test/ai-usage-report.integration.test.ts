@@ -19,7 +19,7 @@ const suite = integrationSuite();
 suite('AI usage report (real Mongo)', () => {
   let mongod: { getUri: () => string; stop: () => Promise<boolean> };
   /* eslint-disable @typescript-eslint/no-explicit-any */
-  let mongoose: any, UsageBucket: any, AiDraftOutcomeBucket: any, Organization: any;
+  let mongoose: any, UsageBucket: any, AiDraftOutcomeBucket: any, AiDraftOutcomeReceipt: any, Organization: any;
   let report: any;
   let ledger: any;
   /* eslint-enable @typescript-eslint/no-explicit-any */
@@ -31,9 +31,9 @@ suite('AI usage report (real Mongo)', () => {
     process.env.MONGODB_URI = mongod.getUri();
     await mongoose.connect(mongod.getUri());
     ({ UsageBucket } = await import('../src/models/usage-bucket.js'));
-    ({ AiDraftOutcomeBucket } = await import('../src/models/ai-draft-outcome.js'));
+    ({ AiDraftOutcomeBucket, AiDraftOutcomeReceipt } = await import('../src/models/ai-draft-outcome.js'));
     ({ Organization } = await import('../src/models/organization.js'));
-    await Promise.all([UsageBucket.init(), AiDraftOutcomeBucket.init()]);
+    await Promise.all([UsageBucket.init(), AiDraftOutcomeBucket.init(), AiDraftOutcomeReceipt.init()]);
     report = await import('../src/services/ai-usage-report.js');
     ledger = await import('../src/services/usage-ledger.js');
   }, 180_000);
@@ -44,7 +44,7 @@ suite('AI usage report (real Mongo)', () => {
   });
 
   beforeEach(async () => {
-    await Promise.all([UsageBucket.deleteMany({}), AiDraftOutcomeBucket.deleteMany({}), Organization.collection.deleteMany({})]);
+    await Promise.all([UsageBucket.deleteMany({}), AiDraftOutcomeBucket.deleteMany({}), AiDraftOutcomeReceipt.deleteMany({}), Organization.collection.deleteMany({})]);
   });
 
   /** One aiCalls bucket row as the ledger writes it. */
@@ -139,10 +139,12 @@ suite('AI usage report (real Mongo)', () => {
   });
 
   it('acceptance: outcomes recorded through recordDraftOutcome join per bucket and feature; acceptanceSince marks the first', async () => {
-    await report.recordDraftOutcome({ orgId: 'root', rootOrgId: 'root', feature: 'pipeline-generate', outcome: 'accepted' });
-    await report.recordDraftOutcome({ orgId: 'root', rootOrgId: 'root', feature: 'pipeline-generate', outcome: 'accepted' });
-    await report.recordDraftOutcome({ orgId: 'root', rootOrgId: 'root', feature: 'pipeline-generate', outcome: 'discarded' });
-    await report.recordDraftOutcome({ orgId: 'root', rootOrgId: 'root', feature: 'agent', outcome: 'edited_accepted' });
+    await report.recordDraftOutcome({ orgId: 'root', rootOrgId: 'root', feature: 'pipeline-generate', outcome: 'accepted', outcomeId: '1'.repeat(64) });
+    await report.recordDraftOutcome({ orgId: 'root', rootOrgId: 'root', feature: 'pipeline-generate', outcome: 'accepted', outcomeId: '2'.repeat(64) });
+    await report.recordDraftOutcome({ orgId: 'root', rootOrgId: 'root', feature: 'pipeline-generate', outcome: 'discarded', outcomeId: '3'.repeat(64) });
+    await report.recordDraftOutcome({ orgId: 'root', rootOrgId: 'root', feature: 'agent', outcome: 'edited_accepted', outcomeId: '4'.repeat(64) });
+    // The same outcome sent again (a retried forward) is not counted twice.
+    expect(await report.recordDraftOutcome({ orgId: 'root', rootOrgId: 'root', feature: 'agent', outcome: 'edited_accepted', outcomeId: '4'.repeat(64) })).toBe(false);
     // One bucket document per (org, hour, feature, outcome): the counter, not a row per event.
     expect(await AiDraftOutcomeBucket.countDocuments({})).toBe(3);
     const stored = await AiDraftOutcomeBucket.collection.findOne({ outcome: 'accepted' });

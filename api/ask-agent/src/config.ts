@@ -3,9 +3,21 @@
 
 import { join } from 'node:path';
 import { envBoolExact, envInt, MAX_TIMER_MS, envStr } from '@pipeline-builder/api-core';
+import { CoreConstants } from '@pipeline-builder/pipeline-core';
 
 /** This service's identity: its service tokens, its quota reservations and its `wireServiceSecurity` name. */
 export const SERVICE_NAME = 'ask-agent';
+
+/**
+ * ask-agent's shutdown budget (runServer's force-exit), ms: its longest request
+ * plus 10 s. An agent turn or a how-to stream runs up to SSE_STREAM_TIMEOUT_MS
+ * (a proxied `converse` up to AI_ROUTE_TIMEOUT_MS, shorter), so the fleet-wide
+ * 15 s SHUTDOWN_TIMEOUT_MS would cut live answers on every rollout, scale-down
+ * and node recycle, after their aiCalls slot was already spent. The pod's
+ * terminationGracePeriodSeconds (and compose's stop_grace_period) sit above it
+ * (test/deploy-contracts holds the three in order).
+ */
+export const ASK_AGENT_SHUTDOWN_TIMEOUT_MS = CoreConstants.SSE_STREAM_TIMEOUT_MS + 10_000;
 
 /**
  * The Ask service's env-tunable settings, in one place.
@@ -48,6 +60,15 @@ interface AppConfig {
     /** Model steps (tool-calling rounds) one agent turn may take. */
     maxAgentSteps: number;
   };
+  bedrockProxy: {
+    /**
+     * Proxied Bedrock calls one caller (message, plugin) may have in flight at
+     * once; the next is answered 429 with `Retry-After: 1`. Bounds the spend and
+     * the buffered request bodies a looping or compromised caller can push
+     * through this pod, which also serves Ask.
+     */
+    maxInFlightPerCaller: number;
+  };
   /** Directory the how-to grounding corpus is loaded from. */
   docsDir: string;
 }
@@ -70,6 +91,9 @@ export const config: AppConfig = {
     maxOutputTokens: envInt('ASK_MAX_OUTPUT_TOKENS', 2048, { min: 64 }),
     maxTurnGenerations: envInt('ASK_MAX_TURN_GENERATIONS', 2, { min: 1, max: 10 }),
     maxAgentSteps: envInt('ASK_AGENT_MAX_STEPS', 6, { min: 1, max: 20 }),
+  },
+  bedrockProxy: {
+    maxInFlightPerCaller: envInt('BEDROCK_PROXY_MAX_IN_FLIGHT_PER_CALLER', 16, { min: 1 }),
   },
   docsDir: envStr('ASK_DOCS_DIR', join(process.cwd(), 'docs')),
 };

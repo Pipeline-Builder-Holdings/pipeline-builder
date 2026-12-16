@@ -85,22 +85,21 @@ describe('commitProposal — partial apply', () => {
 describe('useProposalActions — retry after a partial apply', () => {
   it('remembers the applied surfaces on the message and the retry succeeds', async () => {
     const { result } = renderHook(() => {
-      const [messages, setMessages] = useState<ChatMessage[]>([{ role: 'assistant', content: 'x', proposal: ORG_SETTINGS }]);
+      const [messages, setMessages] = useState<ChatMessage[]>([{ role: 'assistant', content: 'x', proposals: [{ proposal: ORG_SETTINGS }] }]);
       const actions = useProposalActions({
         messages, setMessages, can: () => true, isReadOnly: false,
-        draftOutcome: { accepted: jest.fn(), discarded: jest.fn() } as never,
-        pendingDraftIndex: { current: null },
+        draftOutcomes: { accepted: jest.fn(), discarded: jest.fn() } as never,
       });
       return { messages, ...actions };
     });
 
-    await act(async () => { await result.current.commitProposal(0); });
-    expect(result.current.messages[0]).toMatchObject({ proposalStatus: 'error', proposalApplied: ['pluginSecurityNotifications'] });
+    await act(async () => { await result.current.commitProposal(0, 0); });
+    expect(result.current.messages[0]!.proposals![0]).toMatchObject({ status: 'error', applied: ['pluginSecurityNotifications'] });
 
     pluginSecurityReads(false);
     updateComplianceNotificationPreference.mockResolvedValue({ success: true });
-    await act(async () => { await result.current.commitProposal(0); });
-    expect(result.current.messages[0]!.proposalStatus).toBe('created');
+    await act(async () => { await result.current.commitProposal(0, 0); });
+    expect(result.current.messages[0]!.proposals![0]!.status).toBe('created');
     expect(updatePluginSecurityNotifications).toHaveBeenCalledTimes(1);
   });
 });
@@ -112,26 +111,23 @@ describe('useProposalActions — the transcript changes under a commit in flight
     updateComplianceNotificationPreference.mockReset();
     updateComplianceNotificationPreference.mockResolvedValue({ success: true });
     const accepted = jest.fn();
-    const pendingDraftIndex = { current: 0 as number | null };
     const OTHER: Proposal = { ...ORG_SETTINGS, id: 'org-2' };
     const { result } = renderHook(() => {
-      const [messages, setMessages] = useState<ChatMessage[]>([{ role: 'assistant', content: 'x', proposal: ORG_SETTINGS }]);
+      const [messages, setMessages] = useState<ChatMessage[]>([{ role: 'assistant', content: 'x', proposals: [{ proposal: ORG_SETTINGS }] }]);
       const actions = useProposalActions({
         messages, setMessages, can: () => true, isReadOnly: false,
-        draftOutcome: { accepted, discarded: jest.fn() } as never,
-        pendingDraftIndex,
+        draftOutcomes: { accepted, discarded: jest.fn() } as never,
       });
       return { messages, setMessages, ...actions };
     });
 
     let commit: Promise<void> = Promise.resolve();
-    act(() => { commit = result.current.commitProposal(0); });
+    act(() => { commit = result.current.commitProposal(0, 0); });
     // Clear, and a new answer with a NEW proposal lands at index 0 before the write returns.
-    act(() => { result.current.setMessages([{ role: 'assistant', content: 'y', proposal: OTHER }]); });
-    pendingDraftIndex.current = 0;
+    act(() => { result.current.setMessages([{ role: 'assistant', content: 'y', proposals: [{ proposal: OTHER }] }]); });
     await act(async () => { await new Promise((r) => setTimeout(r, 0)); release(); await commit; });
 
-    expect(result.current.messages[0]!.proposalStatus).toBeUndefined();
+    expect(result.current.messages[0]!.proposals![0]!.status).toBeUndefined();
     expect(accepted).not.toHaveBeenCalled();
   });
 });

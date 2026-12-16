@@ -84,3 +84,30 @@ describe('ASK_AGENT_ENABLED', () => {
     resetEnvProblems();
   });
 });
+
+describe('the shutdown budget covers the longest Ask request', () => {
+  it('is SSE_STREAM_TIMEOUT_MS + 10 s (an agent turn or how-to stream runs up to SSE_STREAM_TIMEOUT_MS)', async () => {
+    jest.resetModules();
+    const { ASK_AGENT_SHUTDOWN_TIMEOUT_MS } = await import('../src/config.js');
+    const { CoreConstants } = await import('@pipeline-builder/pipeline-core');
+    expect(ASK_AGENT_SHUTDOWN_TIMEOUT_MS).toBe(CoreConstants.SSE_STREAM_TIMEOUT_MS + 10_000);
+  });
+
+  it('index.ts hands it to runServer (not the fleet-wide 15 s SHUTDOWN_TIMEOUT_MS default)', async () => {
+    const { readFileSync } = await import('node:fs');
+    const src = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8');
+    expect(src).toMatch(/runServer\(app, \{[^}]*shutdownTimeoutMs: ASK_AGENT_SHUTDOWN_TIMEOUT_MS/);
+  });
+});
+
+describe('BEDROCK_PROXY_MAX_IN_FLIGHT_PER_CALLER', () => {
+  afterEach(() => { delete process.env.BEDROCK_PROXY_MAX_IN_FLIGHT_PER_CALLER; });
+
+  it('defaults to 16, is read from the env and never drops below 1', async () => {
+    expect((await freshConfig()).bedrockProxy.maxInFlightPerCaller).toBe(16);
+    process.env.BEDROCK_PROXY_MAX_IN_FLIGHT_PER_CALLER = '4';
+    expect((await freshConfig()).bedrockProxy.maxInFlightPerCaller).toBe(4);
+    process.env.BEDROCK_PROXY_MAX_IN_FLIGHT_PER_CALLER = '0';
+    expect((await freshConfig()).bedrockProxy.maxInFlightPerCaller).toBe(1);
+  });
+});

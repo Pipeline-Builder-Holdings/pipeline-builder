@@ -18,7 +18,7 @@
 
 import { aiCallSettings, asPromptData, asPromptDataBlock, Output, outputFailure, streamText, tokenUsage, tool } from '@pipeline-builder/ai-core';
 import type { AITokenUsage, ToolSet } from '@pipeline-builder/ai-core';
-import { AIGenerateBodySchema, AIGenerateFromUrlBodySchema, InstantiateTemplateSchema, PipelineTemplateCreateSchema } from '@pipeline-builder/api-core';
+import { AIGenerateBodySchema, AIGenerateFromUrlBodySchema, ErrorCode, InstantiateTemplateSchema, PipelineTemplateCreateSchema } from '@pipeline-builder/api-core';
 import { validateTemplateDraft } from '@pipeline-builder/pipeline-core';
 import { z } from 'zod';
 
@@ -27,7 +27,7 @@ import { DownstreamError } from '../downstream-error.js';
 import type { ServiceClient } from '../internal-http.js';
 import { ASK_MAX_TURN_GENERATIONS } from '../model.js';
 import { ASK_PROVENANCE, declined, type DeclinedProposal, type ProposalKind } from '../proposals.js';
-import type { AgentToolDeps, AiToolCharge } from '../tool-deps.js';
+import type { AgentToolDeps, AiToolCharge, DelegatedSettlement } from '../tool-deps.js';
 import { ResourceId } from '../tool-deps.js';
 import { AI_QUOTA_EXHAUSTED, asArray, asRecord, CATALOG_DESCRIPTION_CHARS, CATALOG_PAGE, ListFilter, listPage, listQuery, peerRefusal, schemaProblems, unwrap } from '../tool-helpers.js';
 
@@ -61,6 +61,8 @@ interface Generated {
   description?: string;
   keywords?: string[];
   analysis?: unknown;
+  /** The template instantiate route's graded plugin findings, when it returned any. */
+  pluginWarnings?: unknown[];
 }
 
 /**
@@ -119,6 +121,19 @@ export function createTools(deps: AgentToolDeps): ToolSet {
   };
 
   /**
+   * Whether a failed delegated call is one its peer KEPT the slot for: the model
+   * answered unusably (502 `AI_OUTPUT_INVALID`), or the request was sent and then
+   * cut off — our timeout (internal-http's status-only `-> timeout`) or the
+   * turn's own end (its signal aborted). A peer's refusal before generating is
+   * not (see `DelegatedSettlement`).
+   */
+  const keptSettlement = (err: unknown): DelegatedSettlement | undefined => {
+    if (err instanceof DownstreamError) return err.status === 502 && err.code === ErrorCode.AI_OUTPUT_INVALID ? 'unusable' : undefined;
+    if (abortSignal?.aborted) return 'cut-off';
+    return err instanceof Error && / -> timeout$/.test(err.message) ? 'cut-off' : undefined;
+  };
+
+  /**
    * Run one DELEGATED generation (a peer's `/generate` route, which reserves its
    * own `aiCalls` slot). Claims the turn's generation budget first, uses the
    * generation timeout, and turns a peer's 429 into the same declined draft an
@@ -142,9 +157,11 @@ export function createTools(deps: AgentToolDeps): ToolSet {
       const left = timeLeft();
       const timeoutMs = left !== undefined && generationTimeoutMs !== undefined ? Math.max(1, Math.min(generationTimeoutMs, left)) : undefined;
       const data = unwrap<Generated>(await client.post(path, body, { generation: true, ...(timeoutMs !== undefined ? { timeoutMs } : {}) })) ?? {};
-      generations.delegated(toolName);
+      generations.delegated(toolName, 'answered');
       return { data };
     } catch (err) {
+      const kept = keptSettlement(err);
+      if (kept) generations.delegated(toolName, kept);
       const declinedDraft = refused(kind, err, opts);
       if (declinedDraft) return { declined: declinedDraft };
       throw err;
@@ -176,6 +193,7 @@ export function createTools(deps: AgentToolDeps): ToolSet {
     props: data.props,
     description: data.description,
     ...extra,
+    ...(Array.isArray(data.pluginWarnings) && data.pluginWarnings.length > 0 ? { pluginWarnings: data.pluginWarnings } : {}),
     compliance: await checkDraft(deps, 'pipeline', await pipelineAttributes(deps, data.props)),
     validation: await checkPipelineDraft(deps, data.props, data.description),
     refusedFields: [],

@@ -11,14 +11,17 @@ const HISTORY_MAX_TURN_CHARS = 8000;
 const HISTORY_MAX_TOTAL_CHARS = 32_000;
 
 /**
- * The most recent turns that fit the service's bounds: each turn capped at its
- * per-turn length, then the newest turns kept while they fit the count and the
- * total. Older context is what a long conversation can afford to lose.
+ * The most recent turns that fit the service's bounds: empty turns dropped
+ * (the service refuses one, so a single empty turn made every later question
+ * a 400), each turn capped at its per-turn length, then the newest turns kept
+ * while they fit the count and the total. Older context is what a long
+ * conversation can afford to lose.
  */
 export function boundAskHistory(history: readonly AskTurn[]): AskTurn[] {
   const kept: AskTurn[] = [];
   let total = 0;
   for (const turn of [...history].reverse()) {
+    if (!turn.content.trim()) continue;
     if (kept.length >= HISTORY_MAX_TURNS) break;
     const content = turn.content.length > HISTORY_MAX_TURN_CHARS ? turn.content.slice(0, HISTORY_MAX_TURN_CHARS) : turn.content;
     if (total + content.length > HISTORY_MAX_TOTAL_CHARS) break;

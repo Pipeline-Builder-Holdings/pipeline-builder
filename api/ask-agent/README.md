@@ -43,7 +43,8 @@ Nginx routes the browser's `/api/ask-agent/*` here. The internal Bedrock proxy i
 | `ASK_RATE_LIMIT_PER_MIN` | Per-org cap on the three question routes (one shared bucket) | `30` |
 | `ASK_AVAILABILITY_RATE_LIMIT_PER_MIN` | Per-user cap on `GET /ask-agent/availability` | `30` |
 | `ASK_DRAFT_OUTCOME_RATE_LIMIT_PER_MIN` | Per-user cap on `POST /ask-agent/draft-outcome` | `20` |
-| `ASK_DRAFT_OUTCOME_TIMEOUT_MS` | Timeout of the draft-outcome write to the quota service | `3000` |
+| `ASK_DRAFT_OUTCOME_TIMEOUT_MS` | Timeout of the draft-outcome write to the quota service (a failed write gives the draft id back and answers 503 with `Retry-After: 5`) | `3000` |
+| `BEDROCK_PROXY_MAX_IN_FLIGHT_PER_CALLER` | Most Bedrock proxy calls one caller service may hold open; past it 429 with `Retry-After: 1` | `16` |
 | `ASK_MAX_OUTPUT_TOKENS` | Output-token cap per model step | `2048` |
 | `ASK_AGENT_MAX_STEPS` | Model steps (tool-calling rounds) one agent turn may take (1-20) | `6` |
 | `ASK_MAX_TURN_GENERATIONS` | Charged generations one agent turn may start | `2` |

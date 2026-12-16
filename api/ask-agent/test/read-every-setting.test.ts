@@ -88,3 +88,28 @@ describe('readEveryAskAgentSetting: the Ask schedule needs an Ask that can answe
     expect(await problemsAfterRead()).toEqual([]);
   });
 });
+
+describe('readEveryAskAgentSetting: ask-agent never routes through its own Bedrock proxy', () => {
+  afterEach(() => { delete process.env.PLATFORM_MODEL_BEDROCK_PROXY_URL; });
+
+  it('records PLATFORM_MODEL_BEDROCK_PROXY_URL set on ask-agent (the proxy refuses caller ask-agent, so every Ask would fail)', async () => {
+    Object.assign(process.env, { PLATFORM_MODEL_ENABLED: 'true', PLATFORM_MODEL_BEDROCK_PROXY_URL: 'http://ask-agent:3000/internal/bedrock' });
+    jest.resetModules();
+    const { envProblems, resetEnvProblems } = await import('@pipeline-builder/api-core');
+    resetEnvProblems();
+    const { readEveryAskAgentSetting } = await import('../src/read-every-setting.js');
+    readEveryAskAgentSetting();
+    expect(envProblems().get('PLATFORM_MODEL_BEDROCK_PROXY_URL')).toEqual(expect.stringContaining('ask-agent'));
+    resetEnvProblems();
+  });
+
+  it('records nothing while it is unset', async () => {
+    process.env.PLATFORM_MODEL_ENABLED = 'true';
+    jest.resetModules();
+    const { envProblems, resetEnvProblems } = await import('@pipeline-builder/api-core');
+    resetEnvProblems();
+    const { readEveryAskAgentSetting } = await import('../src/read-every-setting.js');
+    readEveryAskAgentSetting();
+    expect(envProblems().has('PLATFORM_MODEL_BEDROCK_PROXY_URL')).toBe(false);
+  });
+});

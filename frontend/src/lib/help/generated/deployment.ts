@@ -1,6 +1,6 @@
 // GENERATED FROM docs/aws-deployment.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: ca0a60dfd5fbc8d0ba600f30157966d9a5b22bf669e62d8e38972f130355455f
+// SOURCE-SHA256: 1c726e34b336baf47bd25fc4ba048d29c490dd19388513c1f930df5f73f7c1ac
 // SPDX-License-Identifier: Apache-2.0
 import { Server } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -642,7 +642,7 @@ export const deploymentTopic: HelpTopic = {
               "PlatformModelEnabled",
               "No",
               "true",
-              "Whether the deployment runs the Platform model on Amazon Bedrock: true grants the instance role invoke on exactly BedrockProfiles; false leaves every AI request to name a provider and a key. bin/setup.sh --platform-model / --no-platform-model sets it; bootstrap.sh writes the choice to .env."
+              "Whether the deployment runs the Platform model on Amazon Bedrock: true grants ask-agent's and pipeline's workload roles (AskAgentAwsRole, PipelineAwsRole; never the instance role) invoke on exactly BedrockProfiles; false leaves every AI request to name a provider and a key. bin/setup.sh --platform-model / --no-platform-model sets it; bootstrap.sh writes the choice to .env."
             ],
             [
               "BedrockProfiles",
@@ -732,7 +732,7 @@ export const deploymentTopic: HelpTopic = {
               "SecretEncryptionPerOrgKms",
               "No",
               "false",
-              "Per-org KMS mode: each org's master wrapped under its own CMK (the instance role gets kms:Decrypt)"
+              "Per-org KMS mode: each org's master wrapped under its own CMK (the instance role and pipeline's PipelineAwsRole get kms:Decrypt)"
             ],
             [
               "EmailEnabled",
@@ -1016,7 +1016,8 @@ export const deploymentTopic: HelpTopic = {
             "Instance is always private — no public IP; the internet-facing ALB is the only public surface",
             "Instance SG: only the ALB SG → 30080 — no 0.0.0.0/0, no public SSH (port 22 closed; access via SSM Session Manager)",
             "TLS terminated at the ALB with an ACM cert (no private key on the box); HTTPS-only (TLS1.2+), 80→443 redirect at the ALB",
-            "IMDSv2 required (token-based metadata); encrypted gp3 EBS; automatic security updates (dnf-automatic)"
+            "IMDSv2 required (token-based metadata); encrypted gp3 EBS; automatic security updates (dnf-automatic)",
+            "The instance role stays on the host side of IMDS for ask-agent and pipeline: they call AWS as their own one-hour workload roles (AskAgentAwsRole, PipelineAwsRole), and their network policies do not reach 169.254.169.254; plugin never reaches it either"
           ]
         },
         {
@@ -1571,7 +1572,7 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "AI_BEDROCK_PROFILES and set PLATFORM_MODEL_MONTHLY_BUDGET_USD, then run setup (--from-phase 4 --to-phase 5 on a running cluster). Phase 5 (bin/bedrock-grant.sh) gives pipeline, plugin and ask-agent a Pod Identity role that may only bedrock:InvokeModel / bedrock:InvokeModelWithResponseStream on those profiles, and on the foundation models behind them only through them, so requests stay in the profile's geography. The profiles are resolved in .env's AWS_REGION. It creates the AWS Budget when the budget is set, removes it when unset, and shutdown.sh deletes it. With the model disabled, phase 5 revokes the grant. ec2: it is on by default at stack creation (bin/setup.sh, or --no-platform-model to turn it off; optionally --platform-model-budget <usd>). The template's InstanceRoleBedrockPolicy grants the instance role the same two statements, and PlatformModelBudget is the AWS Budget. ask-agent and pipeline take the role's credentials from the instance metadata service; plugin, which shares a network namespace with buildkitd running tenant RUN steps, never reaches it, so its Platform-model calls go through ask-agent's internal Bedrock proxy (PLATFORM_MODEL_BEDROCK_PROXY_URL, set by the deploy). message, every target: message holds no AWS credentials (no Pod Identity, no instance metadata, its AWS keys pinned empty), so its offers-sentiment calls always go through the same ask-agent proxy (PLATFORM_MODEL_BEDROCK_PROXY_URL in its own platform-model-message-env ConfigMap); the network policy and the mesh admit message → ask-agent on port 3000."
+          "content": "AI_BEDROCK_PROFILES and set PLATFORM_MODEL_MONTHLY_BUDGET_USD, then run setup (--from-phase 4 --to-phase 5 on a running cluster). Phase 5 (bin/bedrock-grant.sh) gives pipeline, plugin and ask-agent a Pod Identity role that may only bedrock:InvokeModel / bedrock:InvokeModelWithResponseStream on those profiles, and on the foundation models behind them only through them, so requests stay in the profile's geography. The profiles are resolved in .env's AWS_REGION. It creates the AWS Budget when the budget is set, removes it when unset, and shutdown.sh deletes it. With the model disabled, phase 5 revokes the grant. ec2: it is on by default at stack creation (bin/setup.sh, or --no-platform-model to turn it off; optionally --platform-model-budget <usd>). The template's WorkloadBedrockPolicy grants the same two statements to two workload roles, AskAgentAwsRole and PipelineAwsRole, never to the instance role; PlatformModelBudget is the AWS Budget. Neither ask-agent nor pipeline can reach the instance metadata service, which would hand them the WHOLE instance role (kms:Sign on the session-signing key, the admin-password secret). Instead the host, which holds the instance role, assumes each workload role for one hour and writes the credentials into the pod's ask-agent-aws-credentials / pipeline-aws-credentials Secret (bin/workload-credentials.sh: run by startup.sh before the apply, then every 30 minutes by pipeline-workload-credentials.timer). The pod reads them through AWS_CONFIG_FILE and credential_process, with AWS_EC2_METADATA_DISABLED=true. This is the shape eks gets from Pod Identity. bootstrap.sh writes the two role ARNs into .env (ASK_AGENT_AWS_ROLE_ARN, PIPELINE_AWS_ROLE_ARN). Check a refresh with systemctl list-timers pipeline-workload-credentials.timer and journalctl -u pipeline-workload-credentials.service. Plugin, which shares a network namespace with buildkitd running tenant RUN steps, has no role at all, so its Platform-model calls go through ask-agent's internal Bedrock proxy (PLATFORM_MODEL_BEDROCK_PROXY_URL, set by the deploy). platform, every target: platform reads PLATFORM_MODEL_ENABLED alone, by key from the same platform-model-env ConfigMap, because its /config offers Ask only while both ASK_AGENT_ENABLED and the Platform model are on; it holds no Bedrock grant. message, every target: message holds no AWS credentials (no Pod Identity, no instance metadata, its AWS keys pinned empty), so its offers-sentiment calls always go through the same ask-agent proxy (PLATFORM_MODEL_BEDROCK_PROXY_URL in its own platform-model-message-env ConfigMap); the network policy and the mesh admit message → ask-agent on port 3000."
         },
         {
           "type": "list",
@@ -1648,7 +1649,7 @@ export const deploymentTopic: HelpTopic = {
               "Karpenter-scaled EC2 nodes (Auto Mode)"
             ],
             [
-              "EC2 instance role (SES)",
+              "EC2 instance role (SES); ask-agent / pipeline workload roles via a host-refreshed Secret",
               "EKS Pod Identity association"
             ],
             [

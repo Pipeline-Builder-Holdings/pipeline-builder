@@ -1,6 +1,6 @@
 // GENERATED FROM docs/environment-variables.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: de97e4bf614c7df2b22bd0890562e19310cef863ead56060c5bbcfb281cfa39e
+// SOURCE-SHA256: ef41a6a364aa9911a70d4dedec15f338f1216758cd1b2a39db68ac75dfe94166
 // SPDX-License-Identifier: Apache-2.0
 import { FileCode } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -3629,7 +3629,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "ASK_AGENT_SERVICE_HOST",
               "in-cluster FQDN",
-              "Where nginx proxies /api/ask-agent. Unlike the pairs above — which the api-core service clients read so one service can call another — no api-core client calls Ask: the browser reaches it through nginx, and message (every target) and plugin (aws/ec2) call its Bedrock proxy directly at PLATFORM_MODEL_BEDROCK_PROXY_URL, which the deploy sets and these two do not change. So they are honoured by nginx only, rendered by pb_nginx_config into the upstream pb_ask_agent block nginx.conf includes. Unset = the address that used to be hard-coded, so leaving it alone changes nothing. Kubernetes targets only; on docker the host is the compose service name, fixed by the compose file."
+              "Where nginx proxies /api/ask-agent. Unlike the pairs above — which the api-core service clients read so one service can call another — no api-core client calls Ask: the browser reaches it through nginx, and message (every target) and plugin (aws/ec2) call its Bedrock proxy at PLATFORM_MODEL_BEDROCK_PROXY_URL, which the deploy (deploy/bin/platform-model.sh) builds from these same two keys. So they are honoured by nginx, rendered by pb_nginx_config into the upstream pb_ask_agent block nginx.conf includes, and by the proxy URL; both refuse a host that is not a bare hostname and a port outside 1-65535. Unset = ask-agent.<namespace>.svc.cluster.local:3000. Kubernetes targets only; on docker the host is the compose service name, fixed by the compose file."
             ],
             [
               "ASK_AGENT_SERVICE_PORT",
@@ -5470,7 +5470,7 @@ export const envVariablesTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "The Platform model's settings reach pipeline, plugin, ask-agent and message only: the deploy keeps them out of the shared app-env. message uses the Platform model for one thing, the offers sentiment read. It sends masked support-ticket text to the Platform model, metered as ai_requests_total with route=\"offers-sentiment\" and key_source=\"platform\", and charges no customer. Turn it off with OFFERS_SENTIMENT_ENABLED=false. reporting never uses the Platform model. Report summaries are drafted on the organization's saved key for the provider the report names (provider on a manual draft, the definition's aiProvider on a scheduled run), with that provider's catalog default model. They are refused with no_ai_provider when none is named and with no_org_key when its key is gone."
+          "content": "The Platform model's settings reach pipeline, plugin, ask-agent and message only: the deploy keeps them out of the shared app-env. platform also reads PLATFORM_MODEL_ENABLED alone (from the same platform-model-env ConfigMap key on Kubernetes, the same ${PLATFORM_MODEL_ENABLED:-false} on docker), so its /config hides Ask on a deployment without the Platform model; it gets no other Platform-model setting and no Bedrock role. message uses the Platform model for one thing, the offers sentiment read. It sends masked support-ticket text to the Platform model, metered as ai_requests_total with route=\"offers-sentiment\" and key_source=\"platform\", and charges no customer. Turn it off with OFFERS_SENTIMENT_ENABLED=false. reporting never uses the Platform model. Report summaries are drafted on the organization's saved key for the provider the report names (provider on a manual draft, the definition's aiProvider on a scheduled run), with that provider's catalog default model. They are refused with no_ai_provider when none is named and with no_org_key when its key is gone."
         },
         {
           "type": "table",
@@ -5483,17 +5483,22 @@ export const envVariablesTopic: HelpTopic = {
             [
               "PLATFORM_MODEL_ENABLED",
               "true in every .env.example",
-              "Whether the deployment runs the Platform model: provider platform-bedrock, on the deployment's AWS role through the standard credential chain (Pod Identity, IRSA, the EC2 instance profile, SSO, static env keys), in AWS_REGION (which it requires), on the AI_BEDROCK_PROFILES profiles. Must be exactly true or false; any other value refuses the boot. The deploy requires it in .env. On docker and minikube, true needs AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and AWS_REGION in .env, and those credentials must allow bedrock:InvokeModel* on the profiles themselves; setup.sh stops with one message naming them until they are set, or until you set PLATFORM_MODEL_ENABLED=false to run without the Platform model. false means every AI request must name a provider and a key (409 AI_PROVIDER_REQUIRED otherwise)."
+              "Whether the deployment runs the Platform model: provider platform-bedrock, on the deployment's AWS role through the standard credential chain (Pod Identity on aws/eks; on aws/ec2 ask-agent's and pipeline's own workload roles, read from a mounted credential file, never the instance role; static env keys locally), in AWS_REGION (which it requires), on the AI_BEDROCK_PROFILES profiles. Must be exactly true or false; any other value refuses the boot. The deploy requires it in .env. platform reads it too (unset there means false): /config's askAgentEnabled is ASK_AGENT_ENABLED && PLATFORM_MODEL_ENABLED. On docker and minikube, true needs AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and AWS_REGION in .env, and those credentials must allow bedrock:InvokeModel* on the profiles themselves; setup.sh stops with one message naming them until they are set, or until you set PLATFORM_MODEL_ENABLED=false to run without the Platform model. false means every AI request must name a provider and a key (409 AI_PROVIDER_REQUIRED otherwise)."
             ],
             [
               "AI_BEDROCK_PROFILES",
               "Haiku 5.5 and Sonnet 5.5 of AWS_REGION's geography",
-              "Comma-separated Bedrock inference profile ids for the Platform model, e.g. us.anthropic.claude-haiku-5-5,us.anthropic.claude-sonnet-5-5. The first entry is the default model. Exactly these are offered, so a picker can never offer a profile the role cannot invoke. When it is empty, the profiles are derived from AWS_REGION (us., eu. or apac.). A region outside those geographies must list them; otherwise the boot is refused. A global. profile is refused, because it may route data to any region. On aws/eks, setup.sh phase 5 (deploy/aws/eks/bin/bedrock-grant.sh) grants pipeline, plugin and ask-agent a Pod Identity role. That role allows only bedrock:InvokeModel / bedrock:InvokeModelWithResponseStream on these profiles, and on the foundation models behind them only through the profiles. Enable the Anthropic models once in the Bedrock console."
+              "Comma-separated Bedrock inference profile ids for the Platform model, e.g. us.anthropic.claude-haiku-5-5,us.anthropic.claude-sonnet-5-5. The first entry is the default model. Exactly these are offered, so a picker can never offer a profile the role cannot invoke. When it is empty, the profiles are derived from AWS_REGION (us., eu. or apac.). A region outside those geographies must list them; otherwise the boot is refused. A global. profile is refused, because it may route data to any region. On aws/eks, setup.sh phase 5 (deploy/aws/eks/bin/bedrock-grant.sh) grants pipeline, plugin and ask-agent a Pod Identity role. That role allows only bedrock:InvokeModel / bedrock:InvokeModelWithResponseStream on these profiles, and on the foundation models behind them only through the profiles. On aws/ec2 the stack grants the same to AskAgentAwsRole and PipelineAwsRole (template.yaml WorkloadBedrockPolicy), never to the instance role. Enable the Anthropic models once in the Bedrock console."
             ],
             [
               "PLATFORM_MODEL_BEDROCK_PROXY_URL",
               "— (call Bedrock directly)",
-              "Set by the deploy when PLATFORM_MODEL_ENABLED=true: on aws/ec2's plugin, and on message on every target. Never set it yourself. plugin on ec2 has no AWS credentials of its own: it shares a network namespace with buildkitd, which runs tenant RUN steps, so it never gets IMDS. message holds support-ticket text, so it is given no AWS credential or Bedrock grant at all. Their platform-bedrock calls therefore go to ask-agent's internal proxy (http://ask-agent.pipeline-builder.svc.cluster.local:3000/internal/bedrock). Each call carries the caller's own short-lived service token, and the caller never signs anything itself. The proxy admits only plugin and message, and only POST /model/{profile}/converse and /converse-stream for a profile in ask-agent's own AI_BEDROCK_PROFILES. It caps the request body, strips the token, and SigV4-signs the call to bedrock-runtime.<AWS_REGION> with ask-agent's credential chain. It streams the response back unchanged. The URL must be http(s). It is refused unless PLATFORM_MODEL_ENABLED=true."
+              "Set by the deploy when PLATFORM_MODEL_ENABLED=true: on aws/ec2's plugin, and on message on every target. Never set it yourself. plugin on ec2 has no AWS credentials of its own: it shares a network namespace with buildkitd, which runs tenant RUN steps, so it never gets IMDS or a role. message holds support-ticket text, so it is given no AWS credential or Bedrock grant at all. Their platform-bedrock calls therefore go to ask-agent's internal proxy: on the Kubernetes targets http://<ASK_AGENT_SERVICE_HOST>:<ASK_AGENT_SERVICE_PORT>/internal/bedrock (default ask-agent.<namespace>.svc.cluster.local:3000, so an ask-agent moved with those two keys is followed), on docker http://ask-agent:3000/internal/bedrock. Each call carries the caller's own short-lived service token, and the caller never signs anything itself. The proxy admits only plugin and message, and only POST /model/{profile}/converse and /converse-stream for a profile in ask-agent's own AI_BEDROCK_PROFILES. It caps the request body, strips the token, and SigV4-signs the call to bedrock-runtime.<AWS_REGION> with ask-agent's credential chain. It streams the response back unchanged. It holds at most BEDROCK_PROXY_MAX_IN_FLIGHT_PER_CALLER calls open per caller service, and cancels the upstream Bedrock call when the caller goes away or the route deadline answers first. The URL must be http(s). It is refused unless PLATFORM_MODEL_ENABLED=true, and ask-agent itself refuses to start with it set (its own proxy refuses caller ask-agent, so every Ask would fail)."
+            ],
+            [
+              "BEDROCK_PROXY_MAX_IN_FLIGHT_PER_CALLER",
+              "16",
+              "(ask-agent) Most Bedrock proxy calls one caller service (plugin, message) may hold open at once, so one caller's burst cannot take every slot ask-agent has. Past it the call is answered 429 RATE_LIMIT_EXCEEDED with Retry-After: 1 and counted as bedrock_proxy_requests_total{status_class=\"capped\"}. Minimum 1."
             ],
             [
               "PLATFORM_MODEL_SCHEDULE_ENABLED",
@@ -5554,12 +5559,16 @@ export const envVariablesTopic: HelpTopic = {
             [
               "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI / AWS_CONTAINER_AUTHORIZATION_TOKEN",
               "ECS-style container credentials, read relative to 169.254.170.2, with an inline token."
+            ],
+            [
+              "AWS_CONFIG_FILE / AWS_EC2_METADATA_DISABLED",
+              "aws/ec2: the config file mounted from the ask-agent-aws-credentials Secret (pipeline: pipeline-aws-credentials), whose credential_process reads one-hour credentials for the pod's own workload role; and true, so the SDK never asks the instance metadata service."
             ]
           ]
         },
         {
           "type": "text",
-          "content": "With none of them set, the proxy uses the EC2 instance profile through IMDSv2 (aws/ec2). A temporary credential is reused until five minutes before it expires."
+          "content": "On aws/ec2 neither ask-agent nor pipeline can reach the instance metadata service, which would hand them the whole instance role (the session-signing key included). The host assumes AskAgentAwsRole and PipelineAwsRole for one hour and writes the credentials into those Secrets (deploy/aws/ec2/bin/workload-credentials.sh, run by startup.sh and every 30 minutes by pipeline-workload-credentials.timer). A temporary credential is reused until five minutes before it expires."
         },
         {
           "type": "text",
@@ -5641,7 +5650,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "ORG_AI_ACCESS_TTL_MS",
               "30000",
-              "How long a service reuses an org's AI switch and configured-provider list, as read from platform. Minimum 0, maximum 300000. With Redis, a save on platform bumps orgai:v:<orgId> (for the org and each of its teams) and every service drops its cached switch and keys on the next request; the TTL is then only the fallback when Redis is absent or unreadable."
+              "How long a service reuses an org's AI switch and configured-provider list, as read from platform. ask-agent and message read the switch alone (/internal/ai/switch); only pipeline, plugin and reporting read the provider list. Minimum 0, maximum 300000. With Redis, a save on platform bumps orgai:v:<orgId> (for the org and each of its teams) and every service drops its cached switch and keys on the next request; the TTL is then only the fallback when Redis is absent or unreadable."
             ],
             [
               "PIPELINE_AI_MAX_PROMPT_PLUGINS",
@@ -5656,7 +5665,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "ORG_AI_KEY_TTL_MS",
               "60000",
-              "How long a decrypted organization provider key is held in process memory (max 300000; 0 disables). It is never cached anywhere else and never logged. A cleared or replaced key is dropped at once through the same orgai:v:<orgId> version as ORG_AI_ACCESS_TTL_MS."
+              "(pipeline, plugin, reporting: the services that resolve an organization's key) How long a decrypted organization provider key is held in process memory (max 300000; 0 disables). It is never cached anywhere else and never logged. A cleared or replaced key is dropped at once through the same orgai:v:<orgId> version as ORG_AI_ACCESS_TTL_MS."
             ]
           ]
         },
@@ -5800,7 +5809,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "ASK_AGENT_ENABLED",
               "true",
-              "true offers the Ask agent, with help topics one click away. It is on by default and follows the Platform model's availability, which is 24/7 by default: Ask answers only with the Platform model, never an organization's saved key or one a user types, so while that model is disabled or outside its window the panel offers help topics only. false offers the help topics only: no question box and no model calls. Must be exactly true or false, parsed like PLATFORM_MODEL_ENABLED; any other value refuses the startup of platform and ask-agent, which both read it. With false, platform hides the question box and ask-agent refuses every question (POST /ask-agent, /ask-agent/stream, /ask-agent/agent/stream) with 503 ASK_DISABLED before anything is reserved; GET /ask-agent/availability answers { available: false, reason: 'disabled-by-deployment' }. Help topics and POST /ask-agent/feedback stay. The ask-agent service still runs, because it also hosts the Bedrock proxy that message and plugin use, which false does not touch. Docker passes it to both services; the Kubernetes targets carry it in app-env, which both read."
+              "true offers the Ask agent, with help topics one click away. It is on by default and follows the Platform model's availability, which is 24/7 by default: Ask answers only with the Platform model, never an organization's saved key or one a user types, so while that model is disabled or outside its window the panel offers help topics only. false offers the help topics only: no question box and no model calls. Must be exactly true or false, parsed like PLATFORM_MODEL_ENABLED; any other value refuses the startup of platform and ask-agent, which both read it. With false, platform hides the question box and ask-agent refuses every question (POST /ask-agent, /ask-agent/stream, /ask-agent/agent/stream) with 503 ASK_DISABLED before anything is reserved; GET /ask-agent/availability answers { available: false, reason: 'disabled-by-deployment' }. Help topics and POST /ask-agent/feedback stay. The ask-agent service still runs, because it also hosts the Bedrock proxy that message and plugin use, which false does not touch. Docker passes it to both services; the Kubernetes targets carry it in app-env, which both read. platform's /config serves askAgentEnabled as ASK_AGENT_ENABLED and PLATFORM_MODEL_ENABLED, so the dashboard offers Ask only where the Platform model runs."
             ]
           ]
         },
@@ -5868,7 +5877,7 @@ export const envVariablesTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "The AI routes emit ai_requests_total{route,provider,model,outcome,key_source,code}. outcome is success, error, aborted, scheduled_off (the Platform model named outside its window), ask_scheduled_off (an Ask request outside Ask's own window or the Platform model's) or ask_disabled (ASK_AGENT_ENABLED=false, or no Platform model); none of the last three is counted as an error. key_source is platform, org, request or unresolved, so a tenant's own key failing never pages. code is none on success, else the failure's bounded error code (RATE_LIMIT_EXCEEDED, TIMEOUT, …) or unknown; ask-agent, pipeline and plugin generation share one emitter (api-server ai-request-metrics). The Ask routes (agent, howto, howto-stream) also emit:"
+          "content": "The AI routes emit ai_requests_total{route,provider,model,outcome,key_source,code}. outcome is success, error, aborted, scheduled_off (the Platform model named outside its window), ask_scheduled_off (an Ask request outside Ask's own window or the Platform model's), ask_disabled (ASK_AGENT_ENABLED=false only), ask_no_platform_model (the deployment has no Platform model, the only one Ask answers with; the same 503 ASK_DISABLED), ai_disabled (the organization switched AI off, 403 AI_DISABLED) or quota_denied (the turn's aiCalls reservation was refused; nothing was sent). None of the last six is counted as an error. ask_scheduled_off, ask_disabled, ask_no_platform_model and ai_disabled are refused before a model is chosen, so they carry key_source=\"unresolved\". key_source is platform, org, request or unresolved, so a tenant's own key failing never pages. code is none on success, else the failure's bounded error code (RATE_LIMIT_EXCEEDED, TIMEOUT, …) or unknown; ask-agent, pipeline and plugin generation share one emitter (api-server ai-request-metrics). The Ask routes (agent, howto, howto-stream) also emit:"
         },
         {
           "type": "list",
@@ -5887,7 +5896,7 @@ export const envVariablesTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Quota refusals count on quota_denied_total{type=\"aiCalls\"}. Every target's alert-rules.yml alerts on Platform-model traffic (key_source=\"platform\"): AskErrorRatioHigh, AskLatencyHigh, AiCallsQuotaDenialsHigh and PlatformModelThrottled (provider 429s, code=\"RATE_LIMIT_EXCEEDED\"), plus BedrockProxyCallsRefused (proxy calls answered 4xx or refused). The Product health dashboard's \"Ask health\" row graphs the same series."
+          "content": "Quota refusals count on quota_denied_total{type=\"aiCalls\"}. Every target's alert-rules.yml alerts on Platform-model traffic (key_source=\"platform\"): AskErrorRatioHigh, AskLatencyHigh, AiCallsQuotaDenialsHigh and PlatformModelThrottled (provider 429s, code=\"RATE_LIMIT_EXCEEDED\"), plus BedrockProxyCallsFailing (more than 3 proxy calls in 15 minutes for one caller and status class among 4xx, 5xx, refused, unreachable, stream_error and capped; a client that went away, aborted, and the schedule's own refusals are not failures), AskDocsIndexEmpty (the Ask docs index holds no chunks for 10 minutes, so every answer is ungrounded) and AiDraftOutcomeForwardFailures (more than 5 draft outcomes in an hour that ask-agent could not record with the quota service). The Product health dashboard's \"Ask health\" row graphs the same series."
         }
       ],
       "anchor": "ai-providers-optional",
@@ -6124,6 +6133,11 @@ export const envVariablesTopic: HelpTopic = {
               "DEPLOY_MODE",
               "private",
               "Whether the load balancer is public (internet-facing ALB) or private (internal only). Captured at provision time; the gateway's scheme is fixed by the stack, so this is not a runtime switch"
+            ],
+            [
+              "ASK_AGENT_AWS_ROLE_ARN / PIPELINE_AWS_ROLE_ARN",
+              "(written by bootstrap.sh; ec2 only)",
+              "The stack's workload roles (AskAgentAwsRole, PipelineAwsRole) that ask-agent and pipeline call AWS as. deploy/aws/ec2/bin/workload-credentials.sh reads them on the host, assumes each for one hour and writes the <svc>-aws-credentials Secret the pod mounts; pipeline-workload-credentials.timer repeats it every 30 minutes. The app-env split drops them, so no pod receives them. Do not edit"
             ],
             [
               "PIPELINE_ROOT",
@@ -7072,7 +7086,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "ASK_DRAFT_OUTCOME_TIMEOUT_MS",
               "3000",
-              "Timeout (ms, at least 100) of the ask agent's draft-outcome write to the quota service. At most 2147483647; a larger value refuses startup."
+              "Timeout (ms, at least 100) of the ask agent's draft-outcome write to the quota service. At most 2147483647; a larger value refuses startup. A write that fails or times out gives the draft id back (it can be redeemed again) and answers 503 SERVICE_UNAVAILABLE with Retry-After: 5, so the client sends the outcome again. Each write carries an outcomeId derived from the draft id, and quota records an outcomeId once (ai_draft_outcome_receipts), so a write that landed after its timeout is never counted twice. Failures count ai_draft_outcome_forward_failures_total{reason}."
             ],
             [
               "MAX_PAGE_OFFSET",

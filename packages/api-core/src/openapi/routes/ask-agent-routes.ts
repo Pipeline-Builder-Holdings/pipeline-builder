@@ -17,7 +17,7 @@ export function registerAskAgentRoutes(): void {
     method: 'get',
     path: '/ask-agent/availability',
     summary: 'Whether the assistant can answer right now',
-    description: 'A configuration-only prediction the Ask panel reads before offering the question box. `{ available: true, closesAt?, aiCallsExhausted? }`, or `{ available: false, reason, message, resumesAt? }` with `reason` one of `disabled-by-deployment` (ASK_AGENT_ENABLED=false), `disabled` (the organization switched AI off), `ask-scheduled-off` (outside ASK_AGENT_SCHEDULE_*), `platform-model-disabled` (no Platform model) or `scheduled-off` (the Platform model outside its window). Ask answers only with the Platform model, so in every unavailable case the panel offers help topics only.',
+    description: 'A configuration-only prediction the Ask panel reads before offering the question box. `{ available: true, closesAt? }` (`closesAt`: the earlier close of Ask\'s own window and the Platform model\'s), or `{ available: false, reason, message, resumesAt? }` (`resumesAt`: the first time both windows are open) with `reason` one of `disabled-by-deployment` (ASK_AGENT_ENABLED=false), `disabled` (the organization switched AI off), `ask-scheduled-off` (outside ASK_AGENT_SCHEDULE_*), `platform-model-disabled` (no Platform model) or `scheduled-off` (the Platform model outside its window). Ask answers only with the Platform model, so in every unavailable case the panel offers help topics only.',
     tags,
     security: auth,
     responses: { 200: { description: 'The prediction' }, 403: { description: 'ai_generation feature required' }, 429: { description: 'Too many availability checks' } },

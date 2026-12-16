@@ -31,7 +31,7 @@ export interface PlatformModelWindow extends Omit<ScheduleWindow, 'state'> {
 export const PLATFORM_MODEL_DISABLED_MESSAGE = 'This platform has no model of its own — choose an AI provider and key.';
 
 /** The Platform model's schedule settings, or null while the model is disabled. */
-function scheduleSettings(): ScheduleWindowSettings | null {
+export function platformModelScheduleSettings(): ScheduleWindowSettings | null {
   const pm = aiCoreConfig.platformModel;
   if (!pm.enabled) return null;
   return { subject: 'The platform model', prefix: PLATFORM_MODEL_SCHEDULE_PREFIX, ...pm.schedule };
@@ -39,14 +39,14 @@ function scheduleSettings(): ScheduleWindowSettings | null {
 
 /** Where the Platform model's window stands at `now` (see {@link PlatformModelWindow}). */
 export function platformModelWindow(now: Date = new Date()): PlatformModelWindow {
-  const settings = scheduleSettings();
+  const settings = platformModelScheduleSettings();
   if (!settings) return { state: 'disabled', message: PLATFORM_MODEL_DISABLED_MESSAGE, resumesAt: null, closesAt: null };
   return scheduleWindow(settings, now);
 }
 
 /** The scheduled-off answer at `now`, or null when the model is not scheduled off. */
 export function platformModelScheduledOff(now: Date = new Date()): { sentence: string; providerRequired: string; resumesAt: string } | null {
-  const settings = scheduleSettings();
+  const settings = platformModelScheduleSettings();
   const e = settings ? evaluateSchedule(settings, now) : null;
   if (e?.kind !== 'closed') return null;
   return {

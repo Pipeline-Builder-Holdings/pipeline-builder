@@ -7,13 +7,16 @@
  * use one — the decrypted key.
  *
  * Platform holds both facts (the org's `aiEnabled` switch and its encrypted
- * `aiProviderKeys`), so they are two INTERNAL reads on platform, gated by
- * `requireInternalService` to the AI callers (pipeline, plugin, reporting; ask-agent
- * reads the switch only, since Ask answers only with the Platform model, and message
- * reads the switch only, for its offers sentiment read) and by
- * the mesh on the Istio targets:
+ * `aiProviderKeys`), so they are INTERNAL reads on platform, gated by
+ * `requireInternalService` to their contract callers and by the mesh on the
+ * Istio targets:
  *
- *  - `GET /internal/ai/access/:orgId`         → `{ aiEnabled, providers: string[] }`
+ *  - `GET /internal/ai/switch/:orgId`         → `{ aiEnabled }`: every service that
+ *    honours the switch, and the ONLY read for ask-agent (Ask answers only with
+ *    the Platform model) and message (its offers sentiment read), so neither
+ *    learns which providers a tenant holds keys for. `requireOrgAIEnabled` uses it.
+ *  - `GET /internal/ai/access/:orgId`         → `{ aiEnabled, providers: string[] }`:
+ *    the services that resolve an org key (pipeline, plugin, reporting)
  *  - `GET /internal/ai/keys/:orgId/:provider` → `{ provider, apiKey, region? }` (audited on platform;
  *    `region` is the org's saved Amazon Bedrock region)
  *
@@ -52,7 +55,7 @@ import { errorMessage, sendError } from '../utils/response.js';
 import { serviceEndpoint } from '../utils/service-registry.js';
 
 /** The two platform reads, defined once in `contracts/platform.ts`. */
-const { orgAIAccess: ACCESS, orgAIKey: KEY } = PLATFORM_INTERNAL;
+const { orgAIAccess: ACCESS, orgAIKey: KEY, orgAISwitch: SWITCH } = PLATFORM_INTERNAL;
 
 /** How long an org's switch + configured-provider list is reused (default 30s). */
 export const ORG_AI_ACCESS_TTL_MS = apiCoreConfig.orgAi.accessTtlMs;
@@ -172,6 +175,7 @@ async function versionedGet<T>(
 }
 
 const accessCache = new Map<string, Cached<OrgAIAccess>>();
+const switchCache = new Map<string, Cached<boolean>>();
 const keyCache = new Map<string, Cached<OrgAIKey>>();
 
 /** The live entry for `key`; an expired one is deleted, never just skipped. */
@@ -191,7 +195,7 @@ function cacheGet<T>(cache: Map<string, Cached<T>>, key: string): T | undefined 
 function cacheSet<T>(cache: Map<string, Cached<T>>, key: string, value: T, ttlMs: number, version?: string | null): void {
   if (ttlMs <= 0) return;
   const now = Date.now();
-  for (const c of [accessCache, keyCache] as Array<Map<string, Cached<unknown>>>) {
+  for (const c of [accessCache, switchCache, keyCache] as Array<Map<string, Cached<unknown>>>) {
     for (const [k, v] of c) if (v.expiresAt <= now) c.delete(k);
   }
   cache.set(key, { value, expiresAt: now + ttlMs, version });
@@ -251,7 +255,37 @@ export async function fetchOrgAIKey(orgId: string, provider: string): Promise<Or
   return value;
 }
 
-/** Throw {@link AIDisabledError} (403 `AI_DISABLED`) when the org switched AI off. */
+/**
+ * The org's AI switch alone (the effective one: a team is off when an ancestor
+ * is). Cached {@link ORG_AI_ACCESS_TTL_MS}, invalidated like the access read.
+ * Throws {@link AIConfigurationError} (503) when platform cannot answer.
+ */
+export async function fetchOrgAISwitch(orgId: string): Promise<boolean> {
+  const cached = await versionedGet(switchCache, orgId, orgId);
+  if ('hit' in cached) return cached.hit;
+
+  const result = await callInternal(platform(), SWITCH, { params: { orgId }, options: { headers: authFor(orgId) } });
+  if (!result.ok || result.status !== 200) {
+    throw new AIConfigurationError('The organization\'s AI settings could not be read, so no AI request was made. Try again shortly.');
+  }
+  cacheSet(switchCache, orgId, result.data.aiEnabled, ORG_AI_ACCESS_TTL_MS, cached.version);
+  return result.data.aiEnabled;
+}
+
+/**
+ * Throw {@link AIDisabledError} (403 `AI_DISABLED`) when the org switched AI off,
+ * reading the switch alone: for a caller that never resolves an org key.
+ */
+export async function assertOrgAISwitchOn(orgId: string): Promise<void> {
+  if (!(await fetchOrgAISwitch(orgId))) throw new AIDisabledError();
+}
+
+/**
+ * Throw {@link AIDisabledError} (403 `AI_DISABLED`) when the org switched AI off,
+ * and answer its access (switch + saved-key providers): for the services that
+ * resolve an org key. A caller that only honours the switch uses
+ * {@link assertOrgAISwitchOn}.
+ */
 export async function assertOrgAIEnabled(orgId: string): Promise<OrgAIAccess> {
   const access = await fetchOrgAIAccess(orgId);
   if (!access.aiEnabled) throw new AIDisabledError();
@@ -270,7 +304,7 @@ export async function requireOrgAIEnabled(req: Request, res: Response, next: Nex
     return;
   }
   try {
-    await assertOrgAIEnabled(String(orgId));
+    await assertOrgAISwitchOn(String(orgId));
   } catch (err) {
     // AIDisabledError / AIConfigurationError carry a message written for the
     // caller. Anything else (a signing-key ServiceKeyError naming a file path, a
@@ -290,14 +324,16 @@ export async function requireOrgAIEnabled(req: Request, res: Response, next: Nex
 export function resetOrgAICache(orgId?: string): void {
   if (orgId === undefined) {
     accessCache.clear();
+    switchCache.clear();
     keyCache.clear();
     return;
   }
   accessCache.delete(orgId);
+  switchCache.delete(orgId);
   for (const k of keyCache.keys()) if (k.startsWith(`${orgId}\u0000`)) keyCache.delete(k);
 }
 
 /** Test seam: how many entries each cache holds. */
-export function _orgAICacheSizesForTests(): { access: number; keys: number } {
-  return { access: accessCache.size, keys: keyCache.size };
+export function _orgAICacheSizesForTests(): { access: number; switches: number; keys: number } {
+  return { access: accessCache.size, switches: switchCache.size, keys: keyCache.size };
 }

@@ -115,7 +115,7 @@ describe('persistable', () => {
   it('keeps a boolean marker (never the draft) for an answer that had a proposal, and the feedback reason', async () => {
     const { persistable } = await import('../src/components/ask/ask-chat');
     const kept = persistable([
-      { role: 'assistant', content: 'drafted', proposal: { kind: 'pipeline' } as never, proposalStatus: 'created', rated: 'down', ratedReason: 'wrong' },
+      { role: 'assistant', content: 'drafted', proposals: [{ proposal: { kind: 'pipeline' } as never, status: 'created' }], rated: 'down', ratedReason: 'wrong' },
       { role: 'assistant', content: 'plain' },
     ]);
     expect(kept[0]).toEqual({ role: 'assistant', content: 'drafted', sources: undefined, rated: 'down', ratedReason: 'wrong', hadProposal: true });

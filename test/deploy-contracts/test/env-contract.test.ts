@@ -215,6 +215,8 @@ const TARGET_SPECIFIC: Record<string, { targets: string[]; why: string }> = {
 
   // --- AWS-only: an account, a domain, a KMS key, a VPC.
   DOMAIN: { targets: ['ec2', 'eks'], why: 'public DNS name; the local targets are reached at localhost' },
+  ASK_AGENT_AWS_ROLE_ARN: { targets: ['ec2'], why: "ec2's workload role for ask-agent (template.yaml AskAgentAwsRole), written by bootstrap.sh from the stack and read only by the host's bin/workload-credentials.sh; eks uses Pod Identity and the local targets sign with the .env keys" },
+  PIPELINE_AWS_ROLE_ARN: { targets: ['ec2'], why: "ec2's workload role for pipeline (template.yaml PipelineAwsRole); same reason as ASK_AGENT_AWS_ROLE_ARN" },
   LEAN: { targets: ['ec2'], why: 'single-instance sizing switch — ec2 fits the whole stack on one box, so it alone can drop the optional observability + admin services; the other targets have no such constraint' },
   DEPLOY_MODE: { targets: ['ec2', 'eks'], why: 'private/public ALB scheme + how CodeBuild reaches it; there is no ALB locally' },
   ADMIN_CONSOLES_ENABLED: { targets: ['ec2', 'eks'], why: 'the internet-exposed admin-console switch; local targets reach their consoles directly, ungated' },

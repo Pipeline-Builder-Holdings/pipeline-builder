@@ -430,7 +430,7 @@ describe('AskPanel model + repository controls', () => {
       expect(recordAiDraftOutcome.mock.calls).toEqual([['agent', 'discarded', DRAFT_1]]);
     });
 
-    it('a newer proposal replaces a pending one: the older is discarded, applying it later records nothing', async () => {
+    it('a newer proposal leaves a pending one on screen and pending: applying it later records it accepted', async () => {
       askAgentStream.mockReturnValueOnce(gen([{ type: 'proposal', data: PLUGIN_PROPOSAL, draftId: DRAFT_1 }, { type: 'done' }]));
       await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
       ask('a trivy scan plugin');
@@ -438,13 +438,13 @@ describe('AskPanel model + repository controls', () => {
       askAgentStream.mockReturnValueOnce(gen([{ type: 'proposal', data: { ...PLUGIN_PROPOSAL, config: { ...PLUGIN_PROPOSAL.config, name: 'trivy-two' } }, draftId: DRAFT_2 }, { type: 'done' }]));
       ask('another one');
       await waitFor(() => expect(screen.getAllByRole('button', { name: /Create plugin/i })).toHaveLength(2));
-      expect(recordAiDraftOutcome.mock.calls).toEqual([['agent', 'discarded', DRAFT_1]]);
+      expect(recordAiDraftOutcome).not.toHaveBeenCalled();
       deployGeneratedPlugin.mockResolvedValue({ success: true, data: { plugin: { id: 'pl1' } } });
       await waitFor(() => expect(screen.getAllByRole('button', { name: /Create plugin/i })[0]).toBeEnabled());
       fireEvent.click(screen.getAllByRole('button', { name: /Create plugin/i })[0]!);
       await waitFor(() => expect(deployGeneratedPlugin).toHaveBeenCalled());
       await waitFor(() => expect(screen.getAllByRole('button', { name: /Create plugin/i })).toHaveLength(1));
-      expect(recordAiDraftOutcome.mock.calls).toEqual([['agent', 'discarded', DRAFT_1]]);
+      expect(recordAiDraftOutcome.mock.calls).toEqual([['agent', 'accepted', DRAFT_1]]);
     });
   });
 });

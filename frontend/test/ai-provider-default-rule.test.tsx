@@ -395,8 +395,11 @@ describe('AskPanel: the Platform model unavailable → help topics only, even wi
     getOrgAIConfig.mockResolvedValue(orgKeys({ anthropic: { configured: true } }));
     render(<AskPanel onClose={jest.fn<AnyFn>()} />);
 
-    expect(await screen.findByText(/answers only with the platform model/)).toBeInTheDocument();
     expect(await screen.findByPlaceholderText('Search help topics…')).toBeInTheDocument();
+    // No Platform model is a deployment setting, like Ask turned off: no notice.
+    // A closed window explains itself.
+    if (reason === 'platform-model-disabled') expect(screen.queryByText(/answers only with the platform model/)).not.toBeInTheDocument();
+    else expect(await screen.findByText(/answers only with the platform model/)).toBeInTheDocument();
     expect(screen.queryByPlaceholderText(/Ask a question/i)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Use an AI provider|Use your organization/i })).not.toBeInTheDocument();
     expect(getOrgAIConfig).not.toHaveBeenCalled();

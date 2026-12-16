@@ -22,6 +22,8 @@ interface AskComposerProps {
   sendBlocked: boolean;
   /** The Platform model — the only one Ask answers with — cannot answer: nothing typed here could be sent. */
   unavailable: boolean;
+  /** The id of the notice saying why, while `unavailable`: the disabled box is described by it. */
+  noticeId?: string;
   isReadOnly: boolean;
   quota: AIQuota | null;
   onClose: () => void;
@@ -37,7 +39,7 @@ interface AskComposerProps {
  * composer for every answer and had to find their way back.
  */
 export function AskComposer({
-  input, onInputChange, onSend, onStop, onClear, hasMessages, busy, sendBlocked, unavailable, isReadOnly, quota, onClose,
+  input, onInputChange, onSend, onStop, onClear, hasMessages, busy, sendBlocked, unavailable, noticeId, isReadOnly, quota, onClose,
 }: AskComposerProps) {
   const boxRef = useRef<HTMLTextAreaElement>(null);
   const submit = () => {
@@ -74,6 +76,8 @@ export function AskComposer({
           aria-disabled={busy || undefined}
           // A read-only SESSION, or a model nobody can reach: nothing typed here can be sent.
           disabled={isReadOnly || unavailable}
+          // A disabled control with no reason says nothing to a screen reader.
+          aria-describedby={unavailable && noticeId ? noticeId : undefined}
           title={isReadOnly ? READ_ONLY_REASON : undefined}
           className="flex-1 resize-none rounded-lg border border-default bg-surface px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand disabled:opacity-60 read-only:opacity-60"
         />

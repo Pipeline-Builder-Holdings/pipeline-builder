@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { BookOpen, Clock, Search, Sparkles } from 'lucide-react';
 import Link from 'next/link';
 import { Skeleton } from '@/components/ui/Skeleton';
@@ -30,13 +30,15 @@ export interface AskHelpTopicsProps {
  * Shown in two situations, which read differently to the user and so are
  * distinguished by `notice`:
  *
- *   1. `ASK_AGENT_ENABLED=false` — the deployment never offers the agent. No
+ *   1. `ASK_AGENT_ENABLED=false`, or a deployment with no Platform model (Ask
+ *      answers only with it) — the deployment never offers the agent. No
  *      notice: nothing is wrong, and saying "the assistant is unavailable"
- *      about a deliberate configuration invites a support ticket.
+ *      about a deliberate configuration invites a support ticket. (A question
+ *      refused for it in this session is the one exception: its reason shows.)
  *   2. The agent is enabled but cannot answer right now. Ask answers only with
  *      the Platform model — never an organization's saved key or one the user
- *      types — so the docs are all there is when the platform has no model of
- *      its own, Ask or the model is outside its schedule window, or the org
+ *      types — so the docs are all there is when Ask or the model is outside
+ *      its schedule window, or the org
  *      turned AI off.
  *      `GET /ask-agent/availability` supplies the sentence, which already states
  *      times in the schedule's timezone and, when the schedule is the cause,
@@ -54,11 +56,26 @@ export function AskHelpTopics({ notice, temporary, onClose }: AskHelpTopicsProps
   // reader who lands here because the assistant is off is exactly whose unmet
   // searches matter, so the two must count them identically.
   const { groups, results, searching, error, retry } = useHelpSearch(query);
+  // The swap from the question box drops focus to the page: put it on the notice.
+  const noticeRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    if (!active || active === document.body) noticeRef.current?.focus();
+  }, [notice]);
 
   return (
     <div className="flex flex-col min-h-0 flex-1">
+      {/* A status region: announced when the drawer swaps here (a refused first
+          question, a window that closed), and focusable, because the question
+          box that held focus is gone. */}
       {notice && (
-        <div className="mb-3 flex items-start gap-2 rounded-lg border border-default bg-surface-muted px-3 py-2 text-sm text-fg-muted">
+        <div
+          ref={noticeRef}
+          id="ask-help-notice"
+          role="status"
+          tabIndex={-1}
+          className="mb-3 flex items-start gap-2 rounded-lg border border-default bg-surface-muted px-3 py-2 text-sm text-fg-muted focus:outline-none focus:ring-2 focus:ring-brand"
+        >
           {temporary
             ? <Clock className="w-4 h-4 mt-0.5 shrink-0 text-warning" aria-hidden="true" />
             : <Sparkles className="w-4 h-4 mt-0.5 shrink-0 text-fg-subtle" aria-hidden="true" />}

@@ -64,7 +64,7 @@ export interface PlatformDefault {
   window: PlatformModelWindow;
 }
 
-/** `GET /pipelines/providers`, `/plugins/providers` and `/ask-agent/providers`. */
+/** `GET /pipelines/providers` and `/plugins/providers`. */
 export interface AIProvidersResponseData {
   providers: Array<{ id: string; name: string; models: Array<{ id: string; name: string }> }>;
   default: PlatformDefault | null;

@@ -14,9 +14,9 @@ const PAST_EDGE_RETRY_MS = 5_000;
 const MAX_EDGE_WAIT_MS = DAY_MS;
 
 /**
- * How long until the next window edge this answer names — Ask's (or the
- * Platform model's) `resumesAt` while closed, Ask's `closesAt` while open — or
- * null when it names none.
+ * How long until the next window edge this answer names — `resumesAt` while
+ * closed, `closesAt` while open (each already the joint edge of Ask's window
+ * and the Platform model's) — or null when it names none.
  */
 function msUntilAskEdge(availability: AskAvailability, now: number): number | null {
   const at = availability.available ? availability.closesAt : availability.resumesAt;
@@ -41,10 +41,11 @@ interface AskAvailabilityState {
  *
  * Two independent reasons to show topics instead of the question box, and the
  * user should not have to discover either by asking a question that fails:
- *   * ASK_AGENT_ENABLED=false — this deployment never offers the agent;
+ *   * the deployment never offers the agent — ASK_AGENT_ENABLED=false or no
+ *     Platform model (`/config`'s `askAgentEnabled`, or a probe answering
+ *     `platform-model-disabled`, which the panel treats the same way);
  *   * the agent is on but cannot answer — Ask itself is outside its own window
- *     (`ask-scheduled-off`), the platform has no model of its own
- *     (`platform-model-disabled`), the Platform model is outside its window
+ *     (`ask-scheduled-off`), the Platform model is outside its window
  *     (`scheduled-off`), or the org turned AI off. Ask answers only with the
  *     Platform model, so no provider or key gets around any of them: help
  *     topics are what the drawer offers until the reason passes.

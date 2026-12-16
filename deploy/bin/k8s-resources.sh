@@ -123,7 +123,9 @@ pb_configmap() { local _n="$1"; shift; pb_kube_apply_ss create configmap "$_n" "
 # and Ask's schedule (ASK_AGENT_SCHEDULE_*) are dropped from both too:
 # pb_platform_model_resources builds them into the platform-model-env ConfigMap
 # that only pipeline, plugin, ask-agent and message read, the offers settings
-# into message's own ConfigMap, and the Ask schedule into ask-agent's own.
+# into message's own ConfigMap, and the Ask schedule into ask-agent's own. The
+# ec2 workload role ARNs (*_AWS_ROLE_ARN) are dropped as well: only the host's
+# aws/ec2/bin/workload-credentials.sh reads them.
 #
 # ADMIN-ONLY keys are dropped from BOTH: the Postgres/Mongo/RustFS superusers, the
 # admin-UI logins, and the REPLICATION role.
@@ -189,6 +191,9 @@ pb_split_app_env() {
       # reporting has no Bedrock role, and message has its own ConfigMap.
       # ASK_AGENT_SCHEDULE_* reaches ask-agent alone (ask-agent-schedule-env).
       if (key ~ /^(PLATFORM_MODEL_|OFFERS_SENTIMENT_|ASK_AGENT_SCHEDULE_)/ || key == "AI_BEDROCK_PROFILES") next
+      # The ec2 workload role ARNs (ASK_AGENT_AWS_ROLE_ARN, PIPELINE_AWS_ROLE_ARN)
+      # are read on the HOST by aws/ec2/bin/workload-credentials.sh; no pod uses them.
+      if (key ~ /_AWS_ROLE_ARN$/) next
       # PASSWORD_BREACH_CHECK* are knobs, not credentials — a mode, a public
       # k-anonymity endpoint and a timeout. They only CONTAIN "PASSWORD", so the
       # by-name rule below would otherwise bury them in the Secret, where an
@@ -442,10 +447,9 @@ pb_nginx_config() {
   # discovery honoured by the api-core service clients, and no api-core client
   # calls ask-agent — the browser reaches it through nginx, which had the address
   # hard-coded. Its other callers, message (every target) and plugin (ec2), reach
-  # its Bedrock proxy directly at PLATFORM_MODEL_BEDROCK_PROXY_URL (set by
-  # platform-model.sh), which these knobs do not change. So nginx is where the knobs
-  # become real. Defaults match the documented ones, so an install that sets neither
-  # produces exactly the literal that was there before.
+  # its Bedrock proxy at PLATFORM_MODEL_BEDROCK_PROXY_URL, which platform-model.sh
+  # (_pb_pm_proxy_url) builds from these SAME two keys with the same defaults and
+  # the same validation, so moving ask-agent moves both paths together.
   if grep -q 'include /etc/nginx/ask-agent-upstream.conf' "$_nginx/nginx.conf"; then
     local _ask_host="${ASK_AGENT_SERVICE_HOST:-ask-agent.${PB_NAMESPACE:-pipeline-builder}.svc.cluster.local}"
     local _ask_port="${ASK_AGENT_SERVICE_PORT:-3000}"
@@ -494,7 +498,7 @@ pb_create_config_maps() {
 pb_as_owner() { ${PB_KUBECTL%kubectl} "$@"; }
 
 # pb_install_keda [wait_timeout] — KEDA CRDs + operator, pinned to KEDA_VERSION.
-# plugin.yaml ships a keda.sh/v1alpha1 ScaledObject, so KEDA must exist before
+# plugin.yaml and ask-agent.yaml ship keda.sh/v1alpha1 ScaledObjects, so KEDA must exist before
 # the manifest apply or it fails with "no matches for kind ScaledObject". The
 # wait is advisory: the ScaledObject reconciles once the operator is up.
 # The manifest is downloaded and SHA-256-verified (fetch_verified, common.sh)

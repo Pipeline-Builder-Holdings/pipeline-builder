@@ -149,7 +149,9 @@ describe('dead ends are help topics only', () => {
     for (const reason of ['platform-model-disabled', 'scheduled-off', 'ask-scheduled-off', 'disabled', 'disabled-by-deployment'] as const) {
       getAskAvailability.mockResolvedValue({ success: true, data: { available: false, reason, message: `Reason ${reason}.` } });
       const { unmount } = render(<AskPanel onClose={jest.fn<AnyFn>()} />);
-      await screen.findByText(`Reason ${reason}.`);
+      // No Platform model is a deployment setting, like Ask turned off: no notice.
+      if (reason === 'platform-model-disabled') await screen.findByPlaceholderText('Search help topics…');
+      else await screen.findByText(`Reason ${reason}.`);
       expect(screen.getByPlaceholderText('Search help topics…')).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /use an ai provider|use your organization/i })).not.toBeInTheDocument();
       expect(screen.queryByLabelText('Ask a question')).not.toBeInTheDocument();

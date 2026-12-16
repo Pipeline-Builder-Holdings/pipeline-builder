@@ -362,7 +362,7 @@ aws cloudformation describe-stacks --stack-name pipeline-builder \
 | `HostedZoneId` | **Yes** | — | Public Route 53 zone ID (ACM DNS validation + alias) |
 | `InstanceType` | No | `m5.4xlarge` | EC2 instance type (16 vCPU / 64 GiB) — the smallest size on which every HPA can reach `maxReplicas` alongside the mesh. `t3.2xlarge` (8 vCPU / 32 GiB) runs the stack at steady state with less headroom; use `t3.xlarge` only with `Lean=true`. |
 | `Lean` | No | `false` | When `true`, omit the optional observability/admin services + single-replica everything so the core stack + mesh fits a `t3.xlarge`. Pair with `InstanceType=t3.xlarge`. See [Service Mesh: LEAN mode](service-mesh.md#lean-mode-trimming-the-footprint). |
-| `PlatformModelEnabled` | No | `true` | Whether the deployment runs the [Platform model](#the-platform-model-amazon-bedrock) on Amazon Bedrock: `true` grants the instance role invoke on exactly `BedrockProfiles`; `false` leaves every AI request to name a provider and a key. `bin/setup.sh --platform-model` / `--no-platform-model` sets it; `bootstrap.sh` writes the choice to `.env`. |
+| `PlatformModelEnabled` | No | `true` | Whether the deployment runs the [Platform model](#the-platform-model-amazon-bedrock) on Amazon Bedrock: `true` grants ask-agent's and pipeline's workload roles (`AskAgentAwsRole`, `PipelineAwsRole`; never the instance role) invoke on exactly `BedrockProfiles`; `false` leaves every AI request to name a provider and a key. `bin/setup.sh --platform-model` / `--no-platform-model` sets it; `bootstrap.sh` writes the choice to `.env`. |
 | `BedrockProfiles` | No | *(empty)* | Up to four comma-separated geographic inference profile ids (`us.`, `us-gov.`, `eu.`, `apac.`) for the Platform model; the first is the default model. `bin/setup.sh` fills in Haiku 5.5 + Sonnet 5.5 for the region's geography when you give none; deploying the template directly with `PlatformModelEnabled=true` requires it. `global.` is refused. |
 | `PlatformModelMonthlyBudgetUsd` | No | *(empty)* | An AWS Budget (USD/month) on Bedrock spend, alerting `AlertEmail` at 80% actual and 100% forecast. Only with `PlatformModelEnabled=true`; `bin/setup.sh --platform-model-budget`. |
 | `EbsVolumeSize` | No | `60` | Root volume size in GiB (OS, binaries) |
@@ -377,7 +377,7 @@ aws cloudformation describe-stacks --stack-name pipeline-builder \
 | `BillingProvider` | No | `stub` | `stub`, `aws-marketplace` or `stripe`; must match `BILLING_PROVIDER` in `.env` (see [Billing providers](billing-providers.md)) |
 | `TokenSigningKmsAlias` | No | `alias/pipeline-builder-token-signing` | Alias of the KMS signing key the stack creates for `TOKEN_SIGNING_MODE=kms`; must match `TOKEN_SIGNING_KMS_KEY_ID` in `.env`. Two stacks in one account need different aliases |
 | `SecretEncryptionKmsKeyId` | No | *(empty)* | Single-master KMS mode: the CMK (alias or key id, never an ARN) wrapping `SECRET_ENCRYPTION_KEY`; pair with `SECRET_ENCRYPTION_KMS_CIPHERTEXT` in `.env` |
-| `SecretEncryptionPerOrgKms` | No | `false` | Per-org KMS mode: each org's master wrapped under its own CMK (the instance role gets `kms:Decrypt`) |
+| `SecretEncryptionPerOrgKms` | No | `false` | Per-org KMS mode: each org's master wrapped under its own CMK (the instance role and pipeline's `PipelineAwsRole` get `kms:Decrypt`) |
 | `EmailEnabled` | No | `true` | Provision an SES sending identity for `DomainName` and set `EMAIL_ENABLED` — see [Email (SES)](#email-ses) |
 | `CreateSesIdentity` | No | `true` | `false` when the domain is already a verified SES identity in this account and region |
 | `EmailFrom` / `EmailFromName` | No | *(empty)* / `pipeline-builder` | Sender address (scopes the `ses:SendEmail` grant; empty = `noreply@<DomainName>`) and display name |
@@ -534,6 +534,7 @@ sudo -u minikube kubectl get pods -n pipeline-builder
 - **Instance SG: only the ALB SG → `30080`** — no `0.0.0.0/0`, no public SSH (port 22 closed; access via **SSM Session Manager**)
 - **TLS terminated at the ALB with an ACM cert** (no private key on the box); HTTPS-only (TLS1.2+), `80`→`443` redirect at the ALB
 - IMDSv2 required (token-based metadata); encrypted gp3 EBS; automatic security updates (dnf-automatic)
+- **The instance role stays on the host side of IMDS for ask-agent and pipeline**: they call AWS as their own one-hour workload roles (`AskAgentAwsRole`, `PipelineAwsRole`), and their network policies do not reach `169.254.169.254`; plugin never reaches it either
 
 ### TLS
 
@@ -752,13 +753,27 @@ providers. See [AI Generation](ai-generation.md#which-model-answers).
    `shutdown.sh` deletes it. With the model disabled, phase 5 revokes the grant.
    **ec2:** it is on by default at stack creation (`bin/setup.sh`, or
    `--no-platform-model` to turn it off; optionally `--platform-model-budget
-   <usd>`). The template's `InstanceRoleBedrockPolicy` grants the instance role
-   the same two statements, and `PlatformModelBudget` is the AWS Budget.
-   ask-agent and pipeline take the role's credentials from the instance
-   metadata service; plugin, which shares a network namespace with buildkitd
-   running tenant `RUN` steps, never reaches it, so its Platform-model calls go
-   through ask-agent's internal Bedrock proxy (`PLATFORM_MODEL_BEDROCK_PROXY_URL`,
-   set by the deploy).
+   <usd>`). The template's `WorkloadBedrockPolicy` grants the same two
+   statements to two workload roles, `AskAgentAwsRole` and `PipelineAwsRole`,
+   never to the instance role; `PlatformModelBudget` is the AWS Budget.
+   Neither ask-agent nor pipeline can reach the instance metadata service,
+   which would hand them the WHOLE instance role (`kms:Sign` on the
+   session-signing key, the admin-password secret). Instead the host, which
+   holds the instance role, assumes each workload role for one hour and writes
+   the credentials into the pod's `ask-agent-aws-credentials` /
+   `pipeline-aws-credentials` Secret (`bin/workload-credentials.sh`: run by
+   `startup.sh` before the apply, then every 30 minutes by
+   `pipeline-workload-credentials.timer`). The pod reads them through
+   `AWS_CONFIG_FILE` and `credential_process`, with
+   `AWS_EC2_METADATA_DISABLED=true`. This is the shape eks gets from Pod
+   Identity. `bootstrap.sh` writes the two role ARNs into `.env`
+   (`ASK_AGENT_AWS_ROLE_ARN`, `PIPELINE_AWS_ROLE_ARN`). Check a refresh with
+   `systemctl list-timers pipeline-workload-credentials.timer` and
+   `journalctl -u pipeline-workload-credentials.service`. Plugin, which shares
+   a network namespace with buildkitd running tenant `RUN` steps, has no role
+   at all, so its Platform-model calls go through ask-agent's internal Bedrock
+   proxy (`PLATFORM_MODEL_BEDROCK_PROXY_URL`, set by the deploy).
+   **platform, every target:** platform reads `PLATFORM_MODEL_ENABLED` alone, by key from the same `platform-model-env` ConfigMap, because its `/config` offers Ask only while both `ASK_AGENT_ENABLED` and the Platform model are on; it holds no Bedrock grant.
    **message, every target:** message holds no AWS credentials (no Pod
    Identity, no instance metadata, its AWS keys pinned empty), so its
    offers-sentiment calls always go through the same ask-agent proxy
@@ -813,7 +828,7 @@ EKS reuses the same Kubernetes manifests as minikube/ec2, with these AWS-managed
 | hostPath volumes | EBS (RWO) + EFS (RWX) PVCs via CSI |
 | NodePort + iptables bridge | ALB Ingress (`target-type: ip` → nginx:8080) |
 | Single node | Karpenter-scaled EC2 nodes (Auto Mode) |
-| EC2 instance role (SES) | EKS Pod Identity association |
+| EC2 instance role (SES); ask-agent / pipeline workload roles via a host-refreshed Secret | EKS Pod Identity association |
 | Self-managed addons | Auto Mode: AWS LB Controller, EBS CSI, CoreDNS built in (EFS CSI added) |
 
 ### Scripts

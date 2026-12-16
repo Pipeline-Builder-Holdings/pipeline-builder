@@ -5,13 +5,13 @@
  * The Ask drawer's HELP-TOPICS surface — the two ways the question box is
  * replaced by the docs, which are deliberately different things:
  *
- *   1. `ASK_AGENT_ENABLED=false` — this deployment never offers the agent.
+ *   1. `ASK_AGENT_ENABLED=false`, or no Platform model (platform-model-disabled:
+ *      Ask answers only with it) — this deployment never offers the agent.
  *      Nothing is wrong, so there must be NO outage notice: telling someone the
- *      assistant is unavailable, when it was switched off on purpose, produces
- *      a support ticket about a working system.
+ *      assistant is unavailable, when it was configured that way on purpose,
+ *      produces a support ticket about a working system.
  *   2. The agent is on but cannot answer — the Platform model (the only model
- *      Ask answers with) is outside its schedule window, or the platform has no
- *      model of its own (platform-model-disabled). Here the reason IS shown,
+ *      Ask answers with) is outside its schedule window. Here the reason IS shown,
  *      because the user would otherwise type a question and get a failure they
  *      cannot act on — and NO provider or key is offered: Ask never uses one.
  *
@@ -138,7 +138,7 @@ describe('Ask drawer — the model is scheduled off', () => {
     expect(screen.queryByLabelText('Provider')).not.toBeInTheDocument();
   });
 
-  it('platform-model-disabled: help topics with the reason, promising no return, and no provider or key offered', async () => {
+  it('platform-model-disabled: help topics like Ask turned off — no outage notice, and no provider or key offered', async () => {
     getAskAvailability.mockResolvedValue({
       success: true,
       data: {
@@ -149,8 +149,8 @@ describe('Ask drawer — the model is scheduled off', () => {
     });
     render(<AskPanel onClose={jest.fn<AnyFn>()} />);
 
-    expect(await screen.findByText(/answers only with the platform model/)).toBeInTheDocument();
     expect(await screen.findByPlaceholderText('Search help topics…')).toBeInTheDocument();
+    expect(screen.queryByText(/answers only with the platform model/)).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Ask a question')).not.toBeInTheDocument();
     expect(screen.queryByText(/available again at/)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Use an AI provider|Use your organization/i })).not.toBeInTheDocument();

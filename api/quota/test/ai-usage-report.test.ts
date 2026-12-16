@@ -20,6 +20,8 @@ const usageAggregate = jest.fn<AnyFn>();
 const outcomeAggregate = jest.fn<AnyFn>();
 const outcomeUpdateOne = jest.fn<AnyFn>();
 const outcomeFindOne = jest.fn<AnyFn>();
+const receiptCreate = jest.fn<AnyFn>();
+const receiptDeleteOne = jest.fn<AnyFn>();
 const orgFind = jest.fn<AnyFn>();
 jest.unstable_mockModule('../src/models/usage-bucket.js', () => ({ UsageBucket: { aggregate: usageAggregate } }));
 jest.unstable_mockModule('../src/models/ai-draft-outcome.js', () => ({
@@ -28,6 +30,7 @@ jest.unstable_mockModule('../src/models/ai-draft-outcome.js', () => ({
     updateOne: outcomeUpdateOne,
     findOne: (...a: unknown[]) => ({ sort: () => ({ select: () => ({ lean: () => outcomeFindOne(...a) }) }) }),
   },
+  AiDraftOutcomeReceipt: { create: receiptCreate, deleteOne: receiptDeleteOne },
 }));
 jest.unstable_mockModule('../src/models/organization.js', () => ({
   Organization: { find: (...a: unknown[]) => ({ select: () => ({ lean: () => orgFind(...a) }) }) },
@@ -52,6 +55,8 @@ beforeEach(() => {
   outcomeFindOne.mockResolvedValue(null);
   orgFind.mockResolvedValue([]);
   outcomeUpdateOne.mockResolvedValue({});
+  receiptCreate.mockResolvedValue({});
+  receiptDeleteOne.mockResolvedValue({});
 });
 
 describe('catalogs', () => {
@@ -75,13 +80,29 @@ describe('catalogs', () => {
 });
 
 describe('recordDraftOutcome', () => {
+  const OUTCOME_ID = 'a'.repeat(64);
+
   it('upserts the hourly (org, feature, outcome) bucket by $inc — no user, no content', async () => {
-    await recordDraftOutcome({ orgId: 'team-a', rootOrgId: 'root', feature: 'pipeline-generate', outcome: 'edited_accepted' });
+    expect(await recordDraftOutcome({ orgId: 'team-a', rootOrgId: 'root', feature: 'pipeline-generate', outcome: 'edited_accepted', outcomeId: OUTCOME_ID })).toBe(true);
     const [filter, update, opts] = outcomeUpdateOne.mock.calls[0] as [Record<string, unknown>, Record<string, any>, unknown];
     expect(filter).toEqual({ orgId: 'team-a', hour: expect.any(Date), feature: 'pipeline-generate', outcome: 'edited_accepted' });
     expect((filter.hour as Date).getUTCMinutes()).toBe(0);
     expect(update).toEqual({ $inc: { count: 1 }, $set: { rootOrgId: 'root' } });
     expect(opts).toEqual({ upsert: true });
+  });
+
+  it('records the outcome id first, and counts an outcome sent again (a retried forward) once', async () => {
+    await recordDraftOutcome({ orgId: 'team-a', rootOrgId: 'root', feature: 'agent', outcome: 'accepted', outcomeId: OUTCOME_ID });
+    expect(receiptCreate).toHaveBeenCalledWith({ _id: OUTCOME_ID, at: expect.any(Date) });
+    receiptCreate.mockRejectedValueOnce(Object.assign(new Error('E11000 duplicate key'), { code: 11000 }));
+    expect(await recordDraftOutcome({ orgId: 'team-a', rootOrgId: 'root', feature: 'agent', outcome: 'accepted', outcomeId: OUTCOME_ID })).toBe(false);
+    expect(outcomeUpdateOne).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives the outcome id back when the count fails, so the retry is counted', async () => {
+    outcomeUpdateOne.mockRejectedValueOnce(new Error('write conflict'));
+    await expect(recordDraftOutcome({ orgId: 'team-a', rootOrgId: 'root', feature: 'agent', outcome: 'accepted', outcomeId: OUTCOME_ID })).rejects.toThrow('write conflict');
+    expect(receiptDeleteOne).toHaveBeenCalledWith({ _id: OUTCOME_ID });
   });
 });
 

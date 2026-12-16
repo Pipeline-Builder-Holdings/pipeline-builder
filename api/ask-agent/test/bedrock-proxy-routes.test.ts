@@ -288,4 +288,78 @@ describe('what it reports about its own traffic', () => {
     await call(converse, { auth: as('plugin') });
     expect(await metrics()).toMatch(/bedrock_proxy_requests_total\{[^}]*caller="plugin"[^}]*status_class="unreachable"/);
   });
+
+  it('counts a converse-stream that breaks after its 200 as status_class="stream_error", not 2xx', async () => {
+    upstream.mockResolvedValueOnce(new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(Uint8Array.from([0, 0, 0, 9]));
+        setTimeout(() => controller.error(new Error('connection reset by Bedrock')), 20);
+      },
+    }), { status: 200, headers: { 'content-type': 'application/vnd.amazon.eventstream' } }));
+    const before = await metrics();
+    const count = (text: string, cls: string) => Number(new RegExp(`bedrock_proxy_requests_total\\{[^}]*caller="plugin"[^}]*operation="converse-stream"[^}]*status_class="${cls}"[^}]*\\} (\\d+)`).exec(text)?.[1] ?? 0);
+    const res = await call(`/model/${encodeURIComponent(PROFILE)}/converse-stream`, { auth: as('plugin') });
+    await res.arrayBuffer().catch(() => undefined);
+    await new Promise((done) => setTimeout(done, 50));
+    const after = await metrics();
+    expect(count(after, 'stream_error') - count(before, 'stream_error')).toBe(1);
+    expect(count(after, '2xx') - count(before, '2xx')).toBe(0);
+  });
+
+  it('times a stream to its end, not to Bedrock\'s headers', async () => {
+    upstream.mockResolvedValueOnce(new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(Uint8Array.from([1]));
+        setTimeout(() => { controller.enqueue(Uint8Array.from([2])); controller.close(); }, 400);
+      },
+    }), { status: 200, headers: { 'content-type': 'application/vnd.amazon.eventstream' } }));
+    const sum = (text: string) => Number(/bedrock_proxy_duration_seconds_sum\{[^}]*caller="message"[^}]*operation="converse-stream"[^}]*\} ([\d.e-]+)/.exec(text)?.[1] ?? 0);
+    const before = sum(await metrics());
+    const res = await call(`/model/${encodeURIComponent(PROFILE)}/converse-stream`, { auth: as('message') });
+    await res.arrayBuffer();
+    await new Promise((done) => setTimeout(done, 20));
+    expect(sum(await metrics()) - before).toBeGreaterThanOrEqual(0.35);
+  });
+});
+
+describe('a per-caller cap on calls in flight', () => {
+  const metrics = async () => (await fetch(`${base.replace(/\/internal\/bedrock$/, '')}/metrics`)).text();
+
+  it('answers the 17th concurrent call of one caller 429 with Retry-After: 1, counted "capped", while another caller still relays', async () => {
+    const releases: Array<() => void> = [];
+    upstream.mockImplementation(() => new Promise<Response>((resolve) => {
+      releases.push(() => resolve(new Response('{"output":{}}', { status: 200, headers: { 'content-type': 'application/json' } })));
+    }));
+    const held = Array.from({ length: 16 }, () => call(converse, { auth: as('message') }));
+    while (releases.length < 16) await new Promise((done) => setTimeout(done, 5));
+    const refused = await call(converse, { auth: as('message') });
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get('retry-after')).toBe('1');
+    expect(((await refused.json()) as { code?: string }).code).toBe('RATE_LIMIT_EXCEEDED');
+    expect(upstream).toHaveBeenCalledTimes(16);
+    // plugin has its own budget.
+    const other = call(converse, { auth: as('plugin') });
+    while (releases.length < 17) await new Promise((done) => setTimeout(done, 5));
+    for (const release of releases) release();
+    expect((await other).status).toBe(200);
+    for (const r of await Promise.all(held)) expect(r.status).toBe(200);
+    expect(await metrics()).toMatch(/bedrock_proxy_requests_total\{[^}]*caller="message"[^}]*status_class="capped"[^}]*\} 1/);
+    // The slots are given back once the calls end.
+    upstream.mockResolvedValue(new Response('{"output":{}}', { status: 200, headers: { 'content-type': 'application/json' } }));
+    expect((await call(converse, { auth: as('message') })).status).toBe(200);
+  });
+
+  it('reports the calls in flight on ask_inflight_requests{kind="bedrock-proxy"}', async () => {
+    let release!: () => void;
+    upstream.mockImplementationOnce(() => new Promise<Response>((resolve) => {
+      release = () => resolve(new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }));
+    }));
+    const pending = call(converse, { auth: as('plugin') });
+    while (!release) await new Promise((done) => setTimeout(done, 5));
+    expect(await metrics()).toMatch(/ask_inflight_requests\{[^}]*kind="bedrock-proxy"[^}]*\} 1/);
+    release();
+    await (await pending).text();
+    await new Promise((done) => setTimeout(done, 20));
+    expect(await metrics()).toMatch(/ask_inflight_requests\{[^}]*kind="bedrock-proxy"[^}]*\} 0/);
+  });
 });

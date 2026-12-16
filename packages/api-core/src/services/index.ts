@@ -277,6 +277,8 @@ export {
 export {
   fetchOrgAIAccess,
   fetchOrgAIKey,
+  fetchOrgAISwitch,
+  assertOrgAISwitchOn,
   assertOrgAIEnabled,
   requireOrgAIEnabled,
   resetOrgAICache,

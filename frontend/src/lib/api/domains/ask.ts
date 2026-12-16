@@ -64,17 +64,22 @@ export type AskFeedbackReason = 'wrong' | 'outdated' | 'unanswered';
 export type AskAvailability =
   | {
     readonly available: true;
-    /** When Ask's own window closes (ISO). Present only while a scheduled window is open. */
+    /**
+     * When Ask can next NOT answer (ISO): the earlier close of Ask's own window
+     * and the Platform model's. Present only while a scheduled window is open.
+     */
     readonly closesAt?: string;
-    /** The org's `aiCalls` are spent: a Platform-model question would be refused (429). */
-    readonly aiCallsExhausted?: boolean;
   }
   | {
     readonly available: false;
     readonly reason: AskUnavailableReason;
     /** A ready sentence for the user, with times already stated in the schedule's timezone. */
     readonly message: string;
-    /** When the window that closed reopens (ISO): Ask's for `ask-scheduled-off`, the Platform model's for `scheduled-off`. */
+    /**
+     * When Ask can answer again (ISO): the first instant both Ask's window and
+     * the Platform model's are open, not merely when the closed one reopens.
+     * Absent when the two windows do not overlap in the coming week.
+     */
     readonly resumesAt?: string;
   };
 
@@ -82,7 +87,9 @@ export type AskAvailability =
  * Why the assistant cannot answer. Ask answers only with the Platform model —
  * never an organization's saved key or one the user types — so in every case
  * the panel offers help topics only:
- * - `platform-model-disabled` — this deployment has no Platform model;
+ * - `platform-model-disabled` — this deployment has no Platform model: a
+ *   deliberate configuration, so the panel treats it like Ask turned off (help
+ *   topics, no notice);
  * - `scheduled-off` — the Platform model is outside its window and returns by
  *   itself (`resumesAt`);
  * - `disabled`      — the organization's administrators turned AI off
@@ -139,7 +146,7 @@ export function askApi(core: ApiCore) {
      * like the feedback above: the caller never blocks on it.
      */
     recordAiDraftOutcome: async (feature: AiDraftFeature, outcome: AiDraftOutcome, draftId: string) => {
-      return core.request<ApiResponse<{ recorded: boolean }>>('/api/ask-agent/draft-outcome', { method: 'POST', body: JSON.stringify({ feature, outcome, draftId }) });
+      return core.request<ApiResponse<{ recorded: true }>>('/api/ask-agent/draft-outcome', { method: 'POST', body: JSON.stringify({ feature, outcome, draftId }) });
     },
 
     /**

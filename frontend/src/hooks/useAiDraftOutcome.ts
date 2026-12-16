@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import api from '@/lib/api';
+import { ApiError } from '@/lib/api/errors';
 import type { AiDraftFeature, AiDraftOutcome } from '@pipeline-builder/api-core/ai-catalog';
 
 /** JSON with sorted keys, so two equal drafts compare equal whatever their key order. */
@@ -12,15 +13,33 @@ function stableJson(value: unknown): string {
     : v));
 }
 
+/** Retries of one outcome the server answered 503 (it could not record it yet). */
+const OUTCOME_MAX_RETRIES = 3;
+/** Wait when the 503 named no Retry-After, and the most any Retry-After may hold an outcome back. */
+const OUTCOME_DEFAULT_WAIT_S = 5;
+const OUTCOME_MAX_WAIT_S = 30;
+
 /**
  * Fire-and-forget: an outcome that fails to record is never the user's problem.
  * A draft that came without a draft id is never reported — the server redeems
  * that id (once) and would refuse the outcome without it.
+ *
+ * A 503 is the ONE refusal that is sent again: ask-agent answers it when the
+ * quota service could not record the outcome, and gives the draft id back
+ * first, so the same outcome under the same id is accepted later and counted
+ * once however many times it lands. The request client never retries a POST
+ * (a mutation could apply twice), so it happens here: after `Retry-After`
+ * seconds (5 without one, at most 30), up to {@link OUTCOME_MAX_RETRIES} times.
+ * Every other refusal (409 reused, 400 unknown or expired, 403, 429) is final.
  */
-function send(feature: AiDraftFeature, outcome: AiDraftOutcome, draftId: string | undefined): void {
+function send(feature: AiDraftFeature, outcome: AiDraftOutcome, draftId: string | undefined, attempt = 0): void {
   if (!draftId) return;
   try {
-    void Promise.resolve(api.recordAiDraftOutcome(feature, outcome, draftId)).catch(() => undefined);
+    void Promise.resolve(api.recordAiDraftOutcome(feature, outcome, draftId)).catch((err: unknown) => {
+      if (!(err instanceof ApiError) || err.statusCode !== 503 || attempt >= OUTCOME_MAX_RETRIES) return;
+      const waitS = Math.min(OUTCOME_MAX_WAIT_S, err.retryAfter && err.retryAfter > 0 ? err.retryAfter : OUTCOME_DEFAULT_WAIT_S);
+      setTimeout(() => send(feature, outcome, draftId, attempt + 1), waitS * 1000);
+    });
   } catch {
     // A missing client in a test double is not worth surfacing either.
   }
@@ -85,4 +104,60 @@ export function useAiDraftOutcome() {
   }, [discarded]);
 
   return useMemo(() => ({ offered, accepted, discarded }), [offered, accepted, discarded]);
+}
+
+/**
+ * {@link useAiDraftOutcome} for a surface that holds SEVERAL drafts at once —
+ * the Ask panel, where one turn can draft a pipeline and the plugin it needs,
+ * and every card stays reviewable and appliable until it is applied, dismissed
+ * or the conversation ends. Each draft is tracked under its own draft id, so a
+ * newer draft never reports an older one discarded while it is still on screen:
+ *
+ *  - `offered(feature, draft, draftId)` — track a draft (one without an id is
+ *    never reported, as above; offering a tracked id again keeps it as is);
+ *  - `accepted(draftId, final?)` / `discarded(draftId)` — that draft's outcome,
+ *    once;
+ *  - `discardAll()` — the conversation was cleared: every draft still tracked
+ *    is reported discarded;
+ *  - a real unmount reports every draft still tracked as discarded (the same
+ *    StrictMode re-mount guard as the single-draft hook).
+ */
+export function useAiDraftOutcomes() {
+  const pending = useRef(new Map<string, { feature: AiDraftFeature; snapshot: string }>());
+
+  const offered = useCallback((feature: AiDraftFeature, draft: unknown, draftId?: string) => {
+    if (!draftId || pending.current.has(draftId)) return;
+    pending.current.set(draftId, { feature, snapshot: stableJson(draft) });
+  }, []);
+
+  const accepted = useCallback((draftId: string | undefined, final?: unknown) => {
+    const p = draftId ? pending.current.get(draftId) : undefined;
+    if (!p || !draftId) return;
+    pending.current.delete(draftId);
+    send(p.feature, final !== undefined && stableJson(final) !== p.snapshot ? 'edited_accepted' : 'accepted', draftId);
+  }, []);
+
+  const discarded = useCallback((draftId: string | undefined) => {
+    const p = draftId ? pending.current.get(draftId) : undefined;
+    if (!p || !draftId) return;
+    pending.current.delete(draftId);
+    send(p.feature, 'discarded', draftId);
+  }, []);
+
+  const discardAll = useCallback(() => {
+    const all = [...pending.current.entries()];
+    pending.current.clear();
+    for (const [draftId, p] of all) send(p.feature, 'discarded', draftId);
+  }, []);
+
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      queueMicrotask(() => { if (!mounted.current) discardAll(); });
+    };
+  }, [discardAll]);
+
+  return useMemo(() => ({ offered, accepted, discarded, discardAll }), [offered, accepted, discarded, discardAll]);
 }

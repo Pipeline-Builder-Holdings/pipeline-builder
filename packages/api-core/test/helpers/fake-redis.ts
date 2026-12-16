@@ -4,7 +4,7 @@
 /**
  * In-memory Redis stand-in for the SSE ticket store and `incrWindow`.
  *
- * `eval` recognizes the three scripts api-core ships and reproduces their effect
+ * `eval` recognizes the scripts api-core ships and reproduces their effect
  * in JS (one call = one atomic step, like Redis). The Lua itself is exercised by
  * the opt-in real-Redis suites (API_CORE_TEST_REDIS_URL).
  */
@@ -62,6 +62,13 @@ export function makeFakeRedis() {
         const n = (e ? Number(e.value) : 0) + 1;
         strings.set(key, { value: String(n), expiresAt: e && n !== 1 ? e.expiresAt : Date.now() + Number(windowMs) });
         return n;
+      }
+      if (script.includes('-- release')) {
+        // ai-draft-store RELEASE_DRAFT_SCRIPT.
+        const [key, feature] = args.map(String);
+        const e = liveString(key);
+        if (e && e.value === `${feature}:spent`) e.value = feature;
+        return 0;
       }
       if (script.includes('KEEPTTL')) {
         // ai-draft-store REDEEM_DRAFT_SCRIPT.

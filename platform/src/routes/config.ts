@@ -74,12 +74,14 @@ router.get('/', (_req, res) => {
     // dashboard's Operator consoles card hides itself when they are not, rather
     // than offering five tiles that each 404.
     adminConsolesEnabled: config.adminConsolesEnabled,
-    // Whether the dashboard offers the Ask agent (ASK_AGENT_ENABLED, default
-    // true) or help topics only (false). Runtime for the same reason as
-    // deployTarget: one prebuilt frontend image serves every target. Ask's
-    // schedule is separate and lives on the ask-agent service
-    // (GET /ask-agent/availability).
-    askAgentEnabled: config.askAgentEnabled,
+    // Whether the dashboard offers the Ask agent or help topics only. Ask
+    // answers only with the Platform model, so it is offered only when BOTH
+    // ASK_AGENT_ENABLED and PLATFORM_MODEL_ENABLED are true: without the
+    // Platform model it is help topics only, the same as Ask turned off. Runtime
+    // for the same reason as deployTarget: one prebuilt frontend image serves
+    // every target. Ask's schedule is separate and lives on the ask-agent
+    // service (GET /ask-agent/availability).
+    askAgentEnabled: config.askAgentEnabled && config.platformModelEnabled,
     // Effective per-tier quota presets (honors PLAN_TIER_* env overrides) so the
     // quota-admin editor prefills from real limits, not a drifting hardcoded copy.
     tierPresets,

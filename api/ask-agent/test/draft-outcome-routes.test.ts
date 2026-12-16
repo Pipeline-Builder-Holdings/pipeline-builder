@@ -87,6 +87,7 @@ async function issued(feature: DraftFeature, ref: { orgId: string; userId: strin
 function mockRes(): any {
   const res: any = {};
   res.status = jest.fn().mockReturnValue(res);
+  res.setHeader = jest.fn().mockReturnValue(res);
   res.json = jest.fn().mockReturnValue(res);
   return res;
 }
@@ -117,7 +118,8 @@ describe('POST /ask-agent/draft-outcome', () => {
     expect(mockGetServiceAuthHeader).toHaveBeenCalledWith({ serviceName: 'ask-agent', orgId: 'org-1', role: 'member' });
     const [path, body, opts] = mockPost.mock.calls[0] as [string, unknown, { headers: Record<string, string> }];
     expect(path).toBe('/quotas/org-1/increment');
-    expect(body).toEqual({ quotaType: 'aiCalls', draftOutcome: { feature: 'pipeline-generate', outcome: 'edited_accepted' } });
+    // outcomeId: a one-way hash of the single-use draft id (quota's dedup key), never the id itself.
+    expect(body).toEqual({ quotaType: 'aiCalls', draftOutcome: { feature: 'pipeline-generate', outcome: 'edited_accepted', outcomeId: expect.stringMatching(/^[0-9a-f]{64}$/) } });
     expect(opts.headers).toMatchObject({ 'Authorization': SERVICE_TOKEN, 'x-org-id': 'org-1' });
     const sent = JSON.stringify(mockPost.mock.calls);
     expect(sent).not.toContain('user-9');
@@ -146,18 +148,35 @@ describe('POST /ask-agent/draft-outcome', () => {
     expect(mockPost).not.toHaveBeenCalled();
   });
 
-  it('a quota service that is down or refuses does not fail the user\'s flow — it answers recorded: false', async () => {
-    mockPost.mockResolvedValueOnce({ statusCode: 503, body: {} });
+  it('a quota write that fails gives the draft id back and answers 503, so the same outcome can be sent again', async () => {
+    const draftId = await issued('plugin-generate');
+    mockPost.mockResolvedValueOnce({ statusCode: 500, body: {} });
     const res1 = mockRes();
-    await handler()(mockReq({ feature: 'plugin-generate', outcome: 'discarded', draftId: await issued('plugin-generate') }), res1);
-    expect(res1.json).toHaveBeenCalledWith({ success: true, data: { recorded: false } });
+    await handler()(mockReq({ feature: 'plugin-generate', outcome: 'discarded', draftId }), res1);
+    expect(res1.status).toHaveBeenCalledWith(503);
+    expect(res1.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'SERVICE_UNAVAILABLE' }));
+    expect(mockIncCounter).toHaveBeenCalledWith('ai_draft_outcome_forward_failures_total', { reason: 'non-ok' });
 
     mockPost.mockRejectedValueOnce(new Error('ECONNREFUSED'));
     const res2 = mockRes();
-    await handler()(mockReq({ feature: 'plugin-generate', outcome: 'discarded', draftId: await issued('plugin-generate') }), res2);
-    expect(res2.json).toHaveBeenCalledWith({ success: true, data: { recorded: false } });
-    expect(mockIncCounter).toHaveBeenCalledWith('ai_draft_outcome_forward_failures_total', { reason: 'non-ok' });
+    await handler()(mockReq({ feature: 'plugin-generate', outcome: 'discarded', draftId }), res2);
+    expect(res2.status).toHaveBeenCalledWith(503);
     expect(mockIncCounter).toHaveBeenCalledWith('ai_draft_outcome_forward_failures_total', { reason: 'exception' });
+
+    // Quota is back: the same id is still redeemable, and counted once.
+    const res3 = mockRes();
+    await handler()(mockReq({ feature: 'plugin-generate', outcome: 'discarded', draftId }), res3);
+    expect(res3.json).toHaveBeenCalledWith({ success: true, data: { recorded: true } });
+    expect(mockIncCounter.mock.calls.filter(([name]) => name === 'ai_draft_outcomes_total')).toHaveLength(1);
+    // Every attempt names the same outcome id, so quota counts a late-landing earlier attempt once.
+    const ids = mockPost.mock.calls.map((c) => (c[1] as { draftOutcome: { outcomeId: string } }).draftOutcome.outcomeId);
+    expect(new Set(ids).size).toBe(1);
+    expect(ids[0]).toMatch(/^[0-9a-f]{64}$/);
+    expect(ids[0]).not.toContain(draftId);
+    // And then it is spent.
+    const res4 = mockRes();
+    await handler()(mockReq({ feature: 'plugin-generate', outcome: 'discarded', draftId }), res4);
+    expect(res4.status).toHaveBeenCalledWith(409);
   });
 
   describe('draft ids', () => {
@@ -207,7 +226,7 @@ describe('POST /ask-agent/draft-outcome', () => {
     });
 
     it('answers 503 when the draft store cannot verify the id (fail-closed: nothing counted)', async () => {
-      _setAiDraftStoreForTests({ crossService: true, issue: async () => null, redeem: async () => 'unavailable', stop: () => undefined });
+      _setAiDraftStoreForTests({ crossService: true, issue: async () => null, redeem: async () => 'unavailable', release: async () => undefined, stop: () => undefined });
       const res = await post({ feature: 'agent', outcome: 'accepted', draftId: 'Z'.repeat(32) });
       expect(res.status).toHaveBeenCalledWith(503);
       expect(mockPost).not.toHaveBeenCalled();

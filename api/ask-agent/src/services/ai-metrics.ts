@@ -22,16 +22,23 @@ export interface AiMetricLabels {
 }
 
 /**
- * How a turn ended. `ask_disabled`: the deployment turned Ask off
- * (`ASK_AGENT_ENABLED=false`), refused with 503 `ASK_DISABLED` before anything was
- * resolved. `scheduled_off`: the Platform model is outside its window,
- * refused with 503 `PLATFORM_MODEL_SCHEDULED_OFF`. `ask_scheduled_off`: Ask is
- * outside its own window (`ASK_AGENT_SCHEDULE_*`), refused with 503
- * `ASK_SCHEDULED_OFF` before anything was resolved. All three are deliberate
- * settings, kept apart from `error` so an error-ratio alert does not page every
- * evening.
+ * How a turn ended. Besides `success`, `error` and `aborted`, the deliberate
+ * settings and limits a turn can run into, each kept apart from `error` so an
+ * error-ratio alert does not page every evening:
+ *  - `ask_disabled`: the deployment turned Ask off (`ASK_AGENT_ENABLED=false`),
+ *    503 `ASK_DISABLED` before anything was resolved;
+ *  - `ask_no_platform_model`: the deployment has no Platform model, the only one
+ *    Ask answers with (the same 503 `ASK_DISABLED`);
+ *  - `ai_disabled`: the org's administrators switched AI off (403 `AI_DISABLED`);
+ *  - `ask_scheduled_off`: outside Ask's own window (`ASK_AGENT_SCHEDULE_*`) or the
+ *    Platform model's, 503 `ASK_SCHEDULED_OFF` before anything was resolved;
+ *  - `scheduled_off`: the Platform model's window closed at a delegated generator
+ *    (503 `PLATFORM_MODEL_SCHEDULED_OFF`);
+ *  - `quota_denied`: the turn's `aiCalls` reservation was refused (429, or 503
+ *    when quota could not be reached) — the model was resolved, nothing was sent.
  */
-export type AiOutcome = 'success' | 'error' | 'aborted' | 'scheduled_off' | 'ask_scheduled_off' | 'ask_disabled';
+export type AiOutcome =
+  | 'success' | 'error' | 'aborted' | 'scheduled_off' | 'ask_scheduled_off' | 'ask_disabled' | 'ask_no_platform_model' | 'ai_disabled' | 'quota_denied';
 
 /**
  * Emit AI request metrics for one turn, so on-call can see provider brownouts and

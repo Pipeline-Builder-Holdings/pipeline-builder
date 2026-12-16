@@ -151,3 +151,99 @@ describe('recordAskScheduleProblems (ask-agent\'s start-up)', () => {
     expect(m.envProblems().has('ASK_AGENT_SCHEDULE_ENABLED')).toBe(false);
   });
 });
+
+/**
+ * Where Ask can actually ANSWER: its own window AND the Platform model's, the
+ * only model it answers with. A closing edge is the earlier of the two, and a
+ * `resumesAt` is an instant at which BOTH are open, so the panel's clock and a
+ * refused turn's `details.resumesAt` never promise a time Ask still cannot answer.
+ */
+describe('askAnswerWindow (Ask\'s window joined with the Platform model\'s)', () => {
+  const WED_0700_EST = new Date('2026-12-16T12:00:00Z');
+  const WED_0900_EST = new Date('2026-12-16T14:00:00Z');
+  const WED_1100_EST = new Date('2026-12-16T16:00:00Z');
+
+  function platformModel(up: string | null, down?: string): void {
+    process.env.PLATFORM_MODEL_ENABLED = 'true';
+    process.env.AWS_REGION = 'us-east-1';
+    if (up === null) return;
+    process.env.PLATFORM_MODEL_SCHEDULE_ENABLED = 'true';
+    process.env.PLATFORM_MODEL_SCHEDULE_TIMEZONE = 'America/New_York';
+    process.env.PLATFORM_MODEL_SCHEDULE_UP = up;
+    process.env.PLATFORM_MODEL_SCHEDULE_DOWN = down!;
+  }
+
+  it('no Platform model: platform-model-disabled, whatever Ask\'s window says', async () => {
+    wedFri();
+    const { askAnswerWindow } = await load();
+    expect(askAnswerWindow(MON_1000_EST)).toEqual({ state: 'platform-model-disabled' });
+    expect(askAnswerWindow(WED_1000_EST)).toEqual({ state: 'platform-model-disabled' });
+  });
+
+  it('both always on: open with no edge', async () => {
+    platformModel(null);
+    const { askAnswerWindow } = await load();
+    expect(askAnswerWindow(MON_1000_EST)).toEqual({ state: 'open', closesAt: null });
+  });
+
+  it('Ask always on, the Platform model open: closes when the MODEL closes (ASK-PLAT-1)', async () => {
+    platformModel('45 7 * * 1-5', '0 17 * * 1-5');
+    const { askAnswerWindow } = await load();
+    expect(askAnswerWindow(WED_1100_EST)).toEqual({ state: 'open', closesAt: '2026-12-16T22:00:00.000Z' });
+  });
+
+  it('both open: the earlier close wins', async () => {
+    wedFri();
+    platformModel('0 10 * * 3,5', '0 16 * * 3,5');
+    const { askAnswerWindow } = await load();
+    expect(askAnswerWindow(WED_1100_EST)).toEqual({ state: 'open', closesAt: '2026-12-16T21:00:00.000Z' });
+  });
+
+  it('Ask closed, the model still closed when Ask reopens: back when BOTH are open (ASK-PLAT-2)', async () => {
+    wedFri(); // Ask 08:00-17:00
+    platformModel('0 10 * * 3,5', '0 18 * * 3,5');
+    const { askAnswerWindow } = await load();
+    expect(askAnswerWindow(WED_0700_EST)).toEqual({
+      state: 'closed',
+      closed: 'ask',
+      message: 'Ask runs 08:00-17:00 EST on Wednesday and Friday, and is off right now; back at 10:00 EST',
+      resumesAt: '2026-12-16T15:00:00.000Z',
+    });
+  });
+
+  it('the model closed, Ask open: the model\'s own sentence when Ask is open at its return', async () => {
+    wedFri();
+    platformModel('0 10 * * 3,5', '0 18 * * 3,5');
+    const { askAnswerWindow } = await load();
+    expect(askAnswerWindow(WED_0900_EST)).toEqual({
+      state: 'closed',
+      closed: 'platform-model',
+      message: 'The platform model runs 10:00-18:00 EST on Wednesday and Friday, and is off right now; back at 10:00',
+      resumesAt: '2026-12-16T15:00:00.000Z',
+    });
+  });
+
+  it('a joint return on another day names that day', async () => {
+    wedFri(); // Ask Wed/Fri 08:00-17:00
+    platformModel('0 8 * * 5', '0 18 * * 5'); // the model on Fridays only
+    const { askAnswerWindow } = await load();
+    expect(askAnswerWindow(MON_1000_EST)).toEqual({
+      state: 'closed',
+      closed: 'ask',
+      message: 'Ask runs 08:00-17:00 EST on Wednesday and Friday, and is off right now; back Friday at 08:00 EST',
+      resumesAt: '2026-12-18T13:00:00.000Z',
+    });
+  });
+
+  it('windows that never overlap: no resumesAt, and the sentence says why', async () => {
+    process.env.ASK_AGENT_SCHEDULE_ENABLED = 'true';
+    process.env.ASK_AGENT_SCHEDULE_TIMEZONE = 'America/New_York';
+    process.env.ASK_AGENT_SCHEDULE_UP = '0 6 * * *';
+    process.env.ASK_AGENT_SCHEDULE_DOWN = '0 9 * * *';
+    platformModel('0 10 * * *', '0 18 * * *');
+    const { askAnswerWindow } = await load();
+    const w = askAnswerWindow(WED_0700_EST);
+    expect(w).toMatchObject({ state: 'closed', closed: 'platform-model', resumesAt: null });
+    expect((w as { message: string }).message).toBe('The platform model runs 10:00-18:00 EST and is off right now, and its window does not overlap Ask\'s in the coming week');
+  });
+});

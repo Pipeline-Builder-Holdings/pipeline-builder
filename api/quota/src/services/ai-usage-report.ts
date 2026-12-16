@@ -41,7 +41,7 @@ import { config } from '../config.js';
 import { AI_DRAFT_OUTCOME_TALLY_FIELDS, type AiDraftTallyField } from './ai-draft-catalog.js';
 import { bucketHour, csvCell } from './usage-ledger.js';
 import { toOrgId } from '../helpers/org-id.js';
-import { AiDraftOutcomeBucket } from '../models/ai-draft-outcome.js';
+import { AiDraftOutcomeBucket, AiDraftOutcomeReceipt } from '../models/ai-draft-outcome.js';
 import { Organization } from '../models/organization.js';
 import { UsageBucket } from '../models/usage-bucket.js';
 
@@ -159,13 +159,31 @@ export interface AiUsageReportQuery {
 
 // ── Writes ──────────────────────────────────────────────────────────────────
 
-/** Count one draft outcome into its hourly bucket. Org, feature, outcome — nothing else. */
-export async function recordDraftOutcome(input: { orgId: string; rootOrgId: string; feature: AiDraftFeature; outcome: AiDraftOutcome }): Promise<void> {
-  await AiDraftOutcomeBucket.updateOne(
-    { orgId: input.orgId, hour: bucketHour(new Date()), feature: input.feature, outcome: input.outcome },
-    { $inc: { count: 1 }, $set: { rootOrgId: input.rootOrgId } },
-    { upsert: true },
-  );
+/**
+ * Count one draft outcome into its hourly bucket: org, feature, outcome —
+ * nothing else. ONCE per outcome id: its receipt is written first, so an
+ * outcome sent again (ask-agent gave the draft id back after a forward it could
+ * not confirm) finds it and counts nothing; a count that fails removes the
+ * receipt again, so the retry is counted. Returns whether this call counted it.
+ */
+export async function recordDraftOutcome(input: { orgId: string; rootOrgId: string; feature: AiDraftFeature; outcome: AiDraftOutcome; outcomeId: string }): Promise<boolean> {
+  try {
+    await AiDraftOutcomeReceipt.create({ _id: input.outcomeId, at: new Date() });
+  } catch (err) {
+    if ((err as { code?: number }).code === 11000) return false;
+    throw err;
+  }
+  try {
+    await AiDraftOutcomeBucket.updateOne(
+      { orgId: input.orgId, hour: bucketHour(new Date()), feature: input.feature, outcome: input.outcome },
+      { $inc: { count: 1 }, $set: { rootOrgId: input.rootOrgId } },
+      { upsert: true },
+    );
+    return true;
+  } catch (err) {
+    await AiDraftOutcomeReceipt.deleteOne({ _id: input.outcomeId }).catch(() => undefined);
+    throw err;
+  }
 }
 
 // ── Reads ───────────────────────────────────────────────────────────────────

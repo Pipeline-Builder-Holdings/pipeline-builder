@@ -48,7 +48,7 @@ import { PLUGIN_CATALOG_FIELDS, PipelineTemplateUpdateSchema, PipelineUpdateSche
 import { validateTemplateDraft } from '@pipeline-builder/pipeline-core';
 import { z } from 'zod';
 
-import { checkDraft, pipelineAttributes } from './compliance.js';
+import { checkDraft, checkPipelineEdit, pipelineAttributes } from './compliance.js';
 import type { CommitTarget, DeclinedProposal, EditProposal } from '../proposals.js';
 import { ASK_PROVENANCE, declined } from '../proposals.js';
 import { restoreSecrets } from '../secret-redaction.js';
@@ -203,7 +203,9 @@ export function editTools(deps: AgentToolDeps): ToolSet {
         + 'description or keywords. Read it with inspect_pipeline FIRST, then pass only the fields you are '
         + 'changing, each with its COMPLETE new value (a changed `props` must be the whole props document, not '
         + 'a fragment). Secret values read as [REDACTED:…] placeholders: keep each one exactly as read — they '
-        + 'are restored on apply, and a secret cannot be changed here. Returns a reviewable before/after diff; '
+        + 'are restored on apply, and a secret cannot be changed here. inspect_pipeline returns the description and '
+        + 'keywords quoted as JSON strings; pass a changed one as plain text, without the quotes. Returns a reviewable '
+        + 'before/after diff, checked as the update route will check it; '
         + `nothing is changed until the user applies it. Editable fields: ${PIPELINE_EDIT_FIELDS.join(', ')}.`,
       inputSchema: z.object({
         id: ResourceId.describe('The pipeline id'),
@@ -232,10 +234,14 @@ export function editTools(deps: AgentToolDeps): ToolSet {
         // rule can read, so every edit is dry-run — and against the pipeline AS
         // IT WILL BE, its stored visibility/owner/labels included, exactly the
         // document `PUT /pipelines/:id` re-checks.
-        return {
-          ...proposal,
-          compliance: await checkDraft(deps, 'pipeline', pickRuleAttributes('pipeline', { ...currentDoc, ...proposal.proposed })),
-        };
+        // And the platform's own update Check on exactly what Apply sends, so a
+        // refusal (a frozen name, a contract or template rule, an unresolved
+        // plugin) is on the card before the click, not a failed Apply.
+        const [compliance, validation] = await Promise.all([
+          checkDraft(deps, 'pipeline', pickRuleAttributes('pipeline', { ...currentDoc, ...proposal.proposed })),
+          checkPipelineEdit(deps, id, proposal.proposed),
+        ]);
+        return { ...proposal, compliance, validation };
       },
     }),
 

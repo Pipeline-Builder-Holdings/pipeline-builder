@@ -9,7 +9,7 @@
 
 import { describe, it, expect } from '@jest/globals';
 import { AI_DRAFT_FEATURES, AI_DRAFT_OUTCOMES } from '@pipeline-builder/api-core';
-import { AskBodySchema, AskDraftOutcomeSchema, AskFeedbackSchema, MAX_HISTORY_CHARS } from '../src/request-schema.js';
+import { AskAgentBodySchema as AskBodySchema, AskDraftOutcomeSchema, AskHowToBodySchema, AskFeedbackSchema, MAX_HISTORY_CHARS } from '../src/request-schema.js';
 
 const msgs = (n: number, len: number) => Array.from({ length: n }, () => ({ role: 'user' as const, content: 'x'.repeat(len) }));
 
@@ -48,12 +48,37 @@ describe('AskBodySchema takes no model choice: Ask answers only with the Platfor
     const r = AskBodySchema.safeParse({ query: 'q', [field]: value });
     expect(r.success).toBe(false);
     expect(r.error?.issues[0]?.path).toEqual([field]);
-    expect(r.error?.issues[0]?.message).toMatch(/platform model/i);
+    expect(r.error?.issues[0]?.message).toBe('not accepted: the body takes only query, history and repoToken');
   });
 
   it('refuses any other unknown field the same way (repoRead, region)', () => {
     expect(AskBodySchema.safeParse({ query: 'q', repoRead: 'connection' }).success).toBe(false);
     expect(AskBodySchema.safeParse({ query: 'q', region: 'us-east-1' }).success).toBe(false);
+  });
+});
+
+describe('an unknown field is refused on its own name, with the fields the body DOES take (ASK-PLAT-7)', () => {
+  it('a typo is told the accepted fields, not about providers', () => {
+    const r = AskBodySchema.safeParse({ query: 'q', histroy: [] });
+    expect(r.error?.issues).toEqual([expect.objectContaining({ path: ['histroy'], message: 'not accepted: the body takes only query, history and repoToken' })]);
+  });
+
+  it('an unknown field INSIDE a history entry is refused, never stripped', () => {
+    const r = AskBodySchema.safeParse({ query: 'q', history: [{ role: 'user', content: 'x', apiKey: 'k'.repeat(24) }] });
+    expect(r.success).toBe(false);
+    expect(r.error?.issues[0]?.path).toEqual(['history', 0]);
+  });
+});
+
+describe('the how-to routes take no repoToken: they never read a repository (ASK-ROUTES-14)', () => {
+  it('refuses repoToken with an issue on that field', () => {
+    const r = AskHowToBodySchema.safeParse({ query: 'q', repoToken: 't' });
+    expect(r.success).toBe(false);
+    expect(r.error?.issues).toEqual([expect.objectContaining({ path: ['repoToken'], message: 'not accepted: the body takes only query and history' })]);
+  });
+
+  it('takes a question and its history', () => {
+    expect(AskHowToBodySchema.safeParse({ query: 'q', history: [{ role: 'assistant', content: 'a' }] }).success).toBe(true);
   });
 });
 

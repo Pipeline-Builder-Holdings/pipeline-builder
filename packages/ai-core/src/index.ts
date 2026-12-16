@@ -20,7 +20,8 @@ export type { PlatformModelWindow } from './platform-model-window.js';
 
 // Ask's own schedule (`ASK_AGENT_SCHEDULE_*`, read by ask-agent only), on the
 // same schedule-window implementation as the Platform model's.
-export { askWindow, recordAskScheduleProblems } from './ask-window.js';
+export { askAnswerWindow, askWindow, recordAskScheduleProblems } from './ask-window.js';
+export type { AskAnswerWindow } from './ask-window.js';
 
 // SigV4-signed fetch for relaying Bedrock calls with the deployment's own AWS identity.
 export { platformBedrockSignedFetch } from './platform-bedrock-signed-fetch.js';

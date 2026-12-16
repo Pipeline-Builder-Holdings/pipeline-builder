@@ -72,6 +72,10 @@ const SAMPLES: Record<keyof typeof PLATFORM_INTERNAL, ContractSample> = {
       level: 'support_standard', premium: false, premiumLimit: 0, limit: 2, used: 1, ownOrgContacts: 1, canDesignate: true, canOpenCase: true,
     },
   },
+  orgAISwitch: {
+    params: { orgId: ORG },
+    response: { aiEnabled: true },
+  },
   orgAIAccess: {
     params: { orgId: ORG },
     response: { aiEnabled: true, providers: ['anthropic'] },

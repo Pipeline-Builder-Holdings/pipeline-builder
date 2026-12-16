@@ -1,6 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { createHash } from 'node:crypto';
 import { createLogger, ErrorCode, errorMessage, getAiDraftStore, getServiceAuthHeader, InternalHttpClient, requireFeature, requireOrgAIEnabled, sendBadRequest, sendError, sendSuccess, validateBody, type AiDraftRedeemResult } from '@pipeline-builder/api-core';
 import { incCounter, rateLimitByOrg, withRoute } from '@pipeline-builder/api-server';
 import { Config } from '@pipeline-builder/pipeline-core';
@@ -20,20 +21,32 @@ const REDEEM_REFUSALS = {
 } as const satisfies Record<Exclude<AiDraftRedeemResult, 'ok'>, { status: number; message: string; code: ErrorCode }>;
 
 /**
+ * The outcome's dedup key for quota: a one-way hash of the single-use draft id.
+ * Every attempt to record one draft's outcome names the same key, so a forward
+ * that timed out here but landed in quota, then sent again, is counted once.
+ * The hash is not the id: nothing quota holds can redeem it, and it names no
+ * person.
+ */
+function outcomeIdOf(draftId: string): string {
+  return createHash('sha256').update(`ai-draft-outcome:${draftId}`).digest('hex');
+}
+
+/**
  * Count one draft outcome in the quota service (`POST /quotas/:orgId/increment`
  * with `draftOutcome` — the same internal route the AI usage reports ride, so no
  * new internal route or mesh rule). Sent on ASK-AGENT'S OWN service identity:
  * that route admits only named internal services, never a user token. The body
- * is exactly the org's feature and outcome — no user id, no prompt, no content.
- * Never throws: a lost count is logged and counted, and the caller's flow goes on.
+ * is exactly the org's feature and outcome, plus the outcome's dedup key — no
+ * user id, no prompt, no content. Never throws: a failed write is logged and
+ * counted, and answers false.
  */
-async function forwardDraftOutcome(orgId: string, feature: string, outcome: string): Promise<boolean> {
+async function forwardDraftOutcome(orgId: string, feature: string, outcome: string, outcomeId: string): Promise<boolean> {
   const { quotaHost, quotaPort } = Config.get('server').services;
   const http = new InternalHttpClient({ host: quotaHost, port: quotaPort, timeout: config.http.draftOutcomeTimeoutMs });
   try {
     const res = await http.post(
       `/quotas/${encodeURIComponent(orgId)}/increment`,
-      { quotaType: 'aiCalls', draftOutcome: { feature, outcome } },
+      { quotaType: 'aiCalls', draftOutcome: { feature, outcome, outcomeId } },
       {
         headers: { 'Authorization': getServiceAuthHeader({ serviceName: SERVICE_NAME, orgId, role: 'member' }), 'x-org-id': orgId },
         maxRetries: 0,
@@ -71,6 +84,12 @@ async function forwardDraftOutcome(orgId: string, feature: string, outcome: stri
  * to another user, org or feature with 400, and a draft store that cannot
  * answer with 503 — so an outcome is only ever counted for a real draft, once.
  *
+ * A quota write that fails (quota slow past ASK_DRAFT_OUTCOME_TIMEOUT_MS, down,
+ * or refusing) RELEASES the redemption and answers 503 `SERVICE_UNAVAILABLE`:
+ * the same draft id can be sent again, so a quota blip never drops outcomes for
+ * good and skews the acceptance rate. Quota dedups on the outcome id (a hash of
+ * the draft id), so an attempt that timed out here but landed there counts once.
+ *
  * Mounted OUTSIDE the per-org Ask rate limit and the `apiCalls` quota
  * (app-routes.ts): reporting what became of a draft is not an Ask, and must
  * neither use up the org's Ask allowance nor be refused because it ran out.
@@ -98,10 +117,15 @@ export function createDraftOutcomeRoutes(): Router {
       const refusal = REDEEM_REFUSALS[verdict];
       return sendError(res, refusal.status, refusal.message, refusal.code);
     }
+    if (!(await forwardDraftOutcome(orgId, feature, outcome, outcomeIdOf(draftId)))) {
+      await getAiDraftStore().release(draftId, { orgId, userId, feature });
+      ctx.log('WARN', 'Draft outcome not recorded; the draft id was given back', { feature, outcome });
+      res.setHeader('Retry-After', '5');
+      return sendError(res, 503, 'The draft outcome could not be recorded right now; send it again', ErrorCode.SERVICE_UNAVAILABLE);
+    }
     incCounter('ai_draft_outcomes_total', { feature, outcome });
-    const recorded = await forwardDraftOutcome(orgId, feature, outcome);
-    ctx.log('COMPLETED', 'Draft outcome', { feature, outcome, recorded });
-    return sendSuccess(res, 200, { recorded });
+    ctx.log('COMPLETED', 'Draft outcome', { feature, outcome });
+    return sendSuccess(res, 200, { recorded: true });
   }));
 
   return router;

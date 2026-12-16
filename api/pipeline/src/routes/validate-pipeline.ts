@@ -11,15 +11,17 @@ import {
   githubTokenStoreCommand,
   requirePermission,
   sendBadRequest,
+  sendEntityNotFound,
   sendSuccess,
   validateBody,
   PipelineCreateSchema,
+  PipelineUpdateSchema,
 } from '@pipeline-builder/api-core';
 import type { PipelineCheckFinding, QuotaService } from '@pipeline-builder/api-core';
 import { createAuthenticatedWithOrgRoute, withRoute } from '@pipeline-builder/api-server';
 import { CoreConstants, describeDeployAttribution, describeOperationsMetadata, diffStructure, previewStructure } from '@pipeline-builder/pipeline-core';
-import { Router } from 'express';
-import { pipelineSourceRefusal, preparePipelineCreate, validatePipelineWrite } from '../helpers/pipeline-write.js';
+import { Router, type Request, type Response } from 'express';
+import { alignPipelineUpdateIdentity, buildPipelineUpdateData, pipelineSourceRefusal, pipelineUpdateIdentityRefusal, preparePipelineCreate, validatePipelineWrite } from '../helpers/pipeline-write.js';
 import { pipelineService } from '../services/pipeline-service.js';
 
 const complianceClient = createComplianceClient();
@@ -45,6 +47,15 @@ const CONTRACT_CODES: ReadonlySet<string> = new Set([
  * validating must not look like a create attempt in the audit trail. Unlike the
  * real create this is NOT fail-closed: a compliance outage becomes a warning, so
  * the other checks still report. The create itself remains fail-closed.
+ *
+ * UPDATE mode, `?id=<pipelineId>`: the body is an UPDATE (what `PUT
+ * /pipelines/:id` takes) and the report is that update's own checks — the
+ * write checks with the pipeline's id (templates, plugin references and
+ * contracts, operations, toolchain pin, source) and its identity (a project
+ * change, a CodePipeline / stack name frozen once registered). No slot, quota
+ * or compliance leg: an update takes no slot, spends no `pipelines` unit, and
+ * its compliance re-check is the caller's own dry run (the Ask assistant runs
+ * one against the merged document).
  */
 export function createValidatePipelineRoutes(quotaService: QuotaService): Router {
   const router: Router = Router();
@@ -63,6 +74,8 @@ export function createValidatePipelineRoutes(quotaService: QuotaService): Router
       if (typeof req.body !== 'object' || req.body === null || Array.isArray(req.body)) {
         return sendBadRequest(res, 'Request body must be a pipeline configuration object', ErrorCode.VALIDATION_ERROR);
       }
+      const updateId = typeof req.query.id === 'string' && req.query.id ? req.query.id : undefined;
+      if (updateId) return validateUpdate(req, res, orgId, updateId);
 
       const validation = validateBody(req, PipelineCreateSchema);
       if (!validation.ok) {
@@ -242,6 +255,46 @@ export function createValidatePipelineRoutes(quotaService: QuotaService): Router
   );
 
   return router;
+}
+
+/** The update mode of `POST /pipelines/validate` (see {@link createValidatePipelineRoutes}). */
+async function validateUpdate(req: Request, res: Response, orgId: string, id: string): Promise<void> {
+  const validation = validateBody(req, PipelineUpdateSchema);
+  if (!validation.ok) {
+    return sendSuccess(res, 200, { valid: false, problems: [{ stage: 'schema', message: validation.error }], warnings: [] }, 'Pipeline update is not valid');
+  }
+  const body = validation.value;
+  const existing = await pipelineService.findById(id, orgId);
+  if (!existing) return sendEntityNotFound(res, 'Pipeline');
+
+  const problems: PipelineCheckFinding[] = [];
+  const warnings: PipelineCheckFinding[] = [];
+  const check = await validatePipelineWrite(body, orgId, req.user?.parentOrganizationId, id);
+  if (check.rejection) {
+    problems.push({
+      stage: CONTRACT_CODES.has(check.rejection.code) ? 'contract' : 'template',
+      message: check.rejection.message,
+      details: { code: check.rejection.code, ...check.rejection.details },
+    });
+  } else {
+    for (const u of check.unresolvedPlugins) {
+      problems.push({
+        stage: 'plugin',
+        message: `${u.step} (${u.plugin}${u.version ? `@${u.version}` : ''}): no plugin by that name${u.version ? ' and version' : ''} is available to this organization, so the deploy would fail resolving it.`,
+        details: { code: 'PLUGIN_RESOLUTION_FAILED', ...u },
+      });
+    }
+    for (const w of check.pluginWarnings) {
+      warnings.push({ stage: 'plugin', message: `${w.stepKey} (${w.plugin}): ${w.message}`, details: { ...w } });
+    }
+  }
+  // The identity, as the update would see it (the aligned column write).
+  const aligned = alignPipelineUpdateIdentity(buildPipelineUpdateData(req, body), existing);
+  const identity = await pipelineUpdateIdentityRefusal(existing, aligned.data, orgId);
+  if (identity) problems.push({ stage: 'name', message: identity.message, details: { code: identity.code, ...identity.details } });
+
+  const valid = problems.length === 0;
+  return sendSuccess(res, 200, { valid, problems, warnings }, valid ? 'Pipeline update is valid' : 'Pipeline update is not valid');
 }
 
 /**

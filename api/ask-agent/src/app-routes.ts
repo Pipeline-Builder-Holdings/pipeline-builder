@@ -10,6 +10,7 @@ import { createAgentRoutes } from './routes/agent.js';
 import { createAskRoutes } from './routes/ask.js';
 import { createBedrockProxyRoutes, type BedrockProxyDeps } from './routes/bedrock-proxy.js';
 import { createDraftOutcomeRoutes } from './routes/draft-outcome.js';
+import { trackAskInflight } from './services/inflight.js';
 
 /** Dependencies the route factories need. */
 export interface AskRouteDeps {
@@ -61,6 +62,9 @@ export function mountRoutes(app: Express, { quotaService, bedrockProxy }: AskRou
   // ONCE ahead of both routers so no route meters twice. `GET /availability`
   // is a QUOTA_EXEMPT_ROUTE (api-core): the panel reads it on every open, so it
   // is neither billed nor refused.
+  // Ask questions in flight (`ask_inflight_requests{kind="ask"}`), the signal
+  // ask-agent scales on: counted from arrival to close, refusals included.
+  app.use('/ask-agent', trackAskInflight);
   app.use('/ask-agent', ...apiCallsQuota(quotaService));
   app.use(
     '/ask-agent',

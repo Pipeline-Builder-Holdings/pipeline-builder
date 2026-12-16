@@ -49,6 +49,13 @@ spec:
     spec:
       serviceAccountName: ask-agent
       automountServiceAccountToken: false
+      # Above ask-agent's own shutdown budget (SSE_STREAM_TIMEOUT_MS + 10 s =
+      # 310 s, api/ask-agent/src/config.ts), which sits above its longest
+      # request: an agent turn or how-to stream runs up to SSE_STREAM_TIMEOUT_MS,
+      # a proxied Bedrock call up to AI_ROUTE_TIMEOUT_MS. A rollout, scale-down
+      # or node recycle then lets live answers finish instead of cutting them
+      # after their aiCalls slot was spent (test/deploy-contracts holds the order).
+      terminationGracePeriodSeconds: 320
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -154,38 +161,58 @@ spec:
             secretName: service-key-bundle
             defaultMode: 0444
 ---
-apiVersion: autoscaling/v2
-kind: HorizontalPodAutoscaler
+# =============================================================================
+# ask-agent KEDA ScaledObject (KEDA creates its own HPA — no standalone HPA)
+# =============================================================================
+# Ask turns, how-to streams and proxied Bedrock calls are I/O-bound waits on a
+# model: a pod holding its whole capacity of open streams sits near idle CPU, so
+# a CPU target alone never added a replica. The primary signal is what ask-agent
+# has IN FLIGHT (`ask_inflight_requests{kind="ask"|"bedrock-proxy"}`,
+# api/ask-agent/src/services/inflight.ts), against a threshold of 8 per replica;
+# CPU stays as a second trigger (KEDA takes the max of the two). Never memory:
+# the baseline heap would pin it at maxReplicaCount.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
 metadata:
   name: ask-agent
   labels:
     app: ask-agent
 spec:
   scaleTargetRef:
-    apiVersion: apps/v1
-    kind: Deployment
     name: ask-agent
   # 2 on this target: EKS is MULTI-NODE, so a second replica is a real
   # availability gain (different node, different AZ) and — with the
   # `minAvailable: 1` PodDisruptionBudget below — it is what lets a node drain
   # finish at all. At one replica that PDB is a deadlock: Auto Mode recycles
   # nodes routinely, and evicting the only pod would break the budget, so the
-  # drain blocks until it is force-terminated. The HPA still scales further on
+  # drain blocks until it is force-terminated. KEDA still scales further on
   # load. (ec2/minikube stay at 1 — single-node clusters, nothing to drain.)
-  minReplicas: 2
-  maxReplicas: 3
-  metrics:
-    - type: Resource
-      resource:
-        name: cpu
-        target:
-          type: Utilization
-          averageUtilization: 70
-  behavior:
-    scaleUp:
-      stabilizationWindowSeconds: 120
-    scaleDown:
-      stabilizationWindowSeconds: 300
+  minReplicaCount: 2
+  maxReplicaCount: 3
+  # Scale-down damping: KEDA forwards this to the HPA it owns (with
+  # minReplicaCount >= 1 it never handles the 0<->1 transition itself).
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: 120
+        scaleDown:
+          stabilizationWindowSeconds: 300
+  # Prometheus unavailable (or left out by LEAN on ec2): hold the floor rather
+  # than act on a missing signal.
+  fallback:
+    failureThreshold: 3
+    replicas: 2
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: http://prometheus.pipeline-builder.svc:9090
+        query: sum(ask_inflight_requests)
+        threshold: "8"
+    - type: cpu
+      metricType: Utilization
+      metadata:
+        value: "70"
 
 ---
 apiVersion: policy/v1

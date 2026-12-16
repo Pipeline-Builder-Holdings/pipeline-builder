@@ -34,14 +34,13 @@ process.env.QUOTA_CHECK_DENIED_CACHE_MS = '0';
 process.env.QUOTA_INCREMENT_FLUSH_MS = '0';
 
 // The probe's model reading: a spy proves whether the route was reached.
-const mockPlatformModelWindow = jest.fn<AnyFn>(() => ({ state: 'disabled', message: 'm', resumesAt: null, closesAt: null }));
+const mockAnswerWindow = jest.fn<AnyFn>(() => ({ state: 'platform-model-disabled' }));
 jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipeline-builder/ai-core', {
   // Where ask-agent mounts the Bedrock proxy (app-routes reads it at mount).
   BEDROCK_PROXY_PREFIX: '/internal/bedrock',
-  // Ask's own window: always on here (its behaviour is ai-core's schedule suite).
-  askWindow: jest.fn(() => ({ state: 'always-on', message: null, resumesAt: null, closesAt: null })),
-  // GET /availability reads the Platform model's window (disabled here).
-  platformModelWindow: mockPlatformModelWindow,
+  // GET /availability reads Ask's window joined with the Platform model's
+  // (ai-core's ask-window suite): no Platform model here.
+  askAnswerWindow: mockAnswerWindow,
   // Read at load by internal-http (the delegated-generation timeout).
   AI_REQUEST_TIMEOUT_MS: 120_000,
 }));
@@ -164,7 +163,7 @@ describe('the panel\'s configuration probe is neither billed nor counted against
     usage.used = usage.limit;
     const res = await getAvailability();
     expect(res.status).toBe(200);
-    expect(mockPlatformModelWindow).toHaveBeenCalled();
+    expect(mockAnswerWindow).toHaveBeenCalled();
     await settle();
     expect(meteredUnits()).toBe(0);
   });

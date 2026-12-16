@@ -34,7 +34,7 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   VALID_TIERS: ['developer', 'pro', 'team', 'business', 'enterprise', 'unlimited'],
 }));
 
-jest.unstable_mockModule('../src/config/index.js', () => mockConfig({
+const configOverrides: Record<string, unknown> = {
   billing: { enabled: true },
   email: { enabled: false, provider: 'ses', ses: { secretAccessKey: 'SUPER_SECRET' }, smtp: { pass: 'smtp-password' } },
   // Social sign-in is on when ANY provider is configured — here GitHub alone.
@@ -56,7 +56,8 @@ jest.unstable_mockModule('../src/config/index.js', () => mockConfig({
   // The passkey autofill kill switch, turned OFF here so the test proves the
   // value travels from config rather than defaulting.
   auth: { webauthn: { autofillEnabled: false, rpID: 'secret-rp-detail.example' } },
-}));
+};
+jest.unstable_mockModule('../src/config/index.js', () => mockConfig(configOverrides));
 
 const { default: configRouter } = await import('../src/routes/config.js');
 
@@ -99,6 +100,33 @@ describe('GET /config', () => {
   it('reports askAgentEnabled=false as a boolean, for a help topics only deployment', () => {
     const data = invoke().body.data;
     expect(data.askAgentEnabled).toBe(false);
+  });
+
+  // Ask answers only with the Platform model, so a deployment without one is a
+  // help-topics-only deployment: the box is not offered, rather than offered and
+  // refused on every question (ASK-ROUTES / ASK-PLAT: no Platform model is the
+  // same as Ask turned off).
+  describe('askAgentEnabled needs BOTH Ask and the Platform model on', () => {
+    it.each([
+      [true, true, true],
+      [true, false, false],
+      [false, true, false],
+      [false, false, false],
+    ])('ASK_AGENT_ENABLED=%s, PLATFORM_MODEL_ENABLED=%s -> askAgentEnabled=%s', (ask, platformModel, offered) => {
+      const before = { ask: configOverrides.askAgentEnabled, pm: configOverrides.platformModelEnabled };
+      configOverrides.askAgentEnabled = ask;
+      configOverrides.platformModelEnabled = platformModel;
+      try {
+        expect(invoke().body.data.askAgentEnabled).toBe(offered);
+      } finally {
+        configOverrides.askAgentEnabled = before.ask;
+        configOverrides.platformModelEnabled = before.pm;
+      }
+    });
+
+    it('does not serve the Platform model switch itself', () => {
+      expect(invoke().body.data).not.toHaveProperty('platformModelEnabled');
+    });
   });
 
   it('exposes effective per-tier presets with only the four displayed dimensions (pkg#9)', () => {

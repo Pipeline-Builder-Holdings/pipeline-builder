@@ -128,11 +128,22 @@ export interface TurnGenerations {
   /** Claim one generation for `tool`; false once the turn's budget is spent. */
   claim(tool: string): boolean;
   /**
-   * A DELEGATED generation answered 2xx, so its peer kept an `aiCalls` slot on
-   * the caller's org. Counted for the turn's `done` event (`slotsCharged`).
+   * A DELEGATED generation's peer kept an `aiCalls` slot on the caller's org
+   * (see {@link DelegatedSettlement}). Counted for the turn's `done` event
+   * (`slotsCharged`) and recorded on its audit row.
    */
-  delegated(tool: string): void;
+  delegated(tool: string, settled: DelegatedSettlement): void;
 }
+
+/**
+ * How a delegated generation ended, among those its peer KEPT the slot for
+ * (the peer reserves before it calls the model, and keeps the unit once the
+ * model was called): `answered` (2xx), `unusable` (502 `AI_OUTPUT_INVALID`: the
+ * model answered, not with a usable draft), `cut-off` (sent, then the call timed
+ * out or the turn ended under it). A refusal the peer answered BEFORE generating
+ * (429, 409, 503, a 400) is not one: nothing was charged.
+ */
+export type DelegatedSettlement = 'answered' | 'unusable' | 'cut-off';
 
 /**
  * The slot an in-process tool generation holds. The tool MUST `settle()` it on

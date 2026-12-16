@@ -178,6 +178,28 @@ test('axe: Ask drawer with an answer', async ({ page }) => {
   expect(api.pageErrors).toEqual([]);
 });
 
+// The Ask drawer when it offers help topics only: a deployment with no Platform
+// model (treated like Ask turned off — no notice), and Ask outside its window
+// (the notice is a status region the reader is told about).
+for (const c of [
+  { name: 'no Platform model', availability: { available: false, reason: 'platform-model-disabled', message: 'The assistant answers only with the platform model, which this deployment does not have.' }, notice: false },
+  { name: 'outside Ask\'s window', availability: { available: false, reason: 'ask-scheduled-off', message: 'Ask runs 08:00-17:00 EST on weekdays and is off right now; back Monday at 08:00 EST', resumesAt: '2099-01-05T13:00:00.000Z' }, notice: true },
+]) {
+  test(`axe: Ask drawer, help topics only (${c.name})`, async ({ page }) => {
+    const api = await signedInPage(page, SYSADMIN);
+    api.on('GET /api/ask-agent/availability', ok(c.availability));
+    await page.goto('/dashboard');
+    await page.getByRole('banner').getByRole('button', { name: 'Ask', exact: true }).click();
+    const drawer = page.getByRole('dialog', { name: 'Ask the platform assistant' });
+    await expect(drawer.getByPlaceholder('Search help topics…')).toBeVisible();
+    await expect(drawer.getByLabel('Ask a question')).toHaveCount(0);
+    await expect(drawer.getByRole('status').filter({ hasText: c.availability.message })).toHaveCount(c.notice ? 1 : 0);
+    await page.waitForTimeout(400);
+    await scan(page, `ask drawer help-only ${c.name}`, true, drawer);
+    expect(api.pageErrors).toEqual([]);
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Modals
 // ---------------------------------------------------------------------------

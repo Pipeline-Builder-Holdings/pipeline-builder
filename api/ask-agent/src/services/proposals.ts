@@ -125,6 +125,22 @@ export interface PipelineProposal extends ProposalBase {
   compliance?: ComplianceNote;
   /** Whether the create route would accept the draft as it stands. */
   validation?: PipelineDraftValidation;
+  /**
+   * The instantiate route's graded plugin findings (an unscanned or flagged
+   * plugin version a step resolves to) — warnings, never refusals. Present only
+   * when the route returned some, so the card can show them before Apply.
+   */
+  pluginWarnings?: PipelinePluginWarning[];
+}
+
+/** One graded finding about a step's plugin (pipeline's `PluginWarning`). */
+export interface PipelinePluginWarning {
+  stepKey: string;
+  plugin: string;
+  code?: string;
+  severity: string;
+  message: string;
+  suggestedVersion?: string;
 }
 
 export interface PluginProposal extends ProposalBase {
@@ -176,8 +192,12 @@ export interface EditProposal extends ProposalBase {
    * client-side re-read alone.
    */
   baseUpdatedAt?: string;
-  /** Template edits only: the merged document's template-engine verdict. */
-  validation?: TemplateDraftValidation;
+  /**
+   * Template edits: the merged document's template-engine verdict. Pipeline
+   * edits: the platform's UPDATE Check (`POST /pipelines/validate?id=`) on
+   * exactly the body Apply sends — `checked: false` when it could not be run.
+   */
+  validation?: TemplateDraftValidation | PipelineDraftValidation;
   /**
    * Secret positions (`props.stages[0].steps[1].env.API_KEY`) the edit gives a
    * value the ASSISTANT wrote, where the entity held none. Set only when

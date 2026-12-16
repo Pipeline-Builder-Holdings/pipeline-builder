@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { Permission } from '@pipeline-builder/api-core/permissions';
-import { useCallback, useEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
-import type { useAiDraftOutcome } from '@/hooks/useAiDraftOutcome';
+import { useCallback, useEffect, useRef, type Dispatch, type SetStateAction } from 'react';
+import type { useAiDraftOutcomes } from '@/hooks/useAiDraftOutcome';
 import { formatError } from '@/lib/constants';
-import type { ChatMessage } from './ask-chat';
+import type { ChatMessage, ProposalEntry } from './ask-chat';
 import type { Proposal } from './proposal';
 import { requiredPermissions } from './proposal';
 import { PartialApplyError, StaleDraftError, commitProposal as runCommit } from './proposal-commit';
@@ -15,13 +15,36 @@ interface ProposalActionsArgs {
   setMessages: Dispatch<SetStateAction<ChatMessage[]>>;
   can: (perm: Permission) => boolean;
   isReadOnly: boolean;
-  draftOutcome: ReturnType<typeof useAiDraftOutcome>;
-  /** Index of the message whose proposal is the draft `draftOutcome` tracks. */
-  pendingDraftIndex: MutableRefObject<number | null>;
+  /** What became of each draft, tracked under its own draft id. */
+  draftOutcomes: ReturnType<typeof useAiDraftOutcomes>;
+}
+
+/**
+ * Replace the entry holding `proposal` on message `index`, leaving every other
+ * message and entry as it is. Addressed by the proposal OBJECT, not by its
+ * position: the transcript can be cleared (and a new answer land at the same
+ * index) while a write is in flight, and a sibling card can be dismissed —
+ * the outcome belongs to this proposal, not to whatever sits there now.
+ */
+function patchEntry(
+  prev: ChatMessage[],
+  index: number,
+  proposal: Proposal,
+  update: (e: ProposalEntry) => ProposalEntry | null,
+): ChatMessage[] {
+  return prev.map((m, i) => {
+    if (i !== index || !m.proposals?.some((e) => e.proposal === proposal)) return m;
+    const proposals = m.proposals.flatMap((e) => {
+      if (e.proposal !== proposal) return [e];
+      const next = update(e);
+      return next ? [next] : [];
+    });
+    return { ...m, proposals };
+  });
 }
 
 /** Apply / Dismiss for the proposals in the Ask transcript, and who may apply them. */
-export function useProposalActions({ messages, setMessages, can, isReadOnly, draftOutcome, pendingDraftIndex }: ProposalActionsArgs) {
+export function useProposalActions({ messages, setMessages, can, isReadOnly, draftOutcomes }: ProposalActionsArgs) {
   /**
    * Whether this viewer may commit this proposal — EVERY permission its route
    * (or routes: an org-settings change spans services) requires, not just one.
@@ -37,10 +60,10 @@ export function useProposalActions({ messages, setMessages, can, isReadOnly, dra
     [can, isReadOnly],
   );
 
-  // Cards with a commit in flight. A ref, not the `creating` status: that is
-  // state, so a double click lands both calls before the button disables, and
-  // a create kind committed twice is two pipelines.
-  const committing = useRef(new Set<number>());
+  // Proposals with a commit in flight. A ref, not the `creating` status: that
+  // is state, so a double click lands both calls before the button disables,
+  // and a create kind committed twice is two pipelines.
+  const committing = useRef(new Set<Proposal>());
 
   // The transcript as of the last render, read through a ref so `commitProposal`
   // keeps one identity while answers stream: it is a prop of every memoized
@@ -48,51 +71,46 @@ export function useProposalActions({ messages, setMessages, can, isReadOnly, dra
   const messagesRef = useRef(messages);
   useEffect(() => { messagesRef.current = messages; }, [messages]);
 
-  /** Commit a proposal via the normal write API (the user's own session). */
-  const commitProposal = useCallback(async (index: number) => {
-    const message = messagesRef.current[index];
-    const p = message?.proposal;
-    if (!p || committing.current.has(index)) return;
+  /** Commit draft `k` of message `index` via the normal write API (the user's own session). */
+  const commitProposal = useCallback(async (index: number, k: number) => {
+    const entry = messagesRef.current[index]?.proposals?.[k];
+    const p = entry?.proposal;
+    if (!entry || !p || committing.current.has(p)) return;
     // What an earlier partial apply of this proposal already wrote.
-    const alreadyApplied = message?.proposalApplied ?? [];
+    const alreadyApplied = entry.applied ?? [];
     // Re-checked here, not only on the button: the write call would 403 anyway,
     // and a refused proposal should never look like a failed draft.
     if (!commitAllowed(p)) return;
-    // Addressed by index AND proposal: the transcript can be cleared (and a new
-    // answer land at the same index) while the write is in flight, and its
-    // outcome belongs to this proposal, not to whatever sits there now.
-    const patch = (u: Partial<ChatMessage>) => setMessages((prev) => prev.map((m, i) => (i === index && m.proposal === p ? { ...m, ...u } : m)));
-    committing.current.add(index);
-    patch({ proposalStatus: 'creating', proposalError: undefined });
+    const patch = (u: Partial<ProposalEntry>) => setMessages((prev) => patchEntry(prev, index, p, (e) => ({ ...e, ...u })));
+    committing.current.add(p);
+    patch({ status: 'creating', error: undefined });
     try {
       await runCommit(p, { skipSurfaces: alreadyApplied });
-      patch({ proposalStatus: 'created' });
-      if (pendingDraftIndex.current === index && messagesRef.current[index]?.proposal === p) {
-        pendingDraftIndex.current = null;
-        draftOutcome.accepted();
-      }
+      patch({ status: 'created' });
+      // Credited only while the draft is still on screen: a conversation
+      // cleared under the write already reported it discarded.
+      if (messagesRef.current[index]?.proposals?.some((e) => e.proposal === p)) draftOutcomes.accepted(entry.draftId);
     } catch (e) {
       // A stale draft is not a failed write — nothing was applied, and saying so
       // is the whole point of the re-read.
       patch({
-        proposalStatus: e instanceof StaleDraftError ? 'stale' : 'error',
-        proposalError: formatError(e, 'Failed to apply.'),
+        status: e instanceof StaleDraftError ? 'stale' : 'error',
+        error: formatError(e, 'Failed to apply.'),
         // A partial apply: remember what landed so the retry skips it.
-        ...(e instanceof PartialApplyError ? { proposalApplied: [...new Set([...alreadyApplied, ...e.applied])] } : {}),
+        ...(e instanceof PartialApplyError ? { applied: [...new Set([...alreadyApplied, ...e.applied])] } : {}),
       });
     } finally {
-      committing.current.delete(index);
+      committing.current.delete(p);
     }
-  }, [setMessages, commitAllowed, draftOutcome, pendingDraftIndex]);
+  }, [setMessages, commitAllowed, draftOutcomes]);
 
-  /** Dismiss a proposal: its card goes, and a pending draft is reported discarded. */
-  const dismissProposal = useCallback((index: number) => {
-    setMessages((prev) => prev.map((m, i) => (i === index ? { ...m, proposal: undefined, proposalStatus: undefined, proposalError: undefined } : m)));
-    if (pendingDraftIndex.current === index) {
-      pendingDraftIndex.current = null;
-      draftOutcome.discarded();
-    }
-  }, [setMessages, draftOutcome, pendingDraftIndex]);
+  /** Dismiss draft `k` of message `index`: its card goes, and the draft is reported discarded. */
+  const dismissProposal = useCallback((index: number, k: number) => {
+    const entry = messagesRef.current[index]?.proposals?.[k];
+    if (!entry) return;
+    setMessages((prev) => patchEntry(prev, index, entry.proposal, () => null));
+    draftOutcomes.discarded(entry.draftId);
+  }, [setMessages, draftOutcomes]);
 
   return { commitAllowed, commitProposal, dismissProposal };
 }
