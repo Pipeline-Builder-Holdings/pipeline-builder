@@ -287,6 +287,15 @@ describe('PluginService', () => {
       expect(ids).toHaveBeenCalledWith(['d-1']);
     });
 
+    it('refuses an upload over a PUBLIC row without plugins:publish, naming the permission', async () => {
+      existingRows = [{ version: '1.0.0', visibility: 'public', createdBy: 'user-A', deletedAt: null }];
+      await expect(service.deployVersion(data, 'user-B', member)).rejects.toMatchObject({
+        statusCode: 403,
+        details: expect.objectContaining({ permission: 'plugins:publish', permissions: ['plugins:publish'] }),
+      });
+      expect(mockValues).not.toHaveBeenCalled();
+    });
+
     it('allows the author (private), a publisher (public), a member (org), and a system admin', async () => {
       existingRows = [{ version: '1.0.0', visibility: 'private', createdBy: 'user-A', deletedAt: null }];
       await service.deployVersion(data, 'user-A', member);

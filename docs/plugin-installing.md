@@ -133,6 +133,10 @@ Without `plugin_installs:manage` you **request** the change instead (`POST /api/
 
 Deployed pipelines keep running the image digest they were synthesized with. A new version reaches a pipeline on its next synth.
 
+### What an install has resolved to
+
+An explicit install records the version it last **resolved to** (`resolvedVersion` on the install). New-version notifications and the Installs view read it. Only a synth moves it: a `POST /plugins/lookup` that carries a step `context` for a pipeline your organization owns, with no version on the reference. Reads never move it: `GET /plugins/find`, a lookup without a context (the editor's preview), a lookup whose context names another organization's pipeline, and a reference that carries a version (a pin or a range). A team's lookup never moves its root organization's install.
+
 ### Which versions never resolve
 
 - **Yanked** versions never resolve for a listing, even when pinned. A pin to one fails with `PLUGIN_UNAVAILABLE`, reason `yanked`.
@@ -488,7 +492,7 @@ The catalog entries and install state also carry `rating` (`{ score, count }` or
 
 `POST /plugins/lookup` and `GET /plugins/find` accept `publisher` in the filter. The answer's `plugin` carries `publisher`, `publisherTier`, `listingId`, `imageRepository`, `source` (`org` or `listing`) and `install` (`explicit`, `implicit` or `null`). `warnings` may include `PLUGIN_SHADOWS_LISTING`, `PLUGIN_SECRETS_WITHHELD`, `LISTING_UNMAINTAINED`, `PLUGIN_DEPRECATED`, `PLUGIN_YANKED`, `PLUGIN_ADVISORY` (graded `error`), `PLUGIN_TIDY_DEACTIVATED`, a managed toolchain release's `TOOLCHAIN_*` standing, and the vulnerability warnings above. Each warning carries a `severity`, and the answer's own `severity` is the loudest of them.
 
-`GET /plugins/plugin-usage` counts unqualified references by `name` and qualified ones by `publisher/name`.
+`GET /plugins/plugin-usage` counts unqualified references by `name` and qualified ones by `publisher/name`. With `?name=` (and `publisher` for a listing) it also lists the pipelines on that plugin, with the version each resolves to and the steps on it (see the [API reference](api-reference.md)).
 
 ## AI pipeline generation
 

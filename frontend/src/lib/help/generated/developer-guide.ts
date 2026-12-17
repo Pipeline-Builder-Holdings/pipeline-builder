@@ -1,6 +1,6 @@
 // GENERATED FROM docs/developer-guide.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 3ebb1383c5a9b5e11529eaec8d83133ad73c2533b7c455709cc7e8fb6f864ef3
+// SOURCE-SHA256: eaa5db7d58baccc788a8016578d56f90d33bc15b74ea7c5670ab7454928a7b7b
 // SPDX-License-Identifier: Apache-2.0
 import { Code2 } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -66,7 +66,7 @@ export const developerGuideTopic: HelpTopic = {
             "Choose a creation method — dashboard, AI prompt, CLI, REST API, or the CDK construct.",
             "Select plugins for each stage from the catalog — language, test, lint, security, deploy, and so on.",
             "Assemble stages — copy a language or common pattern block and add steps such as Docker build, Terraform, manual approval or notifications.",
-            "Tune step behaviour — plugin env knobs in metadata, preCommands / postCommands, failureBehavior, timeout (minutes), and compute size.",
+            "Tune step behaviour — plugin env knobs in metadata, preCommands / postCommands, failureBehavior, timeout (minutes), and compute size. A step's env values and commands run as strings: a number or boolean is turned into one; timeout is minutes, as a number or a numeric string (blank or 0 means none; CodeBuild accepts 5 to 2160); failureBehavior is fail, warn or ignore. Pipeline create and update refuse anything else up front (400 VALIDATION_ERROR), and the synth refuses it too, naming the step and the field (Step \"Build/lint\": env.PORT must be …).",
             "Deploy — pipeline-manager pipeline create then pipeline deploy. Each plugin runs as an isolated container in AWS CodePipeline."
           ]
         }

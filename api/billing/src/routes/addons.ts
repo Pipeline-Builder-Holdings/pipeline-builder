@@ -220,7 +220,7 @@ export function createAddonRoutes(): Router {
       return true;
     }
     if (!bundleSelfServiceAllowed()) {
-      sendError(res, 403, 'Add-ons for Marketplace-billed accounts are managed in AWS Marketplace', ErrorCode.INSUFFICIENT_PERMISSIONS);
+      sendError(res, 403, 'Add-ons for Marketplace-billed accounts are managed in AWS Marketplace', ErrorCode.ADDONS_MANAGED_IN_MARKETPLACE);
       return true;
     }
     return false;

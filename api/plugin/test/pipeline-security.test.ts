@@ -11,6 +11,7 @@
 
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { stubModule } from '@pipeline-builder/api-core/testing';
+import { sql } from 'drizzle-orm';
 import { apiCoreMock } from './helpers/mock-api-core.js';
 
 type AnyFn = (...a: any[]) => any;
@@ -33,8 +34,11 @@ const mockResolveListing = jest.fn<AnyFn>(async () => null);
 const mockInUse = jest.fn<AnyFn>(async () => [DIGEST]);
 const mockFindRefs = jest.fn<AnyFn>(async () => []);
 const mockResolveManaged = jest.fn<AnyFn>(async () => { throw new Error('no default'); });
+// The viewer's private rung (visiblePipeline): the real SQL is pinned in owned-pipeline-sql.test.ts.
+const mockPrivateRung = jest.fn<AnyFn>(() => sql`TRUE`);
 jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@pipeline-builder/pipeline-data', {
   executeRows: async () => rowsQueue.shift() ?? [],
+  privateRungSql: (...a: unknown[]) => mockPrivateRung(...a),
   // The fake executor ignores the SQL, so the array clause only has to build.
   anyText: (values: Iterable<string>) => [...values],
   withTenantTx: async (fn: AnyFn) => fn({}),
@@ -459,6 +463,22 @@ describe('routes', () => {
     await handlerOf('post', '/runtime-check')({ user, body: { pipelineId: PIPE, steps: [{ stepKey: 'a', imageDigest: DIGEST }] } }, d);
     expect(d.status).toHaveBeenCalledWith(200);
     expect(d.json.mock.calls[0][0]).toMatchObject({ data: { verdict: 'warning' } });
+  });
+
+  it('the member reads and the triage check the viewer\'s private rung; the build\'s runtime check does not', async () => {
+    const reads: Array<[string, string, Record<string, unknown>]> = [
+      ['get', '/pipelines/:pipelineId/security', { params: { pipelineId: PIPE }, query: {} }],
+      ['get', '/pipelines/:pipelineId/exposures', { params: { pipelineId: PIPE }, query: {} }],
+      ['post', '/pipelines/:pipelineId/exposures/:exposureId/triage', { params: { pipelineId: PIPE, exposureId: 'e1' }, body: { action: 'reopen' } }],
+    ];
+    for (const [method, path, req] of reads) {
+      mockPrivateRung.mockClear();
+      await handlerOf(method, path)({ ...req, user }, res());
+      expect(mockPrivateRung).toHaveBeenCalledWith('pipelines');
+    }
+    mockPrivateRung.mockClear();
+    await handlerOf('post', '/runtime-check')({ user, body: { pipelineId: PIPE, steps: [{ stepKey: 'a', imageDigest: DIGEST }] } }, res());
+    expect(mockPrivateRung).not.toHaveBeenCalled();
   });
 
   it('serves the image GC its in-use digests (internal)', async () => {

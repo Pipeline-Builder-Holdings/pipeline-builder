@@ -167,6 +167,8 @@ export interface Proposal {
   invalidFields?: string[];
   /** Allowlisted keys dropped because their CURRENT value could not be read. */
   unreadableFields?: string[];
+  /** Why each of {@link unreadableFields} could not be read (`needs compliance:read`), by key. */
+  unreadableReasons?: Record<string, string>;
 }
 
 /** Per-kind card presentation + the dashboard the change lands on. */

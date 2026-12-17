@@ -357,3 +357,139 @@ export type AskAvailability =
  */
 export const ASK_FEEDBACK_REASONS = ['wrong', 'outdated', 'unanswered'] as const;
 export type AskFeedbackReason = (typeof ASK_FEEDBACK_REASONS)[number];
+
+/**
+ * The console page an Ask question was asked from (`POST /ask-agent/agent/stream`
+ * body `context.page`), keyed, with the noun the agent is told ("the user is
+ * viewing pipeline run …"). The ONE shared copy: the service validates against
+ * it and the panel derives it from the current route. It only tells the agent what
+ * "this pipeline" means — it is never trusted for access (every tool read rides
+ * the caller's own token, so a foreign id just reads as not found).
+ */
+export const ASK_PAGES = {
+  'pipeline': { noun: 'pipeline' },
+  'pipeline-run': { noun: 'pipeline run' },
+  'plugin': { noun: 'plugin' },
+  'template': { noun: 'template' },
+  'installs': { noun: 'installs' },
+  'compliance': { noun: 'compliance' },
+  'settings': { noun: 'settings' },
+  'billing': { noun: 'billing' },
+  'toolchain': { noun: 'toolchain' },
+  'audit': { noun: 'audit log' },
+  'reports': { noun: 'reports' },
+  'plugin-build': { noun: 'plugin builds' },
+  'notifications': { noun: 'notifications and alerts' },
+  'publisher': { noun: 'publisher' },
+  'deployments': { noun: 'deployments and account connectors' },
+} as const satisfies Record<string, { readonly noun: string }>;
+export type AskPageContext = keyof typeof ASK_PAGES;
+/** Every {@link AskPageContext}, for a validator's enum. */
+export const ASK_PAGE_CONTEXTS = Object.keys(ASK_PAGES) as [AskPageContext, ...AskPageContext[]];
+
+/**
+ * The agent body's `context` (`POST /ask-agent/agent/stream`): the page, and the
+ * entity it shows when it shows one (a UUID). The ONE definition: the panel
+ * builds it, the api client sends it, and ask-agent's request schema is held to
+ * it.
+ */
+export interface AskPageContextBody {
+  readonly page: AskPageContext;
+  /** The entity the page shows, when it shows one (a UUID). */
+  readonly entityId?: string;
+}
+
+/**
+ * One Ask agent tool, as more than one surface needs to know it:
+ *  - `role`: `propose` returns a reviewable DRAFT (a `proposal` stream event,
+ *    the appliability note); `read` reads and answers;
+ *  - `activity`: what the panel's bubble says while it runs, when it has its own
+ *    line (else {@link askToolActivity}'s per-role default);
+ *  - `emitsSources`: its result carries doc citations (`sources`), sent to the
+ *    panel as a `sources` event.
+ */
+export interface AskToolSpec {
+  readonly role: 'read' | 'propose';
+  readonly activity?: string;
+  readonly emitsSources?: boolean;
+}
+
+/**
+ * EVERY tool the Ask agent has, keyed by name — the one list behind ask-agent's
+ * stream events and its bounded `tool` metric label, and the panel's activity
+ * line. ask-agent's conformance suite holds it equal to the tools the agent
+ * builds (and to their access declarations), so a tool cannot ship without an
+ * entry here.
+ */
+export const ASK_TOOLS = {
+  // Docs, platform capabilities and error codes.
+  answer_how_to: { role: 'read', activity: 'Searching the docs…', emitsSources: true },
+  explain_capability: { role: 'read', activity: 'Checking your plan and permissions…', emitsSources: true },
+  explain_error: { role: 'read', activity: 'Looking up the error…', emitsSources: true },
+  // Diagnosis and catalog reads.
+  list_pipelines: { role: 'read' },
+  inspect_pipeline: { role: 'read' },
+  list_templates: { role: 'read' },
+  inspect_pipeline_run: { role: 'read' },
+  inspect_plugin_build: { role: 'read' },
+  diagnose_notifications: { role: 'read' },
+  diagnose_installs: { role: 'read' },
+  check_quota_headroom: { role: 'read' },
+  inspect_dora_drivers: { role: 'read' },
+  check_compliance: { role: 'read' },
+  // The org's rules, requests, toolchain, recent changes, usage and spend.
+  list_compliance_rules: { role: 'read', activity: 'Reading compliance rules…' },
+  my_requests: { role: 'read', activity: 'Checking your requests…' },
+  toolchain_releases: { role: 'read', activity: 'Reading toolchain releases…' },
+  recent_changes: { role: 'read', activity: 'Reading recent changes…' },
+  usage_spend: { role: 'read', activity: 'Reading usage and spend…' },
+  // Plugins, their versions and the steps that run them.
+  list_plugins: { role: 'read', activity: 'Looking through plugins…' },
+  inspect_plugin: { role: 'read', activity: 'Reading the plugin…' },
+  compare_plugin_versions: { role: 'read', activity: 'Comparing plugin versions…' },
+  inspect_pipeline_step: { role: 'read', activity: 'Reading the pipeline step…' },
+  // A pipeline's security, its deploys and connector; the org's alerts and roles.
+  inspect_pipeline_security: { role: 'read', activity: 'Reading the pipeline\'s security…' },
+  inspect_pipeline_deploy: { role: 'read', activity: 'Checking deploys and connectors…' },
+  list_org_alerts: { role: 'read', activity: 'Checking alerts…' },
+  roles_with_permission: { role: 'read', activity: 'Checking which roles hold it…' },
+  // Drafts. A delegated draft can take minutes: a blank bubble that long reads as hung.
+  propose_pipeline: { role: 'propose', activity: 'Drafting a pipeline…' },
+  propose_pipeline_from_repo: { role: 'propose', activity: 'Drafting a pipeline…' },
+  propose_pipeline_from_template: { role: 'propose', activity: 'Drafting a pipeline…' },
+  propose_plugin: { role: 'propose', activity: 'Drafting a plugin…' },
+  propose_plugin_from_repo: { role: 'propose', activity: 'Drafting a plugin…' },
+  propose_template: { role: 'propose', activity: 'Drafting a template…' },
+  propose_pipeline_edit: { role: 'propose' },
+  propose_plugin_edit: { role: 'propose' },
+  propose_template_edit: { role: 'propose' },
+  propose_install_change: { role: 'propose' },
+  propose_compliance_exemption: { role: 'propose' },
+  propose_org_settings: { role: 'propose' },
+} as const satisfies Record<string, AskToolSpec>;
+export type AskToolName = keyof typeof ASK_TOOLS;
+
+/** True for a tool {@link ASK_TOOLS} names (own keys only: never `constructor`). */
+export function isAskToolName(name: string): name is AskToolName {
+  return Object.hasOwn(ASK_TOOLS, name);
+}
+
+/** `name`'s {@link AskToolSpec}, or undefined for a name the catalog does not hold (a model-invented call). */
+export function askTool(name: string): AskToolSpec | undefined {
+  return isAskToolName(name) ? ASK_TOOLS[name] : undefined;
+}
+
+/** The bubble's line while a tool runs, by role when the tool has none of its own. */
+const ASK_TOOL_ACTIVITY_DEFAULT: Readonly<Record<AskToolSpec['role'], string>> = {
+  read: 'Looking into it…',
+  propose: 'Drafting a change for you to review…',
+};
+
+/**
+ * What the panel says while `name` runs (the `tool-call` event). A name this
+ * build does not know reads by its prefix: a `propose_*` drafts, anything else reads.
+ */
+export function askToolActivity(name: string): string {
+  const spec = askTool(name);
+  return spec?.activity ?? ASK_TOOL_ACTIVITY_DEFAULT[spec?.role ?? (name.startsWith('propose_') ? 'propose' : 'read')];
+}

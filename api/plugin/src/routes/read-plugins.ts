@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
-  attachmentDisposition, getParam, ErrorCode, isManagedToolchainPlugin, isSystemOrgId, managedRefPinsVersion, requirePermission, sendBadRequest, sendError, sendSuccess, sendPaginatedNested,
+  attachmentDisposition, getParam, PUBLISHER_HANDLE_MAX, sendPermissionDenied, ErrorCode, isManagedToolchainPlugin, isSystemOrgId, managedRefPinsVersion, requirePermission, sendBadRequest, sendError, sendSuccess, sendPaginatedNested,
   parsePaginationParams, validateQuery, PluginFilterSchema, sendEntityNotFound, maxSeverity, severityAtLeast,
   parseVulnWaivers, SYSTEM_ORG_ID, TOOLCHAIN_RELEASE_VERSION_PATTERN, MANAGED_TOOLCHAIN,
-  compareSemverLenient, isVersionRange,
+  compareSemverLenient, isVersionRange, userHasPermission,
 } from '@pipeline-builder/api-core';
 import type { ManagedToolchainPlugin, PluginLookupNotFoundState, VulnSeverity, VulnWarning } from '@pipeline-builder/api-core';
 import { incCounter, withRoute } from '@pipeline-builder/api-server';
@@ -29,6 +29,7 @@ import { resolveListedLookup, shadowedListing, verifyListedImage } from '../serv
 import { pluginRowState, type PluginRowState } from '../services/plugin-row-state.js';
 import { notifyPipelineVulnerable } from '../services/plugin-security-notifications.js';
 import { pluginService } from '../services/plugin-service.js';
+import { pipelinesUsing } from '../services/plugin-usage.js';
 import { recordPluginUse } from '../services/tidy/usage.js';
 
 /**
@@ -381,8 +382,9 @@ const respondWithSinglePlugin = async (
           });
         }
       }
-      // Resolving a version is a use: it restarts its tidy clock (and reactivates it).
-      if (opts.resolved) void recordPluginUse(result);
+      // Synth resolving a version for a pipeline the org owns is a use: it restarts its
+      // tidy clock (and reactivates it). A lookup with no context is a preview, not a use.
+      if (opts.resolved && context) void recordPluginUse(result);
       return done({ ...shaped, imageRepository }, warnings, suggestedVersion);
     }
   }
@@ -402,7 +404,8 @@ const respondWithSinglePlugin = async (
         + 'Restore it, or reference a listing explicitly with publisher.', ErrorCode.PLUGIN_DELETED, { reason: 'deleted', state, name: rowFilter.name });
     }
   }
-  const listed = await resolveListedLookup(scope, { ...(publisher ? { publisher } : {}), name: rowFilter.name, ...(rowFilter.version ? { version: rowFilter.version } : {}) });
+  // Only synth's lookup for an owned pipeline moves the install's resolvedVersion; a read never does.
+  const listed = await resolveListedLookup(scope, { ...(publisher ? { publisher } : {}), name: rowFilter.name, ...(rowFilter.version ? { version: rowFilter.version } : {}) }, { recordResolution: context !== null });
   if (listed && 'refused' in listed) {
     const { status, code, message, details } = listed.refused;
     recordLookupRefusal(typeof details.reason === 'string' ? details.reason : String(code));
@@ -430,6 +433,23 @@ const respondWithSinglePlugin = async (
   const resolutionWarnings = listed.resolution.warnings.filter((w) => w.code !== 'VULN_FLAGGED').map(graded);
   return done(listedRecord, [...resolutionWarnings, ...assessment.warnings], listed.resolution.suggestedVersion);
 };
+
+/** `pipeline_plugin_resolution`'s `plugin_name` width (its `plugin_publisher` is PUBLISHER_HANDLE_MAX wide): a longer value matches no row. */
+const PLUGIN_NAME_COLUMN_MAX = 255;
+
+/**
+ * The one plugin `GET /plugins/plugin-usage` is asked about: null without
+ * `name`, else `{ name, publisher? }`, or the refusal message (a repeated,
+ * empty or over-long value, or a publisher without a name).
+ */
+function pluginUsageTarget(query: Record<string, unknown>): { name: string; publisher: string | null } | null | string {
+  const { name, publisher } = query;
+  if (name === undefined) return publisher === undefined ? null : 'publisher needs a name.';
+  if (typeof name !== 'string' || name.length === 0 || name.length > PLUGIN_NAME_COLUMN_MAX) return `name must be given once, 1-${PLUGIN_NAME_COLUMN_MAX} characters.`;
+  if (publisher === undefined) return { name, publisher: null };
+  if (typeof publisher !== 'string' || publisher.length === 0 || publisher.length > PUBLISHER_HANDLE_MAX) return `publisher must be given once, 1-${PUBLISHER_HANDLE_MAX} characters.`;
+  return { name, publisher };
+}
 
 /**
  * `POST /plugins/lookup`'s body (filter, optional context and releasePin),
@@ -478,47 +498,67 @@ export function createReadPluginRoutes(): Router {
   // each version/image (their config resolves to it — `pipeline_plugin_resolution`)
   // and how many RUN it (their last deploy's step manifest). "Used by 12" says
   // nothing about whether any of the 12 is on the vulnerable image; this does.
-  router.get('/plugin-usage', requirePermission('plugins:read'), withRoute(async ({ res, ctx, orgId }) => {
+  //
+  // `?name=<n>[&publisher=<p>]` adds `pipelines` for ONE plugin, keyed by the
+  // same RESOLVED identity as `versions` (no publisher = the org's own / parent's
+  // row): each live pipeline on each version its config resolves to today
+  // (`pipeline_plugin_resolution`), with the step keys on it — at most
+  // PLUGIN_USAGE_PIPELINES_CAP (services/plugin-usage.ts), `truncated` when there were more; another
+  // author's PRIVATE pipeline is left out (as every pipeline read does). It names pipelines,
+  // so it needs `pipelines:read` too (403 naming it). With `name`, `versions` is that
+  // plugin's only. Without `name` the answer is unchanged.
+  router.get('/plugin-usage', requirePermission('plugins:read'), withRoute(async ({ req, res, ctx, orgId }) => {
+    const one = pluginUsageTarget(req.query as Record<string, unknown>);
+    if (typeof one === 'string') return sendBadRequest(res, one, ErrorCode.VALIDATION_ERROR);
+    // `pipelines` names pipelines and their steps: a pipelines read.
+    if (one && !userHasPermission(req, 'pipelines:read')) {
+      return sendPermissionDenied(res, ['pipelines:read']);
+    }
     // Explicit per-org scoping (defense-in-depth) on top of `withTenantTx`'s
     // `app.org_id`, mirroring how the lookup and ai-generation services scope.
     // The route-context `orgId` is already lowercased to match stored org ids.
-    const rows = await withTenantTx(async (tx) => executeRows<{ ref_key: string; cnt: string | number }>(tx, sql`
-      SELECT CASE WHEN COALESCE(ref->>'publisher', '') = '' THEN ref->>'name'
-                  ELSE (ref->>'publisher') || '/' || (ref->>'name') END AS ref_key,
-             COUNT(DISTINCT p.id) AS cnt
-        FROM pipelines p,
-             ${pipelinePluginRefs()}
-       WHERE p.is_active = true
-         AND p.deleted_at IS NULL
-         AND p.org_id = ${orgId}
-         AND ref->>'name' IS NOT NULL
-       GROUP BY 1
-    `));
+    // All reads share ONE tenant transaction.
+    const { rows, versionRows, usedBy } = await withTenantTx(async (tx) => {
+      const refRows = await executeRows<{ ref_key: string; cnt: string | number }>(tx, sql`
+        SELECT CASE WHEN COALESCE(ref->>'publisher', '') = '' THEN ref->>'name'
+                    ELSE (ref->>'publisher') || '/' || (ref->>'name') END AS ref_key,
+               COUNT(DISTINCT p.id) AS cnt
+          FROM pipelines p,
+               ${pipelinePluginRefs()}
+         WHERE p.is_active = true
+           AND p.deleted_at IS NULL
+           AND p.org_id = ${orgId}
+           AND ref->>'name' IS NOT NULL
+         GROUP BY 1
+      `);
+      const resolvedRows = await executeRows<{
+        plugin: string; publisher: string | null; version: string; image_digest: string | null; deployed: string | number; declared: string | number;
+      }>(tx, sql`
+        SELECT x.plugin, x.publisher, x.version, x.image_digest,
+               COUNT(DISTINCT x.pipeline_id) FILTER (WHERE x.source = 'deployed') AS deployed,
+               COUNT(DISTINCT x.pipeline_id) FILTER (WHERE x.source = 'declared') AS declared
+          FROM (
+            SELECT m.plugin_name AS plugin, m.plugin_publisher AS publisher, m.plugin_version AS version,
+                   m.image_digest, m.pipeline_id::text AS pipeline_id, 'deployed' AS source
+              FROM pipeline_step_manifests m
+             WHERE m.org_id = ${orgId}
+            UNION ALL
+            SELECT r.plugin_name, r.plugin_publisher, r.resolved_version, r.resolved_digest, r.pipeline_id, 'declared'
+              FROM pipeline_plugin_resolution r
+             WHERE r.org_id = ${orgId} AND r.resolved_version IS NOT NULL
+          ) x
+          JOIN pipelines p ON p.id::text = x.pipeline_id AND p.is_active = true AND p.deleted_at IS NULL AND p.org_id = ${orgId}
+         ${one ? sql`WHERE x.plugin = ${one.name} AND x.publisher IS NOT DISTINCT FROM ${one.publisher}` : sql``}
+         GROUP BY 1, 2, 3, 4
+         ORDER BY 1, 2, 3
+      `);
+      return { rows: refRows, versionRows: resolvedRows, usedBy: one ? await pipelinesUsing(tx, orgId, one) : null };
+    });
     const counts: Record<string, number> = {};
     for (const row of rows) {
       const n = typeof row.cnt === 'number' ? row.cnt : parseInt(String(row.cnt), 10);
       if (row.ref_key && Number.isFinite(n)) counts[row.ref_key] = n;
     }
-    const versionRows = await withTenantTx(async (tx) => executeRows<{
-      plugin: string; publisher: string | null; version: string; image_digest: string | null; deployed: string | number; declared: string | number;
-    }>(tx, sql`
-      SELECT x.plugin, x.publisher, x.version, x.image_digest,
-             COUNT(DISTINCT x.pipeline_id) FILTER (WHERE x.source = 'deployed') AS deployed,
-             COUNT(DISTINCT x.pipeline_id) FILTER (WHERE x.source = 'declared') AS declared
-        FROM (
-          SELECT m.plugin_name AS plugin, m.plugin_publisher AS publisher, m.plugin_version AS version,
-                 m.image_digest, m.pipeline_id::text AS pipeline_id, 'deployed' AS source
-            FROM pipeline_step_manifests m
-           WHERE m.org_id = ${orgId}
-          UNION ALL
-          SELECT r.plugin_name, r.plugin_publisher, r.resolved_version, r.resolved_digest, r.pipeline_id, 'declared'
-            FROM pipeline_plugin_resolution r
-           WHERE r.org_id = ${orgId} AND r.resolved_version IS NOT NULL
-        ) x
-        JOIN pipelines p ON p.id::text = x.pipeline_id AND p.is_active = true AND p.deleted_at IS NULL AND p.org_id = ${orgId}
-       GROUP BY 1, 2, 3, 4
-       ORDER BY 1, 2, 3
-    `));
     const toInt = (v: string | number) => (typeof v === 'number' ? v : parseInt(String(v), 10) || 0);
     const versions = versionRows.map((v) => ({
       plugin: v.plugin,
@@ -528,9 +568,9 @@ export function createReadPluginRoutes(): Router {
       deployedPipelines: toInt(v.deployed),
       declaredPipelines: toInt(v.declared),
     }));
-    ctx.log('COMPLETED', 'Computed plugin usage', { distinct: Object.keys(counts).length, versions: versions.length });
+    ctx.log('COMPLETED', 'Computed plugin usage', { distinct: Object.keys(counts).length, versions: versions.length, ...(usedBy ? { pipelines: usedBy.pipelines.length } : {}) });
     res.setHeader('Cache-Control', CoreConstants.CACHE_CONTROL_LIST);
-    return sendSuccess(res, 200, { counts, versions });
+    return sendSuccess(res, 200, { counts, versions, ...(usedBy ?? {}) });
   }));
 
   // GET /plugins — paginated list

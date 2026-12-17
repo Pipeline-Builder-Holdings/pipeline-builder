@@ -1,6 +1,6 @@
 // GENERATED FROM docs/registry.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 97af0ba05b760bbadfcea464f0822d936f3b00e33c1c9d06252c5aeccbbc10b1
+// SOURCE-SHA256: ca7e8396dff8b8a9bfe4aff3d2c9e33ebd31e2c40afb4b96643677a85012f2a6
 // SPDX-License-Identifier: Apache-2.0
 import { Boxes } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -70,6 +70,31 @@ export const registryTopic: HelpTopic = {
         }
       ],
       "anchor": "browsing"
+    },
+    {
+      "id": "pull-an-image",
+      "title": "Pull an image",
+      "blocks": [
+        {
+          "type": "text",
+          "content": "To pull a plugin image with Docker, sign in to the registry with an access key, then pull by repository and tag or digest. The registry is served on the console's host unless your operator set another (IMAGE_REGISTRY_PULL_HOST)."
+        },
+        {
+          "type": "code",
+          "content": "docker login <registry-host> -u <anything> -p <your access key>\ndocker pull <registry-host>/org-<orgId>/<name>:<tag>",
+          "language": "bash"
+        },
+        {
+          "type": "list",
+          "items": [
+            "system/, library/ and public/* can be pulled by any signed-in identity.",
+            "org-<orgId>/* can be pulled only by that organization's members (and a superadmin).",
+            "An account that signs in with an authenticator code must use an access key here: Docker's Basic auth has nowhere to carry the code.",
+            "A CI job that only moves images should hold a key scoped to registry:push, which pulls and pushes inside its own organization's namespace and does nothing else (see Scoped keys)."
+          ]
+        }
+      ],
+      "anchor": "pull-an-image"
     },
     {
       "id": "copy-tag-promotion",

@@ -33,12 +33,15 @@ export interface RefusedLookup {
 /**
  * Resolve a reference to an installed listing for the caller. Null when no
  * such listing exists; the refusal (with its HTTP status) when the org can't
- * use it. Records what an explicit own-org install resolved to (paused
- * versions keep resolving for installs already on them).
+ * use it. With `recordResolution` (a lookup synth makes for a pipeline the org
+ * owns — never a read such as `/find` or a preview), records what an explicit
+ * own-org install resolved to: that version drives install notifications and
+ * the Installs view (paused versions keep resolving for installs already on them).
  */
 export async function resolveListedLookup(
   scope: ResolutionScope,
   ref: { publisher?: string; name: string; version?: string },
+  opts: { recordResolution: boolean },
 ): Promise<ListedLookup | RefusedLookup | null> {
   const res = await resolveListingReference(listingSource, ref, scope);
   if (!res) return null;
@@ -46,7 +49,7 @@ export async function resolveListedLookup(
     const code = codeOf(res.refusal);
     return { refused: { status: getStatusForErrorCode(code), code, message: res.refusal.message, details: { reason: res.refusal.reason, ...(res.refusal.details ?? {}) } } };
   }
-  if (res.mode.kind === 'explicit' && !res.mode.inherited && res.mode.install.resolvedVersion !== res.version.version && ref.version === undefined) {
+  if (opts.recordResolution && res.mode.kind === 'explicit' && !res.mode.inherited && res.mode.install.resolvedVersion !== res.version.version && ref.version === undefined) {
     await installRows.update(res.mode.install.id, { resolvedVersion: res.version.version });
   }
   return { resolution: res, record: listedPluginRecord(res) };

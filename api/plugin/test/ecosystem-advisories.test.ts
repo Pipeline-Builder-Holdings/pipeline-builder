@@ -26,6 +26,7 @@ const decisions = await import('../src/services/ecosystem/decisions.js');
 const installs = await import('../src/services/ecosystem/installs.js');
 const consoleSvc = await import('../src/services/ecosystem/console.js');
 const maintenance = await import('../src/services/ecosystem/maintenance.js');
+const { DENIALS } = await import('@pipeline-builder/api-core');
 await wireEcosystemHarness(h);
 
 const { db } = h;
@@ -285,7 +286,9 @@ describe('moderator drafts and edits', () => {
     await rejects(advisories.editDraft(moderator('mod-2') as any, out.advisory.id, { summary: 'late' }), 'CONFLICT');
     await rejects(advisories.editDraft(moderator('mod-2') as any, 'missing', {}), 'NOT_FOUND');
     await rejects(advisories.editDraft(tenant() as any, out.advisory.id, {}), 'INSUFFICIENT_PERMISSIONS');
-    await rejects(advisories.createModeratorDraft(tenant() as any, {}), 'INSUFFICIENT_PERMISSIONS');
+    const refused = await rejects(advisories.createModeratorDraft(tenant() as any, {}), 'INSUFFICIENT_PERMISSIONS');
+    // The message ends in the standard sentence, so a copy the user pastes into Ask still names the permission.
+    expect(DENIALS.permission.fromMessage(refused.message)).toEqual(['plugins:moderate']);
     await rejects(advisories.createModeratorDraft(moderator() as any, { listingId: 'missing' }), 'NOT_FOUND');
     await rejects(advisories.createModeratorDraft(moderator() as any, {}), 'MISSING_REQUIRED_FIELD');
 

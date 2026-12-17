@@ -29,6 +29,8 @@ const mockSendError = jest.fn((res: any, status: number, msg: string, code?: str
 const mockVerify = jest.fn<(...a: unknown[]) => Promise<void>>(async () => undefined);
 const mockFetchSbom = jest.fn<(...a: unknown[]) => Promise<Record<string, unknown>>>();
 const mockFindById = jest.fn<AnyFn>();
+// GET /find's query validation: an empty filter unless a test says otherwise.
+const mockValidateQuery = jest.fn<AnyFn>(() => ({ ok: true, value: {} }));
 
 class ImageVerificationError extends Error {
   constructor(message: string) { super(message); this.name = 'ImageVerificationError'; }
@@ -67,7 +69,7 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   sendPaginatedNested: jest.fn((res: any, _k: string, items: any) => res.json({ items })),
   normalizeArrayFields: mockNormalizeArrayFields,
   parsePaginationParams: () => ({ limit: 25, offset: 0 }),
-  validateQuery: () => ({ ok: true, value: {} }),
+  validateQuery: (...a: unknown[]) => mockValidateQuery(...a),
   getParam: (p: any, k: string) => p[k],
   // Keep using the real PluginFilterSchema so this test exercises the
   // actual validation surface — that's the whole point of the test.
@@ -110,13 +112,15 @@ jest.unstable_mockModule('../src/services/plugin-row-state.js', () => ({ pluginR
 const mockNotifyVulnerable = jest.fn<AnyFn>(async () => undefined);
 jest.unstable_mockModule('../src/services/plugin-security-notifications.js', () => ({ notifyPipelineVulnerable: mockNotifyVulnerable }));
 const mockRecordStepLookup = jest.fn<AnyFn>(async () => undefined);
+const mockExecuteRows = jest.fn<AnyFn>(async () => [{ id: '11111111-1111-1111-1111-111111111111', pipeline_name: 'web' }]);
 jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@pipeline-builder/pipeline-data', {
   // The lookup's consumption-policy read (lookup-vuln-policy.ts): default policy.
   effectiveConsumptionPolicy: () => currentPolicy,
   recordStepLookup: (...a: unknown[]) => mockRecordStepLookup(...a),
   activeAcceptances: async () => ({ byKey: new Map(), versionsByPlugin: new Map() }),
   acceptanceKey: (n: string, v: string, d?: string | null) => `${n}@${v}@${d ?? ''}`,
-  executeRows: async () => [{ id: '11111111-1111-1111-1111-111111111111', pipeline_name: 'web' }],
+  // ownedPipeline's read: the org owns the context's pipeline unless a test says otherwise.
+  executeRows: (...a: unknown[]) => mockExecuteRows(...a),
   vulnUpgradeAvailableWarning: (ref: string, resolved: string, suggested: string) => ({ code: 'VULN_UPGRADE_AVAILABLE', severity: 'info', message: `${ref}@${resolved} → ${suggested}`, resolved, suggestedVersion: suggested }),
   scopeOrgIds: (s: { orgId: string }) => [s.orgId],
   // Exact `x.y.z[-pre][+build]` is a pin; anything else is a range (mirrors pipeline-data).
@@ -345,6 +349,47 @@ describe('POST /plugins/lookup — filter validation', () => {
   });
 });
 
+function getFindHandler() {
+  const router = createReadPluginRoutes();
+  const layer = (router.stack as any[]).find((l) => l.route?.path === '/find' && l.route?.methods?.get);
+  return layer.route.stack[layer.route.stack.length - 1].handle;
+}
+
+// A read never moves an install's resolvedVersion: only a lookup carrying a
+// valid context for a pipeline the org owns (what synth sends) records it.
+describe('install resolvedVersion — only an owned-pipeline lookup records it', () => {
+  const record = { id: 'lv-1', source: 'listing', publisher: 'acme', name: 'lint', version: '1.2.0', buildType: 'metadata_only', pluginType: 'CodeBuildStep' };
+  const pipelineId = '11111111-1111-1111-1111-111111111111';
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockFind.mockResolvedValue(null);
+    mockShadowed.mockResolvedValue(null);
+    mockResolveListed.mockResolvedValue({ resolution: { warnings: [] }, record });
+  });
+
+  it('GET /find never records', async () => {
+    mockValidateQuery.mockReturnValueOnce({ ok: true, value: { publisher: 'acme', name: 'lint' } });
+    await getFindHandler()({ query: { publisher: 'acme', name: 'lint' } }, makeRes().res);
+    expect(mockResolveListed).toHaveBeenCalledWith({ orgId: 'org-1' }, { publisher: 'acme', name: 'lint' }, { recordResolution: false });
+  });
+
+  it('POST /lookup without a context (the frontend preview) never records', async () => {
+    await getLookupHandler()({ body: { filter: { publisher: 'acme', name: 'lint' } } }, makeRes().res);
+    expect(mockResolveListed).toHaveBeenCalledWith({ orgId: 'org-1' }, { publisher: 'acme', name: 'lint' }, { recordResolution: false });
+  });
+
+  it('POST /lookup with a context for a pipeline the org owns records', async () => {
+    await getLookupHandler()({ body: { filter: { publisher: 'acme', name: 'lint' }, context: { pipelineId, stepKeys: ['Build/lint'] } } }, makeRes().res);
+    expect(mockResolveListed).toHaveBeenCalledWith({ orgId: 'org-1' }, { publisher: 'acme', name: 'lint' }, { recordResolution: true });
+  });
+
+  it('POST /lookup with a context for another org\'s pipeline never records', async () => {
+    mockExecuteRows.mockResolvedValueOnce([]);
+    await getLookupHandler()({ body: { filter: { publisher: 'acme', name: 'lint' }, context: { pipelineId, stepKeys: ['Build/lint'] } } }, makeRes().res);
+    expect(mockResolveListed).toHaveBeenCalledWith({ orgId: 'org-1' }, { publisher: 'acme', name: 'lint' }, { recordResolution: false });
+  });
+});
+
 function getSbomHandler() {
   const router = createReadPluginRoutes();
   const layer = (router.stack as any[]).find(
@@ -561,7 +606,7 @@ describe('POST /plugins/lookup — listings', () => {
     const { res } = makeRes();
     await getLookupHandler()({ body: { filter: { publisher: 'acme', name: 'lint', version: '^1.0.0', isDefault: true } } }, res);
     expect(mockFind).not.toHaveBeenCalled();
-    expect(mockResolveListed).toHaveBeenCalledWith({ orgId: 'org-1' }, { publisher: 'acme', name: 'lint', version: '^1.0.0' });
+    expect(mockResolveListed).toHaveBeenCalledWith({ orgId: 'org-1' }, { publisher: 'acme', name: 'lint', version: '^1.0.0' }, { recordResolution: false });
     expect(mockVerifyListed).toHaveBeenCalledWith(resolution);
     // The rescan stamp moves without an owner edit: it never reaches the resolved record.
     const { scannedAt: _scannedAt, ...resolved } = record;
@@ -573,7 +618,7 @@ describe('POST /plugins/lookup — listings', () => {
     const { res } = makeRes();
     await getLookupHandler()({ body: { filter: { name: 'lint' } }, user: { parentOrganizationId: 'root-1' } }, res);
     expect(mockFind).toHaveBeenCalled();
-    expect(mockResolveListed).toHaveBeenCalledWith({ orgId: 'org-1', rootOrgId: 'root-1' }, { name: 'lint' });
+    expect(mockResolveListed).toHaveBeenCalledWith({ orgId: 'org-1', rootOrgId: 'root-1' }, { name: 'lint' }, { recordResolution: false });
     expect(mockVerifyListed).not.toHaveBeenCalled();
     expect(mockSendSuccess).toHaveBeenCalledWith(res, 200, expect.objectContaining({ plugin: expect.objectContaining({ publisher: 'pipeline-builder' }) }));
   });
@@ -734,17 +779,35 @@ describe('POST /plugins/lookup — automatic tidying', () => {
   const row = { id: 'p1', orgId: 'org-1', name: 'trivy', version: '1.0.0', buildType: 'metadata_only', pluginType: 'CodeBuildStep', keywords: [], installCommands: [], commands: [] };
   beforeEach(() => { jest.clearAllMocks(); mockFind.mockReset(); });
 
+  // Synth's lookup carries the step context of a pipeline the org owns.
+  const context = { pipelineId: '11111111-1111-1111-1111-111111111111', stepKeys: ['Build/trivy'] };
+
   it('stamps the resolved org version as used (the tidy clock restarts)', async () => {
     mockFind.mockResolvedValueOnce(row);
-    await getLookupHandler()({ body: { filter: { name: 'trivy' } } }, makeRes().res);
+    await getLookupHandler()({ body: { filter: { name: 'trivy' }, context } }, makeRes().res);
     expect(mockRecordPluginUse).toHaveBeenCalledWith(expect.objectContaining({ id: 'p1' }));
+  });
+
+  it('POST /lookup without a context (the editor preview) never stamps a use', async () => {
+    mockFind.mockResolvedValueOnce(row);
+    const { res } = makeRes();
+    await getLookupHandler()({ body: { filter: { name: 'trivy' } } }, res);
+    expect(mockSendSuccess).toHaveBeenCalled();
+    expect(mockRecordPluginUse).not.toHaveBeenCalled();
+  });
+
+  it('POST /lookup with a context for another org\'s pipeline never stamps a use', async () => {
+    mockFind.mockResolvedValueOnce(row);
+    mockExecuteRows.mockResolvedValueOnce([]);
+    await getLookupHandler()({ body: { filter: { name: 'trivy' }, context } }, makeRes().res);
+    expect(mockRecordPluginUse).not.toHaveBeenCalled();
   });
 
   it('an EXACT pin still resolves a version tidying deactivated, with a warning — no pipeline breaks', async () => {
     const deactivated = { ...row, isActive: false, tidyDeactivatedAt: new Date('2026-11-01T00:00:00Z') };
     mockFind.mockResolvedValueOnce(null).mockResolvedValueOnce(deactivated);
     const { res } = makeRes();
-    await getLookupHandler()({ body: { filter: { name: 'trivy', version: '1.0.0' } } }, res);
+    await getLookupHandler()({ body: { filter: { name: 'trivy', version: '1.0.0' }, context } }, res);
     expect(mockFind).toHaveBeenNthCalledWith(2, expect.objectContaining({ name: 'trivy', version: '1.0.0', isActive: false }), 'org-1', undefined);
     const body = mockSendSuccess.mock.calls.at(-1)?.[2] as { plugin: { id: string }; warnings: Array<{ code: string; severity: string; message: string }> };
     expect(body.plugin.id).toBe('p1');

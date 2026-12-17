@@ -19,19 +19,24 @@
 // it would for that user's own request. `orgId` is injected from the
 // authenticated caller and is never a model input.
 
-import { ASK_TOP_K, askSources, buildGroundingContext, tool } from '@pipeline-builder/ai-core';
 import type { ToolSet } from '@pipeline-builder/ai-core';
-import { aiErrorCode, ASK_PROPOSAL_PERMISSION, orgSettingSpec, type AskProposalKind, type Permission } from '@pipeline-builder/api-core';
-import { z } from 'zod';
+import { aiErrorCode, ASK_PROPOSAL_PERMISSION, askTool, hasPermission, orgSettingSpec, type AskProposalKind, type Permission } from '@pipeline-builder/api-core';
 
 import { redactForModel } from './secret-redaction.js';
-import type { AgentToolDeps } from './tool-deps.js';
-import { complianceTools } from './tools/compliance.js';
-import { createTools } from './tools/create.js';
-import { diagnoseTools } from './tools/diagnose.js';
-import { editTools } from './tools/edits.js';
-import { orgSettingsTools } from './tools/org-settings.js';
-import { remediationTools } from './tools/remediation.js';
+import type { AgentToolDeps, CallerProfile, HiddenTool, ToolMeta, ToolService } from './tool-deps.js';
+import { accessToolMeta, accessTools } from './tools/access.js';
+import { alertToolMeta, alertTools } from './tools/alerts.js';
+import { complianceToolMeta, complianceTools } from './tools/compliance.js';
+import { createToolMeta, createTools } from './tools/create.js';
+import { deployToolMeta, deployTools } from './tools/deploy.js';
+import { diagnoseToolMeta, diagnoseTools } from './tools/diagnose.js';
+import { editToolMeta, editTools } from './tools/edits.js';
+import { knowledgeToolMeta, knowledgeTools } from './tools/knowledge.js';
+import { orgSettingsToolMeta, orgSettingsTools } from './tools/org-settings.js';
+import { platformReadToolMeta, platformReadTools } from './tools/platform-reads.js';
+import { pluginToolMeta, pluginTools } from './tools/plugins.js';
+import { remediationToolMeta, remediationTools } from './tools/remediation.js';
+import { securityToolMeta, securityTools } from './tools/security.js';
 
 export type { AgentToolDeps } from './tool-deps.js';
 
@@ -76,7 +81,7 @@ function withAppliability(tools: ToolSet, holds: (p: Permission) => boolean): To
   const out: ToolSet = {};
   for (const [name, t] of Object.entries(tools)) {
     const execute = (t as { execute?: (...a: unknown[]) => Promise<unknown> }).execute;
-    if (!name.startsWith('propose_') || typeof execute !== 'function') {
+    if (askTool(name)?.role !== 'propose' || typeof execute !== 'function') {
       out[name] = t;
       continue;
     }
@@ -177,32 +182,116 @@ function withSafeFailures(tools: ToolSet, signal: AbortSignal | undefined): Tool
   return out;
 }
 
-/** Build the agent's tools. Every tool acts as the calling user (token-forwarded). */
-export function buildAgentTools(deps: AgentToolDeps): ToolSet {
-  return withModelRedaction(withSafeFailures(withAppliability({
-    answer_how_to: tool({
-      description:
-        'Look up platform documentation to answer a how-to or functionality question. '
-        + 'Returns grounded context and its sources — call this before answering any "how do I…" question, and answer only from what it returns.',
-      inputSchema: z.object({ query: z.string().describe('The question to look up in the docs') }),
-      execute: async ({ query }) => {
-        const hits = deps.index.search(query, ASK_TOP_K);
-        deps.onRetrieval?.(hits.length);
-        return { context: buildGroundingContext(hits), sources: askSources(hits) };
-      },
-    }),
+/**
+ * Every tool module: its declarations (rule R5) beside the builder of its
+ * tools — ONE list, so a module is added in one place and its tools can never
+ * be built without their declarations (or the other way round).
+ */
+const TOOL_MODULES: ReadonlyArray<{ meta: Readonly<Record<string, ToolMeta>>; build: (deps: AgentToolDeps) => ToolSet }> = [
+  // Docs, platform capabilities and error codes.
+  { meta: knowledgeToolMeta, build: knowledgeTools },
+  // Diagnosis + catalog reads.
+  { meta: diagnoseToolMeta, build: diagnoseTools },
+  // Policy awareness.
+  { meta: complianceToolMeta, build: complianceTools },
+  // Create proposals (each compliance-checked; templates additionally validated).
+  { meta: createToolMeta, build: createTools },
+  // Edit proposals.
+  { meta: editToolMeta, build: editTools },
+  // Remediation into the org's existing approval queues.
+  { meta: remediationToolMeta, build: remediationTools },
+  // Org settings, behind the shared allowlist.
+  { meta: orgSettingsToolMeta, build: orgSettingsTools },
+  // The org's rules, requests, toolchain, recent changes, usage and spend.
+  { meta: platformReadToolMeta, build: platformReadTools },
+  // Plugins, their versions and the steps that run them.
+  { meta: pluginToolMeta, build: pluginTools },
+  // A pipeline's security and deploys; the org's alerts and Roles.
+  { meta: securityToolMeta, build: securityTools },
+  { meta: deployToolMeta, build: deployTools },
+  { meta: alertToolMeta, build: alertTools },
+  { meta: accessToolMeta, build: accessTools },
+];
 
-    // Diagnosis + catalog reads.
-    ...diagnoseTools(deps),
-    // Policy awareness.
-    ...complianceTools(deps),
-    // Create proposals (each compliance-checked; templates additionally validated).
-    ...createTools(deps),
-    // Edit proposals.
-    ...editTools(deps),
-    // Remediation into the org's existing approval queues.
-    ...remediationTools(deps),
-    // Org settings, behind the shared allowlist.
-    ...orgSettingsTools(deps),
-  }, deps.holdsPermission), deps.abortSignal));
+/** Merge per-module records into one, refusing a name two modules both claim (a spread would silently keep the last). */
+function mergeByName<T>(parts: ReadonlyArray<Readonly<Record<string, T>>>, what: string): Record<string, T> {
+  const out: Record<string, T> = {};
+  for (const part of parts) {
+    for (const [name, value] of Object.entries(part)) {
+      if (Object.hasOwn(out, name)) throw new Error(`Ask tool ${name} is declared by two modules (${what})`);
+      out[name] = value;
+    }
+  }
+  return out;
+}
+
+/**
+ * Every tool's declaration (rule R5), by tool name — one entry per tool
+ * {@link buildAgentTools} can return and per api-core ASK_TOOLS entry (the
+ * conformance suite holds the three equal).
+ */
+export const TOOL_META: Readonly<Record<string, ToolMeta>> = mergeByName(TOOL_MODULES.map((m) => m.meta), 'TOOL_META');
+
+/**
+ * The FIRST requirement of a tool this caller does not meet this turn (rule
+ * R5), in the order: permission (a superadmin holds every one), plan feature (a
+ * superadmin has every one), then the instance's optional service (nobody is
+ * exempt from that: the service is not there). Undefined when the tool is
+ * usable — the tool is then OFFERED. Offering only, never an access check:
+ * every read still rides the caller's token. Worded for the caller profile
+ * (`permission audit:read`).
+ */
+export function unmetRequirement(meta: ToolMeta, profile: CallerProfile): string | undefined {
+  const req = meta.requires;
+  if (!req) return undefined;
+  if (req.permission && !hasPermission(profile.permissions, req.permission, profile.isSuperAdmin)) return `permission ${req.permission}`;
+  if (req.feature && !profile.isSuperAdmin && !profile.features.includes(req.feature)) return `plan feature ${req.feature}`;
+  if (req.service && profile[SERVICE_SWITCH[req.service]] !== true) return `the ${req.service} service, which is off on this instance`;
+  return undefined;
+}
+
+/** The caller-profile switch that says the instance runs each optional service. */
+const SERVICE_SWITCH = {
+  billing: 'billingEnabled',
+} as const satisfies Record<ToolService, keyof CallerProfile>;
+
+/**
+ * The tools NOT offered to this caller this turn, sorted, each with the first
+ * requirement it misses — told to the model in the caller profile so Ask can
+ * name what is missing (`recent_changes (needs permission audit:read)`)
+ * instead of pretending the capability does not exist.
+ */
+export function hiddenTools(deps: Pick<AgentToolDeps, 'profile'>): HiddenTool[] {
+  return Object.entries(TOOL_META)
+    .flatMap(([name, meta]) => {
+      const needs = unmetRequirement(meta, deps.profile);
+      return needs === undefined ? [] : [{ name, needs }];
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Every tool, before offering. */
+function allTools(deps: AgentToolDeps): ToolSet {
+  return mergeByName(TOOL_MODULES.map((m) => m.build(deps)), 'tools');
+}
+
+/**
+ * Only the tools this caller meets every requirement of ({@link unmetRequirement}). A tool without a
+ * declaration is a build error, never offered or hidden by default: every
+ * suite that builds the tools fails on it.
+ */
+function offered(tools: ToolSet, profile: CallerProfile): ToolSet {
+  return Object.fromEntries(Object.entries(tools).filter(([name]) => {
+    const meta = Object.hasOwn(TOOL_META, name) ? TOOL_META[name] : undefined;
+    if (!meta || !askTool(name)) throw new Error(`Ask tool ${name} has no TOOL_META or api-core ASK_TOOLS entry`);
+    return unmetRequirement(meta, profile) === undefined;
+  }));
+}
+
+/**
+ * Build the agent's tools: every tool this caller can USE this turn (rule R5).
+ * Every tool acts as the calling user (token-forwarded).
+ */
+export function buildAgentTools(deps: AgentToolDeps): ToolSet {
+  return withModelRedaction(withSafeFailures(withAppliability(offered(allTools(deps), deps.profile), deps.holdsPermission), deps.abortSignal));
 }

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { checkWriteAccess, ConflictError, ErrorCode, ForbiddenError, VISIBILITY_WRITE_REFUSAL, createLogger, entityEvents, createCacheService, errorMessage, toComplianceAttributes } from '@pipeline-builder/api-core';
+import { checkWriteAccess, ConflictError, ErrorCode, visibilityWriteRefusal, createLogger, entityEvents, createCacheService, errorMessage, toComplianceAttributes } from '@pipeline-builder/api-core';
 import type { VisibilityWriteRefusal, WriteAccess } from '@pipeline-builder/api-core';
 import { ACTIVE_DEPLOY_STATUSES } from '@pipeline-builder/api-core/pipeline-runners';
 import { CoreConstants } from '@pipeline-builder/pipeline-core';
@@ -85,15 +85,16 @@ function assertMayOverwrite(
 /**
  * What each refusal means for a pipeline CREATE that found an existing row.
  *
- * `needs-publish` reuses api-core's shared sentence (the rung is the same
- * everywhere, so the wording should be too); `not-author` is pipeline's own,
- * because the caller is creating rather than editing and "already exists and
+ * `needs-publish` is api-core's shared refusal (the rung is the same
+ * everywhere, so the wording should be too; it names `pipelines:publish`);
+ * `not-author` is pipeline's own, because the caller is creating rather than
+ * editing and "already exists and
  * belongs to another author" is the actionable fact. The error TYPES differ for
  * the same reason — one is an authority problem (403), the other a collision
  * (409).
  */
 const OVERWRITE_REFUSAL: Readonly<Record<VisibilityWriteRefusal, () => Error>> = {
-  'needs-publish': () => new ForbiddenError(VISIBILITY_WRITE_REFUSAL['needs-publish']),
+  'needs-publish': () => visibilityWriteRefusal('needs-publish', 'pipelines:publish'),
   'not-author': () => new ConflictError(
     'A pipeline for this project/organization already exists and belongs to another author.',
   ),
@@ -436,7 +437,7 @@ export class PipelineService extends CrudService<
    *     purge it (both step-up gated) first.
    *   - a live row the caller may not write per the visibility ladder
    *     (`public` needs `pipelines:publish`, `private` is author-only) →
-   *     {@link ForbiddenError} / {@link ConflictError}, exactly the verdicts
+   *     a 403 `INSUFFICIENT_PERMISSIONS` / {@link ConflictError}, exactly the verdicts
    *     `requireVisibilityWriteAccess` gives PUT/DELETE.
    * A transaction-scoped advisory lock on (org, project, organization) serializes
    * concurrent creates for the same slot — including the FIRST, when there is no

@@ -14,6 +14,7 @@ export {
   rejectForbiddenBulkRows,
   resolveVisibility,
   VISIBILITY_WRITE_REFUSAL,
+  visibilityWriteRefusal,
   type VisibilityWriteTarget,
   type VisibilityWriteVerdict,
   type VisibilityWriteRefusal,

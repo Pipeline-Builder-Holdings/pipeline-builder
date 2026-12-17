@@ -28,14 +28,14 @@ import { Config, CoreConstants, isReservedTagKey } from '../config/app-config.js
 import type { RegistryConfig } from '../config/config-types.js';
 import { ArtifactManager } from '../core/artifact-manager.js';
 import { UniqueId } from '../core/id-generator.js';
+import { metadataForCodePipeline } from '../core/metadata-builder.js';
 import {
   asInt,
-  metadataForCodePipeline,
   networkConfigFromMetadata,
   parsePipelineVariables,
   roleConfigFromMetadata,
   securityGroupConfigFromMetadata,
-} from '../core/metadata-builder.js';
+} from '../core/metadata-config.js';
 import { isTrue } from '../core/metadata-helpers.js';
 import type { CodeBuildDefaults } from '../core/network-types.js';
 import { resolveNetwork } from '../core/network.js';
@@ -53,6 +53,7 @@ import { secretArnForName } from '../core/secret-arn.js';
 import { resolveSecurityGroup } from '../core/security-group.js';
 import { selfMutationPartialBuildSpec } from '../core/self-mutation.js';
 import type { StepManifestEntry } from '../core/step-manifest.js';
+import { pipelineDefaultEnv } from '../core/step-plan.js';
 import { resolvePipelineProps } from '../template/pipeline-props.js';
 
 /** `aws:cdk:notifications:events` names (case-insensitive) → the CodePipeline notification event. */
@@ -386,14 +387,15 @@ export class PipelineBuilder extends Construct {
 
       const stepManifest = new StepManifestRecorder();
       stepManifest.recordBuildImage(props.resolvedBootstrap.plugin, props.resolvedBootstrap.toolchain);
+      const { synthPlan } = this.config;
       const synth = createCodeBuildStep({
-        ...this.config.synthCustomization,
+        ...synthPlan.customization,
         id: uniqueId.generate('cdk:synth'),
         uniqueId,
         plugin,
         input: source,
-        metadata: this.config.metadata.merged,
-        network: this.config.network,
+        metadata: synthPlan.metadata,
+        network: synthPlan.network,
         scope: this,
         defaultComputeType,
         artifactManager,
@@ -700,8 +702,8 @@ export class PipelineBuilder extends Construct {
 
   /**
    * Resolves CodeBuildDefaults into the shape expected by CDK's codeBuildDefaults.
-   * Combines network config, security groups, and pipeline-level environment variables
-   * (PIPELINE_ID, EXECUTION_ID, PLATFORM_BASE_URL) available to all CodeBuild actions.
+   * Combines network config, security groups, and the pipeline-level environment
+   * variables every CodeBuild action gets (step-plan's PIPELINE_DEFAULT_ENV).
    */
   private resolveDefaults(
     defaults: CodeBuildDefaults | undefined,
@@ -736,31 +738,29 @@ export class PipelineBuilder extends Construct {
     // Pipeline-level env vars available to all CodeBuild actions
     // Note: #{codepipeline.*} resolved variables must go through CodeBuildStep.env
     // (action-level), not buildEnvironment.environmentVariables (project-level).
-    const pipelineEnvVars: Record<string, { value: string }> = {
-      PLATFORM_BASE_URL: { value: platformUrl },
-      ...(pipelineId && { PIPELINE_ID: { value: pipelineId } }),
-      ...(platformSecretName && { PLATFORM_SECRET_NAME: { value: platformSecretName } }),
+    // Their names are step-plan's PIPELINE_DEFAULT_ENV (what explains a step lists them).
+    const pipelineEnvVars = pipelineDefaultEnv({
+      PLATFORM_BASE_URL: platformUrl,
+      PIPELINE_ID: pipelineId,
+      PLATFORM_SECRET_NAME: platformSecretName,
       // Where docker-build's default REGISTRY_TYPE=platform pushes the org's app
       // image: the platform registry's external host, the org namespace, and the
       // registry-push secret (see platformImageRegistryEnv).
-      ...Object.fromEntries(Object.entries((orgId && platformImageRegistryEnv(orgId)) ?? {}).map(([k, v]) => [k, { value: v }])),
+      ...((orgId && platformImageRegistryEnv(orgId)) || {}),
       // The registration key's secret NAME (only the synth role may read it).
-      ...(registrationSecretName && { [PIPELINE_REGISTRATION_SECRET_ENV]: { value: registrationSecretName } }),
+      [PIPELINE_REGISTRATION_SECRET_ENV]: registrationSecretName,
       // PLATFORM_TLS_VERIFY=false (dev self-signed platform): every CodeBuild
       // step reaches the platform unverified. See core/platform-tls.ts.
-      ...(!platformTlsVerify() && {
-        NODE_TLS_REJECT_UNAUTHORIZED: { value: '0' },
-        [PLATFORM_TLS_VERIFY_ENV]: { value: 'false' },
-      }),
+      ...(!platformTlsVerify() && { NODE_TLS_REJECT_UNAUTHORIZED: '0', [PLATFORM_TLS_VERIFY_ENV]: 'false' }),
       // A private-CA platform: the CA travels with the pipeline so the
       // self-mutating synth (and any step calling the platform) VERIFIES the
       // certificate instead of needing `--no-verify-ssl`. See core/platform-tls.ts.
-      ...(caBundle && { [PLATFORM_CA_BUNDLE_ENV]: { value: caBundle } }),
+      [PLATFORM_CA_BUNDLE_ENV]: caBundle || undefined,
       // No image carry: the self-mutating synth re-resolves the toolchain from
       // the platform (resolveBootstrapImage), so a re-synth follows the
       // release the platform resolves on that run. The release is recorded
       // platform-side in the step manifest, never in the customer's account.
-    };
+    });
 
     const securityGroups = [
       ...(networkProps?.securityGroups ?? []),

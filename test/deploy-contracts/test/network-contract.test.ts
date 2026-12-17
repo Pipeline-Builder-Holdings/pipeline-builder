@@ -18,47 +18,16 @@
  *   - A public-egress rule that excepts all of 169.254.0.0/16 breaks TLS under
  *     ambient; one that excepts nothing hands out IMDS credentials.
  *
- * The manifests are parsed from each target's kustomization `resources:` — the
+ * The manifests are each target's kustomization `resources:` (src/mesh.ts k8sDocs) — the
  * same set `kubectl kustomize` renders (the jest run has no kubectl).
  */
 
 import { describe, it, expect } from '@jest/globals';
-import { parse, parseAllDocuments } from 'yaml';
+import { parseAllDocuments } from 'yaml';
 import { K8S_TARGETS, read } from '../src/index.js';
+import { evaluate, k8sDocs, netpolAdmits, NS, principalOf, selects, workloadPolicies, type Doc } from '../src/mesh.js';
 
-
-const NS = 'pipeline-builder';
-const principal = (sa: string) => `cluster.local/ns/${NS}/sa/${sa}`;
-
-type Doc = Record<string, any>;
 type Labels = Record<string, string>;
-
-function loadTarget(target: string): Doc[] {
-  const kz = parse(read(`${target}/k8s/kustomization.yaml`));
-  const docs: Doc[] = [];
-  for (const res of kz.resources as string[]) {
-    if (!res.endsWith('.yaml')) continue;
-    for (const d of parseAllDocuments(read(`${target}/k8s/${res}`))) {
-      const j = d.toJSON();
-      if (j && typeof j === 'object') docs.push(j);
-    }
-  }
-  return docs;
-}
-
-/** k8s LabelSelector semantics (matchLabels AND matchExpressions). */
-function selects(selector: Doc | undefined, labels: Labels): boolean {
-  if (!selector) return true;
-  for (const [k, v] of Object.entries(selector.matchLabels ?? {})) if (labels[k] !== v) return false;
-  for (const e of selector.matchExpressions ?? []) {
-    const has = Object.prototype.hasOwnProperty.call(labels, e.key);
-    if (e.operator === 'In' && !(has && e.values.includes(labels[e.key]))) return false;
-    if (e.operator === 'NotIn' && has && e.values.includes(labels[e.key])) return false;
-    if (e.operator === 'Exists' && !has) return false;
-    if (e.operator === 'DoesNotExist' && has) return false;
-  }
-  return true;
-}
 
 interface ScrapeTarget { app: string; labels: Labels; port: number; sa: string }
 
@@ -79,33 +48,20 @@ function scrapeTargets(docs: Doc[]): ScrapeTarget[] {
   return out;
 }
 
-const allowPolicies = (docs: Doc[], labels: Labels) => docs.filter((d) =>
-  d.kind === 'AuthorizationPolicy'
-  && (d.spec?.action ?? 'ALLOW') === 'ALLOW'
-  && d.spec?.selector && selects(d.spec.selector, labels));
+/** The ALLOW policies among a workload's policies. */
+const allowPolicies = (docs: Doc[], labels: Labels) => workloadPolicies(docs, labels)
+  .filter((d) => (d.spec?.action ?? 'ALLOW') === 'ALLOW');
 
-/** Does some ALLOW rule admit `sa` on `port`? */
+/**
+ * Does ztunnel admit `sa` on `port`? The shared evaluator (src/mesh.ts): DENY
+ * first, notPrincipals, namespaces and L7-at-workload semantics included, so
+ * this suite and the mesh-callers / ask-agent suites cannot disagree.
+ */
 function meshAdmits(policies: Doc[], sa: string, port: number): boolean {
-  return policies.some((p) => (p.spec.rules ?? []).some((r: Doc) => {
-    const fromOk = !r.from || r.from.some((f: Doc) => (f.source?.principals ?? []).includes(principal(sa)));
-    const toOk = !r.to || r.to.some((t: Doc) => !t.operation?.ports || t.operation.ports.includes(String(port)));
-    return fromOk && toOk;
-  }));
+  return evaluate(policies, { principal: principalOf(sa), namespace: NS, method: 'GET', path: '/', port: String(port) }, 'workload').allowed;
 }
 
 const netpols = (docs: Doc[]) => docs.filter((d) => d.kind === 'NetworkPolicy');
-
-/** Does some Ingress NetworkPolicy selecting `dst` admit a pod labelled `src` on `port`? */
-function netpolAdmits(docs: Doc[], dst: Labels, src: Labels, port: number): boolean {
-  return netpols(docs).some((np) =>
-    (np.spec.policyTypes ?? ['Ingress']).includes('Ingress')
-    && selects(np.spec.podSelector, dst)
-    && (np.spec.ingress ?? []).some((r: Doc) => {
-      const fromOk = !r.from || r.from.some((f: Doc) => f.podSelector && !f.namespaceSelector && selects(f.podSelector, src));
-      const portOk = !r.ports || r.ports.some((p: Doc) => Number(p.port) === port);
-      return fromOk && portOk;
-    }));
-}
 
 /** Every egress rule of every NetworkPolicy selecting `labels`. */
 const egressRules = (docs: Doc[], labels: Labels): Doc[] => netpols(docs)
@@ -117,7 +73,7 @@ const publicEgressPorts = (docs: Doc[], labels: Labels): number[] => egressRules
   .flatMap((r) => (r.ports ?? []).map((p: Doc) => Number(p.port)));
 
 describe.each(K8S_TARGETS)('network contract — %s', (target) => {
-  const docs = loadTarget(target);
+  const docs = k8sDocs(target);
   const targets = scrapeTargets(docs);
   const prom = { app: 'prometheus' };
 
@@ -162,10 +118,8 @@ describe.each(K8S_TARGETS)('network contract — %s', (target) => {
   });
 
   it('lets prometheus through every scrape-annotated pod\'s mesh ALLOW policy, on the metrics port', () => {
-    const blocked = targets.filter((t) => {
-      const pols = allowPolicies(docs, t.labels);
-      return pols.length > 0 && !meshAdmits(pols, 'prometheus', t.port);
-    }).map((t) => `${t.app}:${t.port}`);
+    const blocked = targets.filter((t) => !meshAdmits(workloadPolicies(docs, t.labels), 'prometheus', t.port))
+      .map((t) => `${t.app}:${t.port}`);
     expect(blocked).toEqual([]);
   });
 
@@ -181,35 +135,35 @@ describe.each(K8S_TARGETS)('network contract — %s', (target) => {
   });
 
   it('admits the real observability callers', () => {
-    const loki = allowPolicies(docs, { app: 'loki' });
+    const loki = workloadPolicies(docs, { app: 'loki' });
     // ops-center serves the Logs / Audit Activity views and the PromQL and
     // Alertmanager proxies since the split; platform no longer reads any of them.
     for (const sa of ['alloy', 'ops-center', 'grafana']) expect([sa, meshAdmits(loki, sa, 3100)]).toEqual([sa, true]);
     for (const src of ['alloy', 'ops-center', 'grafana']) expect(netpolAdmits(docs, { app: 'loki' }, { app: src }, 3100)).toBe(true);
 
-    const tq = allowPolicies(docs, { app: 'thanos-query' });
+    const tq = workloadPolicies(docs, { app: 'thanos-query' });
     expect(meshAdmits(tq, 'ops-center', 9090) && meshAdmits(tq, 'grafana', 9090)).toBe(true);
     expect(netpolAdmits(docs, { app: 'thanos-query' }, { app: 'grafana' }, 9090)).toBe(true);
     expect(netpolAdmits(docs, { app: 'thanos-query' }, { app: 'ops-center' }, 9090)).toBe(true);
 
-    const am = allowPolicies(docs, { app: 'alertmanager' });
+    const am = workloadPolicies(docs, { app: 'alertmanager' });
     expect(meshAdmits(am, 'prometheus', 9093) && meshAdmits(am, 'ops-center', 9093)).toBe(true);
     expect(netpolAdmits(docs, { app: 'alertmanager' }, { app: 'ops-center' }, 9093)).toBe(true);
 
     // …and the moved-out code's old caller is no longer admitted to the backends.
     for (const [app, port] of [['loki', 3100], ['prometheus', 9090], ['thanos-query', 9090], ['alertmanager', 9093]] as const) {
-      expect([app, meshAdmits(allowPolicies(docs, { app }), 'platform', port)]).toEqual([app, false]);
+      expect([app, meshAdmits(workloadPolicies(docs, { app }), 'platform', port)]).toEqual([app, false]);
       expect([app, netpolAdmits(docs, { app }, { app: 'platform' }, port)]).toEqual([app, false]);
     }
 
-    const jaeger = allowPolicies(docs, { app: 'jaeger' });
+    const jaeger = workloadPolicies(docs, { app: 'jaeger' });
     expect(meshAdmits(jaeger, 'platform', 4318) && meshAdmits(jaeger, 'ops-center', 4318) && meshAdmits(jaeger, 'grafana', 16686)).toBe(true);
     expect(netpolAdmits(docs, { app: 'jaeger' }, { app: 'grafana' }, 16686)).toBe(true);
   });
 
   it('admits ops-center\'s callers: the edge, Alertmanager\'s webhooks and platform\'s cascade leg', () => {
-    const ops = allowPolicies(docs, { app: 'ops-center' });
-    expect(ops.length).toBeGreaterThan(0);
+    const ops = workloadPolicies(docs, { app: 'ops-center' });
+    expect(allowPolicies(docs, { app: 'ops-center' }).length).toBeGreaterThan(0);
     for (const sa of ['nginx', 'prometheus', 'alertmanager', 'platform', 'pb-waypoint']) expect([sa, meshAdmits(ops, sa, 3000)]).toEqual([sa, true]);
     for (const sa of ['plugin', 'plugin-quarantine-builder', 'default']) expect([sa, meshAdmits(ops, sa, 3000)]).toEqual([sa, false]);
     for (const src of ['nginx', 'alertmanager', 'platform', 'prometheus']) {
@@ -217,16 +171,16 @@ describe.each(K8S_TARGETS)('network contract — %s', (target) => {
     }
     expect(netpolAdmits(docs, { app: 'ops-center' }, { app: 'plugin' }, 3000)).toBe(false);
     // Platform's ALLOW no longer carries Alertmanager: the relay it served moved.
-    expect(meshAdmits(allowPolicies(docs, { app: 'platform' }), 'alertmanager', 3000)).toBe(false);
+    expect(meshAdmits(workloadPolicies(docs, { app: 'platform' }), 'alertmanager', 3000)).toBe(false);
   });
 
   it('lets platform write the signed audit chain heads to the object store', () => {
-    expect(meshAdmits(allowPolicies(docs, { app: 'rustfs' }), 'platform', 9000)).toBe(true);
+    expect(meshAdmits(workloadPolicies(docs, { app: 'rustfs' }), 'platform', 9000)).toBe(true);
     expect(netpolAdmits(docs, { app: 'rustfs' }, { app: 'platform' }, 9000)).toBe(true);
   });
 
   it('never lets tenant build code reach Loki', () => {
-    const loki = allowPolicies(docs, { app: 'loki' });
+    const loki = workloadPolicies(docs, { app: 'loki' });
     for (const sa of ['plugin', 'plugin-quarantine-builder', 'default']) {
       expect([sa, meshAdmits(loki, sa, 3100)]).toEqual([sa, false]);
       expect([sa, netpolAdmits(docs, { app: 'loki' }, { app: sa }, 3100)]).toEqual([sa, false]);
@@ -473,14 +427,14 @@ describe.each(K8S_TARGETS)('network contract — %s', (target) => {
 });
 
 describe('network contract — eks backup + NetworkPolicy enforcement', () => {
-  const docs = loadTarget('deploy/aws/eks');
+  const docs = k8sDocs('deploy/aws/eks');
   const backup = { app: 'db-backup' };
 
   it('lets the backup CronJob reach every datastore it dumps, and S3', () => {
     expect(netpolAdmits(docs, { app: 'postgres' }, backup, 5432)).toBe(true);
     expect(netpolAdmits(docs, { app: 'mongodb' }, backup, 27017)).toBe(true);
     expect(netpolAdmits(docs, { app: 'rustfs' }, backup, 9000)).toBe(true);
-    expect(meshAdmits(allowPolicies(docs, { app: 'rustfs' }), 'db-backup', 9000)).toBe(true);
+    expect(meshAdmits(workloadPolicies(docs, { app: 'rustfs' }), 'db-backup', 9000)).toBe(true);
     expect(publicEgressPorts(docs, backup)).toContain(443);
   });
 

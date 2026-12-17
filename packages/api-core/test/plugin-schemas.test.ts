@@ -43,6 +43,14 @@ describe('PluginFilterSchema', () => {
     expect(result.success).toBe(true);
   });
 
+  // compare_plugin_versions (Ask) lists ONE plugin's versions: a substring match
+  // for `node` fills its window with node-build, nodejs-lint, ...
+  it('keeps nameMatch=exact (exact name equality) and refuses any other value', () => {
+    const result = PluginFilterSchema.safeParse({ name: 'node', nameMatch: 'exact' });
+    expect(result.success && result.data.nameMatch).toBe('exact');
+    expect(PluginFilterSchema.safeParse({ name: 'node', nameMatch: 'contains' }).success).toBe(false);
+  });
+
   it('accepts a publisher handle and refuses a malformed one', () => {
     expect(PluginFilterSchema.safeParse({ name: 'lint', publisher: 'acme-corp' }).success).toBe(true);
     expect(PluginFilterSchema.safeParse({ name: 'lint', publisher: 'Acme' }).success).toBe(false);

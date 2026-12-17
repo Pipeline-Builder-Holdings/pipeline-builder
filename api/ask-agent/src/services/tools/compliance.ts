@@ -22,12 +22,14 @@
 import { tool } from '@pipeline-builder/ai-core';
 import type { ToolSet } from '@pipeline-builder/ai-core';
 import { pickRuleAttributes, RULE_TARGETS, type RuleTarget } from '@pipeline-builder/api-core';
+import type { AskToolName } from '@pipeline-builder/api-core/ai-catalog';
 import { deployedPipelineNames, replaceNonAlphanumeric } from '@pipeline-builder/pipeline-core';
 import { z } from 'zod';
 
 import type { ComplianceFinding, ComplianceNote, PipelineDraftValidation } from '../proposals.js';
-import type { AgentToolDeps } from '../tool-deps.js';
-import { asArray, asRecord, unwrap } from '../tool-helpers.js';
+import type { AgentToolDeps, ToolMeta } from '../tool-deps.js';
+import { asArray, asRecord, asUntrusted, unavailableOf, unwrap } from '../tool-helpers.js';
+import { CAP, unavailableText } from './shapes.js';
 
 /** What the compliance service answers a dry-run with. */
 interface DryRunResult {
@@ -53,9 +55,10 @@ function shapeFindings(raw: unknown[]): ComplianceFinding[] {
     const f = asRecord(v);
     return {
       ...(typeof f.ruleId === 'string' ? { ruleId: f.ruleId } : {}),
-      ...(typeof f.ruleName === 'string' ? { ruleName: f.ruleName } : {}),
-      ...(typeof f.severity === 'string' ? { severity: f.severity } : {}),
-      message: typeof f.message === 'string' ? f.message : 'Rule violated',
+      // A rule author's text: masked and capped (rule R4/R6) — the card shows the same copy.
+      ...(typeof f.ruleName === 'string' ? { ruleName: asUntrusted(f.ruleName, CAP.name)! } : {}),
+      ...(typeof f.severity === 'string' ? { severity: f.severity.slice(0, CAP.typeName) } : {}),
+      message: typeof f.message === 'string' ? asUntrusted(f.message, CAP.message)! : 'Rule violated',
     };
   });
 }
@@ -92,7 +95,7 @@ export async function checkDraft(
       blocked: false,
       violations: [],
       warnings: [],
-      unavailable: err instanceof Error ? err.message : 'compliance dry-run unavailable',
+      unavailable: unavailableText(unavailableOf(err)),
     };
   }
 }
@@ -171,7 +174,7 @@ async function runPipelineCheck(
     });
     return { checked: true, valid: data.valid !== false && errors.length === 0, errors };
   } catch (err) {
-    return { checked: false, errors: [], unavailable: err instanceof Error ? err.message : unavailable };
+    return { checked: false, errors: [], unavailable: `${unavailable}: ${unavailableText(unavailableOf(err))}` };
   }
 }
 
@@ -235,6 +238,15 @@ export function pluginAttributes(config: unknown): Record<string, unknown> {
   return { ...asRecord(config), visibility: 'private' };
 }
 
+/** What each tool needs to be offered, and whose rows it reads (rule R5). */
+export const complianceToolMeta = {
+  // A policy dry-run (compliance:read). Compliance has no instance switch (the
+  // service always runs and saves are always checked), so permission alone gates it.
+  // Its findings name the org's own rules, its parent's propagated ones and the
+  // system catalog's subscribed ones — the set the dry-run evaluates.
+  check_compliance: { requires: { permission: 'compliance:read' }, scope: 'own-and-parent' },
+} as const satisfies Partial<Record<AskToolName, ToolMeta>>;
+
 /** The `check_compliance` read tool. */
 export function complianceTools(deps: AgentToolDeps): ToolSet {
   return {
@@ -261,5 +273,5 @@ export function complianceTools(deps: AgentToolDeps): ToolSet {
         return { compliance: note };
       },
     }),
-  };
+  } satisfies Record<keyof typeof complianceToolMeta, unknown>;
 }

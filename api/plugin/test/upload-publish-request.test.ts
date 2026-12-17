@@ -102,6 +102,7 @@ jest.unstable_mockModule('../src/services/remediation/toolchain-inputs.js', () =
 
 ({ withQuotaReservation: realWithQuotaReservation } = await import('@pipeline-builder/api-server/lib/api/quota-reservation.js'));
 const { createUploadPluginRoutes } = await import('../src/routes/upload-plugin.js');
+const { DENIALS } = await import('@pipeline-builder/api-core');
 const router = createUploadPluginRoutes({} as any, { bindStreamOwner: jest.fn(async () => undefined) } as any);
 const upload = (() => {
   const layer = (router.stack as any[]).find((l) => l.route?.path === '/' && l.route?.methods?.post);
@@ -135,6 +136,9 @@ describe('POST /plugins with publishRequest=true', () => {
     const { res, done } = call({ publishRequest: 'true', visibility: 'public' }, ['plugins:write']);
     await done;
     expect(res.status).toHaveBeenCalledWith(403);
+    expect(res.json.mock.calls[0][0].details).toEqual({ permission: 'plugins:publish', permissions: ['plugins:publish'] });
+    // The message itself names it too (a copy pasted into Ask still parses).
+    expect(DENIALS.permission.fromMessage(res.json.mock.calls[0][0].message)).toEqual(['plugins:publish']);
     expect(mockDeployVersion).not.toHaveBeenCalled();
   });
 
@@ -180,6 +184,16 @@ describe('POST /plugins with publishRequest=true', () => {
     await done;
     expect(res.status).toHaveBeenCalledWith(201);
     expect(mockSubmitAfterBuild).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /plugins with a build size the tier lacks', () => {
+  it('answers BUILD_SIZE_NOT_AVAILABLE with the reason and size, not a permission refusal', async () => {
+    const { res, done } = call({ buildSize: '4x' }, ['plugins:write']);
+    await done;
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(res.json.mock.calls[0][0]).toMatchObject({ code: 'BUILD_SIZE_NOT_AVAILABLE', details: { reason: 'tier', buildSize: '4x' } });
+    expect(mockDeployVersion).not.toHaveBeenCalled();
   });
 });
 

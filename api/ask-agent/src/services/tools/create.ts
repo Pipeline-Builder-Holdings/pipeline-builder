@@ -16,9 +16,10 @@
  *    or a reference cycle would be creatable and surface only at synth.
  */
 
-import { aiCallSettings, asPromptData, asPromptDataBlock, Output, outputFailure, streamText, tokenUsage, tool } from '@pipeline-builder/ai-core';
+import { aiCallSettings, asPromptDataBlock, Output, outputFailure, streamText, tokenUsage, tool } from '@pipeline-builder/ai-core';
 import type { AITokenUsage, ToolSet } from '@pipeline-builder/ai-core';
 import { AIGenerateBodySchema, AIGenerateFromUrlBodySchema, ErrorCode, InstantiateTemplateSchema, PipelineTemplateCreateSchema } from '@pipeline-builder/api-core';
+import type { AskToolName } from '@pipeline-builder/api-core/ai-catalog';
 import { validateTemplateDraft } from '@pipeline-builder/pipeline-core';
 import { z } from 'zod';
 
@@ -27,9 +28,11 @@ import { DownstreamError } from '../downstream-error.js';
 import type { ServiceClient } from '../internal-http.js';
 import { ASK_MAX_TURN_GENERATIONS } from '../model.js';
 import { ASK_PROVENANCE, declined, type DeclinedProposal, type ProposalKind } from '../proposals.js';
-import type { AgentToolDeps, AiToolCharge, DelegatedSettlement } from '../tool-deps.js';
+import type { AgentToolDeps, AiToolCharge, DelegatedSettlement, ToolMeta } from '../tool-deps.js';
 import { ResourceId } from '../tool-deps.js';
-import { AI_QUOTA_EXHAUSTED, asArray, asRecord, CATALOG_DESCRIPTION_CHARS, CATALOG_PAGE, ListFilter, listPage, listQuery, peerRefusal, schemaProblems, unwrap } from '../tool-helpers.js';
+import { AI_QUOTA_EXHAUSTED, asArray, asRecord, asUntrusted, ListFilter, listPage, listQuery, peerRefusal, schemaProblems, settleRead, unavailableOf, unwrap } from '../tool-helpers.js';
+import type { Unavailable } from '../tool-helpers.js';
+import { CAP, MAX_ROWS, ownerOf, unavailableText } from './shapes.js';
 
 /**
  * Shape the model drafts for a reusable pipeline template: the template CREATE
@@ -86,6 +89,32 @@ const GENERATION_BUDGET_SPENT =
   `This reply has already started its limit of ${ASK_MAX_TURN_GENERATIONS} AI drafts. `
   + 'Finish with the drafts you have; the user can ask for more in a new message.';
 
+/**
+ * The instantiate route's 400: the values did not fill the template (a required
+ * input missing, a value of the wrong type, a filled-in source that cannot
+ * deploy, another organization named). Our wording — never the peer's body.
+ */
+const TEMPLATE_VALUES_REFUSED = 'No draft was generated: the template refused these values. A required input may be missing, '
+  + 'a value may have the wrong type, or the filled-in source may not be deployable. Check the template\'s inputs with '
+  + 'list_templates and ask the user for the missing or corrected values.';
+
+/** The most inputs of one catalog template the model is shown. */
+const MAX_TEMPLATE_INPUTS = 30;
+
+/** What each tool needs to be offered, and whose rows it reads (rule R5). */
+export const createToolMeta = {
+  // Drafts stay offered without the permission to APPLY them: a draft handed to
+  // an admin is the point (`withAppliability` says what applying needs).
+  propose_pipeline: { scope: 'own-org' },
+  propose_pipeline_from_repo: { scope: 'own-org' },
+  propose_plugin: { scope: 'own-org' },
+  propose_plugin_from_repo: { scope: 'own-org' },
+  propose_template: { scope: 'own-org' },
+  // The org's templates, its parent's public ones and the system catalog.
+  list_templates: { requires: { permission: 'templates:read' }, scope: 'own-and-parent' },
+  propose_pipeline_from_template: { scope: 'own-and-parent' },
+} as const satisfies Partial<Record<AskToolName, ToolMeta>>;
+
 export function createTools(deps: AgentToolDeps): ToolSet {
   const { pipeline, plugin, selection, defaults, chargeAiCall, maxOutputTokens, abortSignal, generations, turnDeadline, generationTimeoutMs } = deps;
   const templateMaxOutputTokens = deps.templateMaxOutputTokens ?? maxOutputTokens;
@@ -109,7 +138,7 @@ export function createTools(deps: AgentToolDeps): ToolSet {
 
   /**
    * A peer's refusal as a declined draft (`peerRefusal` holds the mapping), or
-   * undefined when it is not one a user can act on (the caller rethrows). A
+   * undefined when it is not one a user can act on (the caller then declines it in our words, `notDrafted`). A
    * refused REPOSITORY read keeps its code and allowlisted details, so the card
    * can say how the repository could be read instead of only showing prose.
    */
@@ -119,6 +148,13 @@ export function createTools(deps: AgentToolDeps): ToolSet {
     const code = opts.repository && err instanceof DownstreamError ? err.code : undefined;
     return declined(kind, refusal, code ? { code, details: (err as DownstreamError).details } : undefined);
   };
+
+  /**
+   * A failed call no refusal mapping covers, as a declined draft in our words
+   * (rule R2) — never the error's text, which names the peer's method and path.
+   */
+  const notDrafted = (kind: ProposalKind, failure: Unavailable): DeclinedProposal =>
+    declined(kind, `No draft was generated: ${unavailableText(failure)}`);
 
   /**
    * Whether a failed delegated call is one its peer KEPT the slot for: the model
@@ -162,9 +198,7 @@ export function createTools(deps: AgentToolDeps): ToolSet {
     } catch (err) {
       const kept = keptSettlement(err);
       if (kept) generations.delegated(toolName, kept);
-      const declinedDraft = refused(kind, err, opts);
-      if (declinedDraft) return { declined: declinedDraft };
-      throw err;
+      return { declined: refused(kind, err, opts) ?? notDrafted(kind, unavailableOf(err)) };
     }
   };
 
@@ -324,9 +358,7 @@ export function createTools(deps: AgentToolDeps): ToolSet {
           analyzed = unwrap<Generated>(await pipeline.post('/pipelines/analyze/from-url', analyzeBody)) ?? {};
         } catch (err) {
           // Refused exactly like a delegated repository generation.
-          const declinedDraft = refused('plugin', err, { repository: true });
-          if (declinedDraft) return declinedDraft;
-          throw err;
+          return refused('plugin', err, { repository: true }) ?? notDrafted('plugin', unavailableOf(err));
         }
         const analysis = analyzed.analysis;
         if (!analysis) {
@@ -401,7 +433,7 @@ export function createTools(deps: AgentToolDeps): ToolSet {
 
     list_templates: tool({
       description:
-        `List the org's reusable pipeline templates (the first ${CATALOG_PAGE}) with their declared input variables. `
+        `List the org's reusable pipeline templates (the first ${MAX_ROWS}) with their declared input variables. `
         + 'Use this to find a template to instantiate into a pipeline, and to see which inputs it needs. '
         + 'When the user names a template or topic, pass name or keyword to narrow the list.',
       inputSchema: z.object({
@@ -412,17 +444,23 @@ export function createTools(deps: AgentToolDeps): ToolSet {
       // input's name/type/required — what choosing and filling a template needs.
       // A template's props stay out (propose_template_edit reads it whole).
       execute: async ({ name, keyword }) => {
-        const { rows, hasMore } = listPage(
-          await pipeline.get(`/pipeline-templates?limit=${CATALOG_PAGE}${listQuery({ name, keyword })}`),
-          'templates',
-        );
-        const templates = rows.map((t) => ({
-          id: t.id,
-          name: t.name,
-          description: asPromptData(typeof t.description === 'string' ? t.description : '', CATALOG_DESCRIPTION_CHARS),
-          inputs: asArray(t.inputs).map(asRecord).map((i) => ({ name: i.name, type: i.type, required: i.required === true })),
-        }));
-        return { templates, hasMore };
+        const read = await settleRead(async () => pipeline.get(`/pipeline-templates?limit=${MAX_ROWS}${listQuery({ name, keyword })}`));
+        if (!read.ok) return { unavailable: read.unavailable };
+        const { rows, hasMore } = listPage(read.value, 'templates');
+        // The tool caps its own rows (rule R4), whatever the route answered.
+        // Scope (R5), whoever asks: the org's own, its parent's and the system catalog's.
+        const templates = rows.filter((t) => ownerOf(t.orgId, deps, { system: true }) !== null).slice(0, MAX_ROWS).map((t) => {
+          const inputs = asArray(t.inputs);
+          return {
+            id: t.id,
+            name: asUntrusted(t.name, CAP.name),
+            description: asUntrusted(t.description, CAP.summary),
+            inputs: inputs.slice(0, MAX_TEMPLATE_INPUTS).map(asRecord).map((i) => ({ name: i.name, type: i.type, required: i.required === true })),
+            // Said, so a template filled or edited from this list is not read as having only these inputs.
+            ...(inputs.length > MAX_TEMPLATE_INPUTS ? { inputsNotShown: inputs.length - MAX_TEMPLATE_INPUTS } : {}),
+          };
+        });
+        return { templates, hasMore: hasMore || rows.length > MAX_ROWS };
       },
     }),
 
@@ -445,10 +483,18 @@ export function createTools(deps: AgentToolDeps): ToolSet {
         const body: Record<string, unknown> = { project };
         if (pipelineName) body.pipelineName = pipelineName;
         if (inputs) body.inputs = inputs;
-        const data = unwrap<Generated>(await pipeline.post(`/pipeline-templates/${encodeURIComponent(templateId)}/instantiate`, body)) ?? {};
+        let data: Generated;
+        try {
+          data = unwrap<Generated>(await pipeline.post(`/pipeline-templates/${encodeURIComponent(templateId)}/instantiate`, body)) ?? {};
+        } catch (err) {
+          // A 400 is the template refusing THESE values: say what to fix, in our words.
+          return err instanceof DownstreamError && err.status === 400
+            ? declined('pipeline', TEMPLATE_VALUES_REFUSED)
+            : notDrafted('pipeline', unavailableOf(err));
+        }
         // A rendered template is a concrete pipeline draft — same commit path as propose_pipeline.
         return pipelineDraft(data);
       },
     }),
-  };
+  } satisfies Record<keyof typeof createToolMeta, unknown>;
 }

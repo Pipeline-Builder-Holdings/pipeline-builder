@@ -1047,39 +1047,23 @@ spec:
 
 ---
 # =============================================================================
-# Ask agent -> pipeline (token-forwarded propose/list). Without this, default-deny
-# drops ask-agent->pipeline and the agent's create-pipeline drafts fail.
+# Ask agent -> the peers its tools read on the caller's own token (drafts to
+# pipeline/plugin, and the reads: platform, quota, compliance, reporting,
+# ops-center, billing). The real-port mirror of the istio.yaml ALLOWs naming
+# sa/ask-agent: meshed traffic rides HBONE (allow-ambient-hbone), so this is
+# what still admits ask-agent if a peer leaves the mesh. test/deploy-contracts
+# ask-agent-reachability holds this list to the services Ask's tools call.
 # =============================================================================
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: allow-pipeline-from-ask-agent
+  name: allow-peers-from-ask-agent
 spec:
   podSelector:
-    matchLabels:
-      app: pipeline
-  policyTypes:
-    - Ingress
-  ingress:
-    - from:
-        - podSelector:
-            matchLabels:
-              app: ask-agent
-      ports:
-        - port: 3000
----
-# =============================================================================
-# Ask agent -> plugin (token-forwarded propose). Without this, default-deny drops
-# ask-agent->plugin and the agent's create-plugin drafts fail.
-# =============================================================================
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: allow-plugin-from-ask-agent
-spec:
-  podSelector:
-    matchLabels:
-      app: plugin
+    matchExpressions:
+      - key: app
+        operator: In
+        values: [pipeline, plugin, platform, quota, compliance, reporting, ops-center, billing]
   policyTypes:
     - Ingress
   ingress:

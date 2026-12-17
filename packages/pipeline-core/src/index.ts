@@ -26,6 +26,7 @@
  * **Helpers**
  * - replaceNonAlphanumeric, extractMetadataEnv — string and metadata utilities
  * - resolveFailureBehavior, wrapCommandsForFailureBehavior — a step's failureBehavior, as CodeBuild runs it
+ * - stepPlanInputs, buildStepCommands, explainBuiltStepEnv, builtStepKind — a plugin step's inputs, env and commands, as the build renders them
  *
  * The Postgres/Drizzle data layer (db, schema, CrudService, query builders,
  * filter/compliance types, etc.) is NOT re-exported here — import those
@@ -43,7 +44,12 @@ export { parsePlatformBaseUrl } from './config/infrastructure-config.js';
 export { ComputeType, PluginType, type MetaDataType, type Visibility, MetadataKeys, type MetadataKey } from './core/pipeline-types.js';
 export * from './core/role-types.js';
 export * from './core/security-group-types.js';
-export { replaceNonAlphanumeric, extractMetadataEnv, resolveFailureBehavior, failureBehaviorPinned, wrapCommandsForFailureBehavior, wrapCommandsForExemption, STEP_BOOTSTRAP_CMD } from './core/metadata-helpers.js';
+export { replaceNonAlphanumeric, extractMetadataEnv, resolveFailureBehavior, failureBehaviorPinned, wrapCommandsForFailureBehavior, wrapCommandsForExemption, STEP_BOOTSTRAP_CMD, type StepExemptionGate } from './core/metadata-helpers.js';
+// CDK-free: a plugin step's inputs, env (with provenance) and ordered commands, as the build renders them
+export {
+  buildStepCommands, builtStepKind, builtStepTimeoutMinutes, explainBuiltStepEnv, stepCommandOverrideKeys, stepMetadataOverrideKeys, stepPlanInputs,
+  type BuiltStepInput, type BuiltStepKind, type EnvSource, type ExplainedEnvVar, type StepCustomization, type StepPlanInputs,
+} from './core/step-plan.js';
 export {
   BUILD_IMAGE_MANIFEST_ACTION,
   BUILD_IMAGE_MANIFEST_STAGE,
@@ -101,7 +107,7 @@ export {
 export { platformCaList, platformTlsVerify } from './core/platform-tls.js';
 export { sanitizeCorrelationValue, correlationHeaders } from './core/audit-correlation.js';
 export * from './core/quota-exceeded.js';
-export { SECURITY_REPORT_FORMATS, type SecurityReportFormat } from './core/security-reports.js';
+export { SECURITY_REPORT_FORMATS, SECURITY_REPORT_KEY_ENV, SECURITY_REPORT_UPLOAD_ENV, type SecurityReportFormat } from './core/security-reports.js';
 export * from './core/pipeline-registration.js';
 
 // Plugin domain type (the synth-time authoring types live in the `/cdk` entry)

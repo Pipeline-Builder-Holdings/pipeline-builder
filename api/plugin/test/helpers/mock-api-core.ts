@@ -51,7 +51,8 @@ const pluginDefaults = (): Record<string, unknown> => ({
   requireVisibilityWriteAccess: () => true,
   sendSuccess: (res: any, statusCode: number, data?: unknown) => res.status(statusCode).json({ success: true, statusCode, data }),
   sendBadRequest: (res: any, message: string) => res.status(400).json({ success: false, message }),
-  sendError: (res: any, statusCode: number, message: string) => res.status(statusCode).json({ success: false, message }),
+  sendError: (res: any, statusCode: number, message: string, code?: string, details?: Record<string, unknown>) =>
+    res.status(statusCode).json({ success: false, message, ...(code ? { code } : {}), ...(details ? { details } : {}) }),
   sendEntityNotFound: (res: any, entity?: string) => res.status(404).json({ success: false, message: `${entity ?? 'Entity'} not found` }),
   // `requirePermission(...perms)` is a factory that RETURNS middleware, so
   // the stub is a function producing the pass-through guard.

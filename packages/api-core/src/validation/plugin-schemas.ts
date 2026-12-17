@@ -18,6 +18,8 @@ const PLUGIN_LIFECYCLE_STAGES = [...LIFECYCLE_STAGES, 'yanked'] as const satisfi
  */
 export const PluginFilterSchema = BaseFilterSchema.extend({
   name: z.string().min(1).optional(),
+  /** `exact`: `name` matches the whole name (default: a case-insensitive substring). */
+  nameMatch: z.literal('exact').optional(),
   /** Resolve through this publisher's installed listing; lookup only. */
   publisher: z.string().max(39).regex(PUBLISHER_HANDLE_PATTERN).optional(),
   version: z.string().min(1).optional(),

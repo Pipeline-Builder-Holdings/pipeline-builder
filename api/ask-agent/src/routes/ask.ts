@@ -40,6 +40,7 @@ import { askQuestionRateLimit } from '../services/ask-rate-limit.js';
 import { getDocsIndex } from '../services/docs-index.js';
 import { askModelAvailability, failureOutcome, resolveAskModel } from '../services/model-window.js';
 import { ASK_MAX_OUTPUT_TOKENS, ASK_TEMPERATURE } from '../services/model.js';
+import { searchScope } from '../services/tools/knowledge.js';
 
 const logger = createLogger('ask-agent');
 
@@ -246,7 +247,8 @@ function answerHowTo(quotaService: QuotaService, streamed: boolean) {
       aiSlot = slot;
       ctx.log('INFO', 'Ask how-to requested', { streamed, queryLength: query.length, model: selection.modelId, waived: slot.waived });
       const index = await getDocsIndex();
-      const plan = planHowTo({ query, index, history });
+      // Operator-only docs ground a superadmin's answer only.
+      const plan = planHowTo({ query, index, history, ...searchScope({ isSuperAdmin: req.user?.isSuperAdmin === true }) });
       recordRetrieval(route, plan.sources.length);
       const signal = sink.open();
       // The request is sent below: the slot is spent from here on.

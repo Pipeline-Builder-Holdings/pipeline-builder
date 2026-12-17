@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
-  isoOrNull,
+  isoOrNull, sendPermissionDenied,
   ErrorCode, audited, errorMessage, getParam, isSystemAdmin, isSystemOrgRequest, parsePage, parseQueryInt, refuseWeakSession, requireStepUp, requireSystemOrgPermission, sendError, sendPaginatedNested, sendSuccess, actorId, tagRouteGate, userHasPermission,
   recordAudit, recordAuthzDenial, PLUGIN_REMEDIATION_JOB_NAME, SYSTEM_ORG_ID, VALID_TIERS,
 } from '@pipeline-builder/api-core';
@@ -83,7 +83,7 @@ const requireQueueAccess = tagRouteGate(
       return;
     }
     recordAuthzDenial(req, 'plugins:write or system-org plugin_queue:manage');
-    sendError(res, 403, 'Missing required permission: plugins:write', ErrorCode.INSUFFICIENT_PERMISSIONS);
+    sendPermissionDenied(res, ['plugins:write']);
   },
   {
     kind: 'dynamicAuthz',

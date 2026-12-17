@@ -60,9 +60,13 @@ function lowestPlanIncluding(flag: FeatureFlag): string | null {
   return tier ? PLAN_LABEL[tier] : null;
 }
 
-/** Whether any bundle in the shipped catalog grants `flag`. */
+/**
+ * Whether any bundle in the shipped catalog grants `flag`: a plain bundle names
+ * it in `features: ['<flag>']`; a feature add-on is built by `sold('<flag>', …)`,
+ * which grants the flag its id names (tiers and prerequisites from FEATURE_ADDONS).
+ */
 function isSoldAsBundle(flag: FeatureFlag): boolean {
-  return new RegExp(`features:\\s*\\['${flag}'\\]`).test(bundleCatalog);
+  return new RegExp(`features:\\s*\\['${flag}'\\]|\\bsold\\('${flag}'`).test(bundleCatalog);
 }
 
 describe('feature-gate upsell routing', () => {
@@ -80,7 +84,7 @@ describe('feature-gate upsell routing', () => {
     // Developer holds exactly one flag: AI generation, as a trial (its small
     // `aiCalls` allowance is what makes it a trial).
     expect([...tierFeatures('developer')]).toEqual(['ai_generation']);
-    expect(bundleCatalog).toContain("b('advanced_reporting'");
+    expect(isSoldAsBundle('advanced_reporting')).toBe(true);
   });
 
   it.each([...ALL_FEATURE_FLAGS])('%s declares how it is acquired', (flag: FeatureFlag) => {

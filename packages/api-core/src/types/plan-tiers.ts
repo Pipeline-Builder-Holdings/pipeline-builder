@@ -16,7 +16,7 @@ import { envBool, envInt, envNameFragment, envOneOf, envStr } from '../utils/env
  * stays here is everything the env touches.
  */
 export {
-  AUTOMATION_CALLS_SIZING, automationCallsFor, DEFAULT_TIER_LIMITS, SEAT_PACK_TIERS, seatRemedy, TEAM_CAPABLE_TIERS, tierAllowsTeams, tierLabel,
+  AUTOMATION_CALLS_SIZING, automationCallsFor, DEFAULT_TIER_LIMITS, SEAT_PACK_TIERS, seatRemedy, STANDARD_TIERS, TEAM_CAPABLE_TIERS, tierAllowsTeams, tierLabel,
 } from './tier-limits.js';
 export type { PlanTier, PlanTierLimits, SeatRemedy } from './tier-limits.js';
 
@@ -148,12 +148,6 @@ export const PLAN_TIERS: Record<PlanTier, PlanTierPreset> = Object.fromEntries(
     limits: tierLimits(tier),
   }]),
 ) as Record<PlanTier, PlanTierPreset>;
-
-/** The standard, billing-selectable tiers — the ones offered as purchasable plans
- *  and shown in tier pickers. Derived as "every valid tier except `unlimited`",
- *  which is the billing-DISABLED default and is never displayed/selectable when
- *  billing is enabled. Kept DRY off `VALID_TIERS` so adding a tier flows through. */
-export const STANDARD_TIERS: readonly PlanTier[] = VALID_TIERS.filter((t) => t !== 'unlimited');
 
 /** Whether the billing service is enabled in this deployment (`BILLING_ENABLED`,
  *  opt-out default-on — mirrors the billing/platform configs). With billing OFF

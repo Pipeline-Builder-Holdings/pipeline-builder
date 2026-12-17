@@ -55,11 +55,13 @@ export type {
   AIUsageAuditDetails,
 } from './ai-call.js';
 
-// Grounding / retrieval for the "Ask" agent. `tokenize`, `chunkMarkdown` and
+// Grounding / retrieval for the "Ask" agent. `chunkMarkdown` and
 // `buildGroundingIndex` are the index-building internals `buildDocsIndexFromFiles`
-// composes — consumers hand it doc files and get an index back.
-export { buildDocsIndexFromFiles } from './grounding.js';
-export type { GroundingIndex, GroundingHit, DocFile } from './grounding.js';
+// composes — consumers hand it doc files and get an index back. `tokenize` is
+// exported so a caller matching words (Ask's explain_capability) folds them
+// exactly as the index does.
+export { buildDocsIndexFromFiles, tokenize } from './grounding.js';
+export type { GroundingIndex, GroundingHit, GroundingSearchOptions, DocFile } from './grounding.js';
 
 // "Ask" agent — read-only how-to (RAG) core
 export {

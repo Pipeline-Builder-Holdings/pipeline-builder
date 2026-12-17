@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { AI_DRAFT_FEATURES, AI_DRAFT_ID_PATTERN, AI_DRAFT_OUTCOMES, ASK_FEEDBACK_REASONS } from '@pipeline-builder/api-core';
+import { AI_DRAFT_FEATURES, AI_DRAFT_ID_PATTERN, AI_DRAFT_OUTCOMES, ASK_FEEDBACK_REASONS, ASK_PAGE_CONTEXTS, type AskPageContextBody } from '@pipeline-builder/api-core';
 import { z } from 'zod';
 
 /**
@@ -64,7 +64,26 @@ export const AskAgentBodySchema = questionBody({
    * placed in the model's context, so the model can neither see nor echo it.
    */
   repoToken: z.string().min(1).max(500).optional(),
-}, 'query, history and repoToken');
+  /**
+   * The console page the question was asked from, so "this pipeline" means
+   * something. Told to the model as one DATA line and NEVER trusted for access:
+   * every tool read still rides the caller's own token, so a foreign id just
+   * reads as not found. Strict like the rest of the body: an unknown key in it
+   * is refused, not stripped.
+   */
+  context: z.strictObject({
+    page: z.enum(ASK_PAGE_CONTEXTS),
+    entityId: z.uuid().optional(),
+  }).optional(),
+}, 'query, history, repoToken and context');
+
+/**
+ * The schema's `context` IS api-core's {@link AskPageContextBody}, both ways: a
+ * field added to one and not the other fails the build here.
+ */
+type SchemaPageContext = NonNullable<z.infer<typeof AskAgentBodySchema>['context']>;
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+export const PAGE_CONTEXT_MATCHES_API_CORE: Same<SchemaPageContext, AskPageContextBody> = true;
 
 /**
  * A cited doc id: a path under `docs/` ending `.md`, optionally with a section

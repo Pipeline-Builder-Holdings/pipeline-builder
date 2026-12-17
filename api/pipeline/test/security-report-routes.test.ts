@@ -72,7 +72,9 @@ describe('requireReportUploader', () => {
       const { next, r } = run(user);
       expect(next).not.toHaveBeenCalled();
       expect(r.status).toHaveBeenCalledWith(403);
-      expect(r.json.mock.calls[0][0]).toEqual(expect.objectContaining({ code: 'INSUFFICIENT_PERMISSIONS' }));
+      expect(r.json.mock.calls[0][0]).toEqual(expect.objectContaining({ code: 'INSUFFICIENT_PERMISSIONS', details: { permission: 'pipelines:write', permissions: ['pipelines:write'] } }));
+      // The standard sentence too, so a pasted copy still names the permission.
+      expect(r.json.mock.calls[0][0].message).toContain('Missing required permission: pipelines:write.');
     }
   });
 

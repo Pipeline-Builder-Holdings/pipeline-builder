@@ -252,4 +252,12 @@ describe('planHowTo — retrieval', () => {
     const plan = planHowTo({ query: 'and how do I test it?', index, history: [{ role: 'user', content: 'alertmanager incidents' }, { role: 'assistant', content: 'ok' }] });
     expect(plan.sources[0]?.id).toBe('deployment.md#alertmanager');
   });
+
+  it('never grounds on an excluded doc', () => {
+    const index = buildGroundingIndex(corpus.map((c, i) => ({ ...c, doc: `d${i}.md` })));
+    const plan = planHowTo({ query: 'pipeline stage', index, excludeDocs: new Set(['d0.md', 'd1.md']) });
+    expect(plan.sources).toHaveLength(8);
+    expect(plan.sources.map((s) => s.doc)).not.toEqual(expect.arrayContaining(['d0.md']));
+    expect(plan.sources.map((s) => s.doc)).not.toEqual(expect.arrayContaining(['d1.md']));
+  });
 });

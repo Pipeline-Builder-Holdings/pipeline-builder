@@ -478,10 +478,12 @@ describe('POST /deploy-generated — refusals hold no idempotency claim', () => 
   });
 
   it('build shape refused: 403, then a same-key retry with an admitted shape really queues the build', async () => {
-    mockResolveBuildShape.mockReturnValueOnce({ ok: false, error: 'size above the tier ceiling' });
+    mockResolveBuildShape.mockReturnValueOnce({ ok: false, reason: 'supply', buildSize: '4x', error: 'size above the tier ceiling' });
     const first = mockRes();
     await handler(mockReq('req-1:my-plugin'), first);
     expect(first.status).toHaveBeenCalledWith(403);
+    // Its own code, not INSUFFICIENT_PERMISSIONS: no permission grants a build size.
+    expect(first.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'BUILD_SIZE_NOT_AVAILABLE', details: { reason: 'supply', buildSize: '4x' } }));
     expect(mockReserveQuota).not.toHaveBeenCalled();
     expect(mockEnqueueBuild).not.toHaveBeenCalled();
 

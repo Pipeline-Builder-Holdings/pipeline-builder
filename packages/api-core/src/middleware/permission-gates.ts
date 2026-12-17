@@ -13,11 +13,12 @@ import { isSafeHttpMethod } from '../constants/http-methods.js';
 import { HttpStatus } from '../constants/http-status.js';
 import { auditAuthBlock, currentAuditContext, sanitizeCorrelationId, sanitizeUserAgent, type AuditAuthBlock } from '../services/audit-context.js';
 import { serviceIdentity } from '../services/service-keys.js';
+import { DENIALS } from '../types/denials.js';
 import { ErrorCode } from '../types/error-codes.js';
 import { type Permission, hasPermission } from '../types/permissions.js';
 import { createLogger } from '../utils/logger.js';
 import { emitCounter } from '../utils/metric-emitter.js';
-import { sendError } from '../utils/response.js';
+import { sendError, sendPermissionDenied } from '../utils/response.js';
 
 const logger = createLogger('auth-middleware');
 /**
@@ -119,14 +120,18 @@ function requireUser(req: Request, res: Response): req is Request & { user: NonN
   return false;
 }
 
-/** Audit + answer a permission refusal (`missing` defaults to every required permission). */
-function denyPermission(req: Request, res: Response, permissions: Permission[], mode: 'or' | 'and', missing: Permission[] = permissions): void {
+export { DENIALS, type DenialKind } from '../types/denials.js';
+
+/**
+ * Audit + answer a permission refusal (`missing` defaults to every required
+ * permission), in the {@link DENIALS} `permission` shape.
+ */
+function denyPermission(
+  req: Request, res: Response, permissions: readonly Permission[], mode: 'or' | 'and',
+  missing: readonly Permission[] = permissions,
+): void {
   recordAuthzDenial(req, permissions.join(` ${mode} `));
-  sendError(
-    res, HttpStatus.FORBIDDEN,
-    `Missing required permission: ${missing.join(` ${mode} `)}`,
-    ErrorCode.INSUFFICIENT_PERMISSIONS,
-  );
+  sendPermissionDenied(res, missing, undefined, mode);
 }
 
 /**
@@ -311,7 +316,7 @@ export function requireFeature(feature: string) {
       // requirePermission / requireSystemAdmin so a probe for an
       // unentitled capability leaves a trail (state-changing methods only).
       recordAuthzDenial(req, `feature:${feature}`);
-      return sendError(res, HttpStatus.FORBIDDEN, `This feature requires a higher plan (${feature})`, ErrorCode.INSUFFICIENT_PERMISSIONS);
+      return sendError(res, HttpStatus.FORBIDDEN, DENIALS.feature.message(feature), ErrorCode.INSUFFICIENT_PERMISSIONS, DENIALS.feature.details(feature));
     }
 
     next();

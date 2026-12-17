@@ -11,6 +11,7 @@ import {
   requireVisibilityWriteAccess,
   resolveVisibility,
   VISIBILITY_WRITE_REFUSAL,
+  visibilityWriteRefusal,
   type VisibilityWriteVerdict,
   type WriteAccess,
 } from '../src/helpers/access-helpers.js';
@@ -129,7 +130,22 @@ describe('VISIBILITY_WRITE_REFUSAL — every refusal has a message, and only ref
       'pipelines:publish',
     );
     expect(res._status).toBe(403);
-    expect((res._json as { message?: string }).message).toBe(VISIBILITY_WRITE_REFUSAL['needs-publish']);
+    const body = res._json as { message?: string; code?: string; details?: Record<string, unknown> };
+    // The rung sentence, then the standard permission sentence, so a pasted
+    // message still names the permission; the details name it structurally.
+    expect(body.message).toBe(`${VISIBILITY_WRITE_REFUSAL['needs-publish']} Missing required permission: pipelines:publish.`);
+    expect(body.code).toBe('INSUFFICIENT_PERMISSIONS');
+    expect(body.details).toEqual({ permission: 'pipelines:publish', permissions: ['pipelines:publish'] });
+  });
+
+  it('visibilityWriteRefusal: needs-publish names the publish permission; not-author names none', () => {
+    const publish = visibilityWriteRefusal('needs-publish', 'plugins:publish');
+    expect(publish.statusCode).toBe(403);
+    expect(publish.details).toEqual({ permission: 'plugins:publish', permissions: ['plugins:publish'] });
+    const author = visibilityWriteRefusal('not-author', 'plugins:publish');
+    expect(author.statusCode).toBe(403);
+    expect(author.message).toBe(VISIBILITY_WRITE_REFUSAL['not-author']);
+    expect(author.details).toBeUndefined();
   });
 
   it('sends the AUTHOR message on a private-draft refusal, not the public one', () => {

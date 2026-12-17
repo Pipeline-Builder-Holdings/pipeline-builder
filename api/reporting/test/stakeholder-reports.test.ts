@@ -431,6 +431,10 @@ describe('stakeholder report routes', () => {
       expect(mockSendBadRequest).not.toHaveBeenCalled();
       expect(lastRes.json.mock.calls[0][0]).toEqual(expect.objectContaining({ code: 'INSUFFICIENT_PERMISSIONS' }));
       expect(JSON.stringify(lastRes.json.mock.calls[0][0])).toContain('Roll up team reports');
+      // Named structurally (api-core DENIALS), so a caller acting for the user can say which permission is missing.
+      expect(lastRes.json.mock.calls[0][0].details).toEqual({ permission: 'reports:rollup', permissions: ['reports:rollup'] });
+      // ...and in the message's standard sentence, so a copy the user pastes still names it.
+      expect(lastRes.json.mock.calls[0][0].message).toContain('Missing required permission: reports:rollup.');
       expect(store.createDefinition).not.toHaveBeenCalled();
     });
 
@@ -441,6 +445,7 @@ describe('stakeholder report routes', () => {
     it('refuses auto-send without reports:publish (403), and allows it with', async () => {
       await call('/definitions', 'post', { body: { ...body, autoSend: true }, user: { permissions: ['reports:write'] } });
       expect(lastRes.status).toHaveBeenCalledWith(403);
+      expect(lastRes.json.mock.calls[0][0].details).toEqual({ permission: 'reports:publish', permissions: ['reports:publish'] });
       expect(store.createDefinition).not.toHaveBeenCalled();
 
       store.createDefinition.mockResolvedValue(definition({ autoSend: true }));
@@ -1217,10 +1222,11 @@ describe('stakeholder report routes', () => {
       store.getReportPolicy.mockResolvedValue({ externalSharing: false, recipientDomains: null, requireApproval: true });
       await call('/runs/:id/links', 'post', { params: { id: 'run-1' }, body: {} });
       expect(store.createShareLink).not.toHaveBeenCalled();
-      // An org-policy refusal is a permission refusal: 403, like the rollup one, not a 400.
+      // An org-policy refusal: 403, like the rollup one, not a 400.
       expect(lastRes.status).toHaveBeenCalledWith(403);
       expect(mockSendBadRequest).not.toHaveBeenCalled();
-      expect(lastRes.json.mock.calls[0][0]).toEqual(expect.objectContaining({ code: 'INSUFFICIENT_PERMISSIONS' }));
+      // Its own code: the org's policy, which no permission overrides.
+      expect(lastRes.json.mock.calls[0][0]).toEqual(expect.objectContaining({ code: 'REPORT_SHARING_DISABLED' }));
       expect(JSON.stringify(lastRes.json.mock.calls[0][0])).toContain('turned off');
     });
 

@@ -2,13 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Shared plumbing for the agent's read + propose tools.
- *
- * Three jobs:
- *  - unwrap the services' `{ data: … }` envelope,
- *  - SHAPE a downstream read into the few facts the model needs (anything in
- *    the model's context can surface in its prose, so addresses, webhook URLs
- *    and raw error bodies must never get there),
+ * Shared plumbing for the agent's read + propose tools:
+ *  - unwrap the services' `{ data: … }` envelope and page a list route;
+ *  - word a peer's refusal of a delegated generation ({@link peerRefusal}) —
+ *    from its status and ErrorCode, never its body;
+ *  - report a failed read as a structured {@link Unavailable} ({@link settleRead},
+ *    rule R2);
+ *  - SHAPE a downstream read into the few facts the model needs: an allowlist
+ *    ({@link pickFields}, R3) and someone else's text masked and capped
+ *    ({@link asUntrusted}, R6) — anything in the model's context can surface in
+ *    its prose, so addresses, webhook URLs and raw error bodies must never get there;
  *  - turn a model-supplied `changes` object plus the entity's CURRENT state into
  *    the `{ changedFields, current, proposed, changedPaths, refusedFields }`
  *    diff every change proposal carries: allowlisted fields only, the reviewed
@@ -19,7 +22,8 @@ import { platformModelWindow } from '@pipeline-builder/ai-core';
 import { ErrorCode } from '@pipeline-builder/api-core';
 import { z } from 'zod';
 
-import { DownstreamError } from './downstream-error.js';
+import { DownstreamError, PeerTransportError } from './downstream-error.js';
+import { maskedText } from './secret-redaction.js';
 
 /** Unwrap `sendSuccess`'s `{ data: … }` envelope; tolerate a bare body. */
 export function unwrap<T>(res: unknown): T | undefined {
@@ -171,17 +175,143 @@ export function asArray<T = unknown>(v: unknown): T[] {
 }
 
 /**
- * Run a downstream read that the caller may legitimately lack permission for
- * (a member without `plugins:write` cannot see the build queue) and report the
- * outcome instead of failing the whole tool. The reason is the client's own
- * status-only message — never a downstream body.
+ * Why a read gave nothing (rule R2), keyed, with our one-line wording (what the
+ * model relays when it has nothing better). A closed set, so the model (and the
+ * `ask_tool_calls_total{kind}` label) can act on it:
+ *  - `forbidden`: the caller lacks a permission (`permission` names it when the
+ *    peer did);
+ *  - `signed_out`: the peer rejected the caller's session (a 401: the token
+ *    expired or was revoked during the turn) — not a missing permission;
+ *  - `plan`: the org's plan lacks a feature (`feature` names it when known);
+ *  - `disabled`: the instance or org switched the capability off;
+ *  - `not_found`: no such entity, gone (410), or not visible to this org;
+ *  - `rate_limited`: refused for now — `retryAfterSec` when the peer said;
+ *  - `unreachable`: the peer could not be reached or is down (connect, timeout, 502-504);
+ *  - `error`: anything else.
  */
-export async function settle<T>(read: () => Promise<T>): Promise<{ ok: true; value: T } | { ok: false; reason: string }> {
+const UNAVAILABLE_MESSAGES = {
+  forbidden: 'You do not have permission to read this.',
+  signed_out: 'Your session could not be verified by this service; sign in again.',
+  plan: 'Your organization\'s plan does not include this.',
+  disabled: 'This is switched off on this instance or for your organization.',
+  not_found: 'Not found, or not visible to your organization.',
+  rate_limited: 'Refused for now by a rate limit or quota. Try again later.',
+  unreachable: 'The service that holds this could not be reached right now.',
+  error: 'The read failed.',
+} as const satisfies Record<string, string>;
+
+export type UnavailableKind = keyof typeof UNAVAILABLE_MESSAGES;
+
+/** Our one-line wording for an {@link UnavailableKind}. */
+export function unavailableMessage(kind: UnavailableKind): string {
+  return UNAVAILABLE_MESSAGES[kind];
+}
+
+/** True for an {@link UnavailableKind} (own keys only). */
+export function isUnavailableKind(kind: string): kind is UnavailableKind {
+  return Object.hasOwn(UNAVAILABLE_MESSAGES, kind);
+}
+
+/** A structured read failure. `message` is OUR fixed wording — never a peer's text. */
+export interface Unavailable { kind: UnavailableKind; permission?: string; feature?: string; retryAfterSec?: number; message?: string }
+
+/**
+ * The ErrorCodes whose kind holds whatever the status: the plan lacks it, or
+ * the capability is switched off (instance, org or schedule). Only a code a
+ * peer sends on a code-bearing status (internal-http) can arrive here.
+ */
+const KIND_BY_CODE = {
+  [ErrorCode.VERIFIED_PLAN_REQUIRED]: 'plan',
+  [ErrorCode.AI_DISABLED]: 'disabled',
+  [ErrorCode.ASK_DISABLED]: 'disabled',
+  [ErrorCode.ASK_SCHEDULED_OFF]: 'disabled',
+  [ErrorCode.BILLING_DISABLED]: 'disabled',
+  [ErrorCode.ORG_AI_DISABLED_BY_PARENT]: 'disabled',
+  [ErrorCode.PLATFORM_MODEL_SCHEDULED_OFF]: 'disabled',
+  [ErrorCode.PLUGIN_PUBLISHING_DISABLED]: 'disabled',
+  [ErrorCode.PLUGIN_REVIEWS_DISABLED]: 'disabled',
+  [ErrorCode.PLUGIN_REMEDIATION_DISABLED]: 'disabled',
+  [ErrorCode.PLUGIN_REMEDIATION_MODE_OFF]: 'disabled',
+  [ErrorCode.PIPELINE_REMEDIATION_OFF]: 'disabled',
+} as const satisfies Partial<Record<ErrorCode, UnavailableKind>>;
+
+/** The kind of an uncoded refusal, by status. */
+const KIND_BY_STATUS: Readonly<Record<string, UnavailableKind>> = {
+  401: 'signed_out',
+  403: 'forbidden',
+  404: 'not_found',
+  410: 'not_found',
+  429: 'rate_limited',
+  502: 'unreachable',
+  503: 'unreachable',
+  504: 'unreachable',
+};
+
+/** Node's socket error codes for a peer that could not be reached. */
+const UNREACHABLE_SOCKET_CODES: ReadonlySet<string> = new Set(['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENOTFOUND', 'EAI_AGAIN']);
+
+/** The structured {@link Unavailable} for a failed read. Reads only status, code and allowlisted details. */
+export function unavailableOf(err: unknown): Unavailable {
+  const of = (kind: UnavailableKind, extra: Omit<Unavailable, 'kind' | 'message'> = {}): Unavailable => ({ kind, ...extra, message: unavailableMessage(kind) });
+  if (err instanceof DownstreamError) {
+    const d = err.details ?? {};
+    // A plan refusal names its feature: the shared `requireFeature` gate answers
+    // 403 INSUFFICIENT_PERMISSIONS with `details.feature`.
+    const kind = byCode<UnavailableKind>(KIND_BY_CODE, err.code)
+      ?? (err.status === 403 && d.feature ? 'plan' : undefined)
+      ?? byCode(KIND_BY_STATUS, String(err.status))
+      ?? 'error';
+    if (kind === 'plan') return of('plan', d.feature ? { feature: d.feature } : {});
+    if (kind === 'forbidden') return of('forbidden', d.permission ? { permission: d.permission } : {});
+    if (kind === 'rate_limited') return of('rate_limited', d.retryAfterSec !== undefined ? { retryAfterSec: d.retryAfterSec } : {});
+    return of(kind);
+  }
+  if (err instanceof PeerTransportError) return of(err.kind === 'too_large' ? 'error' : 'unreachable');
+  const e = err as { name?: unknown; code?: unknown } | null;
+  if (e && typeof e === 'object') {
+    if (e.name === 'TimeoutError' || e.name === 'AbortError') return of('unreachable');
+    if (typeof e.code === 'string' && UNREACHABLE_SOCKET_CODES.has(e.code)) return of('unreachable');
+  }
+  return of('error');
+}
+
+/**
+ * Run a downstream read the caller may legitimately be refused (a member
+ * without `plugins:write` cannot see the build queue) and report the outcome
+ * instead of failing the whole tool: a failure is a STRUCTURED {@link Unavailable}
+ * (rule R2) derived from the peer's HTTP status + api-core ErrorCode — never the
+ * error's text, which can name a peer's address or path. Never throws, never
+ * retries (a 429 is reported with its wait, not sat through).
+ */
+export async function settleRead<T>(read: () => Promise<T>): Promise<{ ok: true; value: T } | { ok: false; unavailable: Unavailable }> {
   try {
     return { ok: true, value: await read() };
   } catch (err) {
-    return { ok: false, reason: err instanceof Error ? err.message : 'unavailable' };
+    return { ok: false, unavailable: unavailableOf(err) };
   }
+}
+
+/**
+ * Text SOMEONE ELSE wrote (a plugin author's description, a rule's message, a
+ * request note, an audit detail) as the model may see it (rule R6): masked with
+ * the shared secret patterns FIRST (so a cut cannot leave a matchable prefix),
+ * then capped at `cap` characters with a `[CUT: n more characters]` marker.
+ * Non-strings are serialised; null/undefined → null.
+ */
+export function asUntrusted(text: unknown, cap: number): string | null {
+  return maskedText(text, cap, (more) => ` [CUT: ${more} more characters]`);
+}
+
+/**
+ * The allowlist shaper (rule R3): only `fields` are copied, a missing one is
+ * omitted, and a non-record is `{}`. A record is NEVER passed through, so a new
+ * column on the peer (`sourceKey`, `readmeHtml`) cannot reach the model.
+ */
+export function pickFields(record: unknown, fields: readonly string[]): Record<string, unknown> {
+  const src = asRecord(record);
+  const out: Record<string, unknown> = {};
+  for (const f of fields) if (Object.hasOwn(src, f) && src[f] !== undefined) out[f] = src[f];
+  return out;
 }
 
 /** Structural equality for JSON-ish values (order-sensitive for arrays). */
@@ -280,11 +410,6 @@ export function buildDiff(
 
   return { changedFields, current, proposed, changedPaths: paths.slice(0, MAX_CHANGED_PATHS), refusedFields };
 }
-
-/** The most rows a catalog read (`list_pipelines`, `list_templates`) puts in front of the model. */
-export const CATALOG_PAGE = 20;
-/** The most characters of a catalog entry's free-text description the model is shown. */
-export const CATALOG_DESCRIPTION_CHARS = 200;
 
 /**
  * A model-supplied catalog-list filter (`list_pipelines`, `list_templates`):

@@ -14,6 +14,7 @@ import {
   errorMessage,
   sendBadRequest,
   sendInternalError,
+  sendPermissionDenied,
   parsePaginationParams,
 } from '../src/utils/response.js';
 
@@ -426,6 +427,31 @@ describe('sendInternalError', () => {
     const res = mockRes();
     sendInternalError(res, 'DB error', { dbCode: '42601' });
     expect(res.body.details).toEqual({ dbCode: '42601' });
+  });
+});
+
+// Every hand-built permission refusal (a dynamic gate, a handler-level check)
+// answers the gates' shape: 403 INSUFFICIENT_PERMISSIONS, the standard sentence
+// (after its own reason, when given) and `details` naming the permission.
+describe('sendPermissionDenied', () => {
+  it('sends the standard sentence and details', () => {
+    const res = mockRes();
+    sendPermissionDenied(res, ['pipelines:read']);
+    expect(res.statusCode).toBe(403);
+    expect(res.body).toEqual({
+      success: false,
+      statusCode: 403,
+      code: ErrorCode.INSUFFICIENT_PERMISSIONS,
+      message: 'Missing required permission: pipelines:read',
+      details: { permission: 'pipelines:read', permissions: ['pipelines:read'] },
+    });
+  });
+
+  it('puts its own reason first and keeps the sentence, in either mode', () => {
+    const res = mockRes();
+    sendPermissionDenied(res, ['reports:rollup', 'reports:write'], 'A rollup needs more', 'and');
+    expect(res.body.message).toBe('A rollup needs more. Missing required permission: reports:rollup and reports:write.');
+    expect(res.body.details).toEqual({ permission: 'reports:rollup', permissions: ['reports:rollup', 'reports:write'] });
   });
 });
 

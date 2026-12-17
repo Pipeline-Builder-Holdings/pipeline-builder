@@ -4,7 +4,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 import {
-  SYSTEM_ACTOR_ID, categoryLockProblem, checkWriteAccess, ConcurrencyConflictError, ConflictError, ErrorCode, ForbiddenError, NotFoundError, ValidationError, VISIBILITY_WRITE_REFUSAL, entityEvents, createCacheService, createLogger, errorMessage,
+  SYSTEM_ACTOR_ID, categoryLockProblem, checkWriteAccess, ConcurrencyConflictError, ConflictError, ErrorCode, NotFoundError, ValidationError, visibilityWriteRefusal, entityEvents, createCacheService, createLogger, errorMessage,
   isManagedToolchainPlugin,
   MANAGED_TOOLCHAIN,
   toComplianceAttributes, versionScanFacts, type VulnSeverity,
@@ -110,7 +110,7 @@ function assertMayOverwritePlugin(
 const OVERWRITE_REFUSAL: Readonly<
   Record<VisibilityWriteRefusal, (target: 'version' | 'default') => Error>
 > = {
-  'needs-publish': () => new ForbiddenError(VISIBILITY_WRITE_REFUSAL['needs-publish']),
+  'needs-publish': () => visibilityWriteRefusal('needs-publish', 'plugins:publish'),
   'not-author': (target) => new ConflictError(target === 'default'
     ? 'The current default version of this plugin belongs to another author.'
     : 'A plugin with this name and version already exists and belongs to another author.'),

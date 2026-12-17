@@ -33,7 +33,7 @@ For the rationale rather than the mechanics, see [Organization Benefits](organiz
 1. **Choose a creation method** — [dashboard](#1-dashboard-visual-builder), [AI prompt](#2-ai-prompt), [CLI](#3-cli), [REST API](#4-rest-api), or the [CDK construct](#5-cdk-construct-infrastructure-as-code).
 2. **Select plugins** for each stage from the catalog — language, test, lint, security, deploy, and so on.
 3. **Assemble stages** — copy a language or [common pattern](#common-patterns) block and add steps such as Docker build, Terraform, manual approval or notifications.
-4. **Tune step behaviour** — plugin env knobs in `metadata`, `preCommands` / `postCommands`, `failureBehavior`, `timeout` (minutes), and compute size.
+4. **Tune step behaviour** — plugin env knobs in `metadata`, `preCommands` / `postCommands`, `failureBehavior`, `timeout` (minutes), and compute size. A step's `env` values and commands run as strings: a number or boolean is turned into one; `timeout` is minutes, as a number or a numeric string (blank or 0 means none; CodeBuild accepts 5 to 2160); `failureBehavior` is `fail`, `warn` or `ignore`. Pipeline create and update refuse anything else up front (`400 VALIDATION_ERROR`), and the synth refuses it too, naming the step and the field (`Step "Build/lint": env.PORT must be …`).
 5. **Deploy** — `pipeline-manager pipeline create` then `pipeline deploy`. Each plugin runs as an isolated container in AWS CodePipeline.
 
 ## Configuration

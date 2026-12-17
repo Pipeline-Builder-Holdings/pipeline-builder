@@ -37,6 +37,20 @@ The left pane groups repositories by namespace (`system` first, then the rest al
 
 Multi-arch images carry a "multi-arch" badge. Clicking the tag loads the OCI image index, and the right pane lists each platform manifest to drill into. The URL encodes the selection (`?repo=…&tag=…&platform=linux/amd64`), so refresh, back and forward all work.
 
+## Pull an image
+
+To pull a plugin image with Docker, sign in to the registry with an [access key](authentication.md#access-keys-opaque-verified-by-exchange), then pull by repository and tag or digest. The registry is served on the console's host unless your operator set another (`IMAGE_REGISTRY_PULL_HOST`).
+
+```bash
+docker login <registry-host> -u <anything> -p <your access key>
+docker pull <registry-host>/org-<orgId>/<name>:<tag>
+```
+
+- **`system/*`, `library/*` and `public/*`** can be pulled by any signed-in identity.
+- **`org-<orgId>/*`** can be pulled only by that organization's members (and a superadmin).
+- **An account that signs in with an authenticator code** must use an access key here: Docker's Basic auth has nowhere to carry the code.
+- **A CI job that only moves images** should hold a key scoped to `registry:push`, which pulls and pushes inside its own organization's namespace and does nothing else (see [Scoped keys](authentication.md#scoped-keys--one-capability-no-roles)).
+
 ## Copy tag (promotion)
 
 Use a tag's Copy action to promote an org build into the system catalog, or to copy an image into another repository. Source and target are both `<repo>:<ref>`. The Copy tag dialog takes the source from the clicked row; for an `org-*` source it suggests `system/<name>` as the target repository, and the target ref starts as the source ref. You can change either.

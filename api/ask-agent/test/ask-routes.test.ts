@@ -93,8 +93,10 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
 
 /** The docs index — read AFTER the reservation and BEFORE the send, so its failure is the pre-send case. */
 const mockGetDocsIndex = jest.fn<AnyFn>(async () => ({ search: () => [], size: 3 }));
+const OPERATOR_DOCS = new Set(['environment-variables.md']);
 jest.unstable_mockModule('../src/services/docs-index.js', () => ({
   getDocsIndex: (...a: unknown[]) => mockGetDocsIndex(...a),
+  OPERATOR_DOCS,
 }));
 
 const auditRecord = jest.fn();
@@ -611,8 +613,16 @@ describe.each([['/'], ['/stream']])('POST /ask-agent%s — prompt planning, metr
   it('plans the prompt from the query and history, before the slot is spent', async () => {
     answersWith({ text: 'answer', sources: [] });
     await getHandler('post', path)(mockReq({ query: 'how do I deploy', history: [{ role: 'user', content: 'earlier' }] }), mockRes());
-    expect(mockPlanHowTo).toHaveBeenCalledWith({ query: 'how do I deploy', index: expect.anything(), history: [{ role: 'user', content: 'earlier' }] });
+    expect(mockPlanHowTo).toHaveBeenCalledWith({ query: 'how do I deploy', index: expect.anything(), history: [{ role: 'user', content: 'earlier' }], excludeDocs: OPERATOR_DOCS });
     expect(mockStreamHowTo).toHaveBeenCalledWith(expect.objectContaining({ plan: expect.anything() }));
+  });
+
+  it('grounds a superadmin on the operator docs too; everyone else never', async () => {
+    answersWith({ text: 'answer', sources: [] });
+    await getHandler('post', path)({ ...mockReq({ query: 'how do I deploy' }), user: { sub: 'user-9', isSuperAdmin: true } }, mockRes());
+    expect(mockPlanHowTo).toHaveBeenLastCalledWith(expect.objectContaining({ excludeDocs: undefined }));
+    await getHandler('post', path)({ ...mockReq({ query: 'how do I deploy' }), user: { sub: 'user-9', isSuperAdmin: false } }, mockRes());
+    expect(mockPlanHowTo).toHaveBeenLastCalledWith(expect.objectContaining({ excludeDocs: OPERATOR_DOCS }));
   });
 
   it('a refusal while planning is answered and REFUNDS the slot (nothing was sent)', async () => {

@@ -4,13 +4,14 @@
 import { defaultPipelineName, pipelineIdentityHash, stageNameError } from '@pipeline-builder/api-core';
 import type { BuilderProps } from './pipeline-builder.js';
 import type { CodeCommitOptions, CodeStarOptions, GitHubOptions, S3Options, SourceType } from './source-types.js';
-import type { PluginOptions, StepCustomization } from './step-types.js';
+import type { PluginOptions } from './step-types.js';
 import { CoreConstants } from '../config/app-config.js';
 import { replaceNonAlphanumeric } from '../core/metadata-helpers.js';
-import type { CodeBuildDefaults, NetworkConfig } from '../core/network-types.js';
+import type { CodeBuildDefaults } from '../core/network-types.js';
 import type { MetaDataType } from '../core/pipeline-types.js';
 import { MetadataKeys, TriggerType } from '../core/pipeline-types.js';
 import { pipelineScopeMetadata } from '../core/plugin-contract.js';
+import { stepPlanInputs, type StepPlanInputs } from '../core/step-plan.js';
 
 const nonBlank = (v: string | undefined): string | undefined => (v && v.trim() ? v : undefined);
 
@@ -58,9 +59,9 @@ export class PipelineConfiguration {
   };
   public readonly source: SourceType;
   public readonly plugin: PluginOptions;
-  public readonly network: NetworkConfig | undefined;
   public readonly defaults: CodeBuildDefaults | undefined;
-  public readonly synthCustomization: StepCustomization;
+  /** The synth step's build inputs (metadata `merged`, custom commands and env, network), as step-plan derives every step's. */
+  public readonly synthPlan: StepPlanInputs;
   /** Pipeline-level template variables, exposed to `{{ pipeline.vars.* }}`. */
   public readonly vars: Record<string, unknown>;
 
@@ -90,15 +91,8 @@ export class PipelineConfiguration {
     // Expose synth/builder properties directly
     this.source = props.synth.source;
     this.plugin = props.synth.plugin;
-    this.network = props.synth.network;
     this.defaults = props.defaults;
-    this.synthCustomization = {
-      preInstallCommands: props.synth.preInstallCommands,
-      postInstallCommands: props.synth.postInstallCommands,
-      preCommands: props.synth.preCommands,
-      postCommands: props.synth.postCommands,
-      env: props.synth.env,
-    };
+    this.synthPlan = stepPlanInputs(this.metadata.inherited, { synth: props.synth });
     this.vars = props.vars ?? {};
   }
 

@@ -36,6 +36,8 @@ export {
   hasScope,
   requireSystemAdmin,
   requireFeature,
+  DENIALS,
+  type DenialKind,
   type AuthzDenialInfo,
 } from './permission-gates.js';
 export {
@@ -91,6 +93,12 @@ export {
   onBehalfCaller,
   type OnBehalfSubject,
 } from './on-behalf.js';
+export {
+  verifiedOnBehalfUser,
+  resolveOnBehalfUser,
+  onBehalfUserOf,
+  type OnBehalfUser,
+} from './on-behalf-user.js';
 export {
   QUOTA_EXEMPT_ROUTES,
   isQuotaExemptRoute,

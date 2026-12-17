@@ -1,0 +1,282 @@
+[
+  {
+    "service": "billing",
+    "method": "GET",
+    "path": "/billing/invoices"
+  },
+  {
+    "service": "billing",
+    "method": "GET",
+    "path": "/billing/plan-preview"
+  },
+  {
+    "service": "billing",
+    "method": "GET",
+    "path": "/billing/usage"
+  },
+  {
+    "service": "compliance",
+    "method": "GET",
+    "path": "/compliance/audit"
+  },
+  {
+    "service": "compliance",
+    "method": "GET",
+    "path": "/compliance/exemptions"
+  },
+  {
+    "service": "compliance",
+    "method": "GET",
+    "path": "/compliance/notification-preferences"
+  },
+  {
+    "service": "compliance",
+    "method": "GET",
+    "path": "/compliance/published-rules"
+  },
+  {
+    "service": "compliance",
+    "method": "GET",
+    "path": "/compliance/rules"
+  },
+  {
+    "service": "compliance",
+    "method": "GET",
+    "path": "/compliance/rules/:id"
+  },
+  {
+    "service": "compliance",
+    "method": "POST",
+    "path": "/compliance/validate/pipeline/dry-run"
+  },
+  {
+    "service": "compliance",
+    "method": "POST",
+    "path": "/compliance/validate/plugin/dry-run"
+  },
+  {
+    "service": "ops-center",
+    "method": "GET",
+    "path": "/observability/alert-destinations"
+  },
+  {
+    "service": "ops-center",
+    "method": "GET",
+    "path": "/observability/alerts"
+  },
+  {
+    "service": "pipeline",
+    "method": "GET",
+    "path": "/pipeline-templates"
+  },
+  {
+    "service": "pipeline",
+    "method": "GET",
+    "path": "/pipeline-templates/:id"
+  },
+  {
+    "service": "pipeline",
+    "method": "POST",
+    "path": "/pipeline-templates/:id/instantiate"
+  },
+  {
+    "service": "pipeline",
+    "method": "GET",
+    "path": "/pipelines"
+  },
+  {
+    "service": "pipeline",
+    "method": "GET",
+    "path": "/pipelines/:id"
+  },
+  {
+    "service": "pipeline",
+    "method": "GET",
+    "path": "/pipelines/:id/security-reports"
+  },
+  {
+    "service": "pipeline",
+    "method": "GET",
+    "path": "/pipelines/:id/step-exemptions"
+  },
+  {
+    "service": "pipeline",
+    "method": "GET",
+    "path": "/pipelines/:pipelineId/deploys/latest"
+  },
+  {
+    "service": "pipeline",
+    "method": "GET",
+    "path": "/pipelines/:pipelineId/runner-link"
+  },
+  {
+    "service": "pipeline",
+    "method": "POST",
+    "path": "/pipelines/analyze/from-url"
+  },
+  {
+    "service": "pipeline",
+    "method": "POST",
+    "path": "/pipelines/generate"
+  },
+  {
+    "service": "pipeline",
+    "method": "POST",
+    "path": "/pipelines/generate/from-url"
+  },
+  {
+    "service": "pipeline",
+    "method": "GET",
+    "path": "/pipelines/identity"
+  },
+  {
+    "service": "pipeline",
+    "method": "GET",
+    "path": "/pipelines/registry"
+  },
+  {
+    "service": "pipeline",
+    "method": "POST",
+    "path": "/pipelines/validate"
+  },
+  {
+    "service": "platform",
+    "method": "GET",
+    "path": "/audit"
+  },
+  {
+    "service": "platform",
+    "method": "GET",
+    "path": "/config"
+  },
+  {
+    "service": "platform",
+    "method": "GET",
+    "path": "/organization/:id/roles"
+  },
+  {
+    "service": "plugin",
+    "method": "GET",
+    "path": "/plugins"
+  },
+  {
+    "service": "plugin",
+    "method": "GET",
+    "path": "/plugins/:id"
+  },
+  {
+    "service": "plugin",
+    "method": "GET",
+    "path": "/plugins/find"
+  },
+  {
+    "service": "plugin",
+    "method": "POST",
+    "path": "/plugins/generate"
+  },
+  {
+    "service": "plugin",
+    "method": "GET",
+    "path": "/plugins/installs"
+  },
+  {
+    "service": "plugin",
+    "method": "GET",
+    "path": "/plugins/pipelines/:pipelineId/security"
+  },
+  {
+    "service": "plugin",
+    "method": "GET",
+    "path": "/plugins/plugin-usage"
+  },
+  {
+    "service": "plugin",
+    "method": "GET",
+    "path": "/plugins/publish-requests"
+  },
+  {
+    "service": "plugin",
+    "method": "GET",
+    "path": "/plugins/queue/failed"
+  },
+  {
+    "service": "plugin",
+    "method": "GET",
+    "path": "/plugins/queue/triage"
+  },
+  {
+    "service": "plugin",
+    "method": "GET",
+    "path": "/plugins/security-notifications"
+  },
+  {
+    "service": "plugin",
+    "method": "GET",
+    "path": "/plugins/toolchain/eligible"
+  },
+  {
+    "service": "plugin",
+    "method": "GET",
+    "path": "/plugins/toolchain/org-default"
+  },
+  {
+    "service": "plugin",
+    "method": "GET",
+    "path": "/public/plugins"
+  },
+  {
+    "service": "plugin",
+    "method": "GET",
+    "path": "/public/plugins/:publisher/:name"
+  },
+  {
+    "service": "quota",
+    "method": "GET",
+    "path": "/quotas"
+  },
+  {
+    "service": "reporting",
+    "method": "GET",
+    "path": "/reports/execution/action-failures"
+  },
+  {
+    "service": "reporting",
+    "method": "GET",
+    "path": "/reports/execution/build-health"
+  },
+  {
+    "service": "reporting",
+    "method": "GET",
+    "path": "/reports/execution/dora"
+  },
+  {
+    "service": "reporting",
+    "method": "GET",
+    "path": "/reports/execution/dora/trend"
+  },
+  {
+    "service": "reporting",
+    "method": "GET",
+    "path": "/reports/execution/error-patterns"
+  },
+  {
+    "service": "reporting",
+    "method": "GET",
+    "path": "/reports/execution/flaky-stages"
+  },
+  {
+    "service": "reporting",
+    "method": "GET",
+    "path": "/reports/execution/list"
+  },
+  {
+    "service": "reporting",
+    "method": "GET",
+    "path": "/reports/execution/stage-failures"
+  },
+  {
+    "service": "reporting",
+    "method": "GET",
+    "path": "/reports/settings/incidents"
+  }
+]

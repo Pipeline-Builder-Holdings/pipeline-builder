@@ -3,7 +3,7 @@
 
 import type { ApiCore } from '../core';
 import type { ApiResponse } from '@/types';
-import type { AiDraftFeature, AiDraftOutcome, AskAvailability, AskFeedbackReason } from '@pipeline-builder/api-core/ai-catalog';
+import type { AiDraftFeature, AiDraftOutcome, AskAvailability, AskFeedbackReason, AskPageContextBody } from '@pipeline-builder/api-core/ai-catalog';
 import { boundAskHistory } from '@/lib/ask-history';
 
 /**
@@ -38,6 +38,11 @@ export interface AskStreamOptions {
   history?: AskTurn[];
   /** Private-repo token for the agent's repo-analysis tool (never shown to the model). */
   repoToken?: string;
+  /**
+   * The page the question was asked from (api-core's {@link AskPageContextBody}), so
+   * "this pipeline" means something. Never trusted for access: every read rides the caller's token.
+   */
+  context?: AskPageContextBody;
   /** Aborts the stream (see `streamRequest`). */
   signal?: AbortSignal;
 }
@@ -95,6 +100,7 @@ export function askApi(core: ApiCore) {
         query,
         ...(opts.history ? { history: boundAskHistory(opts.history) } : {}),
         ...(opts.repoToken ? { repoToken: opts.repoToken } : {}),
+        ...(opts.context ? { context: opts.context } : {}),
       }, { signal: opts.signal });
     },
   };

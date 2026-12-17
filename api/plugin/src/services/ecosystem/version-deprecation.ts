@@ -38,7 +38,7 @@ import {
 import type { PluginListing, PluginListingVersion, Publisher } from '@pipeline-builder/pipeline-data';
 
 import { ecosystemAudit } from './audit.js';
-import { can, EcosystemError, invalid, type Caller } from './context.js';
+import { can, EcosystemError, invalid, lacking, type Caller } from './context.js';
 import { notifyInstallers } from './install-notify.js';
 import { assertRootOrg, listingWithPublisher, ownPublisher } from './publishers.js';
 import { listings, listingsWithPublishers, versions } from './store.js';
@@ -107,7 +107,7 @@ async function markDeprecated(
  */
 export async function deprecateOwnListedVersion(caller: Caller, listingId: string, body: Record<string, unknown>) {
   assertRootOrg(caller);
-  if (!can(caller, 'plugins:publish')) throw new EcosystemError(ErrorCode.INSUFFICIENT_PERMISSIONS, 'Deprecating needs plugins:publish');
+  if (!can(caller, 'plugins:publish')) throw lacking('plugins:publish', 'Deprecating needs plugins:publish');
   const publisher = await ownPublisher(caller);
   const listing = await listings.byId(listingId);
   if (!listing || listing.publisherId !== publisher.id) throw new EcosystemError(ErrorCode.NOT_FOUND, 'Listing not found');
@@ -121,7 +121,7 @@ export async function deprecateOwnListedVersion(caller: Caller, listingId: strin
 
 /** POST /plugins/ecosystem/listings/:id/versions/:version/deprecate — the system org deprecates (or, `deprecated: false`, clears) a listed version. */
 export async function setListedVersionDeprecation(caller: Caller, listingId: string, version: string, body: Record<string, unknown>) {
-  if (!can(caller, 'plugins:moderate')) throw new EcosystemError(ErrorCode.INSUFFICIENT_PERMISSIONS, 'Deprecating needs plugins:moderate');
+  if (!can(caller, 'plugins:moderate')) throw lacking('plugins:moderate', 'Deprecating needs plugins:moderate');
   const { listing, publisher } = await listingWithPublisher(listingId);
   await systemSetListedDeprecation(listing, publisher, version, {
     deprecated: body.deprecated !== false,

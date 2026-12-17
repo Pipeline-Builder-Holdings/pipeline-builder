@@ -42,9 +42,10 @@ export function mountRoutes(app: Express): void {
   });
 
   if (!config.enabled) {
-    // Return 503 for all billing routes when disabled
+    // Return 503 for all billing routes when disabled — its own code, so a
+    // caller (the Ask agent) reads "switched off", not "could not be reached".
     app.use('/billing', (_req, res) => {
-      sendError(res, 503, 'Billing is disabled', ErrorCode.SERVICE_UNAVAILABLE);
+      sendError(res, 503, 'Billing is disabled', ErrorCode.BILLING_DISABLED);
     });
     return;
   }

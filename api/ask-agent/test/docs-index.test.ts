@@ -145,4 +145,13 @@ describe('the REAL docs corpus (drift guard)', () => {
     expect(runbooks.length).toBeGreaterThan(0);
     for (const r of runbooks) expect(ids).toContain(r);
   });
+
+  it('names only real, indexed docs as operator-only', async () => {
+    process.env.ASK_DOCS_DIR = REPO_DOCS;
+    const { OPERATOR_DOCS, getDocsIndex } = await import('../src/services/docs-index.js');
+    await getDocsIndex();
+    const ids = built[0]!.map((f) => f.id);
+    expect(OPERATOR_DOCS.size).toBeGreaterThan(0);
+    for (const d of OPERATOR_DOCS) expect(ids).toContain(d);
+  });
 });

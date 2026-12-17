@@ -1,6 +1,6 @@
 // GENERATED FROM docs/error-handling.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: acdddea5bb8f2badc08f08ca17ef132a2ef57b0be4d1b5400a1bc740eaeb5e1b
+// SOURCE-SHA256: 21af9c2d834e5c6959d0eae14000190f4f96ca39f71008b3b58936dbeb408c34
 // SPDX-License-Identifier: Apache-2.0
 import { TriangleAlert } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -325,6 +325,11 @@ export const errorHandlingTopic: HelpTopic = {
             "When"
           ],
           "rows": [
+            [
+              "AI_DISABLED",
+              "403",
+              "The organization switched AI features off (\"AI features are turned off for this organization.\"). An organization administrator turns them back on in Settings"
+            ],
             [
               "AI_PROVIDER_REQUIRED",
               "409",
@@ -988,6 +993,36 @@ export const errorHandlingTopic: HelpTopic = {
           ],
           "rows": [
             [
+              "VALIDATION_ERROR",
+              "400",
+              "The request body, query or path failed validation; the message names the field. Also a path value that cannot be cast (a malformed UUID: \"Invalid identifier or value format\")"
+            ],
+            [
+              "INSUFFICIENT_PERMISSIONS",
+              "403",
+              "The caller lacks what the route requires. \"Missing required permission: <permission>\" names the permission (several joined by or / and) — ask an admin for a Role that carries it; a refusal with its own reason ends in that same sentence, and details.permission / details.permissions name it too. \"This feature requires a higher plan (<feature>)\" means the organization's plan does not include that feature — an upgrade or add-on bundle unlocks it (details.feature). Also a system-administrator-only route, or an internal-only route called from outside (no details: no permission or plan grants either). A refusal no permission or plan feature grants has its own code instead (BUILD_SIZE_NOT_AVAILABLE, REPORT_SHARING_DISABLED, BILLING_MANAGED_BY_PARENT, ADDONS_MANAGED_IN_MARKETPLACE)"
+            ],
+            [
+              "NOT_FOUND",
+              "404",
+              "The resource does not exist, or is not visible to your organization (a foreign id answers the same way, so its existence is not disclosed)"
+            ],
+            [
+              "CONFLICT",
+              "409",
+              "The write conflicts with the resource's current state; a narrower 409 code below is used where one exists, with the specifics in details"
+            ],
+            [
+              "PRECONDITION_FAILED",
+              "412",
+              "An optimistic-concurrency write lost: the record changed since you read it (details.expectedUpdatedAt / details.currentUpdatedAt). Read it again and retry"
+            ],
+            [
+              "INTERNAL_ERROR",
+              "500",
+              "An unexpected failure. The message is always \"Internal server error\" with details.requestId for support; the underlying error is never echoed"
+            ],
+            [
               "MISSING_REQUIRED_FIELD",
               "400",
               "A required field is absent from the request body"
@@ -1043,6 +1078,16 @@ export const errorHandlingTopic: HelpTopic = {
               "The failure code of a running build its org cancelled: it ends on the build stream and in plugin.build.failed (details.errorCode). Terminal — its plugin slot is returned and it is never retried; a pushed image is removed again"
             ],
             [
+              "BUILD_SIZE_NOT_AVAILABLE",
+              "403",
+              "A plugin upload or generated-plugin deploy asked for a build size (buildSize) the organization cannot use. details.reason is tier (the plan's ceiling is lower: the message lists the sizes it has; a higher plan unlocks it) or supply (no build machine of that size is provisioned on this deployment: use the standard size, or ask the operator). details.buildSize is the size asked for. Refused before anything is reserved; no permission changes it"
+            ],
+            [
+              "REPORT_SHARING_DISABLED",
+              "403",
+              "POST /reports/stakeholder/runs/:id/links while the organization's reporting policy turns public share links off. An administrator enables them in reporting settings; no permission overrides the policy"
+            ],
+            [
               "COMPLIANCE_SERVICE_UNAVAILABLE",
               "503",
               "A pipeline create, update or deploy couldn't reach the compliance service to check the write, so it was refused rather than let through unchecked"
@@ -1073,7 +1118,61 @@ export const errorHandlingTopic: HelpTopic = {
       "blocks": [
         {
           "type": "text",
-          "content": "Synth-time template errors, raised when a pipeline config or plugin spec with {{ … }} templates is uploaded or synthesized: TEMPLATE_PARSE_ERROR, TEMPLATE_UNKNOWN_PATH, TEMPLATE_CYCLE, TEMPLATE_TYPE_MISMATCH, TEMPLATE_SECRETS_RESERVED, TEMPLATE_CONTRACT_VIOLATION, TEMPLATE_SIZE_EXCEEDED and TEMPLATE_VALIDATION_FAILED, all 400. Each is explained in Template Syntax → Error catalog."
+          "content": "Synth-time template errors, raised when a pipeline config or plugin spec with {{ … }} templates is uploaded or synthesized. Where each one surfaces, and the template grammar behind it, is in Template Syntax → Error catalog."
+        },
+        {
+          "type": "table",
+          "headers": [
+            "code",
+            "Status",
+            "When"
+          ],
+          "rows": [
+            [
+              "TEMPLATE_PARSE_ERROR",
+              "400",
+              "Malformed {{ … }}: bad syntax, a missing }}, an unknown filter or a stray }}"
+            ],
+            [
+              "TEMPLATE_SIZE_EXCEEDED",
+              "400",
+              "A templated field over 4 KiB, a path deeper than 5 segments, or an identifier longer than 64 characters"
+            ],
+            [
+              "TEMPLATE_UNKNOWN_PATH",
+              "400",
+              "A path names an unknown scope root ({{ foo.bar }}), or at resolution a path that is missing or empty and has no `\\",
+              "default:`"
+            ],
+            [
+              "TEMPLATE_CYCLE",
+              "400",
+              "A self-referencing pipeline's metadata / vars fields refer to each other in a cycle"
+            ],
+            [
+              "TEMPLATE_TYPE_MISMATCH",
+              "400",
+              "A path resolved to an object or array where a scalar was expected, or a `\\",
+              "number / \\",
+              "bool / \\",
+              "json` filter could not coerce the value"
+            ],
+            [
+              "TEMPLATE_SECRETS_RESERVED",
+              "400",
+              "A template used the reserved secrets.* path — declare the secret in the plugin's secrets: field instead"
+            ],
+            [
+              "TEMPLATE_CONTRACT_VIOLATION",
+              "400",
+              "Pipeline create or update: a plugin step's required metadata / vars key is missing, or a value does not match metadataTypes / varsTypes. details.steps lists each failing step's missing[] and invalid[]"
+            ],
+            [
+              "TEMPLATE_VALIDATION_FAILED",
+              "400",
+              "One or more of the above in a single document; the message lists each problem as [field:line:col] message"
+            ]
+          ]
         }
       ],
       "anchor": "template-codes"
@@ -1188,6 +1287,21 @@ export const errorHandlingTopic: HelpTopic = {
               "DISCOUNT_INACTIVE",
               "409",
               "A token was requested for an inactive discount"
+            ],
+            [
+              "BILLING_DISABLED",
+              "503",
+              "The deployment runs without billing (BILLING_ENABLED=false): every /billing/* route except /billing/config refuses. Not an outage — nothing brings it back but the operator; quotas still answer"
+            ],
+            [
+              "BILLING_MANAGED_BY_PARENT",
+              "403",
+              "A billing write (subscription, add-on, checkout, portal) from a team organization. Billing belongs to the account's root organization: switch to it to change the subscription. No permission or Role changes this"
+            ],
+            [
+              "ADDONS_MANAGED_IN_MARKETPLACE",
+              "403",
+              "An add-on change on an account billed through AWS Marketplace. Change add-ons in AWS Marketplace; no permission or Role changes this"
             ]
           ]
         }

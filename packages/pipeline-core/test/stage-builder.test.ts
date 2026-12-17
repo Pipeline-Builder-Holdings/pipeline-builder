@@ -190,6 +190,18 @@ describe('StageBuilder.addStage', () => {
     expect(second.failureBehavior).toBe('fail');
   });
 
+  // Stored step JSON is untyped (the API passes these fields through): the
+  // build reads a scalar as its string and refuses anything else by step key.
+  it('reads a numeric-string timeout and scalar env as the build runs them; refuses an unknown failureBehavior by step key', () => {
+    const { builder, pipeline } = makeBuilder();
+    builder.addStage(pipeline as any, { stageName: 'S', steps: [{ plugin: { name: 'a' }, timeout: '30', env: { PORT: 8080 } } as any] });
+    const call = createCodeBuildStepMock.mock.calls[0][0] as any;
+    expect(call.timeout).toBe(30);
+    expect(call.env).toEqual({ PORT: '8080' });
+    expect(() => builder.addStage(pipeline as any, { stageName: 'T', steps: [{ plugin: { name: 'b' }, failureBehavior: 'WARN' } as any] }))
+      .toThrow(/Step "T\/b": failureBehavior must be one of fail, warn, ignore/);
+  });
+
   it('runs a security step declared warn/ignore as fail, and says so in the synth output', () => {
     const { builder, pipeline } = makeBuilder({
       pluginResolver: (ref: any) => mockPlugin({ name: ref.name, category: ref.name === 'scan' ? 'security' : 'testing', failureBehavior: 'fail' }),

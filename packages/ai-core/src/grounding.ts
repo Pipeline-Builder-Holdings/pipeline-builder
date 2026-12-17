@@ -37,9 +37,19 @@ export interface GroundingHit {
   score: number;
 }
 
+/** Narrows one search. */
+export interface GroundingSearchOptions {
+  /**
+   * Doc files (`GroundingDoc.doc`, e.g. `environment-variables.md`) whose chunks
+   * are never returned: they are skipped before scoring, so the score floor and
+   * the top-k are taken over what is left.
+   */
+  excludeDocs?: ReadonlySet<string>;
+}
+
 /** A built, queryable index. */
 export interface GroundingIndex {
-  search(query: string, k?: number): GroundingHit[];
+  search(query: string, k?: number, options?: GroundingSearchOptions): GroundingHit[];
   readonly size: number;
 }
 
@@ -50,12 +60,113 @@ const STOPWORDS = new Set([
   'for', 'with', 'as', 'by', 'at', 'from', 'is', 'are', 'be', 'do', 'does', 'did',
   'how', 'what', 'when', 'where', 'which', 'who', 'why', 'can', 'i', 'you', 'my', 'me',
   'it', 'this', 'that', 'these', 'those', 'we', 'our', 'us', 'so', 'up', 'out',
+  // Question filler: how people phrase a how-to, not what it is about.
+  'use', 'using', 'want', 'need', 'get', 'any', 'some', 'there', 'have', 'has', 'should', 'would', 'could', 'will',
 ]);
 
-/** Lowercase, split on non-alphanumerics, drop stopwords and 1-char tokens. */
-export function tokenize(text: string): string[] {
-  const tokens = text.toLowerCase().match(/[a-z0-9]+/g) ?? [];
-  return tokens.filter((t) => t.length > 1 && !STOPWORDS.has(t));
+/**
+ * Fold a plain English plural onto its singular (`exemptions` → `exemption`,
+ * `policies` → `policy`, `processes` → `process`, `indexes` → `index`,
+ * `branches` → `branch`, `statuses` → `status`, `aliases` → `alias`). Applied
+ * to the corpus AND the query, so an odd stem (`series` → `sery`, `cache` →
+ * `cach`) is harmless: both sides land on the same token. That is why a
+ * trailing `-che` folds to `-ch` too: `cache` and `caches` agree with each
+ * other as `match` and `matches` do. Words whose trailing `s` is not a plural
+ * (`status`, `alias`, `access`, `analysis`, `aws`) are left alone.
+ */
+function singular(token: string): string {
+  if (token.length > 4 && token.endsWith('ies')) return `${token.slice(0, -3)}y`;
+  if (token.length > 4 && /(ss|sh|ch|x|tus|ias)es$/.test(token)) return token.slice(0, -2);
+  if (token.length > 3 && token.endsWith('che')) return token.slice(0, -1);
+  if (token.length > 3 && token.endsWith('s') && !/(ss|us|is|ias)$/.test(token)) return token.slice(0, -1);
+  return token;
+}
+
+/**
+ * Lowercase, split on non-alphanumerics, drop 1-char tokens, fold plurals, then
+ * drop stopwords (after the fold, so "needs" is filler as "need" is). A `snake_case` identifier (`NOT_FOUND`, `ASK_TOP_K`) is ALSO kept
+ * whole beside its parts: its parts are common words, so without the whole
+ * token a chunk naming the code ranked no higher than one saying "not found".
+ *
+ * `extraStopwords` drops more words on top of the built-in set (a caller
+ * matching short topics has its own filler, e.g. "feature"); the folding is the
+ * same, so a word tokenizes identically for the caller and the docs index.
+ */
+export function tokenize(text: string, extraStopwords?: ReadonlySet<string>): string[] {
+  const lower = text.toLowerCase();
+  const tokens = (lower.match(/[a-z0-9]+/g) ?? [])
+    .filter((t) => t.length > 1 && !STOPWORDS.has(t))
+    .map(singular)
+    .filter((t) => !STOPWORDS.has(t) && !extraStopwords?.has(t));
+  for (const ident of lower.match(/[a-z0-9]+(?:_[a-z0-9]+)+/g) ?? []) tokens.push(ident);
+  return tokens;
+}
+
+/**
+ * Curated query expansion, kept to vocabulary this product's docs actually
+ * split: the retrieval eval (`api/ask-agent/test/ask-retrieval-eval.test.ts`,
+ * real questions over the real docs) is what an entry is added against.
+ * Written as plain words; {@link tokenize} normalizes both sides at build time.
+ *
+ * `SYNONYM_PAIRS` mean the same thing both ways; `SYNONYM_HINTS` only widen
+ * the word people type toward the docs' word (a "greyed" control is a
+ * permission; a permission is not "greyed").
+ */
+const SYNONYM_PAIRS: ReadonlyArray<readonly [string, string]> = [
+  // Compliance: people ask for a waiver; the docs say exemption.
+  ['waiver', 'exemption'],
+  // Plugins: people install; the ecosystem docs subscribe.
+  ['install', 'subscription'],
+  // Pipelines: a run is an execution in the reporting docs.
+  ['run', 'execution'],
+  // Plans: a plan is a tier.
+  ['plan', 'tier'],
+];
+
+const SYNONYM_HINTS: Readonly<Record<string, readonly string[]>> = {
+  install: ['subscribe'],
+  publish: ['publishing', 'publisher', 'listing'],
+  // A control greyed out or disabled is almost always a missing permission.
+  greyed: ['permission', 'role'],
+  grayed: ['permission', 'role'],
+  disabled: ['permission'],
+  // "How many can I…" is a limit.
+  many: ['limit', 'quota'],
+};
+
+/** How much an expanded synonym weighs against a word the user typed. */
+export const SYNONYM_WEIGHT = 0.5;
+
+/** A curated word's one normalized token; a word that is not exactly one token fails the module load. */
+function curatedToken(word: string): string {
+  const tokens = tokenize(word);
+  if (tokens.length !== 1) throw new Error(`grounding synonym "${word}" must be one search token, got [${tokens.join(', ')}]`);
+  return tokens[0];
+}
+
+/** Typed term → its synonyms, normalized: each pair both ways, then the hints. */
+const SYNONYMS: ReadonlyMap<string, readonly string[]> = (() => {
+  const map = new Map<string, Set<string>>();
+  const add = (from: string, to: string) => {
+    const [f, t] = [curatedToken(from), curatedToken(to)];
+    if (f !== t) map.set(f, (map.get(f) ?? new Set<string>()).add(t));
+  };
+  for (const [a, b] of SYNONYM_PAIRS) { add(a, b); add(b, a); }
+  for (const [word, alts] of Object.entries(SYNONYM_HINTS)) for (const alt of alts) add(word, alt);
+  return new Map([...map].map(([k, v]) => [k, [...v]]));
+})();
+
+/**
+ * A query's weighted terms: every distinct typed term at weight 1, then each
+ * curated synonym of one (not itself typed) at {@link SYNONYM_WEIGHT}.
+ */
+export function expandQuery(query: string): Map<string, number> {
+  const terms = new Map<string, number>();
+  for (const t of tokenize(query)) terms.set(t, 1);
+  for (const t of [...terms.keys()]) {
+    for (const alt of SYNONYMS.get(t) ?? []) if (!terms.has(alt)) terms.set(alt, SYNONYM_WEIGHT);
+  }
+  return terms;
 }
 
 /** Slugify a heading for use in a chunk id / anchor. */
@@ -280,12 +391,13 @@ export function buildDocsIndexFromFiles(files: DocFile[]): GroundingIndex {
  * something, and a chunk matching one common word of a long question is noise
  * that crowds the context window and the citation list.
  */
-export const RELATIVE_SCORE_FLOOR = 0.35;
+const RELATIVE_SCORE_FLOOR = 0.35;
 
 /**
  * Build a BM25 index over the given chunks. BM25 params are the standard
  * k1=1.5, b=0.75. Search is case-insensitive and stopword-filtered; repeated
- * query terms count once; a chunk's breadcrumb is indexed twice (it is already
+ * query terms count once; the query is widened with the curated synonyms
+ * ({@link expandQuery}) at a lower weight; a chunk's breadcrumb is indexed twice (it is already
  * the first line of its text), so a section whose heading names a term outranks
  * one whose body mentions it; and hits below {@link RELATIVE_SCORE_FLOOR} of the
  * top score are dropped.
@@ -322,20 +434,22 @@ export function buildGroundingIndex(docs: GroundingDoc[]): GroundingIndex {
 
   return {
     size: N,
-    search(query: string, k = 5): GroundingHit[] {
-      const qterms = Array.from(new Set(tokenize(query)));
-      if (qterms.length === 0 || N === 0) return [];
-      // Compute idf once per distinct query term (not once per posting).
+    search(query: string, k = 5, options: GroundingSearchOptions = {}): GroundingHit[] {
+      const { excludeDocs } = options;
+      const qterms = expandQuery(query);
+      if (qterms.size === 0 || N === 0) return [];
+      // Compute idf once per distinct query term (not once per posting), scaled by the term's weight.
       const qidf = new Map<string, number>();
-      for (const term of qterms) qidf.set(term, idf(term));
+      for (const [term, weight] of qterms) qidf.set(term, idf(term) * weight);
       const hits: GroundingHit[] = [];
       for (const p of postings) {
+        if (excludeDocs && p.doc.doc !== undefined && excludeDocs.has(p.doc.doc)) continue;
         let score = 0;
-        for (const term of qterms) {
+        for (const [term, w] of qidf) {
           const f = p.freq.get(term);
           if (!f) continue;
           const denom = f + k1 * (1 - b + (b * p.length) / (avgdl || 1));
-          score += (qidf.get(term) ?? 0) * ((f * (k1 + 1)) / denom);
+          score += w * ((f * (k1 + 1)) / denom);
         }
         if (score > 0) hits.push({ doc: p.doc, score });
       }

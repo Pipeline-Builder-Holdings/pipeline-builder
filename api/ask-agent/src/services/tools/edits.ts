@@ -45,6 +45,7 @@
 import { tool } from '@pipeline-builder/ai-core';
 import type { ToolSet } from '@pipeline-builder/ai-core';
 import { PLUGIN_CATALOG_FIELDS, PipelineTemplateUpdateSchema, PipelineUpdateSchema, PluginUpdateSchema, pickRuleAttributes } from '@pipeline-builder/api-core';
+import type { AskToolName } from '@pipeline-builder/api-core/ai-catalog';
 import { validateTemplateDraft } from '@pipeline-builder/pipeline-core';
 import { z } from 'zod';
 
@@ -52,9 +53,10 @@ import { checkDraft, checkPipelineEdit, pipelineAttributes } from './compliance.
 import type { CommitTarget, DeclinedProposal, EditProposal } from '../proposals.js';
 import { ASK_PROVENANCE, declined } from '../proposals.js';
 import { restoreSecrets } from '../secret-redaction.js';
-import type { AgentToolDeps } from '../tool-deps.js';
+import type { AgentToolDeps, ToolMeta } from '../tool-deps.js';
 import { ResourceId } from '../tool-deps.js';
-import { asRecord, buildDiff, schemaProblems, settle, unwrap } from '../tool-helpers.js';
+import { asRecord, buildDiff, schemaProblems, settleRead, unwrap } from '../tool-helpers.js';
+import { unavailableText } from './shapes.js';
 
 /**
  * Editable pipeline fields. `visibility`, `isDefault` and `isActive` are
@@ -109,6 +111,14 @@ function baseUpdatedAtOf(current: Record<string, unknown>): { baseUpdatedAt?: st
   return Number.isNaN(d.getTime()) ? {} : { baseUpdatedAt: d.toISOString() };
 }
 
+/** What each tool needs to be offered, and whose rows it reads (rule R5). */
+export const editToolMeta = {
+  // Drafts: offered without the permission to apply (see create.ts).
+  propose_pipeline_edit: { scope: 'own-org' },
+  propose_plugin_edit: { scope: 'own-org' },
+  propose_template_edit: { scope: 'own-org' },
+} as const satisfies Partial<Record<AskToolName, ToolMeta>>;
+
 export function editTools(deps: AgentToolDeps): ToolSet {
   const { pipeline, plugin, onRefusedFields } = deps;
 
@@ -130,8 +140,8 @@ export function editTools(deps: AgentToolDeps): ToolSet {
     label: (current: Record<string, unknown>) => string;
   }): Promise<EditProposal | DeclinedProposal> {
     const noun = opts.kind.replace('-edit', '');
-    const read = await settle(opts.read);
-    if (!read.ok) return declined(opts.kind, `Could not read the current ${noun}: ${read.reason}`);
+    const read = await settleRead(opts.read);
+    if (!read.ok) return declined(opts.kind, `Could not read the current ${noun}: ${unavailableText(read.unavailable)}`);
     const current = read.value;
 
     // Put the real secrets back where the model left placeholders — before the
@@ -334,5 +344,5 @@ export function editTools(deps: AgentToolDeps): ToolSet {
         };
       },
     }),
-  };
+  } satisfies Record<keyof typeof editToolMeta, unknown>;
 }

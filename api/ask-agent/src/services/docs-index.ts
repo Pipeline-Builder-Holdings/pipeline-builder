@@ -79,6 +79,30 @@ export const NON_PRODUCT_DOCS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Docs written for the people who RUN the platform, not the organizations that
+ * use it: deploy settings, the mesh, failover, the billing providers' setup and
+ * the staff runbooks. They stay in the index, but only a superadmin's answers
+ * are grounded on them (`answer_how_to`, `explain_error`, `POST /ask-agent`
+ * pass them as `excludeDocs` for everyone else). Without this, a tenant asking
+ * "where do I download my invoices" was answered from the Stripe setup guide,
+ * and every such hit took one of the few grounding slots.
+ *
+ * `test/docs-index.test.ts` pins that every entry is a real doc, so a rename
+ * cannot quietly put an operator doc back in front of tenants.
+ */
+export const OPERATOR_DOCS: ReadonlySet<string> = new Set([
+  'architecture-flow.md',
+  'billing-providers.md',
+  'deploy-operations.md',
+  'environment-variables.md',
+  'service-mesh.md',
+  'runbooks/ecosystem-moderation.md',
+  'runbooks/postgres-failover.md',
+  'runbooks/postgres-scaling.md',
+  'runbooks/secret-rotation.md',
+]);
+
+/**
  * The docs-site page for a doc id: `authentication.md` → `docs/authentication`;
  * a README is its folder's index page (`plugins/README.md` → `docs/plugins/`,
  * `README.md` → `docs/`).

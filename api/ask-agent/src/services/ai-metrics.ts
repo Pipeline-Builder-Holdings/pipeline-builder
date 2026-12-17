@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { AITokenUsage } from '@pipeline-builder/ai-core';
-import type { AskFeedbackReason } from '@pipeline-builder/api-core';
+import { isAskToolName, type AskFeedbackReason } from '@pipeline-builder/api-core';
 import { aiRequestCode, incCounter, observe, recordAiRequest, recordAiRequestTokens } from '@pipeline-builder/api-server';
 
 import type { AskFeedbackRating } from '../request-schema.js';
+import { isUnavailableKind, type UnavailableKind } from './tool-helpers.js';
 
 /**
  * Who served a turn, as the metrics label it. `provider`/`model` are the RESOLVED
@@ -124,16 +125,57 @@ export function recordRetrieval(route: string, hits: number): void {
   if (hits === 0) incCounter('ask_retrieval_empty_total', { route });
 }
 
-/** How one agent tool call ended: a result, a result that declined (`error` set), or a thrown error. */
-export type ToolCallOutcome = 'ok' | 'declined' | 'error';
+/**
+ * How one agent tool call ended: a result, a result that declined (`error` set),
+ * a result whose read (or one of its legs) was `unavailable` (rule R2), or a
+ * thrown error.
+ */
+export type ToolCallOutcome = 'ok' | 'declined' | 'unavailable' | 'error';
+
+/** A bounded `kind`: an {@link UnavailableKind}, else `error`. */
+const boundedKind = (kind: unknown): UnavailableKind => (typeof kind === 'string' && isUnavailableKind(kind) ? kind : 'error');
 
 /**
- * One agent tool call settled (`ask_tool_calls_total{tool,outcome}`), and how
- * long it ran (`ask_tool_duration_seconds{tool,outcome}`) when its start was seen.
+ * One agent tool call settled (`ask_tool_calls_total{tool,outcome,kind}`), and
+ * how long it ran (`ask_tool_duration_seconds{tool,outcome}`) when its start was
+ * seen. `tool` is a name from api-core's ASK_TOOLS, else `unknown`: the AI SDK
+ * reports a call to a tool that does not exist (or is not offered) with the
+ * MODEL's own string, which must never become a series. `kind` is the bounded
+ * {@link UnavailableKind} for an `unavailable` outcome and `none` otherwise —
+ * always present, because a counter's label keys are fixed at its first use.
  */
-export function recordToolCall(tool: string, outcome: ToolCallOutcome, startedAt?: number): void {
-  incCounter('ask_tool_calls_total', { tool, outcome });
+export function recordToolCall(toolName: string, outcome: ToolCallOutcome, startedAt?: number, kind?: UnavailableKind): void {
+  const tool = isAskToolName(toolName) ? toolName : 'unknown';
+  incCounter('ask_tool_calls_total', { tool, outcome, kind: outcome === 'unavailable' ? boundedKind(kind) : 'none' });
   if (startedAt !== undefined) observe('ask_tool_duration_seconds', { tool, outcome }, (Date.now() - startedAt) / 1000);
+}
+
+/**
+ * The kind of a value's `unavailable`, when it carries one: a structured
+ * `{ kind }` (settleRead).
+ */
+function unavailableKindOf(v: unknown): UnavailableKind | undefined {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const u = (v as { unavailable?: unknown }).unavailable;
+  return u && typeof u === 'object' ? boundedKind((u as { kind?: unknown }).kind) : undefined;
+}
+
+/**
+ * How a tool RESULT reads for {@link recordToolCall}: `declined` when it set
+ * `error`; `unavailable` (with the first kind found) when the result itself or
+ * one of its top-level legs carries `unavailable`; else `ok`.
+ */
+export function toolResultOutcome(output: unknown): { outcome: Exclude<ToolCallOutcome, 'error'>; kind?: UnavailableKind } {
+  if (!output || typeof output !== 'object' || Array.isArray(output)) return { outcome: 'ok' };
+  const rec = output as Record<string, unknown>;
+  if (rec.error !== undefined) return { outcome: 'declined' };
+  const own = unavailableKindOf(rec);
+  if (own) return { outcome: 'unavailable', kind: own };
+  for (const leg of Object.values(rec)) {
+    const kind = unavailableKindOf(leg);
+    if (kind) return { outcome: 'unavailable', kind };
+  }
+  return { outcome: 'ok' };
 }
 
 /** Why a turn ended without a whole answer: cut at the output cap, or out of agent steps while still calling tools. */

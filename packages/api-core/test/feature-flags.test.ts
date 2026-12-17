@@ -9,6 +9,7 @@ import {
   complianceSetsForFeatures,
   ALL_FEATURE_FLAGS,
   TIER_FEATURES,
+  FEATURE_ADDONS,
   FEATURE_METADATA,
   isValidFeatureFlag,
   resolveUserFeatures,
@@ -252,5 +253,28 @@ describe('pipeline runners are not a feature flag', () => {
     expect(isValidFeatureFlag('cross_account_runners')).toBe(false);
     expect(Object.keys(FEATURE_METADATA)).not.toContain('cross_account_runners');
     expect(OPERATOR_GRANTED_FEATURE_FLAGS).toEqual([]);
+  });
+});
+
+// FEATURE_ADDONS — which plans can BUY a feature as an add-on, read by billing's
+// catalog rows and by Ask's explain_capability, so the two cannot disagree.
+describe('FEATURE_ADDONS', () => {
+  it('names the add-on facts billing sells', () => {
+    expect(FEATURE_ADDONS.stakeholder_reports).toEqual({ availableForTiers: ['pro', 'team', 'business'] });
+    expect(FEATURE_ADDONS.team_usage_analytics).toEqual({ availableForTiers: ['team', 'business'] });
+    expect(FEATURE_ADDONS.compliance_advanced?.requires).toEqual(['compliance_standard']);
+    expect(FEATURE_ADDONS.support_premium).toMatchObject({ requiresAnyOf: ['support_standard', 'support_priority'], perContact: true });
+    // Tier features never sold as add-ons have no entry.
+    expect(FEATURE_ADDONS.sso).toBeUndefined();
+    expect(FEATURE_ADDONS.bulk_operations).toBeUndefined();
+  });
+
+  it('never sells a feature to a tier that already includes it, and only requires sold features', () => {
+    for (const [flag, addOn] of Object.entries(FEATURE_ADDONS)) {
+      for (const tier of addOn!.availableForTiers) {
+        expect({ flag, tier, included: TIER_FEATURES[tier].includes(flag as never) }).toEqual({ flag, tier, included: false });
+      }
+      for (const r of [...(addOn!.requires ?? []), ...(addOn!.requiresAnyOf ?? [])]) expect(FEATURE_ADDONS[r]).toBeDefined();
+    }
   });
 });

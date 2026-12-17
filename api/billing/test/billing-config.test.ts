@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { jest, describe, it, expect, beforeEach, afterAll } from '@jest/globals';
-import { envProblems, resetEnvProblems, VALID_TIERS } from '@pipeline-builder/api-core';
+import { envProblems, FEATURE_ADDONS, resetEnvProblems, VALID_TIERS } from '@pipeline-builder/api-core';
 import { loadBillingConfig, assertBundleRequiresValid, assertCombosValid, DEFAULT_BUNDLE_DIMENSION_MAP } from '../src/config/billing-config.js';
 import type { BundleConfig, ComboDiscountConfig } from '../src/config/billing-types.js';
 
@@ -423,6 +423,22 @@ describe('loadBillingConfig', () => {
       process.env.BILLING_BUNDLE_ADVANCED_REPORTING_GRANT = '99';
       const { bundles } = loadBillingConfig();
       expect(bundles.find((x) => x.id === 'advanced_reporting')?.grants).toEqual({});
+    });
+
+    it('sells each feature add-on on the tiers, with the prerequisites, api-core FEATURE_ADDONS names', () => {
+      // The one table Ask's explain_capability reads too, so "can I add X on my plan?" has one answer.
+      const { bundles } = loadBillingConfig();
+      for (const [flag, addOn] of Object.entries(FEATURE_ADDONS)) {
+        const bundle = bundles.find((x) => x.features?.includes(flag));
+        // `perContact`: the bundle grants support contacts (or upgrades of them), one per unit.
+        const perContact = Object.keys(bundle?.grants ?? {}).some((k) => k === 'supportContacts' || k === 'supportPremiumContacts');
+        expect({ flag, tiers: bundle?.availableForTiers, requires: bundle?.requires ?? [], requiresAnyOf: bundle?.requiresAnyOf ?? [], perContact })
+          .toEqual({ flag, tiers: [...addOn!.availableForTiers], requires: [...(addOn!.requires ?? [])], requiresAnyOf: [...(addOn!.requiresAnyOf ?? [])], perContact: addOn!.perContact === true });
+      }
+      // Every feature-granting bundle has its row in the table.
+      for (const b of bundles.filter((x) => (x.features ?? []).length > 0)) {
+        for (const f of b.features!) expect({ f, listed: f in FEATURE_ADDONS }).toEqual({ f, listed: true });
+      }
     });
 
     it('offers Team Usage Analytics only on the team-capable tiers that lack it', () => {

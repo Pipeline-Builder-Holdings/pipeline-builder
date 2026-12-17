@@ -16,11 +16,12 @@ import type { StepManifestRecorder } from './step-manifest-recorder.js';
 import type { StageOptions } from './step-types.js';
 import { type ArtifactManager } from '../core/artifact-manager.js';
 import { UniqueId } from '../core/id-generator.js';
-import { failureBehaviorPinned, merge, resolveFailureBehavior } from '../core/metadata-helpers.js';
+import { failureBehaviorPinned } from '../core/metadata-helpers.js';
 import { createCodeBuildStep } from '../core/pipeline-helpers.js';
 import type { MetaDataType } from '../core/pipeline-types.js';
 import { assertPluginContract, contractScopeFromTemplateScope, pluginArtifactAlias, pluginStepIdAlias, pluginStepLabel } from '../core/plugin-contract.js';
 import type { RuntimeCheckStep } from '../core/runtime-check.js';
+import { stepPlanInputs } from '../core/step-plan.js';
 
 /**
  * Configuration properties for the StageBuilder
@@ -223,13 +224,14 @@ export class StageBuilder {
     // at create/update; this stops one that reached synth another way.
     assertPluginContract(plugin, contractScopeFromTemplateScope(this.pipelineScope),
       `${stageName}/${pluginStepIdAlias(stepConfig.plugin)}`);
+    // The step's build inputs (step-plan, which Ask's step inspector reads too).
     // Per-step plugin config lives on the plugin reference (`plugin.metadata` —
     // e.g. JAVA_VERSION/KOTLIN_VERSION/computetype overrides). pluginLookup.plugin()
     // returns the resolved CATALOG plugin, without the reference's metadata, so
-    // merge it here — otherwise per-step overrides are
-    // silently ignored and the build falls back to plugin defaults.
+    // it is merged in the plan — otherwise per-step overrides are silently
+    // ignored and the build falls back to plugin defaults.
     // Order (last wins): global < plugin-ref metadata < step-level metadata.
-    const stepMetadata = merge(this.globalMetadata, stepConfig.plugin.metadata ?? {}, stepConfig.metadata ?? {});
+    const plan = stepPlanInputs(this.globalMetadata, { stage: stepConfig }, plugin, stepKey);
     // TWO different identities, deliberately kept apart:
     //  - `stepIdAlias` names the CDK construct. For an unqualified reference
     //    it stays as it always was (`alias ?? name`), because changing it
@@ -276,7 +278,7 @@ export class StageBuilder {
       }
     }
 
-    const authoredFailureBehavior = stepConfig.failureBehavior ?? plugin.failureBehavior;
+    const authoredFailureBehavior = plan.authoredFailureBehavior;
     const exemption = this.activeExemption(stepKey, plugin);
     if (exemption) {
       // The break-glass: an approved, unexpired exemption of this security step.
@@ -301,8 +303,8 @@ export class StageBuilder {
       id: this.uniqueId.generate(`stage:${stageAlias}:${stepIdAlias}`),
       uniqueId: this.uniqueId,
       plugin,
-      metadata: stepMetadata,
-      network: stepConfig.network,
+      metadata: plan.metadata,
+      network: plan.network,
       scope: this.scope,
       defaultComputeType: this.defaultComputeType,
       input,
@@ -311,14 +313,10 @@ export class StageBuilder {
       stageName,
       stageAlias,
       pluginAlias,
-      preInstallCommands: stepConfig.preInstallCommands,
-      postInstallCommands: stepConfig.postInstallCommands,
-      preCommands: stepConfig.preCommands,
-      postCommands: stepConfig.postCommands,
-      env: stepConfig.env,
-      timeout: stepConfig.timeout ?? plugin.timeout ?? undefined,
+      ...plan.customization,
+      timeout: plan.timeout,
       // A fail-only-category plugin always runs as 'fail' — see resolveFailureBehavior.
-      failureBehavior: resolveFailureBehavior(plugin.category, authoredFailureBehavior),
+      failureBehavior: plan.failureBehavior,
       ...(exemption ? { exemption: { id: exemption.id, expiresAt: exemption.expiresAt } } : {}),
       orgId: this.orgId,
       defaultBuildImage: this.defaultBuildImage,

@@ -424,6 +424,26 @@ services:
       # was ended; without it impersonation tokens are rejected.
       <<: [*common-env, *server-env, *redis-env, *ai-env, *platform-model-env, *bedrock-credentials-env, *tunables-env]
       SERVICE_NAME: ask-agent
+      # The peers Ask's tools read on the caller's token (api/ask-agent
+      # internal-http.ts; test/deploy-contracts ask-agent-reachability fails if a
+      # service the tools really call has no host and port here).
+      PIPELINE_SERVICE_HOST: ${PIPELINE_SERVICE_HOST:-pipeline}
+      PIPELINE_SERVICE_PORT: ${PIPELINE_SERVICE_PORT:-3000}
+      PLUGIN_SERVICE_HOST: ${PLUGIN_SERVICE_HOST:-plugin}
+      PLUGIN_SERVICE_PORT: ${PLUGIN_SERVICE_PORT:-3000}
+      PLATFORM_SERVICE_HOST: ${PLATFORM_SERVICE_HOST:-platform}
+      PLATFORM_SERVICE_PORT: ${PLATFORM_SERVICE_PORT:-3000}
+      OPS_CENTER_SERVICE_HOST: ${OPS_CENTER_SERVICE_HOST:-ops-center}
+      OPS_CENTER_SERVICE_PORT: ${OPS_CENTER_SERVICE_PORT:-3000}
+      COMPLIANCE_SERVICE_HOST: ${COMPLIANCE_SERVICE_HOST:-compliance}
+      COMPLIANCE_SERVICE_PORT: ${COMPLIANCE_SERVICE_PORT:-3000}
+      REPORTING_SERVICE_HOST: ${REPORTING_SERVICE_HOST:-reporting}
+      REPORTING_SERVICE_PORT: ${REPORTING_SERVICE_PORT:-3000}
+      QUOTA_SERVICE_HOST: ${QUOTA_SERVICE_HOST:-quota}
+      QUOTA_SERVICE_PORT: ${QUOTA_SERVICE_PORT:-3000}
+      # usage_spend and explain_capability: the caller's usage, invoices and plan preview.
+      BILLING_SERVICE_HOST: ${BILLING_SERVICE_HOST:-billing}
+      BILLING_SERVICE_PORT: ${BILLING_SERVICE_PORT:-3000}
       # The same switch platform serves the dashboard: false makes ask-agent
       # refuse every question (503 ASK_DISABLED), so hiding the box is not the
       # only thing standing between a member and a model call. The Bedrock

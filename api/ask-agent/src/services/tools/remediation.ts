@@ -31,14 +31,16 @@
 
 import { tool } from '@pipeline-builder/ai-core';
 import type { ToolSet } from '@pipeline-builder/ai-core';
+import type { AskToolName } from '@pipeline-builder/api-core/ai-catalog';
 import { DEFAULT_INSTALL_VERSION_POLICY, INSTALL_VERSION_POLICIES, RULE_TARGETS } from '@pipeline-builder/api-core/wire-vocabulary';
 import { z } from 'zod';
 
 import type { CommitTarget, DeclinedProposal, ExemptionRequestProposal, InstallChangeProposal } from '../proposals.js';
 import { ASK_PROVENANCE, declined } from '../proposals.js';
-import type { AgentToolDeps } from '../tool-deps.js';
+import type { AgentToolDeps, ToolMeta } from '../tool-deps.js';
 import { ResourceId } from '../tool-deps.js';
-import { asArray, asRecord, changedPaths, settle, unwrap } from '../tool-helpers.js';
+import { asArray, asRecord, asUntrusted, changedPaths, settleRead, unwrap } from '../tool-helpers.js';
+import { CAP, listingRef, MAX_ROWS, OUT_OF_SCOPE, ownerOf, unavailableText } from './shapes.js';
 
 /** Approval-gated: the change goes into the org's queue for someone else to decide. */
 const INSTALL_CHANGE_REQUEST: CommitTarget = {
@@ -57,6 +59,14 @@ const VersionString = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/, 'mu
 
 /** A UUID the model supplies (compliance keys rules and entities by UUID). */
 const Uuid = z.string().uuid();
+
+/** What each tool needs to be offered, and whose rows it reads (rule R5). */
+export const remediationToolMeta = {
+  // Drafts into the org's approval queues: offered without the permission to
+  // apply.
+  propose_install_change: { scope: 'own-org' },
+  propose_compliance_exemption: { scope: 'own-org' },
+} as const satisfies Partial<Record<AskToolName, ToolMeta>>;
 
 /**
  * Both tools take typed, enumerated inputs rather than a free-form `changes`
@@ -86,11 +96,16 @@ export function remediationTools(deps: AgentToolDeps): ToolSet {
           return declined('install-change-request', 'Name a version, a version policy, or both — there is nothing to change otherwise.');
         }
 
-        const read = await settle(async () => unwrap<{ installs?: unknown[] }>(await plugin.get('/plugins/installs')));
-        if (!read.ok) return declined('install-change-request', `Could not read the org's installs: ${read.reason}`);
+        const read = await settleRead(async () => unwrap<{ installs?: unknown[] }>(await plugin.get('/plugins/installs')));
+        if (!read.ok) return declined('install-change-request', `Could not read the org's installs: ${unavailableText(read.unavailable)}`);
 
         const row = asArray(read.value?.installs).map(asRecord).find((i) => i.id === installId);
         if (!row) return declined('install-change-request', `No install ${installId} in this organization.`);
+        // Scope (R5): the list also carries the parent org's installs this org
+        // inherits; only the org that made an install can change it.
+        if (row.inherited === true) {
+          return declined('install-change-request', 'That install is your parent organization\'s (inherited); only the parent organization can change it.');
+        }
         if (row.status !== 'active') {
           return declined('install-change-request', `That install is ${String(row.status)}; only an active install can be changed.`);
         }
@@ -126,17 +141,18 @@ export function remediationTools(deps: AgentToolDeps): ToolSet {
         return {
           kind: 'install-change-request',
           id: installId,
-          target: `${String(row.publisherHandle)}/${String(row.name)}`,
+          target: listingRef(row),
           changedFields,
           current,
           proposed,
           changedPaths: changedFields.flatMap((f) => changedPaths(current[f], proposed[f], f)),
           commit: gated ? INSTALL_CHANGE_REQUEST : INSTALL_DIRECT,
           note,
-          clears: advisories.map((a) => ({
+          clears: advisories.slice(0, MAX_ROWS).map((a) => ({
             id: typeof a.id === 'string' ? a.id : undefined,
             severity: typeof a.severity === 'string' ? a.severity : undefined,
-            summary: typeof a.summary === 'string' ? a.summary : undefined,
+            // A publisher's text (rule R6).
+            summary: typeof a.summary === 'string' ? asUntrusted(a.summary, CAP.summary)! : undefined,
             fixedVersion: (a.fixedVersion ?? null) as string | null,
           })),
           description: gated
@@ -172,17 +188,22 @@ export function remediationTools(deps: AgentToolDeps): ToolSet {
         // Read the rule so the card names what is being waived, rather than
         // asking a reviewer to approve a bare UUID. A rule the caller's org
         // cannot see is a rule they cannot be exempt from.
-        const read = await settle(async () => unwrap<{ rule?: unknown }>(await compliance.get(`/compliance/rules/${encodeURIComponent(ruleId)}`)));
-        if (!read.ok) return declined('compliance-exemption-request', `Could not read rule ${ruleId}: ${read.reason}`);
+        const read = await settleRead(async () => unwrap<{ rule?: unknown }>(await compliance.get(`/compliance/rules/${encodeURIComponent(ruleId)}`)));
+        if (!read.ok) return declined('compliance-exemption-request', `Could not read rule ${ruleId}: ${unavailableText(read.unavailable)}`);
         const rule = asRecord(asRecord(read.value).rule ?? read.value);
+        // Scope (R5), whoever asks: a rule of the org, its parent or the system catalog.
+        if (ownerOf(rule.orgId, deps, { system: true }) === null) {
+          return declined('compliance-exemption-request', `Could not read rule ${ruleId}: ${unavailableText(OUT_OF_SCOPE)}`);
+        }
 
+        // A rule author's text (rule R6).
+        const ruleName = asUntrusted(rule.name, CAP.name) ?? ruleId;
         // An exemption is only meaningful against a rule that is actually
         // enforcing. Naming an inactive one would file a request for nothing.
         if (rule.isActive === false) {
-          return declined('compliance-exemption-request', `Rule "${String(rule.name ?? ruleId)}" is not active, so nothing is being blocked by it.`);
+          return declined('compliance-exemption-request', `Rule "${ruleName}" is not active, so nothing is being blocked by it.`);
         }
 
-        const ruleName = String(rule.name ?? ruleId);
         return {
           kind: 'compliance-exemption-request',
           target: entityName ? `${ruleName} — ${entityName}` : ruleName,
@@ -201,5 +222,5 @@ export function remediationTools(deps: AgentToolDeps): ToolSet {
         };
       },
     }),
-  };
+  } satisfies Record<keyof typeof remediationToolMeta, unknown>;
 }

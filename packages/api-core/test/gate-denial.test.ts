@@ -21,7 +21,7 @@
 
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import type { NextFunction, Request, Response } from 'express';
-import { requireAllPermissions, requireFeature, requireInternalService, requirePermission, requirePermissionOrService, requireServicePrincipal, requireSystemAdmin } from '../src/middleware/permission-gates.js';
+import { DENIALS, requireAllPermissions, requireFeature, requireInternalService, requirePermission, requirePermissionOrService, requireServicePrincipal, requireSystemAdmin } from '../src/middleware/permission-gates.js';
 import { getRouteGates } from '../src/middleware/route-table.js';
 import type { Permission } from '../src/types/permissions.js';
 
@@ -43,7 +43,7 @@ function makeRes() {
     json(b: unknown) { this.body = b; return this; },
     setHeader() { return this; },
   };
-  return res as unknown as Response & { statusCode: number; body: { code?: string; message?: string } };
+  return res as unknown as Response & { statusCode: number; body: { code?: string; message?: string; details?: Record<string, unknown> } };
 }
 
 // `originalUrl`/`url` are load-bearing: requireInternalService builds a metric
@@ -81,6 +81,11 @@ describe('requirePermission (any-of)', () => {
     expect(r.passed).toBe(false);
     expect(r.status).toBe(403);
     expect(r.body.code).toBe('INSUFFICIENT_PERMISSIONS');
+  });
+
+  it('names the missing permission in structured details, so a caller (Ask) can act on it without reading the message', () => {
+    const r = run(gate, MEMBER);
+    expect(r.body.details).toEqual({ permission: 'pipelines:write', permissions: ['pipelines:write'] });
   });
 
   it('403s a caller holding a DIFFERENT permission', () => {
@@ -124,6 +129,12 @@ describe('requireAllPermissions (all-of)', () => {
     // The refusal names what is missing, not what was required.
     expect(r.body.message).toContain('plugins:write');
     expect(r.body.message).not.toContain('pipelines:write');
+  });
+
+  it('names only the missing ones in structured details', () => {
+    const r = run(gate, { ...MEMBER, permissions: [] });
+    expect(r.body.message).toBe('Missing required permission: pipelines:write and plugins:write');
+    expect(r.body.details).toEqual({ permission: 'pipelines:write', permissions: ['pipelines:write', 'plugins:write'] });
   });
 
   it('passes a caller holding every one', () => {
@@ -279,6 +290,8 @@ describe('requireFeature (paid entitlement)', () => {
     const r = run(gate, { ...MEMBER, features: [] });
     expect(r.body.code).toBe('INSUFFICIENT_PERMISSIONS');
     expect(r.body.message).toBe('This feature requires a higher plan (sso)');
+    // Structured, so a caller (Ask) can say WHICH feature the plan lacks.
+    expect(r.body.details).toEqual({ feature: 'sso' });
   });
 });
 
@@ -298,5 +311,64 @@ describe('no gate admits an anonymous caller', () => {
     const r = run(gate, undefined);
     expect(r.passed).toBe(false);
     expect([401, 403]).toContain(r.status);
+  });
+});
+
+// The ONE wording + details shape every permission / plan refusal uses (the
+// gates above and the hand-built ones in the services): what a caller reads
+// back out of the sentence is what the sentence named.
+describe('DENIALS', () => {
+  it('reads back the permissions a permission refusal names, either mode', () => {
+    const missing = ['pipelines:write', 'plugin_installs:manage'] as Permission[];
+    for (const mode of ['or', 'and'] as const) {
+      expect(DENIALS.permission.fromMessage(DENIALS.permission.message(missing, mode))).toEqual(missing);
+    }
+    expect(DENIALS.permission.details(missing)).toEqual({ permission: 'pipelines:write', permissions: missing });
+  });
+
+  it('reads back any id PERMISSION_ID_SHAPE admits, digits included', () => {
+    const missing = ['s3_buckets2:read', 'pipelines:write'] as Permission[];
+    expect(DENIALS.permission.fromMessage(DENIALS.permission.message(missing, 'or'))).toEqual(missing);
+  });
+
+  it('reads back the feature a plan refusal names', () => {
+    expect(DENIALS.feature.fromMessage(DENIALS.feature.message('ai_generation'))).toBe('ai_generation');
+    expect(DENIALS.feature.details('ai_generation')).toEqual({ feature: 'ai_generation' });
+  });
+
+  it('reads nothing out of an unrelated sentence', () => {
+    expect(DENIALS.permission.fromMessage('Internal service calls only')).toEqual([]);
+    expect(DENIALS.feature.fromMessage('Internal service calls only')).toBeUndefined();
+  });
+});
+
+// A hand-built refusal keeps its own reason AND the standard sentence, so a
+// message the user pasted (no `details`) still names the permission.
+describe('DENIALS.permission.because', () => {
+  it('prefixes the reason and stays parseable', () => {
+    const message = DENIALS.permission.because('Advisories need moderation.', ['plugins:moderate'] as Permission[]);
+    expect(message).toBe('Advisories need moderation. Missing required permission: plugins:moderate.');
+    expect(DENIALS.permission.fromMessage(message)).toEqual(['plugins:moderate']);
+    expect(DENIALS.permission.because('Advisories need plugins:moderate', ['plugins:moderate'] as Permission[]))
+      .toBe('Advisories need plugins:moderate. Missing required permission: plugins:moderate.');
+  });
+});
+
+// The shared test mock answers in the real gate's shape — message AND details —
+// so a suite using it can exercise the structured `details.permission`.
+describe('mockPermissionGate', () => {
+  it('denies with the DENIALS message and details', async () => {
+    const { mockPermissionGate } = await import('../src/testing/mock-api-core.js');
+    const res = makeRes();
+    const next = jest.fn();
+    const gate = mockPermissionGate({ mode: 'every' })('pipelines:write', 'plugins:read');
+    gate({ user: { permissions: ['plugins:read'] } }, res as never, next as never);
+    expect(next).not.toHaveBeenCalled();
+    expect(res.statusCode).toBe(403);
+    expect(res.body).toEqual({
+      success: false,
+      message: DENIALS.permission.message(['pipelines:write'] as Permission[], 'and'),
+      details: DENIALS.permission.details(['pipelines:write'] as Permission[]),
+    });
   });
 });

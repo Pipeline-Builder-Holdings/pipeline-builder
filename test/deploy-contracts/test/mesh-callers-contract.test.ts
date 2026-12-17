@@ -34,13 +34,11 @@
 import { readdirSync } from 'fs';
 import { join } from 'path';
 import { describe, expect, it } from '@jest/globals';
-import { K8S_TARGETS, read, REPO_ROOT, yamlDocs } from '../src/index.js';
-
-type Doc = Record<string, any>;
-
-const NS = 'pipeline-builder';
-const principalOf = (sa: string): string => `cluster.local/ns/${NS}/sa/${sa}`;
-const WAYPOINT_LABEL = 'istio.io/use-waypoint';
+import { K8S_TARGETS, read, REPO_ROOT } from '../src/index.js';
+import {
+  concretePath, evaluate, istioMatch, meshGaps as meshGapsOf, NS, policiesOf, principalOf, topology, waypointPolicies,
+  type Doc, type MeshRequest, type Topology,
+} from '../src/mesh.js';
 
 /**
  * Callers that are NOT a mesh workload (a bootstrap script, a lambda, a
@@ -79,145 +77,9 @@ function contracts(): Contract[] {
   return out;
 }
 
-/** Every YAML document in a target's k8s manifests. */
-function k8sDocs(target: string): Doc[] {
-  const dir = `${target}/k8s`;
-  return readdirSync(join(REPO_ROOT, dir)).filter((f) => f.endsWith('.yaml'))
-    .flatMap((f) => yamlDocs<Doc>(`${dir}/${f}`));
-}
-
-/** The AuthorizationPolicies the mesh target applies. */
-function policiesOf(target: string): Doc[] {
-  return ['istio.yaml', 'istio-internal-routes.yaml']
-    .flatMap((f) => yamlDocs<Doc>(`${target}/k8s/${f}`))
-    .filter((d) => d.kind === 'AuthorizationPolicy');
-}
-
-// -- Istio matching ----------------------------------------------------------
-
-/** Istio string match: exact, `*`, prefix `x*`, suffix `*x`. */
-function istioMatch(pattern: string, value: string): boolean {
-  if (pattern === '*') return true;
-  if (pattern.endsWith('*')) return value.startsWith(pattern.slice(0, -1));
-  if (pattern.startsWith('*')) return value.endsWith(pattern.slice(1));
-  return pattern === value;
-}
-const anyMatch = (patterns: string[], value: string): boolean => patterns.some((p) => istioMatch(p, value));
-
-interface MeshRequest { principal: string; namespace: string; method: string; path: string; port: string }
-
-const SOURCE_KEYS = new Set(['principals', 'notPrincipals', 'namespaces', 'notNamespaces']);
-const OPERATION_KEYS = new Set(['ports', 'notPorts', 'methods', 'notMethods', 'paths', 'notPaths']);
-
-function sourceMatches(src: Doc, req: MeshRequest): boolean {
-  const unknown = Object.keys(src).filter((k) => !SOURCE_KEYS.has(k));
-  if (unknown.length) throw new Error(`unsupported AuthorizationPolicy source field(s): ${unknown.join(', ')}`);
-  if (src.principals && !anyMatch(src.principals, req.principal)) return false;
-  if (src.notPrincipals && anyMatch(src.notPrincipals, req.principal)) return false;
-  if (src.namespaces && !anyMatch(src.namespaces, req.namespace)) return false;
-  if (src.notNamespaces && anyMatch(src.notNamespaces, req.namespace)) return false;
-  return true;
-}
-
-function operationMatches(op: Doc, req: MeshRequest): boolean {
-  const unknown = Object.keys(op).filter((k) => !OPERATION_KEYS.has(k));
-  if (unknown.length) throw new Error(`unsupported AuthorizationPolicy operation field(s): ${unknown.join(', ')}`);
-  const ports = (v: unknown[]): string[] => v.map(String);
-  if (op.ports && !ports(op.ports).includes(req.port)) return false;
-  if (op.notPorts && ports(op.notPorts).includes(req.port)) return false;
-  if (op.methods && !anyMatch(op.methods, req.method)) return false;
-  if (op.notMethods && anyMatch(op.notMethods, req.method)) return false;
-  if (op.paths && !anyMatch(op.paths, req.path)) return false;
-  if (op.notPaths && anyMatch(op.notPaths, req.path)) return false;
-  return true;
-}
-
-function ruleMatches(rule: Doc, req: MeshRequest): boolean {
-  if (rule.when) throw new Error('unsupported AuthorizationPolicy `when` condition');
-  const fromOk = !rule.from || (rule.from as Doc[]).some((f) => sourceMatches(f.source ?? {}, req));
-  const toOk = !rule.to || (rule.to as Doc[]).some((t) => operationMatches(t.operation ?? {}, req));
-  return fromOk && toOk;
-}
-
-/** Istio's verdict for one request against the policies of one enforcement point. */
-function evaluate(policies: Doc[], req: MeshRequest): { allowed: boolean; why: string } {
-  for (const p of policies.filter((x) => x.spec?.action === 'DENY')) {
-    if ((p.spec.rules ?? []).some((r: Doc) => ruleMatches(r, req))) return { allowed: false, why: `DENY ${p.metadata.name}` };
-  }
-  const allows = policies.filter((x) => (x.spec?.action ?? 'ALLOW') === 'ALLOW');
-  if (allows.length === 0) return { allowed: true, why: 'no ALLOW selects it' };
-  const hit = allows.find((p) => (p.spec.rules ?? []).some((r: Doc) => ruleMatches(r, req)));
-  return hit
-    ? { allowed: true, why: `ALLOW ${hit.metadata.name}` }
-    : { allowed: false, why: `no ALLOW admits it (${allows.map((p) => p.metadata.name).join(', ')})` };
-}
-
-// -- the target's topology ---------------------------------------------------
-
-interface Topology {
-  /** Deployment name → its ServiceAccount. */
-  serviceAccountOf: Map<string, string>;
-  /** Deployment name → its pod template labels. */
-  podLabelsOf: Map<string, Record<string, string>>;
-  /** Service name → its manifest. */
-  serviceOf: Map<string, Doc>;
-  policies: Doc[];
-}
-
-function topology(target: string, policies = policiesOf(target)): Topology {
-  const docs = k8sDocs(target);
-  const serviceAccountOf = new Map<string, string>();
-  const podLabelsOf = new Map<string, Record<string, string>>();
-  for (const d of docs.filter((x) => x.kind === 'Deployment' || x.kind === 'StatefulSet')) {
-    serviceAccountOf.set(d.metadata.name, d.spec.template.spec.serviceAccountName ?? 'default');
-    podLabelsOf.set(d.metadata.name, d.spec.template.metadata?.labels ?? {});
-  }
-  const serviceOf = new Map(docs.filter((x) => x.kind === 'Service').map((s) => [s.metadata.name as string, s]));
-  return { serviceAccountOf, podLabelsOf, serviceOf, policies };
-}
-
-/** Policies ztunnel enforces on the workload (selector, or namespace-wide). */
-function workloadPolicies(topo: Topology, deployment: string): Doc[] {
-  const labels = topo.podLabelsOf.get(deployment) ?? {};
-  return topo.policies.filter((p) => {
-    if (p.metadata.namespace !== NS || p.spec.targetRefs) return false;
-    const sel: Record<string, string> = p.spec.selector?.matchLabels ?? {};
-    return Object.entries(sel).every(([k, v]) => labels[k] === v);
-  });
-}
-
-/** Policies the waypoint enforces for traffic addressed to the Service. */
-function waypointPolicies(topo: Topology, service: string): Doc[] {
-  return topo.policies.filter((p) => p.metadata.namespace === NS
-    && (p.spec.targetRefs as Doc[] | undefined)?.some((r) => r.kind === 'Service' && r.name === service));
-}
-
-/** A concrete request path: each `:param` replaced by a value. */
-const concretePath = (path: string): string => path.replace(/:[A-Za-z0-9_]+/g, 'p4r4m');
-
 /** Every way the mesh refuses `caller` on `contract` in this topology ([] = reachable). */
 function meshGaps(topo: Topology, contract: Contract, caller: string): string[] {
-  const where = `${caller} -> ${contract.service} (${contract.id}: ${contract.method} ${contract.path})`;
-  const sa = topo.serviceAccountOf.get(caller);
-  if (!sa) return [`${where}: no Deployment named '${caller}' (add it to NON_MESH_CALLERS with a reason if it is not a mesh workload)`];
-  const svc = topo.serviceOf.get(contract.service);
-  if (!svc) return [`${where}: no Service named '${contract.service}'`];
-  const port = String(svc.spec.ports?.[0]?.targetPort ?? svc.spec.ports?.[0]?.port);
-  const base = { namespace: NS, method: contract.method, path: concretePath(contract.path), port };
-  const gaps: string[] = [];
-
-  const workload = workloadPolicies(topo, contract.service);
-  const direct = evaluate(workload, { ...base, principal: principalOf(sa) });
-  if (!direct.allowed) gaps.push(`${where}: workload layer refuses sa/${sa} — ${direct.why}`);
-
-  const waypoint = svc.metadata.labels?.[WAYPOINT_LABEL] as string | undefined;
-  if (waypoint) {
-    const wp = evaluate(waypointPolicies(topo, contract.service), { ...base, principal: principalOf(sa) });
-    if (!wp.allowed) gaps.push(`${where}: waypoint refuses sa/${sa} — ${wp.why}`);
-    const hop = evaluate(workload, { ...base, principal: principalOf(waypoint) });
-    if (!hop.allowed) gaps.push(`${where}: workload layer refuses the waypoint sa/${waypoint} — ${hop.why}`);
-  }
-  return gaps;
+  return meshGapsOf(topo, { ...contract, label: contract.id }, caller, ' (add it to NON_MESH_CALLERS with a reason if it is not a mesh workload)');
 }
 
 function allGaps(target: string, topo = topology(target)): string[] {
@@ -279,7 +141,7 @@ describe('the org\'s AI provider list and DECRYPTED key are admitted to their co
     const port = String(topo.serviceOf.get('platform')!.spec.ports[0].targetPort ?? topo.serviceOf.get('platform')!.spec.ports[0].port);
     const req = (c: Contract, sa: string): MeshRequest => ({ namespace: NS, method: c.method, path: concretePath(c.path), port, principal: principalOf(sa) });
     const admitted = (c: Contract) => [...topo.serviceAccountOf.entries()]
-      .filter(([, sa]) => evaluate(waypointPolicies(topo, 'platform'), req(c, sa)).allowed)
+      .filter(([, sa]) => evaluate(waypointPolicies(topo, 'platform'), req(c, sa), 'waypoint').allowed)
       .map(([name]) => name)
       .sort();
     for (const id of ['platform.orgAIKey', 'platform.orgAIAccess', 'platform.orgAISwitch']) {
@@ -322,6 +184,51 @@ describe('the evaluator catches what it is meant to (self-check against mutated 
     const gaps = newGaps(policies);
     expect(gaps.length).toBeGreaterThan(0);
     expect(gaps.every((g) => g.startsWith('billing -> platform') && g.includes('DENY platform-internal-offers'))).toBe(true);
+  });
+
+  // ztunnel cannot see HTTP (istio.io ambient l4-policy): it SKIPS an ALLOW
+  // rule naming a method or path (so it admits nobody), skips a DENY entry
+  // that is L7 only, and enforces only the L4 half of a mixed DENY entry.
+  describe('a selector (ztunnel) policy is judged at L4 only', () => {
+    const base: MeshRequest = { namespace: NS, method: 'GET', path: '/reports/x', port: '3000', principal: principalOf('ask-agent') };
+    const policy = (action: string, operation: Doc): Doc => ({
+      metadata: { name: `t-${action}`, namespace: NS },
+      spec: { selector: { matchLabels: { app: 'reporting' } }, action, rules: [{ from: [{ source: { principals: [principalOf('ask-agent')] } }], to: [{ operation }] }] },
+    });
+
+    it('an ALLOW rule naming a path admits nobody at the workload, everyone it names at the waypoint', () => {
+      const allow = policy('ALLOW', { ports: ['3000'], paths: ['/reports/*'] });
+      expect(evaluate([allow], base, 'workload').allowed).toBe(false);
+      expect(evaluate([allow], base, 'waypoint').allowed).toBe(true);
+    });
+
+    it('a DENY entry that is L7 only denies nothing at the workload', () => {
+      const deny = policy('DENY', { methods: ['POST'] });
+      expect(evaluate([deny], { ...base, method: 'POST' }, 'workload').allowed).toBe(true);
+      expect(evaluate([deny], { ...base, method: 'POST' }, 'waypoint').allowed).toBe(false);
+    });
+
+    it('a DENY entry mixing L4 and L7 denies on its L4 half alone at the workload', () => {
+      const deny = policy('DENY', { ports: ['3000'], paths: ['/never-called'] });
+      expect(evaluate([deny], base, 'workload').allowed).toBe(false);
+      expect(evaluate([deny], base, 'waypoint').allowed).toBe(true);
+    });
+  });
+
+  it('judges a Service by the workload it selects, not by a Deployment that shares its name', () => {
+    // rustfs-console fronts the rustfs pods: rustfs's ALLOW decides who reaches
+    // it. Looking up a Deployment named `rustfs-console` finds none, and with no
+    // labels no selector policy applies, so a vacuous "no ALLOW selects it" admits all.
+    const topo = topology(target);
+    const call = { service: 'rustfs-console', method: 'GET', path: '/', label: 't' };
+    expect(meshGapsOf(topo, call, 'plugin-quarantine-builder').join('\n')).toContain('workload layer refuses sa/plugin-quarantine-builder');
+    expect(meshGapsOf(topo, { ...call, service: 'no-such' }, 'plugin')).toEqual(['plugin -> no-such (t: GET /): no Service named \'no-such\'']);
+  });
+
+  it('refuses a policy action it does not model, rather than ignoring it', () => {
+    const custom: Doc = { metadata: { name: 't-custom', namespace: NS }, spec: { action: 'CUSTOM', provider: { name: 'x' }, rules: [{}] } };
+    const req: MeshRequest = { namespace: NS, method: 'GET', path: '/', port: '3000', principal: principalOf('ask-agent') };
+    expect(() => evaluate([custom], req, 'workload')).toThrow(/CUSTOM/);
   });
 
   it('matches Istio paths: exact, prefix, suffix, and nothing in the middle', () => {

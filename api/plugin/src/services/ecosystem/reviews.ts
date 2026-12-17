@@ -54,7 +54,7 @@ import { z } from 'zod';
 
 import { openReviewAdvisoryDraft } from './advisories.js';
 import { ecosystemAudit } from './audit.js';
-import { can, EcosystemError, type Caller } from './context.js';
+import { can, EcosystemError, lacking, type Caller } from './context.js';
 import { notifyReplied, notifyReviewHeld, notifyReviewPosted, notifySecurityReport } from './review-notify.js';
 import { replies, reports, reviewHistory, reviews, votes } from './reviews-store.js';
 import { refreshListingRating } from './stats.js';
@@ -541,9 +541,12 @@ async function replyTarget(caller: Caller, id: string) {
   const loaded = await loadReview(id);
   if (loaded.review.status !== 'published') throw new EcosystemError(ErrorCode.NOT_FOUND, 'Review not found.');
   const owner = loaded.publisher.ownerOrgId?.toLowerCase();
-  if (!owner || caller.orgId !== owner || !can(caller, 'publishers:manage')) {
+  // Two refusals: another org is not the publisher (no permission would help);
+  // the owner org without publishers:manage is a missing PERMISSION, named.
+  if (!owner || caller.orgId !== owner) {
     throw new EcosystemError(ErrorCode.INSUFFICIENT_PERMISSIONS, 'Only the publisher\'s managers can reply to its reviews.');
   }
+  if (!can(caller, 'publishers:manage')) throw lacking('publishers:manage', 'Replying to reviews needs publishers:manage.');
   return loaded;
 }
 

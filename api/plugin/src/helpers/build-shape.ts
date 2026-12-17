@@ -29,7 +29,7 @@ interface BuildShape {
 
 export type BuildShapeOutcome =
   | ({ ok: true } & BuildShape)
-  | { ok: false; error: string; reason: 'tier' | 'supply' };
+  | { ok: false; error: string; reason: 'tier' | 'supply'; buildSize: BuildSize };
 
 /**
  * Resolve a request's class and size against the org's tier and the deployment's
@@ -77,6 +77,7 @@ export function resolveBuildShape(
     return {
       ok: false,
       reason: 'tier',
+      buildSize,
       error: `buildSize=${buildSize} (${buildSizeLabel(buildSize)}) is not available on the ${gated} tier (available: ${allowed})`,
     };
   }
@@ -85,6 +86,7 @@ export function resolveBuildShape(
     return {
       ok: false,
       reason: 'supply',
+      buildSize,
       error: `buildSize=${buildSize} (${buildSizeLabel(buildSize)}) is not available on this deployment: `
         + `no build machine of that size is provisioned (${buildPoolEnvVar(buildSize)} is unset). `
         + 'Use the standard size, or ask your operator to provision one.',

@@ -1,6 +1,6 @@
 // GENERATED FROM docs/api-reference.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 9283bd0a02343db0b3379b51f5adab0f53aa67fa5de4c150e1a30c64b8b16002
+// SOURCE-SHA256: a072659af1b17bef767979ece268de59ed8b85a87a2e426e641439893af382f2
 // SPDX-License-Identifier: Apache-2.0
 import { Code } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -273,7 +273,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/pipelines/validate",
-              "Run every create-time check and write nothing (the CLI's create --dry-run, the console's automatic Check). 200 { valid, problems, warnings, normalized, slot, preview, diff?, deploys, deploysTag?, quota? } (a body that fails the schema or a name check answers just { valid: false, problems, warnings }); each problem/warning has a stage (schema, name, source, operations, template, contract, plugin, compliance, quota). Operations metadata the deploy would fail on (a bad schedule, KMS or SNS ARN, retention or variables) is an operations problem (details.code: PIPELINE_OPERATIONS_INVALID, details.key); an unknown notification event name, or an alarm or event setting with no topic, is an operations warning. A source that cannot deploy is a source problem (details.code: PIPELINE_SOURCE_INVALID, details.field) reported next to the contract and compliance problems; a token-less github source is a source warning (it reads the deploy account's github-token secret). A taken slot is slot.taken plus a name warning (details.code: PIPELINE_ALREADY_EXISTS, details.pipelineId, details.deleted). Every plugin reference create refuses (not installed, blocked by the consumption policy, an unmet contract, a BuildImage or self-pinned managed step, a warn/ignore failure behavior or a below-floor scan threshold on a security step) is a contract problem with create's per-step reasons (details.steps; details.code is FAILURE_BEHAVIOR_NOT_ALLOWED or SCAN_THRESHOLD_BELOW_FLOOR for the last two); a reference that resolves to nothing at all — which create allows, since a draft may name a plugin it is about to create — is a plugin problem (details.code: PLUGIN_RESOLUTION_FAILED, details.step, details.plugin, details.version), because the deploy would fail on it, so valid is false. Update mode, ?id=<pipelineId>: the body is an update (what PUT /pipelines/:id takes) and the answer is { valid, problems, warnings } with that update's own checks — the write checks with the pipeline's id (template, contract, plugin), what the update would refuse the caller (access: a public pipeline without pipelines:publish, details.code: INSUFFICIENT_PERMISSIONS; an Apply election for plugin security fixes the organization does not allow, PIPELINE_REMEDIATION_APPLY_NOT_ALLOWED) and its identity (name: PIPELINE_PROJECT_IMMUTABLE, PIPELINE_NAME_INVALID, PIPELINE_IDENTITY_FROZEN once registered); no slot, quota or compliance leg; 404 for a pipeline the caller's org does not hold. The Ask assistant attaches it to a pipeline edit draft as validation"
+              "Run every create-time check and write nothing (the CLI's create --dry-run, the console's automatic Check). 200 { valid, problems, warnings, normalized, slot, preview, diff?, deploys, deploysTag?, quota? } (a body that fails the schema or a name check answers just { valid: false, problems, warnings }); each problem/warning has a stage (schema, name, source, operations, template, contract, plugin, compliance, quota). Operations metadata the deploy would fail on (a bad schedule, KMS or SNS ARN, retention or variables) is an operations problem (details.code: PIPELINE_OPERATIONS_INVALID, details.key); an unknown notification event name, or an alarm or event setting with no topic, is an operations warning. A source that cannot deploy is a source problem (details.code: PIPELINE_SOURCE_INVALID, details.field) reported next to the contract and compliance problems; a token-less github source is a source warning (it reads the deploy account's github-token secret). A taken slot is slot.taken plus a name warning (details.code: PIPELINE_ALREADY_EXISTS, details.pipelineId, details.deleted). Every plugin reference create refuses (not installed, blocked by the consumption policy, an unmet contract, a BuildImage or self-pinned managed step, a warn/ignore failure behavior or a below-floor scan threshold on a security step) is a contract problem with create's per-step reasons (details.steps; details.code is FAILURE_BEHAVIOR_NOT_ALLOWED or SCAN_THRESHOLD_BELOW_FLOOR for the last two); a reference that resolves to nothing at all — which create allows, since a draft may name a plugin it is about to create — is a plugin problem (details.code: PLUGIN_RESOLUTION_FAILED, details.step, details.plugin, details.version), because the deploy would fail on it, so valid is false. Update mode, ?id=<pipelineId>: the body is an update (what PUT /pipelines/:id takes) and the answer is { valid, problems, warnings } with that update's own checks — the write checks with the pipeline's id (template, contract, plugin), what the update would refuse the caller (access: a public pipeline without pipelines:publish, details.code: INSUFFICIENT_PERMISSIONS with details.permission: pipelines:publish; an Apply election for plugin security fixes the organization does not allow, PIPELINE_REMEDIATION_APPLY_NOT_ALLOWED) and its identity (name: PIPELINE_PROJECT_IMMUTABLE, PIPELINE_NAME_INVALID, PIPELINE_IDENTITY_FROZEN once registered); no slot, quota or compliance leg; 404 for a pipeline the caller's org does not hold. The Ask assistant attaches it to a pipeline edit draft as validation"
             ],
             [
               "POST",
@@ -420,7 +420,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "GET",
               "/plugins",
-              "List plugins (filterable, paginated)"
+              "List plugins (filterable, paginated). name is a substring match; nameMatch=exact matches the whole name"
             ],
             [
               "GET",
@@ -536,8 +536,25 @@ export const apiReferenceTopic: HelpTopic = {
             ],
             [
               "GET",
-              "/plugins/plugin-usage",
-              "Counts pipelines (in caller's org) referencing each plugin: keyed by name for unqualified references and publisher/name for qualified ones"
+              "/plugins/plugin-usage[?name=&publisher=]",
+              "Counts pipelines (in caller's org) referencing each plugin (counts: keyed by name for unqualified references and publisher/name for qualified ones) and, per resolved version and image, how many declare and run it (versions). With name (and optional publisher: the resolved identity, none = the org's own plugin) it adds pipelines: [{ id, name, version, stepKeys }] — one entry per live pipeline and the version its config resolves to today, at most 50 — and truncated; another author's private pipeline is left out, as every pipeline read leaves it out. With name, versions covers that plugin only, and the name form also needs pipelines:read (a 403 names it). A repeated, empty or over-long value, or publisher without name, is 400"
+            ],
+            [
+              "GET",
+              "/plugins/pipelines/:pipelineId/security",
+              "One pipeline's plugin security: per step, the plugin version it runs, its scan state and grade, and open exposures with their triage; and the build image's release, scan and exposures (pipelines:read). 404 for a pipeline of another org, and for another author's private pipeline, as every pipeline read does (a superadmin sees it)"
+            ],
+            [
+              "GET",
+              "/plugins/pipelines/:pipelineId/exposures",
+              "The pipeline's open plugin-image exposures (pipelines:read); 404 as for /security"
+            ],
+            [
+              "POST",
+              "/plugins/pipelines/:pipelineId/exposures/:exposureId/triage",
+              "`{ action: 'accept' \\",
+              "'false_positive' \\",
+              "'reopen', reason?, acceptedUntil? } — accept (a reason and an ISO acceptedUntil required), mark false positive or reopen one exposure (pipelines:write; audited pipeline.vuln.accepted, pipeline.vuln.false_positive, pipeline.vuln.reopened); 404 as for /security`"
             ],
             [
               "GET",
@@ -1207,7 +1224,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/ask-agent",
-              "One JSON answer: { text, sources: [{ id, title?, url? }], incomplete? } (the docs it cited; incomplete: 'length' when the answer was cut at the output cap). Refusals as above. Audited ask.query"
+              "Body { query, history? } only (the how-to routes take no repoToken or context). One JSON answer, grounded on the product docs (the operator-only docs, such as environment variables and the staff runbooks, only for a superadmin): { text, sources: [{ id, title?, url? }], incomplete? } (the docs it cited; incomplete: 'length' when the answer was cut at the output cap). Refusals as above. Audited ask.query"
             ],
             [
               "POST",
@@ -1217,7 +1234,28 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/ask-agent/agent/stream",
-              "One agent turn as SSE: token, tool-call ({ toolName }), tool-error ({ toolName }: the tool threw; the turn goes on, the model is told only that the step failed and its bounded code — never the error's text — and the audit row's toolErrors names the tool and that code), sources (one event per docs lookup), proposal (one event per draft — a turn can draft several, and a declined one carries error; a draft pipeline, plugin or template, or a change, for the user to review, with its draftId — the agent writes nothing; the client applies a draft through the owning service; a pipeline change carries validation, the update Check POST /pipelines/validate?id= runs on exactly what Apply sends, and a pipeline drafted from a template carries the instantiate route's pluginWarnings), then done (with `incomplete: 'length'",
+              "Body { query, history?, repoToken?, context? }; `context: { page: 'pipeline' \\",
+              "'pipeline-run' \\",
+              "'plugin' \\",
+              "'template' \\",
+              "'installs' \\",
+              "'compliance' \\",
+              "'settings' \\",
+              "'billing' \\",
+              "'toolchain' \\",
+              "'audit' \\",
+              "'reports' \\",
+              "'plugin-build' \\",
+              "'notifications' \\",
+              "'publisher' \\",
+              "'deployments', entityId?: UUID } is the page the panel is on: told to the model as one line and never trusted for access (an unknown field in it is a 400). Each turn also gives the model the caller's role, plan, features and permissions from the verified token, and the instance's billing switch, or that it is unknown when platform's /config could not be read (never an email, name or id), and offers only the tools the caller can use, naming for each hidden tool the first permission, plan feature or service it needs. A tool that cannot read answers unavailable: { kind: 'forbidden' \\",
+              "'signed_out' \\",
+              "'not_found' \\",
+              "'plan' \\",
+              "'disabled' \\",
+              "'rate_limited' \\",
+              "'unreachable' \\",
+              "'error', permission?, feature?, retryAfterSec? } (signed_out: the peer rejected the caller's session with a 401, so the user should sign in again; not a missing permission). One agent turn as SSE: token, tool-call ({ toolName }), tool-error ({ toolName }: the tool threw; the turn goes on, the model is told only that the step failed and its bounded code — never the error's text — and the audit row's toolErrors names the tool and that code), sources (one event per docs lookup, explain_capability or explain_error call), proposal (one event per draft — a turn can draft several, and a declined one carries error; a draft pipeline, plugin or template, or a change, for the user to review, with its draftId — the agent writes nothing; the client applies a draft through the owning service; a pipeline change carries validation, the update Check POST /pipelines/validate?id= runs on exactly what Apply sends, and a pipeline drafted from a template carries the instantiate route's pluginWarnings), then done (with incomplete: 'length'",
               "'step-limit' when the answer was cut at the output cap or the turn ran out of steps while still calling tools) and [DONE]. list_pipelines and list_templates take optional name, project (pipelines) and keyword filters (≤ 128 characters), so a named item beyond the first page is found. A generating tool declines, before it claims or charges anything, when the turn has too little time left to finish a draft; a delegated draft's timeout is bounded by what is left of the turn, and a template draft gets the pipeline output cap (AI_MAX_OUTPUT_TOKENS). Tools run as the caller, with the caller's own token and permissions; what the model reads of one tool result is redacted and capped at 32,000 characters (marked truncated, with a prompt to narrow the query), and text other members wrote (a pipeline's description and keywords) is quoted as data. Each generating tool reserves its own aiCalls slot on top of the turn's, and a delegated draft is generated on the Platform model too (the turn names it; no key is ever forwarded). Refusals as above. Audited ask.agent.turn`"
             ],
             [

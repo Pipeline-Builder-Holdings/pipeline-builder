@@ -54,6 +54,8 @@ describe('refuseTeamBilling', () => {
     const { r, next } = await run({ organizationId: 'team-1', parentOrganizationId: 'root-1', rootOrganizationId: 'root-1' });
     expect(next).not.toHaveBeenCalled();
     expect(r.status).toHaveBeenCalledWith(403);
+    // Its own code: no permission lets a team change the account's billing.
+    expect(r.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'BILLING_MANAGED_BY_PARENT' }));
   });
 
   it('refuses a team org identified only by a foreign rootOrganizationId', async () => {

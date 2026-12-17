@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { sendSuccess, getPrimarySupportAlias, getAllSupportAliases, PLAN_TIERS, VALID_TIERS, type PlanTier } from '@pipeline-builder/api-core';
+import { sendSuccess, getPrimarySupportAlias, getAllSupportAliases, PLAN_TIERS, VALID_TIERS, type PlanTier, type ServiceFeatures } from '@pipeline-builder/api-core';
 import { Router } from 'express';
 import { config } from '../config/index.js';
 import { OAUTH_PROVIDER_NAMES } from '../types/oauth-provider.js';
@@ -57,7 +57,7 @@ router.get('/', (_req, res) => {
       email: config.email.enabled,
       // Social sign-in is available when ANY provider is configured.
       oauth: OAUTH_PROVIDER_NAMES.some((name) => config.oauth[name].enabled),
-    },
+    } satisfies ServiceFeatures,
     // Primary support alias (from SUPPORT_ALIASES) so the UI's compose "To"
     // field prefills the configured value instead of a hardcoded string.
     supportAlias: getPrimarySupportAlias(),

@@ -37,12 +37,15 @@ import {
   pickAllowed,
 } from '@pipeline-builder/api-core';
 import type { OrgSettingKey, OrgSettingPatch, OrgSettingSpec, OrgSettingSurface, OrgSettingValue } from '@pipeline-builder/api-core';
+import type { AskToolName } from '@pipeline-builder/api-core/ai-catalog';
 import { z } from 'zod';
 
 import type { DeclinedProposal, OrgSettingsProposal } from '../proposals.js';
 import { ASK_PROVENANCE, declined } from '../proposals.js';
-import type { AgentToolDeps } from '../tool-deps.js';
-import { asRecord, settle, unwrap } from '../tool-helpers.js';
+import type { AgentToolDeps, ToolMeta } from '../tool-deps.js';
+import { asRecord, settleRead, unwrap } from '../tool-helpers.js';
+import type { Unavailable } from '../tool-helpers.js';
+import { unavailableText } from './shapes.js';
 
 /** One allowlist row's declared domain, as a zod schema. */
 function schemaFor(spec: OrgSettingSpec): z.ZodTypeAny {
@@ -72,12 +75,21 @@ const SURFACE_READS: Record<OrgSettingSurface, { client: keyof Pick<AgentToolDep
   pluginSecurityNotifications: { client: 'plugin', path: '/plugins/security-notifications', envelope: 'preferences' },
 };
 
+/** Each proposable key's surface. */
+const SURFACE_OF: ReadonlyMap<OrgSettingKey, OrgSettingSurface> = new Map(ORG_SETTING_PROPOSAL_ALLOWLIST.map((spec) => [spec.key, spec.surface]));
+
 /** Only the surfaces the candidate actually touches are read. */
 function surfacesOf(keys: readonly OrgSettingKey[]): OrgSettingSurface[] {
   const out = new Set<OrgSettingSurface>();
   for (const spec of ORG_SETTING_PROPOSAL_ALLOWLIST) if (keys.includes(spec.key)) out.add(spec.surface);
   return [...out];
 }
+
+/** What each tool needs to be offered, and whose rows it reads (rule R5). */
+export const orgSettingsToolMeta = {
+  // A draft: offered without the permission to apply (see create.ts).
+  propose_org_settings: { scope: 'own-org' },
+} as const satisfies Partial<Record<AskToolName, ToolMeta>>;
 
 export function orgSettingsTools(deps: AgentToolDeps): ToolSet {
   const { orgId, onRefusedFields } = deps;
@@ -122,11 +134,16 @@ export function orgSettingsTools(deps: AgentToolDeps): ToolSet {
         // `compliance:read` still gets a usable diff for the half they can see.
         const reads = await Promise.all(surfacesOf(wanted).map(async (surface) => {
           const read = SURFACE_READS[surface];
-          const result = await settle(async () => unwrap<Record<string, unknown>>(await deps[read.client].get(read.path)));
+          const result = await settleRead(async () => unwrap<Record<string, unknown>>(await deps[read.client].get(read.path)));
           const row = result.ok ? asRecord(asRecord(result.value)[read.envelope] ?? result.value) : {};
-          return [surface, row] as const;
+          return { surface, row, unavailable: result.ok ? undefined : result.unavailable };
         }));
-        const rows = new Map<OrgSettingSurface, Record<string, unknown>>(reads);
+        const rows = new Map<OrgSettingSurface, Record<string, unknown>>(reads.map((r) => [r.surface, r.row]));
+        // Why each surface that failed could not be read (a 403 and an unreachable
+        // peer must not read the same), in our fixed wording (rule R2).
+        const failedReads = new Map<OrgSettingSurface, Unavailable>(
+          reads.flatMap((r) => (r.unavailable ? [[r.surface, r.unavailable] as const] : [])),
+        );
 
         const current: OrgSettingPatch = {};
         for (const spec of ORG_SETTING_PROPOSAL_ALLOWLIST) {
@@ -142,12 +159,19 @@ export function orgSettingsTools(deps: AgentToolDeps): ToolSet {
         const readable = wanted.filter((key) => current[key] !== undefined);
         const unreadable = wanted.filter((key) => current[key] === undefined);
         const proposedPatch: OrgSettingPatch = Object.fromEntries(readable.map((k) => [k, picked.allowed[k] as OrgSettingValue]));
+        const unreadableReasons: Record<string, string> = Object.fromEntries(unreadable.map((key) => {
+          const failed = failedReads.get(SURFACE_OF.get(key)!);
+          return [key, failed ? unavailableText(failed) : 'The current value is not set on its surface.'];
+        }));
+        const unreadableText = unreadable.map((key) => `${key} (${unreadableReasons[key]})`).join('; ');
 
         const settingChanges = diffOrgSettings(current, proposedPatch);
         if (settingChanges.length === 0) {
-          const why = unreadable.length === wanted.length
-            ? `Could not read the current value of: ${unreadable.join(', ')}. Nothing was proposed, because an edit with no verifiable baseline cannot be safely applied.`
-            : 'Those settings already have the requested values — nothing to change.';
+          const why = unreadable.length === 0
+            ? 'Those settings already have the requested values — nothing to change.'
+            : unreadable.length === wanted.length
+              ? `Could not read the current value of: ${unreadableText}. Nothing was proposed, because an edit with no verifiable baseline cannot be safely applied.`
+              : `Nothing readable would change, and the current value of the rest could not be read: ${unreadableText}. Nothing was proposed, because an edit with no verifiable baseline cannot be safely applied.`;
           return { ...declined('org-settings-edit', why), refusedFields };
         }
 
@@ -165,10 +189,11 @@ export function orgSettingsTools(deps: AgentToolDeps): ToolSet {
           refusedFields,
           invalidFields: [...picked.invalid],
           unreadableFields: unreadable,
+          unreadableReasons,
           description: reason,
           provenance: ASK_PROVENANCE,
         };
       },
     }),
-  };
+  } satisfies Record<keyof typeof orgSettingsToolMeta, unknown>;
 }

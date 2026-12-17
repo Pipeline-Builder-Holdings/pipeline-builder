@@ -11,6 +11,7 @@ import {
   CODEPIPELINE_MAX_ACTIONS_PER_STAGE, CODEPIPELINE_MAX_STAGES,
   PIPELINE_MAX_STAGES, PIPELINE_MAX_STEPS_PER_STAGE, stageNameError,
 } from '../types/pipeline-naming.js';
+import { PLUGIN_FAILURE_BEHAVIORS } from '../types/plugin-catalog.js';
 import { PIPELINE_REMEDIATION_ELECTIONS } from '../types/plugin-remediation.js';
 import { isReservedTagKey, RESERVED_TAG_KEYS, RESERVED_TAG_PREFIXES } from '../types/reserved-tags.js';
 
@@ -91,11 +92,36 @@ const STEP_NON_FIELDS: Record<string, string> = {
     + '`aws:cdk:pipelines:codebuildstep:commands` metadata key for a full override.',
 };
 
+/**
+ * The step fields the synth reads (pipeline-core `stepPlanInputs`), held to
+ * EXACTLY what it accepts, so a value it would refuse at synth is refused at
+ * create/update instead. A scalar is accepted (CodeBuild runs it as a string:
+ * `PORT: 8080` → `"8080"`); null means absent (a null env value is dropped).
+ * Shared by the synth step and every stage step.
+ */
+const StepScalarSchema = z.union([z.string(), z.number(), z.boolean()]);
+const StepCommandsSchema = z.array(StepScalarSchema).nullish();
+const StepCustomizationShape = {
+  preInstallCommands: StepCommandsSchema,
+  postInstallCommands: StepCommandsSchema,
+  preCommands: StepCommandsSchema,
+  postCommands: StepCommandsSchema,
+  env: z.record(z.string(), z.union([StepScalarSchema, z.null()])).nullish(),
+};
+
 const StageStepSchema = z.object({
   plugin: PluginOptionsSchema,
   metadata: z.record(z.string(), z.unknown()).optional(),
   network: z.record(z.string(), z.unknown()).optional(),
   position: z.enum(['pre', 'post']).optional(),
+  ...StepCustomizationShape,
+  /** Minutes: a number, or a string that reads as one (`stepPlanInputs` trims and converts it; `''` is absent). */
+  timeout: z.union([
+    z.number().nonnegative('timeout must be a number of minutes, 0 or more').finite(),
+    // Blank is no timeout; otherwise minutes, 0 or more, as the synth reads it (CodeBuild's 5..2160 range is checked at synth).
+    z.string().refine((v) => v.trim() === '' || (Number.isFinite(Number(v.trim())) && Number(v.trim()) >= 0), 'timeout must be a number of minutes, 0 or more'),
+  ]).nullish(),
+  failureBehavior: z.enum(PLUGIN_FAILURE_BEHAVIORS).nullish(),
 }).passthrough().superRefine((step, ctx) => {
   for (const [key, message] of Object.entries(STEP_NON_FIELDS)) {
     if (key in (step as Record<string, unknown>)) {
@@ -333,6 +359,7 @@ const BuilderPropsSchema = z.object({
   synth: z.object({
     source: z.record(z.string(), z.unknown()).optional(),
     plugin: PluginOptionsSchema,
+    ...StepCustomizationShape,
   }).passthrough(),
   stages: z.array(StageSchema).max(PIPELINE_MAX_STAGES, {
     message: `A pipeline may have at most ${PIPELINE_MAX_STAGES} stages: CodePipeline allows ${CODEPIPELINE_MAX_STAGES}, and the builder adds its own Source, Build, UpdatePipeline and Assets stages`,

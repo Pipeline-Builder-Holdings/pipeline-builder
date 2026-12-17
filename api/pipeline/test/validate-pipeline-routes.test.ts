@@ -222,7 +222,12 @@ describe('POST /pipelines/validate?id= (update mode)', () => {
     mockFindById.mockResolvedValue({ ...EXISTING, visibility: 'public', createdBy: 'u-1' });
     const { data } = await validateUpdate({ description: 'x' }, { permissions: ['pipelines:write'] });
     expect(data.valid).toBe(false);
-    expect(data.problems).toEqual([expect.objectContaining({ stage: 'access', details: { code: 'INSUFFICIENT_PERMISSIONS' } })]);
+    // Names the missing permission the DENIALS way, as PUT's 403 does, so Ask can say which one.
+    expect(data.problems).toEqual([expect.objectContaining({
+      stage: 'access',
+      message: expect.stringContaining('Missing required permission: pipelines:publish'),
+      details: { code: 'INSUFFICIENT_PERMISSIONS', permission: 'pipelines:publish', permissions: ['pipelines:publish'] },
+    })]);
     const allowed = await validateUpdate({ description: 'x' }, { permissions: ['pipelines:write', 'pipelines:publish'] });
     expect(allowed.data.valid).toBe(true);
   });

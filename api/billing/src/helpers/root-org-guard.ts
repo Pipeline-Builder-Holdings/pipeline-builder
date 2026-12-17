@@ -56,7 +56,7 @@ export async function refuseTeamBilling(req: Request, res: Response, next: NextF
     sendError(
       res, 403,
       'Billing is managed by the parent organization. Switch to the account\'s root organization to change the subscription.',
-      ErrorCode.INSUFFICIENT_PERMISSIONS,
+      ErrorCode.BILLING_MANAGED_BY_PARENT,
     );
     return;
   }

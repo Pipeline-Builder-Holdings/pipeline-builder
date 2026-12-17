@@ -52,15 +52,13 @@ jest.unstable_mockModule('../src/core/metadata-builder.js', () => ({
   metadataForCodeBuildStep: jest.fn(() => ({})),
   metadataForShellStep: jest.fn(() => ({})),
   metadataForBuildEnvironment: jest.fn(() => ({})),
-  networkConfigFromMetadata: jest.fn(() => undefined),
-  asInt: jest.fn(),
 }));
 jest.unstable_mockModule('../src/core/network.js', () => ({
   resolveNetwork: jest.fn(() => ({})),
 }));
 
 const { merge, replaceNonAlphanumeric, extractMetadataEnv } = await import('../src/core/metadata-helpers.js');
-const { createCodeBuildStep, resolvePluginImage, getComputeType, stepOutputDirectory } = await import('../src/core/pipeline-helpers.js');
+const { createCodeBuildStep, resolvePluginImage, getComputeType } = await import('../src/core/pipeline-helpers.js');
 
 describe('merge', () => {
   it('should merge multiple metadata objects', () => {
@@ -268,10 +266,6 @@ describe('createCodeBuildStep — env var precedence', () => {
 
 describe('createCodeBuildStep — metadata buildEnvironment.environmentVariables', () => {
   it('REGRESSION: merges into the step env instead of wiping its secrets and plugin env', async () => {
-    const { metadataForBuildEnvironment } = await import('../src/core/metadata-builder.js');
-    (metadataForBuildEnvironment as jest.Mock).mockReturnValueOnce({
-      environmentVariables: { EXTRA: { value: 'x' }, SONAR_TOKEN: { value: 'hijack' } },
-    });
     mockCodeBuildStep.mockClear();
     createCodeBuildStep({
       id: 'step',
@@ -286,7 +280,7 @@ describe('createCodeBuildStep — metadata buildEnvironment.environmentVariables
         env: { PLUGIN_VAR: 'p' },
         secrets: [{ name: 'SONAR_TOKEN', required: true }],
       },
-      metadata: {},
+      metadata: { 'aws:cdk:codebuild:buildenvironment:environmentvariables': { EXTRA: { value: 'x' }, SONAR_TOKEN: { value: 'hijack' } } },
       scope: undefined,
       defaultBuildImage: 'default-image',
       pipelineScope: { pipeline: {} },
@@ -369,7 +363,7 @@ describe('createCodeBuildStep — ShellStep plugins that need Secrets Manager en
     const { metadataForCodeBuildStep } = await import('../src/core/metadata-builder.js');
     (metadataForCodeBuildStep as jest.Mock).mockReturnValue({ rolePolicyStatements: ['stmt'] });
     try {
-      build(shellPlugin());
+      build(shellPlugin(), { metadata: { 'aws:cdk:pipelines:codebuildstep:rolepolicystatements': ['stmt'] } });
       expect(mockShellStep).not.toHaveBeenCalled();
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       expect((mockCodeBuildStep.mock.calls[0]![1] as any).rolePolicyStatements).toEqual(['stmt']);
@@ -403,14 +397,12 @@ describe('CodeBuild timeout bounds', () => {
   });
 
   it.each([1, 99999])('refuses a metadata timeout of %i minutes at synth', async (minutes) => {
-    const { metadataForCodeBuildStep, asInt } = await import('../src/core/metadata-builder.js');
+    const { metadataForCodeBuildStep } = await import('../src/core/metadata-builder.js');
     (metadataForCodeBuildStep as jest.Mock).mockReturnValue({ timeout: minutes });
-    (asInt as jest.Mock).mockImplementation((v: unknown) => v as number);
     try {
       expect(() => buildWith({})).toThrow(/between 5 and 2160/);
     } finally {
       (metadataForCodeBuildStep as jest.Mock).mockReturnValue({});
-      (asInt as jest.Mock).mockReset();
     }
   });
 
@@ -437,7 +429,7 @@ describe('codebuildstep:env metadata', () => {
       createCodeBuildStep({
         id: 'step',
         plugin: { name: 'p', version: '1.0.0', pluginType: 'CodeBuildStep', buildType: 'metadata_only', commands: ['echo'], metadata: {}, env: {}, secrets: [], computeType: 'SMALL' },
-        metadata: {},
+        metadata: { 'aws:cdk:pipelines:codebuildstep:env': env },
         scope: undefined,
         defaultBuildImage: 'default-image',
         pipelineScope: { pipeline: {} },
@@ -622,22 +614,6 @@ describe('resolvePluginImage — guard rails', () => {
 
   it('skips without an orgId (the Basic-auth secret is per org)', () => {
     expect(resolvePluginImage(scope, base, undefined)).toBeUndefined();
-  });
-});
-
-describe('stepOutputDirectory — the CodeBuild artifact base-directory', () => {
-  it('turns a glob into the workspace root', () => {
-    expect(stepOutputDirectory('**/*')).toBe('.');
-    expect(stepOutputDirectory('build/*')).toBe('.');
-    expect(stepOutputDirectory('out?')).toBe('.');
-  });
-
-  it('keeps a plain directory and passes "no directory" through', () => {
-    expect(stepOutputDirectory('trivy-reports')).toBe('trivy-reports');
-    expect(stepOutputDirectory('.')).toBe('.');
-    expect(stepOutputDirectory(null)).toBeUndefined();
-    expect(stepOutputDirectory(undefined)).toBeUndefined();
-    expect(stepOutputDirectory('')).toBeUndefined();
   });
 });
 

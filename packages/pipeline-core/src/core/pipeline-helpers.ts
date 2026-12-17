@@ -9,65 +9,25 @@ import { Secret } from 'aws-cdk-lib/aws-secretsmanager';
 import { CodeBuildStep, ManualApprovalStep, ShellStep } from 'aws-cdk-lib/pipelines';
 import type { Construct } from 'constructs';
 import { type ArtifactKey } from './artifact-manager.js';
-import { asInt, metadataForShellStep, metadataForCodeBuildStep, metadataForBuildEnvironment, networkConfigFromMetadata } from './metadata-builder.js';
-import { STEP_BOOTSTRAP_CMD, extractMetadataEnv, isTrue, merge, wrapCommandsForExemption, wrapCommandsForFailureBehavior, type StepExemptionGate } from './metadata-helpers.js';
+import { metadataForShellStep, metadataForCodeBuildStep, metadataForBuildEnvironment } from './metadata-builder.js';
+import { asInt, metadataObject, networkConfigFromMetadata } from './metadata-config.js';
+import { isTrue, merge } from './metadata-helpers.js';
 import { resolveNetwork } from './network.js';
-import { PluginType, ComputeType, type MetaDataType } from './pipeline-types.js';
+import { PluginType, ComputeType } from './pipeline-types.js';
 import { pluginArtifactAlias } from './plugin-contract.js';
 import type { ResolvedPlugin } from './plugin-lookup-envelope.js';
 import { SECURITY_REPORT_KEY_ENV, SECURITY_REPORT_SECRET_LEAF, SECURITY_REPORT_UPLOAD_ENV } from './security-reports.js';
 import { CURATED_SELF_MUTATION_IMAGE } from './self-mutation.js';
 import { PLUGIN_IMAGE_REPOSITORY_RE } from './step-manifest.js';
+import {
+  buildStepCommands, buildStepEnv, metadataDoorEnv, metadataEnvDoors, PLATFORM_IMAGE_NAMESPACE_ENV, PLATFORM_IMAGE_REGISTRY_ENV, PLATFORM_REGISTRY_SECRET_ENV,
+  requiredStepSecrets, shellStepPromotion, STEP_ACTION_ENV, stepOutputDirectory, stepUploadsReports,
+} from './step-plan.js';
 import { Config, CoreConstants } from '../config/app-config.js';
-import type { CodeBuildStepOptions, StepCustomization } from '../pipeline/step-types.js';
+import type { CodeBuildStepOptions } from '../pipeline/step-types.js';
 import { resolvePluginTemplates } from '../template/plugin-resolver.js';
 
 const log = createLogger('pipeline-helpers');
-
-/**
- * Build environment variables from plugin config, merged metadata, and custom env.
- *
- * Merge order (last wins):
- *   1. plugin.env — plugin default env vars (lowest priority)
- *   2. non-namespaced metadata keys — e.g. PYTHON_VERSION, WORKDIR
- *   3. customEnv — per-step custom env vars (highest priority)
- */
-function buildEnv(plugin: ResolvedPlugin, metadata: MetaDataType, customEnv?: Record<string, string>): Record<string, string> {
-  return {
-    ...(plugin.env ?? {}),
-    ...extractMetadataEnv(metadata),
-    ...(customEnv ?? {}),
-  };
-}
-
-/**
- * Build bootstrap-prefixed install and build commands from plugin config.
- * Each command list is prepended with a WORKDIR bootstrap that defaults to './'.
- * When custom commands are provided, they are injected before/after the plugin's commands.
- * Build commands are optionally wrapped by failureBehavior logic.
- */
-function buildCommands(
-  plugin: ResolvedPlugin, custom?: StepCustomization, failureBehavior?: 'fail' | 'warn' | 'ignore', exemption?: StepExemptionGate,
-): { installCommands: string[]; commands: string[] } {
-  const userCommands = [
-    ...(custom?.preCommands ?? []),
-    ...(plugin.commands?.length ? plugin.commands : []),
-    ...(custom?.postCommands ?? []),
-  ];
-
-  return {
-    installCommands: [
-      STEP_BOOTSTRAP_CMD,
-      ...(custom?.preInstallCommands ?? []),
-      ...(plugin.installCommands ?? []),
-      ...(custom?.postInstallCommands ?? []),
-    ],
-    commands: [
-      STEP_BOOTSTRAP_CMD,
-      ...(exemption ? wrapCommandsForExemption(userCommands, exemption) : wrapCommandsForFailureBehavior(userCommands, failureBehavior)),
-    ],
-  };
-}
 
 /**
  * Convert a plain env record to CodeBuild's environmentVariables format (PLAINTEXT).
@@ -362,11 +322,6 @@ export function resolveDefaultBuildImage(scope: Construct, orgId: string | undef
   return image as IBuildImage;
 }
 
-/** Build-env names for the platform image registry an app image is pushed to (docker-build `REGISTRY_TYPE=platform`). */
-export const PLATFORM_IMAGE_REGISTRY_ENV = 'PB_IMAGE_REGISTRY';
-export const PLATFORM_IMAGE_NAMESPACE_ENV = 'PB_IMAGE_NAMESPACE';
-export const PLATFORM_REGISTRY_SECRET_ENV = 'PB_REGISTRY_SECRET_NAME';
-
 /**
  * Where a step pushes the org's own app images: the platform image registry's
  * EXTERNAL host (the one CodeBuild already pulls plugin images from), the org's
@@ -376,7 +331,7 @@ export const PLATFORM_REGISTRY_SECRET_ENV = 'PB_REGISTRY_SECRET_NAME';
  * with it. Null when the registry config is not loaded or names no host, the
  * same state in which no plugin image can be pinned either.
  */
-export function platformImageRegistryEnv(orgId: string): Record<string, string> | null {
+export function platformImageRegistryEnv(orgId: string): Record<typeof PLATFORM_IMAGE_REGISTRY_ENV | typeof PLATFORM_IMAGE_NAMESPACE_ENV | typeof PLATFORM_REGISTRY_SECRET_ENV, string> | null {
   let registry;
   try {
     registry = Config.get('registry');
@@ -399,20 +354,6 @@ export function platformImageRegistryEnv(orgId: string): Record<string, string> 
  * `fromDockerRegistry` would set SERVICE_ROLE, which CFN rejects for a curated image).
  */
 export const curatedSelfMutationImage = (): IBuildImage => LinuxBuildImage.fromCodeBuildImageId(CURATED_SELF_MUTATION_IMAGE);
-
-/**
- * The directory a step uploads as its output artifact. CodeBuild reads it as the
- * artifact `base-directory`, where a glob (`**\/*`, the language plugins' old
- * "everything") must match a SUBDIRECTORY: a project with every file at the repository
- * root has none, so the step failed in UPLOAD_ARTIFACTS after a successful build
- * ("no matching base directory path found"). A glob means "the whole workspace", so it
- * becomes `.`, which always exists. Normalized here, not in the plugin specs: published
- * plugin versions are immutable, and artifact keys carry the declared directory.
- */
-export function stepOutputDirectory(dir: string | null | undefined): string | undefined {
-  if (!dir) return undefined;
-  return /[*?[]/.test(dir) ? '.' : dir;
-}
 
 /**
  * Create a CodeBuild step or Shell step based on plugin configuration.
@@ -464,7 +405,7 @@ export function createCodeBuildStep(options: CodeBuildStepOptions): ShellStep | 
   log.debug('[CreateCodeBuildStep] Building step with merged metadata');
 
   // Warn about required secrets without orgId (can't resolve)
-  const requiredSecrets = plugin.secrets?.filter(s => s.required) ?? [];
+  const requiredSecrets = requiredStepSecrets(plugin);
   if (requiredSecrets.length > 0 && !orgId) {
     log.warn(
       `Plugin "${plugin.name}" declares ${requiredSecrets.length} required secret(s) but no orgId is available. ` +
@@ -484,12 +425,12 @@ export function createCodeBuildStep(options: CodeBuildStepOptions): ShellStep | 
     ? toSecretEnvVars(requiredSecrets, orgId)
     : {};
 
-  const env = buildEnv(plugin, merged, customEnv);
+  const env = buildStepEnv(plugin, merged, customEnv);
 
   // Security-report upload (opt-in): inject the org's reporting:ingest-scoped
   // key — never the full platform credential — as a SECRETS_MANAGER variable.
   // CDK grants the step role read on exactly that secret. See core/security-reports.ts.
-  const reportUpload = env[SECURITY_REPORT_UPLOAD_ENV] === 'true';
+  const reportUpload = stepUploadsReports(env);
   if (reportUpload && !orgId) {
     log.warn(`Step "${id}" sets ${SECURITY_REPORT_UPLOAD_ENV}=true but no orgId is available — the upload key cannot be injected and the upload will fail.`);
   }
@@ -504,17 +445,12 @@ export function createCodeBuildStep(options: CodeBuildStepOptions): ShellStep | 
 
   // CodePipeline resolved variables — must be in CodeBuildStep.env (action-level),
   // not buildEnvironment.environmentVariables (project-level)
-  const actionEnv: Record<string, string> = {
-    PIPELINE_EXECUTION_ID: '#{codepipeline.PipelineExecutionId}',
-  };
+  const actionEnv: Record<string, string> = { ...STEP_ACTION_ENV };
 
   const outputDir = stepOutputDirectory(plugin.primaryOutputDirectory);
-  const ensureOutputDir = (outputDir && outputDir !== '.')
-    ? [`mkdir -p "${outputDir}" && touch "${outputDir}/.gitkeep"`]
-    : [];
 
-  const { installCommands, commands } = buildCommands(plugin, {
-    preInstallCommands: [...ensureOutputDir, ...(preInstallCommands ?? [])],
+  const { installCommands, commands } = buildStepCommands(plugin, {
+    preInstallCommands,
     postInstallCommands,
     preCommands,
     postCommands,
@@ -582,27 +518,24 @@ export function createCodeBuildStep(options: CodeBuildStepOptions): ShellStep | 
   };
 
   // `codebuildstep:*` metadata is applied only on the CodeBuildStep path (a
-  // ShellStep reads the `shellstep:*` namespace) — read once, used by the
-  // promotion check and the CodeBuildStep below.
+  // ShellStep reads the `shellstep:*` namespace); the promotion check reads the
+  // same keys through step-plan.
   const codeBuildStepMeta = metadataForCodeBuildStep(merged);
 
   if (plugin.pluginType === PluginType.SHELL_STEP) {
-    const codeBuildMetaKeys = Object.keys(codeBuildStepMeta);
-    const promoteFor = [
-      pluginBuildImage && 'the plugin image is actually used',
-      (Object.keys(secretEnvVars).length > 0 || Object.keys(reportKeyEnvVar).length > 0) && 'its Secrets Manager env vars are injected',
-      timeout && 'its timeout applies',
-      resolvedNetwork && 'it runs in its network',
-      Object.keys(rawMetaBuildEnv).length > 0 && 'its build-environment metadata applies',
-      codeBuildMetaKeys.length > 0 && `its CodeBuildStep metadata (${codeBuildMetaKeys.join(', ')}) applies`,
-    ].filter((reason): reason is string => typeof reason === 'string');
+    const promoteFor = shellStepPromotion({ plugin, metadata, env: customEnv, timeout, network, orgId: orgId ?? null, pluginImage: !!pluginBuildImage });
     if (promoteFor.length === 0) {
+      // Metadata `shellstep:env` MERGES between the plan env and the action env:
+      // spread whole (with the rest of the shellstep props) it REPLACED the env,
+      // dropping the plugin's and step's variables and PIPELINE_EXECUTION_ID.
+      const { env: _metaShellEnv, ...metaShellProps } = metadataForShellStep(merged);
+      const doorEnv = plainEnv(metadataDoorEnv(metadataEnvDoors(merged, 'shell', id), 'action'));
       return register(new ShellStep(id, {
         ...programmatic,
         ...(additionalInputs && { additionalInputs }),
-        env: { ...env, ...actionEnv },
+        env: { ...env, ...doorEnv, ...actionEnv },
         primaryOutputDirectory: outputDir ?? undefined,
-        ...metadataForShellStep(merged),
+        ...metaShellProps,
       }));
     }
     log.debug(`[CreateCodeBuildStep] SHELL_STEP plugin "${plugin.name}" promoted to CodeBuildStep so ${promoteFor.join(', ')}`);
@@ -632,7 +565,7 @@ export function createCodeBuildStep(options: CodeBuildStepOptions): ShellStep | 
     partialBuildSpec: metaPartialBuildSpec,
     cache: metaCache,
     buildEnvironment: metaStepBuildEnv,
-    env: metaStepEnv,
+    env: _metaStepEnv,
     ...metaStepProps
   } = codeBuildStepMeta;
   const stepTimeout = metaTimeout !== undefined
@@ -647,12 +580,17 @@ export function createCodeBuildStep(options: CodeBuildStepOptions): ShellStep | 
   // step's image, compute type, every plugin/metadata env var AND the injected
   // SECRETS_MANAGER secrets and report key. A metadata computeType is
   // normalized through getComputeType (a friendly "LARGE" reaching CodeBuild
-  // verbatim fails with "Invalid compute type provided"). Secrets go last so
-  // metadata cannot redirect them.
-  const stepBuildEnvOverride = normalizeBuildEnvironment(toObject(metaStepBuildEnv, 'buildEnvironment', id) ?? {}, '(aws:cdk:pipelines:codebuildstep:buildenvironment)', id);
+  // verbatim fails with "Invalid compute type provided"). Their env variables
+  // (and `codebuildstep:env`'s) are read by step-plan's `metadataEnvDoors`, the
+  // same read that explains the step: project env under the secrets, so
+  // metadata cannot redirect them; action env over everything but the action env.
+  const stepBuildEnvOverride = normalizeBuildEnvironment(metadataObject(metaStepBuildEnv, 'buildEnvironment', id) ?? {}, '(aws:cdk:pipelines:codebuildstep:buildenvironment)', id);
   const keyBuildEnvOverride = normalizeBuildEnvironment(rawMetaBuildEnv as Record<string, unknown>, '(aws:cdk:codebuild:buildenvironment:buildimage)', id);
-  const { environmentVariables: stepMetaEnvVars, ...stepMetaBuildEnv } = stepBuildEnvOverride;
-  const { environmentVariables: keyMetaEnvVars, ...keyMetaBuildEnv } = keyBuildEnvOverride;
+  const { environmentVariables: _stepMetaEnvVars, ...stepMetaBuildEnv } = stepBuildEnvOverride;
+  const { environmentVariables: _keyMetaEnvVars, ...keyMetaBuildEnv } = keyBuildEnvOverride;
+  const doors = metadataEnvDoors(merged, 'codebuild', id);
+  const projectDoorEnv = metadataDoorEnv(doors, 'project') as Record<string, never>;
+  const actionDoorEnv = plainEnv(metadataDoorEnv(doors, 'action'));
 
   const step = new CodeBuildStep(id, {
     ...programmatic,
@@ -662,7 +600,7 @@ export function createCodeBuildStep(options: CodeBuildStepOptions): ShellStep | 
     ...(cache && { cache }),
     // A metadata `env` MERGES under the action env: spread whole it replaced it,
     // dropping PIPELINE_EXECUTION_ID.
-    env: { ...(toObject(metaStepEnv, 'env', id) as Record<string, string> | undefined), ...actionEnv },
+    env: { ...actionDoorEnv, ...actionEnv },
     primaryOutputDirectory: outputDir ?? undefined,
     // Pin the buildspec shell to POSIX /bin/sh so execution is identical to
     // CodeBuild's default and portable across minimal base images (no bash
@@ -678,8 +616,7 @@ export function createCodeBuildStep(options: CodeBuildStepOptions): ShellStep | 
       ...keyMetaBuildEnv,
       environmentVariables: {
         ...toCodeBuildEnvVars(env),
-        ...(stepMetaEnvVars as Record<string, never> | undefined),
-        ...(keyMetaEnvVars as Record<string, never> | undefined),
+        ...projectDoorEnv,
         ...secretEnvVars,
         ...reportKeyEnvVar,
       },
@@ -690,25 +627,13 @@ export function createCodeBuildStep(options: CodeBuildStepOptions): ShellStep | 
   return register(step);
 }
 
+/** Action env is plaintext: a metadata door's variables by value. */
+function plainEnv(vars: Record<string, { value: string }>): Record<string, string> {
+  return Object.fromEntries(Object.entries(vars).map(([name, v]) => [name, v.value]));
+}
+
 /** The shell every CodeBuildStep's buildspec pins (see createCodeBuildStep). */
 const STEP_SHELL = '/bin/sh';
-
-/** A metadata value that may be a JSON object or a JSON string of one; undefined when absent. */
-function toObject(raw: unknown, key: string, stepId: string): Record<string, unknown> | undefined {
-  if (raw === undefined || raw === null || raw === '') return undefined;
-  let value = raw;
-  if (typeof raw === 'string') {
-    try {
-      value = JSON.parse(raw);
-    } catch {
-      throw new Error(`Step "${stepId}": metadata ${key} must be a JSON object, got ${JSON.stringify(raw)}`);
-    }
-  }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error(`Step "${stepId}": metadata ${key} must be a JSON object`);
-  }
-  return value as Record<string, unknown>;
-}
 
 /** Metadata `timeout` (minutes, number or numeric string; or a Duration) → Duration. */
 function toTimeout(raw: unknown, stepId: string): Duration {
@@ -743,7 +668,7 @@ function toPartialBuildSpec(raw: unknown, stepId: string): BuildSpec {
   const shellOnly = { env: { shell: STEP_SHELL } };
   if (raw === undefined) return BuildSpec.fromObject(shellOnly);
   if (raw instanceof BuildSpec) return BuildSpec.fromObject(mergeBuildSpecObjects(shellOnly, specObject(raw, stepId)));
-  const obj = toObject(raw, 'partialBuildSpec', stepId)!;
+  const obj = metadataObject(raw, 'partialBuildSpec', stepId)!;
   return BuildSpec.fromObject(mergeBuildSpecObjects(shellOnly, obj));
 }
 
@@ -770,7 +695,7 @@ function mergeBuildSpecObjects(base: Record<string, unknown>, over: Record<strin
  */
 function toCache(scope: Construct, uniqueId: CodeBuildStepOptions['uniqueId'], raw: unknown, stepId: string): Cache {
   if (raw instanceof Cache) return raw;
-  const obj = toObject(raw, 'cache', stepId)!;
+  const obj = metadataObject(raw, 'cache', stepId)!;
   const type = typeof obj.type === 'string' ? obj.type.toLowerCase() : undefined;
   if (type === 'local') {
     const allowed = Object.values(LocalCacheMode) as string[];

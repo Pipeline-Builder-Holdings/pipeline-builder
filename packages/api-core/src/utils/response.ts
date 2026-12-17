@@ -6,8 +6,10 @@ import { createLogger } from './logger.js';
 import { emitCounter } from './metric-emitter.js';
 import { listPage } from './params.js';
 import { REDACTED } from './sensitive-patterns.js';
+import { PermissionDeniedError } from '../errors/app-errors.js';
 import { isValidQuotaType, QUOTA_TYPE_LABELS, QUOTA_UPGRADE_PATH, type QuotaInfo } from '../types/common.js';
 import { ErrorCode } from '../types/error-codes.js';
+import type { Permission } from '../types/permissions.js';
 
 const logger = createLogger('response');
 
@@ -413,6 +415,23 @@ export function sendBadRequest(
   code: ErrorCode | string = ErrorCode.VALIDATION_ERROR,
 ): void {
   sendError(res, 400, message, code);
+}
+
+/**
+ * Send a 403 for a missing PERMISSION in the gates' shape — what
+ * {@link PermissionDeniedError} carries: `INSUFFICIENT_PERMISSIONS`, the
+ * standard "Missing required permission: …" sentence (after `why`, when given)
+ * and `details: { permission, permissions }`. For a refusal decided inside a
+ * handler; a route gate answers the same way on its own.
+ */
+export function sendPermissionDenied(
+  res: Response,
+  missing: readonly Permission[],
+  why?: string,
+  mode: 'or' | 'and' = 'or',
+): void {
+  const err = new PermissionDeniedError(missing, why, mode);
+  sendError(res, err.statusCode, err.message, err.code, err.details);
 }
 
 /** Send a 500 internal error response. */

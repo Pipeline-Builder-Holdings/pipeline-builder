@@ -9,18 +9,23 @@
  * asking, and every response is safe for a shared CDN cache. Reads go through
  * the view-only `ecosystem_public_reader` pool (pipeline-data public-reader.ts),
  * which can see the `public_*` views and nothing else; the only app-db write is
- * the anonymous zero-result search log.
+ * the anonymous zero-result search log (skipped for the ask agent's verified
+ * on-behalf reads, so a tool read never writes).
  *
  * Off (`PUBLIC_DIRECTORY_ENABLED=false`, or no reader password) → every route
  * answers 404, which the frontend renders as "directory not available".
  *
- * Rate limited per TRUSTED client IP. Server-rendered directory pages call
+ * Rate limited per TRUSTED client IP (an Ask read: per its verified user's
+ * org, see ON_BEHALF_READERS). Server-rendered directory pages call
  * this API from the frontend server, so they share its bucket — hence the
  * configurable, fairly generous default; the pages' CDN caching absorbs most of
  * that traffic.
  */
 
-import { attachmentDisposition, DIRECTORY_SORTS, ErrorCode, PUBLISHER_TIERS, REVIEW_SORTS, sendBadRequest, sendError, sendSuccess } from '@pipeline-builder/api-core';
+import {
+  attachmentDisposition, DIRECTORY_SORTS, ErrorCode, onBehalfUserOf, PUBLISHER_TIERS, resolveOnBehalfUser, REVIEW_SORTS,
+  sendBadRequest, sendError, sendSuccess,
+} from '@pipeline-builder/api-core';
 import { rateLimitByOrg, withRoute } from '@pipeline-builder/api-server';
 import { Config } from '@pipeline-builder/pipeline-core';
 import {
@@ -104,6 +109,17 @@ function logSearchMiss(q: string, category: string | undefined): void {
     .catch(() => { /* analytics only */ });
 }
 
+/**
+ * Services whose verified on-behalf reads count as their user here: the ask
+ * agent reading the catalog AS a signed-in user (the user's bearer plus its
+ * signed marker for that same user and org; api-core `resolveOnBehalfUser`,
+ * requireAuth's own verification including revocation). Such a read gets its
+ * org's rate-limit bucket, and its zero-result search is a tool read, not
+ * "what people look for", so it is not logged. Anything less is an ordinary
+ * anonymous request. Nothing is set on `req.user`: the routes stay anonymous.
+ */
+const ON_BEHALF_READERS = ['ask-agent'] as const;
+
 function notFound(res: Response): void {
   sendError(res, 404, 'Not found', ErrorCode.NOT_FOUND);
 }
@@ -133,6 +149,9 @@ export function createPublicDirectoryRoutes(): Router {
     res.setHeader('Vary', 'Accept-Encoding');
     next();
   });
+  // Verified once, before the limiter: an Ask read is bucketed by its user's org,
+  // not the ask-agent pod IP every tenant's Ask turns share.
+  router.use(resolveOnBehalfUser({ callers: ON_BEHALF_READERS }));
   router.use(rateLimitByOrg({ name: 'public-directory', max: rateLimitPerMinute(), windowMs: 60_000 }));
 
   // GET /public/plugins — search / browse with facets.
@@ -155,7 +174,7 @@ export function createPublicDirectoryRoutes(): Router {
     const result = await searchPublicListings(params);
 
     const q = normalizeQuery(v.q);
-    if (result.total === 0 && q && !v.cursor) logSearchMiss(q, v.category);
+    if (result.total === 0 && q && !v.cursor && !onBehalfUserOf(res)) logSearchMiss(q, v.category);
 
     ctx.log('COMPLETED', 'Public directory search', { total: result.total, hasQuery: q !== '' });
     res.setHeader('Cache-Control', SEARCH_CACHE);
