@@ -24,7 +24,7 @@ type Handler = (req: http.IncomingMessage, res: http.ServerResponse, s: Seen) =>
 const ok: Handler = (_req, res) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ ok: true })); };
 let handler: Handler = ok;
 
-const servers = await Promise.all(Array.from({ length: 7 }, () => new Promise<http.Server>((resolve) => {
+const servers = await Promise.all(Array.from({ length: 8 }, () => new Promise<http.Server>((resolve) => {
   const srv = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c: Buffer) => { body += c.toString('utf8'); });
@@ -36,9 +36,9 @@ const servers = await Promise.all(Array.from({ length: 7 }, () => new Promise<ht
   });
   srv.listen(0, '127.0.0.1', () => resolve(srv));
 })));
-const [PIPELINE, PLUGIN, PLATFORM, COMPLIANCE, REPORTING, QUOTA, OPS_CENTER] = servers.map((s) => (s.address() as AddressInfo).port) as [number, number, number, number, number, number, number];
+const [PIPELINE, PLUGIN, PLATFORM, COMPLIANCE, REPORTING, QUOTA, OPS_CENTER, BILLING] = servers.map((s) => (s.address() as AddressInfo).port) as [number, number, number, number, number, number, number, number];
 
-for (const [name, port] of [['PIPELINE', PIPELINE], ['PLUGIN', PLUGIN], ['PLATFORM', PLATFORM], ['COMPLIANCE', COMPLIANCE], ['REPORTING', REPORTING], ['QUOTA', QUOTA], ['OPS_CENTER', OPS_CENTER]] as const) {
+for (const [name, port] of [['PIPELINE', PIPELINE], ['PLUGIN', PLUGIN], ['PLATFORM', PLATFORM], ['COMPLIANCE', COMPLIANCE], ['REPORTING', REPORTING], ['QUOTA', QUOTA], ['OPS_CENTER', OPS_CENTER], ['BILLING', BILLING]] as const) {
   process.env[`${name}_SERVICE_HOST`] = '127.0.0.1';
   process.env[`${name}_SERVICE_PORT`] = String(port);
 }
@@ -50,10 +50,10 @@ process.env.ASK_HTTP_TIMEOUT_MS = '400';
 process.env.ASK_HTTP_MAX_RESPONSE_BYTES = '4096';
 
 const {
-  pipelineClient, pluginClient, platformClient, opsCenterClient, complianceClient, reportingClient, quotaClient, readInstanceEmailStatus,
+  pipelineClient, pluginClient, platformClient, opsCenterClient, complianceClient, reportingClient, quotaClient, billingClient, readInstanceEmailStatus,
   GENERATION_TIMEOUT_MS, HTTP_TIMEOUT_MS,
 } = await import('../src/services/internal-http.js');
-const { DownstreamError } = await import('../src/services/downstream-error.js');
+const { DownstreamError, PeerTransportError } = await import('../src/services/downstream-error.js');
 const { AI_REQUEST_TIMEOUT_MS } = await import('@pipeline-builder/ai-core');
 const { destroySharedHttpAgents, resetCircuitBreakers } = await import('@pipeline-builder/api-core');
 
@@ -132,6 +132,8 @@ describe('internal-http — the diagnosis clients', () => {
     ['complianceClient', () => complianceClient('Bearer USER'), '/compliance/notification-preferences', COMPLIANCE],
     ['reportingClient', () => reportingClient('Bearer USER'), '/reports/execution/dora', REPORTING],
     ['quotaClient', () => quotaClient('Bearer USER'), '/quotas', QUOTA],
+    // The org's own usage and spend (BILLING_SERVICE_HOST/PORT, typed config).
+    ['billingClient', () => billingClient('Bearer USER'), '/billing/usage', BILLING],
   ])('%s targets its configured host:port and forwards the user token', async (_name, make, path, port) => {
     await make().get(path);
     expect(seen[0]).toMatchObject({ port, url: path });
@@ -220,10 +222,63 @@ describe('internal-http error surface', () => {
     try {
       const err = await pipelineClient('Bearer USER').get('/pipelines').catch((e: unknown) => e) as Error;
       expect(err.message).toBe('GET /pipelines -> unreachable');
+      // Typed, so a tool's settleRead says `unreachable` without parsing text.
+      expect(err).toBeInstanceOf(PeerTransportError);
+      expect(err).toMatchObject({ kind: 'unreachable' });
       expect(err.message).not.toMatch(/127\.0\.0\.1|ECONNREFUSED|\d{4,5}/);
     } finally {
       restore();
     }
+  });
+
+  it('a 403 keeps the missing PERMISSION from the shared gate\'s structured details — only a real Permission, never the message', async () => {
+    // api-core denyPermission's real body.
+    handler = reply({ success: false, statusCode: 403, message: 'Missing required permission: audit:read', code: 'INSUFFICIENT_PERMISSIONS', details: { permission: 'audit:read', permissions: ['audit:read'] } }, 403);
+    const err = await platformClient('Bearer USER').get('/audit').catch((e: unknown) => e);
+    expect(err).toMatchObject({ status: 403, code: 'INSUFFICIENT_PERMISSIONS', message: 'GET /audit -> 403', details: { permission: 'audit:read' } });
+    expect((err as InstanceType<typeof DownstreamError>).details).toEqual({ permission: 'audit:read' });
+
+    // The message alone names nothing: only the structured field is read.
+    handler = reply({ success: false, message: 'Missing required permission: audit:read', code: 'INSUFFICIENT_PERMISSIONS' }, 403);
+    const textOnly = await platformClient('Bearer USER').get('/x').catch((e: unknown) => e);
+    expect((textOnly as InstanceType<typeof DownstreamError>).details).toBeUndefined();
+
+    handler = reply({ success: false, code: 'INSUFFICIENT_PERMISSIONS', details: { permission: '<script>secret</script>' } }, 403);
+    const junk = await platformClient('Bearer USER').get('/x').catch((e: unknown) => e);
+    expect((junk as InstanceType<typeof DownstreamError>).details).toBeUndefined();
+  });
+
+  it('a 403 keeps the missing plan FEATURE from the shared gate\'s structured details — only a real FeatureFlag', async () => {
+    // api-core requireFeature's real body.
+    handler = reply({ success: false, statusCode: 403, message: 'This feature requires a higher plan (advanced_reporting)', code: 'INSUFFICIENT_PERMISSIONS', details: { feature: 'advanced_reporting' } }, 403);
+    const err = await reportingClient('Bearer USER').get('/reports/execution/dora').catch((e: unknown) => e);
+    expect(err).toMatchObject({ status: 403, details: { feature: 'advanced_reporting' } });
+
+    handler = reply({ success: false, code: 'INSUFFICIENT_PERMISSIONS', details: { feature: 'not_a_flag' } }, 403);
+    const junk = await reportingClient('Bearer USER').get('/x').catch((e: unknown) => e);
+    expect((junk as InstanceType<typeof DownstreamError>).details).toBeUndefined();
+  });
+
+  it('settleRead turns the shared gates\' real 403 bodies into forbidden+permission and plan+feature', async () => {
+    const { settleRead } = await import('../src/services/tool-helpers.js');
+    handler = reply({ success: false, statusCode: 403, message: 'Missing required permission: audit:read', code: 'INSUFFICIENT_PERMISSIONS', details: { permission: 'audit:read', permissions: ['audit:read'] } }, 403);
+    expect(await settleRead(() => platformClient('Bearer USER').get('/audit'))).toMatchObject({ ok: false, unavailable: { kind: 'forbidden', permission: 'audit:read' } });
+    handler = reply({ success: false, statusCode: 403, message: 'This feature requires a higher plan (advanced_reporting)', code: 'INSUFFICIENT_PERMISSIONS', details: { feature: 'advanced_reporting' } }, 403);
+    expect(await settleRead(() => reportingClient('Bearer USER').get('/reports/execution/dora'))).toMatchObject({ ok: false, unavailable: { kind: 'plan', feature: 'advanced_reporting' } });
+  });
+
+  it('a 429 carries the wait from Retry-After (seconds or an HTTP date), bounded', async () => {
+    handler = (_req, res) => { res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '42' }); res.end(JSON.stringify({ code: 'RATE_LIMIT_EXCEEDED' })); };
+    const secs = await billingClient('Bearer USER').get('/billing/usage').catch((e: unknown) => e);
+    expect(secs).toMatchObject({ status: 429, code: 'RATE_LIMIT_EXCEEDED', details: { retryAfterSec: 42 } });
+
+    handler = (_req, res) => { res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '999999999' }); res.end('{}'); };
+    const huge = await billingClient('Bearer USER').get('/billing/usage').catch((e: unknown) => e);
+    expect(huge).toMatchObject({ status: 429, details: { retryAfterSec: 86400 } });
+
+    handler = (_req, res) => { res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': 'soon-ish' }); res.end('{}'); };
+    const junk = await billingClient('Bearer USER').get('/billing/usage').catch((e: unknown) => e);
+    expect((junk as InstanceType<typeof DownstreamError>).details).toBeUndefined();
   });
 
   it('ignores a 429 code that is not a plain ErrorCode identifier', async () => {

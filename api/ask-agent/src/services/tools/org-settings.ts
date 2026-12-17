@@ -41,7 +41,7 @@ import { z } from 'zod';
 
 import type { DeclinedProposal, OrgSettingsProposal } from '../proposals.js';
 import { ASK_PROVENANCE, declined } from '../proposals.js';
-import type { AgentToolDeps } from '../tool-deps.js';
+import type { AgentToolDeps, ToolMeta } from '../tool-deps.js';
 import { asRecord, settle, unwrap } from '../tool-helpers.js';
 
 /** One allowlist row's declared domain, as a zod schema. */
@@ -78,6 +78,12 @@ function surfacesOf(keys: readonly OrgSettingKey[]): OrgSettingSurface[] {
   for (const spec of ORG_SETTING_PROPOSAL_ALLOWLIST) if (keys.includes(spec.key)) out.add(spec.surface);
   return [...out];
 }
+
+/** What each tool needs to be offered, and whose rows it reads (rule R5). */
+export const orgSettingsToolMeta: Record<string, ToolMeta> = {
+  // A draft: offered without the permission to apply (see create.ts).
+  propose_org_settings: { scope: 'own-org' },
+};
 
 export function orgSettingsTools(deps: AgentToolDeps): ToolSet {
   const { orgId, onRefusedFields } = deps;

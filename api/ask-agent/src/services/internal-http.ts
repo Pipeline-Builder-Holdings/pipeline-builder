@@ -17,18 +17,20 @@
 // gates (a delegated `/generate` still reserves its own aiCalls slot) apply.
 // Base URLs come from the typed `server.services` config (PIPELINE_SERVICE_HOST/PORT,
 // PLUGIN_SERVICE_HOST/PORT, PLATFORM_SERVICE_HOST/PORT, COMPLIANCE_SERVICE_HOST/PORT,
-// REPORTING_SERVICE_HOST/PORT, QUOTA_SERVICE_HOST/PORT) — the same discovery config
+// REPORTING_SERVICE_HOST/PORT, QUOTA_SERVICE_HOST/PORT, BILLING_SERVICE_HOST/PORT) — the same discovery config
 // every other service uses — and, for ops-center (which that typed config does
 // not carry), api-core's `serviceEndpoint` (OPS_CENTER_SERVICE_HOST/PORT).
 
 import { AI_REQUEST_TIMEOUT_MS } from '@pipeline-builder/ai-core';
 import {
+  ALL_FEATURE_FLAGS,
   buildContractPath,
   createLogger,
   currentAuditContext,
   errorMessage,
   getServiceAuthHeader,
   InternalHttpClient,
+  isValidPermission,
   onBehalfHeaders,
   parseContractResponse,
   PLATFORM_INTERNAL,
@@ -38,7 +40,7 @@ import {
 import type { OnBehalfSubject } from '@pipeline-builder/api-core';
 import { Config } from '@pipeline-builder/pipeline-core';
 
-import { DownstreamError, type DownstreamErrorDetails } from './downstream-error.js';
+import { DownstreamError, PeerTransportError, type DownstreamErrorDetails, type PeerTransportKind } from './downstream-error.js';
 import { config, SERVICE_NAME } from '../config.js';
 
 const logger = createLogger('ask-internal-http');
@@ -88,7 +90,7 @@ export const GENERATION_TIMEOUT_MS = Math.max(HTTP_TIMEOUT_MS, AI_REQUEST_TIMEOU
 const MAX_RESPONSE_BYTES = config.http.maxResponseBytes;
 
 /** The statuses whose ErrorCode a tool may act on (never the body's text). */
-const CODE_BEARING_STATUSES: ReadonlySet<number> = new Set([400, 409, 429, 502, 503]);
+const CODE_BEARING_STATUSES: ReadonlySet<number> = new Set([400, 403, 409, 429, 502, 503]);
 
 /** The peer's `code` from an error body, when it is a plain upper-snake identifier. */
 function errorCodeOf(body: unknown): string | undefined {
@@ -125,6 +127,47 @@ function errorDetailsOf(body: unknown): DownstreamErrorDetails | undefined {
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
+const FEATURE_FLAG_SET: ReadonlySet<string> = new Set(ALL_FEATURE_FLAGS);
+
+/**
+ * What a 403 is missing: the PERMISSION or plan FEATURE the shared api-core
+ * gates name in their structured `details` (`denyPermission`:
+ * `{ permission, permissions }`; `requireFeature`: `{ feature }`). Kept only
+ * when it is a member of the closed set — a real `Permission`, a real
+ * `FeatureFlag` — never the message text. Undefined otherwise.
+ */
+function forbiddenDetailsOf(body: unknown): Pick<DownstreamErrorDetails, 'permission' | 'feature'> | undefined {
+  const d = (body as { details?: unknown } | null)?.details;
+  if (!d || typeof d !== 'object' || Array.isArray(d)) return undefined;
+  const { permission, feature } = d as { permission?: unknown; feature?: unknown };
+  const out: Pick<DownstreamErrorDetails, 'permission' | 'feature'> = {};
+  if (typeof permission === 'string' && isValidPermission(permission)) out.permission = permission;
+  if (typeof feature === 'string' && FEATURE_FLAG_SET.has(feature)) out.feature = feature;
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/** The longest wait a 429 reports (a day); anything longer is clamped. */
+const MAX_RETRY_AFTER_SEC = 86_400;
+
+/**
+ * A 429's wait in whole seconds: `Retry-After` (delta-seconds or an HTTP date),
+ * else the body's allowlisted `resetAt`. Clamped to 1..{@link MAX_RETRY_AFTER_SEC};
+ * undefined when neither parses.
+ */
+function retryAfterSecOf(header: unknown, resetAt: string | undefined): number | undefined {
+  const raw = Array.isArray(header) ? header[0] : header;
+  let secs: number | undefined;
+  if (typeof raw === 'string' && /^\d{1,12}$/.test(raw.trim())) {
+    secs = Number(raw.trim());
+  } else if (typeof raw === 'string' && raw.length <= 40 && !Number.isNaN(Date.parse(raw))) {
+    secs = Math.ceil((Date.parse(raw) - Date.now()) / 1000);
+  } else if (resetAt) {
+    secs = Math.ceil((Date.parse(resetAt) - Date.now()) / 1000);
+  }
+  if (secs === undefined || !Number.isFinite(secs)) return undefined;
+  return Math.min(MAX_RETRY_AFTER_SEC, Math.max(1, secs));
+}
+
 /**
  * What a call that got no usable answer reports, by kind — and nothing else. The
  * transport's own text names the peer (`connect ECONNREFUSED 10.0.3.7:3000`,
@@ -132,12 +175,12 @@ function errorDetailsOf(body: unknown): DownstreamErrorDetails | undefined {
  * tool result, so it can surface in the assistant's reply. api-core's client
  * logs the original for operators.
  */
-function transportFailure(err: unknown): string {
+function transportFailure(err: unknown): { text: string; kind: PeerTransportKind } {
   // api-core's client tags these two (ResponseTooLargeError, CircuitOpenError).
   const code = (err as { code?: unknown } | null)?.code;
-  if (code === 'RESPONSE_TOO_LARGE') return 'response too large';
-  if (code === 'CIRCUIT_OPEN') return 'unavailable';
-  return /timeout|timed out/i.test(errorMessage(err)) ? 'timeout' : 'unreachable';
+  if (code === 'RESPONSE_TOO_LARGE') return { text: 'response too large', kind: 'too_large' };
+  if (code === 'CIRCUIT_OPEN') return { text: 'unavailable', kind: 'circuit_open' };
+  return /timeout|timed out/i.test(errorMessage(err)) ? { text: 'timeout', kind: 'timeout' } : { text: 'unreachable', kind: 'unreachable' };
 }
 
 /**
@@ -181,7 +224,8 @@ function makeClient(host: string, port: number, authHeader: string, onBehalf?: O
       // The turn's own abort: its reason, unchanged (the route reads it as one).
       if (signal?.aborted) throw err;
       // The client already logged the original (host, port and error) for operators.
-      throw new Error(`${method} ${path} -> ${transportFailure(err)}`);
+      const failure = transportFailure(err);
+      throw new PeerTransportError(`${method} ${path} -> ${failure.text}`, failure.kind);
     }
     if (res.statusCode < 200 || res.statusCode >= 300) {
       // Status only — never the downstream body. The error text reaches the
@@ -195,8 +239,17 @@ function makeClient(host: string, port: number, authHeader: string, onBehalf?: O
       // (`PLATFORM_MODEL_SCHEDULED_OFF`) or absent (`AI_PROVIDER_REQUIRED`).
       const code = CODE_BEARING_STATUSES.has(res.statusCode) ? errorCodeOf(res.body) : undefined;
       // A code-bearing refusal also keeps its allowlisted structured details (flags
-      // and identifiers only — see errorDetailsOf), e.g. the stored-token offer.
-      const details = code ? errorDetailsOf(res.body) : undefined;
+      // and identifiers only — see errorDetailsOf), e.g. the stored-token offer;
+      // a 403 the permission or plan feature the shared gate named; a 429 its wait.
+      const merged: DownstreamErrorDetails = {
+        ...(code ? errorDetailsOf(res.body) : undefined),
+        ...(res.statusCode === 403 ? forbiddenDetailsOf(res.body) : undefined),
+      };
+      if (res.statusCode === 429) {
+        const wait = retryAfterSecOf(res.headers?.['retry-after'], merged.resetAt);
+        if (wait !== undefined) merged.retryAfterSec = wait;
+      }
+      const details = Object.keys(merged).length > 0 ? merged : undefined;
       throw new DownstreamError(`${method} ${path} -> ${res.statusCode}`, res.statusCode, code, details);
     }
     return res.body;
@@ -223,6 +276,7 @@ const PEERS = {
   compliance: () => { const s = Config.get('server').services; return { host: s.complianceHost, port: s.compliancePort }; },
   reporting: () => { const s = Config.get('server').services; return { host: s.reportingHost, port: s.reportingPort }; },
   quota: () => { const s = Config.get('server').services; return { host: s.quotaHost, port: s.quotaPort }; },
+  billing: () => { const s = Config.get('server').services; return { host: s.billingHost, port: s.billingPort }; },
 } satisfies Record<string, () => Endpoint>;
 
 type PeerClientFactory = (authHeader: string, onBehalf?: OnBehalfSubject, signal?: AbortSignal) => ServiceClient;
@@ -269,6 +323,14 @@ export const reportingClient = peerClient('reporting');
 
 /** Client for the quota service (`/quotas`), forwarding the user token. */
 export const quotaClient = peerClient('quota');
+
+/**
+ * Client for the billing service (`/billing/*` — the org's own usage and spend),
+ * forwarding the user token. With `BILLING_ENABLED=false` billing answers 503
+ * on every `/billing/*` route; the billing tools are not offered then (the
+ * caller profile's `billingEnabled`).
+ */
+export const billingClient = peerClient('billing');
 
 /**
  * How the instance-wide outbound-email switch reads. Three states, not a

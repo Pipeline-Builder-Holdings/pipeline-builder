@@ -61,7 +61,7 @@ jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipelin
   asPromptDataBlock: (label: string, value: unknown) => `<<<DATA ${label}>>>\n${JSON.stringify(value)}\n<<<END ${label}>>>`,
 }));
 
-const { buildAgentTools } = await import('../src/services/agent-tools.js');
+const { buildAgentTools, hiddenToolNames, toolOffered } = await import('../src/services/agent-tools.js');
 const { DownstreamError } = await import('../src/services/downstream-error.js');
 const { MAX_MODEL_TEXT_CHARS } = await import('../src/services/secret-redaction.js');
 /** The options a DELEGATED generation is posted with (the generation timeout). */
@@ -84,6 +84,19 @@ const opsCenter = client();
 const compliance = client();
 const reporting = client();
 const quota = client();
+const billing = client();
+/** A caller who may use every tool: the existing assertions see every tool, exactly as before. */
+const FULL_PROFILE = {
+  role: 'owner',
+  tier: 'enterprise',
+  features: [],
+  permissions: [],
+  isSuperAdmin: true,
+  askEnabled: true,
+  platformModelEnabled: true,
+  billingEnabled: true,
+  complianceEnabled: true,
+} as const;
 // The turn's selection, read through a getter.
 const selection = { model: { id: 'm' }, provider: 'anthropic', modelId: 'claude-sonnet-5', keySource: 'platform' } as never;
 
@@ -113,6 +126,8 @@ const makeTools = (overrides: Partial<Parameters<typeof buildAgentTools>[0]> = {
     compliance: compliance as never,
     reporting: reporting as never,
     quota: quota as never,
+    billing: billing as never,
+    profile: FULL_PROFILE as never,
     emailStatus,
     selection: () => selection,
     defaults: {},
@@ -150,7 +165,7 @@ beforeEach(() => {
 describe('buildAgentTools — docs + catalog reads', () => {
   it('answer_how_to returns grounded context + sources in the citation contract (doc + anchored url)', async () => {
     const onRetrieval = jest.fn<(n: number) => void>();
-    const out = await makeTools({ onRetrieval }).answer_how_to.execute({ query: 'how do I deploy' }, {});
+    const out = await makeTools({ onRetrieval }).answer_how_to.execute({ queries: ['how do I deploy'] }, {});
     expect(search).toHaveBeenCalledWith('how do I deploy', 8);
     expect(String(out.context)).toContain('Deploy steps here.');
     expect(out.sources).toEqual([{ id: 'deployment.md#x', doc: 'deployment.md', title: 'Deploy', url: 'docs/deployment#x' }]);
@@ -380,11 +395,18 @@ describe('diagnosis — inspect_plugin_build', () => {
 });
 
 describe('diagnosis — diagnose_notifications', () => {
-  const wire = (configEmail: boolean) => {
-    platform.get.mockImplementation(async (path: string) => {
-      if (path === '/config') return { data: { serviceFeatures: { email: configEmail, billing: true } } };
-      throw new Error(`GET ${path} -> 404`);
-    });
+  it('reads the instance switches from the turn\'s caller profile — never /config again', async () => {
+    wire();
+    emailStatus.mockResolvedValue('enabled');
+    const out = await makeTools({ profile: { ...FULL_PROFILE, billingEnabled: false, emailEnabled: true } as never }).diagnose_notifications.execute({}, {});
+    expect(platform.get).not.toHaveBeenCalled();
+    expect(out.platform).toMatchObject({ billingEnabled: false });
+  });
+
+  /** The public /config email switch as the turn's caller profile carries it (null: could not be read). */
+  const withConfigEmail = (emailEnabled: boolean | null) => makeTools({ profile: { ...FULL_PROFILE, emailEnabled } as never });
+  const diagnose = (configEmail: boolean | null) => withConfigEmail(configEmail).diagnose_notifications.execute({}, {});
+  const wire = () => {
     // The alert destinations are ops-center's (/observability/*), not platform's.
     opsCenter.get.mockImplementation(async (path: string) => {
       if (path !== '/observability/alert-destinations') throw new Error(`GET ${path} -> 404`);
@@ -414,9 +436,9 @@ describe('diagnosis — diagnose_notifications', () => {
   };
 
   it('names the platform email switch as the blocking cause when org email channels are configured', async () => {
-    wire(false);
+    wire();
     emailStatus.mockResolvedValue('disabled');
-    const out = await call('diagnose_notifications', {});
+    const out = await diagnose(false);
     const finding = out.finding as { severity: string; summary: string; detail: string };
     expect(finding.severity).toBe('blocking');
     expect(finding.summary).toContain('EMAIL_ENABLED');
@@ -428,9 +450,9 @@ describe('diagnosis — diagnose_notifications', () => {
   it('reads the AUTHORITATIVE internal status route, not the public /config, and says which answered', async () => {
     // `/config` disagrees on purpose: the authoritative answer must win, and the
     // answer must carry its own provenance.
-    wire(true);
+    wire();
     emailStatus.mockResolvedValue('disabled');
-    const out = await call('diagnose_notifications', {});
+    const out = await diagnose(true);
     expect(emailStatus).toHaveBeenCalledTimes(1);
     expect(out.platform).toMatchObject({ email: 'disabled', emailAuthoritative: true });
     expect(String((out.platform as { emailSource: string }).emailSource)).toContain('internal status');
@@ -438,9 +460,9 @@ describe('diagnosis — diagnose_notifications', () => {
   });
 
   it('SHAPES every channel: no address, no webhook URL, not even a masked one (rule 5)', async () => {
-    wire(false);
+    wire();
     emailStatus.mockResolvedValue('disabled');
-    const out = await call('diagnose_notifications', {});
+    const out = await diagnose(false);
     const json = JSON.stringify(out);
     expect(json).not.toContain('ops@example.com');
     expect(json).not.toContain('hooks.slack.com');
@@ -453,17 +475,17 @@ describe('diagnosis — diagnose_notifications', () => {
   });
 
   it('says so plainly when email is ON', async () => {
-    wire(true);
+    wire();
     emailStatus.mockResolvedValue('enabled');
-    const out = await call('diagnose_notifications', {});
+    const out = await diagnose(true);
     expect((out.finding as { severity: string }).severity).toBe('info');
     expect(out.platform).toMatchObject({ email: 'enabled', emailAuthoritative: true });
   });
 
   it('falls back to the public /config when the authoritative read fails — and LABELS it as inferred', async () => {
-    wire(false);
+    wire();
     emailStatus.mockResolvedValue('unknown');
-    const out = await call('diagnose_notifications', {});
+    const out = await diagnose(false);
     expect(out.platform).toMatchObject({ email: 'disabled', emailAuthoritative: false });
     expect(String((out.platform as { emailSource: string }).emailSource)).toContain('INFERRED');
     // Still blocking (the switch is off either way) — but a reader can tell how it was learned.
@@ -478,12 +500,12 @@ describe('diagnosis — diagnose_notifications', () => {
     // diagnostic makes none, and answering "disabled" here would send an admin
     // to an operator to turn on a switch that may already be on.
     emailStatus.mockResolvedValue('unknown');
-    platform.get.mockRejectedValue(new Error('GET /config -> 503'));
     opsCenter.get.mockRejectedValue(new Error('GET /observability/alert-destinations -> 503'));
     plugin.get.mockRejectedValue(new Error('GET /plugins/security-notifications -> 403'));
     compliance.get.mockRejectedValue(new Error('GET /compliance/notification-preferences -> 403'));
-    const out = await call('diagnose_notifications', {});
-    expect(out.platform).toMatchObject({ email: 'unknown', emailAuthoritative: false, configUnavailable: expect.stringContaining('503') });
+    // The turn could not read /config either: the profile's email switch is unknown.
+    const out = await diagnose(null);
+    expect(out.platform).toMatchObject({ email: 'unknown', emailAuthoritative: false });
     const finding = out.finding as { severity: string; summary: string };
     expect(finding.severity).toBe('unknown');
     expect(finding.summary).toContain('not the same as disabled');
@@ -493,15 +515,11 @@ describe('diagnosis — diagnose_notifications', () => {
   });
 
   it('never reports a "blocking" email finding off an unknown switch, whatever is configured', async () => {
-    wire(true);
+    wire();
     emailStatus.mockResolvedValue('unknown');
-    platform.get.mockImplementation(async (path: string) => {
-      // /config answers, but without the email switch in it.
-      if (path === '/config') return { data: { serviceFeatures: { billing: true } } };
-      throw new Error(`GET ${path} -> 404`);
-    });
     opsCenter.get.mockResolvedValue({ data: { destinations: [{ id: 'd1', channel: 'email', enabled: true }] } });
-    const out = await call('diagnose_notifications', {});
+    // /config answered, but without the email switch in it.
+    const out = await diagnose(null);
     expect(out.platform).toMatchObject({ email: 'unknown' });
     expect((out.finding as { severity: string }).severity).toBe('unknown');
   });
@@ -616,14 +634,14 @@ describe('diagnosis — inspect_dora_drivers', () => {
   it('reads DORA plus its drivers, and survives a missing advanced_reporting entitlement', async () => {
     reporting.get.mockImplementation(async (path: string) => {
       if (path.includes('/dora')) throw new Error(`GET ${path} -> 402`);
-      if (path.includes('stage-failures')) return { data: { stages: [{ stage: 'Deploy' }] } };
+      if (path.includes('stage-failures')) return { data: { stages: [{ stage_name: 'Deploy', failures: 2, total: 5, internalNote: 'dropped' }] } };
       if (path.includes('action-failures')) return { data: { actions: [] } };
       return { data: { buildHealth: { totals: { runs: 2, failures: 0, failureRate: 0 }, stages: [] } } };
     });
     const out = await call('inspect_dora_drivers', { from: '2026-09-01T00:00:00Z', to: '2026-09-23T00:00:00Z', pipelineId: 'p1' });
     expect(reporting.get).toHaveBeenCalledWith(expect.stringContaining('/reports/execution/dora?from='));
     expect(out.dora).toEqual({ unavailable: expect.stringContaining('402') });
-    expect((out.drivers as { stageFailures: unknown[] }).stageFailures).toEqual([{ stage: 'Deploy' }]);
+    expect((out.drivers as { stageFailures: unknown[] }).stageFailures).toEqual([{ stage_name: 'Deploy', failures: 2, total: 5 }]);
     // The drivers read the window the DORA numbers cover, and build health is asked for
     // the named pipeline — the route refuses it without one.
     expect(reporting.get).toHaveBeenCalledWith('/reports/execution/stage-failures?from=2026-09-01T00%3A00%3A00Z&to=2026-09-23T00%3A00%3A00Z');
@@ -1712,14 +1730,22 @@ describe('toolset invariants', () => {
       'answer_how_to',
       'check_compliance',
       'check_quota_headroom',
+      'compare_plugin_versions',
       'diagnose_installs',
       'diagnose_notifications',
+      'explain_capability',
+      'explain_error',
       'inspect_dora_drivers',
       'inspect_pipeline',
       'inspect_pipeline_run',
+      'inspect_pipeline_step',
+      'inspect_plugin',
       'inspect_plugin_build',
+      'list_compliance_rules',
       'list_pipelines',
+      'list_plugins',
       'list_templates',
+      'my_requests',
       'propose_compliance_exemption',
       'propose_install_change',
       'propose_org_settings',
@@ -1732,6 +1758,9 @@ describe('toolset invariants', () => {
       'propose_plugin_from_repo',
       'propose_template',
       'propose_template_edit',
+      'recent_changes',
+      'toolchain_releases',
+      'usage_spend',
     ].sort());
   });
 
@@ -1850,7 +1879,7 @@ describe('appliable — what the CALLER can commit', () => {
   });
 
   it('leaves NON-propose tools untouched', async () => {
-    const out = await call('answer_how_to', { query: 'how do I deploy' }) as Record<string, unknown>;
+    const out = await call('answer_how_to', { queries: ['how do I deploy'] }) as Record<string, unknown>;
     expect(out.appliable).toBeUndefined();
   });
 });
@@ -1914,12 +1943,12 @@ describe('tool results are framed and bounded before the model reads them', () =
   it('inspect_dora_drivers shapes its legs: the DORA figures, the recent trend points, the worst build-health stages', async () => {
     reporting.get.mockImplementation(async (path: string) => {
       if (path.includes('/dora/trend')) return { data: { trend: Array.from({ length: 90 }, (_, i) => ({ period: `d${i}`, deployments: i })) } };
-      if (path.includes('/dora')) return { data: { dora: { deploymentFrequency: 1 }, previous: null } };
+      if (path.includes('/dora')) return { data: { dora: { headline: 'production', environments: [], internalNote: 'dropped' }, previous: null } };
       if (path.includes('build-health')) return { data: { buildHealth: { totals: { runs: 9, failures: 1, failureRate: 0.11 }, stages: Array.from({ length: 50 }, (_, i) => ({ stage: `s${i}` })) } } };
       return { data: { stages: [], actions: [] } };
     });
     const out = await call('inspect_dora_drivers', { pipelineId: 'p1' });
-    expect(out.dora).toEqual({ deploymentFrequency: 1 });
+    expect(out.dora).toEqual({ headline: 'production', environments: [] });
     const trend = out.trend as { points: Array<{ period: string }>; totalPoints: number };
     expect(trend.totalPoints).toBe(90);
     expect(trend.points).toHaveLength(30);
@@ -2010,5 +2039,62 @@ describe('propose_pipeline_edit runs the UPDATE checks of PUT /pipelines/:id', (
     pipeline.post.mockRejectedValue(new Error('POST /pipelines/validate -> unreachable'));
     const out = await call('propose_pipeline_edit', { id: 'p1', changes: { description: 'new' } });
     expect(out.validation).toMatchObject({ checked: false });
+  });
+});
+
+describe('tools are OFFERED only when usable this turn (rule R5)', () => {
+  /** A member: reads pipelines and plugins, nothing else; developer plan; both optional services on. */
+  const member = {
+    role: 'member',
+    tier: 'developer',
+    features: [],
+    permissions: ['pipelines:read', 'plugins:read'],
+    isSuperAdmin: false,
+    askEnabled: true,
+    platformModelEnabled: true,
+    billingEnabled: true,
+    complianceEnabled: true,
+  };
+
+  it('a tool whose required permission the caller lacks is not offered, and is named in hiddenToolNames', () => {
+    const tools = makeTools({ profile: member as never });
+    expect(tools.inspect_pipeline).toBeDefined();
+    expect(tools.inspect_pipeline_run).toBeUndefined(); // reports:read
+    expect(tools.check_quota_headroom).toBeUndefined(); // quotas:read
+    const hidden = hiddenToolNames({ profile: member as never });
+    expect(hidden).toEqual(expect.arrayContaining(['inspect_pipeline_run', 'check_quota_headroom']));
+    expect(hidden).not.toContain('inspect_pipeline');
+    // Offered + hidden = every tool, no overlap.
+    const all = Object.keys(makeTools());
+    expect([...Object.keys(tools), ...hidden].sort()).toEqual([...all].sort());
+  });
+
+  it('drafts stay offered without the permission to APPLY them (a draft for an admin is the point)', () => {
+    const tools = makeTools({ profile: member as never });
+    for (const name of ['propose_pipeline', 'propose_plugin', 'propose_org_settings', 'propose_install_change']) expect(tools[name]).toBeDefined();
+  });
+
+  it('the compliance service switched off hides the compliance tools', () => {
+    const tools = makeTools({ profile: { ...FULL_PROFILE, complianceEnabled: false } as never });
+    expect(tools.check_compliance).toBeUndefined();
+    expect(tools.propose_compliance_exemption).toBeUndefined();
+    expect(tools.list_pipelines).toBeDefined();
+  });
+
+  it('a superadmin is offered every tool', () => {
+    expect(hiddenToolNames({ profile: FULL_PROFILE as never })).toEqual([]);
+  });
+
+  it('toolOffered: permission, plan feature and service each gate; superadmin passes permission and feature, never a switched-off service', () => {
+    const p = { ...member, features: ['advanced_reporting'] } as never;
+    expect(toolOffered({ scope: 'own-org' }, p)).toBe(true);
+    expect(toolOffered({ scope: 'own-org', requires: { permission: 'pipelines:read' } }, p)).toBe(true);
+    expect(toolOffered({ scope: 'own-org', requires: { permission: 'audit:read' } }, p)).toBe(false);
+    expect(toolOffered({ scope: 'own-org', requires: { feature: 'advanced_reporting' } }, p)).toBe(true);
+    expect(toolOffered({ scope: 'own-org', requires: { feature: 'sso' } }, p)).toBe(false);
+    expect(toolOffered({ scope: 'own-org', requires: { service: 'billing' } }, { ...member, billingEnabled: false } as never)).toBe(false);
+    const admin = { ...member, isSuperAdmin: true, billingEnabled: false } as never;
+    expect(toolOffered({ scope: 'own-org', requires: { permission: 'audit:read', feature: 'sso' } }, admin)).toBe(true);
+    expect(toolOffered({ scope: 'own-org', requires: { service: 'billing' } }, admin)).toBe(false);
   });
 });

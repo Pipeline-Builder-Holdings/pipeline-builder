@@ -1162,6 +1162,29 @@ spec:
         - port: 3000
 ---
 # =============================================================================
+# Ask agent -> billing (usage_spend: GET /billing/usage on the caller's token).
+# Without this, default-deny drops ask-agent->billing and the spend answer is
+# always "unreachable".
+# =============================================================================
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-billing-from-ask-agent
+spec:
+  podSelector:
+    matchLabels:
+      app: billing
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: ask-agent
+      ports:
+        - port: 3000
+---
+# =============================================================================
 # message -> ask-agent (POST /internal/bedrock): offers sentiment runs on the
 # Platform model, and with PLATFORM_MODEL_ENABLED=true message's calls go
 # through ask-agent's authenticated proxy, because message holds no AWS

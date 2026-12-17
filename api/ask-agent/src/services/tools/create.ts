@@ -18,7 +18,7 @@
 
 import { aiCallSettings, asPromptData, asPromptDataBlock, Output, outputFailure, streamText, tokenUsage, tool } from '@pipeline-builder/ai-core';
 import type { AITokenUsage, ToolSet } from '@pipeline-builder/ai-core';
-import { AIGenerateBodySchema, AIGenerateFromUrlBodySchema, ErrorCode, InstantiateTemplateSchema, PipelineTemplateCreateSchema } from '@pipeline-builder/api-core';
+import { AIGenerateBodySchema, AIGenerateFromUrlBodySchema, ErrorCode, InstantiateTemplateSchema, PipelineTemplateCreateSchema, maskLine } from '@pipeline-builder/api-core';
 import { validateTemplateDraft } from '@pipeline-builder/pipeline-core';
 import { z } from 'zod';
 
@@ -27,7 +27,7 @@ import { DownstreamError } from '../downstream-error.js';
 import type { ServiceClient } from '../internal-http.js';
 import { ASK_MAX_TURN_GENERATIONS } from '../model.js';
 import { ASK_PROVENANCE, declined, type DeclinedProposal, type ProposalKind } from '../proposals.js';
-import type { AgentToolDeps, AiToolCharge, DelegatedSettlement } from '../tool-deps.js';
+import type { AgentToolDeps, AiToolCharge, DelegatedSettlement, ToolMeta } from '../tool-deps.js';
 import { ResourceId } from '../tool-deps.js';
 import { AI_QUOTA_EXHAUSTED, asArray, asRecord, CATALOG_DESCRIPTION_CHARS, CATALOG_PAGE, ListFilter, listPage, listQuery, peerRefusal, schemaProblems, unwrap } from '../tool-helpers.js';
 
@@ -85,6 +85,23 @@ const NO_TEMPLATE = 'The model returned no template. Try rephrasing the request.
 const GENERATION_BUDGET_SPENT =
   `This reply has already started its limit of ${ASK_MAX_TURN_GENERATIONS} AI drafts. `
   + 'Finish with the drafts you have; the user can ask for more in a new message.';
+
+/** The most inputs of one catalog template the model is shown. */
+const MAX_TEMPLATE_INPUTS = 30;
+
+/** What each tool needs to be offered, and whose rows it reads (rule R5). */
+export const createToolMeta: Record<string, ToolMeta> = {
+  // Drafts stay offered without the permission to APPLY them: a draft handed to
+  // an admin is the point (`withAppliability` says what applying needs).
+  propose_pipeline: { scope: 'own-org' },
+  propose_pipeline_from_repo: { scope: 'own-org' },
+  propose_plugin: { scope: 'own-org' },
+  propose_plugin_from_repo: { scope: 'own-org' },
+  propose_template: { scope: 'own-org' },
+  // The org's templates, its parent's public ones and the system catalog.
+  list_templates: { requires: { permission: 'templates:read' }, scope: 'own-and-parent' },
+  propose_pipeline_from_template: { scope: 'own-and-parent' },
+};
 
 export function createTools(deps: AgentToolDeps): ToolSet {
   const { pipeline, plugin, selection, defaults, chargeAiCall, maxOutputTokens, abortSignal, generations, turnDeadline, generationTimeoutMs } = deps;
@@ -416,13 +433,14 @@ export function createTools(deps: AgentToolDeps): ToolSet {
           await pipeline.get(`/pipeline-templates?limit=${CATALOG_PAGE}${listQuery({ name, keyword })}`),
           'templates',
         );
-        const templates = rows.map((t) => ({
+        // The tool caps its own rows (rule R4), whatever the route answered.
+        const templates = rows.slice(0, CATALOG_PAGE).map((t) => ({
           id: t.id,
           name: t.name,
-          description: asPromptData(typeof t.description === 'string' ? t.description : '', CATALOG_DESCRIPTION_CHARS),
-          inputs: asArray(t.inputs).map(asRecord).map((i) => ({ name: i.name, type: i.type, required: i.required === true })),
+          description: asPromptData(maskLine(typeof t.description === 'string' ? t.description : ''), CATALOG_DESCRIPTION_CHARS),
+          inputs: asArray(t.inputs).slice(0, MAX_TEMPLATE_INPUTS).map(asRecord).map((i) => ({ name: i.name, type: i.type, required: i.required === true })),
         }));
-        return { templates, hasMore };
+        return { templates, hasMore: hasMore || rows.length > CATALOG_PAGE };
       },
     }),
 

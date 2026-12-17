@@ -52,7 +52,7 @@ import { checkDraft, checkPipelineEdit, pipelineAttributes } from './compliance.
 import type { CommitTarget, DeclinedProposal, EditProposal } from '../proposals.js';
 import { ASK_PROVENANCE, declined } from '../proposals.js';
 import { restoreSecrets } from '../secret-redaction.js';
-import type { AgentToolDeps } from '../tool-deps.js';
+import type { AgentToolDeps, ToolMeta } from '../tool-deps.js';
 import { ResourceId } from '../tool-deps.js';
 import { asRecord, buildDiff, schemaProblems, settle, unwrap } from '../tool-helpers.js';
 
@@ -108,6 +108,14 @@ function baseUpdatedAtOf(current: Record<string, unknown>): { baseUpdatedAt?: st
   const d = new Date(v);
   return Number.isNaN(d.getTime()) ? {} : { baseUpdatedAt: d.toISOString() };
 }
+
+/** What each tool needs to be offered, and whose rows it reads (rule R5). */
+export const editToolMeta: Record<string, ToolMeta> = {
+  // Drafts: offered without the permission to apply (see create.ts).
+  propose_pipeline_edit: { scope: 'own-org' },
+  propose_plugin_edit: { scope: 'own-org' },
+  propose_template_edit: { scope: 'own-org' },
+};
 
 export function editTools(deps: AgentToolDeps): ToolSet {
   const { pipeline, plugin, onRefusedFields } = deps;

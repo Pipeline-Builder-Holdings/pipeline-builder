@@ -36,7 +36,7 @@ import { z } from 'zod';
 
 import type { CommitTarget, DeclinedProposal, ExemptionRequestProposal, InstallChangeProposal } from '../proposals.js';
 import { ASK_PROVENANCE, declined } from '../proposals.js';
-import type { AgentToolDeps } from '../tool-deps.js';
+import type { AgentToolDeps, ToolMeta } from '../tool-deps.js';
 import { ResourceId } from '../tool-deps.js';
 import { asArray, asRecord, changedPaths, settle, unwrap } from '../tool-helpers.js';
 
@@ -57,6 +57,14 @@ const VersionString = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/, 'mu
 
 /** A UUID the model supplies (compliance keys rules and entities by UUID). */
 const Uuid = z.string().uuid();
+
+/** What each tool needs to be offered, and whose rows it reads (rule R5). */
+export const remediationToolMeta: Record<string, ToolMeta> = {
+  // Drafts into the org's approval queues: offered without the permission to
+  // apply. An exemption is a compliance request, so it needs the service.
+  propose_install_change: { scope: 'own-org' },
+  propose_compliance_exemption: { requires: { service: 'compliance' }, scope: 'own-org' },
+};
 
 /**
  * Both tools take typed, enumerated inputs rather than a free-form `changes`

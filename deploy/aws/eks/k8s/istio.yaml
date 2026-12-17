@@ -715,6 +715,10 @@ spec:
               # NetworkPolicy for it, but without this principal ztunnel still
               # RESETS the connection and every purchaser is told to "try again".
               - cluster.local/ns/pipeline-builder/sa/frontend
+              # Ask's usage_spend tool reads the caller's own usage and spend
+              # (GET /billing/usage) on the caller's forwarded token.
+              # allow-billing-from-ask-agent opens the NetworkPolicy for it.
+              - cluster.local/ns/pipeline-builder/sa/ask-agent
       to:
         - operation:
             ports: ["3000"]
@@ -988,6 +992,78 @@ spec:
   selector:
     matchLabels:
       app: plugin
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/pipeline-builder/sa/ask-agent
+      to:
+        - operation:
+            ports: ["3000"]
+---
+# ask-agent -> compliance (check_compliance dry-runs, list_compliance_rules, my_requests, recent_changes, the notification and exemption reads; the caller's forwarded token). The Service
+# is waypoint-attached, so in normal operation this traffic arrives as
+# sa/pb-waypoint and the waypoint's own rules (istio-internal-routes.yaml) judge
+# ask-agent; this policy keeps Ask working on the documented waypoint rollback
+# (remove the Service's `istio.io/use-waypoint` label). Unions with compliance-allow.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: compliance-allow-ask-agent
+  namespace: pipeline-builder
+spec:
+  selector:
+    matchLabels:
+      app: compliance
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/pipeline-builder/sa/ask-agent
+      to:
+        - operation:
+            ports: ["3000"]
+---
+# ask-agent -> reporting (inspect_pipeline_run, inspect_dora_drivers, the incident-settings read; the caller's forwarded token). The Service
+# is waypoint-attached, so in normal operation this traffic arrives as
+# sa/pb-waypoint and the waypoint's own rules (istio-internal-routes.yaml) judge
+# ask-agent; this policy keeps Ask working on the documented waypoint rollback
+# (remove the Service's `istio.io/use-waypoint` label). Unions with reporting-allow.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: reporting-allow-ask-agent
+  namespace: pipeline-builder
+spec:
+  selector:
+    matchLabels:
+      app: reporting
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/pipeline-builder/sa/ask-agent
+      to:
+        - operation:
+            ports: ["3000"]
+---
+# ask-agent -> ops-center (diagnose_notifications reads the alert destinations; the caller's forwarded token). The Service
+# is waypoint-attached, so in normal operation this traffic arrives as
+# sa/pb-waypoint and the waypoint's own rules (istio-internal-routes.yaml) judge
+# ask-agent; this policy keeps Ask working on the documented waypoint rollback
+# (remove the Service's `istio.io/use-waypoint` label). Unions with ops-center-allow.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: ops-center-allow-ask-agent
+  namespace: pipeline-builder
+spec:
+  selector:
+    matchLabels:
+      app: ops-center
   action: ALLOW
   rules:
     - from:

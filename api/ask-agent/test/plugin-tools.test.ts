@@ -1,0 +1,668 @@
+// Copyright 2026 Pipeline Builder Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The plugin read tools (plan Phase 3): list_plugins, inspect_plugin,
+ * compare_plugin_versions, inspect_pipeline_step.
+ *
+ * Per tool: the routes it reads (GET only, at most three, parallel where
+ * independent), the allowlisted shape (no scan/vulnerability data, no readme
+ * HTML, icons or source keys), text someone else wrote masked + capped, secret
+ * and pipeline-set env values withheld, the scope drop for rows of another org,
+ * and a structured `unavailable` per leg — never a throw. Masking is asserted on
+ * the copy the MODEL reads (`redactForModel`, what `toModelOutput` applies).
+ */
+
+import { jest, describe, it, expect, beforeEach } from '@jest/globals';
+import type { AnyFn } from '@pipeline-builder/api-core/testing';
+import { stubModule } from '@pipeline-builder/api-core/testing';
+
+jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipeline-builder/ai-core', {
+  tool: (def: unknown) => def,
+}));
+
+const { pluginTools, pluginToolMeta, lineDiff } = await import('../src/services/tools/plugins.js');
+const { DownstreamError } = await import('../src/services/downstream-error.js');
+const { redactForModel } = await import('../src/services/secret-redaction.js');
+const { SYSTEM_ORG_ID } = await import('@pipeline-builder/api-core');
+const { STEP_BOOTSTRAP_CMD } = await import('@pipeline-builder/pipeline-core');
+
+const ORG = 'org-own';
+const PARENT = 'org-parent';
+const OTHER = 'org-other';
+/** A secret-shaped value, built in code (never a literal key-shaped string). */
+const SECRET = 'x'.repeat(24);
+const PIPELINE_ID = '11111111-2222-3333-4444-555555555555';
+
+type Client = { get: jest.Mock<AnyFn>; post: jest.Mock<AnyFn> };
+const client = (): Client => ({ get: jest.fn<AnyFn>(), post: jest.fn<AnyFn>() });
+
+let plugin: Client;
+let pipeline: Client;
+
+beforeEach(() => {
+  plugin = client();
+  pipeline = client();
+});
+
+type Exec = (input: Record<string, unknown>) => Promise<Record<string, unknown>>;
+function run(name: string, input: Record<string, unknown> = {}, orgId = ORG): Promise<Record<string, unknown>> {
+  const deps = { orgId, plugin, pipeline, profile: { parentOrgId: PARENT } } as never;
+  const tools = pluginTools(deps) as unknown as Record<string, { execute: Exec }>;
+  return tools[name]!.execute(input);
+}
+
+/** Route the plugin client's GETs by path prefix; unmatched → 404. */
+function routes(c: Client, table: Array<[RegExp, unknown | (() => unknown)]>) {
+  c.get.mockImplementation(async (path: unknown) => {
+    for (const [re, answer] of table) {
+      if (re.test(String(path))) {
+        if (answer instanceof Error) throw answer;
+        return typeof answer === 'function' ? (answer as () => unknown)() : answer;
+      }
+    }
+    throw new DownstreamError(`GET ${String(path)} -> 404`, 404);
+  });
+}
+
+/** What the model reads of a result. */
+const modelCopy = (out: unknown) => JSON.stringify(redactForModel(out));
+const paths = (c: Client) => c.get.mock.calls.map((a) => String(a[0]));
+
+/** A stored plugin version, carrying fields the tools must NOT pass on. */
+function row(over: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id: 'p1',
+    orgId: ORG,
+    name: 'node-build',
+    version: '1.2.0',
+    category: 'build',
+    pluginType: 'CodeBuildStep',
+    computeType: 'SMALL',
+    buildType: 'build_image',
+    isActive: true,
+    isDefault: true,
+    lifecycle: 'production',
+    description: 'Builds node',
+    summary: 'Node build',
+    displayName: 'Node build',
+    installCommands: ['npm ci'],
+    commands: ['npm run build', 'echo {{ pipeline.vars.TARGET }}'],
+    dockerfile: 'FROM node:20\nRUN npm i -g pnpm',
+    smokeTest: 'node --version',
+    env: { NODE_VERSION: '20' },
+    buildArgs: { NPM_REGISTRY: 'https://r' },
+    metadata: { 'WORKDIR': 'app', 'aws:cdk:x': 'y' },
+    secrets: [{ name: 'NPM_TOKEN', required: true, description: 'publish token' }],
+    requiredMetadata: ['TARGET'],
+    requiredVars: [],
+    metadataTypes: { TARGET: 'string' },
+    varsTypes: {},
+    timeout: 30,
+    failureBehavior: 'fail',
+    primaryOutputDirectory: 'dist',
+    networkEgress: ['registry.npmjs.org'],
+    license: 'MIT',
+    changelog: 'Faster',
+    homepageUrl: 'https://h',
+    sourceUrl: 'https://s',
+    // Never passed on:
+    readmeHtml: '<b>readme</b>',
+    readmeMd: 'readme',
+    sourceKey: 'k',
+    sourceSha256: 'sha',
+    icon: { key: 'i' },
+    uploadedIcon: { key: 'u' },
+    vulnCritical: 3,
+    vulnHigh: 4,
+    scanFlag: { gated: 1 },
+    scanSummary: { x: 1 },
+    scannedAt: 'T',
+    imageDigest: 'sha256:abc',
+    createdBy: 'user-1',
+    ...over,
+  };
+}
+
+const FORBIDDEN_FIELDS = /readmeHtml|readmeMd|sourceKey|sourceSha256|uploadedIcon|"icon"|vulnCritical|vulnHigh|scanFlag|scanSummary|scannedAt|imageDigest|createdBy|supplyChain|advisories|detailsHtml/;
+
+describe('pluginToolMeta + descriptions', () => {
+  it('declares requires + scope for every tool, and every description is ≤ 600 chars', () => {
+    const tools = pluginTools({ orgId: ORG, plugin, pipeline, profile: {} } as never) as unknown as Record<string, { description: string }>;
+    expect(Object.keys(pluginToolMeta).sort()).toEqual(Object.keys(tools).sort());
+    for (const [name, t] of Object.entries(tools)) {
+      expect(pluginToolMeta[name]!.scope).toBe('own-and-parent');
+      expect(pluginToolMeta[name]!.requires?.permission).toBeDefined();
+      expect(t.description.length).toBeLessThanOrEqual(600);
+    }
+    expect(pluginToolMeta.inspect_pipeline_step!.requires?.permission).toBe('pipelines:read');
+  });
+});
+
+describe('list_plugins', () => {
+  it('reads own rows (sparse fieldset) and the catalog in parallel; groups versions with lifecycle labels; drops another org\'s rows', async () => {
+    routes(plugin, [
+      [/^\/plugins\?/, {
+        data: {
+          plugins: [
+            row({ id: 'a', version: '1.0.0', isDefault: false, deprecatedAt: 'T', deprecationMessage: `old password=${SECRET}` }),
+            row({ id: 'b', version: '1.10.0', isDefault: true }),
+            row({ id: 'c', version: '2.0.0-rc.1', isDefault: false, yankedAt: 'T' }),
+            row({ id: 'd', orgId: PARENT, name: 'shared', version: '1.0.0' }),
+            row({ id: 'e', orgId: SYSTEM_ORG_ID, name: 'trivy', version: '1.0.0', lifecycle: 'experimental' }),
+            row({ id: 'f', orgId: OTHER, name: 'leak', version: '1.0.0' }),
+          ],
+          pagination: { hasMore: false },
+        },
+      }],
+      [/^\/public\/plugins\?/, { data: { items: [{ publisher: { handle: 'acme', tier: 'verified', displayName: 'Acme' }, name: 'lint', summary: 's', category: 'quality', latestVersion: '3.0.0', license: 'MIT', state: 'unmaintained', iconUrl: 'u', iconKey: 'k', installCount: 5 }] } }],
+    ]);
+    const out = await run('list_plugins', { search: 'node&x', category: 'build' });
+    expect(paths(plugin)).toEqual([
+      '/plugins?limit=100&fields=id,orgId,name,displayName,summary,version,category,pluginType,isActive,isDefault,lifecycle,deprecatedAt,yankedAt,updatedAt&name=node%26x&category=build',
+      '/public/plugins?limit=20&q=node%26x&category=build',
+    ]);
+    const plugins = out.plugins as Array<Record<string, unknown>>;
+    expect(plugins.map((p) => [p.name, p.owner])).toEqual([['node-build', 'your-org'], ['shared', 'parent-org'], ['trivy', 'platform']]);
+    const node = plugins[0]!;
+    expect(node.defaultVersion).toBe('1.10.0');
+    // SemVer order (1.10.0 above 1.0.0; the prerelease 2.0.0-rc.1 above both).
+    expect(node.versions).toEqual([
+      { version: '2.0.0-rc.1', id: 'c', lifecycle: 'yanked' },
+      { version: '1.10.0', id: 'b', lifecycle: 'production' },
+      { version: '1.0.0', id: 'a', lifecycle: 'deprecated' },
+    ]);
+    expect(node.link).toBe('/dashboard/plugins?q=node-build');
+    expect((plugins[2]!.versions as Array<Record<string, unknown>>)[0]!.lifecycle).toBe('experimental');
+    expect(out.catalog).toEqual([{ publisher: 'acme', publisherTier: 'verified', name: 'lint', summary: 's', category: 'quality', latestVersion: '3.0.0', license: 'MIT', state: 'unmaintained', link: '/plugins/acme/lint' }]);
+    const text = modelCopy(out);
+    expect(text).not.toContain('leak');
+    expect(text).not.toMatch(FORBIDDEN_FIELDS);
+    expect(plugin.post).not.toHaveBeenCalled();
+  });
+
+  it('reports each failing leg as a structured unavailable and still returns the other', async () => {
+    routes(plugin, [
+      [/^\/plugins\?/, new DownstreamError('GET /plugins -> 403', 403, 'INSUFFICIENT_PERMISSIONS')],
+      [/^\/public\/plugins/, { data: { items: [] } }],
+    ]);
+    const out = await run('list_plugins');
+    expect(out.plugins).toEqual({ unavailable: expect.objectContaining({ kind: 'forbidden' }) });
+    expect(out.catalog).toEqual([]);
+  });
+});
+
+describe('inspect_plugin', () => {
+  const usage = {
+    data: {
+      counts: {},
+      versions: [
+        { plugin: 'node-build', publisher: null, version: '1.2.0', declaredPipelines: 2, deployedPipelines: 1 },
+        { plugin: 'node-build', publisher: 'acme', version: '9.9.9', declaredPipelines: 7, deployedPipelines: 7 },
+      ],
+      pipelines: [
+        { id: 'pl1', name: 'api', version: '1.2.0', stepKeys: ['Build/node-build'] },
+        { id: 'pl1', name: 'api', version: null, stepKeys: ['Test/node-build'] },
+        { id: 'pl2', name: 'web', version: '1.2.0', stepKeys: ['synth'] },
+      ],
+      truncated: false,
+    },
+  };
+
+  it('by id: an allowlisted detail with usedBy grouped per pipeline (a null version is unresolved)', async () => {
+    routes(plugin, [[/^\/plugins\/p1$/, { data: { plugin: row() } }], [/^\/plugins\/plugin-usage\?name=node-build$/, usage]]);
+    const out = await run('inspect_plugin', { id: 'p1' });
+    expect(paths(plugin)).toEqual(['/plugins/p1', '/plugins/plugin-usage?name=node-build']);
+    const p = out.plugin as Record<string, unknown>;
+    expect(p).toMatchObject({
+      id: 'p1',
+      name: 'node-build',
+      version: '1.2.0',
+      publisher: null,
+      source: 'org',
+      owner: 'your-org',
+      commands: { install: ['npm ci'], build: ['npm run build', 'echo {{ pipeline.vars.TARGET }}'], templates: expect.any(String) },
+      dockerfile: 'FROM node:20\nRUN npm i -g pnpm',
+      envDefaults: [{ name: 'NODE_VERSION', value: '20' }],
+      metadataDefaults: [{ name: 'WORKDIR', value: 'app' }],
+      buildArgNames: ['NPM_REGISTRY'],
+      secrets: [{ name: 'NPM_TOKEN', required: true, description: 'publish token' }],
+      requirements: { requiredMetadata: ['TARGET'], requiredVars: [], metadataTypes: { TARGET: 'string' }, varsTypes: {} },
+      timeoutMinutes: 30,
+      networkEgress: ['registry.npmjs.org'],
+      license: 'MIT',
+      changelog: 'Faster',
+      lifecycle: { label: 'production' },
+      link: '/dashboard/plugins?q=node-build',
+    });
+    expect(out.usedBy).toEqual({
+      pipelines: [
+        { id: 'pl1', name: 'api', versions: [{ version: '1.2.0', stepKeys: ['Build/node-build'] }, { version: null, unresolved: true, stepKeys: ['Test/node-build'] }], link: '/dashboard/pipelines/pl1' },
+        { id: 'pl2', name: 'web', versions: [{ version: '1.2.0', stepKeys: ['synth'] }], link: '/dashboard/pipelines/pl2' },
+      ],
+      truncated: false,
+      // Only the org's own identity (publisher null), not the acme listing's.
+      versions: [{ version: '1.2.0', declaredPipelines: 2, deployedPipelines: 1 }],
+    });
+    expect(out.security).toMatch(/inspect_plugin_build/);
+    expect(modelCopy(out)).not.toMatch(FORBIDDEN_FIELDS);
+  });
+
+  it('masks every text it returns: Dockerfile ENV/ARG, commands, env values, changelog, smoke test, deprecation note', async () => {
+    routes(plugin, [
+      [/^\/plugins\/p1$/, {
+        data: {
+          plugin: row({
+            dockerfile: `FROM node\nENV API_TOKEN=${SECRET}\nARG NPM_TOKEN=${SECRET}`,
+            commands: [`curl -H "x" https://h?token=${SECRET}`],
+            installCommands: [`npm login password=${SECRET}`],
+            env: { DB_PASSWORD: SECRET, URL: `https://h?api_key=${SECRET}` },
+            changelog: `rotated secret=${SECRET}`,
+            smokeTest: { run: `x token=${SECRET}` },
+            deprecatedAt: 'T',
+            deprecationMessage: `use password=${SECRET}`,
+          }),
+        },
+      }],
+      [/plugin-usage/, usage],
+    ]);
+    const out = await run('inspect_plugin', { id: 'p1' });
+    expect(modelCopy(out)).not.toContain(SECRET);
+    // The secret-NAMED env entry is withheld outright, not merely masked.
+    expect((out.plugin as Record<string, unknown>).envDefaults).toContainEqual({ name: 'DB_PASSWORD', value: null, withheld: 'secret-named' });
+  });
+
+  it('caps a long Dockerfile with a CUT marker', async () => {
+    routes(plugin, [[/^\/plugins\/p1$/, { data: { plugin: row({ dockerfile: 'R'.repeat(10_000) }) } }], [/plugin-usage/, usage]]);
+    const out = await run('inspect_plugin', { id: 'p1' });
+    expect(String((out.plugin as Record<string, unknown>).dockerfile)).toMatch(/\[CUT: 4000 more characters\]$/);
+  });
+
+  it('drops a row of another organization (a platform caller\'s token could read it)', async () => {
+    routes(plugin, [[/^\/plugins\/p9$/, { data: { plugin: row({ id: 'p9', orgId: OTHER }) } }]]);
+    const out = await run('inspect_plugin', { id: 'p9' }, SYSTEM_ORG_ID);
+    expect(out.unavailable).toMatchObject({ kind: 'forbidden' });
+    expect(modelCopy(out)).not.toContain('node-build');
+    expect(paths(plugin)).toEqual(['/plugins/p9']);
+  });
+
+  it('by name: /find and usage in parallel; scan/advisory warnings dropped, lifecycle ones kept', async () => {
+    routes(plugin, [
+      [/^\/plugins\/find\?/, {
+        data: {
+          plugin: row(),
+          severity: 'error',
+          warnings: [
+            { code: 'PLUGIN_DEPRECATED', severity: 'warning', message: 'deprecated' },
+            { code: 'TOOLCHAIN_YANKED', severity: 'warning', message: 'release yanked' },
+            { code: 'VULN_KEV', severity: 'critical', message: 'kev', findings: [{ id: 'CVE-1' }] },
+            { code: 'PLUGIN_ADVISORY', severity: 'error', message: 'adv' },
+            { code: 'UNSCANNED', severity: 'warning', message: 'unscanned' },
+          ],
+        },
+      }],
+      [/plugin-usage/, usage],
+    ]);
+    const out = await run('inspect_plugin', { name: 'node-build', version: '1.2.0' });
+    expect(paths(plugin)).toEqual(['/plugins/find?name=node-build&version=1.2.0', '/plugins/plugin-usage?name=node-build']);
+    expect(out.resolveWarnings).toEqual([
+      { code: 'PLUGIN_DEPRECATED', severity: 'warning', message: 'deprecated' },
+      { code: 'TOOLCHAIN_YANKED', severity: 'warning', message: 'release yanked' },
+    ]);
+    expect(JSON.stringify(out)).not.toMatch(/CVE-1|VULN_|UNSCANNED|PLUGIN_ADVISORY/);
+  });
+
+  it('an unqualified name that resolved to a listing re-reads usage under the resolved publisher (≤3 calls)', async () => {
+    routes(plugin, [
+      [/^\/plugins\/find\?/, { data: { plugin: { ...row(), id: 'v1', publisher: 'acme', source: 'listing', orgId: undefined, version: '9.9.9' }, warnings: [] } }],
+      [/plugin-usage/, usage],
+    ]);
+    const out = await run('inspect_plugin', { name: 'node-build' });
+    expect(paths(plugin)).toEqual(['/plugins/find?name=node-build', '/plugins/plugin-usage?name=node-build', '/plugins/plugin-usage?name=node-build&publisher=acme']);
+    expect(out.plugin).toMatchObject({ publisher: 'acme', source: 'listing', link: '/plugins/acme/node-build' });
+    expect((out.usedBy as Record<string, unknown>).versions).toEqual([{ version: '9.9.9', publisher: 'acme', declaredPipelines: 7, deployedPipelines: 7 }]);
+  });
+
+  it('a catalog plugin the org has not installed: its catalog configuration and "install to read commands"', async () => {
+    routes(plugin, [
+      [/^\/plugins\/find\?/, new DownstreamError('GET /plugins/find -> 403', 403)],
+      [/plugin-usage/, { data: { counts: {}, versions: [], pipelines: [], truncated: false } }],
+      [/^\/public\/plugins\/acme\/lint$/, {
+        data: {
+          listing: {
+            publisher: { handle: 'acme', displayName: 'Acme', tier: 'verified' },
+            name: 'lint',
+            latestVersion: '3.0.0',
+            state: 'listed',
+            summary: 's',
+            description: 'd',
+            category: 'quality',
+            license: 'MIT',
+            readmeHtml: '<b>x</b>',
+            iconUrl: 'u',
+            configuration: { secrets: [{ name: 'LINT_TOKEN', required: false, description: 'opt' }], requiredMetadata: ['A'], requiredVars: [], computeType: 'SMALL', primaryOutputDirectory: null, networkEgress: [], pluginType: 'CodeBuildStep' },
+            versions: [
+              { version: '3.0.0', publishedAt: 'T3', breaking: true, deprecated: false, yanked: false, changelog: 'New', vulnCritical: 9, advisoryIds: ['A1'] },
+              { version: '2.0.0', publishedAt: 'T2', breaking: false, deprecated: true, deprecationMessage: 'old', yanked: false, changelog: 'Old' },
+            ],
+            supplyChain: { signed: true, vulnCritical: 9 },
+            advisories: [{ id: 'A1', detailsHtml: '<p>' }],
+          },
+        },
+      }],
+    ]);
+    const out = await run('inspect_plugin', { name: 'lint', publisher: 'acme' });
+    expect(paths(plugin)).toEqual(['/plugins/find?name=lint&publisher=acme', '/plugins/plugin-usage?name=lint&publisher=acme', '/public/plugins/acme/lint']);
+    expect(out.installed).toBe(false);
+    expect(out.lookup).toEqual({ unavailable: expect.objectContaining({ kind: 'forbidden' }) });
+    expect(out.catalog).toMatchObject({
+      publisher: { handle: 'acme', tier: 'verified' },
+      latestVersion: '3.0.0',
+      configuration: { secrets: [{ name: 'LINT_TOKEN', required: false, description: 'opt' }], requiredMetadata: ['A'] },
+      versions: [{ version: '3.0.0', publishedAt: 'T3', label: 'published', breaking: true }, { version: '2.0.0', publishedAt: 'T2', label: 'deprecated', deprecationMessage: 'old' }],
+      changelog: 'New',
+      link: '/plugins/acme/lint',
+    });
+    expect(String(out.note)).toMatch(/once it is installed/);
+    expect(modelCopy(out)).not.toMatch(FORBIDDEN_FIELDS);
+    expect(modelCopy(out)).not.toMatch(/A1|vulnCritical/);
+  });
+
+  it('not found without a publisher: exact-name catalog candidates and how to read one', async () => {
+    routes(plugin, [
+      [/^\/plugins\/find\?/, new DownstreamError('GET /plugins/find -> 404', 404)],
+      [/plugin-usage/, { data: { versions: [], pipelines: [] } }],
+      [/^\/public\/plugins\?/, { data: { items: [{ publisher: { handle: 'acme' }, name: 'Lint', latestVersion: '3.0.0' }, { publisher: { handle: 'b' }, name: 'lint-extra' }] } }],
+    ]);
+    const out = await run('inspect_plugin', { name: 'lint' });
+    expect(out.unavailable).toMatchObject({ kind: 'not_found' });
+    expect(out.catalogMatches).toEqual([{ publisher: 'acme', name: 'Lint', latestVersion: '3.0.0', link: '/plugins/acme/Lint' }]);
+    expect(plugin.get).toHaveBeenCalledTimes(3);
+  });
+
+  it('refuses a version pin on a managed toolchain name without calling anything, and needs id or name', async () => {
+    expect((await run('inspect_plugin', { name: 'cdk-synth', version: '1.0.0' })).unavailable).toMatchObject({ kind: 'error', message: expect.stringMatching(/toolchain release/) });
+    expect((await run('inspect_plugin', {})).unavailable).toMatchObject({ kind: 'error' });
+    expect(plugin.get).not.toHaveBeenCalled();
+  });
+
+  it('never throws when every read fails', async () => {
+    plugin.get.mockRejectedValue(Object.assign(new Error('connect ECONNREFUSED 10.0.0.1:3000'), { code: 'ECONNREFUSED' }));
+    const out = await run('inspect_plugin', { name: 'x', publisher: 'acme' });
+    expect(out.unavailable).toMatchObject({ kind: 'unreachable' });
+    expect(JSON.stringify(out)).not.toMatch(/10\.0\.0\.1|ECONNREFUSED/);
+  });
+});
+
+describe('compare_plugin_versions', () => {
+  const versions = [
+    row({ id: 'v3', version: '1.3.0', isDefault: false }),
+    row({ id: 'v2', version: '1.2.0', isDefault: true }),
+    row({ id: 'v1', version: '1.1.0', isDefault: false }),
+    row({ id: 'vx', orgId: OTHER, version: '9.0.0' }),
+  ];
+  const usageAll = {
+    data: {
+      counts: {},
+      versions: [
+        { plugin: 'node-build', publisher: null, version: '1.2.0', declaredPipelines: 4, deployedPipelines: 3 },
+        { plugin: 'node-build', publisher: 'acme', version: '1.2.0', declaredPipelines: 99, deployedPipelines: 99 },
+      ],
+    },
+  };
+
+  it('refuses a managed toolchain name without calling anything', async () => {
+    const out = await run('compare_plugin_versions', { name: 'pipeline-bootstrap' });
+    expect(String(out.refused)).toMatch(/toolchain release/);
+    expect(plugin.get).not.toHaveBeenCalled();
+  });
+
+  it('defaults to the resolved version → the newest; per-field diff with +/- lines; usage counts; 3 calls', async () => {
+    const newer = row({
+      id: 'v3',
+      version: '1.3.0',
+      isDefault: false,
+      commands: ['npm run build', 'npm test'],
+      dockerfile: 'FROM node:22\nRUN npm i -g pnpm',
+      env: { NODE_VERSION: '22', API_TOKEN: SECRET, EXTRA: '1' },
+      secrets: [{ name: 'NPM_TOKEN', required: true }, { name: 'SONAR_TOKEN', required: false }],
+      networkEgress: ['registry.npmjs.org', 'sonar.io'],
+      timeout: 45,
+      deprecatedAt: null,
+      changelog: `Adds tests token=${SECRET}`,
+    });
+    routes(plugin, [
+      [/^\/plugins\?name=/, { data: { plugins: versions, pagination: { hasMore: false } } }],
+      [/^\/plugins\/plugin-usage$/, usageAll],
+      [/^\/plugins\?id=/, { data: { plugins: [row({ id: 'v2', version: '1.2.0' }), newer], pagination: {} } }],
+    ]);
+    const out = await run('compare_plugin_versions', { name: 'node-build' });
+    expect(paths(plugin)).toEqual([
+      '/plugins?name=node-build&limit=100&fields=id,orgId,name,version,isActive,isDefault,lifecycle,deprecatedAt,yankedAt,createdAt',
+      '/plugins/plugin-usage',
+      '/plugins?id=v2&id=v3&limit=2',
+    ]);
+    expect(out).toMatchObject({ from: '1.2.0', to: '1.3.0', resolvedVersion: '1.2.0', owner: 'your-org' });
+    const changes = out.changes as Record<string, unknown>;
+    expect(changes.timeout).toEqual({ from: 30, to: 45 });
+    expect(changes.networkEgress).toEqual({ added: ['sonar.io'], removed: [] });
+    expect(changes.secretNames).toEqual({ added: ['SONAR_TOKEN'], removed: [] });
+    expect(changes.commands).toEqual(['- echo {{ pipeline.vars.TARGET }}', '+ npm test']);
+    expect(changes.dockerfile).toEqual(['- FROM node:20', '+ FROM node:22']);
+    expect(changes.envDefaults).toEqual([
+      { name: 'NODE_VERSION', change: 'changed', from: '20', to: '22' },
+      { name: 'API_TOKEN', change: 'added', from: null, to: null, withheld: 'secret-named' },
+      { name: 'EXTRA', change: 'added', from: null, to: '1' },
+    ]);
+    expect(out.usedBy).toMatchObject({
+      from: [{ version: '1.2.0', declaredPipelines: 4, deployedPipelines: 3 }],
+      to: [{ version: '1.3.0', declaredPipelines: 0, deployedPipelines: 0 }],
+    });
+    expect(modelCopy(out)).not.toContain(SECRET);
+    expect(modelCopy(out)).not.toMatch(FORBIDDEN_FIELDS);
+  });
+
+  it('when the resolved version is the newest, compares the one before it; an unknown version is not_found', async () => {
+    routes(plugin, [
+      [/^\/plugins\?name=/, { data: { plugins: [row({ id: 'v2', version: '1.2.0', isDefault: true }), row({ id: 'v1', version: '1.1.0', isDefault: false })] } }],
+      [/^\/plugins\/plugin-usage$/, usageAll],
+      [/^\/plugins\?id=/, { data: { plugins: [row({ id: 'v1', version: '1.1.0' }), row({ id: 'v2', version: '1.2.0' })] } }],
+    ]);
+    expect(await run('compare_plugin_versions', { name: 'node-build' })).toMatchObject({ from: '1.1.0', to: '1.2.0' });
+    const missing = await run('compare_plugin_versions', { name: 'node-build', from: '0.0.1' });
+    expect(missing.unavailable).toMatchObject({ kind: 'not_found' });
+    expect(missing.versions).toEqual(['1.2.0', '1.1.0']);
+  });
+
+  it('platform rows reach a tenant through the listing: counted under a publisher, not the bare name', async () => {
+    routes(plugin, [
+      [/^\/plugins\?name=/, { data: { plugins: [row({ id: 'v2', orgId: SYSTEM_ORG_ID, version: '1.2.0' }), row({ id: 'v1', orgId: SYSTEM_ORG_ID, version: '1.1.0', isDefault: false })] } }],
+      [/^\/plugins\/plugin-usage$/, usageAll],
+      [/^\/plugins\?id=/, { data: { plugins: [row({ id: 'v1', orgId: SYSTEM_ORG_ID, version: '1.1.0' }), row({ id: 'v2', orgId: SYSTEM_ORG_ID, version: '1.2.0' })] } }],
+    ]);
+    const out = await run('compare_plugin_versions', { name: 'node-build' });
+    expect(out.owner).toBe('platform');
+    expect((out.usedBy as Record<string, unknown>).to).toEqual([{ version: '1.2.0', publisher: 'acme', declaredPipelines: 99, deployedPipelines: 99 }]);
+  });
+
+  it('no version in scope (another org\'s rows dropped): catalog candidates instead', async () => {
+    routes(plugin, [
+      [/^\/plugins\?name=/, { data: { plugins: [row({ orgId: OTHER })] } }],
+      [/^\/plugins\/plugin-usage$/, usageAll],
+      [/^\/public\/plugins\?/, { data: { items: [{ publisher: { handle: 'acme' }, name: 'node-build' }] } }],
+    ]);
+    const out = await run('compare_plugin_versions', { name: 'node-build' });
+    expect(out.unavailable).toMatchObject({ kind: 'not_found' });
+    expect(out.catalogMatches).toEqual([{ publisher: 'acme', name: 'node-build', latestVersion: null, link: '/plugins/acme/node-build' }]);
+  });
+
+  it('a catalog listing (publisher): the changelog of every version after from up to to, no scan counts', async () => {
+    routes(plugin, [
+      [/^\/public\/plugins\/acme\/lint$/, {
+        data: {
+          listing: {
+            name: 'lint',
+            publisher: { handle: 'acme' },
+            versions: [
+              { version: '3.0.0', breaking: true, yanked: false, deprecated: false, changelog: 'Three', vulnCritical: 5 },
+              { version: '2.1.0', yanked: false, deprecated: false, changelog: `Two-one password=${SECRET}` },
+              { version: '2.0.0', yanked: false, deprecated: true, changelog: 'Two' },
+            ],
+          },
+        },
+      }],
+      [/plugin-usage/, { data: { versions: [{ plugin: 'lint', publisher: 'acme', version: '2.0.0', declaredPipelines: 1, deployedPipelines: 1 }], pipelines: [] } }],
+    ]);
+    const out = await run('compare_plugin_versions', { name: 'lint', publisher: 'acme', from: '2.0.0' });
+    expect(paths(plugin)).toEqual(['/public/plugins/acme/lint', '/plugins/plugin-usage?name=lint&publisher=acme']);
+    expect(out).toMatchObject({ from: '2.0.0', to: '3.0.0' });
+    expect((out.changes as Record<string, unknown>).versions).toEqual([
+      { version: '3.0.0', publishedAt: null, label: 'published', breaking: true, changelog: 'Three' },
+      { version: '2.1.0', publishedAt: null, label: 'published', changelog: expect.stringContaining('Two-one') },
+    ]);
+    expect(out.usedBy).toMatchObject({ from: [{ version: '2.0.0', publisher: 'acme', declaredPipelines: 1 }] });
+    expect(modelCopy(out)).not.toContain(SECRET);
+    expect(modelCopy(out)).not.toMatch(/vulnCritical/);
+  });
+});
+
+describe('lineDiff', () => {
+  it('reports only changed lines and cuts a long diff with a marker', () => {
+    expect(lineDiff(['a', 'b', 'c'], ['a', 'x', 'c'])).toEqual(['- b', '+ x']);
+    const big = lineDiff([], Array.from({ length: 200 }, (_, i) => `l${i}`));
+    expect(big).toHaveLength(121);
+    expect(big.at(-1)).toMatch(/\[CUT: 80 more changed lines/);
+  });
+});
+
+describe('inspect_pipeline_step', () => {
+  const props = {
+    project: 'shop',
+    organization: 'acme',
+    global: { 'REGION': 'eu', 'aws:cdk:codebuild:buildenvironment:privileged': true },
+    defaults: { metadata: { LOG_LEVEL: 'info' } },
+    toolchain: { release: '1.4.2' },
+    synth: { source: {}, plugin: { name: 'cdk-synth' }, metadata: { SYNTH_ONLY: 'y' }, env: { CDK_ENV: 'prod' } },
+    stages: [{
+      stageName: 'Build',
+      steps: [{
+        plugin: { name: 'node-build', metadata: { NODE_VERSION: '22' } },
+        metadata: { DB_PASSWORD: SECRET },
+        env: { STEP_TOKEN: SECRET, DEPLOY_ENV: 'prod' },
+        preCommands: ['echo pre'],
+        postCommands: ['echo post'],
+        preInstallCommands: ['echo preinstall'],
+        failureBehavior: 'warn',
+        timeout: 20,
+      }, {
+        plugin: { name: 'approve', alias: 'gate' },
+      }],
+    }],
+  };
+  const doc = { data: { pipeline: { id: PIPELINE_ID, orgId: ORG, pipelineName: 'shop-pipe', props } } };
+
+  it('without step: the step list (keys as the build labels them), one read', async () => {
+    pipeline.get.mockResolvedValue(doc);
+    const out = await run('inspect_pipeline_step', { pipelineId: PIPELINE_ID });
+    expect(pipeline.get).toHaveBeenCalledWith(`/pipelines/${PIPELINE_ID}`);
+    expect(plugin.get).not.toHaveBeenCalled();
+    expect(out.steps).toEqual([
+      { key: 'synth', stage: null, plugin: { name: 'cdk-synth' }, managedToolchain: true },
+      { key: 'Build/node-build', stage: 'Build', plugin: { name: 'node-build' }, failureBehavior: 'warn' },
+      { key: 'Build/gate', stage: 'Build', plugin: { name: 'approve', alias: 'gate' } },
+    ]);
+    expect(out.link).toBe(`/dashboard/pipelines/${PIPELINE_ID}`);
+  });
+
+  it('one step: install starts as the build\'s does — bootstrap, then creating the plugin\'s output directory', async () => {
+    pipeline.get.mockResolvedValue(doc);
+    routes(plugin, [[/^\/plugins\/find\?/, { data: { plugin: row({ primaryOutputDirectory: 'dist' }), warnings: [] } }]]);
+    const out = await run('inspect_pipeline_step', { pipelineId: PIPELINE_ID, step: 'Build/node-build' });
+    const install = (out.runs as Record<string, unknown>).install as string[];
+    expect(install.slice(0, 3)).toEqual([STEP_BOOTSTRAP_CMD, 'mkdir -p "dist" && touch "dist/.gitkeep"', 'echo preinstall']);
+  });
+
+  it('one step: runs in build order, env with setBy; pipeline-set and secret values withheld; {{ }} as-is at build', async () => {
+    pipeline.get.mockResolvedValue(doc);
+    routes(plugin, [[/^\/plugins\/find\?/, {
+      data: {
+        plugin: row({
+          env: { NODE_VERSION: '20', TARGET_DIR: '{{ pipeline.vars.OUT }}', PLUGIN_SECRET: SECRET, DEPLOY_ENV: 'dev' },
+          metadata: { WORKDIR: 'app', REGION: 'us' },
+          category: 'build',
+        }),
+        warnings: [{ code: 'VULN_FLAGGED', severity: 'error', message: 'flagged' }],
+      },
+    }]]);
+    const out = await run('inspect_pipeline_step', { pipelineId: PIPELINE_ID, step: 'build/node-build' });
+    expect(paths(plugin)).toEqual(['/plugins/find?name=node-build&isActive=true&isDefault=true']);
+    expect(out.plugin).toEqual({ id: 'p1', name: 'node-build', version: '1.2.0', publisher: null, link: '/dashboard/plugins?q=node-build' });
+    expect(out.resolveWarnings).toEqual([]);
+    const runs = out.runs as Record<string, unknown>;
+    expect((runs.install as string[]).slice(1)).toEqual(['mkdir -p "dist" && touch "dist/.gitkeep"', 'echo preinstall', 'npm ci']);
+    // Build commands: pre, plugin's, post — wrapped for failureBehavior warn.
+    const build = (runs.build as string[]).join('\n');
+    expect(build.indexOf('echo pre')).toBeLessThan(build.indexOf('npm run build'));
+    expect(build.indexOf('npm run build')).toBeLessThan(build.indexOf('echo post'));
+    expect(runs.failureBehavior).toBe('warn');
+    expect(runs.templates).toBeDefined();
+    const env = Object.fromEntries((out.env as Array<Record<string, unknown>>).map((e) => [e.name, e]));
+    expect(env.NODE_VERSION).toEqual({ name: 'NODE_VERSION', setBy: ['plugin', 'metadata'], valueFrom: 'pipeline', value: null, withheld: expect.stringMatching(/pipeline/) });
+    expect(env.TARGET_DIR).toEqual({ name: 'TARGET_DIR', setBy: ['plugin'], valueFrom: 'plugin', value: '{{ pipeline.vars.OUT }}', resolvedAt: 'build' });
+    expect(env.PLUGIN_SECRET).toMatchObject({ value: null, withheld: 'secret-named' });
+    expect(env.WORKDIR).toEqual({ name: 'WORKDIR', setBy: ['metadata'], valueFrom: 'plugin', value: 'app' });
+    expect(env.REGION).toMatchObject({ valueFrom: 'pipeline', value: null });
+    expect(env.LOG_LEVEL).toMatchObject({ valueFrom: 'pipeline', value: null });
+    expect(env.SYNTH_ONLY).toBeUndefined(); // synth metadata never reaches a stage step
+    expect(env.DEPLOY_ENV).toEqual({ name: 'DEPLOY_ENV', setBy: ['plugin', 'step'], valueFrom: 'pipeline', value: null, withheld: expect.any(String) });
+    expect(env.STEP_TOKEN).toMatchObject({ setBy: ['step'], value: null, withheld: 'secret-named' });
+    expect(out.secretEnv).toEqual([{ name: 'NPM_TOKEN', required: true, injected: true, value: null, from: expect.stringMatching(/Secrets Manager/) }]);
+    expect(out.metadataOverrides).toEqual(['aws:cdk:codebuild:buildenvironment:privileged']);
+    expect(out.timeoutMinutes).toBe(20);
+    expect(modelCopy(out)).not.toContain(SECRET);
+    expect(modelCopy(out)).not.toMatch(FORBIDDEN_FIELDS);
+  });
+
+  it('a managed toolchain step resolves through the pipeline\'s toolchain.release', async () => {
+    pipeline.get.mockResolvedValue(doc);
+    routes(plugin, [[/^\/plugins\/find\?/, { data: { plugin: row({ name: 'cdk-synth', orgId: SYSTEM_ORG_ID, version: '2.0.0', env: {} }), warnings: [], toolchain: { releaseVersion: '1.4.2', resolvedVia: 'pin' } } }]]);
+    const out = await run('inspect_pipeline_step', { pipelineId: PIPELINE_ID, step: 'synth' });
+    expect(paths(plugin)).toEqual(['/plugins/find?name=cdk-synth&releasePin=1.4.2']);
+    expect(out.toolchain).toMatchObject({ releasePin: '1.4.2', resolvedRelease: '1.4.2' });
+    const env = Object.fromEntries((out.env as Array<Record<string, unknown>>).map((e) => [e.name, e]));
+    expect(env.SYNTH_ONLY).toMatchObject({ valueFrom: 'pipeline', value: null });
+    expect(env.CDK_ENV).toMatchObject({ setBy: ['step'], value: null });
+    expect((out.runs as Record<string, unknown>).failureBehavior).toBeUndefined();
+  });
+
+  it('a manual approval step runs no commands', async () => {
+    pipeline.get.mockResolvedValue(doc);
+    routes(plugin, [[/^\/plugins\/find\?/, { data: { plugin: row({ name: 'approve', pluginType: 'ManualApprovalStep' }), warnings: [] } }]]);
+    const out = await run('inspect_pipeline_step', { pipelineId: PIPELINE_ID, step: 'Build/gate' });
+    expect((out.runs as Record<string, unknown>).note).toMatch(/manual approval/);
+  });
+
+  it('an unknown step lists the keys; an unresolvable plugin is an unavailable leg; another org\'s pipeline is dropped', async () => {
+    pipeline.get.mockResolvedValue(doc);
+    const unknown = await run('inspect_pipeline_step', { pipelineId: PIPELINE_ID, step: 'Deploy/x' });
+    expect(unknown.unavailable).toMatchObject({ kind: 'not_found' });
+    expect(unknown.stepKeys).toEqual(['synth', 'Build/node-build', 'Build/gate']);
+
+    routes(plugin, [[/^\/plugins\/find\?/, new DownstreamError('GET /plugins/find -> 404', 404)]]);
+    const unresolved = await run('inspect_pipeline_step', { pipelineId: PIPELINE_ID, step: 'Build/node-build' });
+    expect(unresolved.plugin).toEqual({ unavailable: expect.objectContaining({ kind: 'not_found' }) });
+
+    pipeline.get.mockResolvedValue({ data: { pipeline: { ...doc.data.pipeline, orgId: OTHER } } });
+    const foreign = await run('inspect_pipeline_step', { pipelineId: PIPELINE_ID }, SYSTEM_ORG_ID);
+    expect(foreign.unavailable).toMatchObject({ kind: 'forbidden' });
+    expect(foreign.steps).toBeUndefined();
+  });
+
+  it('a failing pipeline read is a structured unavailable, never a throw; only GETs anywhere', async () => {
+    pipeline.get.mockRejectedValue(new DownstreamError('GET /pipelines/x -> 500', 500));
+    const out = await run('inspect_pipeline_step', { pipelineId: PIPELINE_ID, step: 'synth' });
+    expect(out.unavailable).toMatchObject({ kind: 'error' });
+    expect(pipeline.post).not.toHaveBeenCalled();
+    expect(plugin.post).not.toHaveBeenCalled();
+  });
+});

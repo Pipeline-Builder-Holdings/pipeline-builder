@@ -35,13 +35,13 @@
 
 import { asPromptData, tool } from '@pipeline-builder/ai-core';
 import type { ToolSet } from '@pipeline-builder/ai-core';
-import { compareSemver, isSemver, isSystemOrgId } from '@pipeline-builder/api-core';
+import { compareSemver, isSemver, isSystemOrgId, maskLine } from '@pipeline-builder/api-core';
 import { z } from 'zod';
 
 import { redactTextForModel } from '../secret-redaction.js';
-import type { AgentToolDeps } from '../tool-deps.js';
+import type { AgentToolDeps, ToolMeta } from '../tool-deps.js';
 import { ResourceId } from '../tool-deps.js';
-import { asArray, asRecord, CATALOG_DESCRIPTION_CHARS, CATALOG_PAGE, ListFilter, listPage, listQuery, settle, unwrap } from '../tool-helpers.js';
+import { asArray, asRecord, CATALOG_DESCRIPTION_CHARS, CATALOG_PAGE, ListFilter, listPage, listQuery, pickFields, settle, unwrap } from '../tool-helpers.js';
 
 /** How many rows any one diagnosis returns. A card lists; it does not page. */
 const MAX_ROWS = 20;
@@ -59,8 +59,37 @@ const IsoInstant = z.string().datetime().describe('ISO-8601 timestamp');
 /** `true` when a value is a non-empty string — the "is this configured?" test. */
 const isSet = (v: unknown): boolean => typeof v === 'string' && v.length > 0;
 
+/** The report columns of a stage / action failure row (reporting `StageFailure`, `ActionFailure`) — allowlisted (rule R3). */
+const STAGE_FAILURE_FIELDS = ['pipeline_id', 'pipeline_name', 'stage_name', 'failures', 'total', 'failure_pct'] as const;
+const ACTION_FAILURE_FIELDS = ['pipeline_id', 'pipeline_name', 'stage_name', 'action_name', 'failures', 'total', 'failure_pct'] as const;
+
+/** One page of failure rows, each shaped to its allowlist — never a row passed through. */
+const failureRows = (rows: unknown, fields: readonly string[]) => asArray(rows).slice(0, MAX_ROWS).map((r) => pickFields(r, fields));
+
+/** Someone else's description as the model may see it: masked, then capped and quoted as data. */
+const quotedText = (text: string, cap: number) => asPromptData(maskLine(text), cap);
+
+/** What each tool needs to be offered, and whose rows it reads (rule R5). */
+export const diagnoseToolMeta: Record<string, ToolMeta> = {
+  // Every leg is reports:read.
+  inspect_pipeline_run: { requires: { permission: 'reports:read' }, scope: 'own-org' },
+  // Legs gated differently (plugins:read; the queue by plugins:write or the
+  // system-org operator's plugin_queue:manage): each leg reports for itself.
+  inspect_plugin_build: { scope: 'own-org' },
+  // Five legs, each with its own gate (one public): each reports for itself.
+  diagnose_notifications: { scope: 'own-org' },
+  diagnose_installs: { requires: { permission: 'plugins:read' }, scope: 'own-org' },
+  check_quota_headroom: { requires: { permission: 'quotas:read' }, scope: 'own-org' },
+  // DORA legs also need advanced_reporting; the failure legs do not, so the
+  // tool is still useful without the feature.
+  inspect_dora_drivers: { requires: { permission: 'reports:read' }, scope: 'own-org' },
+  // The org's own pipelines, a team's parent's public ones, system samples.
+  list_pipelines: { requires: { permission: 'pipelines:read' }, scope: 'own-and-parent' },
+  inspect_pipeline: { requires: { permission: 'pipelines:read' }, scope: 'own-and-parent' },
+};
+
 export function diagnoseTools(deps: AgentToolDeps): ToolSet {
-  const { pipeline, plugin, platform, opsCenter, reporting, quota, emailStatus } = deps;
+  const { pipeline, plugin, opsCenter, reporting, quota, emailStatus } = deps;
 
   return {
     inspect_pipeline_run: tool({
@@ -124,8 +153,8 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
             mostCommonFailingStage: topOf(failed.map((e) => e.failingStage)),
             mostCommonFailingAction: topOf(failed.map((e) => e.failingAction)),
           },
-          orgStageFailures: stages.ok ? asArray(stages.value?.stages).slice(0, MAX_ROWS) : { unavailable: stages.reason },
-          orgActionFailures: actions.ok ? asArray(actions.value?.actions).slice(0, MAX_ROWS) : { unavailable: actions.reason },
+          orgStageFailures: stages.ok ? failureRows(stages.value?.stages, STAGE_FAILURE_FIELDS) : { unavailable: stages.reason },
+          orgActionFailures: actions.ok ? failureRows(actions.value?.actions, ACTION_FAILURE_FIELDS) : { unavailable: actions.reason },
         };
       },
     }),
@@ -193,17 +222,12 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
         + 'must NEVER be reported as disabled.',
       inputSchema: z.object({}),
       execute: async () => {
-        const [authoritative, instance, destinations, pluginPrefs, compliancePrefs] = await Promise.all([
+        const [authoritative, destinations, pluginPrefs, compliancePrefs] = await Promise.all([
           // THE authoritative source: platform's own
           // `GET /internal/notify-email/status`, read with ask-agent's SERVICE token
           // (see `readInstanceEmailStatus`). Never throws; `unknown` when it
           // could not be asked.
           emailStatus(),
-          // Platform's PUBLIC `/config` — still read for `billingEnabled`, and
-          // it carries the same switch as `serviceFeatures.email`. It is the
-          // SECONDARY source for email: used only when the authoritative read
-          // failed, and always labelled as such in the answer below.
-          settle(async () => unwrap<{ serviceFeatures?: Record<string, unknown> }>(await platform.get('/config'))),
           settle(async () => unwrap<{ destinations?: unknown[] }>(await opsCenter.get('/observability/alert-destinations'))),
           settle(async () => unwrap<Record<string, unknown>>(await plugin.get('/plugins/security-notifications'))),
           settle(async () => unwrap<Record<string, unknown>>(await deps.compliance.get('/compliance/notification-preferences'))),
@@ -212,7 +236,11 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
         // Which source actually answered, so a reader can tell an AUTHORITATIVE
         // "disabled" from one inferred off the public config — and so that
         // "could not determine" never reads as "off".
-        const configured = instance.ok ? asRecord(instance.value?.serviceFeatures).email : undefined;
+        // The SECONDARY source: platform's PUBLIC `/config` `serviceFeatures.email`,
+        // read once per turn into the caller profile (null when it could not be
+        // read — unknown, never off). Used only when the authoritative read
+        // failed, and always labelled as such below.
+        const configured = deps.profile.emailEnabled;
         const inferred = configured === true ? 'enabled' : configured === false ? 'disabled' : 'unknown';
         const email = authoritative !== 'unknown'
           ? { state: authoritative, source: 'platform internal status route' }
@@ -245,9 +273,7 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
             email: email.state,
             emailSource: email.source,
             emailAuthoritative: authoritative !== 'unknown',
-            ...(instance.ok
-              ? { billingEnabled: asRecord(instance.value?.serviceFeatures).billing === true }
-              : { configUnavailable: instance.reason }),
+            billingEnabled: deps.profile.billingEnabled,
           },
           alertDestinations: dests
             ? { count: dests.length, byChannel: countBy(dests.map((d) => String(d.channel ?? 'unknown'))), destinations: dests.slice(0, MAX_ROWS) }
@@ -437,11 +463,11 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
 
         return {
           window: { from: from ?? null, to: to ?? null, pipelineId: pipelineId ?? null, environment: environment ?? null },
-          dora: dora.ok ? asRecord(dora.value).dora ?? null : { unavailable: dora.reason },
+          dora: dora.ok ? (asRecord(dora.value).dora ? pickFields(asRecord(dora.value).dora, DORA_FIELDS) : null) : { unavailable: dora.reason },
           trend: trend.ok ? shapeDoraTrend(trend.value) : { unavailable: trend.reason },
           drivers: {
-            stageFailures: stages.ok ? asArray(stages.value?.stages).slice(0, MAX_ROWS) : { unavailable: stages.reason },
-            actionFailures: actions.ok ? asArray(actions.value?.actions).slice(0, MAX_ROWS) : { unavailable: actions.reason },
+            stageFailures: stages.ok ? failureRows(stages.value?.stages, STAGE_FAILURE_FIELDS) : { unavailable: stages.reason },
+            actionFailures: actions.ok ? failureRows(actions.value?.actions, ACTION_FAILURE_FIELDS) : { unavailable: actions.reason },
             buildHealth: health === null
               ? { unavailable: 'build health is per pipeline — pass pipelineId to read it' }
               : health.ok ? shapeBuildHealth(health.value) : { unavailable: health.reason },
@@ -470,13 +496,14 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
           await pipeline.get(`/pipelines?limit=${CATALOG_PAGE}&fields=${PIPELINE_LIST_FIELDS.join(',')}${query}`),
           'pipelines',
         );
-        const pipelines = rows.map((r) => {
+        // The tool caps its own rows (rule R4), whatever the route answered.
+        const pipelines = rows.slice(0, CATALOG_PAGE).map((r) => {
           const out: Record<string, unknown> = {};
           for (const f of PIPELINE_LIST_FIELDS) if (r[f] !== undefined && f !== 'description') out[f] = r[f];
-          out.description = asPromptData(typeof r.description === 'string' ? r.description : '', CATALOG_DESCRIPTION_CHARS);
+          out.description = quotedText(typeof r.description === 'string' ? r.description : '', CATALOG_DESCRIPTION_CHARS);
           return out;
         });
-        return { pipelines, hasMore };
+        return { pipelines, hasMore: hasMore || rows.length > CATALOG_PAGE };
       },
     }),
 
@@ -500,7 +527,7 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
         // the model edits it and the edit round-trips, so it cannot be re-quoted —
         // the `untrusted` note and the system prompt's rule cover it instead.
         const shaped: Record<string, unknown> = { ...record };
-        if (typeof record.description === 'string') shaped.description = asPromptData(record.description, INSPECT_DESCRIPTION_CHARS);
+        if (typeof record.description === 'string') shaped.description = quotedText(record.description, INSPECT_DESCRIPTION_CHARS);
         if (Array.isArray(record.keywords)) {
           shaped.keywords = record.keywords.map((k) => (typeof k === 'string' ? asPromptData(k, KEYWORD_CHARS) : k));
         }
@@ -531,8 +558,14 @@ const DORA_TREND_POINTS = 30;
  */
 function shapeDoraTrend(value: unknown): Record<string, unknown> {
   const points = asArray(asRecord(value).trend);
-  return { points: points.slice(-DORA_TREND_POINTS), totalPoints: points.length };
+  return { points: points.slice(-DORA_TREND_POINTS).map((p) => pickFields(p, DORA_TREND_FIELDS)), totalPoints: points.length };
 }
+
+/** The report fields of DORA metrics, a trend point and a build-health stage (pipeline-data reporting types) — allowlisted (rule R3). */
+const DORA_FIELDS = ['window', 'filters', 'headline', 'environments', 'meanTimeToRestore', 'coverage'] as const;
+const DORA_TREND_FIELDS = ['period', 'deployments', 'failed', 'postDeployFailures', 'total', 'changeFailurePct'] as const;
+const BUILD_HEALTH_STAGE_FIELDS = ['stage', 'runs', 'successes', 'failures', 'successRate', 'p50Ms', 'p90Ms', 'p99Ms'] as const;
+const BUILD_HEALTH_TOTALS_FIELDS = ['runs', 'failures', 'failureRate'] as const;
 
 /**
  * Build health as the model reads it: the totals and the worst
@@ -545,7 +578,10 @@ function shapeBuildHealth(value: unknown): Record<string, unknown> {
     return typeof n === 'number' ? n : 0;
   };
   const stages = [...asArray(rec.stages)].sort((a, b) => failures(b) - failures(a));
-  return { totals: rec.totals ?? null, stages: stages.slice(0, MAX_ROWS) };
+  return {
+    totals: rec.totals ? pickFields(rec.totals, BUILD_HEALTH_TOTALS_FIELDS) : null,
+    stages: stages.slice(0, MAX_ROWS).map((st) => pickFields(st, BUILD_HEALTH_STAGE_FIELDS)),
+  };
 }
 
 /** The catalog fields `list_pipelines` reads (the pipeline list route's sparse fieldset). */

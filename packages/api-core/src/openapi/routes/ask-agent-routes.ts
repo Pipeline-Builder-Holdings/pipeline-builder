@@ -27,7 +27,7 @@ export function registerAskAgentRoutes(): void {
     method: 'post',
     path: '/ask-agent',
     summary: 'Grounded how-to answer (non-streaming)',
-    description: 'Answer a platform how-to question grounded in the docs corpus, on the Platform model. Reserves the model\'s aiCalls weight. Body: `{ query, history?, repoToken? }`. Answered only with the Platform model: any other field (`provider`, `model`, `apiKey`, `providerRegion`, …) is a 400 `VALIDATION_ERROR` naming it. While Ask or the Platform model is unavailable the turn is a 503 — `ASK_DISABLED` (Ask off on this deployment, or no Platform model) or `ASK_SCHEDULED_OFF` with `details.resumesAt` — and nothing is reserved.',
+    description: 'Answer a platform how-to question grounded in the docs corpus, on the Platform model. Reserves the model\'s aiCalls weight. Body: `{ query, history? }` (no `repoToken`: a how-to answer reads no repository, and no `context`). Answered only with the Platform model: any other field (`provider`, `model`, `apiKey`, `providerRegion`, …) is a 400 `VALIDATION_ERROR` naming it. While Ask or the Platform model is unavailable the turn is a 503 — `ASK_DISABLED` (Ask off on this deployment, or no Platform model) or `ASK_SCHEDULED_OFF` with `details.resumesAt` — and nothing is reserved.',
     tags,
     security: auth,
     responses: {
@@ -59,12 +59,12 @@ export function registerAskAgentRoutes(): void {
     method: 'post',
     path: '/ask-agent/agent/stream',
     summary: 'Tool-calling Ask agent (SSE stream)',
-    description: 'Runs the tool-calling assistant loop on the Platform model and streams reasoning tokens, tool-call events, and reviewable `propose_*` drafts (pipeline/plugin/template) as SSE. Read-only: proposals are confirmed separately in the UI. Same body and refusals as POST /ask-agent; delegated drafts are generated on the Platform model too.',
+    description: 'Runs the tool-calling assistant loop on the Platform model and streams reasoning tokens, tool-call events, and reviewable `propose_*` drafts (pipeline/plugin/template) as SSE. Read-only: proposals are confirmed separately in the UI. Body: `{ query, history?, repoToken?, context? }` — `repoToken` is handed to the from-repository tools out of band, never to the model; `context` is `{ page, entityId? }`, the console page the question was asked from (`page` one of pipeline, pipeline-run, plugin, template, installs, compliance, settings, billing; `entityId` a UUID), told to the model as one line and never trusted for access — every tool read rides the caller\'s own token. An unknown field, here or inside `context`, is a 400 `VALIDATION_ERROR` naming it. Each turn also tells the model the caller\'s role, plan, features, permissions and the instance\'s optional services (from the verified token), and offers only the tools the caller can use. Same refusals as POST /ask-agent; delegated drafts are generated on the Platform model too.',
     tags,
     security: auth,
     responses: {
       200: { description: 'text/event-stream of tokens, tool-calls, and proposal drafts' },
-      400: { description: 'Invalid body, including any model choice (provider, model, apiKey, providerRegion)' },
+      400: { description: 'Invalid body, including any model choice (provider, model, apiKey, providerRegion) or a malformed `context`' },
       403: { description: 'ai_generation feature required' },
       429: { description: 'aiCalls quota exceeded or rate limited' },
       503: { description: 'ASK_DISABLED or ASK_SCHEDULED_OFF: help topics only' },

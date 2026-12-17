@@ -13,6 +13,15 @@ export interface DownstreamErrorDetails {
   resetAt?: string;
   /** When the Platform model's window reopens (a 503 `PLATFORM_MODEL_SCHEDULED_OFF`), ISO. */
   resumesAt?: string;
+  /**
+   * A 403's missing permission — only when the peer's refusal names one that is
+   * a real api-core `Permission` (closed set; see internal-http `forbiddenDetailsOf`).
+   */
+  permission?: string;
+  /** A 403's missing plan feature — only a real api-core `FeatureFlag`. */
+  feature?: string;
+  /** A 429's wait, whole seconds (`Retry-After`, else `resetAt`), bounded 1..86400. */
+  retryAfterSec?: number;
 }
 
 /**
@@ -28,5 +37,21 @@ export class DownstreamError extends Error {
   constructor(message: string, readonly status: number, readonly code?: string, readonly details?: DownstreamErrorDetails) {
     super(message);
     this.name = 'DownstreamError';
+  }
+}
+
+/** Why a call got no HTTP answer at all. */
+export type PeerTransportKind = 'unreachable' | 'timeout' | 'circuit_open' | 'too_large';
+
+/**
+ * A call that got NO usable HTTP answer (internal-http): connection refused, a
+ * timeout, an open circuit, an oversize body. The message is the method, path
+ * and kind only — never the transport's own text, which names the peer's
+ * address. `kind` lets a tool say "unreachable" without parsing the message.
+ */
+export class PeerTransportError extends Error {
+  constructor(message: string, readonly kind: PeerTransportKind) {
+    super(message);
+    this.name = 'PeerTransportError';
   }
 }

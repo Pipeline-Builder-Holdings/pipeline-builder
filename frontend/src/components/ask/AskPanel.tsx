@@ -3,6 +3,9 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Sparkles } from 'lucide-react';
+// The compat hook: null (not a throw) where no Pages router is mounted, so the
+// panel renders the same outside a routed page.
+import { useRouter } from 'next/compat/router';
 import { SideDrawer } from '@/components/ui/SideDrawer';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
 import api from '@/lib/api';
@@ -22,6 +25,8 @@ import { askHistory, NO_ANSWER, persistable, settleStopped, type ChatMessage } f
 import { AskComposer } from './AskComposer';
 import { ASK_NOTICE_ID, AskConversation } from './AskConversation';
 import { AskRepositoryAccess } from './AskRepositoryAccess';
+import { askPageContext } from './page-context';
+import { TOOL_FAILED, toolActivity } from './tool-activity';
 import { useAskAvailability } from './useAskAvailability';
 import { useProposalActions } from './useProposalActions';
 
@@ -37,29 +42,6 @@ import { useProposalActions } from './useProposalActions';
  * to choose, and an organization's saved key is never used. When the Platform
  * model (or Ask itself) cannot answer, the drawer offers help topics only.
  */
-
-/**
- * What the bubble says while a tool runs, by tool name (the `tool-call` event).
- * A delegated draft can take minutes; a blank bubble for that long reads as hung.
- * Any other `propose_*` tool drafts a change; any other tool reads.
- */
-const TOOL_ACTIVITY: Readonly<Record<string, string>> = {
-  propose_pipeline: 'Drafting a pipeline…',
-  propose_pipeline_from_repo: 'Drafting a pipeline…',
-  propose_pipeline_from_template: 'Drafting a pipeline…',
-  propose_plugin: 'Drafting a plugin…',
-  propose_plugin_from_repo: 'Drafting a plugin…',
-  propose_template: 'Drafting a template…',
-  answer_how_to: 'Searching the docs…',
-};
-
-function toolActivity(toolName: string): string {
-  const known = Object.hasOwn(TOOL_ACTIVITY, toolName) ? TOOL_ACTIVITY[toolName] : undefined;
-  return known ?? (toolName.startsWith('propose_') ? 'Drafting a change for you to review…' : 'Looking into it…');
-}
-
-/** What the bubble says when a tool failed (`tool-error`): the turn goes on. */
-const TOOL_FAILED = 'That step failed — the assistant is carrying on without it.';
 
 /** Merge a lookup's sources into the turn's, one per chunk id, first-seen order kept. */
 function mergeSources(prev: readonly AskSource[] | undefined, next: readonly AskSource[]): AskSource[] {
@@ -79,6 +61,9 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
   // for POST /pipelines, `templates:write` for POST /pipeline-templates), so the
   // entitlement that opens this panel is not enough to show its Create action.
   const { can, isReadOnly } = useAuthGuard();
+  // The page the question is asked from, read at SEND time (the drawer stays
+  // open across navigation), so "this pipeline" means the one on screen.
+  const router = useRouter();
   // Whether this DEPLOYMENT offers the agent (ASK_AGENT_ENABLED via /config) or
   // help topics only. Runtime, because one prebuilt frontend image serves every
   // deploy target.
@@ -175,6 +160,7 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
     // History = completed turns so far (exclude the new question), without the
     // panel's own markers and with each answer's drafts summarized.
     const history: AskTurn[] = askHistory(messages);
+    const pageContext = router ? askPageContext(router.pathname, router.query) : undefined;
 
     setMessages((prev) => [
       ...prev,
@@ -200,6 +186,7 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
         history,
         // No provider, model or key: the server answers on the Platform model.
         ...(repoToken.trim() ? { repoToken: repoToken.trim() } : {}),
+        ...(pageContext ? { context: pageContext } : {}),
         signal: controller.signal,
       })) {
         // Panel closed or Stop pressed — stop iterating (aborts the fetch).
@@ -274,7 +261,7 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
         return last?.pending ? [...prev.slice(0, -1), settleStopped(last)] : prev;
       });
     }
-  }, [busy, sendBlocked, isReadOnly, messages, repoToken, cancelledRef, draftOutcomes, refreshAvailability]);
+  }, [busy, sendBlocked, isReadOnly, messages, repoToken, router, cancelledRef, draftOutcomes, refreshAvailability]);
 
   /** Stop the turn in flight, keeping what has streamed so far. */
   const stop = useCallback(() => {

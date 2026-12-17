@@ -31,7 +31,7 @@ jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipe
   setGauge: jest.fn(),
 }));
 
-const { recordAi, recordAiTokens, recordAskFeedback, recordHelpSearchMiss, recordRetrieval, recordTtft } = await import('../src/services/ai-metrics.js');
+const { recordAi, recordAiTokens, recordAskFeedback, recordHelpSearchMiss, recordRetrieval, recordToolCall, recordTtft, toolResultOutcome } = await import('../src/services/ai-metrics.js');
 
 /** The labels a metric was emitted with, by series kind. */
 const emitted = (name: string) => incCounter.mock.calls.filter((c) => c[0] === name);
@@ -178,5 +178,40 @@ describe('the Ask reliability metrics', () => {
     const [name, labels, value] = observe.mock.calls[0]!;
     expect([name, labels]).toEqual(['ai_ttft_seconds', { route: 'howto-stream', provider: 'anthropic', model: 'm' }]);
     expect(value).toBeGreaterThanOrEqual(1.4);
+  });
+});
+
+describe('ask_tool_calls_total — the unavailable outcome (rule R2)', () => {
+  it('always carries {tool,outcome,kind}; kind is none unless the outcome is unavailable', () => {
+    recordToolCall('list_pipelines', 'ok');
+    recordToolCall('recent_changes', 'unavailable', undefined, 'forbidden');
+    const calls = emitted('ask_tool_calls_total');
+    expect(calls.map((c) => labelKeys(c[1]))).toEqual([['kind', 'outcome', 'tool'], ['kind', 'outcome', 'tool']]);
+    expect(calls.map((c) => c[1])).toEqual([
+      { tool: 'list_pipelines', outcome: 'ok', kind: 'none' },
+      { tool: 'recent_changes', outcome: 'unavailable', kind: 'forbidden' },
+    ]);
+  });
+
+  it('a kind outside the bounded enum is error, never the raw value', () => {
+    recordToolCall('t', 'unavailable', undefined, 'http://pipeline:3000 said no' as never);
+    expect(emitted('ask_tool_calls_total')[0]![1]).toEqual({ tool: 't', outcome: 'unavailable', kind: 'error' });
+  });
+
+  it('the duration histogram keeps {tool,outcome}', () => {
+    recordToolCall('t', 'unavailable', Date.now(), 'plan');
+    expect(labelKeys(observe.mock.calls.find((c) => c[0] === 'ask_tool_duration_seconds')![1])).toEqual(['outcome', 'tool']);
+  });
+
+  it('toolResultOutcome reads a result: declined (error set), unavailable (top level or one leg), else ok', () => {
+    expect(toolResultOutcome({ rows: [] })).toEqual({ outcome: 'ok' });
+    expect(toolResultOutcome({ error: 'no' })).toEqual({ outcome: 'declined' });
+    expect(toolResultOutcome({ unavailable: { kind: 'forbidden', permission: 'audit:read' } })).toEqual({ outcome: 'unavailable', kind: 'forbidden' });
+    expect(toolResultOutcome({ platform: { rows: [] }, compliance: { unavailable: { kind: 'unreachable' } } })).toEqual({ outcome: 'unavailable', kind: 'unreachable' });
+    expect(toolResultOutcome({ unavailable: { kind: 'made-up' } })).toEqual({ outcome: 'unavailable', kind: 'error' });
+    // A pre-rule leg (`settle`'s status-only reason string) is unavailable too, of kind error.
+    expect(toolResultOutcome({ queue: { unavailable: 'GET /plugins/queue/failed -> 403' } })).toEqual({ outcome: 'unavailable', kind: 'error' });
+    expect(toolResultOutcome(undefined)).toEqual({ outcome: 'ok' });
+    expect(toolResultOutcome('text')).toEqual({ outcome: 'ok' });
   });
 });

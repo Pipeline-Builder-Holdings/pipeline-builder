@@ -3,7 +3,7 @@
 
 import type { ApiCore } from '../core';
 import type { ApiResponse } from '@/types';
-import type { AiDraftFeature, AiDraftOutcome, AskAvailability, AskFeedbackReason } from '@pipeline-builder/api-core/ai-catalog';
+import type { AiDraftFeature, AiDraftOutcome, AskAvailability, AskFeedbackReason, AskPageContext } from '@pipeline-builder/api-core/ai-catalog';
 import { boundAskHistory } from '@/lib/ask-history';
 
 /**
@@ -31,6 +31,17 @@ export interface AskTurn {
 }
 
 /**
+ * The console page a question was asked from (the agent body's `context`), so
+ * "this pipeline" means something. The service tells the model and never trusts
+ * it for access: every read still rides the caller's own token.
+ */
+export interface AskPageContextBody {
+  page: AskPageContext;
+  /** The entity the page shows, when it shows one (a UUID). */
+  entityId?: string;
+}
+
+/**
  * What a turn sends besides the question. No provider, model or key: Ask answers
  * only with the Platform model, and the server refuses any of them (400).
  */
@@ -38,6 +49,8 @@ export interface AskStreamOptions {
   history?: AskTurn[];
   /** Private-repo token for the agent's repo-analysis tool (never shown to the model). */
   repoToken?: string;
+  /** The page the question was asked from (see {@link AskPageContextBody}). */
+  context?: AskPageContextBody;
   /** Aborts the stream (see `streamRequest`). */
   signal?: AbortSignal;
 }
@@ -95,6 +108,7 @@ export function askApi(core: ApiCore) {
         query,
         ...(opts.history ? { history: boundAskHistory(opts.history) } : {}),
         ...(opts.repoToken ? { repoToken: opts.repoToken } : {}),
+        ...(opts.context ? { context: opts.context } : {}),
       }, { signal: opts.signal });
     },
   };

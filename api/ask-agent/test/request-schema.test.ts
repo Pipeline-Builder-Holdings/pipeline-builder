@@ -48,7 +48,7 @@ describe('AskBodySchema takes no model choice: Ask answers only with the Platfor
     const r = AskBodySchema.safeParse({ query: 'q', [field]: value });
     expect(r.success).toBe(false);
     expect(r.error?.issues[0]?.path).toEqual([field]);
-    expect(r.error?.issues[0]?.message).toBe('not accepted: the body takes only query, history and repoToken');
+    expect(r.error?.issues[0]?.message).toBe('not accepted: the body takes only query, history, repoToken and context');
   });
 
   it('refuses any other unknown field the same way (repoRead, region)', () => {
@@ -60,13 +60,52 @@ describe('AskBodySchema takes no model choice: Ask answers only with the Platfor
 describe('an unknown field is refused on its own name, with the fields the body DOES take', () => {
   it('a typo is told the accepted fields, not about providers', () => {
     const r = AskBodySchema.safeParse({ query: 'q', histroy: [] });
-    expect(r.error?.issues).toEqual([expect.objectContaining({ path: ['histroy'], message: 'not accepted: the body takes only query, history and repoToken' })]);
+    expect(r.error?.issues).toEqual([expect.objectContaining({ path: ['histroy'], message: 'not accepted: the body takes only query, history, repoToken and context' })]);
   });
 
   it('an unknown field INSIDE a history entry is refused, never stripped', () => {
     const r = AskBodySchema.safeParse({ query: 'q', history: [{ role: 'user', content: 'x', apiKey: 'k'.repeat(24) }] });
     expect(r.success).toBe(false);
     expect(r.error?.issues[0]?.path).toEqual(['history', 0]);
+  });
+});
+
+describe('AskBodySchema page context (where the question was asked from)', () => {
+  const ID = '0b6f8e2a-4c1d-4e7a-9b3f-2d5c8a1e6f40';
+
+  it.each(['pipeline', 'pipeline-run', 'plugin', 'template', 'installs', 'compliance', 'settings', 'billing'])('accepts page %s, with or without an entity id', (page) => {
+    expect(AskBodySchema.safeParse({ query: 'q', context: { page } }).data?.context).toEqual({ page });
+    expect(AskBodySchema.safeParse({ query: 'q', context: { page, entityId: ID } }).data?.context).toEqual({ page, entityId: ID });
+  });
+
+  it('refuses a page outside the catalog', () => {
+    const r = AskBodySchema.safeParse({ query: 'q', context: { page: 'admin' } });
+    expect(r.success).toBe(false);
+    expect(r.error?.issues[0]?.path).toEqual(['context', 'page']);
+  });
+
+  it('refuses an entity id that is not a UUID (it is never a path, a name or prose)', () => {
+    for (const entityId of ['../admin', 'my pipeline', 'abc', `${ID}/x`]) {
+      const r = AskBodySchema.safeParse({ query: 'q', context: { page: 'pipeline', entityId } });
+      expect(r.success).toBe(false);
+      expect(r.error?.issues[0]?.path).toEqual(['context', 'entityId']);
+    }
+  });
+
+  it('refuses an unknown key INSIDE the context, never stripping it', () => {
+    const r = AskBodySchema.safeParse({ query: 'q', context: { page: 'pipeline', orgId: 'other-org' } });
+    expect(r.success).toBe(false);
+    expect(r.error?.issues[0]?.path).toEqual(['context']);
+  });
+
+  it('refuses a context with no page', () => {
+    expect(AskBodySchema.safeParse({ query: 'q', context: { entityId: ID } }).success).toBe(false);
+  });
+
+  it('the how-to routes take no context: they answer from the docs alone', () => {
+    const r = AskHowToBodySchema.safeParse({ query: 'q', context: { page: 'pipeline' } });
+    expect(r.success).toBe(false);
+    expect(r.error?.issues[0]?.path).toEqual(['context']);
   });
 });
 

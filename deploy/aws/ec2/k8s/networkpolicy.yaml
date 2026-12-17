@@ -1091,6 +1091,29 @@ spec:
         - port: 3000
 ---
 # =============================================================================
+# Ask agent -> billing (usage_spend: GET /billing/usage on the caller's token).
+# Without this, default-deny drops ask-agent->billing and the spend answer is
+# always "unreachable".
+# =============================================================================
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-billing-from-ask-agent
+spec:
+  podSelector:
+    matchLabels:
+      app: billing
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: ask-agent
+      ports:
+        - port: 3000
+---
+# =============================================================================
 # plugin -> ask-agent (POST /internal/bedrock): with PLATFORM_MODEL_ENABLED=true
 # plugin's Platform-model calls go through ask-agent's authenticated proxy,
 # because plugin has no IMDS on this target (it shares a network namespace with

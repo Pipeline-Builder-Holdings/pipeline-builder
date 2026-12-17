@@ -980,13 +980,13 @@ Public directory API tuning (plugin service; all optional):
 | `API_KEY_EXCHANGE_NEGATIVE_TTL_MS` | `30000` | How long (ms) a REJECTED access key is remembered, so a bad key in a loop does not hit platform on every request. `0` disables. At most 2147483647; a larger value refuses startup. |
 | `COMPLIANCE_SERVICE_HOST` | `compliance` | Compliance service hostname (also billing → compliance entitlement sync) |
 | `COMPLIANCE_SERVICE_PORT` | `3000` | Compliance service port. 1–65535; outside that refuses startup. |
-| `BILLING_SERVICE_HOST` | `billing` | Billing service hostname |
+| `BILLING_SERVICE_HOST` | `billing` | Billing service hostname (platform, message; ask-agent: the `usage_spend` read of the caller's own usage and spend, forwarded on the caller's token) |
 | `BILLING_SERVICE_PORT` | `3000` | Billing service port. 1–65535; outside that refuses startup. |
 | `QUOTA_SERVICE_HOST` | `quota` | Quota service hostname |
 | `QUOTA_SERVICE_PORT` | `3000` | Quota service port. 1–65535; outside that refuses startup. |
 | `IMAGE_REGISTRY_SERVICE_HOST` | `image-registry` | image-registry API hostname — the plugin worker asks it to sign pushed images (`POST /internal/plugin-signatures`). Not the registry itself (`IMAGE_REGISTRY_HOST`). |
 | `IMAGE_REGISTRY_SERVICE_PORT` | `3000` | image-registry API port. 1–65535; outside that refuses startup. |
-| `REPORTING_SERVICE_HOST` | `reporting` | Reporting service hostname |
+| `REPORTING_SERVICE_HOST` | `reporting` | Reporting service hostname (ask-agent: the run, DORA and incident-settings reads, forwarded on the caller's token) |
 | `REPORTING_SERVICE_PORT` | `3000` | Reporting service port. 1–65535; outside that refuses startup. |
 | `OPS_CENTER_SERVICE_HOST` | `ops-center` | ops-center hostname (platform: the cascade outbox's org-purge leg; ask-agent: the notification diagnosis's alert-destination read, forwarded on the caller's token) |
 | `OPS_CENTER_SERVICE_PORT` | `3000` | ops-center port. 1–65535; outside that refuses startup. |
@@ -1612,7 +1612,7 @@ The AI routes emit `ai_requests_total{route,provider,model,outcome,key_source,co
 - `ai_generation_duration_seconds{route,provider,model}`;
 - `ai_ttft_seconds` (time to the first streamed token);
 - `ask_retrieval_hits` / `ask_retrieval_empty_total` (docs chunks retrieved per question, and questions that retrieved none);
-- `ask_tool_calls_total{tool,outcome}` (`ok`, `declined` or `error`: the tool threw) and `ask_tool_duration_seconds{tool,outcome}` (agent turns);
+- `ask_tool_calls_total{tool,outcome,kind}` (`ok`, `declined`, `unavailable` — the tool's read, or one of its legs, was refused or failed and the result says why — or `error`: the tool threw; `kind` is `none` unless the outcome is `unavailable`, else one of `forbidden`, `plan`, `disabled`, `not_found`, `rate_limited`, `unreachable`, `error`) and `ask_tool_duration_seconds{tool,outcome}` (agent turns);
 - `ask_turn_incomplete_total{route,reason}`: an answer cut at the output cap (`length`) or an agent turn that ran out of steps while still calling tools (`step-limit`);
 - the `ask_docs_index_chunks` gauge.
 

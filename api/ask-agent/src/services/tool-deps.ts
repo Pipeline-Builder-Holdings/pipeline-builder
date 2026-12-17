@@ -7,7 +7,7 @@
  */
 
 import type { AITokenUsage, GroundingIndex, ResolvedModelSelection } from '@pipeline-builder/ai-core';
-import type { Permission } from '@pipeline-builder/api-core';
+import type { FeatureFlag, Permission, PlanTier } from '@pipeline-builder/api-core';
 import { z } from 'zod';
 
 import type { EmailSwitch, ServiceClient } from './internal-http.js';
@@ -28,6 +28,15 @@ export interface AgentToolDeps {
   reporting: ServiceClient;
   /** Quota service client (the org's own headroom). */
   quota: ServiceClient;
+  /** Billing service client (the org's own usage and spend — `/billing/*`). */
+  billing: ServiceClient;
+  /**
+   * Who is asking, built once per turn from the VERIFIED token claims plus the
+   * instance switches (routes/agent.ts). Decides which tools are OFFERED this
+   * turn (agent-tools `offeredToolNames`); never an access check — every read
+   * still rides the caller's token and the owning service re-checks.
+   */
+  profile: CallerProfile;
   /**
    * The instance-wide outbound-email switch, from platform's AUTHORITATIVE
    * `GET /internal/notify-email/status` (`readInstanceEmailStatus`). Injected
@@ -121,6 +130,62 @@ export interface AgentToolDeps {
    * metrics/logging runtime and the tests can assert on it.
    */
   onRefusedFields: (tool: string, fields: string[]) => void;
+}
+
+/**
+ * The caller, as the tools need to know them (rule R5). Built per turn from the
+ * VERIFIED token claims (role, tier, features, permissions, superadmin, parent
+ * org) and the instance's service switches (platform `/config` serviceFeatures).
+ * No PII: no email, username or user id.
+ */
+export interface CallerProfile {
+  role: string;
+  tier: PlanTier;
+  features: readonly string[];
+  permissions: readonly Permission[];
+  isSuperAdmin: boolean;
+  parentOrgId?: string;
+  askEnabled: boolean;
+  platformModelEnabled: boolean;
+  /** The instance runs the billing service (`serviceFeatures.billing`). */
+  billingEnabled: boolean;
+  /** The instance runs the compliance service (`serviceFeatures.compliance`). */
+  complianceEnabled: boolean;
+  /**
+   * The instance's outbound-email switch as platform's PUBLIC `/config` reports
+   * it (`serviceFeatures.email`); null when it could not be read — unknown,
+   * never "off". diagnose_notifications' SECONDARY source (its primary is the
+   * internal status route, `emailStatus`).
+   */
+  emailEnabled: boolean | null;
+}
+
+/**
+ * Which orgs' rows a tool may put in front of the model (rule R6/I6):
+ *  - `own-org`: the caller's org only (audit, requests, spend);
+ *  - `own-and-parent`: the caller's org and its parent (plugins, rules), plus
+ *    system-org catalog rows where the tool reads the catalog;
+ *  - `catalog`: instance-wide catalog/docs data that belongs to no org;
+ *  - `none`: reads no org data (drafts in process, docs).
+ */
+export type ToolScope = 'own-org' | 'own-and-parent' | 'catalog' | 'none';
+
+/**
+ * A tool's declaration (rule R5): what the caller must have for the tool to be
+ * OFFERED this turn, and its {@link ToolScope}. Every tool module exports a
+ * `xxxToolMeta: Record<string, ToolMeta>` beside its `xxxTools(deps)` builder,
+ * one entry per tool; the conformance suite holds every tool to it.
+ */
+export interface ToolMeta {
+  requires?: {
+    /** A permission the caller must hold (superadmins hold every one). */
+    permission?: Permission;
+    /** A plan feature the org must have (superadmins have every one). */
+    feature?: FeatureFlag;
+    /** An optional service the instance must run. */
+    service?: 'billing' | 'compliance';
+  };
+  scope: ToolScope;
 }
 
 /** See {@link AgentToolDeps.generations}. */

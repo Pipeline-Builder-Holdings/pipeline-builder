@@ -19,19 +19,20 @@
 // it would for that user's own request. `orgId` is injected from the
 // authenticated caller and is never a model input.
 
-import { ASK_TOP_K, askSources, buildGroundingContext, tool } from '@pipeline-builder/ai-core';
 import type { ToolSet } from '@pipeline-builder/ai-core';
-import { aiErrorCode, ASK_PROPOSAL_PERMISSION, orgSettingSpec, type AskProposalKind, type Permission } from '@pipeline-builder/api-core';
-import { z } from 'zod';
+import { aiErrorCode, ASK_PROPOSAL_PERMISSION, hasPermission, orgSettingSpec, type AskProposalKind, type Permission } from '@pipeline-builder/api-core';
 
 import { redactForModel } from './secret-redaction.js';
-import type { AgentToolDeps } from './tool-deps.js';
-import { complianceTools } from './tools/compliance.js';
-import { createTools } from './tools/create.js';
-import { diagnoseTools } from './tools/diagnose.js';
-import { editTools } from './tools/edits.js';
-import { orgSettingsTools } from './tools/org-settings.js';
-import { remediationTools } from './tools/remediation.js';
+import type { AgentToolDeps, CallerProfile, ToolMeta } from './tool-deps.js';
+import { complianceToolMeta, complianceTools } from './tools/compliance.js';
+import { createToolMeta, createTools } from './tools/create.js';
+import { diagnoseToolMeta, diagnoseTools } from './tools/diagnose.js';
+import { editToolMeta, editTools } from './tools/edits.js';
+import { knowledgeToolMeta, knowledgeTools } from './tools/knowledge.js';
+import { orgSettingsToolMeta, orgSettingsTools } from './tools/org-settings.js';
+import { platformReadToolMeta, platformReadTools } from './tools/platform-reads.js';
+import { pluginToolMeta, pluginTools } from './tools/plugins.js';
+import { remediationToolMeta, remediationTools } from './tools/remediation.js';
 
 export type { AgentToolDeps } from './tool-deps.js';
 
@@ -177,20 +178,53 @@ function withSafeFailures(tools: ToolSet, signal: AbortSignal | undefined): Tool
   return out;
 }
 
-/** Build the agent's tools. Every tool acts as the calling user (token-forwarded). */
-export function buildAgentTools(deps: AgentToolDeps): ToolSet {
-  return withModelRedaction(withSafeFailures(withAppliability({
-    answer_how_to: tool({
-      description:
-        'Look up platform documentation to answer a how-to or functionality question. '
-        + 'Returns grounded context and its sources — call this before answering any "how do I…" question, and answer only from what it returns.',
-      inputSchema: z.object({ query: z.string().describe('The question to look up in the docs') }),
-      execute: async ({ query }) => {
-        const hits = deps.index.search(query, ASK_TOP_K);
-        deps.onRetrieval?.(hits.length);
-        return { context: buildGroundingContext(hits), sources: askSources(hits) };
-      },
-    }),
+/**
+ * Every tool's declaration (rule R5), by tool name — one entry per tool
+ * {@link buildAgentTools} can return (the conformance suite holds them equal).
+ */
+export const TOOL_META: Readonly<Record<string, ToolMeta>> = {
+  ...knowledgeToolMeta,
+  ...diagnoseToolMeta,
+  ...complianceToolMeta,
+  ...createToolMeta,
+  ...editToolMeta,
+  ...remediationToolMeta,
+  ...orgSettingsToolMeta,
+  ...platformReadToolMeta,
+  ...pluginToolMeta,
+};
+
+/**
+ * Whether a tool is USABLE by this caller this turn (rule R5): the caller holds
+ * its permission, the org's plan has its feature (a superadmin holds every
+ * permission and feature), and the instance runs its optional service (nobody
+ * is exempt from that: the service is not there). Offering only — never an
+ * access check: every read still rides the caller's token.
+ */
+export function toolOffered(meta: ToolMeta | undefined, profile: CallerProfile): boolean {
+  const req = meta?.requires;
+  if (!req) return true;
+  if (req.permission && !hasPermission(profile.permissions, req.permission, profile.isSuperAdmin)) return false;
+  if (req.feature && !profile.isSuperAdmin && !profile.features.includes(req.feature)) return false;
+  if (req.service === 'billing' && !profile.billingEnabled) return false;
+  if (req.service === 'compliance' && !profile.complianceEnabled) return false;
+  return true;
+}
+
+/**
+ * The tools NOT offered to this caller this turn, sorted — named in the caller
+ * profile's "not available to you" line so Ask can still say why it cannot
+ * read something instead of pretending the capability does not exist.
+ */
+export function hiddenToolNames(deps: Pick<AgentToolDeps, 'profile'>): string[] {
+  return Object.entries(TOOL_META).filter(([, meta]) => !toolOffered(meta, deps.profile)).map(([name]) => name).sort();
+}
+
+/** Every tool, before offering. */
+function allTools(deps: AgentToolDeps): ToolSet {
+  return {
+    // Docs, platform capabilities and error codes.
+    ...knowledgeTools(deps),
 
     // Diagnosis + catalog reads.
     ...diagnoseTools(deps),
@@ -204,5 +238,22 @@ export function buildAgentTools(deps: AgentToolDeps): ToolSet {
     ...remediationTools(deps),
     // Org settings, behind the shared allowlist.
     ...orgSettingsTools(deps),
-  }, deps.holdsPermission), deps.abortSignal));
+    // The org's rules, requests, toolchain, recent changes, usage and spend.
+    ...platformReadTools(deps),
+    // Plugins, their versions and the steps that run them.
+    ...pluginTools(deps),
+  };
+}
+
+/** Only the tools {@link toolOffered} admits for this caller. */
+function offered(tools: ToolSet, profile: CallerProfile): ToolSet {
+  return Object.fromEntries(Object.entries(tools).filter(([name]) => toolOffered(TOOL_META[name], profile)));
+}
+
+/**
+ * Build the agent's tools: every tool this caller can USE this turn (rule R5).
+ * Every tool acts as the calling user (token-forwarded).
+ */
+export function buildAgentTools(deps: AgentToolDeps): ToolSet {
+  return withModelRedaction(withSafeFailures(withAppliability(offered(allTools(deps), deps.profile), deps.holdsPermission), deps.abortSignal));
 }

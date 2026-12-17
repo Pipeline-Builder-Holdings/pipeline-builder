@@ -6,6 +6,7 @@ import type { AskFeedbackReason } from '@pipeline-builder/api-core';
 import { aiRequestCode, incCounter, observe, recordAiRequest, recordAiRequestTokens } from '@pipeline-builder/api-server';
 
 import type { AskFeedbackRating } from '../request-schema.js';
+import { UNAVAILABLE_KINDS, type UnavailableKind } from './tool-helpers.js';
 
 /**
  * Who served a turn, as the metrics label it. `provider`/`model` are the RESOLVED
@@ -124,16 +125,58 @@ export function recordRetrieval(route: string, hits: number): void {
   if (hits === 0) incCounter('ask_retrieval_empty_total', { route });
 }
 
-/** How one agent tool call ended: a result, a result that declined (`error` set), or a thrown error. */
-export type ToolCallOutcome = 'ok' | 'declined' | 'error';
+/**
+ * How one agent tool call ended: a result, a result that declined (`error` set),
+ * a result whose read (or one of its legs) was `unavailable` (rule R2), or a
+ * thrown error.
+ */
+export type ToolCallOutcome = 'ok' | 'declined' | 'unavailable' | 'error';
+
+const KINDS: ReadonlySet<string> = new Set(UNAVAILABLE_KINDS);
+
+/** A bounded `kind`: one of {@link UNAVAILABLE_KINDS}, else `error`. */
+const boundedKind = (kind: unknown): UnavailableKind => (typeof kind === 'string' && KINDS.has(kind) ? kind as UnavailableKind : 'error');
 
 /**
- * One agent tool call settled (`ask_tool_calls_total{tool,outcome}`), and how
- * long it ran (`ask_tool_duration_seconds{tool,outcome}`) when its start was seen.
+ * One agent tool call settled (`ask_tool_calls_total{tool,outcome,kind}`), and
+ * how long it ran (`ask_tool_duration_seconds{tool,outcome}`) when its start was
+ * seen. `kind` is the bounded {@link UnavailableKind} for an `unavailable`
+ * outcome and `none` otherwise — always present, because a counter's label keys
+ * are fixed at its first use.
  */
-export function recordToolCall(tool: string, outcome: ToolCallOutcome, startedAt?: number): void {
-  incCounter('ask_tool_calls_total', { tool, outcome });
+export function recordToolCall(tool: string, outcome: ToolCallOutcome, startedAt?: number, kind?: UnavailableKind): void {
+  incCounter('ask_tool_calls_total', { tool, outcome, kind: outcome === 'unavailable' ? boundedKind(kind) : 'none' });
   if (startedAt !== undefined) observe('ask_tool_duration_seconds', { tool, outcome }, (Date.now() - startedAt) / 1000);
+}
+
+/**
+ * The kind of a value's `unavailable`, when it carries one: a structured
+ * `{ kind }` (settleRead), or a pre-rule tool's status-only reason string
+ * (`settle`), which counts as kind `error`.
+ */
+function unavailableKindOf(v: unknown): UnavailableKind | undefined {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const u = (v as { unavailable?: unknown }).unavailable;
+  if (typeof u === 'string' && u.length > 0) return 'error';
+  return u && typeof u === 'object' ? boundedKind((u as { kind?: unknown }).kind) : undefined;
+}
+
+/**
+ * How a tool RESULT reads for {@link recordToolCall}: `declined` when it set
+ * `error`; `unavailable` (with the first kind found) when the result itself or
+ * one of its top-level legs carries `unavailable`; else `ok`.
+ */
+export function toolResultOutcome(output: unknown): { outcome: Exclude<ToolCallOutcome, 'error'>; kind?: UnavailableKind } {
+  if (!output || typeof output !== 'object' || Array.isArray(output)) return { outcome: 'ok' };
+  const rec = output as Record<string, unknown>;
+  if (rec.error !== undefined) return { outcome: 'declined' };
+  const own = unavailableKindOf(rec);
+  if (own) return { outcome: 'unavailable', kind: own };
+  for (const leg of Object.values(rec)) {
+    const kind = unavailableKindOf(leg);
+    if (kind) return { outcome: 'unavailable', kind };
+  }
+  return { outcome: 'ok' };
 }
 
 /** Why a turn ended without a whole answer: cut at the output cap, or out of agent steps while still calling tools. */

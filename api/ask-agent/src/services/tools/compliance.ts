@@ -21,12 +21,12 @@
 
 import { tool } from '@pipeline-builder/ai-core';
 import type { ToolSet } from '@pipeline-builder/ai-core';
-import { pickRuleAttributes, RULE_TARGETS, type RuleTarget } from '@pipeline-builder/api-core';
+import { maskLine, pickRuleAttributes, RULE_TARGETS, type RuleTarget } from '@pipeline-builder/api-core';
 import { deployedPipelineNames, replaceNonAlphanumeric } from '@pipeline-builder/pipeline-core';
 import { z } from 'zod';
 
 import type { ComplianceFinding, ComplianceNote, PipelineDraftValidation } from '../proposals.js';
-import type { AgentToolDeps } from '../tool-deps.js';
+import type { AgentToolDeps, ToolMeta } from '../tool-deps.js';
 import { asArray, asRecord, unwrap } from '../tool-helpers.js';
 
 /** What the compliance service answers a dry-run with. */
@@ -55,7 +55,8 @@ function shapeFindings(raw: unknown[]): ComplianceFinding[] {
       ...(typeof f.ruleId === 'string' ? { ruleId: f.ruleId } : {}),
       ...(typeof f.ruleName === 'string' ? { ruleName: f.ruleName } : {}),
       ...(typeof f.severity === 'string' ? { severity: f.severity } : {}),
-      message: typeof f.message === 'string' ? f.message : 'Rule violated',
+      // A rule author's text: masked (rule R3/R6) — the card shows the same copy.
+      message: typeof f.message === 'string' ? maskLine(f.message) : 'Rule violated',
     };
   });
 }
@@ -234,6 +235,12 @@ export async function pipelineAttributes(deps: Pick<AgentToolDeps, 'pipeline'>, 
 export function pluginAttributes(config: unknown): Record<string, unknown> {
   return { ...asRecord(config), visibility: 'private' };
 }
+
+/** What each tool needs to be offered, and whose rows it reads (rule R5). */
+export const complianceToolMeta: Record<string, ToolMeta> = {
+  // A policy dry-run (compliance:read): useless when the instance runs no compliance service.
+  check_compliance: { requires: { permission: 'compliance:read', service: 'compliance' }, scope: 'own-org' },
+};
 
 /** The `check_compliance` read tool. */
 export function complianceTools(deps: AgentToolDeps): ToolSet {

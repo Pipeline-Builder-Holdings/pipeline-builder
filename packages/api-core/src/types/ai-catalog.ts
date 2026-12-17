@@ -357,3 +357,13 @@ export type AskAvailability =
  */
 export const ASK_FEEDBACK_REASONS = ['wrong', 'outdated', 'unanswered'] as const;
 export type AskFeedbackReason = (typeof ASK_FEEDBACK_REASONS)[number];
+
+/**
+ * The console page an Ask question was asked from (`POST /ask-agent/agent/stream`
+ * body `context.page`). The ONE shared copy: the service validates against it and
+ * the panel derives it from the current route. It only tells the agent what
+ * "this pipeline" means — it is never trusted for access (every tool read rides
+ * the caller's own token, so a foreign id just reads as not found).
+ */
+export const ASK_PAGE_CONTEXTS = ['pipeline', 'pipeline-run', 'plugin', 'template', 'installs', 'compliance', 'settings', 'billing'] as const;
+export type AskPageContext = (typeof ASK_PAGE_CONTEXTS)[number];
