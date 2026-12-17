@@ -171,7 +171,7 @@ describe('isValidTimezone', () => {
   });
 
   it('rejects junk and injection-shaped input', () => {
-    for (const tz of ['', 'Not/AZone', "UTC'; DROP TABLE x--", '../etc/passwd', 'America/Chicago;', ' UTC', 'UTC ']) {
+    for (const tz of ['', 'Not/AZone', "UTC'; DROP TABLE x--", '../etc/passwd', 'America/Chicago' + ';', ' UTC', 'UTC ']) {
       expect([tz, isValidTimezone(tz)]).toEqual([tz, false]);
     }
   });

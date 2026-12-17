@@ -85,3 +85,6 @@ fd48427855381242289395a52da6ab217fc1387e:deploy/local/certs/registry.key:private
 26dbae3ce540622067c36c0e36e6eb1f3d0cfb67:packages/api-core/test/sensitive-patterns.test.ts:private-key:295
 # Synthetic: SigV4 signing test fixture in an earlier commit (AWS's documented example key, split in two); the fixture is now built in code.
 cb4a6ce6c0fc5c99de3bd28f4896186dc1a6219b:packages/ai-core/test/platform-bedrock-signed-fetch.test.ts:generic-api-key:24
+# Synthetic: an invalid-timezone test case ('America/Chicago;') in the report catalog tests; the value is now built in code.
+d2f05c6787a443f0fca6a3ab195d19c0b733b2bc:packages/api-core/test/report-catalog.test.ts:generic-api-key:148
+37046001e076a8d7815ec7755513dcb06375f199:packages/api-core/test/report-catalog.test.ts:generic-api-key:174
