@@ -416,7 +416,7 @@ describe('POST /subscriptions/:id/addons (add)', () => {
   it('403s for Marketplace-billed accounts', async () => {
     mockBundleSelfServiceAllowed.mockReturnValue(false);
     await handler(mockReq({ body: { bundleId: 'seat_pack' } }), mockRes());
-    expect(mockSendError).toHaveBeenCalledWith(expect.anything(), 403, expect.any(String), 'INSUFFICIENT_PERMISSIONS');
+    expect(mockSendError).toHaveBeenCalledWith(expect.anything(), 403, expect.any(String), 'ADDONS_MANAGED_IN_MARKETPLACE');
   });
 
   it('400s when bundleId is missing', async () => {
@@ -670,7 +670,7 @@ describe('DELETE /subscriptions/:id/addons/:bundleId (remove)', () => {
   it('403s for Marketplace-billed accounts', async () => {
     mockBundleSelfServiceAllowed.mockReturnValue(false);
     await handler(mockReq({ params: { bundleId: 'seat_pack' } }), mockRes());
-    expect(mockSendError).toHaveBeenCalledWith(expect.anything(), 403, expect.any(String), 'INSUFFICIENT_PERMISSIONS');
+    expect(mockSendError).toHaveBeenCalledWith(expect.anything(), 403, expect.any(String), 'ADDONS_MANAGED_IN_MARKETPLACE');
   });
 
   it('409s with ADDON_OVER_CAP when removal would exceed usage', async () => {
@@ -845,7 +845,7 @@ describe('POST /subscriptions/:id/addons/preview', () => {
   it('403s for Marketplace-billed accounts', async () => {
     mockBundleSelfServiceAllowed.mockReturnValue(false);
     await handler(mockReq({ body: { bundleId: 'seat_pack' } }), mockRes());
-    expect(mockSendError).toHaveBeenCalledWith(expect.anything(), 403, expect.any(String), 'INSUFFICIENT_PERMISSIONS');
+    expect(mockSendError).toHaveBeenCalledWith(expect.anything(), 403, expect.any(String), 'ADDONS_MANAGED_IN_MARKETPLACE');
   });
 
   it('returns effective limits + price breakdown without persisting', async () => {
@@ -987,7 +987,8 @@ describe('POST /subscriptions/:id/addons/preview', () => {
     mockBundlesEnabled.mockReturnValue(true);
     mockBundleSelfServiceAllowed.mockReturnValue(false);
     await preview({ bundleId: 'support_standard', quantity: 1 });
-    expect(mockSendError).toHaveBeenCalledWith(expect.anything(), 403, expect.stringMatching(/AWS Marketplace/), expect.anything());
+    // Its own code: no permission makes a Marketplace-billed add-on changeable here.
+    expect(mockSendError).toHaveBeenCalledWith(expect.anything(), 403, expect.stringMatching(/AWS Marketplace/), 'ADDONS_MANAGED_IN_MARKETPLACE');
   });
 });
 

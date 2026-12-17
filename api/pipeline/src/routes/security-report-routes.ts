@@ -60,7 +60,11 @@ export function requireReportUploader(req: Request, res: Response, next: NextFun
   if (!req.user) return sendError(res, 401, 'Authentication required', ErrorCode.UNAUTHORIZED);
   if (hasScope(req, UPLOAD_SCOPE) || userHasPermission(req, 'pipelines:write')) return next();
   recordAuthzDenial(req, `pipelines:write or scope:${UPLOAD_SCOPE}`);
-  return sendError(res, 403, `Requires pipelines:write or a '${UPLOAD_SCOPE}'-scoped key`, ErrorCode.INSUFFICIENT_PERMISSIONS, DENIALS.permission.details(['pipelines:write']));
+  return sendError(
+    res, 403,
+    DENIALS.permission.because(`Uploading a security report needs pipelines:write or a '${UPLOAD_SCOPE}'-scoped key.`, ['pipelines:write']),
+    ErrorCode.INSUFFICIENT_PERMISSIONS, DENIALS.permission.details(['pipelines:write']),
+  );
 }
 // Either credential admits the upload: the table records both the member
 // permission (what the frontend's can(...) reads) and the machine scope.

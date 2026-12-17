@@ -1039,7 +1039,7 @@ Attachments are validated against a MIME allow-list (common images + documents; 
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `COMPLIANCE_BYPASS` | `false` | Bypass compliance checks when the service is unavailable — unreachable, timed out, circuit open, or answering 5xx/408/429 (dev/DR only). An answer it did give (a 4xx, a 2xx without a verdict) is still enforced. |
-| `COMPLIANCE_ENABLED` | `true` | Enable compliance enforcement (opt-out — on unless set to `false`/`0`/`no`/`off`; any other unrecognised value refuses platform's startup) |
+| `COMPLIANCE_ENABLED` | `true` | Platform's own compliance steps only: subscribing a newly registered organization to the published rule catalog, and listing deleted compliance rules and policies in the deleted-items view (opt-out — on unless set to `false`/`0`/`no`/`off`; any other unrecognised value refuses platform's startup). It does **not** switch rule enforcement off: the compliance service always runs, and pipeline and plugin saves keep being checked. Platform's `/config` does not publish it |
 | `SCAN_SCHEDULER_INTERVAL_MS` | `60000` | Compliance scan scheduler interval (ms, at least 1000). At most 2147483647; a larger value refuses startup. |
 | `SCAN_LOCK_TTL_MS` | `120000` | Scan scheduler cross-pod leader-lock TTL (ms, at least 1000); only one replica sweeps per tick. At most 2147483647; a larger value refuses startup. |
 | `COMPLIANCE_SCAN_SWEEP_BATCH_SIZE` | `10` | Scans and schedules picked up per scheduler tick (1–1000) |

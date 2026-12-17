@@ -145,12 +145,13 @@ export interface CallerProfile {
   permissions: readonly Permission[];
   isSuperAdmin: boolean;
   parentOrgId?: string;
-  askEnabled: boolean;
-  platformModelEnabled: boolean;
+  /**
+   * Whether platform's `/config` answered this turn. False: {@link billingEnabled}
+   * is a guess (on, so the billing tools stay offered), stated to the model as unknown.
+   */
+  servicesKnown: boolean;
   /** The instance runs the billing service (`serviceFeatures.billing`). */
   billingEnabled: boolean;
-  /** The instance runs the compliance service (`serviceFeatures.compliance`). */
-  complianceEnabled: boolean;
   /**
    * The instance's outbound-email switch as platform's PUBLIC `/config` reports
    * it (`serviceFeatures.email`); null when it could not be read — unknown,
@@ -170,8 +171,17 @@ export interface CallerProfile {
  */
 export type ToolScope = 'own-org' | 'own-and-parent' | 'catalog' | 'none';
 
-/** An optional service a tool may need the instance to run (its switch is on {@link CallerProfile}). */
-export type ToolService = 'billing' | 'compliance';
+/**
+ * An optional service a tool may need the instance to run (its switch is on
+ * {@link CallerProfile}). Billing is the only one: compliance always runs.
+ */
+export type ToolService = 'billing';
+
+/** A tool this caller is not offered, and the first requirement it misses (`permission audit:read`). */
+export interface HiddenTool {
+  name: string;
+  needs: string;
+}
 
 /**
  * A tool's declaration (rule R5): what the caller must have for the tool to be

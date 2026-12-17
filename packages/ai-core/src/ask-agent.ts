@@ -51,9 +51,11 @@ export interface HowToOptions {
   topK?: number;
   /** Optional prior turns for multi-turn context (client-held). */
   history?: AskTurn[];
+  /** Doc files never grounded on (operator-only docs, for a caller who is not an operator). */
+  excludeDocs?: ReadonlySet<string>;
   /**
    * A plan already made by {@link planHowTo} (the routes plan before the call, to
-   * report its sources). Given ⇒ `query`/`index`/`history` are not read again.
+   * report its sources). Given ⇒ `query`/`index`/`history`/`excludeDocs` are not read again.
    */
   plan?: HowToPlan;
   /** Aborts the provider call when the client disconnects (avoids wasted spend). */
@@ -164,10 +166,10 @@ export interface HowToPlan {
  * of the (normalized) history, so a follow-up ("and how do I test it?") keeps
  * its topic.
  */
-export function planHowTo(opts: Pick<HowToOptions, 'query' | 'index' | 'history' | 'topK'>): HowToPlan {
+export function planHowTo(opts: Pick<HowToOptions, 'query' | 'index' | 'history' | 'topK' | 'excludeDocs'>): HowToPlan {
   const history = normalizeHistory(opts.history);
   const lastUser = [...history].reverse().find((m) => m.role === 'user')?.content;
-  const hits = opts.index.search(lastUser ? `${opts.query}\n${lastUser}` : opts.query, opts.topK ?? ASK_TOP_K);
+  const hits = opts.index.search(lastUser ? `${opts.query}\n${lastUser}` : opts.query, opts.topK ?? ASK_TOP_K, { excludeDocs: opts.excludeDocs });
   const context = buildGroundingContext(hits);
   return { messages: buildMessages(history, opts.query, context), sources: askSources(hits) };
 }

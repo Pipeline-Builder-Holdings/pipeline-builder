@@ -2,6 +2,16 @@
   {
     "service": "billing",
     "method": "GET",
+    "path": "/billing/invoices"
+  },
+  {
+    "service": "billing",
+    "method": "GET",
+    "path": "/billing/plan-preview"
+  },
+  {
+    "service": "billing",
+    "method": "GET",
     "path": "/billing/usage"
   },
   {
@@ -50,6 +60,11 @@
     "path": "/observability/alert-destinations"
   },
   {
+    "service": "ops-center",
+    "method": "GET",
+    "path": "/observability/alerts"
+  },
+  {
     "service": "pipeline",
     "method": "GET",
     "path": "/pipeline-templates"
@@ -76,6 +91,26 @@
   },
   {
     "service": "pipeline",
+    "method": "GET",
+    "path": "/pipelines/:id/security-reports"
+  },
+  {
+    "service": "pipeline",
+    "method": "GET",
+    "path": "/pipelines/:id/step-exemptions"
+  },
+  {
+    "service": "pipeline",
+    "method": "GET",
+    "path": "/pipelines/:pipelineId/deploys/latest"
+  },
+  {
+    "service": "pipeline",
+    "method": "GET",
+    "path": "/pipelines/:pipelineId/runner-link"
+  },
+  {
+    "service": "pipeline",
     "method": "POST",
     "path": "/pipelines/analyze/from-url"
   },
@@ -96,6 +131,11 @@
   },
   {
     "service": "pipeline",
+    "method": "GET",
+    "path": "/pipelines/registry"
+  },
+  {
+    "service": "pipeline",
     "method": "POST",
     "path": "/pipelines/validate"
   },
@@ -110,6 +150,11 @@
     "path": "/config"
   },
   {
+    "service": "platform",
+    "method": "GET",
+    "path": "/organization/:id/roles"
+  },
+  {
     "service": "plugin",
     "method": "GET",
     "path": "/plugins"
@@ -121,6 +166,11 @@
   },
   {
     "service": "plugin",
+    "method": "GET",
+    "path": "/plugins/find"
+  },
+  {
+    "service": "plugin",
     "method": "POST",
     "path": "/plugins/generate"
   },
@@ -128,6 +178,11 @@
     "service": "plugin",
     "method": "GET",
     "path": "/plugins/installs"
+  },
+  {
+    "service": "plugin",
+    "method": "GET",
+    "path": "/plugins/pipelines/:pipelineId/security"
   },
   {
     "service": "plugin",
@@ -198,6 +253,16 @@
     "service": "reporting",
     "method": "GET",
     "path": "/reports/execution/dora/trend"
+  },
+  {
+    "service": "reporting",
+    "method": "GET",
+    "path": "/reports/execution/error-patterns"
+  },
+  {
+    "service": "reporting",
+    "method": "GET",
+    "path": "/reports/execution/flaky-stages"
   },
   {
     "service": "reporting",

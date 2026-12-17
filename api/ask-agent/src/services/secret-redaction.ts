@@ -57,24 +57,6 @@ export function redactForModel(value: unknown): unknown {
   return mapSecretValues(value, (secret) => (isUnset(secret) ? secret : `[REDACTED:${tagOf(secret)}]`));
 }
 
-/** The most characters of one downstream free-text field (a build error) the model is shown. */
-export const MAX_MODEL_TEXT_CHARS = 500;
-
-/**
- * A downstream FREE-TEXT value (a build job's error, a stack line) as the model
- * may see it. {@link redactForModel} finds secrets by WHERE they sit — a key, a
- * path — so it passes a string through whole, whatever the string quotes: a
- * failed build's error routinely echoes a registry URL with credentials, a
- * bearer header or a token from the command that failed. This masks the text
- * with api-core's shared value patterns (`maskLine`, the list every log-masking
- * layer uses) and only THEN cuts it to {@link MAX_MODEL_TEXT_CHARS} — cutting
- * first could split a secret so no pattern matches its surviving prefix.
- * Non-strings are serialised first; null/undefined stay null.
- */
-export function redactTextForModel(value: unknown): string | null {
-  return maskedText(value, MAX_MODEL_TEXT_CHARS, () => '…');
-}
-
 /**
  * Free text masked with api-core's shared value patterns (`maskLine`), THEN cut
  * to `cap` characters with `cut(<characters cut>)` appended — the order that

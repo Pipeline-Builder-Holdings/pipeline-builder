@@ -37,9 +37,19 @@ export interface GroundingHit {
   score: number;
 }
 
+/** Narrows one search. */
+export interface GroundingSearchOptions {
+  /**
+   * Doc files (`GroundingDoc.doc`, e.g. `environment-variables.md`) whose chunks
+   * are never returned: they are skipped before scoring, so the score floor and
+   * the top-k are taken over what is left.
+   */
+  excludeDocs?: ReadonlySet<string>;
+}
+
 /** A built, queryable index. */
 export interface GroundingIndex {
-  search(query: string, k?: number): GroundingHit[];
+  search(query: string, k?: number, options?: GroundingSearchOptions): GroundingHit[];
   readonly size: number;
 }
 
@@ -56,16 +66,19 @@ const STOPWORDS = new Set([
 
 /**
  * Fold a plain English plural onto its singular (`exemptions` → `exemption`,
- * `policies` → `policy`, `processes` → `process`, `indexes` → `index`). Applied
- * to the corpus AND the query, so an odd stem (`series` → `sery`) is harmless:
- * both sides land on the same token. Words whose trailing `s` is not a plural
- * (`status`, `access`, `analysis`, `aws`) are left alone. `-ches` keeps its `e`
- * (`caches` → `cache`), so `branches` and `branch` stay apart.
+ * `policies` → `policy`, `processes` → `process`, `indexes` → `index`,
+ * `branches` → `branch`, `statuses` → `status`, `aliases` → `alias`). Applied
+ * to the corpus AND the query, so an odd stem (`series` → `sery`, `cache` →
+ * `cach`) is harmless: both sides land on the same token. That is why a
+ * trailing `-che` folds to `-ch` too: `cache` and `caches` agree with each
+ * other as `match` and `matches` do. Words whose trailing `s` is not a plural
+ * (`status`, `alias`, `access`, `analysis`, `aws`) are left alone.
  */
 function singular(token: string): string {
   if (token.length > 4 && token.endsWith('ies')) return `${token.slice(0, -3)}y`;
-  if (token.length > 4 && /(ss|sh|x)es$/.test(token)) return token.slice(0, -2);
-  if (token.length > 3 && token.endsWith('s') && !/(ss|us|is)$/.test(token)) return token.slice(0, -1);
+  if (token.length > 4 && /(ss|sh|ch|x|tus|ias)es$/.test(token)) return token.slice(0, -2);
+  if (token.length > 3 && token.endsWith('che')) return token.slice(0, -1);
+  if (token.length > 3 && token.endsWith('s') && !/(ss|us|is|ias)$/.test(token)) return token.slice(0, -1);
   return token;
 }
 
@@ -420,7 +433,8 @@ export function buildGroundingIndex(docs: GroundingDoc[]): GroundingIndex {
 
   return {
     size: N,
-    search(query: string, k = 5): GroundingHit[] {
+    search(query: string, k = 5, options: GroundingSearchOptions = {}): GroundingHit[] {
+      const { excludeDocs } = options;
       const qterms = expandQuery(query);
       if (qterms.size === 0 || N === 0) return [];
       // Compute idf once per distinct query term (not once per posting), scaled by the term's weight.
@@ -428,6 +442,7 @@ export function buildGroundingIndex(docs: GroundingDoc[]): GroundingIndex {
       for (const [term, weight] of qterms) qidf.set(term, idf(term) * weight);
       const hits: GroundingHit[] = [];
       for (const p of postings) {
+        if (excludeDocs && p.doc.doc !== undefined && excludeDocs.has(p.doc.doc)) continue;
         let score = 0;
         for (const [term, w] of qidf) {
           const f = p.freq.get(term);

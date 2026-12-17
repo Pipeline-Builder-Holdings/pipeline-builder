@@ -160,7 +160,7 @@ export function createDeployGeneratedPluginRoutes( quotaService: QuotaService,
       const tier = await getOrgTier(quotaService, orgId, authHeader);
       const shape = resolveBuildShape(tier, validation.value);
       if (!shape.ok) {
-        return sendError(res, 403, shape.error, ErrorCode.INSUFFICIENT_PERMISSIONS);
+        return sendError(res, 403, shape.error, ErrorCode.BUILD_SIZE_NOT_AVAILABLE, { reason: shape.reason, buildSize: validation.value.buildSize ?? '1x' });
       }
 
       // -- Idempotency guard (Redis IdempotencyStore) -----------------------

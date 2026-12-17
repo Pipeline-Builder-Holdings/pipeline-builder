@@ -6,9 +6,10 @@
  * between them, field by field.
  */
 
-import { CAP, isSecretName, lifecycleOf, MAX, names, stringList } from './shape.js';
+import { isSecretName, lifecycleOf, MAX, names, stringList } from './shape.js';
 import { asArray, asRecord, asUntrusted } from '../../tool-helpers.js';
 import type { Unavailable } from '../../tool-helpers.js';
+import { CAP } from '../shapes.js';
 
 /** How one plugin column is compared. */
 type DiffKind = 'value' | 'set' | 'lines';
@@ -90,12 +91,15 @@ function envDiff(from: unknown, to: unknown): Array<Record<string, unknown>> {
     });
 }
 
+/** One side of a `value` change: a number or flag as is; author-written text (license, output directory) masked and capped. */
+const diffValue = (v: unknown): unknown => (typeof v === 'string' ? asUntrusted(v, CAP.name) : v ?? null);
+
 /** The per-field difference between two stored versions of one plugin. */
 export function diffVersions(from: Record<string, unknown>, to: Record<string, unknown>): Record<string, unknown> {
   const changes: Record<string, unknown> = {};
   for (const [field, kind] of Object.entries(VERSION_DIFF)) {
     if (kind === 'value') {
-      if ((from[field] ?? null) !== (to[field] ?? null)) changes[field] = { from: from[field] ?? null, to: to[field] ?? null };
+      if ((from[field] ?? null) !== (to[field] ?? null)) changes[field] = { from: diffValue(from[field]), to: diffValue(to[field]) };
     } else if (kind === 'set') {
       const d = setDiff(from[field], to[field]);
       if (d) changes[field] = d;

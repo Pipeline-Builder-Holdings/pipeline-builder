@@ -94,6 +94,12 @@ export {
   type OnBehalfSubject,
 } from './on-behalf.js';
 export {
+  verifiedOnBehalfUser,
+  resolveOnBehalfUser,
+  onBehalfUserOf,
+  type OnBehalfUser,
+} from './on-behalf-user.js';
+export {
   QUOTA_EXEMPT_ROUTES,
   isQuotaExemptRoute,
   type QuotaExemptRoute,

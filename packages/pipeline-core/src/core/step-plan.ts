@@ -2,14 +2,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A plugin step's plan — the env it runs with and the commands it runs, in
- * order — as the CodeBuild step builder (pipeline-helpers.ts) renders it.
- * CDK-free and exported from the package root so anything that EXPLAINS a step
- * (Ask's step inspector) reads the same merge and the same order as the build.
+ * A plugin step's plan — its inputs from the pipeline, the env it runs with and
+ * the commands it runs, in order — as the CodeBuild step builder
+ * (pipeline-helpers.ts) and the pipeline's own env (pipeline-builder.ts) render
+ * it. CDK-free and exported from the package root so anything that EXPLAINS a
+ * step (Ask's step inspector) reads the same inputs, merge and order as the build.
  */
 
-import { STEP_BOOTSTRAP_CMD, extractMetadataEnv, wrapCommandsForExemption, wrapCommandsForFailureBehavior, type StepExemptionGate } from './metadata-helpers.js';
-import type { MetaDataType } from './pipeline-types.js';
+import { asInt, buildConfigFromMetadata, metadataObject, networkConfigFromMetadata, STEP_METADATA_NAMESPACE, stepMetadataKey } from './metadata-config.js';
+import { STEP_BOOTSTRAP_CMD, extractMetadataEnv, merge, resolveFailureBehavior, wrapCommandsForExemption, wrapCommandsForFailureBehavior, type StepExemptionGate } from './metadata-helpers.js';
+import { PIPELINE_REGISTRATION_SECRET_ENV } from './pipeline-registration.js';
+import { PluginType, type MetaDataType } from './pipeline-types.js';
+import { PLATFORM_CA_BUNDLE_ENV, PLATFORM_TLS_VERIFY_ENV } from './platform-tls.js';
 import { SECURITY_REPORT_KEY_ENV, SECURITY_REPORT_UPLOAD_ENV } from './security-reports.js';
 
 /** Custom commands and env a pipeline injects around a plugin's own. */
@@ -30,12 +34,145 @@ export interface StepCustomization {
   readonly env?: Record<string, string>;
 }
 
+type FailureBehavior = 'fail' | 'warn' | 'ignore';
+
+// -----------------------------------------------------------------------------
+// The step's inputs from the pipeline
+// -----------------------------------------------------------------------------
+
+/** The step-level fields of a pipeline's synth (`props.synth`) or stage step (`props.stages[i].steps[j]`) the build reads. */
+interface StepConfigLike {
+  readonly metadata?: unknown;
+  readonly env?: unknown;
+  readonly preInstallCommands?: unknown;
+  readonly postInstallCommands?: unknown;
+  readonly preCommands?: unknown;
+  readonly postCommands?: unknown;
+  readonly network?: unknown;
+}
+
+/** A stage step's config: the synth's fields plus its plugin reference's metadata, failureBehavior and timeout. */
+interface StageStepConfigLike extends StepConfigLike {
+  readonly plugin?: { readonly metadata?: unknown } | null;
+  readonly failureBehavior?: unknown;
+  readonly timeout?: unknown;
+}
+
+/** What one step's build takes from the pipeline (createCodeBuildStep's options), see {@link stepPlanInputs}. */
+export interface StepPlanInputs {
+  /** The pipeline's metadata for the step (the plugin's own metadata goes under it, in the builder). */
+  readonly metadata: MetaDataType;
+  readonly customization: StepCustomization;
+  /** The step's network config, as the pipeline wrote it. */
+  readonly network?: unknown;
+  /** failureBehavior as authored (step, else plugin); none on the synth step. */
+  readonly authoredFailureBehavior?: FailureBehavior;
+  /** The failureBehavior the step runs with (a fail-only category always fails); none on the synth step. */
+  readonly failureBehavior?: FailureBehavior;
+  /** The programmatic timeout in minutes (step, else plugin); the synth step has none. */
+  readonly timeout?: number;
+}
+
+const asObject = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {});
+const strings = (v: unknown): string[] | undefined => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : undefined);
+const stringRecord = (v: unknown): Record<string, string> | undefined => (v && typeof v === 'object' && !Array.isArray(v)
+  ? Object.fromEntries(Object.entries(v).filter((e): e is [string, string] => typeof e[1] === 'string'))
+  : undefined);
+const failureBehaviorOf = (v: unknown): FailureBehavior | undefined => (v === 'fail' || v === 'warn' || v === 'ignore' ? v : undefined);
+const finite = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+
 /**
- * Where a step env variable came from, in build order (the last one wins):
- * the plan's layers (`plugin`, `metadata`, `step`), then what the step builder
- * adds — a Secrets Manager variable (`secret`) and the action env (`build`).
+ * One step's build inputs from the pipeline — the one derivation the synth
+ * (pipeline-builder, stage-builder) and anything explaining a step share.
+ *
+ * Metadata, last wins: `inherited` (global ← defaults.metadata) ← the synth's
+ * `metadata`; for a stage step, `inherited` ← the plugin reference's metadata ←
+ * the step's metadata. failureBehavior and timeout are the step's, else the
+ * plugin's, and only a stage step has them.
  */
-export type EnvSource = 'plugin' | 'metadata' | 'step' | 'secret' | 'build';
+export function stepPlanInputs(
+  inherited: MetaDataType,
+  step: { synth: StepConfigLike } | { stage: StageStepConfigLike },
+  plugin: { category?: string | null; failureBehavior?: string | null; timeout?: number | null } = {},
+): StepPlanInputs {
+  const cfg: StepConfigLike = 'synth' in step ? step.synth : step.stage;
+  const customization: StepCustomization = {
+    preInstallCommands: strings(cfg.preInstallCommands),
+    postInstallCommands: strings(cfg.postInstallCommands),
+    preCommands: strings(cfg.preCommands),
+    postCommands: strings(cfg.postCommands),
+    env: stringRecord(cfg.env),
+  };
+  const network = cfg.network ?? undefined;
+  if ('synth' in step) {
+    return { metadata: merge(inherited, asObject(cfg.metadata) as MetaDataType), customization, ...(network !== undefined && { network }) };
+  }
+  const stage = step.stage;
+  const authoredFailureBehavior = failureBehaviorOf(stage.failureBehavior) ?? failureBehaviorOf(plugin.failureBehavior);
+  const timeout = finite(stage.timeout) ?? finite(plugin.timeout);
+  return {
+    metadata: merge(inherited, asObject(asObject(stage.plugin).metadata) as MetaDataType, asObject(stage.metadata) as MetaDataType),
+    customization,
+    ...(network !== undefined && { network }),
+    ...(authoredFailureBehavior && { authoredFailureBehavior }),
+    failureBehavior: resolveFailureBehavior(plugin.category ?? undefined, authoredFailureBehavior),
+    ...(timeout !== undefined && { timeout }),
+  };
+}
+
+// -----------------------------------------------------------------------------
+// The pipeline-wide env every CodeBuild project gets
+// -----------------------------------------------------------------------------
+
+/** Build-env names for the platform image registry an app image is pushed to (docker-build `REGISTRY_TYPE=platform`). */
+export const PLATFORM_IMAGE_REGISTRY_ENV = 'PB_IMAGE_REGISTRY';
+export const PLATFORM_IMAGE_NAMESPACE_ENV = 'PB_IMAGE_NAMESPACE';
+export const PLATFORM_REGISTRY_SECRET_ENV = 'PB_REGISTRY_SECRET_NAME';
+
+const REGISTRY_CONFIGURED = 'the platform runs an image registry';
+const TLS_UNVERIFIED = 'the platform\'s certificate is not verified (PLATFORM_TLS_VERIFY=false)';
+
+/**
+ * The env the pipeline's `codeBuildDefaults` give EVERY CodeBuild project
+ * (pipeline-builder `resolveDefaults` builds it with {@link pipelineDefaultEnv},
+ * so it can set no other name): what sets each, and when a name is set only on
+ * some platforms. A step's own env wins over it.
+ */
+export const PIPELINE_DEFAULT_ENV = {
+  PLATFORM_BASE_URL: { setBy: 'the platform URL a step calls back to' },
+  PIPELINE_ID: { setBy: 'the pipeline\'s id' },
+  PLATFORM_SECRET_NAME: { setBy: 'the name of the organization\'s platform-credential secret' },
+  [PLATFORM_IMAGE_REGISTRY_ENV]: { setBy: 'the platform image registry an app image is pushed to', when: REGISTRY_CONFIGURED },
+  [PLATFORM_IMAGE_NAMESPACE_ENV]: { setBy: 'the organization\'s namespace in that registry', when: REGISTRY_CONFIGURED },
+  [PLATFORM_REGISTRY_SECRET_ENV]: { setBy: 'the name of the organization\'s registry-push secret', when: REGISTRY_CONFIGURED },
+  [PIPELINE_REGISTRATION_SECRET_ENV]: { setBy: 'the name of the secret the synth registers the pipeline with' },
+  NODE_TLS_REJECT_UNAUTHORIZED: { setBy: 'the platform\'s TLS setting', when: TLS_UNVERIFIED },
+  [PLATFORM_TLS_VERIFY_ENV]: { setBy: 'the platform\'s TLS setting', when: TLS_UNVERIFIED },
+  [PLATFORM_CA_BUNDLE_ENV]: { setBy: 'the platform\'s private certificate authority', when: 'the platform uses a private certificate authority' },
+} as const satisfies Record<string, { setBy: string; when?: string }>;
+
+export type PipelineDefaultEnvName = keyof typeof PIPELINE_DEFAULT_ENV;
+
+/** The pipeline-wide CodeBuild env from its values: a name with no value is not set. */
+export function pipelineDefaultEnv(values: Partial<Record<PipelineDefaultEnvName, string | undefined>>): Record<string, { value: string }> {
+  return Object.fromEntries(
+    (Object.keys(PIPELINE_DEFAULT_ENV) as PipelineDefaultEnvName[])
+      .filter((name) => typeof values[name] === 'string' && values[name] !== '')
+      .map((name) => [name, { value: values[name]! }]),
+  );
+}
+
+// -----------------------------------------------------------------------------
+// The step's env
+// -----------------------------------------------------------------------------
+
+/**
+ * Where a step env variable came from, in build order (the last one wins): the
+ * pipeline-wide `platform` env, the plan's layers (`plugin`, `metadata`,
+ * `step`), a metadata env door (`metadata-env`, {@link metadataEnvDoors}), a
+ * Secrets Manager variable (`secret`), then the action env (`build`).
+ */
+export type EnvSource = 'platform' | 'plugin' | 'metadata' | 'step' | 'metadata-env' | 'secret' | 'build';
 
 /**
  * The action env every built step gets (createCodeBuildStep: CodeBuildStep /
@@ -80,48 +217,183 @@ export function buildStepEnv(plugin: { env?: Record<string, string> }, metadata:
   return Object.assign({}, ...envLayers(plugin, metadata, customEnv).map(([, layer]) => layer)) as Record<string, string>;
 }
 
-/**
- * {@link buildStepEnv} with provenance: each variable's winning value and
- * every source that set it, in merge order.
- */
-export function explainStepEnv(
-  plugin: { env?: Record<string, string> }, metadata: MetaDataType, customEnv?: Record<string, string>,
-): Array<{ name: string; value: string; setBy: EnvSource[] }> {
-  const rows = new Map<string, { name: string; value: string; setBy: EnvSource[] }>();
-  for (const [source, layer] of envLayers(plugin, metadata, customEnv)) {
-    for (const [name, value] of Object.entries(layer)) {
-      const row = rows.get(name);
-      if (row) {
-        row.value = value;
-        row.setBy.push(source);
-      } else {
-        rows.set(name, { name, value, setBy: [source] });
-      }
+/** A CodeBuild environment variable as metadata writes it (`{ value, type? }`). */
+export interface MetadataEnvVar { value: string; type?: string }
+
+/** One metadata door that sets env: its key, the level it applies at, and its variables. */
+export interface MetadataEnvDoor {
+  readonly key: string;
+  /** `project`: the CodeBuild project's env (under Secrets Manager variables); `action`: the action env (over everything but {@link STEP_ACTION_ENV}). */
+  readonly level: 'project' | 'action';
+  readonly vars: Record<string, MetadataEnvVar>;
+}
+
+/** A metadata env map: a plain value becomes `{ value }`, an object keeps its `type`. */
+function envVarMap(raw: Record<string, unknown> | undefined): Record<string, MetadataEnvVar> {
+  return Object.fromEntries(Object.entries(raw ?? {}).filter(([, v]) => v !== undefined && v !== null).map(([name, v]) => {
+    if (typeof v === 'object' && !Array.isArray(v)) {
+      const o = v as Record<string, unknown>;
+      return [name, { ...o, value: String(o.value ?? '') } as MetadataEnvVar];
     }
-  }
-  return [...rows.values()];
+    return [name, { value: String(v) }];
+  }));
 }
 
 /**
- * {@link explainStepEnv} for the BUILT step: the plan's layers, then the
- * Secrets Manager variables the builder injects (each required secret, then the
- * report-upload key when the step opts in; `value` is '' — a secret reference,
- * never a value), then {@link STEP_ACTION_ENV}.
+ * The metadata doors that set a built step's env, in the order the builder
+ * applies them. A CodeBuildStep: `codebuildstep:buildenvironment`'s
+ * `environmentVariables`, then `codebuild:buildenvironment:environmentvariables`
+ * (both project env, under the Secrets Manager variables), then
+ * `codebuildstep:env` (action env). A ShellStep: `shellstep:env` (its env is
+ * action env). Each MERGES into the step's env; a JSON string is read as its
+ * object (the metadata picker types these as strings).
  */
-export function explainBuiltStepEnv(
-  plugin: { env?: Record<string, string>; secrets?: ReadonlyArray<{ name: string; required?: boolean }> | null },
-  metadata: MetaDataType, customEnv?: Record<string, string>,
-): Array<{ name: string; value: string; setBy: EnvSource[] }> {
-  const rows = new Map(explainStepEnv(plugin, metadata, customEnv).map((r) => [r.name, r]));
-  const planEnv = Object.fromEntries([...rows.values()].map((r) => [r.name, r.value]));
-  const layer = (name: string, source: EnvSource, value: string): void => {
-    const row = rows.get(name);
-    if (row) Object.assign(row, { value, setBy: [...row.setBy, source] });
-    else rows.set(name, { name, value, setBy: [source] });
+export function metadataEnvDoors(metadata: MetaDataType, kind: 'shell' | 'codebuild', stepId: string): MetadataEnvDoor[] {
+  const read = (key: string): Record<string, unknown> | undefined => metadataObject(metadata[key], key, stepId);
+  if (kind === 'shell') {
+    const key = stepMetadataKey(STEP_METADATA_NAMESPACE.SHELL_STEP, 'env');
+    return [{ key, level: 'action', vars: envVarMap(read(key)) }];
+  }
+  const buildEnvKey = stepMetadataKey(STEP_METADATA_NAMESPACE.CODE_BUILD_STEP, 'buildEnvironment');
+  const varsKey = stepMetadataKey(STEP_METADATA_NAMESPACE.BUILD_ENVIRONMENT, 'environmentVariables');
+  const envKey = stepMetadataKey(STEP_METADATA_NAMESPACE.CODE_BUILD_STEP, 'env');
+  return [
+    { key: buildEnvKey, level: 'project', vars: envVarMap(metadataObject(read(buildEnvKey)?.environmentVariables, `${buildEnvKey}.environmentVariables`, stepId)) },
+    { key: varsKey, level: 'project', vars: envVarMap(read(varsKey)) },
+    { key: envKey, level: 'action', vars: envVarMap(read(envKey)) },
+  ];
+}
+
+// -----------------------------------------------------------------------------
+// The built step
+// -----------------------------------------------------------------------------
+
+/** What the builder reads to build one plugin step (createCodeBuildStep's options). */
+export interface BuiltStepInput {
+  readonly plugin: {
+    readonly name?: string | null;
+    readonly version?: string | null;
+    readonly pluginType?: string | null;
+    readonly buildType?: string | null;
+    readonly env?: Record<string, string> | null;
+    readonly metadata?: MetaDataType | null;
+    readonly secrets?: ReadonlyArray<{ name: string; required?: boolean }> | null;
   };
-  for (const s of requiredStepSecrets(plugin)) layer(s.name, 'secret', '');
-  if (stepUploadsReports(planEnv)) layer(SECURITY_REPORT_KEY_ENV, 'secret', '');
-  for (const [name, value] of Object.entries(STEP_ACTION_ENV)) layer(name, 'build', value);
+  /** The pipeline's metadata for the step ({@link StepPlanInputs.metadata}). */
+  readonly metadata?: MetaDataType;
+  /** The step's custom env. */
+  readonly env?: Record<string, string>;
+  readonly timeout?: number;
+  readonly network?: unknown;
+  /** Without one no Secrets Manager variable can be named; every platform pipeline has one, so an explanation assumes it. */
+  readonly orgId?: string | null;
+}
+
+/** The step's metadata as the builder merges it: the plugin's catalog metadata under the pipeline's. */
+export function builtStepMetadata(step: BuiltStepInput): MetaDataType {
+  return merge(step.plugin.metadata ?? {}, step.metadata ?? {});
+}
+
+/** Whether the plugin's own image runs the step (pipeline-helpers `resolvePluginImage`; a metadata-only plugin has none). */
+const runsPluginImage = (plugin: BuiltStepInput['plugin']): boolean => plugin.buildType !== 'metadata_only' && !!plugin.name && !!plugin.version;
+
+/**
+ * Why a ShellStep plugin is built as a CodeBuildStep: whatever only a
+ * CodeBuildStep can carry — the plugin's image, Secrets Manager variables, a
+ * timeout, a network, build-environment or `codebuildstep:*` metadata. Empty:
+ * it stays a ShellStep.
+ */
+export function shellStepPromotion(step: BuiltStepInput): string[] {
+  const merged = builtStepMetadata(step);
+  const orgId = step.orgId === undefined ? 'assumed' : step.orgId;
+  const secretEnv = !!orgId && (requiredStepSecrets(step.plugin).length > 0 || stepUploadsReports(buildStepEnv({ env: step.plugin.env ?? {} }, merged, step.env)));
+  const codeBuildStepKeys = Object.keys(buildConfigFromMetadata(merged, STEP_METADATA_NAMESPACE.CODE_BUILD_STEP));
+  return [
+    runsPluginImage(step.plugin) && 'the plugin image is actually used',
+    secretEnv && 'its Secrets Manager env vars are injected',
+    step.timeout && 'its timeout applies',
+    (step.network ?? networkConfigFromMetadata(merged)) && 'it runs in its network',
+    Object.keys(buildConfigFromMetadata(merged, STEP_METADATA_NAMESPACE.BUILD_ENVIRONMENT)).length > 0 && 'its build-environment metadata applies',
+    codeBuildStepKeys.length > 0 && `its CodeBuildStep metadata (${codeBuildStepKeys.join(', ')}) applies`,
+  ].filter((reason): reason is string => typeof reason === 'string');
+}
+
+/** The construct the builder makes for a step. */
+export type BuiltStepKind = 'manual-approval' | 'shell' | 'codebuild';
+
+export function builtStepKind(step: BuiltStepInput): BuiltStepKind {
+  if (step.plugin.pluginType === PluginType.MANUAL_APPROVAL_STEP) return 'manual-approval';
+  if (step.plugin.pluginType === PluginType.SHELL_STEP && shellStepPromotion(step).length === 0) return 'shell';
+  return 'codebuild';
+}
+
+/** The metadata keys that replace the step's programmatic install/build commands on its path (a ShellStep reads `shellstep:*`, a CodeBuildStep `codebuildstep:*`). */
+export function stepCommandOverrideKeys(step: BuiltStepInput): string[] {
+  const kind = builtStepKind(step);
+  if (kind === 'manual-approval') return [];
+  const merged = builtStepMetadata(step);
+  const ns = kind === 'shell' ? STEP_METADATA_NAMESPACE.SHELL_STEP : STEP_METADATA_NAMESPACE.CODE_BUILD_STEP;
+  return ['installCommands', 'commands'].map((prop) => stepMetadataKey(ns, prop)).filter((key) => merged[key] !== undefined);
+}
+
+/** The step's timeout in minutes as built: a `codebuildstep:timeout` metadata value replaces the programmatic one; a ShellStep or approval has none. */
+export function builtStepTimeoutMinutes(step: BuiltStepInput): number | undefined {
+  if (builtStepKind(step) !== 'codebuild') return undefined;
+  const meta = builtStepMetadata(step)[stepMetadataKey(STEP_METADATA_NAMESPACE.CODE_BUILD_STEP, 'timeout')];
+  return meta !== undefined ? asInt(meta) : step.timeout;
+}
+
+/** One variable of the built step's env, with every source that set it. */
+export interface ExplainedEnvVar {
+  name: string;
+  /** The winning value; '' for a secret reference or a pipeline-wide (`platform`) value, which are never read here. */
+  value: string;
+  setBy: EnvSource[];
+  /** The metadata key that set the winning value (source `metadata` or `metadata-env`). */
+  metadataKey?: string;
+  /** The winning value is a Secrets Manager / Parameter Store reference: whose. */
+  secret?: 'plugin-secret' | 'report-key' | 'metadata-reference';
+  /** A pipeline-wide name set only on some platforms: when. */
+  when?: string;
+}
+
+/**
+ * The BUILT step's env, in build order (the last one wins): the pipeline-wide
+ * env ({@link PIPELINE_DEFAULT_ENV}), the plan's layers ({@link buildStepEnv}),
+ * the metadata env doors ({@link metadataEnvDoors}) and Secrets Manager
+ * variables (each required plugin secret, then the report-upload key when the
+ * step opts in) at their levels, then {@link STEP_ACTION_ENV}. A manual approval
+ * step has none.
+ */
+export function explainBuiltStepEnv(step: BuiltStepInput, stepId = 'step'): ExplainedEnvVar[] {
+  const kind = builtStepKind(step);
+  if (kind === 'manual-approval') return [];
+  const merged = builtStepMetadata(step);
+  const rows = new Map<string, ExplainedEnvVar>();
+  const set = (name: string, source: EnvSource, value: string, extra: Pick<ExplainedEnvVar, 'metadataKey' | 'secret' | 'when'> = {}): void => {
+    const prev = rows.get(name);
+    rows.set(name, { name, value, setBy: [...(prev?.setBy ?? []), source], ...extra });
+  };
+
+  for (const [name, d] of Object.entries(PIPELINE_DEFAULT_ENV) as Array<[string, { when?: string }]>) set(name, 'platform', '', d.when ? { when: d.when } : {});
+  const planEnv = buildStepEnv({ env: step.plugin.env ?? {} }, merged, step.env);
+  for (const [source, layer] of envLayers({ env: step.plugin.env ?? {} }, merged, step.env)) {
+    for (const [name, value] of Object.entries(layer)) set(name, source, value, source === 'metadata' ? { metadataKey: name } : {});
+  }
+  const door = (d: MetadataEnvDoor): void => {
+    for (const [name, v] of Object.entries(d.vars)) {
+      const reference = v.type !== undefined && v.type !== 'PLAINTEXT';
+      set(name, 'metadata-env', reference ? '' : v.value, { metadataKey: d.key, ...(reference && { secret: 'metadata-reference' as const }) });
+    }
+  };
+  const doors = metadataEnvDoors(merged, kind, stepId);
+  doors.filter((d) => d.level === 'project').forEach(door);
+  if (kind === 'codebuild') {
+    for (const s of requiredStepSecrets(step.plugin)) set(s.name, 'secret', '', { secret: 'plugin-secret' });
+    if (stepUploadsReports(planEnv)) set(SECURITY_REPORT_KEY_ENV, 'secret', '', { secret: 'report-key' });
+  }
+  doors.filter((d) => d.level === 'action').forEach(door);
+  for (const [name, value] of Object.entries(STEP_ACTION_ENV)) set(name, 'build', value);
   return [...rows.values()];
 }
 

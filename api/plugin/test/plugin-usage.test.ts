@@ -22,6 +22,7 @@ import { apiCoreMock } from './helpers/mock-api-core.js';
 
 const mockFindById = jest.fn<AnyFn>();
 const mockExecute = jest.fn<AnyFn>();
+const mockTenantTx = jest.fn<AnyFn>();
 
 // The listing half of lookup — unit-tested in ecosystem-installs.test.ts.
 // The real raw-result reader (a pure function), loaded before the module mock.
@@ -49,6 +50,8 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   validateQuery: () => ({ ok: true, value: {} }),
   parsePaginationParams: () => ({ limit: 25, offset: 0 }),
   PluginFilterSchema: {},
+  // A request lists the permissions it LACKS in `__lacks` (default: none).
+  userHasPermission: (req: any, p: string) => !(req.__lacks ?? []).includes(p),
 }));
 
 jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', {
@@ -90,9 +93,10 @@ jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@p
   // `withTenantTx(tx => tx.execute(...))`. The mock hands back a tx whose
   // execute funnels through the same mockExecute spy so per-test
   // mockExecute.mockResolvedValue(...) calls still drive responses.
-  withTenantTx: (fn: (tx: unknown) => unknown) => fn({
-    execute: (...args: unknown[]) => mockExecute(...args),
-  }),
+  withTenantTx: (fn: (tx: unknown) => unknown) => {
+    mockTenantTx();
+    return fn({ execute: (...args: unknown[]) => mockExecute(...args) });
+  },
 }));;
 
 const { createReadPluginRoutes } = await import('../src/routes/read-plugins.js');
@@ -355,6 +359,48 @@ describe('GET /plugins/plugin-usage', () => {
       await handler({ __orgId: 'org-a', query: {} } as any, res);
       expect(res.json.mock.calls[0][0].data).toEqual({ counts: {}, versions: [] });
       expect(mockExecute).toHaveBeenCalledTimes(2);
+    });
+
+    it('refuses a caller without pipelines:read with 403 naming it, before any read', async () => {
+      const res = mockRes();
+      await handler({ __orgId: 'org-a', __lacks: ['pipelines:read'], query: { name: 'lint' } } as any, res);
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(res.json.mock.calls[0][0].details).toEqual({ permission: 'pipelines:read', permissions: ['pipelines:read'] });
+      expect(mockExecute).not.toHaveBeenCalled();
+    });
+
+    it('without name, a caller without pipelines:read still gets the counts', async () => {
+      mockExecute.mockResolvedValue({ rows: [] });
+      const res = mockRes();
+      await handler({ __orgId: 'org-a', __lacks: ['pipelines:read'], query: {} } as any, res);
+      expect(res.status).toHaveBeenCalledWith(200);
+    });
+
+    it('binds the viewer into the pipelines read (another author\'s private pipeline stays out)', async () => {
+      mockExecute.mockResolvedValue({ rows: [] });
+      const res = mockRes();
+      await handler({ __orgId: 'org-a', user: { sub: 'u-1', isSuperAdmin: false }, query: { name: 'lint' } } as any, res);
+      const strings = collectStrings(mockExecute.mock.calls[2][0]);
+      expect(strings.join(' ')).toContain("p.visibility <> 'private'");
+      expect(strings).toContain('u-1');
+    });
+
+    it('runs all three reads in ONE tenant transaction', async () => {
+      mockExecute.mockResolvedValue({ rows: [] });
+      const res = mockRes();
+      await handler({ __orgId: 'org-a', query: { name: 'lint' } } as any, res);
+      expect(mockExecute).toHaveBeenCalledTimes(3);
+      expect(mockTenantTx).toHaveBeenCalledTimes(1);
+    });
+
+    it('restricts versions to the named plugin identity', async () => {
+      mockExecute.mockResolvedValue({ rows: [] });
+      const res = mockRes();
+      await handler({ __orgId: 'org-a', query: { name: 'lint', publisher: 'acme' } } as any, res);
+      const versionSql = collectStrings(mockExecute.mock.calls[1][0]);
+      expect(versionSql.join(' ')).toContain('IS NOT DISTINCT FROM');
+      expect(versionSql).toContain('lint');
+      expect(versionSql).toContain('acme');
     });
 
     it.each([

@@ -61,7 +61,7 @@ export type {
 // exported so a caller matching words (Ask's explain_capability) folds them
 // exactly as the index does.
 export { buildDocsIndexFromFiles, tokenize } from './grounding.js';
-export type { GroundingIndex, GroundingHit, DocFile } from './grounding.js';
+export type { GroundingIndex, GroundingHit, GroundingSearchOptions, DocFile } from './grounding.js';
 
 // "Ask" agent — read-only how-to (RAG) core
 export {

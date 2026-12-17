@@ -3,16 +3,18 @@
 
 import { describe, it, expect } from '@jest/globals';
 import {
-  asInt,
   metadataForCodePipeline,
   metadataForCodeBuildStep,
   metadataForShellStep,
   metadataForBuildEnvironment,
+} from '../src/core/metadata-builder.js';
+import {
+  asInt,
   networkConfigFromMetadata,
   parsePipelineVariables,
   roleConfigFromMetadata,
   securityGroupConfigFromMetadata,
-} from '../src/core/metadata-builder.js';
+} from '../src/core/metadata-config.js';
 import { MetadataKeys } from '../src/core/pipeline-types.js';
 
 describe('metadataForCodePipeline', () => {

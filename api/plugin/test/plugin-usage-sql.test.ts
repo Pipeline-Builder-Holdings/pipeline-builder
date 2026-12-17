@@ -21,7 +21,9 @@ const raw = testDb.raw;
 const TENANT = 'aaaaaaaaaaaaaaaaaaaaaaa1';
 const OTHER = 'bbbbbbbbbbbbbbbbbbbbbbb2';
 const asTenant = <T>(fn: (tx: any) => Promise<T>) => realPipelineData.runWithTenantContext({ orgId: TENANT, isSuperAdmin: false }, () => testDb.withTenantTx(fn));
-const usage = (name: string, publisher: string | null = null) => asTenant((tx) => pipelinesUsing(tx, TENANT, { name, publisher }));
+const VIEWER = { userId: 'user-1', isSuperAdmin: false };
+const usage = (name: string, publisher: string | null = null, viewer: { userId: string; isSuperAdmin: boolean } = VIEWER) =>
+  asTenant((tx) => pipelinesUsing(tx, TENANT, viewer, { name, publisher }));
 
 afterAll(async () => { await raw.close(); });
 
@@ -29,11 +31,13 @@ beforeEach(async () => {
   await raw.exec('DELETE FROM pipeline_plugin_resolution; DELETE FROM pipelines;');
 });
 
-async function pipeline(name: string, over: { org?: string; deleted?: boolean; inactive?: boolean } = {}): Promise<string> {
+async function pipeline(name: string, over: {
+  org?: string; deleted?: boolean; inactive?: boolean; visibility?: 'private' | 'org' | 'public'; createdBy?: string;
+} = {}): Promise<string> {
   const r = await raw.query<{ id: string }>(
-    `INSERT INTO pipelines (org_id, project, organization, pipeline_name, props, deleted_at, is_active)
-     VALUES ($1, $2, 'o', $3, '{}'::jsonb, $4, $5) RETURNING id`,
-    [over.org ?? TENANT, randomUUID(), name, over.deleted ? new Date() : null, !over.inactive]);
+    `INSERT INTO pipelines (org_id, project, organization, pipeline_name, props, deleted_at, is_active, visibility, created_by)
+     VALUES ($1, $2, 'o', $3, '{}'::jsonb, $4, $5, $6, $7) RETURNING id`,
+    [over.org ?? TENANT, randomUUID(), name, over.deleted ? new Date() : null, !over.inactive, over.visibility ?? 'org', over.createdBy ?? 'other-user']);
   return r.rows[0]!.id;
 }
 
@@ -77,6 +81,14 @@ describe('pipelinesUsing', () => {
     await resolution(await pipeline('off', { inactive: true }), 'Build', 'x', 'lint', '1.0.0');
     await resolution(await pipeline('theirs', { org: OTHER }), 'Build', 'x', 'lint', '1.0.0', { org: OTHER });
     expect(await usage('lint')).toEqual({ pipelines: [], truncated: false });
+  });
+
+  it('leaves out another author\'s private pipeline, keeps the viewer\'s own, and a superadmin sees both', async () => {
+    await resolution(await pipeline('theirs-draft', { visibility: 'private', createdBy: 'other-user' }), 'Build', 'x', 'lint', '1.0.0');
+    await resolution(await pipeline('my-draft', { visibility: 'private', createdBy: 'user-1' }), 'Build', 'x', 'lint', '1.0.0');
+    await resolution(await pipeline('shared', { visibility: 'public', createdBy: 'other-user' }), 'Build', 'x', 'lint', '1.0.0');
+    expect((await usage('lint')).pipelines.map((p) => p.name)).toEqual(['my-draft', 'shared']);
+    expect((await usage('lint', null, { userId: 'admin', isSuperAdmin: true })).pipelines.map((p) => p.name)).toEqual(['my-draft', 'shared', 'theirs-draft']);
   });
 
   it(`caps the list at ${PLUGIN_USAGE_PIPELINES_CAP} and says it was cut`, async () => {

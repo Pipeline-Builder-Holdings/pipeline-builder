@@ -62,7 +62,7 @@ const GENERATION_BREAKER_CLASS = 'ai-generation';
 
 /** Minimal service client that forwards the caller's Authorization header. */
 export interface ServiceClient {
-  get(path: string): Promise<unknown>;
+  get(path: string, opts?: CallOptions): Promise<unknown>;
   post(path: string, body: unknown, opts?: CallOptions): Promise<unknown>;
 }
 
@@ -259,7 +259,7 @@ function makeClient(host: string, port: number, authHeader: string, onBehalf?: O
     return res.body;
   };
   return {
-    get: (path) => call('GET', path, undefined),
+    get: (path, opts) => call('GET', path, undefined, opts),
     post: (path, body, opts) => call('POST', path, body, opts),
   };
 }

@@ -40,7 +40,8 @@ import { ASK_PROVENANCE, declined } from '../proposals.js';
 import type { AgentToolDeps, ToolMeta } from '../tool-deps.js';
 import { ResourceId } from '../tool-deps.js';
 import { asArray, asRecord, changedPaths, settleRead, unwrap } from '../tool-helpers.js';
-import { unavailableText } from './shapes.js';
+import { OUT_OF_SCOPE } from './plugins/shape.js';
+import { ownerOf, unavailableText } from './shapes.js';
 
 /** Approval-gated: the change goes into the org's queue for someone else to decide. */
 const INSTALL_CHANGE_REQUEST: CommitTarget = {
@@ -63,9 +64,9 @@ const Uuid = z.string().uuid();
 /** What each tool needs to be offered, and whose rows it reads (rule R5). */
 export const remediationToolMeta = {
   // Drafts into the org's approval queues: offered without the permission to
-  // apply. An exemption is a compliance request, so it needs the service.
+  // apply.
   propose_install_change: { scope: 'own-org' },
-  propose_compliance_exemption: { requires: { service: 'compliance' }, scope: 'own-org' },
+  propose_compliance_exemption: { scope: 'own-org' },
 } as const satisfies Partial<Record<AskToolName, ToolMeta>>;
 
 /**
@@ -185,6 +186,10 @@ export function remediationTools(deps: AgentToolDeps): ToolSet {
         const read = await settleRead(async () => unwrap<{ rule?: unknown }>(await compliance.get(`/compliance/rules/${encodeURIComponent(ruleId)}`)));
         if (!read.ok) return declined('compliance-exemption-request', `Could not read rule ${ruleId}: ${unavailableText(read.unavailable)}`);
         const rule = asRecord(asRecord(read.value).rule ?? read.value);
+        // Scope (R5), whoever asks: a rule of the org, its parent or the system catalog.
+        if (ownerOf(rule.orgId, deps, { system: true }) === null) {
+          return declined('compliance-exemption-request', `Could not read rule ${ruleId}: ${unavailableText(OUT_OF_SCOPE)}`);
+        }
 
         // An exemption is only meaningful against a rule that is actually
         // enforcing. Naming an inactive one would file a request for nothing.

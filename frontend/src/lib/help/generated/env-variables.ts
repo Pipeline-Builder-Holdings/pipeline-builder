@@ -1,6 +1,6 @@
 // GENERATED FROM docs/environment-variables.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: ce66bf93b4531f3f764beb2b7d054448f31e67542f4457881265a2a2571a814e
+// SOURCE-SHA256: cfe0b309d3723aace5de5e46a9a312e671b78dd65352d97f86876ae1ed8d0241
 // SPDX-License-Identifier: Apache-2.0
 import { FileCode } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -3809,7 +3809,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "COMPLIANCE_ENABLED",
               "true",
-              "Enable compliance enforcement (opt-out — on unless set to false/0/no/off; any other unrecognised value refuses platform's startup)"
+              "Platform's own compliance steps only: subscribing a newly registered organization to the published rule catalog, and listing deleted compliance rules and policies in the deleted-items view (opt-out — on unless set to false/0/no/off; any other unrecognised value refuses platform's startup). It does not switch rule enforcement off: the compliance service always runs, and pipeline and plugin saves keep being checked. Platform's /config does not publish it"
             ],
             [
               "SCAN_SCHEDULER_INTERVAL_MS",

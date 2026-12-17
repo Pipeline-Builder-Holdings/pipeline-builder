@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { Request, Response } from 'express';
+import { AppError, ForbiddenError, PermissionDeniedError } from '../errors/app-errors.js';
 import { isSystemAdmin, userHasPermission } from '../middleware/permission-gates.js';
 import { ErrorCode } from '../types/error-codes.js';
 import type { Permission } from '../types/permissions.js';
@@ -66,10 +67,22 @@ export function requireVisibilityWriteAccess(
 ): boolean {
   const verdict = checkVisibilityWriteAccess(req, resource, userId, publishPermission);
   if (verdict === 'ok') return true;
-  // Keyed, not a ternary: a verdict added to the union has no entry here until
-  // someone writes one, which is a build failure rather than a wrong message.
-  sendError(res, 403, VISIBILITY_WRITE_REFUSAL[verdict], ErrorCode.INSUFFICIENT_PERMISSIONS);
+  const refusal = visibilityWriteRefusal(verdict, publishPermission);
+  sendError(res, refusal.statusCode, refusal.message, refusal.code, refusal.details);
   return false;
+}
+
+/**
+ * A refusal verdict as the error every write path answers with. `needs-publish`
+ * is a missing PERMISSION, so it names `publishPermission` (message sentence and
+ * `details`, the DENIALS shape); `not-author` is no permission at all, so it
+ * names none. Keyed off {@link VISIBILITY_WRITE_REFUSAL}, so a verdict added to
+ * the union has no message until someone writes one.
+ */
+export function visibilityWriteRefusal(verdict: VisibilityWriteRefusal, publishPermission: Permission): AppError {
+  return verdict === 'needs-publish'
+    ? new PermissionDeniedError([publishPermission], VISIBILITY_WRITE_REFUSAL[verdict])
+    : new ForbiddenError(VISIBILITY_WRITE_REFUSAL[verdict]);
 }
 
 /** Why a write was refused, or `'ok'`. See {@link checkVisibilityWriteAccess}. */

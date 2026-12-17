@@ -33,11 +33,13 @@ export function k8sDocs(target: string): Doc[] {
     .flatMap((f) => yamlDocs<Doc>(`${dir}/${f}`));
 }
 
-/** The AuthorizationPolicies the mesh target applies. */
+/**
+ * The AuthorizationPolicies the mesh target applies: every one in its k8s
+ * manifests, not only istio.yaml / istio-internal-routes.yaml (grafana.yaml and
+ * kiali.yaml carry their workload's own ALLOW).
+ */
 export function policiesOf(target: string): Doc[] {
-  return ['istio.yaml', 'istio-internal-routes.yaml']
-    .flatMap((f) => yamlDocs<Doc>(`${target}/k8s/${f}`))
-    .filter((d) => d.kind === 'AuthorizationPolicy');
+  return k8sDocs(target).filter((d) => d.kind === 'AuthorizationPolicy');
 }
 
 // -- Istio matching ----------------------------------------------------------

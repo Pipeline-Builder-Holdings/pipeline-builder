@@ -177,6 +177,8 @@ export function asArray<T = unknown>(v: unknown): T[] {
  * `ask_tool_calls_total{kind}` label) can act on it:
  *  - `forbidden`: the caller lacks a permission (`permission` names it when the
  *    peer did);
+ *  - `signed_out`: the peer rejected the caller's session (a 401: the token
+ *    expired or was revoked during the turn) — not a missing permission;
  *  - `plan`: the org's plan lacks a feature (`feature` names it when known);
  *  - `disabled`: the instance or org switched the capability off;
  *  - `not_found`: no such entity, gone (410), or not visible to this org;
@@ -186,6 +188,7 @@ export function asArray<T = unknown>(v: unknown): T[] {
  */
 const UNAVAILABLE_MESSAGES = {
   forbidden: 'You do not have permission to read this.',
+  signed_out: 'Your session could not be verified by this service; sign in again.',
   plan: 'Your organization\'s plan does not include this.',
   disabled: 'This is switched off on this instance or for your organization.',
   not_found: 'Not found, or not visible to your organization.',
@@ -226,7 +229,7 @@ const KIND_BY_CODE = {
 
 /** The kind of an uncoded refusal, by status. */
 const KIND_BY_STATUS: Readonly<Record<string, UnavailableKind>> = {
-  401: 'forbidden',
+  401: 'signed_out',
   403: 'forbidden',
   404: 'not_found',
   410: 'not_found',
@@ -399,11 +402,6 @@ export function buildDiff(
 
   return { changedFields, current, proposed, changedPaths: paths.slice(0, MAX_CHANGED_PATHS), refusedFields };
 }
-
-/** The most rows a catalog read (`list_pipelines`, `list_templates`) puts in front of the model. */
-export const CATALOG_PAGE = 20;
-/** The most characters of a catalog entry's free-text description the model is shown. */
-export const CATALOG_DESCRIPTION_CHARS = 200;
 
 /**
  * A model-supplied catalog-list filter (`list_pipelines`, `list_templates`):

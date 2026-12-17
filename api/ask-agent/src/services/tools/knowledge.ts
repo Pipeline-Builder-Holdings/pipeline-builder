@@ -7,24 +7,30 @@
  *
  *  - `answer_how_to` searches the docs index with one to three phrasings of a
  *    question, so a question worded unlike the docs still lands.
- *  - `explain_capability` answers "can we / which plan / who may" from the
- *    api-core catalogs AT RUNTIME (feature metadata, tier features, tier limits,
- *    the permission catalog and role bundles, the Ask proposal permissions) plus
- *    the caller's own profile — nothing generated, so nothing to drift.
+ *  - `explain_capability` answers "can we / which plan / who may / what is in
+ *    plan X" from the api-core catalogs AT RUNTIME (feature metadata, tier
+ *    features, tier limits, the permission catalog and role bundles, the Ask
+ *    proposal permissions) plus the caller's own profile — nothing generated,
+ *    so nothing to drift. For a plan it also quotes what moving to it would
+ *    cost, from billing's `GET /billing/plan-preview` (a pure computation on the
+ *    caller's token), when billing is on and the caller holds `billing:read`.
  *  - `explain_error` maps an `ErrorCode` (or a pasted error message) to its HTTP
  *    status, its row in docs/error-handling.md and any runbook naming it.
  *
- * All three read only the docs corpus and api-core's own tables: no peer call,
- * no org data beyond the caller profile the turn already holds.
+ * Otherwise all three read only the docs corpus and api-core's own tables: no
+ * other peer call, no org data beyond the caller profile the turn already holds. Every search
+ * leaves out the operator-only docs ({@link OPERATOR_DOCS}) unless the caller
+ * is a superadmin.
  */
 
 import { ASK_TOP_K, askSources, buildGroundingContext, tokenize, tool } from '@pipeline-builder/ai-core';
-import type { AskSource, GroundingHit, GroundingIndex, ToolSet } from '@pipeline-builder/ai-core';
+import type { AskSource, GroundingHit, GroundingIndex, GroundingSearchOptions, ToolSet } from '@pipeline-builder/ai-core';
 import {
   ALL_FEATURE_FLAGS,
   ASK_PROPOSAL_PERMISSION,
   DENIALS,
   ErrorCode,
+  FEATURE_ADDONS,
   FEATURE_METADATA,
   getStatusForErrorCode,
   getTierLimits,
@@ -48,12 +54,18 @@ import {
 } from '@pipeline-builder/api-core';
 import { z } from 'zod';
 
+import { OPERATOR_DOCS } from '../docs-index.js';
 import type { AgentToolDeps, CallerProfile, ToolMeta } from '../tool-deps.js';
+import { asArray, asRecord, pickFields, settleRead, unwrap } from '../tool-helpers.js';
+import { LINK } from './shapes.js';
 
-/** Docs/catalog only, offered to everyone. */
+/**
+ * Offered to everyone. Docs and catalogs, except explain_capability's plan
+ * price: the caller's own org's billing preview, hence `own-org`.
+ */
 export const knowledgeToolMeta = {
   answer_how_to: { scope: 'catalog' },
-  explain_capability: { scope: 'catalog' },
+  explain_capability: { scope: 'own-org' },
   explain_error: { scope: 'catalog' },
 } as const satisfies Partial<Record<AskToolName, ToolMeta>>;
 
@@ -64,14 +76,19 @@ export const knowledgeToolMeta = {
 /** How many phrasings one `answer_how_to` call may search. */
 export const MAX_QUERIES = 3;
 
+/** What a caller's searches leave out: the operator-only docs, for everyone but a superadmin. */
+export function searchScope(profile: CallerProfile): GroundingSearchOptions {
+  return { excludeDocs: profile.isSuperAdmin ? undefined : OPERATOR_DOCS };
+}
+
 /**
  * Search several phrasings and merge: one hit per chunk id, its BEST score
  * across the phrasings, best first, cut to `k`.
  */
-export function searchMerged(index: GroundingIndex, queries: readonly string[], k: number): GroundingHit[] {
+export function searchMerged(index: GroundingIndex, queries: readonly string[], k: number, scope: GroundingSearchOptions = {}): GroundingHit[] {
   const best = new Map<string, GroundingHit>();
   for (const q of queries) {
-    for (const hit of index.search(q, k)) {
+    for (const hit of index.search(q, k, scope)) {
       const seen = best.get(hit.doc.id);
       if (!seen || hit.score > seen.score) best.set(hit.doc.id, hit);
     }
@@ -80,8 +97,8 @@ export function searchMerged(index: GroundingIndex, queries: readonly string[], 
 }
 
 /** The few docs that cover a topic, for a "read more" list (no context text). */
-function docsFor(index: GroundingIndex, query: string, k = 3): AskSource[] {
-  return askSources(index.search(query, k));
+function docsFor(deps: AgentToolDeps, query: string, k = 3): AskSource[] {
+  return askSources(deps.index.search(query, k, searchScope(deps.profile)));
 }
 
 // ---------------------------------------------------------------------------
@@ -125,10 +142,12 @@ const words = (text: string): string[] => tokenize(text, TOPIC_STOPWORDS);
 type Candidate =
   | { kind: 'feature'; key: FeatureFlag; label: string; text: string }
   | { kind: 'limit'; key: QuotaType | 'seats'; label: string; text: string }
-  | { kind: 'permission'; key: Permission; label: string; text: string };
+  | { kind: 'permission'; key: Permission; label: string; text: string }
+  | { kind: 'plan'; key: PlanTier; label: string; text: string };
 
-/** Everything `explain_capability` can explain, with the text it is matched on. */
+/** Everything `explain_capability` can explain, with the text it is matched on. A plan matches on its name only. */
 const CANDIDATES: readonly Candidate[] = [
+  ...STANDARD_TIERS.map((key): Candidate => ({ kind: 'plan', key, label: PLAN_TIERS[key].label, text: '' })),
   ...ALL_FEATURE_FLAGS.map((key): Candidate => ({ kind: 'feature', key, label: FEATURE_METADATA[key].label, text: FEATURE_METADATA[key].description })),
   ...TOPIC_LIMITS.map((key): Candidate => ({ kind: 'limit', key, label: LIMIT_INFO[key].labelPlural, text: `${LIMIT_INFO[key].label} ${LIMIT_INFO[key].description}` })),
   ...PERMISSION_CATALOG.map((p): Candidate => ({ kind: 'permission', key: p.id, label: p.label, text: `${p.description} ${p.category}` })),
@@ -151,8 +170,9 @@ function matchScore(topic: string, c: Candidate): number {
     if (name.has(w)) score += 10;
     else if (desc.has(w)) score += 3;
   }
-  // A feature outranks a permission that merely shares a word ("reports").
-  const bias = c.kind === 'feature' ? 1 : c.kind === 'limit' ? 0.5 : 0;
+  // A plan named outright outranks a feature sharing its word ("Team"); a feature
+  // outranks a permission that merely shares a word ("reports").
+  const bias = c.kind === 'plan' ? 1.5 : c.kind === 'feature' ? 1 : c.kind === 'limit' ? 0.5 : 0;
   return score > 0 ? (score / tw.length) + bias : 0;
 }
 
@@ -176,9 +196,21 @@ function permissionFacts(p: Permission, profile: CallerProfile) {
   };
 }
 
+/**
+ * Whether this instance sells plans: `on`/`off` from platform's `/config`, or
+ * `unknown` when platform could not be read this turn (`billingEnabled` is then
+ * only the guess that keeps tools offered, never stated as fact).
+ */
+function billingState(profile: CallerProfile): 'on' | 'off' | 'unknown' {
+  return !profile.servicesKnown ? 'unknown' : profile.billingEnabled ? 'on' : 'off';
+}
+
+/** Said in place of billing-dependent advice while the switch could not be read. */
+const BILLING_UNKNOWN = 'Whether this instance sells plans could not be read right now (platform did not answer); these are the catalog\'s plans. Ask again shortly.';
+
 /** A tier limit by plan, and on the caller's plan. */
 function limitFacts(field: keyof PlanTierLimits, profile: CallerProfile) {
-  const tiers = profile.billingEnabled ? STANDARD_TIERS : [profile.tier];
+  const tiers = billingState(profile) === 'off' ? [profile.tier] : STANDARD_TIERS;
   return {
     limit: field,
     label: LIMIT_INFO[field].labelPlural,
@@ -187,11 +219,30 @@ function limitFacts(field: keyof PlanTierLimits, profile: CallerProfile) {
   };
 }
 
+/**
+ * How a feature is sold as an add-on (api-core `FEATURE_ADDONS`, the table
+ * billing's bundles read), and whether the caller's plan can buy it. Absent
+ * when it is never sold as one, or when billing is off.
+ */
+function addOnFacts(key: FeatureFlag, profile: CallerProfile) {
+  const sold = FEATURE_ADDONS[key];
+  if (!sold || billingState(profile) === 'off') return undefined;
+  const label = (f: FeatureFlag) => FEATURE_METADATA[f].label;
+  return {
+    buyableOn: sold.availableForTiers.map(tierName),
+    onYourPlan: sold.availableForTiers.includes(profile.tier),
+    ...(sold.requires ? { requires: sold.requires.map(label) } : {}),
+    ...(sold.requiresAnyOf ? { requiresOneOf: sold.requiresAnyOf.map(label) } : {}),
+    ...(sold.perContact ? { pricedPer: 'support contact' } : {}),
+  };
+}
+
 function explainFeature(key: FeatureFlag, deps: AgentToolDeps) {
   const { profile } = deps;
   const meta = FEATURE_METADATA[key];
   const inTier = TIER_FEATURES[profile.tier]?.includes(key) ?? false;
   const has = profile.isSuperAdmin || profile.features.includes(key);
+  const addOn = addOnFacts(key, profile);
   const askDrafts = key === 'ai_generation'
     ? Object.entries(ASK_PROPOSAL_PERMISSION).map(([kind, perm]) => ({ draft: kind, applyNeeds: perm ?? 'the permission of each setting it changes' }))
     : undefined;
@@ -200,20 +251,25 @@ function explainFeature(key: FeatureFlag, deps: AgentToolDeps) {
     key,
     label: meta.label,
     description: meta.description,
-    plans: profile.billingEnabled
-      ? { includedIn: STANDARD_TIERS.filter((t) => TIER_FEATURES[t].includes(key)).map(tierName), notIncludedIn: STANDARD_TIERS.filter((t) => !TIER_FEATURES[t].includes(key)).map(tierName) }
-      : { billing: 'off', note: 'Billing is off on this instance: plans are not sold, and every organization is on the uncapped tier.' },
+    plans: billingState(profile) === 'off'
+      ? { billing: 'off', note: 'Billing is off on this instance: plans are not sold, and every organization is on the uncapped tier.' }
+      : {
+        includedIn: STANDARD_TIERS.filter((t) => TIER_FEATURES[t].includes(key)).map(tierName),
+        notIncludedIn: STANDARD_TIERS.filter((t) => !TIER_FEATURES[t].includes(key)).map(tierName),
+        ...(billingState(profile) === 'unknown' ? { billing: 'unknown', note: BILLING_UNKNOWN } : {}),
+      },
     yourOrganization: {
       plan: tierName(profile.tier),
       hasIt: has,
       // An org can hold a feature its tier lacks: an add-on bundle or an override grants it.
       via: !has ? null : profile.isSuperAdmin ? 'platform administrator' : inTier ? 'plan' : 'add-on or grant',
     },
+    ...(addOn ? { addOn } : {}),
     limits: meta.limits.map((f) => limitFacts(f, profile)),
     whoMayUse: meta.permissions.map((p) => permissionFacts(p, profile)),
     ...(askDrafts ? { askDrafts } : {}),
     ...(meta.note ? { note: meta.note } : {}),
-    docs: docsFor(deps.index, `${meta.label} ${meta.description}`),
+    docs: docsFor(deps, `${meta.label} ${meta.description}`),
   };
 }
 
@@ -224,8 +280,12 @@ function explainLimit(key: QuotaType | 'seats', deps: AgentToolDeps) {
     description: LIMIT_INFO[key].description,
     ...(key === 'seats' ? {} : { resets: QUOTA_CATALOG[key].accrual === 'flow' ? 'every period' : 'never: it is a level you free or raise' }),
     ...limitFacts(key, deps.profile),
-    raisedBy: deps.profile.billingEnabled ? 'A higher plan or an add-on bundle (Billing).' : 'Nothing to raise: billing is off and limits are uncapped.',
-    docs: docsFor(deps.index, `${LIMIT_INFO[key].labelPlural} quota limit`),
+    raisedBy: {
+      on: 'A higher plan or an add-on bundle (Billing).',
+      off: 'Nothing to raise: billing is off and limits are uncapped.',
+      unknown: BILLING_UNKNOWN,
+    }[billingState(deps.profile)],
+    docs: docsFor(deps, `${LIMIT_INFO[key].labelPlural} quota limit`),
   };
 }
 
@@ -240,7 +300,70 @@ function explainPermission(key: Permission, deps: AgentToolDeps) {
     grantedBy: 'A Role that carries it; an organization admin assigns Roles (roles:manage, members:manage).',
     ...(features.length > 0 ? { usedByFeatures: features.map((f) => FEATURE_METADATA[f].label) } : {}),
     askDraftsItApplies: Object.entries(ASK_PROPOSAL_PERMISSION).filter(([, p]) => p === key).map(([kind]) => kind),
-    docs: docsFor(deps.index, `${meta.label} permission ${key}`),
+    docs: docsFor(deps, `${meta.label} permission ${key}`),
+  };
+}
+
+/** Every tier limit, by its plural label, on one plan. */
+function planLimits(tier: PlanTier): Record<string, number | 'unlimited'> {
+  const limits = getTierLimits(tier);
+  return Object.fromEntries((Object.keys(LIMIT_INFO) as Array<keyof PlanTierLimits>).map((f) => [LIMIT_INFO[f].labelPlural, limitValue(limits[f])]));
+}
+
+/** What billing's plan preview quotes (no discount id: an internal record id). */
+const PREVIEW_FIELDS = ['interval', 'listCents', 'discountCents', 'netPlanCents', 'survivingAddonCents', 'totalCents', 'currency'] as const;
+
+/**
+ * What moving to `tier` would cost the caller's org, from billing's
+ * `GET /billing/plan-preview` — read only when billing is known to be on and the
+ * caller holds `billing:read` (the route's own gate); otherwise the reason it
+ * is not quoted.
+ */
+async function planPrice(tier: PlanTier, deps: AgentToolDeps): Promise<Record<string, unknown>> {
+  const state = billingState(deps.profile);
+  if (state === 'off') return { notQuoted: 'Not sold here: billing is off on this instance.' };
+  if (state === 'unknown') return { notQuoted: BILLING_UNKNOWN };
+  if (!deps.holdsPermission('billing:read')) return { notQuoted: 'A price needs billing:read, which you do not hold; the Billing page shows it to those who do.' };
+  const read = await settleRead(async () => deps.billing.get(`/billing/plan-preview?tier=${encodeURIComponent(tier)}`));
+  if (!read.ok) return { unavailable: read.unavailable };
+  const preview = asRecord(unwrap(read.value)).preview;
+  if (!preview || typeof preview !== 'object') {
+    return { notQuoted: 'Billing has no subscription to price this move against (or does not sell this plan).' };
+  }
+  const prunedAddons = asArray(asRecord(preview).prunedAddons).filter((a): a is string => typeof a === 'string');
+  return { ...pickFields(preview, PREVIEW_FIELDS), addOnsTheMoveEnds: prunedAddons, link: LINK.billing };
+}
+
+async function explainPlan(tier: PlanTier, deps: AgentToolDeps) {
+  const { profile } = deps;
+  const featureLabel = (f: string) => (isValidFeatureFlag(f) ? FEATURE_METADATA[f].label : f);
+  const mine = TIER_FEATURES[profile.tier] ?? [];
+  const theirs = TIER_FEATURES[tier];
+  const isYourPlan = tier === profile.tier;
+  const yours = planLimits(profile.tier);
+  const limits = planLimits(tier);
+  return {
+    kind: 'plan' as const,
+    key: tier,
+    label: tierName(tier),
+    features: theirs.map(featureLabel),
+    limits,
+    yourPlan: tierName(profile.tier),
+    isYourPlan,
+    ...(isYourPlan ? {} : {
+      comparedToYourPlan: {
+        featuresGained: theirs.filter((f) => !mine.includes(f)).map(featureLabel),
+        featuresLost: mine.filter((f) => !theirs.includes(f)).map(featureLabel),
+        limitsChanged: Object.keys(limits).filter((l) => limits[l] !== yours[l]).map((l) => ({ limit: l, yours: yours[l], theirs: limits[l] })),
+      },
+    }),
+    ...(billingState(profile) === 'off' ? {} : {
+      // Features this plan lacks but may buy as an add-on (FEATURE_ADDONS, the table billing's bundles read).
+      addOnsBuyable: ALL_FEATURE_FLAGS.filter((f) => !theirs.includes(f) && (FEATURE_ADDONS[f]?.availableForTiers.includes(tier) ?? false)).map(featureLabel),
+    }),
+    price: await planPrice(tier, deps),
+    note: 'An add-on bundle can grant a feature or raise a limit without changing plan.',
+    docs: docsFor(deps, `${tierName(tier)} plan tier features limits`),
   };
 }
 
@@ -293,8 +416,8 @@ function tableRow(text: string, code: string): CodeRow | null {
 
 const docOf = (h: GroundingHit): string => h.doc.doc ?? h.doc.id;
 
-function explainCode(code: string, index: GroundingIndex) {
-  const hits = index.search(code, CODE_SEARCH_K).filter((h) => h.doc.text.includes(`\`${code}\``) || new RegExp(`\\b${code}\\b`).test(h.doc.text));
+function explainCode(code: string, index: GroundingIndex, scope: GroundingSearchOptions) {
+  const hits = index.search(code, CODE_SEARCH_K, scope).filter((h) => h.doc.text.includes(`\`${code}\``) || new RegExp(`\\b${code}\\b`).test(h.doc.text));
   // The entry: a plain row before a qualified one, docs/error-handling.md's before another page's, then by rank.
   const rank = (r: { hit: GroundingHit; row: CodeRow }) => (r.row.plain ? 0 : 2) + (docOf(r.hit).startsWith('error-handling.md') ? 0 : 1);
   const entry = hits
@@ -343,7 +466,7 @@ export function knowledgeTools(deps: AgentToolDeps): ToolSet {
           .describe('1-3 phrasings of the question to look up in the docs'),
       }),
       execute: async ({ queries }) => {
-        const hits = searchMerged(deps.index, queries, ASK_TOP_K);
+        const hits = searchMerged(deps.index, queries, ASK_TOP_K, searchScope(deps.profile));
         deps.onRetrieval?.(hits.length);
         return { context: buildGroundingContext(hits), sources: askSources(hits) };
       },
@@ -351,12 +474,13 @@ export function knowledgeTools(deps: AgentToolDeps): ToolSet {
 
     explain_capability: tool({
       description:
-        'Explain a platform capability from the live catalogs: a plan feature (e.g. "SSO", "DORA", "bulk operations"), a limit '
-        + '(e.g. "pipelines", "AI calls", "seats") or a permission (e.g. "compliance:write"). Says which plans include it, whether '
-        + 'THIS organization has it, the limit on its plan, who may use it (permissions, built-in Roles, whether the user holds them) '
-        + 'and the docs that cover it. Lists close matches when the topic is unclear.',
+        'Explain a platform capability from the live catalogs: a plan (e.g. "Enterprise"), a plan feature (e.g. "SSO", "DORA"), a '
+        + 'limit (e.g. "pipelines", "AI calls", "seats") or a permission (e.g. "compliance:write"). Says which plans include it, '
+        + 'whether THIS organization has it, the limit on its plan, who may use it (permissions, built-in Roles, whether the user '
+        + 'holds them) and the docs. For a plan: its features and limits, what changes from the org\'s plan, and its quoted price '
+        + 'when billing allows. Lists close matches when the topic is unclear.',
       inputSchema: z.object({
-        topic: z.string().trim().min(1).max(120).describe('A feature, limit or permission, by name or key'),
+        topic: z.string().trim().min(1).max(120).describe('A plan, feature, limit or permission, by name or key'),
       }),
       execute: async ({ topic }) => {
         const ranked = CANDIDATES
@@ -367,13 +491,16 @@ export function knowledgeTools(deps: AgentToolDeps): ToolSet {
         if (!best || best.score < MATCH_FLOOR) {
           return {
             found: false,
-            message: `No feature, limit or permission matches "${topic}". Pick one of these, or ask answer_how_to.`,
+            message: `No plan, feature, limit or permission matches "${topic}". Pick one of these, or ask answer_how_to.`,
             candidates: (ranked.length > 0 ? ranked.slice(0, 8).map((r) => r.c) : CANDIDATES.filter((c) => c.kind !== 'permission'))
               .map((c) => ({ kind: c.kind, key: c.key, label: c.label })),
           };
         }
         const { c } = best;
-        const { docs, ...answer } = c.kind === 'feature' ? explainFeature(c.key, deps) : c.kind === 'limit' ? explainLimit(c.key, deps) : explainPermission(c.key, deps);
+        const { docs, ...answer } = c.kind === 'plan' ? await explainPlan(c.key, deps)
+          : c.kind === 'feature' ? explainFeature(c.key, deps)
+            : c.kind === 'limit' ? explainLimit(c.key, deps)
+              : explainPermission(c.key, deps);
         const others = ranked.slice(1, 4).filter((r) => r.score >= MATCH_FLOOR).map((r) => ({ kind: r.c.kind, key: r.c.key, label: r.c.label }));
         // The covering docs go out once, as the turn's sources.
         return { found: true, ...answer, ...(others.length > 0 ? { alsoMatched: others } : {}), sources: docs };
@@ -393,7 +520,7 @@ export function knowledgeTools(deps: AgentToolDeps): ToolSet {
         const shaped = code ? [code.toUpperCase()] : [...new Set(message!.match(CODE_PATTERN) ?? [])];
         const examined = [...shaped.filter((c) => KNOWN_CODES.has(c)), ...shaped.filter((c) => !KNOWN_CODES.has(c) && (code !== undefined || c.includes('_')))]
           .slice(0, MAX_CODES_EXAMINED)
-          .map((c) => explainCode(c, deps.index));
+          .map((c) => explainCode(c, deps.index, searchScope(deps.profile)));
         const hints = message ? refusalHints(message) : {};
         const explained = examined.filter((e) => e.known).slice(0, MAX_CODES);
         const unknownCodes = examined.filter((e) => !e.known).map((e) => e.code).slice(0, MAX_CODES);
@@ -402,7 +529,7 @@ export function knowledgeTools(deps: AgentToolDeps): ToolSet {
           return { codes: explained, ...(unknownCodes.length > 0 ? { unknownCodes } : {}), ...hints, sources };
         }
         // No code we know: answer from the docs that best match the text.
-        const hits = deps.index.search(message ?? code!, ASK_TOP_K);
+        const hits = deps.index.search(message ?? code!, ASK_TOP_K, searchScope(deps.profile));
         return {
           codes: [],
           ...(unknownCodes.length > 0 ? { unknownCodes, note: 'Not a platform error code: it may come from AWS, a provider or a build tool.' } : {}),

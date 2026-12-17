@@ -33,57 +33,34 @@
 
 import { tool } from '@pipeline-builder/ai-core';
 import type { ToolSet } from '@pipeline-builder/ai-core';
-import { SYSTEM_ORG_ID, SYSTEM_ACTOR_ID } from '@pipeline-builder/api-core';
+import { SYSTEM_ACTOR_ID } from '@pipeline-builder/api-core';
 import type { AskToolName } from '@pipeline-builder/api-core/ai-catalog';
 import { z } from 'zod';
 
 import type { AgentToolDeps, ToolMeta } from '../tool-deps.js';
 import { ResourceId } from '../tool-deps.js';
 import { asArray, asRecord, asUntrusted, ListFilter, listPage, listQuery, pickFields, settleRead, unwrap } from '../tool-helpers.js';
-import type { Unavailable } from '../tool-helpers.js';
-import { listingRef, MAX_ROWS, quotaHeadroom } from './shapes.js';
+import { CAP, LINK, listingRef, MAX_ROWS, ownerOf, quotaHeadroom } from './shapes.js';
 
 /** When a NAMED entity's compliance checks are looked for, how far back (the route has no entity filter). */
 const NAMED_ENTITY_WINDOW = 100;
-/** Character caps for text someone else wrote. */
-const NAME_CHARS = 120;
-const DESCRIPTION_CHARS = 200;
-const NOTE_CHARS = 300;
-const DETAILS_CHARS = 300;
-const RELEASE_NOTES_CHARS = 400;
 /** How many violations of one compliance check are listed. */
 const MAX_VIOLATIONS = 3;
 /** How many tags of one rule are listed. */
 const MAX_TAGS = 10;
 
-/** App routes the answers link to (frontend/pages/dashboard). */
-const LINKS = {
-  rules: '/dashboard/compliance?view=rules',
-  policies: '/dashboard/compliance?view=policies',
-  catalog: '/dashboard/compliance?view=subscriptions',
-  exemptions: '/dashboard/compliance?view=exemptions',
-  installs: '/dashboard/plugins?tab=installs',
-  plugins: '/dashboard/plugins',
-  publishRequests: '/dashboard/publisher?tab=requests&section=requests',
-  toolchain: '/dashboard/settings?tab=organization&section=pipelines',
-  audit: '/dashboard/audit',
-  templates: '/dashboard/templates',
-  settings: '/dashboard/settings?tab=organization',
-  quotas: '/dashboard/usage?tab=quotas',
-  billing: '/dashboard/usage?tab=billing',
-} as const;
+/** How many of the org's most recent invoices `usage_spend` lists. */
+const RECENT_INVOICES = 6;
+/** The invoice columns the model reads (billing `listBillingInvoices`) — no hosted-invoice URL, no provider id (rule R3). */
+const INVOICE_FIELDS = ['periodStart', 'periodEnd', 'grossCents', 'discountCents', 'creditCents', 'taxCents', 'netCents', 'amountPaidCents', 'currency', 'status'] as const;
 
-const pipelineLink = (id: unknown): string => (typeof id === 'string' && id ? `/dashboard/pipelines/${encodeURIComponent(id)}` : '/dashboard/pipelines');
+/**
+ * Why an install decision carries no reason: the install row records none, and
+ * a rejected change request is cleared, not kept — so the model says so rather
+ * than inventing one.
+ */
+const INSTALL_DECISION_NOTE = 'Install decisions record no reason, and a rejected change request is no longer listed; ask a plugin approver in your organization why.';
 
-/** What a leg says when its service is switched off on this instance. */
-const COMPLIANCE_OFF: Unavailable = { kind: 'disabled', message: 'Compliance is turned off on this instance.' };
-const BILLING_OFF: Unavailable = { kind: 'disabled', message: 'Billing is turned off on this instance: there is no plan price or invoice to read, only quota usage.' };
-
-/** The rows a leg may keep: those whose org is in `allowed` (case-insensitive). */
-function orgIn(allowed: ReadonlyArray<string | undefined>): (orgId: unknown) => boolean {
-  const set = new Set(allowed.filter((o): o is string => typeof o === 'string' && o.length > 0).map((o) => o.toLowerCase()));
-  return (orgId) => typeof orgId === 'string' && set.has(orgId.toLowerCase());
-}
 
 /** How deep into an audit `details` object the scrub walks; anything deeper is elided. */
 const DETAILS_DEPTH = 4;
@@ -166,17 +143,17 @@ interface AuditTarget { link: (targetId: unknown) => string; filter?: true; chec
  * added later until it is deliberately listed here — and links to the audit page.
  */
 const AUDIT_TARGETS = {
-  'pipeline': { link: pipelineLink, filter: true, checked: true },
-  'plugin': { link: () => LINKS.plugins, filter: true, checked: true },
-  'plugin-listing': { link: () => LINKS.plugins },
-  'plugin-listing-version': { link: () => LINKS.plugins },
-  'plugin-install': { link: () => LINKS.installs, filter: true },
-  'plugin-publish-request': { link: () => LINKS.publishRequests },
-  'rule': { link: () => LINKS.rules, filter: true },
-  'policy': { link: () => LINKS.policies, filter: true },
-  'exemption': { link: () => LINKS.exemptions, filter: true },
-  'pipeline_template': { link: () => LINKS.templates, filter: true },
-  'organization': { link: () => LINKS.settings, filter: true },
+  'pipeline': { link: LINK.pipeline, filter: true, checked: true },
+  'plugin': { link: () => LINK.plugins, filter: true, checked: true },
+  'plugin-listing': { link: () => LINK.plugins },
+  'plugin-listing-version': { link: () => LINK.plugins },
+  'plugin-install': { link: () => LINK.installs, filter: true },
+  'plugin-publish-request': { link: () => LINK.publishRequests },
+  'rule': { link: () => LINK.rules, filter: true },
+  'policy': { link: () => LINK.policies, filter: true },
+  'exemption': { link: () => LINK.exemptions, filter: true },
+  'pipeline_template': { link: () => LINK.templates, filter: true },
+  'organization': { link: () => LINK.settings, filter: true },
 } as const satisfies Record<string, AuditTarget>;
 
 type AuditTargetType = keyof typeof AUDIT_TARGETS;
@@ -207,16 +184,21 @@ const PUBLISH_DECIDERS = {
 } as const;
 
 export const platformReadToolMeta = {
-  list_compliance_rules: { requires: { permission: 'compliance:read', service: 'compliance' }, scope: 'own-and-parent' },
+  list_compliance_rules: { requires: { permission: 'compliance:read' }, scope: 'own-and-parent' },
   my_requests: { scope: 'own-org' },
   toolchain_releases: { requires: { permission: 'pipelines:read' }, scope: 'own-org' },
   recent_changes: { requires: { permission: 'audit:read' }, scope: 'own-org' },
-  usage_spend: { requires: { permission: 'quotas:read' }, scope: 'own-org' },
+  // Hidden when BILLING_DISABLED: with no plan, price or invoice to read, the
+  // quota half is check_quota_headroom.
+  usage_spend: { requires: { permission: 'quotas:read', service: 'billing' }, scope: 'own-org' },
 } as const satisfies Partial<Record<AskToolName, ToolMeta>>;
 
 export function platformReadTools(deps: AgentToolDeps): ToolSet {
-  const { compliance, plugin, platform, quota, billing, profile } = deps;
-  const ownOrg = orgIn([deps.orgId]);
+  const { compliance, plugin, platform, quota, billing } = deps;
+  // Scope (R5), whoever asks: a row is kept only when it names an org in scope.
+  const ownOrg = (orgId: unknown) => ownerOf(orgId, deps, { parent: false }) === 'your-org';
+  /** A row with no org of its own (the route pinned it) is kept; one naming another org is not. */
+  const notForeign = (r: Record<string, unknown>) => ownerOf(r.orgId, deps, { parent: false }) !== null;
 
   return {
     list_compliance_rules: tool({
@@ -229,30 +211,29 @@ export function platformReadTools(deps: AgentToolDeps): ToolSet {
         search: ListFilter.describe('Part of a rule name'),
       }),
       execute: async ({ search }) => {
-        if (!profile.complianceEnabled) return { unavailable: COMPLIANCE_OFF };
         const name = listQuery({ name: search });
         const [rules, catalog] = await Promise.all([
           settleRead(async () => compliance.get(`/compliance/rules?limit=${MAX_ROWS}&sortBy=priority&sortOrder=desc${name}`)),
           settleRead(async () => compliance.get(`/compliance/published-rules?limit=${MAX_ROWS}${name}`)),
         ]);
         // Own + parent (propagated) + the system org's published rules — what the route itself widens to.
-        const ruleScope = orgIn([deps.orgId, profile.parentOrgId, SYSTEM_ORG_ID]);
-        const catalogScope = orgIn([SYSTEM_ORG_ID]);
+        const ruleScope = (orgId: unknown) => ownerOf(orgId, deps, { system: true }) != null;
+        const catalogScope = (orgId: unknown) => ownerOf(orgId, deps, { parent: false, system: true }) === 'platform';
 
         const shapeRule = (r: Record<string, unknown>) => ({
           ...pickFields(r, ['id', 'target', 'severity', 'scope', 'priority', 'isActive', 'policyInactive', 'inherited', 'sourceOrgName', 'propagateToChildren', 'effectiveFrom', 'effectiveUntil']),
-          name: asUntrusted(r.name, NAME_CHARS),
+          name: asUntrusted(r.name, CAP.name),
           enforced: r.isActive === true && r.policyInactive !== true,
           tags: asArray<unknown>(r.tags).filter((t) => typeof t === 'string').slice(0, MAX_TAGS),
-          description: asUntrusted(r.description, DESCRIPTION_CHARS),
-          checks: asUntrusted(ruleCheck(r), NOTE_CHARS),
-          link: LINKS.rules,
+          description: asUntrusted(r.description, CAP.summary),
+          checks: asUntrusted(ruleCheck(r), CAP.note),
+          link: LINK.rules,
         });
 
         let rulesOut: unknown;
         if (rules.ok) {
           const page = listPage(rules.value, 'rules');
-          rulesOut = { rows: page.rows.filter((r) => ruleScope(r.orgId)).slice(0, MAX_ROWS).map(shapeRule), hasMore: page.hasMore, link: LINKS.rules };
+          rulesOut = { rows: page.rows.filter((r) => ruleScope(r.orgId)).slice(0, MAX_ROWS).map(shapeRule), hasMore: page.hasMore, link: LINK.rules };
         } else {
           rulesOut = { unavailable: rules.unavailable };
         }
@@ -262,12 +243,12 @@ export function platformReadTools(deps: AgentToolDeps): ToolSet {
           catalogOut = {
             rows: page.rows.filter((r) => r.orgId === undefined || catalogScope(r.orgId)).slice(0, MAX_ROWS).map((r) => ({
               ...pickFields(r, ['id', 'target', 'severity', 'subscribed', 'isActive']),
-              name: asUntrusted(r.name, NAME_CHARS),
-              description: asUntrusted(r.description, DESCRIPTION_CHARS),
-              checks: asUntrusted(ruleCheck(r), NOTE_CHARS),
+              name: asUntrusted(r.name, CAP.name),
+              description: asUntrusted(r.description, CAP.summary),
+              checks: asUntrusted(ruleCheck(r), CAP.note),
             })),
             hasMore: page.hasMore,
-            link: LINKS.catalog,
+            link: LINK.catalog,
           };
         } else {
           catalogOut = { unavailable: catalog.unavailable };
@@ -280,17 +261,15 @@ export function platformReadTools(deps: AgentToolDeps): ToolSet {
       description:
         "List the organization's requests and where each stands: compliance exemption requests, plugin install requests "
         + 'and install change requests, and plugin publish requests. Each: what was asked, status, when, who decides (by '
-        + 'role), and the decision note. Use it for "is my exemption approved?", "why was my request rejected?", "what is '
-        + 'waiting?". Read-only.',
+        + 'role), and the decision note where one is recorded (exemptions and publish requests; install decisions record '
+        + 'none). Use it for "is my exemption approved?", "why was my request rejected?", "what is waiting?". Read-only.',
       inputSchema: z.object({
         kind: z.enum(REQUEST_KINDS).optional().describe('Only one kind of request'),
       }),
       execute: async ({ kind }) => {
         const want = (k: RequestKind) => kind === undefined || kind === k;
         const [exemptions, installs, publish] = await Promise.all([
-          !want('exemption') ? null
-            : !profile.complianceEnabled ? { ok: false as const, unavailable: COMPLIANCE_OFF }
-              : settleRead(async () => compliance.get(`/compliance/exemptions?limit=${MAX_ROWS}`)),
+          want('exemption') ? settleRead(async () => compliance.get(`/compliance/exemptions?limit=${MAX_ROWS}`)) : null,
           // `/plugins/installs` (plugins:read), not `/installs/change-requests`: the
           // latter is the APPROVERS' queue (plugin_installs:manage), so it refused
           // exactly the members who file requests. The install rows carry both the
@@ -307,14 +286,14 @@ export function platformReadTools(deps: AgentToolDeps): ToolSet {
             out.exemptions = {
               rows: rows.slice(0, MAX_ROWS).map((r) => ({
                 ...pickFields(r, ['id', 'ruleId', 'entityType', 'entityId', 'status', 'expiresAt', 'createdAt', 'updatedAt']),
-                entityName: asUntrusted(r.entityName, NAME_CHARS),
-                reason: asUntrusted(r.reason, NOTE_CHARS),
+                entityName: asUntrusted(r.entityName, CAP.name),
+                reason: asUntrusted(r.reason, CAP.note),
                 decider: REQUEST_DECIDERS.exemption,
-                decisionNote: asUntrusted(r.rejectionReason, NOTE_CHARS),
-                link: LINKS.exemptions,
+                decisionNote: asUntrusted(r.rejectionReason, CAP.note),
+                link: LINK.exemptions,
               })),
               hasMore: page.hasMore || rows.length > MAX_ROWS,
-              link: LINKS.exemptions,
+              link: LINK.exemptions,
             };
           } else {
             out.exemptions = { unavailable: exemptions.unavailable };
@@ -324,7 +303,7 @@ export function platformReadTools(deps: AgentToolDeps): ToolSet {
           if (installs.ok) {
             // Own rows only: an inherited (parent org's) install is not this org's request.
             const rows = asArray(unwrap<{ installs?: unknown[] }>(installs.value)?.installs).map(asRecord)
-              .filter((r) => r.inherited !== true && (r.status === 'pending_approval' || r.status === 'denied' || asRecord(r.pendingChange).requestedAt !== undefined));
+              .filter((r) => notForeign(r) && r.inherited !== true && (r.status === 'pending_approval' || r.status === 'denied' || asRecord(r.pendingChange).requestedAt !== undefined));
             out.installs = {
               rows: rows.slice(0, MAX_ROWS).map((r) => {
                 const change = r.pendingChange ? asRecord(r.pendingChange) : null;
@@ -335,16 +314,18 @@ export function platformReadTools(deps: AgentToolDeps): ToolSet {
                   status: change ? 'pending' : r.status,
                   current: pickFields(r, ['versionPolicy', 'pinnedVersion', 'resolvedVersion']),
                   ...(change
-                    ? { requested: { ...pickFields(change, ['version', 'versionPolicy', 'requestedAt']), note: asUntrusted(change.note, NOTE_CHARS) } }
+                    ? { requested: { ...pickFields(change, ['version', 'versionPolicy', 'requestedAt']), note: asUntrusted(change.note, CAP.note) } }
                     : { requestedAt: r.createdAt ?? null }),
                   decidedAt: change ? null : r.decidedAt ?? null,
                   decider: REQUEST_DECIDERS.install,
-                  link: LINKS.installs,
+                  decisionNote: null,
+                  ...(!change && r.status === 'denied' ? { note: INSTALL_DECISION_NOTE } : {}),
+                  link: LINK.installs,
                 };
               }),
               // The route answers every install at once (no pages).
               hasMore: rows.length > MAX_ROWS,
-              link: LINKS.installs,
+              link: LINK.installs,
             };
           } else {
             out.installs = { unavailable: installs.unavailable };
@@ -358,16 +339,17 @@ export function platformReadTools(deps: AgentToolDeps): ToolSet {
           out.publishRequests = publish.ok
             ? {
               rows: asArray(unwrap<{ requests?: unknown[] }>(publish.value)?.requests).map(asRecord)
+                .filter(notForeign)
                 .slice(0, MAX_ROWS)
                 .map((r) => ({
                   ...pickFields(r, ['id', 'kind', 'status', 'listingName', 'version', 'submittedAt', 'decidedAt', 'executing']),
                   decider: r.status === 'withdrawn' ? PUBLISH_DECIDERS.withdrawn : r.autoRuleId ? PUBLISH_DECIDERS.auto : REQUEST_DECIDERS.publish,
-                  decisionNote: asUntrusted(r.reason, NOTE_CHARS),
-                  executionError: asUntrusted(r.executionError, NOTE_CHARS),
-                  link: LINKS.publishRequests,
+                  decisionNote: asUntrusted(r.reason, CAP.note),
+                  executionError: asUntrusted(r.executionError, CAP.note),
+                  link: LINK.publishRequests,
                 })),
               hasMore: typeof asRecord(unwrap(publish.value)).nextCursor === 'string',
-              link: LINKS.publishRequests,
+              link: LINK.publishRequests,
             }
             : { unavailable: publish.unavailable };
         }
@@ -395,7 +377,7 @@ export function platformReadTools(deps: AgentToolDeps): ToolSet {
           return {
             ...pickFields(r, ['releaseVersion', 'status', 'relation']),
             toolchain: pickFields(r.toolchain, ['pipelineManager', 'awsCdk', 'cdkAssets', 'node']),
-            releaseNotes: asUntrusted(r.releaseNotes, RELEASE_NOTES_CHARS),
+            releaseNotes: asUntrusted(r.releaseNotes, CAP.releaseNotes),
             scan: pickFields(r.scan, ['scannedAt', 'criticalFixable', 'highFixable', 'kev']),
           };
         };
@@ -405,7 +387,7 @@ export function platformReadTools(deps: AgentToolDeps): ToolSet {
           const own = p.orgDefault ? asRecord(p.orgDefault) : null;
           org = {
             effective: pickFields(p.effective, ['releaseVersion', 'resolvedVia']),
-            orgDefault: own ? { ...pickFields(own, ['releaseVersion', 'setAt']), reason: asUntrusted(own.reason, NOTE_CHARS) } : null,
+            orgDefault: own ? { ...pickFields(own, ['releaseVersion', 'setAt']), reason: asUntrusted(own.reason, CAP.note) } : null,
             inheritedFromParent: typeof p.inheritedFrom === 'string' && p.inheritedFrom.length > 0,
             canary: pickFields(p.canary, ['member', 'releaseVersion', 'effective']),
             platformDefault: p.platformDefault ?? null,
@@ -428,7 +410,7 @@ export function platformReadTools(deps: AgentToolDeps): ToolSet {
         } else {
           choices = { unavailable: eligible.unavailable };
         }
-        return { organization: org, eligible: choices, link: LINKS.toolchain };
+        return { organization: org, eligible: choices, link: LINK.toolchain };
       },
     }),
 
@@ -443,15 +425,17 @@ export function platformReadTools(deps: AgentToolDeps): ToolSet {
         id: ResourceId.optional().describe('Only changes to this entity id'),
       }),
       execute: async ({ entity, id }) => {
-        // `orgId=` pins a platform superadmin, whom `GET /audit` does not pin
-        // itself (a tenant caller is pinned by the route and the param is ignored).
-        const auditQs = `limit=${MAX_ROWS}${listQuery({ orgId: deps.orgId, targetType: entity, targetId: id })}`;
+        // `affectedOrgId=` pins a platform superadmin, whom `GET /audit` does not
+        // pin itself (a tenant caller is pinned by the route and the param is
+        // ignored). Not `orgId=`: for a superadmin that is the ACTOR's org, which
+        // misses another org's actions on this one. Every stored event with an
+        // org carries `affectedOrgId` (the chain key, defaulting to `orgId`), the
+        // same key the rows are kept by below.
+        const auditQs = `limit=${MAX_ROWS}${listQuery({ affectedOrgId: deps.orgId, targetType: entity, targetId: id })}`;
         const readChecks = entity === undefined || 'checked' in AUDIT_TARGETS[entity];
         const [events, checks] = await Promise.all([
           settleRead(async () => platform.get(`/audit?${auditQs}`)),
-          !readChecks ? null
-            : !profile.complianceEnabled ? { ok: false as const, unavailable: COMPLIANCE_OFF }
-              : settleRead(async () => compliance.get(`/compliance/audit?limit=${id ? NAMED_ENTITY_WINDOW : MAX_ROWS}${listQuery({ target: entity })}`)),
+          readChecks ? settleRead(async () => compliance.get(`/compliance/audit?limit=${id ? NAMED_ENTITY_WINDOW : MAX_ROWS}${listQuery({ target: entity })}`)) : null,
         ]);
 
         let platformEvents: unknown;
@@ -474,12 +458,12 @@ export function platformReadTools(deps: AgentToolDeps): ToolSet {
                   role: typeof e.actorRole === 'string' ? e.actorRole : null,
                   impersonated: typeof e.impersonatorId === 'string' && e.impersonatorId.length > 0,
                 },
-                details: asUntrusted(scrubDetails(e.details), DETAILS_CHARS),
-                link: target ? target.link(e.targetId) : LINKS.audit,
+                details: asUntrusted(scrubDetails(e.details), CAP.note),
+                link: target ? target.link(e.targetId) : LINK.audit,
               };
             }),
             hasMore: asRecord(body.pagination).hasMore === true,
-            link: LINKS.audit,
+            link: LINK.audit,
           };
         } else {
           platformEvents = { unavailable: events.unavailable };
@@ -495,15 +479,15 @@ export function platformReadTools(deps: AgentToolDeps): ToolSet {
                 const violations = asArray(r.violations).map(asRecord);
                 return {
                   ...pickFields(r, ['action', 'target', 'entityId', 'result', 'ruleCount']),
-                  entityName: asUntrusted(r.entityName, NAME_CHARS),
+                  entityName: asUntrusted(r.entityName, CAP.name),
                   at: r.createdAt ?? null,
                   violationCount: violations.length,
                   violations: violations.slice(0, MAX_VIOLATIONS).map((v) => ({
-                    ruleName: asUntrusted(v.ruleName, NAME_CHARS),
+                    ruleName: asUntrusted(v.ruleName, CAP.name),
                     severity: v.severity ?? null,
-                    message: asUntrusted(v.message, DESCRIPTION_CHARS),
+                    message: asUntrusted(v.message, CAP.summary),
                   })),
-                  link: auditTarget(r.target)?.link(r.entityId) ?? LINKS.audit,
+                  link: auditTarget(r.target)?.link(r.entityId) ?? LINK.audit,
                 };
               }),
               hasMore: page.hasMore || rows.length > MAX_ROWS,
@@ -523,20 +507,20 @@ export function platformReadTools(deps: AgentToolDeps): ToolSet {
 
     usage_spend: tool({
       description:
-        'Read what the organization uses and pays for this period: its plan, price, billing period and seats (from '
-        + 'billing), and per-dimension quota use vs limit with reset times and the dimensions near their cap (AI calls, '
-        + 'API calls, pipelines, plugins, storage…). Both are the live CURRENT period. Use it for "how much have we used?", '
-        + '"what does our plan cost?", "are we near a limit?". Read-only.',
+        'Read what the organization uses and pays for: this period\'s plan, price, billing period and seats, the last six '
+        + 'invoices (period, amounts, status), and per-dimension quota use vs limit with reset times and the dimensions near '
+        + 'their cap (AI calls, API calls, pipelines, plugins, storage…). Use it for "how much have we used?", "what does our '
+        + 'plan cost?", "what did we pay last month?", "are we near a limit?". Read-only.',
       inputSchema: z.object({}),
       execute: async () => {
         // `GET /quotas` is the same route check_quota_headroom reads (the
         // token's org). NOT `/quotas/:orgId/own-usage`: the waypoint admits only
         // sa/billing to it. Billing's own usage block is that same pooled
         // snapshot, so it is not repeated here.
-        const [bill, quotas] = await Promise.all([
-          profile.billingEnabled
-            ? settleRead(async () => billing.get('/billing/usage'))
-            : { ok: false as const, unavailable: BILLING_OFF },
+        // The tool is offered only while billing is on (its `requires.service`).
+        const [bill, invoices, quotas] = await Promise.all([
+          settleRead(async () => billing.get('/billing/usage')),
+          settleRead(async () => billing.get(`/billing/invoices?limit=${RECENT_INVOICES}`)),
           settleRead(async () => quota.get('/quotas')),
         ]);
         let billingOut: unknown;
@@ -547,14 +531,28 @@ export function platformReadTools(deps: AgentToolDeps): ToolSet {
             subscription: b.subscription ? pickFields(b.subscription, ['planName', 'tier', 'interval', 'priceCents']) : null,
             cost: pickFields(b.cost, ['subscriptionCents', 'currency']),
             seats: b.seats ? pickFields(b.seats, ['used', 'limit']) : null,
-            link: LINKS.billing,
+            link: LINK.billing,
           };
         } else {
           billingOut = { unavailable: bill.unavailable };
         }
+        let invoicesOut: unknown;
+        if (invoices.ok) {
+          const body = asRecord(unwrap(invoices.value));
+          const rows = asArray(body.invoices);
+          const total = asRecord(body.pagination).total;
+          invoicesOut = {
+            rows: rows.slice(0, RECENT_INVOICES).map((r) => pickFields(r, INVOICE_FIELDS)),
+            hasMore: typeof total === 'number' ? total > RECENT_INVOICES : rows.length > RECENT_INVOICES,
+            link: LINK.billing,
+          };
+        } else {
+          invoicesOut = { unavailable: invoices.unavailable };
+        }
         return {
           billing: billingOut,
-          quotas: quotas.ok ? { ...quotaHeadroom(unwrap(quotas.value)), link: LINKS.quotas } : { unavailable: quotas.unavailable },
+          invoices: invoicesOut,
+          quotas: quotas.ok ? { ...quotaHeadroom(unwrap(quotas.value)), link: LINK.quotas } : { unavailable: quotas.unavailable },
         };
       },
     }),

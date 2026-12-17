@@ -3,7 +3,7 @@
 
 import type { Permission } from './permissions.js';
 import type { PlanTier } from './plan-tiers.js';
-import type { PlanTierLimits } from './tier-limits.js';
+import { PLAN_TIER_IDS, type PlanTierLimits } from './tier-limits.js';
 
 // Feature flag identifiers
 
@@ -54,8 +54,8 @@ const FEATURE_FLAGS = [
   'compliance_standard',
   'compliance_advanced',
   // Scheduled, manager-facing reports: saved definitions, frozen snapshots,
-  // review-and-publish, PDF/email delivery and share links. INCLUDED in
-  // Enterprise/Unlimited; sold as an add-on bundle to Pro/Team (see
+  // review-and-publish, email/Slack/Teams delivery and share links. INCLUDED in
+  // Enterprise/Unlimited; sold as an add-on bundle (FEATURE_ADDONS; see
   // billing-config `stakeholder_reports`). On-demand dashboards stay FREE under
   // `reports:read` — this gates saving, scheduling and publishing, not looking.
   'stakeholder_reports',
@@ -267,7 +267,46 @@ export interface FeatureMeta {
   note?: string;
 }
 
-const SUPPORT_NOTE = 'Sold only as an add-on, at every plan. Cases are opened by the organization\'s designated support contacts, named by an admin (org_settings:write).';
+const SUPPORT_NOTE = 'Cases are opened by the organization\'s designated support contacts, named by an admin (org_settings:write).';
+
+/** How a feature is SOLD as an add-on bundle (billing's catalog defaults). */
+export interface FeatureAddOn {
+  /** The plan tiers that can buy it. A tier that includes the feature never appears. */
+  availableForTiers: readonly PlanTier[];
+  /** Add-ons that must ALL be held first. */
+  requires?: readonly FeatureFlag[];
+  /** Add-ons of which at least ONE must be held first (it upgrades one of them). */
+  requiresAnyOf?: readonly FeatureFlag[];
+  /** Priced and granted per support contact, not per account. */
+  perContact?: true;
+}
+
+/** Every purchasable plan (all but `unlimited`, the billing-off tier). */
+const EVERY_PLAN: readonly PlanTier[] = PLAN_TIER_IDS.filter((t) => t !== 'unlimited');
+
+/**
+ * THE add-on facts per feature, keyed: which plans can buy it and what it needs
+ * held first. Billing's bundle rows read their tiers and prerequisites from
+ * here, and Ask's `explain_capability` reports them, so "can I add X on my
+ * plan?" has one answer. A feature with no entry is never sold as an add-on (a
+ * tier feature, or eligibility awarded by review). A deployment can still
+ * override a bundle's tiers (`BILLING_BUNDLE_<ID>_TIERS`); the live catalog is
+ * billing's.
+ */
+export const FEATURE_ADDONS: Readonly<Partial<Record<FeatureFlag, FeatureAddOn>>> = {
+  // Included from Business; Developer, Pro and Team buy it.
+  advanced_reporting: { availableForTiers: ['developer', 'pro', 'team'] },
+  // Needs teams to break down (Team and up); included in Enterprise.
+  team_usage_analytics: { availableForTiers: ['team', 'business'] },
+  compliance_standard: { availableForTiers: ['developer', 'pro', 'team', 'business'] },
+  compliance_advanced: { availableForTiers: ['developer', 'pro', 'team', 'business'], requires: ['compliance_standard'] },
+  // Not sold to Developer: a single developer has nobody to report upward to.
+  stakeholder_reports: { availableForTiers: ['pro', 'team', 'business'] },
+  // Support is included in no tier and sold on every plan, per contact.
+  support_standard: { availableForTiers: EVERY_PLAN, perContact: true },
+  support_priority: { availableForTiers: EVERY_PLAN, perContact: true },
+  support_premium: { availableForTiers: EVERY_PLAN, requiresAnyOf: ['support_standard', 'support_priority'], perContact: true },
+};
 
 /** The one record per feature flag: display text, the limits it is bounded by, the permissions that use it. */
 export const FEATURE_METADATA: Readonly<Record<FeatureFlag, FeatureMeta>> = {
@@ -322,11 +361,11 @@ export const FEATURE_METADATA: Readonly<Record<FeatureFlag, FeatureMeta>> = {
     description: 'Curated framework compliance libraries (SOC2 / PCI-DSS / CIS)',
     limits: [],
     permissions: ['compliance:read', 'compliance:write'],
-    note: 'Gates subscribing to the SOC2 / PCI-DSS / CIS rule libraries; requires Standard Compliance.',
+    note: 'Gates subscribing to the SOC2 / PCI-DSS / CIS rule libraries.',
   },
   stakeholder_reports: {
     label: 'Stakeholder Reports',
-    description: 'Scheduled team reports for managers — snapshots, review and publish, PDF/email delivery and share links',
+    description: 'Scheduled team reports for managers — frozen period snapshots, review and publish, email/Slack/Teams delivery and expiring share links',
     limits: [],
     permissions: ['reports:read', 'reports:write', 'reports:publish', 'org_settings:write'],
     note: 'On-demand dashboards stay available under reports:read; this gates saving, scheduling and publishing reports.',
@@ -350,7 +389,7 @@ export const FEATURE_METADATA: Readonly<Record<FeatureFlag, FeatureMeta>> = {
     description: `24×7 support cases — first response within ${SUPPORT_RESPONSE_TARGETS.support_premium} of the week, and the only level that may declare urgent severity`,
     limits: ['supportPremiumContacts'],
     permissions: ['messages:read', 'org_settings:write'],
-    note: 'Sold only as an add-on, at every plan, as an upgrade of a Standard or Priority contact; the only level that may open an urgent case.',
+    note: 'The only level that may open an urgent case.',
   },
   verified_publisher: {
     label: 'Verified Publisher Eligibility',

@@ -7,10 +7,13 @@
  * the page is among the chunks `answer_how_to` hands the model — for every one.
  *
  * The corpus is the one the service builds (`getDocsIndex` over the repo's
- * `docs/`, the non-product docs excluded), through the real ai-core index, so a
- * doc rewrite, a chunker change or a ranking change that loses a question fails
- * here. When one fails, fix the retrieval (ai-core's synonym map, the doc's
- * headings), not the fixture — unless the fixture names the wrong page.
+ * `docs/`, the non-product docs excluded), searched the way `answer_how_to`
+ * searches it: `searchMerged` over one or more phrasings, with a tenant's
+ * scope (the operator-only docs left out) unless a block says it is a
+ * superadmin's. So a doc rewrite, a chunker change, a ranking change or a merge
+ * change that loses a question fails here. When one fails, fix the retrieval
+ * (ai-core's synonym map, the doc's headings), not the fixture — unless the
+ * fixture names the wrong page.
  */
 
 import { dirname, join } from 'node:path';
@@ -20,7 +23,11 @@ import { ASK_TOP_K } from '@pipeline-builder/ai-core';
 import type { GroundingIndex } from '@pipeline-builder/ai-core';
 
 process.env.ASK_DOCS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'docs');
-const { getDocsIndex } = await import('../src/services/docs-index.js');
+const { getDocsIndex, OPERATOR_DOCS } = await import('../src/services/docs-index.js');
+const { searchMerged, searchScope } = await import('../src/services/tools/knowledge.js');
+
+const TENANT = searchScope({ isSuperAdmin: false } as never);
+const SUPERADMIN = searchScope({ isSuperAdmin: true } as never);
 
 /** question → the doc files (relative to docs/) any one of which answers it. */
 const FIXTURES: ReadonlyArray<readonly [question: string, expected: readonly string[]]> = [
@@ -76,7 +83,63 @@ const FIXTURES: ReadonlyArray<readonly [question: string, expected: readonly str
   ['how do I copy an image tag in the registry', ['registry.md']],
   ['what does the error code QUOTA_EXCEEDED mean', ['error-handling.md', 'quotas.md']],
   ['why did I get TEMPLATE_UNKNOWN_PATH', ['templates.md', 'error-handling.md']],
+  // Connectors
+  ['why is my account connector offline', ['aws-deployment.md']],
+  ['how do I upgrade the account connector', ['aws-deployment.md']],
+  ['which connector does my pipeline deploy through by default', ['aws-deployment.md']],
+  // Security
+  ['how do I upload a security report from my build', ['plugins/security.md', 'api-reference.md']],
+  ['how do I accept a vulnerability on a pipeline as a false positive', ['plugin-publishing.md', 'plugins/security.md']],
+  // Reporting
+  ['what is the pipeline maturity scorecard grade', ['dora-metrics.md', 'developer-portal.md']],
+  ['which stages are flaky', ['dora-metrics.md']],
+  ['how long is pipeline run history kept', ['dora-metrics.md']],
+  // Billing
+  ['where do I download my invoices', ['billing-bundles.md']],
+  ['what is in the Pro plan', ['billing-bundles.md', 'quotas.md']],
+  ['how do I switch to annual billing', ['billing-bundles.md']],
+  // Observability
+  ['how do I silence an alert', ['notifications.md', 'oncall-paging.md']],
+  ['how do I page on-call with PagerDuty', ['oncall-paging.md']],
+  ['how do I send incidents from Datadog for DORA', ['incidents-webhook.md']],
+  // Access
+  ['how do I create a service account for CI', ['authentication.md']],
+  ['how do I create a custom role', ['permissions.md']],
+  ['how do I invite a teammate', ['onboarding.md', 'permissions.md']],
+  ['how do I provision users with SCIM', ['authentication.md']],
+  ['how do I map Okta groups to roles', ['authentication.md']],
+  // Registry
+  ['how do I promote an image tag to production in the registry', ['registry.md']],
+  ['how do I pull a plugin image from the registry with docker', ['registry.md']],
+  // Build configuration
+  ['how do I override a plugin\'s timeout in my pipeline', ['metadata-keys.md']],
+  // Ask itself
+  ['can Ask change settings for me', ['ai-generation.md']],
+  ['what can Ask read about my plugins', ['ai-generation.md']],
+  ['how do I turn off AI for my organization', ['ai-generation.md']],
+  // Other
+  ['how do I start from a sample pipeline', ['samples.md']],
+  ['how do I transfer a plugin to another publisher', ['plugin-publishing.md']],
+];
+
+/**
+ * The model's usual call: the user's words plus the docs' likely term, merged
+ * (one hit per chunk, its best score). Each must land through the merge.
+ */
+const PHRASED: ReadonlyArray<readonly [phrasings: readonly string[], expected: readonly string[]]> = [
+  [['get a waiver', 'compliance exemption'], ['compliance.md']],
+  [['add a plugin to my org', 'install plugin from catalog'], ['plugin-installing.md']],
+  [['why did my build fail', 'pipeline execution failure'], ['dora-metrics.md', 'pipelines.md']],
+  [['what does my plan include', 'tier features and limits'], ['billing-bundles.md', 'quotas.md']],
+  [['who can approve this', 'approval permission role'], ['permissions.md', 'plugin-installing.md', 'compliance.md']],
+  [['page me when it breaks', 'on-call paging alert'], ['oncall-paging.md', 'notifications.md']],
+];
+
+/** A superadmin's questions, answered from the operator-only docs a tenant is never grounded on. */
+const OPERATOR_FIXTURES: ReadonlyArray<readonly [question: string, expected: readonly string[]]> = [
   ['how do I rotate a secret', ['runbooks/secret-rotation.md']],
+  ['how do I fail over Postgres to the standby', ['runbooks/postgres-failover.md']],
+  ['how do I set up Stripe as the billing provider', ['billing-providers.md']],
 ];
 
 let index: GroundingIndex;
@@ -84,14 +147,34 @@ beforeAll(async () => {
   index = await getDocsIndex();
 });
 
-describe(`Ask retrieval eval: hit@${ASK_TOP_K} over the real docs`, () => {
+const docsOf = (phrasings: readonly string[], scope: typeof TENANT) =>
+  searchMerged(index, phrasings, ASK_TOP_K, scope).map((h) => h.doc.doc ?? h.doc.id.split('#')[0]!);
+
+describe(`Ask retrieval eval: hit@${ASK_TOP_K} over the real docs, through answer_how_to's search`, () => {
   it('has a real corpus and a fixture set of useful size', () => {
     expect(index.size).toBeGreaterThan(500);
-    expect(FIXTURES.length).toBeGreaterThanOrEqual(40);
+    expect(FIXTURES.length).toBeGreaterThanOrEqual(66);
   });
 
   it.each(FIXTURES)('%s', (question, expected) => {
-    const docs = index.search(question, ASK_TOP_K).map((h) => h.doc.doc ?? h.doc.id.split('#')[0]);
+    const docs = docsOf([question], TENANT);
+    expect({ question, hit: docs.some((d) => expected.includes(d)), docs }).toEqual(expect.objectContaining({ hit: true }));
+  });
+
+  it.each(PHRASED)('merged %j', (phrasings, expected) => {
+    const docs = docsOf(phrasings, TENANT);
+    expect({ phrasings, hit: docs.some((d) => expected.includes(d)), docs }).toEqual(expect.objectContaining({ hit: true }));
+  });
+
+  it('never grounds a tenant on an operator-only doc', () => {
+    const leaks = [...FIXTURES.map(([q]) => [q] as const), ...PHRASED.map(([p]) => p)]
+      .map((phrasings) => ({ phrasings, operatorDocs: docsOf(phrasings, TENANT).filter((d) => OPERATOR_DOCS.has(d)) }))
+      .filter((r) => r.operatorDocs.length > 0);
+    expect(leaks).toEqual([]);
+  });
+
+  it.each(OPERATOR_FIXTURES)('superadmin: %s', (question, expected) => {
+    const docs = docsOf([question], SUPERADMIN);
     expect({ question, hit: docs.some((d) => expected.includes(d)), docs }).toEqual(expect.objectContaining({ hit: true }));
   });
 });

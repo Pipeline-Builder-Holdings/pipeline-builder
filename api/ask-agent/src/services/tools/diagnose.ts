@@ -33,18 +33,18 @@
  * `inspect_plugin_build` does not read the queue legs for one.
  */
 
-import { asPromptData, tool } from '@pipeline-builder/ai-core';
+import { tool } from '@pipeline-builder/ai-core';
 import type { ToolSet } from '@pipeline-builder/ai-core';
-import { compareSemver, isSemver, isSystemOrgId, maskLine } from '@pipeline-builder/api-core';
+import { isSystemOrgId } from '@pipeline-builder/api-core';
 import type { AskToolName } from '@pipeline-builder/api-core/ai-catalog';
 import { z } from 'zod';
 
-import { redactTextForModel } from '../secret-redaction.js';
 import type { AgentToolDeps, ToolMeta } from '../tool-deps.js';
 import { ResourceId } from '../tool-deps.js';
-import { asArray, asRecord, asUntrusted, CATALOG_DESCRIPTION_CHARS, CATALOG_PAGE, ListFilter, listPage, listQuery, pickFields, settleRead, unwrap } from '../tool-helpers.js';
+import { asArray, asRecord, asUntrusted, ListFilter, listPage, listQuery, pickFields, settleRead, unwrap } from '../tool-helpers.js';
 import type { Unavailable } from '../tool-helpers.js';
-import { listingRef, MAX_ROWS, quotaHeadroom } from './shapes.js';
+import { OUT_OF_SCOPE, resolveWarnings } from './plugins/shape.js';
+import { CAP, compareVersions, listingRef, MAX_ROWS, ownerOf, quotaHeadroom } from './shapes.js';
 
 /**
  * How far back a NAMED execution is looked for. The history report returns the
@@ -66,8 +66,31 @@ const ACTION_FAILURE_FIELDS = ['pipeline_id', 'pipeline_name', 'stage_name', 'ac
 /** One page of failure rows, each shaped to its allowlist — never a row passed through. */
 const failureRows = (rows: unknown, fields: readonly string[]) => asArray(rows).slice(0, MAX_ROWS).map((r) => pickFields(r, fields));
 
-/** Someone else's description as the model may see it: masked, then capped and quoted as data. */
-const quotedText = (text: string, cap: number) => asPromptData(maskLine(text), cap);
+/** The report columns of a flaky stage (reporting `FlakyStage`) and an error category (`ErrorCategoryEntry`) — allowlisted (rule R3). */
+const FLAKY_STAGE_FIELDS = ['pipeline_id', 'pipeline_name', 'stage_name', 'flaky_runs', 'runs', 'flake_pct', 'flaky_actions', 'last_flaked'] as const;
+const ERROR_CATEGORY_FIELDS = ['category', 'occurrences', 'affected_pipelines', 'last_seen'] as const;
+/** How many of one error category's top texts the model reads. */
+const ERROR_PATTERNS_PER_CATEGORY = 3;
+
+
+/** One error category of the org's error-pattern report: counts, and its top texts masked and capped (rule R6). */
+function shapeErrorCategory(value: unknown): Record<string, unknown> {
+  const c = asRecord(value);
+  return {
+    ...pickFields(c, ERROR_CATEGORY_FIELDS),
+    patterns: asArray(c.patterns).slice(0, ERROR_PATTERNS_PER_CATEGORY).map((p) => {
+      const r = asRecord(p);
+      return { errorPattern: asUntrusted(r.error_pattern, CAP.buildOutput), occurrences: r.occurrences ?? null };
+    }),
+  };
+}
+
+/** A run's failure reason: its code, and its message (build output) masked and capped. */
+function shapeFailure(value: unknown): { code: unknown; message: string | null } | null {
+  if (value === null || value === undefined) return null;
+  const f = asRecord(value);
+  return { code: f.code ?? null, message: asUntrusted(f.message, CAP.buildOutput) };
+}
 
 /** Why the build-queue legs are not read for a platform queue operator (their queue view spans every tenant). */
 const QUEUE_SPANS_ORGS: Unavailable = {
@@ -75,8 +98,6 @@ const QUEUE_SPANS_ORGS: Unavailable = {
   message: 'Not read: for a platform queue operator the build queue spans every organization.',
 };
 
-/** The most characters of an advisory's summary (its publisher's text) the model is shown. */
-const ADVISORY_SUMMARY_CHARS = 200;
 
 /** What each tool needs to be offered, and whose rows it reads (rule R5). */
 export const diagnoseToolMeta = {
@@ -103,8 +124,8 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
   return {
     inspect_pipeline_run: tool({
       description:
-        'Explain why a pipeline run failed: its recent executions with the failing STAGE and ACTION for each, '
-        + "plus the org's worst-offending stages and actions for context. Use it whenever the user asks why a "
+        'Explain why a pipeline run failed: its recent executions with the failing STAGE and ACTION, the failure '
+        + "code and message, and whether a stage was retried, plus the org's worst-offending stages and actions for context. Use it whenever the user asks why a "
         + 'build/deploy failed or what broke. Read-only.',
       inputSchema: z.object({
         pipelineId: ResourceId.describe('The pipeline id (from list_pipelines)'),
@@ -134,6 +155,8 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
             durationMs: r.duration_ms,
             failingStage: r.failing_stage ?? null,
             failingAction: r.failing_action ?? null,
+            failure: shapeFailure(r.failure),
+            retried: r.retried === true,
           };
         });
         if (executionId) {
@@ -161,6 +184,7 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
             // infer from the list.
             mostCommonFailingStage: topOf(failed.map((e) => e.failingStage)),
             mostCommonFailingAction: topOf(failed.map((e) => e.failingAction)),
+            mostCommonFailureCode: topOf(failed.map((e) => e.failure?.code)),
           },
           orgStageFailures: stages.ok ? failureRows(stages.value?.stages, STAGE_FAILURE_FIELDS) : { unavailable: stages.unavailable },
           orgActionFailures: actions.ok ? failureRows(actions.value?.actions, ACTION_FAILURE_FIELDS) : { unavailable: actions.unavailable },
@@ -196,27 +220,31 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
             : settleRead(async () => unwrap<{ categories?: unknown[]; groups?: unknown[] }>(await plugin.get('/plugins/queue/triage'))),
         ]);
 
+        // Scope (R5): the org's own rows only, whoever asks.
+        const own = (r: unknown) => ownerOf(asRecord(r).orgId, deps, { parent: false }) !== null;
+        const built = record?.ok ? asRecord(record.value?.plugin ?? record.value) : null;
         return {
           ...(pluginId ? { pluginId } : {}),
           plugin: record === null ? undefined
-            : record.ok ? shapeBuiltPlugin(record.value?.plugin ?? record.value)
-              : { unavailable: record.unavailable },
+            : !record.ok ? { unavailable: record.unavailable }
+              : own(built) ? shapeBuiltPlugin(built)
+                : { unavailable: OUT_OF_SCOPE },
           failedJobs: failed.ok
-            ? asArray(failed.value?.jobs).slice(0, MAX_ROWS).map((j) => {
+            ? asArray(failed.value?.jobs).filter(own).slice(0, MAX_ROWS).map((j) => {
               const r = asRecord(j);
               return {
                 jobId: r.id,
                 pluginName: r.pluginName,
                 version: r.version,
-                // Free text from the build: masked + capped (`redactTextForModel`).
-                error: redactTextForModel(r.error),
+                // Free text from the build: masked, then capped (rule R6).
+                error: asUntrusted(r.error, CAP.buildOutput),
                 attemptsMade: r.attemptsMade,
                 maxAttempts: r.maxAttempts,
                 failedAt: r.failedAt,
               };
             })
             : { unavailable: failed.unavailable },
-          triage: triage.ok ? shapeTriage(triage.value) : { unavailable: triage.unavailable },
+          triage: triage.ok ? shapeTriage(triage.value, own) : { unavailable: triage.unavailable },
         };
       },
     }),
@@ -350,10 +378,10 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
         const res = await settleRead(async () => unwrap<{ installs?: unknown[]; policy?: unknown }>(await plugin.get('/plugins/installs')));
         if (!res.ok) return { unavailable: res.unavailable };
 
-        const installs = asArray(res.value?.installs).map((i) => {
+        // Scope (R5): the org's own installs and those it inherits from its parent.
+        const installs = asArray(res.value?.installs).filter((i) => ownerOf(asRecord(i).orgId, deps) !== null).map((i) => {
           const r = asRecord(i);
           const advisories = asArray(r.advisories).map((a) => asRecord(a));
-          const warnings = asArray<string>(r.warnings);
           // The smallest version that clears every advisory covering this
           // resolution: the highest `fixedVersion` among them (an advisory with
           // no fix contributes none, and leaves `clearedBy` null).
@@ -366,10 +394,12 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
             resolvedVersion: r.resolvedVersion ?? null,
             latestVersion: r.latestVersion ?? null,
             status: r.status,
-            blocked: r.blocked ?? null,
-            warnings,
-            advisories: advisories.map((a) => ({ id: a.id, severity: a.severity, summary: asUntrusted(a.summary, ADVISORY_SUMMARY_CHARS), fixedVersion: a.fixedVersion ?? null, blocking: a.blocking === true })),
-            upgrade: r.upgrade ?? null,
+            blocked: r.blocked ? { reason: asRecord(r.blocked).reason ?? null, message: asUntrusted(asRecord(r.blocked).message, CAP.message) } : null,
+            // Lookup warnings by code (lifecycle, unmaintained, withheld secrets);
+            // the advisory warning is the `advisories` list below.
+            warnings: resolveWarnings(r.warnings),
+            advisories: advisories.map((a) => ({ id: a.id, severity: a.severity, summary: asUntrusted(a.summary, CAP.summary), fixedVersion: a.fixedVersion ?? null, blocking: a.blocking === true })),
+            upgrade: shapeUpgrade(r.upgrade),
             clearedBy: fixes.length ? fixes.sort(compareVersions).at(-1) ?? null : null,
             // An approval-gated install cannot simply be PATCHed by this member;
             // propose_install_change files it into the org's approval queue.
@@ -386,7 +416,7 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
           recommendation: exposed.length === 0
             ? 'No install resolves to a version carrying a published advisory.'
             : exposed
-              .map((i) => `${i.listing}: ${i.resolvedVersion ?? 'unresolved'} → ${i.clearedBy ?? i.upgrade ?? 'no fixed version published'}`)
+              .map((i) => `${i.listing}: ${i.resolvedVersion ?? 'unresolved'} → ${i.clearedBy ?? i.upgrade?.version ?? 'no fixed version published'}`)
               .slice(0, MAX_ROWS),
         };
       },
@@ -411,7 +441,8 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
     inspect_dora_drivers: tool({
       description:
         "Read the organization's DORA metrics (deployment frequency, lead time, change failure rate, MTTR) "
-        + 'together with the things that DRIVE them: the trend, the worst stages and actions, and (for one pipeline) build health. '
+        + 'together with what DRIVES them: the trend, what fails (worst stages and actions), what flakes (stages that pass '
+        + 'on retry), the top error texts by category, and (for one pipeline) build health. '
         + 'Use it for "why is our lead time bad?" or "are we getting better?". Read-only. DORA needs the '
         + '`advanced_reporting` entitlement; without it the DORA legs report as unavailable and the rest still returns.',
       inputSchema: z.object({
@@ -435,11 +466,15 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
         if (to) range.set('to', to);
         const rangeQs = range.toString() ? `?${range.toString()}` : '';
 
-        const [dora, trend, stages, actions, health] = await Promise.all([
+        const limited = new URLSearchParams(range);
+        limited.set('limit', String(MAX_ROWS));
+        const [dora, trend, stages, actions, flaky, errors, health] = await Promise.all([
           settleRead(async () => unwrap<unknown>(await reporting.get(`/reports/execution/dora${qs}`))),
           settleRead(async () => unwrap<unknown>(await reporting.get(`/reports/execution/dora/trend${qs}`))),
           settleRead(async () => unwrap<{ stages?: unknown[] }>(await reporting.get(`/reports/execution/stage-failures${rangeQs}`))),
           settleRead(async () => unwrap<{ actions?: unknown[] }>(await reporting.get(`/reports/execution/action-failures${rangeQs}`))),
+          settleRead(async () => unwrap<{ stages?: unknown[] }>(await reporting.get(`/reports/execution/flaky-stages?${limited.toString()}`))),
+          settleRead(async () => unwrap<{ categories?: unknown[] }>(await reporting.get(`/reports/execution/error-patterns?${limited.toString()}`))),
           // Build health is PER PIPELINE: the route 400s without `pipelineId`, so
           // an org-wide question reports it as needing one rather than reading it.
           pipelineId
@@ -458,6 +493,8 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
           drivers: {
             stageFailures: stages.ok ? failureRows(stages.value?.stages, STAGE_FAILURE_FIELDS) : { unavailable: stages.unavailable },
             actionFailures: actions.ok ? failureRows(actions.value?.actions, ACTION_FAILURE_FIELDS) : { unavailable: actions.unavailable },
+            flakyStages: flaky.ok ? failureRows(flaky.value?.stages, FLAKY_STAGE_FIELDS) : { unavailable: flaky.unavailable },
+            errorPatterns: errors.ok ? asArray(errors.value?.categories).slice(0, MAX_ROWS).map(shapeErrorCategory) : { unavailable: errors.unavailable },
             buildHealth: health === null
               ? { notRead: 'build health is per pipeline — pass pipelineId to read it' }
               : health.ok ? shapeBuildHealth(health.value) : { unavailable: health.unavailable },
@@ -472,7 +509,7 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
     // `hasMore` tells the model the list is a page, not the catalog.
     list_pipelines: tool({
       description: "List the current organization's existing pipelines (the first "
-        + `${CATALOG_PAGE}: id, name, project, description, active, last update), to reason about what is already there. `
+        + `${MAX_ROWS}: id, name, project, description, active, last update), to reason about what is already there. `
         + 'Use inspect_pipeline for one pipeline\'s configuration. When the user names a pipeline, project or topic, '
         + 'pass name, project or keyword to narrow the list: an org with more than one page would otherwise hide it.',
       inputSchema: z.object({
@@ -482,17 +519,18 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
       }),
       execute: async ({ name, project, keyword }) => {
         const query = listQuery({ pipelineName: name, project, keyword });
-        const read = await settleRead(async () => pipeline.get(`/pipelines?limit=${CATALOG_PAGE}&fields=${PIPELINE_LIST_FIELDS.join(',')}${query}`));
+        const read = await settleRead(async () => pipeline.get(`/pipelines?limit=${MAX_ROWS}&fields=${PIPELINE_LIST_FIELDS.join(',')}${query}`));
         if (!read.ok) return { unavailable: read.unavailable };
         const { rows, hasMore } = listPage(read.value, 'pipelines');
         // The tool caps its own rows (rule R4), whatever the route answered.
-        const pipelines = rows.slice(0, CATALOG_PAGE).map((r) => {
+        // Scope (R5): the org's own, its parent's and the system samples, whoever asks.
+        const pipelines = rows.filter((r) => ownerOf(r.orgId, deps, PIPELINE_SCOPE) !== null).slice(0, MAX_ROWS).map((r) => {
           const out: Record<string, unknown> = {};
-          for (const f of PIPELINE_LIST_FIELDS) if (r[f] !== undefined && f !== 'description') out[f] = r[f];
-          out.description = quotedText(typeof r.description === 'string' ? r.description : '', CATALOG_DESCRIPTION_CHARS);
+          for (const f of PIPELINE_LIST_FIELDS) if (r[f] !== undefined && f !== 'description' && f !== 'orgId') out[f] = r[f];
+          out.description = asUntrusted(r.description, CAP.summary);
           return out;
         });
-        return { pipelines, hasMore: hasMore || rows.length > CATALOG_PAGE };
+        return { pipelines, hasMore: hasMore || rows.length > MAX_ROWS };
       },
     }),
 
@@ -513,14 +551,15 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
         const doc = envelope.pipeline !== undefined ? envelope.pipeline : body;
         if (doc === null || typeof doc !== 'object') return { pipeline: doc ?? null };
         const record = asRecord(doc);
+        if (ownerOf(record.orgId, deps, PIPELINE_SCOPE) === null) return { id, unavailable: OUT_OF_SCOPE };
         // The free text a member wrote is quoted as data, as list_pipelines quotes
         // it. The configuration itself (step commands included) is returned as-is:
         // the model edits it and the edit round-trips, so it cannot be re-quoted —
         // the `untrusted` note and the system prompt's rule cover it instead.
         const shaped: Record<string, unknown> = { ...record };
-        if (typeof record.description === 'string') shaped.description = quotedText(record.description, INSPECT_DESCRIPTION_CHARS);
+        if (typeof record.description === 'string') shaped.description = asUntrusted(record.description, CAP.description);
         if (Array.isArray(record.keywords)) {
-          shaped.keywords = record.keywords.map((k) => (typeof k === 'string' ? asPromptData(k, KEYWORD_CHARS) : k));
+          shaped.keywords = record.keywords.map((k) => (typeof k === 'string' ? asUntrusted(k, CAP.keyword) : k));
         }
         return {
           pipeline: shaped,
@@ -533,11 +572,6 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
   } satisfies Record<keyof typeof diagnoseToolMeta, unknown>;
 }
 
-/** The most characters of one pipeline's description `inspect_pipeline` gives the model. */
-const INSPECT_DESCRIPTION_CHARS = 1000;
-
-/** The most characters of one pipeline keyword the model reads. */
-const KEYWORD_CHARS = 100;
 
 /** The most recent trend buckets the model reads: the last 30 of the window. */
 const DORA_TREND_POINTS = 30;
@@ -576,14 +610,17 @@ function shapeBuildHealth(value: unknown): Record<string, unknown> {
 }
 
 /** The catalog fields `list_pipelines` reads (the pipeline list route's sparse fieldset). */
-const PIPELINE_LIST_FIELDS = ['id', 'pipelineName', 'project', 'description', 'isActive', 'updatedAt'] as const;
+const PIPELINE_LIST_FIELDS = ['id', 'orgId', 'pipelineName', 'project', 'description', 'isActive', 'updatedAt'] as const;
+
+/** Whose pipelines Ask reads: the org's own, its parent's, and the system org's public samples. */
+const PIPELINE_SCOPE = { parent: true, system: true } as const;
 
 /**
  * The failure-triage summary: categories, counts and plugin names, with each
- * representative sample's build error masked + capped like a failed job's
- * (`redactTextForModel`) — the samples are the same raw build text.
+ * representative sample's build error masked + capped like a failed job's —
+ * the samples are the same raw build text.
  */
-function shapeTriage(value: unknown): Record<string, unknown> {
+function shapeTriage(value: unknown, inScope: (row: unknown) => boolean): Record<string, unknown> {
   const rec = asRecord(value);
   return {
     totalFailed: rec.totalFailed,
@@ -592,20 +629,32 @@ function shapeTriage(value: unknown): Record<string, unknown> {
       return {
         category: group.category,
         count: group.count,
-        pluginNames: asArray(group.pluginNames).slice(0, MAX_ROWS),
-        samples: asArray(group.samples).slice(0, MAX_ROWS).map((x) => {
+        pluginNames: asArray(group.pluginNames).filter((n): n is string => typeof n === 'string').slice(0, MAX_ROWS),
+        samples: asArray(group.samples).filter(inScope).slice(0, MAX_ROWS).map((x) => {
           const sample = asRecord(x);
           return {
             id: sample.id,
             pluginName: sample.pluginName,
             version: sample.version,
-            error: redactTextForModel(sample.error),
+            error: asUntrusted(sample.error, CAP.buildOutput),
             failedAt: sample.failedAt,
             source: sample.source,
           };
         }),
       };
     }),
+  };
+}
+
+/** The upgrade an install could take: the version, whether it is breaking, the vuln delta, and the publisher's changelog as data (R3/R6). */
+function shapeUpgrade(value: unknown): { version: unknown; breaking: boolean; vulnDelta: Record<string, unknown>; changelog: string | null } | null {
+  if (value === null || value === undefined) return null;
+  const u = asRecord(value);
+  return {
+    version: u.version ?? null,
+    breaking: u.breaking === true,
+    vulnDelta: pickFields(u.vulnDelta, ['newCritical', 'newHigh']),
+    changelog: asUntrusted(u.changelog, CAP.note),
   };
 }
 
@@ -627,20 +676,6 @@ function countBy(values: string[]): Record<string, number> {
   const out: Record<string, number> = {};
   for (const v of values) out[v] = (out[v] ?? 0) + 1;
   return out;
-}
-
-/**
- * A total order over published version strings: SemVer order (so `1.10.0`
- * sorts above `1.9.0`, and `1.0.0-rc.1` below `1.0.0`) where both are versions,
- * any version above a non-version, and plain string order between two
- * non-versions.
- */
-function compareVersions(a: string, b: string): number {
-  const sa = isSemver(a);
-  const sb = isSemver(b);
-  if (sa && sb) return compareSemver(a, b);
-  if (sa !== sb) return sa ? 1 : -1;
-  return a.localeCompare(b);
 }
 
 /**

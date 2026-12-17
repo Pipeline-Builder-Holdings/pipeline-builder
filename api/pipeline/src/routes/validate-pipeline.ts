@@ -17,7 +17,7 @@ import {
   validateBody,
   PipelineCreateSchema,
   PipelineUpdateSchema,
-  VISIBILITY_WRITE_REFUSAL,
+  visibilityWriteRefusal,
 } from '@pipeline-builder/api-core';
 import type { PipelineCheckFinding, QuotaService } from '@pipeline-builder/api-core';
 import { createAuthenticatedWithOrgRoute, withRoute } from '@pipeline-builder/api-server';
@@ -279,7 +279,8 @@ async function validateUpdate(req: Request, res: Response, orgId: string, userId
   // and an election change the org does not allow.
   const access = checkVisibilityWriteAccess(req, existing, userId, 'pipelines:publish');
   if (access !== 'ok') {
-    problems.push({ stage: 'access', message: VISIBILITY_WRITE_REFUSAL[access], details: { code: ErrorCode.INSUFFICIENT_PERMISSIONS } });
+    const refusal = visibilityWriteRefusal(access, 'pipelines:publish');
+    problems.push({ stage: 'access', message: refusal.message, details: { code: refusal.code, ...refusal.details } });
   }
   if (body.remediationUpgrades !== undefined && body.remediationUpgrades !== (existing.remediationUpgrades ?? 'inherit')) {
     const refusal = await electionRefusal(body.remediationUpgrades, orgId, req.user?.parentOrganizationId);

@@ -81,7 +81,8 @@ export function registerPluginRoutes(): void {
     method: 'get',
     path: '/plugins',
     summary: 'List plugins',
-    description: 'List plugins with pagination, filtering, and sorting.',
+    description: 'List plugins with pagination, filtering, and sorting. `name` matches a case-insensitive substring; '
+      + 'with `nameMatch=exact` it matches the whole name (one plugin\'s versions only).',
     tags,
     security: auth,
     responses: { 200: { description: 'Paginated list of plugins' }, 401: { description: 'Unauthorized' } },
@@ -134,13 +135,14 @@ export function registerPluginRoutes(): void {
       + 'declare it and how many run it. With `name` (and optional `publisher`, the resolved identity: none = the '
       + 'org\'s own plugin, else that publisher\'s listing) the answer adds `pipelines` — `[{ id, name, version, '
       + 'stepKeys }]`, one entry per pipeline and the version its config resolves to today, at most 50 — and '
-      + '`truncated` (more than 50). Without `name` the answer is `{ counts, versions }`.',
+      + '`truncated` (more than 50); another author\'s private pipeline is left out. With `name`, `versions` is that '
+      + 'plugin\'s only, and the caller needs `pipelines:read` too. Without `name` the answer is `{ counts, versions }`.',
     tags,
     security: auth,
     responses: {
       200: { description: '`{ counts, versions }`, plus `{ pipelines, truncated }` with `name`' },
       400: { description: 'A repeated, empty or over-long `name` / `publisher`, or a `publisher` without a `name`' },
-      403: { description: 'Missing plugins:read' },
+      403: { description: 'Missing plugins:read, or `pipelines:read` with `name` (`details.permission` names it)' },
     },
   });
 

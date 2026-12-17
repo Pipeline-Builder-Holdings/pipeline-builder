@@ -341,3 +341,34 @@ describe('DENIALS', () => {
     expect(DENIALS.feature.fromMessage('Internal service calls only')).toBeUndefined();
   });
 });
+
+// A hand-built refusal keeps its own reason AND the standard sentence, so a
+// message the user pasted (no `details`) still names the permission.
+describe('DENIALS.permission.because', () => {
+  it('prefixes the reason and stays parseable', () => {
+    const message = DENIALS.permission.because('Advisories need moderation.', ['plugins:moderate'] as Permission[]);
+    expect(message).toBe('Advisories need moderation. Missing required permission: plugins:moderate.');
+    expect(DENIALS.permission.fromMessage(message)).toEqual(['plugins:moderate']);
+    expect(DENIALS.permission.because('Advisories need plugins:moderate', ['plugins:moderate'] as Permission[]))
+      .toBe('Advisories need plugins:moderate. Missing required permission: plugins:moderate.');
+  });
+});
+
+// The shared test mock answers in the real gate's shape — message AND details —
+// so a suite using it can exercise the structured `details.permission`.
+describe('mockPermissionGate', () => {
+  it('denies with the DENIALS message and details', async () => {
+    const { mockPermissionGate } = await import('../src/testing/mock-api-core.js');
+    const res = makeRes();
+    const next = jest.fn();
+    const gate = mockPermissionGate({ mode: 'every' })('pipelines:write', 'plugins:read');
+    gate({ user: { permissions: ['plugins:read'] } }, res as never, next as never);
+    expect(next).not.toHaveBeenCalled();
+    expect(res.statusCode).toBe(403);
+    expect(res.body).toEqual({
+      success: false,
+      message: DENIALS.permission.message(['pipelines:write'] as Permission[], 'and'),
+      details: DENIALS.permission.details(['pipelines:write'] as Permission[]),
+    });
+  });
+});

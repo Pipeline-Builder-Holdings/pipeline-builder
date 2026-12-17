@@ -245,7 +245,12 @@ describe('PipelineService', () => {
     it('refuses to overwrite a PUBLIC pipeline without pipelines:publish (403)', async () => {
       mockExistingRows = [{ visibility: 'public', createdBy: 'user-A', deletedAt: null }];
       await expect(service.createAsDefaultReportInserted(data, 'user-A', 'proj', 'org', member))
-        .rejects.toMatchObject({ statusCode: 403 });
+        .rejects.toMatchObject({
+          statusCode: 403,
+          code: 'INSUFFICIENT_PERMISSIONS',
+          message: expect.stringContaining('Missing required permission: pipelines:publish'),
+          details: { permission: 'pipelines:publish', permissions: ['pipelines:publish'] },
+        });
       expect(mockTransactionValues).not.toHaveBeenCalled();
     });
 

@@ -1,6 +1,6 @@
 // GENERATED FROM docs/error-handling.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: ee3e367a5e75476b8e144862ef733a7893b4f5577620030cca5a800dda768a72
+// SOURCE-SHA256: 432287ea4d816b0ccb336353ab26a8cab4b45d7ae0b9b21deb68356ad6439ed3
 // SPDX-License-Identifier: Apache-2.0
 import { TriangleAlert } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -369,11 +369,6 @@ export const errorHandlingTopic: HelpTopic = {
               "ASK_DISABLED",
               "503",
               "Ask only (POST /ask-agent, /ask-agent/stream, /ask-agent/agent/stream): the deployment turned Ask off (ASK_AGENT_ENABLED=false), or it has no Platform model (PLATFORM_MODEL_ENABLED is not true) — Ask answers only with the Platform model, never an organization's saved key or one the caller sends. Refused before anything is reserved or charged; nothing brings it back but the operator. Help topics stay available, and the Bedrock proxy is unaffected"
-            ],
-            [
-              "BILLING_DISABLED",
-              "503",
-              "The deployment runs without billing (BILLING_ENABLED=false): every /billing/* route except /billing/config refuses. Not an outage — nothing brings it back but the operator; quotas still answer"
             ],
             [
               "ASK_SCHEDULED_OFF",
@@ -1005,7 +1000,7 @@ export const errorHandlingTopic: HelpTopic = {
             [
               "INSUFFICIENT_PERMISSIONS",
               "403",
-              "The caller lacks what the route requires. \"Missing required permission: <permission>\" names the permission (several joined by or / and) — ask an admin for a Role that carries it. \"This feature requires a higher plan (<feature>)\" means the organization's plan does not include that feature — an upgrade or add-on bundle unlocks it. Also an internal-only route called from outside"
+              "The caller lacks what the route requires. \"Missing required permission: <permission>\" names the permission (several joined by or / and) — ask an admin for a Role that carries it; a refusal with its own reason ends in that same sentence, and details.permission / details.permissions name it too. \"This feature requires a higher plan (<feature>)\" means the organization's plan does not include that feature — an upgrade or add-on bundle unlocks it (details.feature). Also an internal-only route called from outside. A refusal no permission or plan feature grants has its own code instead (BUILD_SIZE_NOT_AVAILABLE, REPORT_SHARING_DISABLED, BILLING_MANAGED_BY_PARENT, ADDONS_MANAGED_IN_MARKETPLACE)"
             ],
             [
               "NOT_FOUND",
@@ -1081,6 +1076,16 @@ export const errorHandlingTopic: HelpTopic = {
               "PLUGIN_BUILD_CANCELLED",
               "409",
               "The failure code of a running build its org cancelled: it ends on the build stream and in plugin.build.failed (details.errorCode). Terminal — its plugin slot is returned and it is never retried; a pushed image is removed again"
+            ],
+            [
+              "BUILD_SIZE_NOT_AVAILABLE",
+              "403",
+              "A plugin upload or generated-plugin deploy asked for a build size (buildSize) the organization cannot use. details.reason is tier (the plan's ceiling is lower: the message lists the sizes it has; a higher plan unlocks it) or supply (no build machine of that size is provisioned on this deployment: use the standard size, or ask the operator). details.buildSize is the size asked for. Refused before anything is reserved; no permission changes it"
+            ],
+            [
+              "REPORT_SHARING_DISABLED",
+              "403",
+              "POST /reports/stakeholder/runs/:id/links while the organization's reporting policy turns public share links off. An administrator enables them in reporting settings; no permission overrides the policy"
             ],
             [
               "COMPLIANCE_SERVICE_UNAVAILABLE",
@@ -1282,6 +1287,21 @@ export const errorHandlingTopic: HelpTopic = {
               "DISCOUNT_INACTIVE",
               "409",
               "A token was requested for an inactive discount"
+            ],
+            [
+              "BILLING_DISABLED",
+              "503",
+              "The deployment runs without billing (BILLING_ENABLED=false): every /billing/* route except /billing/config refuses. Not an outage — nothing brings it back but the operator; quotas still answer"
+            ],
+            [
+              "BILLING_MANAGED_BY_PARENT",
+              "403",
+              "A billing write (subscription, add-on, checkout, portal) from a team organization. Billing belongs to the account's root organization: switch to it to change the subscription. No permission or Role changes this"
+            ],
+            [
+              "ADDONS_MANAGED_IN_MARKETPLACE",
+              "403",
+              "An add-on change on an account billed through AWS Marketplace. Change add-ons in AWS Marketplace; no permission or Role changes this"
             ]
           ]
         }

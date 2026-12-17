@@ -4,10 +4,11 @@
 /**
  * One harness for the suites that run EVERY agent tool (forwarded-route-targets,
  * tool-conformance): recording clients bound to each peer service, a caller who
- * is offered every tool, and a valid sample input per tool — synthesised from
+ * is offered every tool, and valid sample inputs per tool — synthesised from
  * the tool's own zod schema, so a tool added later is run without anyone
  * writing an input for it (an override exists only where a refinement the
- * schema's JSON form cannot express needs a specific value).
+ * schema's JSON form cannot express needs a specific value, and an extra input
+ * only where a branch an either-or input switches on would otherwise never run).
  *
  * The suite must mock `@pipeline-builder/ai-core` with {@link aiCoreWithIdentityTool}
  * (the real module, `tool` as the identity so `inputSchema` is the zod schema)
@@ -53,10 +54,8 @@ export const FULL_PROFILE = {
   features: [],
   permissions: [],
   isSuperAdmin: true,
-  askEnabled: true,
-  platformModelEnabled: true,
+  servicesKnown: true,
   billingEnabled: true,
-  complianceEnabled: true,
   emailEnabled: true,
 } as const;
 
@@ -90,7 +89,7 @@ export function harnessDeps(clients: Record<ClientName, unknown>, profile: unkno
     emailStatus: async () => 'enabled',
     selection: () => ({ model: { id: 'm' }, provider: 'anthropic', modelId: 'm', keySource: 'platform' }),
     defaults: {},
-    orgId: 'org-1',
+    orgId: OWN_ORG,
     // In-process generations decline (no slot); delegated ones are claimed, so
     // their forwarded /generate call is recorded too.
     chargeAiCall: async () => null,
@@ -112,11 +111,40 @@ const SAMPLE_OVERRIDES: Readonly<Record<string, Record<string, unknown>>> = {
   explain_error: { code: 'QUOTA_EXCEEDED' },
 };
 
+/**
+ * Inputs run IN ADDITION to the minimal and every-option ones, each merged over
+ * the minimal input: the branches an either-or input switches on, which neither
+ * of those reaches (the every-option input takes the id branch, so a by-name
+ * read never runs). Their legs then reach the route manifest and every R1-R7
+ * check. An extra that no longer parses fails the suite rather than being skipped.
+ */
+const SAMPLE_EXTRA_INPUTS: Readonly<Record<string, ReadonlyArray<Record<string, unknown>>>> = {
+  // By name: the org-resolved read (`/plugins/find`); then pinned to a catalog listing.
+  inspect_plugin: [{ name: 'row-0' }, { name: 'row-0', publisher: 'acme', version: '1.0.0' }],
+  // One synth step and one stage step (the fixture pipeline's props carry both):
+  // the plugin lookup and, for a stage step, its active scan-step exemptions.
+  inspect_pipeline_step: [{ pipelineId: 'p1', step: 'synth' }, { pipelineId: 'p1', step: 'Build/row-1' }],
+  // The "plan" topic: the plan catalog plus billing's plan preview (billing on, known, for FULL_PROFILE).
+  explain_capability: [{ topic: 'Enterprise plan' }],
+};
+
 /** A code-built secret: env value by a secret-named key, and inline in free text. */
 export const SECRET = `s3cr3t${'x'.repeat(24)}`;
 /** A value only a passed-through record could carry into the result. */
 export const CANARY = 'canary-value-q9';
 const CANARY_FIELDS = ['sourceKey', 'sourceSha256', 'readmeHtml', 'email', 'ipAddress', 'userAgent', 'sessionId', 'passwordHash'];
+/**
+ * The canary a NESTED object carries: one field is enough (the check looks for the
+ * value), and the 400-row fixture is already close to a string's size limit.
+ */
+const nestedCanary = (): Record<string, string> => ({ sourceKey: CANARY });
+
+/** The org every fixture row belongs to: the caller's (harnessDeps' `orgId`). */
+export const OWN_ORG = 'org-1';
+/** Another tenant (not the caller's org, its parent or the system org). */
+export const FOREIGN_ORG = 'org-foreign';
+/** The name a FOREIGN row carries: an own-org tool's result must never hold it. */
+export const FOREIGN_CANARY = 'foreign-row-q7';
 /** Keys a list route nests its rows under, so one universal reply feeds every list read. */
 const LIST_KEYS = [
   'rules', 'plugins', 'pipelines', 'templates', 'executions', 'stages', 'actions', 'jobs', 'installs', 'destinations', 'requests',
@@ -124,17 +152,28 @@ const LIST_KEYS = [
   'changeRequests', 'publishRequests', 'publications', 'eligible', 'audit', 'logs', 'usage',
 ];
 
-/** One row in every shape a tool might read, with secrets and canaries planted. */
-function row(i: number, textChars: number): Record<string, unknown> {
+/**
+ * One row in every shape a tool might read, with secrets and canaries planted —
+ * at the top AND inside every nested object a tool might pass through (an
+ * upgrade, a block, a pending change, a toolchain, a scan, a publisher, a
+ * listing, a registration, an effective/canary release, each warning), so a
+ * nested record handed on whole is caught like a top-level one.
+ *
+ * `orgId`: the org the row belongs to; a FOREIGN row is named {@link FOREIGN_CANARY}.
+ */
+function row(i: number, textChars: number, orgId: string = OWN_ORG): Record<string, unknown> {
   const text = `see password=${SECRET} ${'t'.repeat(textChars)}`;
+  // Nested free text stays short: the large fixture is already near a string's size limit.
+  const shortText = `see password=${SECRET}`;
+  const name = orgId === OWN_ORG ? `row-${i}` : `${FOREIGN_CANARY}-${i}`;
   return {
     id: `r${i}`,
-    name: `row-${i}`,
-    pipelineName: `row-${i}`,
-    pluginName: `row-${i}`,
+    name,
+    pipelineName: name,
+    pluginName: name,
     version: '1.0.0',
-    orgId: 'org-1',
-    organizationId: 'org-1',
+    orgId,
+    organizationId: orgId,
     description: text,
     message: text,
     note: text,
@@ -149,15 +188,35 @@ function row(i: number, textChars: number): Record<string, unknown> {
     installCommands: [],
     dockerfile: `ENV API_TOKEN=${SECRET}`,
     env: { API_TOKEN: SECRET, PLAIN: 'v' },
-    props: { env: { DB_PASSWORD: SECRET } },
+    // A pipeline document: one synth step and one stage step, so a tool that
+    // walks the steps (inspect_pipeline_step) runs its per-step legs.
+    props: {
+      env: { DB_PASSWORD: SECRET },
+      synth: { plugin: { name: 'row-0' } },
+      stages: [{ stageName: 'Build', steps: [{ plugin: { name: 'row-1' } }] }],
+    },
+    upgrade: { version: '1.1.0', ...nestedCanary() },
+    blocked: { reason: 'advisory', message: shortText, ...nestedCanary() },
+    pendingChange: { requestedAt: '2026-01-01T00:00:00.000Z', ...nestedCanary() },
+    toolchain: { releaseVersion: '1.0.0', ...nestedCanary() },
+    scan: { scannedAt: '2026-01-01T00:00:00.000Z', ...nestedCanary() },
+    publisher: { handle: 'acme', ...nestedCanary() },
+    listing: { name, version: '1.0.0', ...nestedCanary() },
+    registration: { status: 'registered', ...nestedCanary() },
+    effective: { releaseVersion: '1.0.0', ...nestedCanary() },
+    canary: { releaseVersion: '1.0.0', ...nestedCanary() },
+    warnings: [{ code: 'X', message: shortText, ...nestedCanary() }],
     ...Object.fromEntries(CANARY_FIELDS.map((f) => [f, CANARY])),
   };
 }
 
-/** A reply every read can parse: a row at the top, and `n` rows under every list key. */
-export function universalReply(n: number, textChars: number): unknown {
-  const rows = Array.from({ length: n }, (_, i) => row(i, textChars));
-  return { data: { ...row(0, textChars), ...Object.fromEntries(LIST_KEYS.map((k) => [k, rows])), pagination: { hasMore: false } } };
+/**
+ * A reply every read can parse: a row at the top, and `n` rows under every list
+ * key — all belonging to `orgId` (the caller's org unless told otherwise).
+ */
+export function universalReply(n: number, textChars: number, orgId: string = OWN_ORG): unknown {
+  const rows = Array.from({ length: n }, (_, i) => row(i, textChars, orgId));
+  return { data: { ...row(0, textChars, orgId), ...Object.fromEntries(LIST_KEYS.map((k) => [k, rows])), pagination: { hasMore: false } } };
 }
 
 type Json = Record<string, unknown>;
@@ -213,12 +272,23 @@ export function sampleInput(name: string, schema: z.ZodType): Record<string, unk
   return schema.safeParse(input).success ? input : null;
 }
 
-/** Every valid sample input for `name`: the minimal one, and the one with every optional field set (when it parses). */
+/**
+ * Every valid sample input for `name`: the minimal one, the one with every
+ * optional field set (when it parses), and its {@link SAMPLE_EXTRA_INPUTS}.
+ */
 export function sampleInputs(name: string, schema: z.ZodType): Array<Record<string, unknown>> {
   const minimal = sampleInput(name, schema);
   const full = { ...(synth(jsonOf(schema), true) as Record<string, unknown>), ...(SAMPLE_OVERRIDES[name] ?? {}) };
-  return [...(minimal ? [minimal] : []), ...(schema.safeParse(full).success ? [full] : [])];
+  const extras = (SAMPLE_EXTRA_INPUTS[name] ?? []).map((extra) => {
+    const input = { ...(minimal ?? {}), ...extra };
+    if (!schema.safeParse(input).success) throw new Error(`tool-harness: the extra sample input ${JSON.stringify(extra)} no longer parses for ${name}`);
+    return input;
+  });
+  return [...(minimal ? [minimal] : []), ...(schema.safeParse(full).success ? [full] : []), ...extras];
 }
+
+/** Every tool name {@link SAMPLE_EXTRA_INPUTS} names (the suites hold each to a built tool). */
+export const EXTRA_INPUT_TOOLS: readonly string[] = Object.keys(SAMPLE_EXTRA_INPUTS);
 
 /** A route-table entry. */
 export interface Route { method: string; path: string; permissions?: Array<{ mode: string; permissions: string[] }>; features?: string[] }

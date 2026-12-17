@@ -220,6 +220,8 @@ describe('ask_tool_calls_total — the unavailable outcome (rule R2)', () => {
     expect(toolResultOutcome({ unavailable: { kind: 'forbidden', permission: 'audit:read' } })).toEqual({ outcome: 'unavailable', kind: 'forbidden' });
     expect(toolResultOutcome({ platform: { rows: [] }, compliance: { unavailable: { kind: 'unreachable' } } })).toEqual({ outcome: 'unavailable', kind: 'unreachable' });
     expect(toolResultOutcome({ unavailable: { kind: 'made-up' } })).toEqual({ outcome: 'unavailable', kind: 'error' });
+    // A rejected session (peer 401) is its own bounded kind, not folded into error or forbidden.
+    expect(toolResultOutcome({ plugins: { unavailable: { kind: 'signed_out' } } })).toEqual({ outcome: 'unavailable', kind: 'signed_out' });
     expect(toolResultOutcome(undefined)).toEqual({ outcome: 'ok' });
     expect(toolResultOutcome('text')).toEqual({ outcome: 'ok' });
   });

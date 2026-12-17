@@ -375,10 +375,29 @@ export const ASK_PAGES = {
   'compliance': { noun: 'compliance' },
   'settings': { noun: 'settings' },
   'billing': { noun: 'billing' },
+  'toolchain': { noun: 'toolchain' },
+  'audit': { noun: 'audit log' },
+  'reports': { noun: 'reports' },
+  'plugin-build': { noun: 'plugin builds' },
+  'notifications': { noun: 'notifications and alerts' },
+  'publisher': { noun: 'publisher' },
+  'deployments': { noun: 'deployments and account connectors' },
 } as const satisfies Record<string, { readonly noun: string }>;
 export type AskPageContext = keyof typeof ASK_PAGES;
 /** Every {@link AskPageContext}, for a validator's enum. */
 export const ASK_PAGE_CONTEXTS = Object.keys(ASK_PAGES) as [AskPageContext, ...AskPageContext[]];
+
+/**
+ * The agent body's `context` (`POST /ask-agent/agent/stream`): the page, and the
+ * entity it shows when it shows one (a UUID). The ONE definition: the panel
+ * builds it, the api client sends it, and ask-agent's request schema is held to
+ * it.
+ */
+export interface AskPageContextBody {
+  readonly page: AskPageContext;
+  /** The entity the page shows, when it shows one (a UUID). */
+  readonly entityId?: string;
+}
 
 /**
  * One Ask agent tool, as more than one surface needs to know it:
@@ -429,6 +448,11 @@ export const ASK_TOOLS = {
   inspect_plugin: { role: 'read', activity: 'Reading the plugin…' },
   compare_plugin_versions: { role: 'read', activity: 'Comparing plugin versions…' },
   inspect_pipeline_step: { role: 'read', activity: 'Reading the pipeline step…' },
+  // A pipeline's security, its deploys and connector; the org's alerts and roles.
+  inspect_pipeline_security: { role: 'read', activity: 'Reading the pipeline\'s security…' },
+  inspect_pipeline_deploy: { role: 'read', activity: 'Checking deploys and connectors…' },
+  list_org_alerts: { role: 'read', activity: 'Checking alerts…' },
+  roles_with_permission: { role: 'read', activity: 'Checking which roles hold it…' },
   // Drafts. A delegated draft can take minutes: a blank bubble that long reads as hung.
   propose_pipeline: { role: 'propose', activity: 'Drafting a pipeline…' },
   propose_pipeline_from_repo: { role: 'propose', activity: 'Drafting a pipeline…' },

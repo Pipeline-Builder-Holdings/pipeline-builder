@@ -1,7 +1,9 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { DENIALS } from '../types/denials.js';
 import { ErrorCode, getStatusForErrorCode } from '../types/error-codes.js';
+import type { Permission } from '../types/permissions.js';
 
 /**
  * Base application error with HTTP status code and error code.
@@ -33,6 +35,25 @@ export class ForbiddenError extends AppError {
   constructor(message: string) {
     super(getStatusForErrorCode(ErrorCode.INSUFFICIENT_PERMISSIONS), ErrorCode.INSUFFICIENT_PERMISSIONS, message);
     this.name = 'ForbiddenError';
+  }
+}
+
+/**
+ * 403 — the caller lacks a PERMISSION, named in api-core's DENIALS shape: the
+ * message ends in the standard sentence (`why` first, when given) so a pasted
+ * copy still names it, and `details` name it structurally. Use for every
+ * refusal some permission would grant; a refusal no permission grants gets its
+ * own code instead.
+ */
+export class PermissionDeniedError extends AppError {
+  constructor(missing: readonly Permission[], why?: string, mode: 'or' | 'and' = 'or') {
+    super(
+      getStatusForErrorCode(ErrorCode.INSUFFICIENT_PERMISSIONS),
+      ErrorCode.INSUFFICIENT_PERMISSIONS,
+      why ? DENIALS.permission.because(why, missing, mode) : DENIALS.permission.message(missing, mode),
+      DENIALS.permission.details(missing),
+    );
+    this.name = 'PermissionDeniedError';
   }
 }
 

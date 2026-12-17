@@ -16,6 +16,8 @@ import { aiCoreWithIdentityTool, FULL_PROFILE, harnessDeps, recordingClients, ty
 jest.unstable_mockModule('@pipeline-builder/ai-core', aiCoreWithIdentityTool);
 
 const { listingRef, quotaHeadroom } = await import('../src/services/tools/shapes.js');
+const { compareVersions, lookupWarnings, ownerOf } = await import('../src/services/tools/shapes.js');
+const { SYSTEM_ORG_ID } = await import('@pipeline-builder/api-core');
 const { diagnoseTools } = await import('../src/services/tools/diagnose.js');
 const { createTools } = await import('../src/services/tools/create.js');
 const { editTools } = await import('../src/services/tools/edits.js');
@@ -78,6 +80,42 @@ describe('listingRef', () => {
   it('is publisher/name, never "undefined"', () => {
     expect(listingRef({ publisherHandle: 'acme', name: 'lint' })).toBe('acme/lint');
     expect(listingRef({})).toBe('/');
+  });
+});
+
+describe('ownerOf (the one scope helper)', () => {
+  const deps = { orgId: 'Org-1', profile: { parentOrgId: 'org-parent' } } as never;
+  it('labels own and parent rows (case-insensitive), drops any other org, keeps a row with no org unlabelled', () => {
+    expect(ownerOf('org-1', deps)).toBe('your-org');
+    expect(ownerOf('ORG-PARENT', deps)).toBe('parent-org');
+    expect(ownerOf('org-other', deps)).toBeNull();
+    expect(ownerOf(undefined, deps)).toBeUndefined();
+  });
+  it('own-only drops the parent; the system org is in scope only when asked for', () => {
+    expect(ownerOf('org-parent', deps, { parent: false })).toBeNull();
+    expect(ownerOf(SYSTEM_ORG_ID, deps)).toBeNull();
+    expect(ownerOf(SYSTEM_ORG_ID, deps, { system: true })).toBe('platform');
+  });
+});
+
+describe('compareVersions (one definition)', () => {
+  it('SemVer order, any version above a non-version, else string order', () => {
+    expect(['1.9.0', '1.10.0', '1.0.0-rc.1', 'latest', '1.0.0'].sort(compareVersions)).toEqual(['latest', '1.0.0-rc.1', '1.0.0', '1.9.0', '1.10.0']);
+  });
+});
+
+describe('lookupWarnings', () => {
+  it('keeps only the codes asked for, masks and caps the message, never the rest of the warning', () => {
+    const out = lookupWarnings([
+      { code: 'VULN_KEV', severity: 'critical', message: `kev token=${SECRET}`, findings: [{ id: 'CVE-1' }] },
+      { code: 'UNSCANNED', severity: 'warning', message: 'M'.repeat(5000) },
+      { code: 'OTHER', message: 'x' },
+      'not a warning',
+    ], (code) => code !== 'OTHER');
+    expect(out.map((w) => w.code)).toEqual(['VULN_KEV', 'UNSCANNED']);
+    expect(JSON.stringify(out)).not.toMatch(/CVE-1|findings/);
+    expect(JSON.stringify(out)).not.toContain(SECRET);
+    expect(String(out[1]!.message)).toMatch(/\[CUT: \d+ more characters\]$/);
   });
 });
 

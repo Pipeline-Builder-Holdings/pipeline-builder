@@ -14,7 +14,7 @@
  *
  * All defaults match the original hardcoded seed data.
  */
-import { QUOTA_RESET_DAYS, PLAN_TIERS, TIER_FEATURES, FEATURE_METADATA, SUPPORT_RESPONSE_TARGETS, VALID_TIERS, STANDARD_TIERS, SEAT_PACK_TIERS, envBool, envInt, envJson, envProblems, envStr, isValidFeatureFlag, isValidTier, type PlanTier, type PlanTierLimits } from '@pipeline-builder/api-core';
+import { QUOTA_RESET_DAYS, PLAN_TIERS, TIER_FEATURES, FEATURE_ADDONS, FEATURE_METADATA, SUPPORT_RESPONSE_TARGETS, VALID_TIERS, STANDARD_TIERS, SEAT_PACK_TIERS, envBool, envInt, envJson, envProblems, envStr, isValidFeatureFlag, isValidTier, type FeatureFlag, type PlanTier, type PlanTierLimits } from '@pipeline-builder/api-core';
 import type { BillingConfig, BillingPlanConfig, BundleConfig, ComboDiscountConfig } from './billing-types.js';
 import { snapUpPrice, volumeLineCreditCents } from '../helpers/price-rounding.js';
 
@@ -679,6 +679,19 @@ function loadBundles(): BundleConfig[] {
   // Bundles are purchasable on every SELECTABLE tier (excludes `unlimited`, which
   // is the billing-off tier and buys nothing) — so this is exactly STANDARD_TIERS.
   const ALL: PlanTier[] = [...STANDARD_TIERS];
+  // A feature add-on's tiers and prerequisites come from api-core's keyed
+  // FEATURE_ADDONS (what Ask's explain_capability reports), never restated here.
+  const sold = (flag: FeatureFlag) => {
+    const addOn = FEATURE_ADDONS[flag];
+    if (!addOn) throw new Error(`[billing-config] ${flag} is sold as an add-on but has no FEATURE_ADDONS row`);
+    return {
+      tiers: [...addOn.availableForTiers],
+      prerequisites: {
+        ...(addOn.requires ? { requires: [...addOn.requires] } : {}),
+        ...(addOn.requiresAnyOf ? { requiresAnyOf: [...addOn.requiresAnyOf] } : {}),
+      },
+    };
+  };
   // Capacity packs are NOT sold on `developer`. It is the $0 tier, and any pack
   // grant large enough to be worth selling is large relative to a free tier's
   // own rate — so a free account could out-buy a paid one on a single
@@ -892,13 +905,13 @@ function loadBundles(): BundleConfig[] {
     // (TIER_FEATURES), so the add-on is offered to the tiers below (developer/pro/team). Priced
     // as an analytics surface, not an enterprise identity gate.
     // Lead time is MEASURED commit → deploy (reporting's deploy events), not a proxy.
-    b('advanced_reporting', 'Advanced Reporting (DORA)', 'DORA delivery metrics — deployment frequency, lead time (commit → deploy), change failure rate, MTTR, performance bands + trend', {}, 3000, ['developer', 'pro', 'team'], 9, { features: ['advanced_reporting'], stackable: false }),
+    b('advanced_reporting', 'Advanced Reporting (DORA)', 'DORA delivery metrics — deployment frequency, lead time (commit → deploy), change failure rate, MTTR, performance bands + trend', {}, 3000, sold('advanced_reporting').tiers, 9, { features: ['advanced_reporting'], stackable: false }),
     // Per-team usage breakdown across the org → team subtree. INCLUDED in
     // Enterprise (TIER_FEATURES); the add-on is offered to Team and Business — Developer
     // and Pro can't nest teams (TEAM_CAPABLE_TIERS), so there'd be nothing to
     // break down. Priced at $30/mo ($300/yr) — parity with DORA, its analytics
     // sibling. Overridable via BILLING_BUNDLE_TEAM_USAGE_ANALYTICS_MONTHLY/_ANNUAL.
-    b('team_usage_analytics', 'Team Usage Analytics', 'Per-team usage breakdown across the org → team subtree (all quota dimensions)', {}, 3000, ['team', 'business'], 10, { features: ['team_usage_analytics'], stackable: false }),
+    b('team_usage_analytics', 'Team Usage Analytics', 'Per-team usage breakdown across the org → team subtree (all quota dimensions)', {}, 3000, sold('team_usage_analytics').tiers, 10, { features: ['team_usage_analytics'], stackable: false }),
     // Retention packs (docs/billing-bundles.md). Stackable capacity packs that
     // raise the reporting retention entitlement billing syncs to reporting's
     // `dora_settings`. NOT quota-metered flow — `eventRetentionDays`/`doraRetentionDays`
@@ -917,8 +930,8 @@ function loadBundles(): BundleConfig[] {
     // Enterprise/Unlimited (via ALL_FEATURE_FLAGS); sold to Developer/Pro/Team/Business.
     // Standard = ~20 CI/CD best-practice rules. Advanced = SOC2/PCI/CIS framework
     // libraries; REQUIRES Standard (or buy the Suite combo for both at 30% off).
-    b('compliance_standard', 'Standard Compliance', 'Curated CI/CD best-practice compliance rules', {}, 2999, ['developer', 'pro', 'team', 'business'], 13, { features: ['compliance_standard'], stackable: false }),
-    b('compliance_advanced', 'Advanced Compliance', 'Curated framework compliance libraries (SOC2 / PCI-DSS / CIS)', {}, 9999, ['developer', 'pro', 'team', 'business'], 14, { features: ['compliance_advanced'], stackable: false, requires: ['compliance_standard'] }),
+    b('compliance_standard', 'Standard Compliance', 'Curated CI/CD best-practice compliance rules', {}, 2999, sold('compliance_standard').tiers, 13, { features: ['compliance_standard'], stackable: false }),
+    b('compliance_advanced', 'Advanced Compliance', 'Curated framework compliance libraries (SOC2 / PCI-DSS / CIS)', {}, 9999, sold('compliance_advanced').tiers, 14, { features: ['compliance_advanced'], stackable: false, ...sold('compliance_advanced').prerequisites }),
     // Stakeholder Reports. INCLUDED in Enterprise/Unlimited (ALL_FEATURE_FLAGS);
     // sold to Pro, Team and Business, and deliberately NOT to Developer — a single developer
     // has nobody to report upward to, so the SKU would be an upsell for something
@@ -929,7 +942,7 @@ function loadBundles(): BundleConfig[] {
     // The free on-demand dashboards are untouched: what this sells is SAVING,
     // SCHEDULING and PUBLISHING a report — a frozen snapshot with the lead's own
     // words on it, delivered to people who mostly have no account here.
-    b('stakeholder_reports', 'Stakeholder Reports', 'Scheduled team reports for managers — frozen period snapshots, review and publish, email/Slack/Teams delivery and expiring share links', {}, 3000, ['pro', 'team', 'business'], 15, { features: ['stakeholder_reports'], stackable: false }),
+    b('stakeholder_reports', 'Stakeholder Reports', 'Scheduled team reports for managers — frozen period snapshots, review and publish, email/Slack/Teams delivery and expiring share links', {}, 3000, sold('stakeholder_reports').tiers, 15, { features: ['stakeholder_reports'], stackable: false }),
     // Support, priced PER CONTACT — the members authorised to open cases — not per
     // seat. Case volume does not scale with seats (most seats never open a case),
     // so per-seat pricing bills the people who will never contact support: at
@@ -951,9 +964,9 @@ function loadBundles(): BundleConfig[] {
     // Business Support's own $100 minimum.
     // The two BASELINE levels, mutually exclusive, each granting one contact per
     // unit and its own level flag; premium names both in `requiresAnyOf`.
-    b('support_standard', 'Standard Support', `Support cases with a first response within ${SUPPORT_RESPONSE_TARGETS.support_standard}, business hours — priced per support contact`, { supportContacts: 1 }, 1999, ALL, 16,
+    b('support_standard', 'Standard Support', `Support cases with a first response within ${SUPPORT_RESPONSE_TARGETS.support_standard}, business hours — priced per support contact`, { supportContacts: 1 }, 1999, sold('support_standard').tiers, 16,
       { features: ['support_standard'], volumeTiers: SUPPORT_VOLUME_STANDARD, isActive: supportEnabled }),
-    b('support_priority', 'Priority Support', `Support cases with a first response by the ${SUPPORT_RESPONSE_TARGETS.support_priority}, business hours — priced per support contact`, { supportContacts: 1 }, 4999, ALL, 17,
+    b('support_priority', 'Priority Support', `Support cases with a first response by the ${SUPPORT_RESPONSE_TARGETS.support_priority}, business hours — priced per support contact`, { supportContacts: 1 }, 4999, sold('support_priority').tiers, 17,
       { features: ['support_priority'], volumeTiers: SUPPORT_VOLUME_PRIORITY, isActive: supportEnabled }),
     // Premium is an UPGRADE, not a third alternative. It grants an upgrade slot
     // rather than a contact, and `requiresAnyOf` is how "standard OR priority"
@@ -966,8 +979,8 @@ function loadBundles(): BundleConfig[] {
     // hours through the baseline and overnight through this; a delta price would
     // pretend the baseline were free, and a list price is far easier to concede
     // down from than to raise.
-    b('support_premium', 'Premium Support (upgrade)', `Upgrades a support contact to 24×7 — first response within ${SUPPORT_RESPONSE_TARGETS.support_premium}, and the only contacts who may declare urgent severity. Requires a Standard or Priority Support contact to upgrade; priced per upgraded contact`, { supportPremiumContacts: 1 }, 9999, ALL, 18,
-      { features: ['support_premium'], requiresAnyOf: ['support_standard', 'support_priority'], volumeTiers: SUPPORT_VOLUME_PREMIUM, isActive: supportPremiumEnabled }),
+    b('support_premium', 'Premium Support (upgrade)', `Upgrades a support contact to 24×7 — first response within ${SUPPORT_RESPONSE_TARGETS.support_premium}, and the only contacts who may declare urgent severity. Requires a Standard or Priority Support contact to upgrade; priced per upgraded contact`, { supportPremiumContacts: 1 }, 9999, sold('support_premium').tiers, 18,
+      { features: ['support_premium'], ...sold('support_premium').prerequisites, volumeTiers: SUPPORT_VOLUME_PREMIUM, isActive: supportPremiumEnabled }),
   ];
   assertBundleRequiresValid(bundles);
   return bundles;

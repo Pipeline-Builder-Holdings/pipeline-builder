@@ -22,6 +22,7 @@ const reviewsSvc = await import('../src/services/ecosystem/reviews.js');
 const moderation = await import('../src/services/ecosystem/review-moderation.js');
 const stats = await import('../src/services/ecosystem/stats.js');
 const installs = await import('../src/services/ecosystem/installs.js');
+const { DENIALS } = await import('@pipeline-builder/api-core');
 await wireEcosystemHarness(h);
 
 const { db } = h;
@@ -438,6 +439,16 @@ describe('publisher reply', () => {
     expect(await reviewsSvc.deleteReply(MANAGER(), review.id)).toEqual({ deleted: true });
     expect(lastAudit()).toMatchObject({ action: 'plugin.review.reply.delete' });
     await rejects(reviewsSvc.deleteReply(MANAGER(), review.id), 'NOT_FOUND');
+  });
+
+  it('an owner-org member without publishers:manage is told the permission; another org is not', async () => {
+    const { review } = await published();
+    const lacking = await reviewsSvc.putReply(MANAGER({ permissions: ['plugins:read'] }), review.id, { body: 'x' }).catch((e: any) => e);
+    expect(lacking).toMatchObject({ code: 'INSUFFICIENT_PERMISSIONS', details: { permission: 'publishers:manage', permissions: ['publishers:manage'] } });
+    expect(DENIALS.permission.fromMessage(lacking.message)).toEqual(['publishers:manage']);
+    const foreign = await reviewsSvc.putReply(MANAGER({ orgId: 'org-b' }), review.id, { body: 'x' }).catch((e: any) => e);
+    expect(foreign).toMatchObject({ code: 'INSUFFICIENT_PERMISSIONS' });
+    expect(foreign.details).toBeUndefined();
   });
 
   it('only the publisher org\'s managers reply, only to published reviews, with a body', async () => {

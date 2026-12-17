@@ -176,6 +176,12 @@ Customize individual build steps within a pipeline stage. **Wiring:** Construct 
 | `ROLE_POLICY_STATEMENTS` | `aws:cdk:pipelines:codebuildstep:rolepolicystatements` |
 | `TIMEOUT` | `aws:cdk:pipelines:codebuildstep:timeout` |
 
+### Step timeout
+
+To override a plugin's timeout in your pipeline, set `TIMEOUT` (`aws:cdk:pipelines:codebuildstep:timeout`) in the step's `metadata` or its `plugin.metadata`, or at pipeline scope to change every step. The value is whole minutes, as a number or a numeric string, from 5 to 2160 (CodeBuild's range); anything else fails synth with an error naming the step.
+
+The `TIMEOUT` key wins over the step's own `timeout`, which wins over the plugin's `timeout`. With none of them set, CodeBuild's default of 60 minutes applies.
+
 ## Shell Step Configuration
 
 Override ShellStep behavior (synth, install commands). **Wiring:** Construct prop — passed to `ShellStepProps` via `metadataForShellStep()`.

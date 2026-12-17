@@ -55,8 +55,8 @@ interface MockReq {
 }
 
 /** Invoke the middleware once and resolve after its async store settles. */
-function run(mw: RequestHandler, req: MockReq): Promise<{ nexted: boolean }> {
-  const res = { setHeader: jest.fn<AnyFn>(), getHeader: jest.fn<AnyFn>(), status: jest.fn<AnyFn>().mockReturnThis(), json: jest.fn<AnyFn>() };
+function run(mw: RequestHandler, req: MockReq, locals: Record<string, unknown> = {}): Promise<{ nexted: boolean }> {
+  const res = { locals, setHeader: jest.fn<AnyFn>(), getHeader: jest.fn<AnyFn>(), status: jest.fn<AnyFn>().mockReturnThis(), json: jest.fn<AnyFn>() };
   let nexted = false;
   void mw(req as unknown as Request, res as unknown as Response, () => { nexted = true; });
   return new Promise((resolve) => setImmediate(() => resolve({ nexted })));
@@ -164,6 +164,21 @@ describe('rateLimitByOrg', () => {
     expect((await run(ok, { ip: '10.0.0.1', user: { organizationId: 'org-1' } })).nexted).toBe(true);
     expect((await run(ok, { ip: '10.0.0.1', user: { organizationId: 'org-1' } })).nexted).toBe(false);
     expect(mockSendError).toHaveBeenCalledWith(expect.anything(), 429, expect.any(String), expect.anything());
+  });
+
+  // An anonymous route (the public directory) read by the Ask agent AS a user:
+  // resolveOnBehalfUser verified who, so every tenant behind the agent's pod IP
+  // does not share one bucket.
+  it('buckets an anonymous request by its VERIFIED on-behalf user\'s org, not the shared client IP', async () => {
+    const mw = rateLimitByOrg({ name: 'test-obo', max: 1, windowMs: 60_000 });
+    const vouched = (org: string) => ({ onBehalfUser: { sub: `u-${org}`, organizationId: org, caller: 'ask-agent' } });
+    expect((await run(mw, { ip: '10.0.0.7' }, vouched('org-1'))).nexted).toBe(true);
+    // Another org from the same pod IP has its own bucket…
+    expect((await run(mw, { ip: '10.0.0.7' }, vouched('org-2'))).nexted).toBe(true);
+    // …org-1 is at cap…
+    expect((await run(mw, { ip: '10.0.0.7' }, vouched('org-1'))).nexted).toBe(false);
+    // …and plain anonymous traffic from that IP is its own bucket.
+    expect((await run(mw, { ip: '10.0.0.7' })).nexted).toBe(true);
   });
 
   it('falls back to a client-IP bucket when unauthenticated', async () => {

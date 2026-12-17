@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { AI_DRAFT_FEATURES, AI_DRAFT_ID_PATTERN, AI_DRAFT_OUTCOMES, ASK_FEEDBACK_REASONS, ASK_PAGE_CONTEXTS } from '@pipeline-builder/api-core';
+import type { AskPageContextBody } from '@pipeline-builder/api-core';
 import { z } from 'zod';
 
 /**
@@ -77,8 +78,16 @@ export const AskAgentBodySchema = questionBody({
   }).optional(),
 }, 'query, history, repoToken and context');
 
-/** The page an agent question was asked from (see {@link AskAgentBodySchema}). */
-export type AskPageContextBody = NonNullable<z.infer<typeof AskAgentBodySchema>['context']>;
+/** The page an agent question was asked from: api-core's one definition, which the panel sends. */
+export type { AskPageContextBody };
+
+/**
+ * The schema's `context` IS api-core's {@link AskPageContextBody}, both ways: a
+ * field added to one and not the other fails the build here.
+ */
+type SchemaPageContext = NonNullable<z.infer<typeof AskAgentBodySchema>['context']>;
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+export const PAGE_CONTEXT_MATCHES_API_CORE: Same<SchemaPageContext, AskPageContextBody> = true;
 
 /**
  * A cited doc id: a path under `docs/` ending `.md`, optionally with a section

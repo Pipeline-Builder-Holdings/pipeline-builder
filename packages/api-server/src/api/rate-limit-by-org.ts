@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { createLogger, errorMessage, sendError, ErrorCode, verifyServicePrincipal } from '@pipeline-builder/api-core';
+import { createLogger, errorMessage, onBehalfUserOf, sendError, ErrorCode, verifyServicePrincipal } from '@pipeline-builder/api-core';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { createSharedRateLimitStore } from './rate-limit-store.js';
@@ -27,7 +27,8 @@ export interface OrgRateLimitOptions {
    *  - `ip`   — the TRUSTED client IP (`req.ip`, resolved by the app's
    *             `trust proxy` setting — never a raw forwarding header), for
    *             per-address caps that a user can't reset by switching orgs.
-   * Every mode falls back to the client-IP bucket for an unauthenticated caller.
+   * Every mode falls back to the client-IP bucket for an unauthenticated caller
+   * (an anonymous request with a verified on-behalf user counts as that user).
    */
   keyBy?: 'org' | 'user' | 'ip';
   /**
@@ -76,12 +77,21 @@ export function rateLimitByOrg(opts: OrgRateLimitOptions): RequestHandler {
     // rate limits to be keyed per account. Falls back to a normalized client-IP
     // bucket when unauthenticated so pre-auth traffic is still bounded.
     // Namespaced (`sa:`/`org:`/`ip:`) so no two id spaces can collide.
-    keyGenerator: (req: Request): string => {
+    //
+    // On an anonymous route, a user the Ask agent reads for — verified by
+    // `resolveOnBehalfUser` (api-core) mounted before this limiter — counts as
+    // that user and org, so every tenant behind the agent's pod IP does not
+    // share one bucket.
+    keyGenerator: (req: Request, res: Response): string => {
       const ip = `ip:${ipKeyGenerator(req.ip || 'anon', 64)}`;
       if (keyBy === 'ip') return ip;
-      if (keyBy === 'user') return req.user?.sub ? `user:${req.user.sub}` : ip;
+      const onBehalf = req.user ? undefined : onBehalfUserOf(res);
+      if (keyBy === 'user') {
+        const sub = req.user?.sub ?? onBehalf?.sub;
+        return sub ? `user:${sub}` : ip;
+      }
       if (req.user?.principalType === 'service_account' && req.user.sub) return `sa:${req.user.sub}`;
-      const orgId = req.user?.organizationId;
+      const orgId = req.user?.organizationId ?? onBehalf?.organizationId;
       return orgId ? `org:${orgId.toLowerCase()}` : ip;
     },
     handler: (_req: Request, res: Response): void => {

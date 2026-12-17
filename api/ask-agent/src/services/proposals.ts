@@ -251,6 +251,8 @@ export interface OrgSettingsProposal extends ProposalBase {
    * there is no baseline for the confirm handler to re-read against.
    */
   unreadableFields: string[];
+  /** Why each of {@link unreadableFields} could not be read (our fixed wording, with the permission it needs). */
+  unreadableReasons: Record<string, string>;
 }
 
 // -- REMEDIATION proposals ----------------------------------------------------

@@ -82,7 +82,9 @@ describe('GET /config', () => {
   it('reports service feature flags and the deployTarget default', () => {
     const res = invoke();
     expect(res.status).toBe(200);
-    expect(res.body.data.serviceFeatures).toEqual({ billing: true, compliance: false, email: false, oauth: true });
+    // No `compliance`: the compliance service always runs, and platform's
+    // COMPLIANCE_ENABLED only gates its own registration-time check.
+    expect(res.body.data.serviceFeatures).toEqual({ billing: true, email: false, oauth: true });
     expect(res.body.data.deployTarget).toBe('local');
     expect(res.body.data.supportAlias).toBe('support@pb.example');
     expect(res.body.data.supportAliases).toEqual(['support@pb.example', 'help@pb.example']);

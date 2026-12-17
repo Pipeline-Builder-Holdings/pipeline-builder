@@ -139,12 +139,12 @@ jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipe
 }));
 
 jest.unstable_mockModule('@pipeline-builder/pipeline-core', () => stubModule('@pipeline-builder/pipeline-core', { CoreConstants: { SSE_STREAM_TIMEOUT_MS: 300000 } }));
-jest.unstable_mockModule('../src/services/docs-index.js', () => ({ getDocsIndex: jest.fn(async () => ({ search: () => [], size: 1 })) }));
+jest.unstable_mockModule('../src/services/docs-index.js', () => ({ getDocsIndex: jest.fn(async () => ({ search: () => [], size: 1 })), OPERATOR_DOCS: new Set<string>() }));
 jest.unstable_mockModule('../src/services/model.js', () => ({ ASK_MAX_AGENT_STEPS: 6, ASK_MAX_OUTPUT_TOKENS: 2048, ASK_MAX_TURN_GENERATIONS: 2, ASK_TEMPERATURE: 0.2 }));
 const buildAgentTools = jest.fn((_deps: Record<string, unknown>) => ({}));
 /** The tools the caller is not offered (agent-tools' own suite covers the decision). */
-const hiddenToolNames = jest.fn<(deps: unknown) => string[]>(() => []);
-jest.unstable_mockModule('../src/services/agent-tools.js', () => ({ buildAgentTools, hiddenToolNames }));
+const hiddenTools = jest.fn<(deps: unknown) => Array<{ name: string; needs: string }>>(() => []);
+jest.unstable_mockModule('../src/services/agent-tools.js', () => ({ buildAgentTools, hiddenTools }));
 const stubClient = () => ({ get: jest.fn<AnyFn>(), post: jest.fn<AnyFn>() });
 const pipelineClient = jest.fn((..._args: unknown[]) => stubClient());
 const pluginClient = jest.fn((..._args: unknown[]) => stubClient());
@@ -327,7 +327,7 @@ describe('POST /ask-agent/agent/stream', () => {
           proposals: ['pipeline'],
           // The RESOLVED provider/model (+ whose key, prompt version), and the
           // turn's aiCalls slot as it settled.
-          ai: expect.objectContaining({ provider: 'anthropic', model: 'claude-sonnet-5-5', keySource: 'platform', promptVersion: 'ask-agent@5' }),
+          ai: expect.objectContaining({ provider: 'anthropic', model: 'claude-sonnet-5-5', keySource: 'platform', promptVersion: 'ask-agent@6' }),
           quota: expect.objectContaining({ type: 'aiCalls', slot: 'kept' }),
         }),
       }),
@@ -980,7 +980,7 @@ describe('POST /ask-agent/agent/stream — caller profile, page context and unav
   afterEach(() => { platformClient.mockImplementation(() => stubClient()); });
 
   it('builds the profile from the VERIFIED token and platform /config, and hands it (and a billing client on the user token) to the tools', async () => {
-    configReply({ billing: false, compliance: true });
+    configReply({ billing: false });
     streamParts = turn(...text('ok'));
     await handler(withUser({ query: 'what can I do?' }, { ...USER, role: 'admin', tier: 'team', parentOrganizationId: 'parent-1' }), mockRes());
     expect(depsOf().profile).toEqual({
@@ -990,10 +990,8 @@ describe('POST /ask-agent/agent/stream — caller profile, page context and unav
       permissions: ['pipelines:read', 'plugins:read'],
       isSuperAdmin: false,
       parentOrgId: 'parent-1',
-      askEnabled: true,
-      platformModelEnabled: true,
+      servicesKnown: true,
       billingEnabled: false,
-      complianceEnabled: true,
       // /config said nothing about email: unknown, never off.
       emailEnabled: null,
     });
@@ -1021,12 +1019,27 @@ describe('POST /ask-agent/agent/stream — caller profile, page context and unav
     expect(b[1]!.content).toContain('Permissions: every permission (superadmin).');
   });
 
-  it('names the tools hiddenToolNames says this caller is not offered, decided from THIS turn\'s deps', async () => {
-    hiddenToolNames.mockReturnValueOnce(['recent_changes', 'usage_spend']);
+  it('names the tools hiddenTools says this caller is not offered, with what each needs, decided from THIS turn\'s deps', async () => {
+    hiddenTools.mockReturnValueOnce([{ name: 'recent_changes', needs: 'permission audit:read' }, { name: 'usage_spend', needs: 'permission billing:read' }]);
     streamParts = turn(...text('ok'));
     await handler(withUser({ query: 'q' }), mockRes());
-    expect(hiddenToolNames).toHaveBeenCalledWith(depsOf());
-    expect(systemOf()[1]!.content).toContain('Tools not offered to this user (a permission, plan feature or service above is missing): recent_changes, usage_spend.');
+    expect(hiddenTools).toHaveBeenCalledWith(depsOf());
+    expect(systemOf()[1]!.content).toContain('Tools not offered to this user, each with what it needs: recent_changes (needs permission audit:read), usage_spend (needs permission billing:read).');
+  });
+
+  it('the static prompt says what Ask cannot read, and where the user can see it instead', async () => {
+    streamParts = turn(...text('ok'));
+    await handler(withUser({ query: 'q' }), mockRes());
+    const prompt = String(systemOf()[0]!.content);
+    expect(prompt).toContain('Ask cannot read registry images, support cases, SSO/IdP configuration, or who the members are.');
+    for (const page of ['/dashboard/registry', '/dashboard/support', '/dashboard/settings/sso', '/dashboard/members']) expect(prompt).toContain(page);
+  });
+
+  it('the static prompt names every kind a read can report unavailable with, signed_out included', async () => {
+    streamParts = turn(...text('ok'));
+    await handler(withUser({ query: 'q' }), mockRes());
+    const prompt = String(systemOf()[0]!.content);
+    for (const kind of ['forbidden', 'plan', 'disabled', 'signed_out', 'rate_limited', 'not_found', 'unreachable', 'error']) expect([kind, prompt.includes(`\`${kind}\``)]).toEqual([kind, true]);
   });
 
   it('carries no personal data into the model\'s context', async () => {

@@ -47,6 +47,11 @@ describe('settleRead', () => {
     expect(r).toMatchObject({ ok: false, unavailable: { kind: 'disabled' } });
   });
 
+  it('401 → signed_out (the caller\'s session was rejected), never forbidden', async () => {
+    const r = await fail(new DownstreamError('GET /x -> 401', 401));
+    expect(r).toMatchObject({ ok: false, unavailable: { kind: 'signed_out', message: expect.stringMatching(/sign in again/) } });
+  });
+
   it('404 → not_found', async () => {
     const r = await fail(new DownstreamError('GET /plugins/p -> 404', 404));
     expect(r).toMatchObject({ ok: false, unavailable: { kind: 'not_found' } });

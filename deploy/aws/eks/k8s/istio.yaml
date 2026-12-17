@@ -715,10 +715,6 @@ spec:
               # NetworkPolicy for it, but without this principal ztunnel still
               # RESETS the connection and every purchaser is told to "try again".
               - cluster.local/ns/pipeline-builder/sa/frontend
-              # Ask's usage_spend tool reads the caller's own usage and spend
-              # (GET /billing/usage) on the caller's forwarded token.
-              # allow-peers-from-ask-agent opens the NetworkPolicy for it.
-              - cluster.local/ns/pipeline-builder/sa/ask-agent
       to:
         - operation:
             ports: ["3000"]
@@ -1050,7 +1046,8 @@ spec:
         - operation:
             ports: ["3000"]
 ---
-# ask-agent -> ops-center (diagnose_notifications reads the alert destinations; the caller's forwarded token). The Service
+# ask-agent -> ops-center (diagnose_notifications reads the alert destinations; list_org_alerts reads the caller's
+# org's active alerts; the caller's forwarded token). The Service
 # is waypoint-attached, so in normal operation this traffic arrives as
 # sa/pb-waypoint and the waypoint's own rules (istio-internal-routes.yaml) judge
 # ask-agent; this policy keeps Ask working on the documented waypoint rollback
@@ -1064,6 +1061,29 @@ spec:
   selector:
     matchLabels:
       app: ops-center
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/pipeline-builder/sa/ask-agent
+      to:
+        - operation:
+            ports: ["3000"]
+---
+# ask-agent -> billing (usage_spend reads the caller's own usage, spend and
+# invoices; explain_capability reads a plan's quoted price; the caller's forwarded
+# token). allow-peers-from-ask-agent opens the NetworkPolicy for it. Additive;
+# unions with billing-allow.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: billing-allow-ask-agent
+  namespace: pipeline-builder
+spec:
+  selector:
+    matchLabels:
+      app: billing
   action: ALLOW
   rules:
     - from:

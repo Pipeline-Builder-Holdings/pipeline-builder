@@ -37,7 +37,7 @@ import { config, SERVICE_NAME } from '../config.js';
 import { AskFeedbackSchema, AskHowToBodySchema, type AskFeedback, type AskFeedbackKind } from '../request-schema.js';
 import { recordAi, recordAiTokens, recordAskFeedback, recordAskFeedbackReason, recordHelpSearchMiss, recordRetrieval, recordTtft, recordTurnIncomplete, type AiMetricLabels, type TurnIncomplete } from '../services/ai-metrics.js';
 import { askQuestionRateLimit } from '../services/ask-rate-limit.js';
-import { getDocsIndex } from '../services/docs-index.js';
+import { getDocsIndex, OPERATOR_DOCS } from '../services/docs-index.js';
 import { askModelAvailability, failureOutcome, resolveAskModel } from '../services/model-window.js';
 import { ASK_MAX_OUTPUT_TOKENS, ASK_TEMPERATURE } from '../services/model.js';
 
@@ -246,7 +246,8 @@ function answerHowTo(quotaService: QuotaService, streamed: boolean) {
       aiSlot = slot;
       ctx.log('INFO', 'Ask how-to requested', { streamed, queryLength: query.length, model: selection.modelId, waived: slot.waived });
       const index = await getDocsIndex();
-      const plan = planHowTo({ query, index, history });
+      // Operator-only docs ground a superadmin's answer only.
+      const plan = planHowTo({ query, index, history, excludeDocs: req.user?.isSuperAdmin === true ? undefined : OPERATOR_DOCS });
       recordRetrieval(route, plan.sources.length);
       const signal = sink.open();
       // The request is sent below: the slot is spent from here on.

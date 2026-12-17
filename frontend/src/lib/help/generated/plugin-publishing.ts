@@ -1,6 +1,6 @@
 // GENERATED FROM docs/plugin-publishing.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: e527229d1646c732becb126b62cd8e4f378930c72a2ce606952b76f3e0d52715
+// SOURCE-SHA256: b1463f6ee43c18ec6b7955649315b81a85df21b758bf5f91600e1050a8b777dc
 // SPDX-License-Identifier: Apache-2.0
 import { Store } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -1465,7 +1465,7 @@ export const pluginPublishingTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "When a version is stale. A version's clock starts at the latest of: when it was created, when it was last used, and when someone last pressed Keep (or restored it). It is stale staleAfterDays after that. \"Used\" means a POST /plugins/lookup resolved it, which is what every synth and every pipeline save does; the stamp is written at most once an hour per version. Registry pulls are not counted: the registry serves images by digest with no per-pull record here, and a deployed pipeline's version is protected anyway (see below)."
+          "content": "When a version is stale. A version's clock starts at the latest of: when it was created, when it was last used, and when someone last pressed Keep (or restored it). It is stale staleAfterDays after that. \"Used\" means synth's POST /plugins/lookup resolved it for a pipeline your organization owns (the lookup carries that pipeline's step context); an editor preview lookup with no context is not a use; the stamp is written at most once an hour per version. Registry pulls are not counted: the registry serves images by digest with no per-pull record here, and a deployed pipeline's version is protected anyway (see below)."
         },
         {
           "type": "text",

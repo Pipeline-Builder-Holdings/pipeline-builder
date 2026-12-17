@@ -1,8 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { AskPageContext } from '@pipeline-builder/api-core/ai-catalog';
-import type { AskPageContextBody } from '@/lib/api/domains/ask';
+import type { AskPageContext, AskPageContextBody } from '@pipeline-builder/api-core/ai-catalog';
 
 /** What the service accepts as an entity id (zod `uuid()`): an RFC 4122/9562 UUID. */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -14,6 +13,13 @@ interface AskRoute {
   readonly idParam?: string;
   /** `?tab=` values that are a context of their own. */
   readonly tabs?: Readonly<Record<string, AskPageContext>>;
+  /** `?section=` values that are a context of their own, whichever tab carries them (they win over `tabs`). */
+  readonly sections?: Readonly<Record<string, AskPageContext>>;
+  /**
+   * A query param naming the ONE entity the page shows (a UUID only), and the
+   * context that entity is: the publisher page's `?pluginId=` shows one plugin.
+   */
+  readonly entity?: { readonly query: string; readonly page: AskPageContext };
 }
 
 /**
@@ -25,14 +31,28 @@ export const ASK_ROUTES = {
   '/dashboard/pipelines': { page: 'pipeline' },
   '/dashboard/pipelines/[id]': { page: 'pipeline', idParam: 'id' },
   '/dashboard/executions': { page: 'pipeline-run' },
-  // The Installs tab is installs, not the plugin catalog.
-  '/dashboard/plugins': { page: 'plugin', tabs: { installs: 'installs' } },
+  // The Installs tab and the install-approvals section are installs, not the
+  // plugin catalog; the Builds tab is the org's plugin builds.
+  '/dashboard/plugins': { page: 'plugin', tabs: { installs: 'installs', builds: 'plugin-build' }, sections: { approvals: 'installs' } },
   '/dashboard/templates': { page: 'template' },
   '/dashboard/compliance': { page: 'compliance' },
   '/dashboard/settings': { page: 'settings' },
   '/dashboard/settings/sso': { page: 'settings' },
   '/dashboard/settings/incident-reporting': { page: 'settings' },
   '/dashboard/usage': { page: 'billing' },
+  '/dashboard/toolchain': { page: 'toolchain' },
+  '/dashboard/audit': { page: 'audit' },
+  '/dashboard/observability/audit-activity': { page: 'audit' },
+  '/dashboard/reports': { page: 'reports' },
+  '/dashboard/build-queue': { page: 'plugin-build' },
+  '/dashboard/triage': { page: 'plugin-build' },
+  '/dashboard/notifications': { page: 'notifications' },
+  '/dashboard/observability/alerts': { page: 'notifications' },
+  '/dashboard/observability/alert-destinations': { page: 'notifications' },
+  // `?pluginId=` opens the publish form of one plugin.
+  '/dashboard/publisher': { page: 'publisher', entity: { query: 'pluginId', page: 'plugin' } },
+  '/dashboard/deployments': { page: 'deployments' },
+  '/dashboard/runners': { page: 'deployments' },
 } as const satisfies Record<`/dashboard/${string}`, AskRoute>;
 
 type Query = Readonly<Record<string, string | string[] | undefined>>;
@@ -51,8 +71,12 @@ const first = (v: string | string[] | undefined): string | undefined => (Array.i
 export function askPageContext(pathname: string, query: Query): AskPageContextBody | undefined {
   const route: AskRoute | undefined = Object.hasOwn(ASK_ROUTES, pathname) ? ASK_ROUTES[pathname as keyof typeof ASK_ROUTES] : undefined;
   if (!route) return undefined;
-  const tab = first(query.tab);
-  const page = tab && route.tabs && Object.hasOwn(route.tabs, tab) ? route.tabs[tab] ?? route.page : route.page;
+  const valueIn = (table: Readonly<Record<string, AskPageContext>> | undefined, key: string | undefined): AskPageContext | undefined =>
+    (table && key && Object.hasOwn(table, key) ? table[key] : undefined);
+  const page = valueIn(route.sections, first(query.section)) ?? valueIn(route.tabs, first(query.tab)) ?? route.page;
   const id = route.idParam ? first(query[route.idParam]) : undefined;
-  return id && UUID.test(id) ? { page, entityId: id } : { page };
+  if (id && UUID.test(id)) return { page, entityId: id };
+  const entityId = route.entity ? first(query[route.entity.query]) : undefined;
+  if (route.entity && entityId && UUID.test(entityId)) return { page: route.entity.page, entityId };
+  return { page };
 }

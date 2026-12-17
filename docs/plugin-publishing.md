@@ -670,7 +670,7 @@ Old versions nobody uses still take storage and clutter the version list. **Auto
 | Mode (`pluginRetention.autoTidy`) | `off`, `notify` (warn only, nothing changes), `on` (warn, then deactivate, then delete) | `notify` |
 | Stale after (`pluginRetention.staleAfterDays`) | days without use, 30 or more | 90 |
 
-**When a version is stale.** A version's clock starts at the latest of: when it was created, when it was last **used**, and when someone last pressed **Keep** (or restored it). It is stale `staleAfterDays` after that. "Used" means a `POST /plugins/lookup` resolved it, which is what every synth and every pipeline save does; the stamp is written at most once an hour per version. Registry pulls are not counted: the registry serves images by digest with no per-pull record here, and a deployed pipeline's version is protected anyway (see below).
+**When a version is stale.** A version's clock starts at the latest of: when it was created, when it was last **used**, and when someone last pressed **Keep** (or restored it). It is stale `staleAfterDays` after that. "Used" means synth's `POST /plugins/lookup` resolved it for a pipeline your organization owns (the lookup carries that pipeline's step context); an editor preview lookup with no context is not a use; the stamp is written at most once an hour per version. Registry pulls are not counted: the registry serves images by digest with no per-pull record here, and a deployed pipeline's version is protected anyway (see below).
 
 **Which versions it never touches.** A version is left alone, and the preview says why, when it is:
 

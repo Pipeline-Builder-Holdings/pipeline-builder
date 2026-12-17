@@ -31,6 +31,8 @@
  */
 
 import { jest } from '@jest/globals';
+import { DENIALS } from '../types/denials.js';
+import type { Permission } from '../types/permissions.js';
 
 /** Minimal Express-ish shapes the gate/response stubs below touch. */
 type MockRes = { status: (n: number) => { json: (b: unknown) => unknown } };
@@ -119,7 +121,13 @@ export function mockPermissionGate(options: {
 } = {}) {
   const { mode = 'some', allowService = false, onAnonymous = 'pass', shape = 'message' } = options;
   const joiner = mode === 'some' ? ' or ' : ' and ';
-  const deny = (msg: string) => (shape === 'error' ? { error: msg } : { success: false, message: msg });
+  // The real gate's wording and details (api-core DENIALS): any-of names every
+  // permission, all-of only the missing ones.
+  const deny = (missing: Permission[]) => {
+    const message = DENIALS.permission.message(missing, mode === 'some' ? 'or' : 'and');
+    const details = DENIALS.permission.details(missing);
+    return shape === 'error' ? { error: message, details } : { success: false, message, details };
+  };
   return (...permissions: string[]) => {
     const gate = (req: { user?: { isSuperAdmin?: boolean; permissions?: string[]; sub?: string } }, res: MockRes, next: Next): unknown => {
       const user = req?.user;
@@ -129,7 +137,8 @@ export function mockPermissionGate(options: {
       const held = Array.isArray(user.permissions) ? user.permissions : [];
       const ok = mode === 'some' ? permissions.some((p) => held.includes(p)) : permissions.every((p) => held.includes(p));
       if (ok) return next();
-      return res.status(403).json(deny(`Missing required permission: ${permissions.join(joiner)}`));
+      const missing = (mode === 'some' ? permissions : permissions.filter((p) => !held.includes(p))) as Permission[];
+      return res.status(403).json(deny(missing));
     };
     // Tags let a wiring suite locate the gate layer in a router stack and assert
     // which flavour was mounted.

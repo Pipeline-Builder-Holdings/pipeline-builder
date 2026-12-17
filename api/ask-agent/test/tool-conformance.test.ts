@@ -15,8 +15,11 @@
  *        under the model-result cap with large fixtures;
  *  - R2  it never throws when a client refuses (403/404/429/500/unreachable),
  *        and says so as a structured `unavailable`;
- *  - R3  a record is never passed through (canary fields stay out) and a
- *        code-built secret never reaches the model's copy (`toModelOutput`).
+ *  - R3  a record is never passed through (canary fields, planted at the top
+ *        and inside every nested object, stay out) and a code-built secret
+ *        never reaches the model's copy (`toModelOutput`);
+ *  - R6  its declared scope holds: served another tenant's rows, a tool
+ *        scoped `own-org` / `own-and-parent` puts none of them in its result.
  *
  * The tools that predate the rules may be listed below as EXCEPTIONS, each with
  * its reason; a new tool may not (the last test holds that).
@@ -28,7 +31,10 @@ import { fileURLToPath } from 'node:url';
 import { jest, describe, it, expect } from '@jest/globals';
 import { ALL_FEATURE_FLAGS, ASK_TOOLS, askTool, isValidPermission } from '@pipeline-builder/api-core';
 
-import { aiCoreWithIdentityTool, CANARY, harnessDeps, recordingClients, routeMatches, sampleInputs, SECRET, universalReply, type Answer, type RecordedCall, type Route, type ToolEntry } from './helpers/tool-harness.js';
+import {
+  aiCoreWithIdentityTool, CANARY, EXTRA_INPUT_TOOLS, FOREIGN_CANARY, FOREIGN_ORG, harnessDeps, recordingClients, routeMatches, sampleInputs, SECRET, universalReply,
+  type Answer, type RecordedCall, type Route, type ToolEntry,
+} from './helpers/tool-harness.js';
 
 jest.unstable_mockModule('@pipeline-builder/ai-core', aiCoreWithIdentityTool);
 
@@ -73,7 +79,7 @@ const NON_WRITING_POSTS: Readonly<Record<string, string>> = {
   'pipeline POST /pipeline-templates/:id/instantiate': 'renders a template into a pipeline DRAFT; saves nothing',
 };
 
-type Check = 'description' | 'calls' | 'throws' | 'unavailable' | 'passthrough' | 'secret' | 'size';
+type Check = 'description' | 'calls' | 'throws' | 'unavailable' | 'passthrough' | 'secret' | 'size' | 'scope';
 
 /** Pre-rule tools excused from a check, with why. Never a new tool (see the last test). */
 const DRAFT_SIZE = 'pre-rule: a draft is returned whole so the card can render and apply it; the 32k model-result cap is its backstop';
@@ -100,6 +106,8 @@ const EXCEPTIONS: Readonly<Record<Check, Readonly<Record<string, string>>>> = {
     propose_plugin: DRAFT_SECRET,
     propose_pipeline_from_template: DRAFT_SECRET,
   },
+  // Tenancy: no exception may ever be added here.
+  scope: {},
   size: {
     inspect_pipeline: 'pre-rule: the whole pipeline document (see passthrough); the 32k model-result cap is its backstop',
     check_compliance: 'pre-rule: returns the checked draft beside the verdict; the 32k model-result cap is its backstop',
@@ -139,6 +147,12 @@ const excused = (check: Check, name: string) => Object.hasOwn(EXCEPTIONS[check],
 const names = (runs: Run[]) => [...new Set(runs.map((r) => r.name))].sort();
 
 const ok = await runAll(async () => universalReply(3, 50));
+/**
+ * Every peer answers with ANOTHER tenant's rows (what an RLS-bypassing
+ * superadmin read can return) — except the public catalog (`/public/*`), whose
+ * listings belong to their publishers' orgs by design (scope `catalog` data).
+ */
+const foreign = await runAll(async (call) => (call.path.startsWith('/public/') ? universalReply(3, 50) : universalReply(3, 50, FOREIGN_ORG)));
 const big = await runAll(async () => universalReply(400, 4000));
 const FAILURES: Array<[string, () => unknown]> = [
   ['403', () => new DownstreamError('GET /x -> 403', 403, 'INSUFFICIENT_PERMISSIONS', { permission: 'audit:read' })],
@@ -173,6 +187,10 @@ const VIOLATIONS: Readonly<Record<Check, () => Array<[string, string]>>> = {
   // `email` can legitimately label something else, e.g. the email switch).
   passthrough: () => ok.filter((r) => !r.threw && JSON.stringify(r.output ?? null).includes(CANARY)).map((r) => [r.name, 'a canary value']),
   secret: () => [...ok, ...big].filter((r) => !r.threw && r.modelText?.includes(SECRET)).map((r) => [r.name, 'the code-built secret']),
+  scope: () => foreign
+    .filter((r) => ['own-org', 'own-and-parent'].includes(TOOL_META[r.name]?.scope ?? ''))
+    .filter((r) => !r.threw && JSON.stringify(r.output ?? null).includes(FOREIGN_CANARY))
+    .map((r) => [r.name, `another organization's row (${TOOL_META[r.name]!.scope})`]),
 };
 
 /** `check`'s violators no exception excuses, one line per tool. */
@@ -193,8 +211,12 @@ describe('every tool is declared (R5)', () => {
       expect([name, ['own-org', 'own-and-parent', 'catalog', 'none'].includes(meta.scope)]).toEqual([name, true]);
       if (meta.requires?.permission) expect([name, isValidPermission(meta.requires.permission)]).toEqual([name, true]);
       if (meta.requires?.feature) expect([name, (ALL_FEATURE_FLAGS as readonly string[]).includes(meta.requires.feature)]).toEqual([name, true]);
-      if (meta.requires?.service) expect([name, ['billing', 'compliance'].includes(meta.requires.service)]).toEqual([name, true]);
+      if (meta.requires?.service) expect([name, ['billing'].includes(meta.requires.service)]).toEqual([name, true]);
     }
+  });
+
+  it('every tool the harness runs an extra input for exists', () => {
+    for (const name of EXTRA_INPUT_TOOLS) expect([name, all.includes(name)]).toEqual([name, true]);
   });
 
   it('api-core ASK_TOOLS (the panel\'s and the metrics\' list) names exactly the tools built', () => {
@@ -209,20 +231,25 @@ describe('every tool is declared (R5)', () => {
     const problems: string[] = [];
     for (const name of all) {
       if (askTool(name)?.role === 'propose') continue; // drafts are offered without the apply permission, by design
-      const calls = ok.filter((r) => r.name === name).flatMap((r) => r.calls);
+      const runs = ok.filter((r) => r.name === name);
+      const calls = runs.flatMap((r) => r.calls);
       if (calls.length === 0) continue;
+      // A tool that answers some inputs without any forwarded read (explain_capability:
+      // only its plan topic reads billing's preview, a leg that reports for itself)
+      // is useful without that leg's gate, so it need not declare it.
+      const someRunReadsNothing = runs.some((r) => r.calls.length === 0);
       const routes = calls.map(routeOf).filter((r): r is Route => r !== undefined);
       const permsOf = (r: Route) => new Set((r.permissions ?? []).flatMap((g) => g.permissions));
       const common = routes.map(permsOf).reduce((a, b) => new Set([...a].filter((p) => b.has(p))));
       const commonFeatures = routes.map((r) => new Set(r.features ?? [])).reduce((a, b) => new Set([...a].filter((f) => b.has(f))));
       const declared = TOOL_META[name]?.requires;
-      if (common.size > 0 && !(declared?.permission && common.has(declared.permission))) {
+      if (!someRunReadsNothing && common.size > 0 && !(declared?.permission && common.has(declared.permission))) {
         problems.push(`${name}: every route requires one of [${[...common].join(', ')}] — declare it`);
       }
       if (declared?.permission && !routes.some((r) => permsOf(r).has(declared.permission!))) {
         problems.push(`${name}: declares ${declared.permission}, which no route it calls requires`);
       }
-      if (commonFeatures.size > 0 && !(declared?.feature && commonFeatures.has(declared.feature))) {
+      if (!someRunReadsNothing && commonFeatures.size > 0 && !(declared?.feature && commonFeatures.has(declared.feature))) {
         problems.push(`${name}: every route requires plan feature [${[...commonFeatures].join(', ')}] — declare it`);
       }
     }
@@ -266,6 +293,16 @@ describe('every tool shapes what it returns (R3)', () => {
 
   it('the model\'s copy never carries the code-built secret', () => {
     expect(unexcused('secret')).toEqual([]);
+  });
+});
+
+describe('every tool keeps to its declared scope (R6)', () => {
+  it('served another organization\'s rows, an own-org / own-and-parent tool returns none of them', () => {
+    expect(unexcused('scope')).toEqual([]);
+  });
+
+  it('no exception is ever granted for scope: it is tenancy', () => {
+    expect(EXCEPTIONS.scope).toEqual({});
   });
 });
 

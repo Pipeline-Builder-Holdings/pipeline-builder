@@ -22,9 +22,11 @@
  *    values are read.
  *  - A failed leg is a structured `unavailable` (`settleRead`), never a throw;
  *    at most three forwarded calls per tool, in parallel where independent.
- *  - Scope: the caller's org and its parent org's rows, plus the public
- *    catalog (where the platform's plugins are listed). Rows outside it are
- *    dropped even when a platform caller's token could read them.
+ *  - Scope: the caller's org and its parent org's rows, the public catalog
+ *    (where the platform's plugins are listed), and the system org's managed
+ *    toolchain plugins (`/plugins/find` answers those through the toolchain
+ *    resolver). Anything else is dropped — defence in depth: the plugin
+ *    service already scopes every read to the caller's org.
  */
 
 import { tool } from '@pipeline-builder/ai-core';
@@ -36,16 +38,18 @@ import { z } from 'zod';
 
 import type { AgentToolDeps, ToolMeta } from '../tool-deps.js';
 import { ResourceId } from '../tool-deps.js';
-import { asArray, asRecord, asUntrusted, CATALOG_PAGE, ListFilter, listPage, listQuery, settleRead, unwrap } from '../tool-helpers.js';
+import { asArray, asRecord, asUntrusted, ListFilter, listPage, listQuery, settleRead, unwrap } from '../tool-helpers.js';
 import type { Unavailable } from '../tool-helpers.js';
 import {
-  CAP, catalogCandidates, catalogVersion, compareVersions, LINK, listingOf, MAX, OUT_OF_SCOPE, OWNER_ORDER, ownerOf, pluginLink,
+  catalogCandidates, catalogInScope, catalogItems, catalogVersion, listingOf, MAX, OUT_OF_SCOPE, OWNER_ORDER, pluginLink, pluginScope,
   publisherOf, resolveWarnings, sameIdentity, SECURITY_ELSEWHERE, shapeCatalogDetail, shapeCatalogRow, shapeListRow, shapePluginDetail,
   shapeUsedBy, SPARSE_FIELDS, UNTRUSTED, usagePath, versionCounts,
 } from './plugins/shape.js';
-import type { Owner, UsageIdentity } from './plugins/shape.js';
+import type { UsageIdentity } from './plugins/shape.js';
 import { explainStep, stepConfigOf, stepSummary } from './plugins/step-plan.js';
 import { diffVersions, pickPair, usedByPair } from './plugins/version-diff.js';
+import { CAP, compareVersions, LINK, MAX_ROWS, ownerOf } from './shapes.js';
+import type { Owner } from './shapes.js';
 
 // -----------------------------------------------------------------------------
 // Inputs
@@ -83,7 +87,7 @@ export function pluginTools(deps: AgentToolDeps): ToolSet {
   const usageOf = (identity: UsageIdentity) => settleRead(async () => plugin.get(usagePath(identity)));
 
   /** Exact-name catalog candidates (for a name that resolved to nothing in the org). */
-  const catalogSearch = (name: string) => settleRead(async () => plugin.get(`/public/plugins?q=${enc(name)}&limit=${CATALOG_PAGE}`));
+  const catalogSearch = (name: string) => settleRead(async () => plugin.get(`/public/plugins?q=${enc(name)}&limit=${MAX_ROWS}`));
 
   /**
    * Usage under the RESOLVED identity. Read in parallel under the requested
@@ -98,7 +102,7 @@ export function pluginTools(deps: AgentToolDeps): ToolSet {
     list_plugins: tool({
       description: 'List the plugins this organization can use: its own (and its parent org\'s), each with its versions and '
         + 'lifecycle label (production, experimental, deprecated, yanked, inactive), plus matching listings from the public '
-        + `catalog, where the platform's plugins are (publisher, latest version, maintained or not). At most ${CATALOG_PAGE} of each. `
+        + `catalog, where the platform's plugins are (publisher, latest version, maintained or not). At most ${MAX_ROWS} of each. `
         + 'Pass search (part of a name) or category to narrow. Use inspect_plugin for one plugin\'s commands and configuration. Read-only.',
       inputSchema: z.object({
         search: ListFilter.describe('Part of a plugin name'),
@@ -107,12 +111,13 @@ export function pluginTools(deps: AgentToolDeps): ToolSet {
       execute: async ({ search, category }) => {
         const [own, catalog] = await Promise.all([
           settleRead(async () => listPage(await plugin.get(
-            `/plugins?limit=${CATALOG_PAGE * MAX.listVersions}&fields=${SPARSE_FIELDS.listRow.join(',')}${listQuery({ name: search, category })}`,
+            `/plugins?limit=${MAX_ROWS * MAX.listVersions}&fields=${SPARSE_FIELDS.listRow.join(',')}${listQuery({ name: search, category })}`,
           ), 'plugins')),
-          settleRead(async () => plugin.get(`/public/plugins?limit=${CATALOG_PAGE}${listQuery({ q: search, category })}`)),
+          settleRead(async () => plugin.get(`/public/plugins?limit=${MAX_ROWS}${listQuery({ q: search, category })}`)),
         ]);
 
         let plugins: unknown;
+        let pluginsHasMore = false;
         if (own.ok) {
           // One entry per plugin (owner + name), newest version first.
           const groups = new Map<string, { owner: Owner | undefined; rows: Record<string, unknown>[] }>();
@@ -124,16 +129,18 @@ export function pluginTools(deps: AgentToolDeps): ToolSet {
             g.rows.push(r);
             groups.set(key, g);
           }
-          plugins = [...groups.values()].slice(0, CATALOG_PAGE).map(({ owner, rows }) => shapeListRow(owner, rows));
+          plugins = [...groups.values()].slice(0, MAX_ROWS).map(({ owner, rows }) => shapeListRow(owner, rows));
+          // More than shown: the route had more rows, or its rows held more plugins than one page.
+          pluginsHasMore = own.value.hasMore || groups.size > MAX_ROWS;
         } else {
           plugins = { unavailable: own.unavailable };
         }
 
         return {
           plugins,
-          ...(own.ok && own.value.hasMore ? { pluginsHasMore: true } : {}),
+          ...(pluginsHasMore ? { pluginsHasMore: true } : {}),
           catalog: catalog.ok
-            ? asArray(asRecord(unwrap(catalog.value)).items).map(asRecord).slice(0, CATALOG_PAGE).map(shapeCatalogRow)
+            ? catalogItems(catalog.value, deps).slice(0, MAX_ROWS).map(shapeCatalogRow)
             : { unavailable: catalog.unavailable },
           untrusted: UNTRUSTED,
         };
@@ -157,13 +164,13 @@ export function pluginTools(deps: AgentToolDeps): ToolSet {
           const rec = await settleRead(async () => plugin.get(`/plugins/${enc(id)}`));
           if (!rec.ok) return { id, unavailable: rec.unavailable };
           const row = asRecord(asRecord(unwrap(rec.value)).plugin ?? unwrap(rec.value));
-          const owner = ownerOf(row.orgId, deps);
+          const owner = ownerOf(row.orgId, deps, pluginScope(row.name));
           if (owner === null) return { id, unavailable: OUT_OF_SCOPE };
           const identity = typeof row.name === 'string' ? { name: row.name, publisher: publisherOf(row) } : null;
           const usage = identity ? await usageOf(identity) : null;
           return {
             plugin: shapePluginDetail(row, owner),
-            usedBy: !identity || !usage ? null : usage.ok ? shapeUsedBy(usage.value, identity) : { unavailable: usage.unavailable },
+            usedBy: !identity || !usage ? null : usage.ok ? shapeUsedBy(usage.value, identity, deps) : { unavailable: usage.unavailable },
             security: SECURITY_ELSEWHERE,
             untrusted: UNTRUSTED,
           };
@@ -189,8 +196,9 @@ export function pluginTools(deps: AgentToolDeps): ToolSet {
           const body = asRecord(unwrap(found.value));
           const row = asRecord(body.plugin);
           const resolved: UsageIdentity = { name: typeof row.name === 'string' ? row.name : name, publisher: publisherOf(row) };
-          // A listing is catalog scope; an org row must be in the caller's scope.
-          const owner = resolved.publisher ? undefined : ownerOf(row.orgId, deps);
+          // A listing carries no org (catalog scope); an org row must be in the
+          // caller's scope (a managed toolchain plugin answers from the system org's rows).
+          const owner = ownerOf(row.orgId, deps, pluginScope(row.name));
           if (owner === null) return { name, unavailable: OUT_OF_SCOPE };
           const toolchain = asRecord(body.toolchain);
           const used = await usageFor(resolved, requested, usage);
@@ -198,7 +206,7 @@ export function pluginTools(deps: AgentToolDeps): ToolSet {
             plugin: shapePluginDetail(row, owner),
             resolveWarnings: resolveWarnings(body.warnings),
             ...(toolchain.releaseVersion ? { toolchainRelease: toolchain.releaseVersion } : {}),
-            usedBy: used.ok ? shapeUsedBy(used.value, resolved) : { unavailable: used.unavailable },
+            usedBy: used.ok ? shapeUsedBy(used.value, resolved, deps) : { unavailable: used.unavailable },
             security: SECURITY_ELSEWHERE,
             untrusted: UNTRUSTED,
           };
@@ -209,6 +217,7 @@ export function pluginTools(deps: AgentToolDeps): ToolSet {
         if (publisher) {
           const cat = await settleRead(async () => plugin.get(`/public/plugins/${enc(publisher)}/${enc(name)}`));
           if (!cat.ok) return { name, publisher, unavailable: found.unavailable, catalog: { unavailable: cat.unavailable } };
+          if (!catalogInScope(listingOf(cat.value), deps)) return { name, publisher, unavailable: OUT_OF_SCOPE };
           const catalog = shapeCatalogDetail(cat.value);
           return {
             installed: false,
@@ -223,7 +232,7 @@ export function pluginTools(deps: AgentToolDeps): ToolSet {
         return {
           name,
           unavailable: found.unavailable,
-          catalogMatches: search.ok ? catalogCandidates(search.value, name) : { unavailable: search.unavailable },
+          catalogMatches: search.ok ? catalogCandidates(search.value, name, deps) : { unavailable: search.unavailable },
           hint: 'If a catalog listing matches, call inspect_plugin again with its publisher to read its configuration.',
         };
       },
@@ -232,8 +241,9 @@ export function pluginTools(deps: AgentToolDeps): ToolSet {
     compare_plugin_versions: tool({
       description: 'Compare two versions of one plugin: per-field changes (commands and Dockerfile as +/- lines, env defaults, '
         + 'secret names, required metadata/vars, egress, timeout, lifecycle) and how many of the org\'s pipelines are on each. '
-        + 'Defaults: the version the org resolves and the newer one (or, when it is the newest, the one before it). For a '
-        + 'catalog listing pass publisher (changelog + lifecycle only). Managed toolchain plugins are refused. Read-only.',
+        + 'Defaults: the version the org resolves (for a listing: through its install\'s pin or version policy) and the newer '
+        + 'one (or, when it is the newest, the one before it). For a catalog listing pass publisher (changelog + lifecycle '
+        + 'only). Managed toolchain plugins are refused. Read-only.',
       inputSchema: z.object({
         name: PluginName.describe('The plugin name'),
         publisher: PublisherHandle.optional().describe('A catalog publisher handle, for a listing'),
@@ -250,21 +260,28 @@ export function pluginTools(deps: AgentToolDeps): ToolSet {
         }
 
         if (publisher) {
-          const requested: UsageIdentity = { name, publisher };
-          const [cat, usage] = await Promise.all([
+          // The listing (its versions) and what the ORG resolves it to through
+          // its install — a pinned version or a version policy — in parallel.
+          const [cat, found] = await Promise.all([
             settleRead(async () => plugin.get(`/public/plugins/${enc(publisher)}/${enc(name)}`)),
-            usageOf(requested),
+            settleRead(async () => plugin.get(`/plugins/find?${new URLSearchParams({ name, publisher }).toString()}`)),
           ]);
           if (!cat.ok) return { name, publisher, unavailable: cat.unavailable };
           const l = listingOf(cat.value);
-          const resolved: UsageIdentity = { name: typeof l.name === 'string' ? l.name : name, publisher };
+          if (!catalogInScope(l, deps)) return { name, publisher, unavailable: OUT_OF_SCOPE };
+          const lookedUp = found.ok ? asRecord(asRecord(unwrap(found.value)).plugin) : {};
+          const row = ownerOf(lookedUp.orgId, deps) === null ? {} : lookedUp;
+          const resolved: UsageIdentity = { name: typeof row.name === 'string' ? row.name : typeof l.name === 'string' ? l.name : name, publisher };
           const versions = asArray(l.versions).map(asRecord).filter((v) => typeof v.version === 'string')
             .sort((x, y) => compareVersions(String(y.version), String(x.version)));
           const listed = versions.map((v) => String(v.version));
-          // The resolver's default for a listing: its newest version that is not yanked.
-          const pick = pickPair(listed, from, to, String(versions.find((v) => v.yanked !== true)?.version ?? '') || null);
+          // The org's resolved version; with no install to resolve through, the
+          // resolver's default for a listing: its newest version that is not yanked.
+          const resolvedVersion = typeof row.version === 'string' && listed.includes(row.version) ? row.version : null;
+          const newestLive = String(versions.find((v) => v.yanked !== true)?.version ?? '') || null;
+          const pick = pickPair(listed, from, to, resolvedVersion ?? newestLive);
           if ('unavailable' in pick) return { name, publisher, ...pick, versions: listed.slice(0, MAX.catalogVersions) };
-          const used = await usageFor(resolved, requested, usage);
+          const used = await usageOf(resolved);
           // Every version after `from` up to `to`: its lifecycle and changelog.
           const between = versions.filter((v) => compareVersions(String(v.version), pick.from) > 0 && compareVersions(String(v.version), pick.to) <= 0);
           return {
@@ -272,6 +289,7 @@ export function pluginTools(deps: AgentToolDeps): ToolSet {
             publisher,
             from: pick.from,
             to: pick.to,
+            ...(resolvedVersion ? { resolvedVersion } : { lookup: found.ok ? null : { unavailable: found.unavailable } }),
             changes: {
               versions: between.slice(0, MAX.catalogVersions).map((v) => ({ ...catalogVersion(v), changelog: asUntrusted(v.changelog, CAP.changelog) })),
               ...(between.length > MAX.catalogVersions ? { moreVersions: between.length - MAX.catalogVersions } : {}),
@@ -285,7 +303,10 @@ export function pluginTools(deps: AgentToolDeps): ToolSet {
 
         // The org's own versions (own, then parent).
         const [list, usage] = await Promise.all([
-          settleRead(async () => listPage(await plugin.get(`/plugins?name=${enc(name)}&limit=${MAX.versionWindow}&fields=${SPARSE_FIELDS.versionRow.join(',')}`), 'plugins')),
+          // `nameMatch=exact`: the list's `name` is otherwise a substring match,
+          // and other plugins' rows (node-build-extra for node-build) would
+          // fill the window and push this plugin's versions out.
+          settleRead(async () => listPage(await plugin.get(`/plugins?name=${enc(name)}&nameMatch=exact&limit=${MAX.versionWindow}&fields=${SPARSE_FIELDS.versionRow.join(',')}`), 'plugins')),
           // Without `name`: every identity's per-version counts, so the counts
           // follow the rows' RESOLVED name (decided below) in one read.
           settleRead(async () => plugin.get('/plugins/plugin-usage')),
@@ -303,7 +324,7 @@ export function pluginTools(deps: AgentToolDeps): ToolSet {
           return {
             name,
             unavailable: { kind: 'not_found', message: `No version of ${name} in this organization or its parent.` } satisfies Unavailable,
-            catalogMatches: search.ok ? catalogCandidates(search.value, name) : { unavailable: search.unavailable },
+            catalogMatches: search.ok ? catalogCandidates(search.value, name, deps) : { unavailable: search.unavailable },
             hint: 'For a catalog listing (the platform\'s plugins are listed there), call compare_plugin_versions again with its publisher.',
           };
         }
@@ -344,9 +365,9 @@ export function pluginTools(deps: AgentToolDeps): ToolSet {
     inspect_pipeline_step: tool({
       description: 'Explain what a pipeline step runs. Without step: the pipeline\'s steps (key, stage, plugin). With step '
         + '(a key, e.g. "synth" or "Build/nodejs-build"): the plugin version it resolves to, its install and build commands '
-        + 'in run order (with an active scan-step exemption applied), and each env variable with setBy (plugin, metadata, step, '
-        + 'secret, build) — values the pipeline sets or under secret names are withheld, {{ }} placeholders resolve at build. '
-        + 'Managed toolchain steps follow the pipeline\'s toolchain.release. Read-only.',
+        + 'in run order (scan-step exemption applied), and each env variable with setBy in build order (platform, plugin, '
+        + 'metadata, step, metadata-env, secret, build); platform-, pipeline-set and secret-named values withheld. Covers the '
+        + 'platform\'s sample pipelines; managed toolchain steps follow toolchain.release. Read-only.',
       inputSchema: z.object({
         pipelineId: ResourceId.describe('The pipeline id (from list_pipelines)'),
         step: z.string().trim().min(1).max(CAP.stepKey).optional().describe('The step key from the step list'),
@@ -356,11 +377,19 @@ export function pluginTools(deps: AgentToolDeps): ToolSet {
         if (!res.ok) return { pipelineId, unavailable: res.unavailable };
         const body = asRecord(unwrap(res.value));
         const doc = asRecord(body.pipeline ?? body);
-        if (ownerOf(doc.orgId, deps) === null) return { pipelineId, unavailable: OUT_OF_SCOPE };
+        // Pipelines, unlike plugins, include the platform's public sample
+        // pipelines for every org (list_pipelines and inspect_pipeline show them).
+        const owner = ownerOf(doc.orgId, deps, { system: true });
+        if (owner === null) return { pipelineId, unavailable: OUT_OF_SCOPE };
         const props = asRecord(doc.props);
         const refs = collectPluginSteps(props);
         const steps = refs.slice(0, MAX.steps).map((r) => stepSummary(r, props));
-        const base = { pipelineId, pipelineName: asUntrusted(doc.pipelineName, CAP.name), link: LINK.pipeline(pipelineId) };
+        const base = {
+          pipelineId,
+          pipelineName: asUntrusted(doc.pipelineName, CAP.name),
+          ...(owner === 'platform' ? { owner, ownerNote: 'A platform sample pipeline, shown to every organization.' } : {}),
+          link: LINK.pipeline(pipelineId),
+        };
         if (!step) {
           return { ...base, steps, ...(refs.length > MAX.steps ? { moreSteps: refs.length - MAX.steps } : {}), hint: 'Pass step (a key) to read what it runs.' };
         }

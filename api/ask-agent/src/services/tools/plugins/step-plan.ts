@@ -10,35 +10,18 @@
 
 import { isFailOnlyCategory, managedToolchainRefName, stepExemptionPluginMismatch } from '@pipeline-builder/api-core';
 import {
-  buildStepCommands, buildStepEnv, explainBuiltStepEnv, pipelineScopeMetadata, PluginType, resolveFailureBehavior,
-  SECURITY_REPORT_KEY_ENV, SECURITY_REPORT_UPLOAD_ENV, stepUploadsReports,
+  buildStepCommands, builtStepKind, builtStepTimeoutMinutes, explainBuiltStepEnv, pipelineScopeMetadata, SECURITY_REPORT_UPLOAD_ENV,
+  stepCommandOverrideKeys, stepPlanInputs,
 } from '@pipeline-builder/pipeline-core';
-import type { MetaDataType, PluginStepRef, StepExemptionGate } from '@pipeline-builder/pipeline-core';
+import type { BuiltStepInput, ExplainedEnvVar, PluginStepRef, StepExemptionGate } from '@pipeline-builder/pipeline-core';
 
-import { CAP, commandLists, isSecretName, isTemplated, MAX, stringList } from './shape.js';
+import { commandLists, isSecretName, isTemplated, MAX, stringList } from './shape.js';
 import { asArray, asRecord, asUntrusted, unwrap } from '../../tool-helpers.js';
 import type { Unavailable } from '../../tool-helpers.js';
+import { CAP } from '../shapes.js';
 
 /** pipeline-core's reserved metadata namespace (CDK construct props, never env). */
 const CDK_PREFIX = 'aws:cdk:';
-
-/** Metadata keys that replace a step's programmatic commands (pipeline-core metadata-builder, lower-case as it reads them). */
-const COMMAND_OVERRIDE_KEYS = [
-  'aws:cdk:pipelines:codebuildstep:installcommands',
-  'aws:cdk:pipelines:codebuildstep:commands',
-  'aws:cdk:pipelines:shellstep:installcommands',
-  'aws:cdk:pipelines:shellstep:commands',
-] as const;
-
-/** The metadata key that replaces a step's timeout. */
-const TIMEOUT_OVERRIDE_KEY = 'aws:cdk:pipelines:codebuildstep:timeout';
-
-/** A positive whole number of minutes (pipeline-core `asInt`), else undefined. */
-function minutes(v: unknown): number | undefined {
-  if (v === undefined || v === null || v === '') return undefined;
-  const n = typeof v === 'number' ? v : Number(String(v).trim());
-  return Number.isInteger(n) && n > 0 ? n : undefined;
-}
 
 /** The step's own config object (`props.synth`, or `props.stages[i].steps[j]`). */
 export function stepConfigOf(props: Record<string, unknown>, ref: PluginStepRef): Record<string, unknown> {
@@ -61,11 +44,6 @@ export function stepSummary(ref: PluginStepRef, props: Record<string, unknown>):
     ...(typeof cfg.position === 'string' ? { position: cfg.position } : {}),
     ...(typeof cfg.failureBehavior === 'string' ? { failureBehavior: cfg.failureBehavior } : {}),
   };
-}
-
-/** Record of string values only (a step's `env`). */
-function stringRecord(v: unknown): Record<string, string> {
-  return Object.fromEntries(Object.entries(asRecord(v)).filter((e): e is [string, string] => typeof e[1] === 'string'));
 }
 
 /** `GET /pipelines/:id/step-exemptions?active=true`, settled; null when not read (the synth step). */
@@ -96,18 +74,59 @@ function exemptionOf(read: ExemptionsRead, ref: PluginStepRef, rec: Record<strin
   };
 }
 
-/** One env row as the model reads it. */
-interface EnvRow { name: string; value: string; setBy: string[]; valueFrom: 'plugin' | 'pipeline' | 'build' | 'secret' }
+/** Where the model is told a value came from. */
+type ValueFrom = 'platform' | 'plugin' | 'pipeline' | 'build' | 'secret';
+
+/** A Secrets Manager row of secretEnv, by whose reference it is. */
+const SECRET_FROM: Record<NonNullable<ExplainedEnvVar['secret']>, (row: ExplainedEnvVar) => string> = {
+  'plugin-secret': () => 'the organization\'s Secrets Manager secret, injected at build',
+  'report-key': () => `the organization's report-upload key (Secrets Manager), injected because ${SECURITY_REPORT_UPLOAD_ENV} is true`,
+  'metadata-reference': (row) => `a Secrets Manager or Parameter Store reference set by the metadata key ${row.metadataKey ?? ''}`,
+};
+
+/** The model's copy of a list cut at `max`, with how many were left out. */
+function cut<T>(rows: readonly T[], max: number, key: string): { shown: T[]; extra: Record<string, number> } {
+  return { shown: rows.slice(0, max), extra: rows.length > max ? { [key]: rows.length - max } : {} };
+}
 
 /**
  * What one step runs: the commands in run order and every env variable with
- * where it was set. A value the PIPELINE set (step env, or pipeline metadata)
- * and any secret-named value are withheld; a plugin default is shown, masked.
+ * where it was set, all read through pipeline-core's step plan (the build's own
+ * inputs, merge and order). A value the PIPELINE set (step env, pipeline
+ * metadata, a metadata env door), a platform-wide value and any secret-named
+ * value are withheld; a plugin default is shown, masked.
  */
 export function explainStep(
   rec: Record<string, unknown>, props: Record<string, unknown>, ref: PluginStepRef, stepConfig: Record<string, unknown>, exemptions: ExemptionsRead,
 ): Record<string, unknown> {
-  if (rec.pluginType === PluginType.MANUAL_APPROVAL_STEP) {
+  const synth = ref.path === 'synth';
+  const category = typeof rec.category === 'string' ? rec.category : null;
+  // The pipeline's inputs for this step, as synth derives them.
+  const plan = stepPlanInputs(
+    pipelineScopeMetadata({ global: props.global, defaults: props.defaults }),
+    synth ? { synth: stepConfig } : { stage: stepConfig },
+    { category, failureBehavior: typeof rec.failureBehavior === 'string' ? rec.failureBehavior : null, timeout: typeof rec.timeout === 'number' ? rec.timeout : null },
+  );
+  const step: BuiltStepInput = {
+    plugin: {
+      name: typeof rec.name === 'string' ? rec.name : null,
+      version: typeof rec.version === 'string' ? rec.version : null,
+      pluginType: typeof rec.pluginType === 'string' ? rec.pluginType : null,
+      buildType: typeof rec.buildType === 'string' ? rec.buildType : null,
+      env: Object.fromEntries(Object.entries(asRecord(rec.env)).filter((e): e is [string, string] => typeof e[1] === 'string')),
+      metadata: asRecord(rec.metadata) as BuiltStepInput['plugin']['metadata'],
+      secrets: asArray(rec.secrets).map(asRecord)
+        .filter((s): s is { name: string; required?: boolean } => typeof s.name === 'string')
+        .map((s) => ({ name: s.name, required: s.required === true })),
+    },
+    metadata: plan.metadata,
+    env: plan.customization.env,
+    timeout: plan.timeout,
+    network: plan.network,
+  };
+
+  const kind = builtStepKind(step);
+  if (kind === 'manual-approval') {
     // The builder returns a bare ManualApprovalStep: no commands, env, secrets or compute.
     return {
       runs: { note: 'A manual approval step: it runs no commands; the pipeline waits for an approver.' },
@@ -117,104 +136,100 @@ export function explainStep(
     };
   }
 
-  const synth = ref.path === 'synth';
-  // The pipeline's own metadata layer for this step: synth: global ←
-  // defaults.metadata ← synth.metadata (pipeline-builder); a stage step:
-  // global ← defaults.metadata ← plugin-ref metadata ← step metadata
-  // (stage-builder). The plugin's own metadata goes under it (createCodeBuildStep).
-  const pipelineMeta: MetaDataType = synth
-    ? pipelineScopeMetadata(props)
-    : {
-      ...pipelineScopeMetadata({ global: props.global, defaults: props.defaults }),
-      ...asRecord(asRecord(stepConfig.plugin).metadata),
-      ...asRecord(stepConfig.metadata),
-    } as MetaDataType;
-  const merged = { ...asRecord(rec.metadata), ...pipelineMeta } as MetaDataType;
+  let explained: ExplainedEnvVar[];
+  try {
+    explained = explainBuiltStepEnv(step, ref.label);
+  } catch {
+    // The build refuses the same step (a metadata env door that is not a JSON object).
+    return {
+      unavailable: {
+        kind: 'error',
+        message: 'The build would refuse this step: one of its metadata env settings is not a JSON object. Read the step\'s metadata with inspect_pipeline.',
+      } satisfies Unavailable,
+    };
+  }
 
-  // Env in build order, as pipeline-core's step builder assembles it: plugin ←
-  // metadata ← step, then its Secrets Manager variables and the action env. A
-  // secret that only the builder sets is listed under secretEnv, not here.
-  const pluginEnv = stringRecord(rec.env);
-  const customEnv = stringRecord(stepConfig.env);
-  const secrets = asArray(rec.secrets).map(asRecord)
-    .filter((s): s is { name: string; required?: boolean } => typeof s.name === 'string')
-    .map((s) => ({ name: s.name, required: s.required === true }));
-  const rows: EnvRow[] = explainBuiltStepEnv({ env: pluginEnv, secrets }, merged, customEnv)
-    .filter((e) => !(e.setBy.length === 1 && e.setBy[0] === 'secret'))
-    .map((e) => {
-      const last = e.setBy[e.setBy.length - 1]!;
-      const pipelineSet = last === 'step' || (last === 'metadata' && Object.hasOwn(pipelineMeta, e.name));
-      return { name: e.name, value: e.value, setBy: [...e.setBy], valueFrom: last === 'secret' || last === 'build' ? last : pipelineSet ? 'pipeline' : 'plugin' };
-    });
-  const reportUpload = stepUploadsReports(buildStepEnv({ env: pluginEnv }, merged, customEnv));
-
-  const env = rows.slice(0, MAX.stepEnv).map((e) => {
-    const secretNamed = isSecretName(e.name);
-    const withheld = e.valueFrom === 'secret' ? 'injected from Secrets Manager'
-      : secretNamed ? 'secret-named'
-        : e.valueFrom === 'pipeline' ? 'set by the pipeline — read it with inspect_pipeline' : null;
+  // Env rows: every variable whose winning value is not a secret reference set
+  // only by the builder (those are secretEnv).
+  const valueFrom = (e: ExplainedEnvVar): ValueFrom => {
+    const last = e.setBy[e.setBy.length - 1]!;
+    if (e.secret) return 'secret';
+    if (last === 'build' || last === 'platform') return last;
+    if (last === 'step') return 'pipeline';
+    if (last === 'metadata' || last === 'metadata-env') return e.metadataKey !== undefined && Object.hasOwn(plan.metadata, e.metadataKey) ? 'pipeline' : 'plugin';
+    return 'plugin';
+  };
+  const envRows = explained.filter((e) => !(e.secret && e.setBy.every((s) => s === 'secret' || s === 'metadata-env')));
+  const env = cut(envRows, MAX.stepEnv, 'envNotShown');
+  const envShown = env.shown.map((e) => {
+    const from = valueFrom(e);
+    const withheld = from === 'secret' ? 'injected from Secrets Manager'
+      : from === 'platform' ? 'set by the platform for every CodeBuild step of the pipeline'
+        : isSecretName(e.name) ? 'secret-named'
+          : from === 'pipeline' ? 'set by the pipeline — read it with inspect_pipeline' : null;
     return {
       name: e.name,
-      setBy: e.setBy,
-      valueFrom: e.valueFrom,
+      setBy: [...e.setBy],
+      valueFrom: from,
       value: withheld ? null : asUntrusted(e.value, CAP.envValue),
       ...(withheld ? { withheld } : {}),
-      ...(e.valueFrom !== 'secret' && isTemplated(e.value) ? { resolvedAt: 'build' } : {}),
+      ...(e.when ? { when: e.when } : {}),
+      ...(from !== 'secret' && isTemplated(e.value) ? { resolvedAt: 'build' } : {}),
     };
   });
 
-  const failureBehavior = synth
-    ? undefined
-    : resolveFailureBehavior(
-      typeof rec.category === 'string' ? rec.category : undefined,
-      (stepConfig.failureBehavior ?? rec.failureBehavior) as 'fail' | 'warn' | 'ignore' | undefined,
-    );
+  // secretEnv: the Secrets Manager variables the built step carries, then the
+  // plugin's optional secrets, which the build does not inject.
+  const injected = explained.filter((e) => e.secret).map((e) => ({
+    name: e.name.slice(0, CAP.name),
+    ...(e.secret !== 'metadata-reference' ? { required: true } : {}),
+    injected: true,
+    value: null,
+    from: SECRET_FROM[e.secret!](e),
+  }));
+  const optional = (step.plugin.secrets ?? []).filter((s) => !s.required && !explained.some((e) => e.name === s.name && e.secret)).map((s) => ({
+    name: s.name.slice(0, CAP.name),
+    required: false,
+    injected: false,
+    value: null,
+    from: 'not injected (optional): only where an operator provisioned it',
+  }));
+  const secretEnv = cut([...injected, ...optional], MAX.entries, 'secretEnvNotShown');
+
   const exemption = exemptionOf(exemptions, ref, rec);
-  const plan = buildStepCommands(
+  const commands = buildStepCommands(
     {
       installCommands: stringList(rec.installCommands),
       commands: stringList(rec.commands),
       primaryOutputDirectory: typeof rec.primaryOutputDirectory === 'string' ? rec.primaryOutputDirectory : null,
     },
-    {
-      preInstallCommands: stringList(stepConfig.preInstallCommands),
-      postInstallCommands: stringList(stepConfig.postInstallCommands),
-      preCommands: stringList(stepConfig.preCommands),
-      postCommands: stringList(stepConfig.postCommands),
-    },
-    failureBehavior,
+    plan.customization,
+    plan.failureBehavior,
     exemption.gate,
   );
-  const overrides = Object.keys(merged).filter((k) => k.startsWith(CDK_PREFIX)).slice(0, MAX.entries);
-  const replacedBy = COMMAND_OVERRIDE_KEYS.filter((k) => merged[k] !== undefined);
-  // The synth step is built without a programmatic timeout; a stage step's is
-  // the step's, else the plugin's. A metadata timeout replaces either.
-  const timeout = minutes(merged[TIMEOUT_OVERRIDE_KEY]) ?? (synth ? undefined : minutes(stepConfig.timeout ?? rec.timeout));
+  const merged = { ...asRecord(rec.metadata), ...plan.metadata };
+  const overrides = cut(Object.keys(merged).filter((k) => k.startsWith(CDK_PREFIX)), MAX.entries, 'metadataOverridesNotShown');
+  const replacedBy = stepCommandOverrideKeys(step);
 
   return {
+    builtAs: kind === 'shell' ? 'ShellStep' : 'CodeBuildStep',
     runs: {
-      ...commandLists(plan.installCommands, plan.commands, MAX.stepCommands),
-      ...(failureBehavior ? { failureBehavior } : {}),
+      ...commandLists(commands.installCommands, commands.commands, MAX.stepCommands),
+      ...(plan.failureBehavior ? { failureBehavior: plan.failureBehavior } : {}),
       ...(replacedBy.length ? { replacedByMetadata: replacedBy } : {}),
       note: replacedBy.length
         ? 'Install and build commands as the build renders them — but the metadata keys in replacedByMetadata replace them in the built step.'
         : 'Install and build commands in run order, as the build renders them.',
     },
     ...(exemption.shown ? { exemption: exemption.shown } : {}),
-    env,
-    secretEnv: [
-      ...asArray(rec.secrets).map(asRecord).filter((s) => typeof s.name === 'string').slice(0, MAX.entries).map((s) => ({
-        name: String(s.name).slice(0, CAP.name),
-        required: s.required === true,
-        injected: s.required === true,
-        value: null,
-        from: s.required === true ? 'the organization\'s Secrets Manager secret, injected at build' : 'not injected (optional): only where an operator provisioned it',
-      })),
-      ...(reportUpload
-        ? [{ name: SECURITY_REPORT_KEY_ENV, required: true, injected: true, value: null, from: `the organization's report-upload key (Secrets Manager), injected because ${SECURITY_REPORT_UPLOAD_ENV} is true` }]
-        : []),
-    ],
-    ...(overrides.length ? { metadataOverrides: overrides, metadataOverridesNote: 'These aws:cdk:* metadata keys override the build step\'s CodeBuild settings (and can replace its commands or env).' } : {}),
-    timeoutMinutes: timeout ?? null,
+    env: envShown,
+    ...env.extra,
+    secretEnv: secretEnv.shown,
+    ...secretEnv.extra,
+    ...(overrides.shown.length
+      ? { metadataOverrides: overrides.shown, ...overrides.extra, metadataOverridesNote: 'These aws:cdk:* metadata keys override the build step\'s CodeBuild settings (and can replace its commands or env).' }
+      : {}),
+    // The synth step is built without a programmatic timeout; a metadata timeout replaces any.
+    timeoutMinutes: builtStepTimeoutMinutes(step) ?? null,
   };
 }

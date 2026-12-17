@@ -23,9 +23,12 @@ import type { ToolSet } from '@pipeline-builder/ai-core';
 import { aiErrorCode, ASK_PROPOSAL_PERMISSION, askTool, hasPermission, orgSettingSpec, type AskProposalKind, type Permission } from '@pipeline-builder/api-core';
 
 import { redactForModel } from './secret-redaction.js';
-import type { AgentToolDeps, CallerProfile, ToolMeta, ToolService } from './tool-deps.js';
+import type { AgentToolDeps, CallerProfile, HiddenTool, ToolMeta, ToolService } from './tool-deps.js';
+import { accessToolMeta, accessTools } from './tools/access.js';
+import { alertToolMeta, alertTools } from './tools/alerts.js';
 import { complianceToolMeta, complianceTools } from './tools/compliance.js';
 import { createToolMeta, createTools } from './tools/create.js';
+import { deployToolMeta, deployTools } from './tools/deploy.js';
 import { diagnoseToolMeta, diagnoseTools } from './tools/diagnose.js';
 import { editToolMeta, editTools } from './tools/edits.js';
 import { knowledgeToolMeta, knowledgeTools } from './tools/knowledge.js';
@@ -33,6 +36,7 @@ import { orgSettingsToolMeta, orgSettingsTools } from './tools/org-settings.js';
 import { platformReadToolMeta, platformReadTools } from './tools/platform-reads.js';
 import { pluginToolMeta, pluginTools } from './tools/plugins.js';
 import { remediationToolMeta, remediationTools } from './tools/remediation.js';
+import { securityToolMeta, securityTools } from './tools/security.js';
 
 export type { AgentToolDeps } from './tool-deps.js';
 
@@ -193,37 +197,55 @@ export const TOOL_META: Readonly<Record<string, ToolMeta>> = {
   ...orgSettingsToolMeta,
   ...platformReadToolMeta,
   ...pluginToolMeta,
+  ...securityToolMeta,
+  ...deployToolMeta,
+  ...alertToolMeta,
+  ...accessToolMeta,
 };
 
 /**
- * Whether a tool is USABLE by this caller this turn (rule R5): the caller holds
- * its permission, the org's plan has its feature (a superadmin holds every
- * permission and feature), and the instance runs its optional service (nobody
- * is exempt from that: the service is not there). Offering only — never an
- * access check: every read still rides the caller's token.
+ * The FIRST requirement of a tool this caller does not meet this turn (rule
+ * R5), in the order: permission (a superadmin holds every one), plan feature (a
+ * superadmin has every one), then the instance's optional service (nobody is
+ * exempt from that: the service is not there). Undefined when the tool is
+ * usable. Worded for the caller profile (`permission audit:read`).
+ */
+export function unmetRequirement(meta: ToolMeta, profile: CallerProfile): string | undefined {
+  const req = meta.requires;
+  if (!req) return undefined;
+  if (req.permission && !hasPermission(profile.permissions, req.permission, profile.isSuperAdmin)) return `permission ${req.permission}`;
+  if (req.feature && !profile.isSuperAdmin && !profile.features.includes(req.feature)) return `plan feature ${req.feature}`;
+  if (req.service && profile[SERVICE_SWITCH[req.service]] !== true) return `the ${req.service} service, which is off on this instance`;
+  return undefined;
+}
+
+/**
+ * Whether a tool is USABLE by this caller this turn (rule R5): it has no
+ * {@link unmetRequirement}. Offering only — never an access check: every read
+ * still rides the caller's token.
  */
 export function toolOffered(meta: ToolMeta, profile: CallerProfile): boolean {
-  const req = meta.requires;
-  if (!req) return true;
-  if (req.permission && !hasPermission(profile.permissions, req.permission, profile.isSuperAdmin)) return false;
-  if (req.feature && !profile.isSuperAdmin && !profile.features.includes(req.feature)) return false;
-  if (req.service && !profile[SERVICE_SWITCH[req.service]]) return false;
-  return true;
+  return unmetRequirement(meta, profile) === undefined;
 }
 
 /** The caller-profile switch that says the instance runs each optional service. */
 const SERVICE_SWITCH = {
   billing: 'billingEnabled',
-  compliance: 'complianceEnabled',
 } as const satisfies Record<ToolService, keyof CallerProfile>;
 
 /**
- * The tools NOT offered to this caller this turn, sorted — named in the caller
- * profile's "not available to you" line so Ask can still say why it cannot
- * read something instead of pretending the capability does not exist.
+ * The tools NOT offered to this caller this turn, sorted, each with the first
+ * requirement it misses — told to the model in the caller profile so Ask can
+ * name what is missing (`recent_changes (needs permission audit:read)`)
+ * instead of pretending the capability does not exist.
  */
-export function hiddenToolNames(deps: Pick<AgentToolDeps, 'profile'>): string[] {
-  return Object.entries(TOOL_META).filter(([, meta]) => !toolOffered(meta, deps.profile)).map(([name]) => name).sort();
+export function hiddenTools(deps: Pick<AgentToolDeps, 'profile'>): HiddenTool[] {
+  return Object.entries(TOOL_META)
+    .flatMap(([name, meta]) => {
+      const needs = unmetRequirement(meta, deps.profile);
+      return needs === undefined ? [] : [{ name, needs }];
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /** Every tool, before offering. */
@@ -248,6 +270,11 @@ function allTools(deps: AgentToolDeps): ToolSet {
     ...platformReadTools(deps),
     // Plugins, their versions and the steps that run them.
     ...pluginTools(deps),
+    // A pipeline's security and deploys; the org's alerts and Roles.
+    ...securityTools(deps),
+    ...deployTools(deps),
+    ...alertTools(deps),
+    ...accessTools(deps),
   };
 }
 

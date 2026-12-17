@@ -354,6 +354,13 @@ describe('internal-http — timeouts and the turn\'s abort signal', () => {
     expect(seen).toHaveLength(1);
   });
 
+  it('a GET honours its own per-call timeout, shorter than the ordinary one', async () => {
+    handler = hang;
+    const started = Date.now();
+    await expect(platformClient('Bearer USER').get('/config', { timeoutMs: 50 })).rejects.toThrow(/timeout/i);
+    expect(Date.now() - started).toBeLessThan(HTTP_TIMEOUT_MS);
+  });
+
   it('refuses a response body over the cap rather than buffering it', async () => {
     handler = reply({ rows: 'x'.repeat(10_000) });
     await expect(quotaClient('Bearer USER').get('/quotas')).rejects.toThrow('GET /quotas -> response too large');

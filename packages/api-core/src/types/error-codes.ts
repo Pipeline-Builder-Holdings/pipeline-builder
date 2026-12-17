@@ -354,6 +354,20 @@ export enum ErrorCode {
   DISCOUNT_INACTIVE = 'DISCOUNT_INACTIVE', // 409
   PLAN_OVER_CAP = 'PLAN_OVER_CAP', // 409
   ADDON_OVER_CAP = 'ADDON_OVER_CAP', // 409
+  /** A billing write from a team (child) org: billing belongs to the account's
+   *  root organization. No permission grants it (403). */
+  BILLING_MANAGED_BY_PARENT = 'BILLING_MANAGED_BY_PARENT',
+  /** An add-on change on a Marketplace-billed account: AWS Marketplace manages
+   *  its add-ons. No permission grants it (403). */
+  ADDONS_MANAGED_IN_MARKETPLACE = 'ADDONS_MANAGED_IN_MARKETPLACE',
+
+  // Refusals no permission grants (403)
+  /** A plugin build size the org cannot use: `details.reason` is `tier` (above the
+   *  plan's ceiling) or `supply` (no build machine of that size is provisioned);
+   *  `details.buildSize` is the size asked for. */
+  BUILD_SIZE_NOT_AVAILABLE = 'BUILD_SIZE_NOT_AVAILABLE',
+  /** A report share link while the org's reporting policy turns external sharing off. */
+  REPORT_SHARING_DISABLED = 'REPORT_SHARING_DISABLED',
 
   // Server errors (500)
   INTERNAL_ERROR = 'INTERNAL_ERROR',
@@ -559,6 +573,10 @@ export const ErrorCodeStatus: Record<ErrorCode, number> = {
   [ErrorCode.DISCOUNT_INACTIVE]: 409,
   [ErrorCode.PLAN_OVER_CAP]: 409,
   [ErrorCode.ADDON_OVER_CAP]: 409,
+  [ErrorCode.BILLING_MANAGED_BY_PARENT]: 403,
+  [ErrorCode.ADDONS_MANAGED_IN_MARKETPLACE]: 403,
+  [ErrorCode.BUILD_SIZE_NOT_AVAILABLE]: 403,
+  [ErrorCode.REPORT_SHARING_DISABLED]: 403,
   [ErrorCode.INTERNAL_ERROR]: 500,
   [ErrorCode.DATABASE_ERROR]: 500,
   [ErrorCode.NOT_IMPLEMENTED]: 501,

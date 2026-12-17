@@ -56,3 +56,20 @@ describe('docs/error-handling.md documents every ErrorCode', () => {
     expect(wrong).toEqual([]);
   });
 });
+
+// explain_error cites the section that holds a code's row, so a billing code
+// documented under another heading is attributed to the wrong subsystem.
+describe('docs/error-handling.md files billing codes under "## Billing codes"', () => {
+  it('every billing-service code sits in that section', () => {
+    const lines = readFileSync(DOC, 'utf-8').split('\n');
+    const start = lines.indexOf('## Billing codes') + 1;
+    const end = lines.findIndex((l, i) => i > start && l.startsWith('## '));
+    const billing = Object.values(ErrorCode).filter((c) => /^(BILLING_|ADDONS?_|PAYMENT_|DISCOUNT_|PLAN_OVER)/.test(c));
+    expect(billing).toContain('BILLING_DISABLED');
+    const misplaced = plainRows()
+      .filter((r) => r.codes.some((c) => (billing as string[]).includes(c)))
+      .filter((r) => start === 0 || r.line - 1 < start || r.line - 1 >= end)
+      .map((r) => ({ line: r.line, codes: r.codes }));
+    expect(misplaced).toEqual([]);
+  });
+});

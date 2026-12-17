@@ -1,3 +1,4 @@
+import type { ServiceFeatures } from '@pipeline-builder/api-core';
 import { cappedBackoffMs } from './internal/pollRead';
 import { createContext, useContext, useEffect, useState, useMemo, ReactNode } from 'react';
 import { useAuth } from './useAuth';
@@ -85,6 +86,13 @@ const FeaturesContext = createContext<FeaturesContextType>({
 });
 
 /**
+ * What the dashboard assumes while `/config` cannot be read (it keeps retrying):
+ * billing on, the rest off. Typed as the shared `ServiceFeatures`, so a switch
+ * added to or removed from api-core cannot be forgotten here.
+ */
+const SERVICE_FEATURES_FALLBACK: ServiceFeatures = { billing: true, email: false, oauth: false };
+
+/**
  * Provider that fetches service features from `/config` and merges them with
  * per-user feature flags from the authenticated user profile.
  *
@@ -96,7 +104,7 @@ export function FeaturesProvider({ children }: { children: ReactNode }) {
   // probe the sidebar uses — so "can this viewer act on an upsell?" is answered
   // once here instead of in every lock.
   const billingEnabled = useBillingEnabled();
-  const [serviceFeatures, setServiceFeatures] = useState<Record<string, boolean>>({});
+  const [serviceFeatures, setServiceFeatures] = useState<Partial<ServiceFeatures>>({});
   const [isLoaded, setIsLoaded] = useState(false);
   const [supportAlias, setSupportAlias] = useState(DEFAULT_SUPPORT_ALIAS);
   const [supportAliases, setSupportAliases] = useState<string[]>([DEFAULT_SUPPORT_ALIAS]);
@@ -141,7 +149,7 @@ export function FeaturesProvider({ children }: { children: ReactNode }) {
       }).catch(() => {
         if (cancelled) return;
         // Show a safe default meanwhile, but keep retrying (1s, 2s, 4s … max 30s).
-        setServiceFeatures((prev) => (Object.keys(prev).length ? prev : { billing: true, email: false, oauth: false }));
+        setServiceFeatures((prev) => (Object.keys(prev).length ? prev : SERVICE_FEATURES_FALLBACK));
         // The kill switch fails soft: it exists to turn a broken browser
         // release off, not to lose autofill while /config is unreachable.
         setPasskeyAutofill((prev) => prev ?? true);

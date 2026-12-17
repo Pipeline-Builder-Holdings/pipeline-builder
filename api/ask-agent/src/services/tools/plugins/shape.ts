@@ -2,40 +2,26 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The plugin tools' catalogs (caps, list limits, sparse fieldsets, links) and
- * shapers: every result is built field by field from these, so a new column on
- * a peer (`sourceKey`, `readmeHtml`, an icon) cannot reach the model.
+ * The plugin tools' list limits, sparse fieldsets and shapers: every result is
+ * built field by field from these, so a new column on a peer (`sourceKey`,
+ * `readmeHtml`, an icon) cannot reach the model. Text caps, links, the scope
+ * check and version order are the shared ones (tools/shapes.ts).
  */
 
-import { compareSemver, isSemver, mapSecretValues } from '@pipeline-builder/api-core';
+import { isManagedToolchainPlugin, mapSecretValues } from '@pipeline-builder/api-core';
 
 import type { AgentToolDeps } from '../../tool-deps.js';
 import { asArray, asRecord, asUntrusted, unwrap } from '../../tool-helpers.js';
 import type { Unavailable } from '../../tool-helpers.js';
+import { CAP, compareVersions, LINK, lookupWarnings, ownerOf } from '../shapes.js';
+import type { Owner } from '../shapes.js';
+
 
 // -----------------------------------------------------------------------------
 // Catalogs
 // -----------------------------------------------------------------------------
 
-/** Per-field character caps for text someone else wrote. */
-export const CAP = {
-  name: 128,
-  summary: 200,
-  description: 1000,
-  command: 500,
-  dockerfile: 6000,
-  changelog: 2000,
-  smokeTest: 1000,
-  envValue: 200,
-  message: 300,
-  secretDescription: 200,
-  url: 300,
-  diffLine: 300,
-  stepKey: 200,
-  typeName: 20,
-} as const satisfies Record<string, number>;
-
-/** The most entries one list in a result carries. */
+/** The most entries one list in a plugin result carries. */
 export const MAX = {
   /** Command lines of one plugin list (install or build). */
   commands: 60,
@@ -76,13 +62,6 @@ export const SPARSE_FIELDS = {
 
 const enc = encodeURIComponent;
 
-/** The app pages a result links to (frontend/pages). */
-export const LINK = {
-  listing: (publisher: string, name: string) => `/plugins/${enc(publisher)}/${enc(name)}`,
-  orgPlugin: (name: string) => `/dashboard/plugins?q=${enc(name)}`,
-  pipeline: (id: string) => `/dashboard/pipelines/${enc(id)}`,
-} as const satisfies Record<string, (...args: string[]) => string>;
-
 /** The app path for a plugin: its listing's page, or the org's plugins page. */
 export function pluginLink(name: unknown, publisher: unknown): string {
   return typeof publisher === 'string' && publisher ? LINK.listing(publisher, String(name)) : LINK.orgPlugin(String(name));
@@ -103,28 +82,29 @@ export const TEMPLATES_NOTE = 'Lines with {{ … }} are resolved against the pip
 // -----------------------------------------------------------------------------
 
 /**
- * Whose row it is. The platform's plugins reach an org only as catalog
- * LISTINGS (the plugin service never serves a system-org `plugins` row to
- * another org), so a stored row is the org's own or its parent's.
+ * The platform's plugins reach an org as catalog LISTINGS (the plugin service
+ * never lists a system-org `plugins` row to another org), so a stored row in a
+ * plugin read is the org's own or its parent's — except a MANAGED TOOLCHAIN
+ * plugin, which `/plugins/find` answers from the system org's rows through the
+ * toolchain resolver (owner `platform`).
  */
-export type Owner = 'your-org' | 'parent-org';
+export const pluginScope = (name: unknown) => ({ system: typeof name === 'string' && isManagedToolchainPlugin(name) });
 
 /** Preference among same-named rows across the scope (the resolver's owner rank). */
 export const OWNER_ORDER: readonly Owner[] = ['your-org', 'parent-org'];
 
+/** What the scope check reads of the tool deps. */
+export type ScopeDeps = Pick<AgentToolDeps, 'orgId' | 'profile'>;
+
 /**
- * Whose plugin (or pipeline) a row is, or null when it is OUTSIDE the scope:
- * a platform caller's token may read other tenants' rows; those are dropped
- * here so they never reach this caller's model context. A row with no `orgId`
- * (a sparse read) is the owning service's own scoping: kept, unlabelled.
+ * A catalog row (a listing card or detail) belongs to no org and carries no
+ * `orgId`; one that does is held to the scope like any other row.
  */
-export function ownerOf(orgId: unknown, deps: AgentToolDeps): Owner | null | undefined {
-  if (typeof orgId !== 'string' || orgId === '') return undefined;
-  const id = orgId.toLowerCase();
-  if (id === deps.orgId.toLowerCase()) return 'your-org';
-  const parent = deps.profile.parentOrgId;
-  if (parent && id === parent.toLowerCase()) return 'parent-org';
-  return null;
+export const catalogInScope = (r: Record<string, unknown>, deps: ScopeDeps): boolean => ownerOf(r.orgId, deps, { system: true }) !== null;
+
+/** A `/public/plugins` page's items that are in scope. */
+export function catalogItems(value: unknown, deps: ScopeDeps): Array<Record<string, unknown>> {
+  return asArray(asRecord(unwrap(value)).items).map(asRecord).filter((c) => catalogInScope(c, deps));
 }
 
 export const OUT_OF_SCOPE: Unavailable = {
@@ -206,14 +186,8 @@ function typeMap(v: unknown): Record<string, string> {
 /** A row's publisher handle, or null for a stored org row. */
 export const publisherOf = (r: Record<string, unknown>): string | null => (typeof r.publisher === 'string' && r.publisher ? r.publisher : null);
 
-/** Total order over version strings: SemVer where both are, any version above a non-version, else string order. */
-export function compareVersions(a: string, b: string): number {
-  const sa = isSemver(a);
-  const sb = isSemver(b);
-  if (sa && sb) return compareSemver(a, b);
-  if (sa !== sb) return sa ? 1 : -1;
-  return a.localeCompare(b);
-}
+/** A short author-written value (license, category, output directory): masked, capped, marked when cut. */
+export const shortText = (v: unknown): string | null => asUntrusted(v, CAP.name);
 
 // -----------------------------------------------------------------------------
 // Plugin shapes
@@ -236,10 +210,7 @@ export function lifecycleOf(r: Record<string, unknown>): Record<string, unknown>
 const KEPT_WARNINGS = new Set(['PLUGIN_DEPRECATED', 'PLUGIN_YANKED', 'PLUGIN_SHADOWS_LISTING', 'PLUGIN_SECRETS_WITHHELD', 'LISTING_UNMAINTAINED', 'PLUGIN_TIDY_DEACTIVATED']);
 
 export function resolveWarnings(v: unknown): Array<Record<string, unknown>> {
-  return asArray(v).map(asRecord)
-    .filter((w) => typeof w.code === 'string' && (KEPT_WARNINGS.has(w.code) || w.code.startsWith('TOOLCHAIN_')))
-    .slice(0, MAX.entries)
-    .map((w) => ({ code: w.code, severity: w.severity ?? null, message: asUntrusted(w.message, CAP.message) }));
+  return lookupWarnings(v, (code) => KEPT_WARNINGS.has(code) || code.startsWith('TOOLCHAIN_'));
 }
 
 /** One stored (or resolved) plugin version, field by field. */
@@ -250,12 +221,12 @@ export function shapePluginDetail(r: Record<string, unknown>, owner: Owner | und
     name: r.name,
     version: r.version,
     publisher,
-    source: publisher ? 'listing' : 'org',
+    source: owner === 'platform' ? 'managed-toolchain' : publisher ? 'listing' : 'org',
     ...(owner ? { owner } : {}),
     displayName: asUntrusted(r.displayName, CAP.name),
     summary: asUntrusted(r.summary, CAP.summary),
     description: asUntrusted(r.description, CAP.description),
-    category: r.category ?? null,
+    category: shortText(r.category),
     pluginType: r.pluginType ?? null,
     computeType: r.computeType ?? null,
     buildType: r.buildType ?? null,
@@ -265,7 +236,7 @@ export function shapePluginDetail(r: Record<string, unknown>, owner: Owner | und
     smokeTest: r.smokeTest == null ? null : asUntrusted(r.smokeTest, CAP.smokeTest),
     envDefaults: namedValues(r.env),
     metadataDefaults: namedValues(Object.fromEntries(Object.entries(asRecord(r.metadata)).filter(([k]) => !k.startsWith('aws:cdk:')))),
-    buildArgNames: Object.keys(asRecord(r.buildArgs)).slice(0, MAX.entries),
+    buildArgNames: names(Object.keys(asRecord(r.buildArgs))),
     secrets: secretDeclarations(r.secrets),
     requirements: {
       requiredMetadata: names(r.requiredMetadata),
@@ -275,9 +246,9 @@ export function shapePluginDetail(r: Record<string, unknown>, owner: Owner | und
     },
     timeoutMinutes: typeof r.timeout === 'number' ? r.timeout : null,
     failureBehavior: r.failureBehavior ?? null,
-    primaryOutputDirectory: r.primaryOutputDirectory ?? null,
+    primaryOutputDirectory: shortText(r.primaryOutputDirectory),
     networkEgress: names(r.networkEgress),
-    license: r.license ?? null,
+    license: shortText(r.license),
     changelog: asUntrusted(r.changelog, CAP.changelog),
     links: {
       homepage: asUntrusted(r.homepageUrl, CAP.url),
@@ -297,7 +268,7 @@ export function shapeListRow(owner: Owner | undefined, rows: ReadonlyArray<Recor
     ...(owner ? { owner } : {}),
     displayName: asUntrusted(head.displayName, CAP.name),
     summary: asUntrusted(head.summary, CAP.summary),
-    category: head.category ?? null,
+    category: shortText(head.category),
     pluginType: head.pluginType ?? null,
     defaultVersion: head.isDefault === true ? head.version : null,
     versions: sorted.slice(0, MAX.listVersions).map((r) => ({ version: r.version, id: r.id, lifecycle: lifecycleOf(r).label })),
@@ -321,9 +292,9 @@ export function shapeCatalogRow(c: Record<string, unknown>): Record<string, unkn
     publisherTier: pub.tier ?? null,
     name: c.name,
     summary: asUntrusted(c.summary, CAP.summary),
-    category: c.category ?? null,
+    category: shortText(c.category),
     latestVersion: c.latestVersion ?? null,
-    license: c.license ?? null,
+    license: shortText(c.license),
     state: c.state ?? null,
     link: pluginLink(c.name, pub.handle),
   };
@@ -342,8 +313,8 @@ export function shapeCatalogDetail(value: unknown): Record<string, unknown> {
     state: l.state ?? null,
     summary: asUntrusted(l.summary, CAP.summary),
     description: asUntrusted(l.description, CAP.description),
-    category: l.category ?? null,
-    license: l.license ?? null,
+    category: shortText(l.category),
+    license: shortText(l.license),
     configuration: {
       pluginType: cfg.pluginType ?? null,
       computeType: cfg.computeType ?? null,
@@ -371,8 +342,8 @@ export function catalogVersion(v: Record<string, unknown>): Record<string, unkno
 }
 
 /** Exact-name catalog matches from a `/public/plugins?q=` page, as `{publisher, name, link}`. */
-export function catalogCandidates(value: unknown, name: string): Array<Record<string, unknown>> {
-  return asArray(asRecord(unwrap(value)).items).map(asRecord)
+export function catalogCandidates(value: unknown, name: string, deps: ScopeDeps): Array<Record<string, unknown>> {
+  return catalogItems(value, deps)
     .filter((c) => typeof c.name === 'string' && c.name.toLowerCase() === name.toLowerCase())
     .slice(0, MAX.catalogCandidates)
     .map((c) => {
@@ -403,14 +374,14 @@ export const usagePath = ({ name, publisher }: UsageIdentity): string =>
  * The org's pipelines on one plugin (with the steps that use it and the
  * version each is on) and, per version, how many pipelines declare and deploy it.
  */
-export function shapeUsedBy(value: unknown, identity: UsageIdentity): Record<string, unknown> {
+export function shapeUsedBy(value: unknown, identity: UsageIdentity, deps: ScopeDeps): Record<string, unknown> {
   const rec = asRecord(unwrap(value));
   // The route answers one row per (pipeline, version): a pipeline whose steps
   // resolve to different versions appears once per version. Grouped here, so
   // the model counts pipelines, not rows. A null version: the step's reference
   // resolves to nothing today.
   const byPipeline = new Map<string, { id: unknown; name: unknown; on: Array<{ version: unknown; stepKeys: unknown[] }> }>();
-  for (const p of asArray(rec.pipelines).map(asRecord)) {
+  for (const p of asArray(rec.pipelines).map(asRecord).filter((r) => ownerOf(r.orgId, deps) !== null)) {
     const key = String(p.id);
     const g = byPipeline.get(key) ?? { id: p.id, name: p.name, on: [] };
     g.on.push({ version: p.version ?? null, stepKeys: asArray(p.stepKeys) });
@@ -426,7 +397,7 @@ export function shapeUsedBy(value: unknown, identity: UsageIdentity): Record<str
         ...(o.version === null ? { unresolved: true } : {}),
         stepKeys: o.stepKeys.slice(0, MAX.entries).map((k) => asUntrusted(k, CAP.stepKey)),
       })),
-      link: LINK.pipeline(String(p.id)),
+      link: LINK.pipeline(p.id),
     })),
     truncated: rec.truncated === true || pipelines.length > MAX.usedBy,
     versions: versionCounts(rec, identity),

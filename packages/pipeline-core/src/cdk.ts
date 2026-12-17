@@ -30,7 +30,7 @@
 // Infrastructure types that reference CDK values
 export * from './core/network-types.js';
 export * from './core/artifact-manager.js';
-export { buildConfigFromMetadata } from './core/metadata-builder.js';
+export { buildConfigFromMetadata } from './core/metadata-config.js';
 
 // Pipeline authoring types and CDK constructs
 export * from './pipeline/source-types.js';

@@ -945,12 +945,12 @@ export function createStakeholderReportRoutes(): Router {
 
     const policy = await stakeholderReportStore.getReportPolicy(orgId);
     if (!policy.externalSharing) {
-      // The org's own policy forbids it: a permission refusal (403), like the
-      // rollup and auto-send refusals, not a malformed request.
+      // The org's own policy forbids it: a refusal (403), not a malformed
+      // request, and its own code — no permission overrides the policy.
       return sendError(
         res, 403,
         'Public share links are turned off for this organization. An administrator can enable them in reporting settings.',
-        ErrorCode.INSUFFICIENT_PERMISSIONS,
+        ErrorCode.REPORT_SHARING_DISABLED,
       );
     }
 
@@ -1258,7 +1258,7 @@ interface PermissionRefusal { permission: Permission; message: string }
 
 /** Answer a {@link PermissionRefusal} as a 403 naming the permission in api-core's shared {@link DENIALS} shape. */
 function sendPermissionRefusal(res: Response, refusal: PermissionRefusal): void {
-  sendError(res, 403, refusal.message, ErrorCode.INSUFFICIENT_PERMISSIONS, DENIALS.permission.details([refusal.permission]));
+  sendError(res, 403, DENIALS.permission.because(refusal.message, [refusal.permission]), ErrorCode.INSUFFICIENT_PERMISSIONS, DENIALS.permission.details([refusal.permission]));
 }
 
 /**

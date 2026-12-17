@@ -243,9 +243,16 @@ describe('tokenize — identifiers and plurals', () => {
     expect(tokenize('status access aws')).toEqual(['status', 'access', 'aws']);
   });
 
-  it('folds an -es plural after ss, sh or x onto the word it pluralizes, and leaves -ches alone', () => {
+  it('folds an -es plural after ss, sh, x or ch onto the word it pluralizes', () => {
     expect(tokenize('processes addresses hashes indexes')).toEqual(tokenize('process address hash index'));
+    expect(tokenize('matches patches searches branches')).toEqual(tokenize('match patch search branch'));
+    // A word ending -che lands where its plural does: cache, caches and cach agree.
     expect(tokenize('caches')).toEqual(tokenize('cache'));
+  });
+
+  it('folds -tuses and -iases onto status and alias, which keep their own trailing s', () => {
+    expect(tokenize('statuses aliases matches')).toEqual(tokenize('status alias match'));
+    expect(tokenize('alias bias status')).toEqual(['alias', 'bias', 'status']);
   });
 });
 
@@ -305,5 +312,17 @@ describe('buildGroundingIndex — synonym expansion', () => {
       { id: 'syn', text: 'Execution execution execution records.' },
     ]);
     expect(idx.search('run pipeline')[0].doc.id).toBe('typed');
+  });
+});
+
+describe('buildGroundingIndex — excluded docs', () => {
+  it('never returns a chunk of an excluded doc, and ranks the rest as if it were absent', () => {
+    const index = buildDocsIndexFromFiles([
+      { id: 'operator.md', content: '# Invoices\nStripe invoices for operators: invoices, invoices, invoices.' },
+      { id: 'tenant.md', content: '# Billing\nDownload your invoices from the Billing tab.' },
+    ]);
+    expect(index.search('invoices', 5).map((h) => h.doc.doc)).toEqual(['operator.md', 'tenant.md']);
+    // Without the exclusion the tenant chunk sat below the operator's; it is the top hit (not floored away) once that is gone.
+    expect(index.search('invoices', 5, { excludeDocs: new Set(['operator.md']) }).map((h) => h.doc.doc)).toEqual(['tenant.md']);
   });
 });

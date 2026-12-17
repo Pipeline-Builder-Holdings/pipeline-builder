@@ -60,7 +60,6 @@ beforeEach(() => {
     askEnabled: true,
     platformModelEnabled: true,
     billingEnabled: true,
-    complianceEnabled: true,
   };
 });
 
@@ -94,10 +93,12 @@ describe('platformReadToolMeta', () => {
     const tools = Object.keys(platformReadTools({ orgId: ORG, compliance, plugin, platform, quota, billing, profile } as never));
     expect(Object.keys(meta).sort()).toEqual(tools.sort());
     for (const name of tools) expect(meta[name]!.scope).toBeDefined();
-    expect(meta.list_compliance_rules).toEqual({ requires: { permission: 'compliance:read', service: 'compliance' }, scope: 'own-and-parent' });
+    // Compliance has no instance switch: its tools are gated by permission alone.
+    expect(meta.list_compliance_rules).toEqual({ requires: { permission: 'compliance:read' }, scope: 'own-and-parent' });
     expect(meta.toolchain_releases!.requires).toEqual({ permission: 'pipelines:read' });
     expect(meta.recent_changes!.requires).toEqual({ permission: 'audit:read' });
-    expect(meta.usage_spend!.requires).toEqual({ permission: 'quotas:read' });
+    // BILLING_DISABLED hides usage_spend (check_quota_headroom still answers quotas).
+    expect(meta.usage_spend!.requires).toEqual({ permission: 'quotas:read', service: 'billing' });
     expect(meta.my_requests!.requires).toBeUndefined();
   });
 
@@ -170,13 +171,6 @@ describe('list_compliance_rules', () => {
     const out = await run('list_compliance_rules');
     expect((out.rules as { rows: { id: string }[] }).rows.map((r) => r.id)).toEqual(['r1']);
     expect((out.publishedCatalog as { rows: { id: string }[] }).rows.map((r) => r.id)).toEqual(['p1']);
-  });
-
-  it('compliance switched off → disabled, nothing read', async () => {
-    profile.complianceEnabled = false;
-    const out = await run('list_compliance_rules');
-    expect(out).toEqual({ unavailable: expect.objectContaining({ kind: 'disabled' }) });
-    expect(compliance.get).not.toHaveBeenCalled();
   });
 
   it('a refused leg is a structured unavailable beside the other', async () => {
@@ -298,15 +292,26 @@ describe('my_requests', () => {
     expect(paths(plugin)).toEqual(['/plugins/publish-requests?limit=20']);
   });
 
-  it('compliance off → exemptions disabled; a forbidden leg does not sink the others', async () => {
-    profile.complianceEnabled = false;
+  it('install decisions say no reason is recorded, so a rejection is never given an invented reason', async () => {
+    route(plugin, { '/plugins/installs': installs });
+    const out = await run('my_requests', { kind: 'install' });
+    const inst = (out.installs as { rows: Record<string, unknown>[] }).rows;
+    const denied = inst.find((r) => r.installId === 'i3')!;
+    expect(denied.decisionNote).toBeNull();
+    expect(String(denied.note)).toMatch(/no reason/i);
+    expect(String(denied.note)).toMatch(/approver/i);
+    // A pending request has nothing decided yet, so no note.
+    expect(inst.find((r) => r.installId === 'i1')).not.toHaveProperty('note');
+  });
+
+  it('a forbidden leg does not sink the others', async () => {
+    route(compliance, { '/compliance/exemptions': exemptions });
     route(plugin, {
       '/plugins/installs': installs,
       '/plugins/publish-requests': new DownstreamError('GET -> 403', 403, 'INSUFFICIENT_PERMISSIONS', { permission: 'plugins:read' }),
     });
     const out = await run('my_requests');
-    expect(compliance.get).not.toHaveBeenCalled();
-    expect(out.exemptions).toEqual({ unavailable: expect.objectContaining({ kind: 'disabled' }) });
+    expect((out.exemptions as { rows: unknown[] }).rows).toHaveLength(1);
     expect(out.publishRequests).toEqual({ unavailable: expect.objectContaining({ kind: 'forbidden', permission: 'plugins:read' }) });
     expect((out.installs as { rows: unknown[] }).rows).toHaveLength(3);
   });
@@ -388,7 +393,10 @@ describe('recent_changes', () => {
     route(platform, { '/audit': { data: { events: [event({})], pagination: { hasMore: false } } } });
     route(compliance, { '/compliance/audit': { data: { entries: [] } } });
     await run('recent_changes', { entity: 'pipeline', id: 'p1' });
-    expect(paths(platform)).toEqual([`/audit?limit=20&orgId=${ORG}&targetType=pipeline&targetId=p1`]);
+    // `affectedOrgId`: the org an event AFFECTED (always stored — the chain key), the
+    // same key the rows are kept by. `orgId=` would be the ACTOR's org for a
+    // superadmin, missing another org's actions on this one.
+    expect(paths(platform)).toEqual([`/audit?limit=20&affectedOrgId=${ORG}&targetType=pipeline&targetId=p1`]);
     expect(paths(compliance)).toEqual(['/compliance/audit?limit=100&target=pipeline']);
   });
 
@@ -483,16 +491,11 @@ describe('recent_changes', () => {
     expect((out.complianceChecks as { rows: { entityId: string }[] }).rows.map((r) => r.entityId)).toEqual(['p1']);
   });
 
-  it('an entity the check log never records skips it; compliance off is disabled', async () => {
+  it('an entity the check log never records skips it', async () => {
     route(platform, { '/audit': { data: { events: [] } } });
     const ruleOut = await run('recent_changes', { entity: 'rule' });
     expect(compliance.get).not.toHaveBeenCalled();
     expect(ruleOut).not.toHaveProperty('complianceChecks');
-
-    profile.complianceEnabled = false;
-    const off = await run('recent_changes');
-    expect(compliance.get).not.toHaveBeenCalled();
-    expect(off.complianceChecks).toEqual({ unavailable: expect.objectContaining({ kind: 'disabled' }) });
   });
 
   it('refuses an id that is not an opaque id', () => {
@@ -526,11 +529,11 @@ describe('usage_spend', () => {
   };
   const quotas = { data: { quota: { orgId: ORG, tier: 'pro', quotas: { aiCalls: { limit: 100, used: 95, remaining: 5, resetAt: '2027-01-01T00:00:00Z' }, apiCalls: { limit: -1, used: 3, remaining: -1 } } } } };
 
-  it('reads billing usage and the SAME quota route as check_quota_headroom (never own-usage)', async () => {
-    route(billing, { '/billing/usage': usage });
+  it('reads billing usage, the last six invoices, and the SAME quota route as check_quota_headroom (never own-usage)', async () => {
+    route(billing, { '/billing/usage': usage, '/billing/invoices': { data: { invoices: [] } } });
     route(quota, { '/quotas': quotas });
     const out = await run('usage_spend');
-    expect(paths(billing)).toEqual(['/billing/usage']);
+    expect(paths(billing).sort()).toEqual(['/billing/invoices?limit=6', '/billing/usage']);
     expect(paths(quota)).toEqual(['/quotas']);
     expect(out.billing).toEqual({
       period: usage.data.period,
@@ -544,13 +547,49 @@ describe('usage_spend', () => {
     expect(text(out)).not.toContain('plan_internal');
   });
 
-  it('billing off → disabled and billing is not called; quotas still answer', async () => {
-    profile.billingEnabled = false;
+  it('lists the last six invoices: period, amounts, currency, status and a link — no hosted URL or internal id', async () => {
+    const invoice = (i: number) => ({
+      periodStart: `2026-${String(12 - i).padStart(2, '0')}-01T00:00:00.000Z`,
+      periodEnd: `2026-${String(13 - i).padStart(2, '0')}-01T00:00:00.000Z`,
+      grossCents: 5000,
+      discountCents: 100,
+      creditCents: 0,
+      taxCents: 400,
+      netCents: 5300,
+      amountPaidCents: 5300,
+      currency: 'usd',
+      status: 'paid',
+      hostedInvoiceUrl: 'https://pay.example.com/i',
+      stripeInvoiceId: 'in_internal',
+    });
+    route(billing, { '/billing/usage': usage, '/billing/invoices': { data: { invoices: [1, 2].map(invoice), pagination: { total: 9, limit: 6, offset: 0 } } } });
     route(quota, { '/quotas': quotas });
     const out = await run('usage_spend');
-    expect(billing.get).not.toHaveBeenCalled();
-    expect(out.billing).toEqual({ unavailable: expect.objectContaining({ kind: 'disabled' }) });
-    expect(out.quotas).toMatchObject({ tier: 'pro' });
+    const inv = out.invoices as { rows: Record<string, unknown>[]; hasMore: boolean; link: string };
+    expect(inv.rows[0]).toEqual({
+      periodStart: '2026-11-01T00:00:00.000Z',
+      periodEnd: '2026-12-01T00:00:00.000Z',
+      grossCents: 5000,
+      discountCents: 100,
+      creditCents: 0,
+      taxCents: 400,
+      netCents: 5300,
+      amountPaidCents: 5300,
+      currency: 'usd',
+      status: 'paid',
+    });
+    expect(inv.hasMore).toBe(true);
+    expect(inv.link).toBe('/dashboard/usage?tab=billing');
+    expect(text(out)).not.toContain('pay.example.com');
+    expect(text(out)).not.toContain('in_internal');
+  });
+
+  it('a refused invoice read is unavailable beside the usage that answered', async () => {
+    route(billing, { '/billing/usage': usage, '/billing/invoices': new DownstreamError('GET -> 403', 403, 'INSUFFICIENT_PERMISSIONS', { permission: 'billing:read' }) });
+    route(quota, { '/quotas': quotas });
+    const out = await run('usage_spend');
+    expect(out.invoices).toEqual({ unavailable: expect.objectContaining({ kind: 'forbidden', permission: 'billing:read' }) });
+    expect(out.billing).toMatchObject({ subscription: { planName: 'Pro' } });
   });
 
   it('a member without billing:read gets forbidden on the billing leg only', async () => {

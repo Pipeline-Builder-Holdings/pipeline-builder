@@ -184,7 +184,7 @@ export function createUploadPluginRoutes( quotaService: QuotaService,
         const publishRequest = validation.value.publishRequest === 'true';
         if (publishRequest) {
           if (!userHasPermission(req, 'plugins:publish')) {
-            return sendError(res, 403, 'publishRequest needs plugins:publish', ErrorCode.INSUFFICIENT_PERMISSIONS, DENIALS.permission.details(['plugins:publish']));
+            return sendError(res, 403, DENIALS.permission.because('publishRequest needs plugins:publish.', ['plugins:publish']), ErrorCode.INSUFFICIENT_PERMISSIONS, DENIALS.permission.details(['plugins:publish']));
           }
           if (visibility !== 'public') {
             return sendBadRequest(res, 'publishRequest needs visibility=public', ErrorCode.VALIDATION_ERROR);
@@ -203,7 +203,7 @@ export function createUploadPluginRoutes( quotaService: QuotaService,
         const tier = await getOrgTier(quotaService, orgId, authHeader);
         const shape = resolveBuildShape(tier, validation.value);
         if (!shape.ok) {
-          return sendError(res, 403, shape.error, ErrorCode.INSUFFICIENT_PERMISSIONS);
+          return sendError(res, 403, shape.error, ErrorCode.BUILD_SIZE_NOT_AVAILABLE, { reason: shape.reason, buildSize: validation.value.buildSize ?? '1x' });
         }
 
         // Reserve the plugins quota slot. Done AFTER multer + body validation

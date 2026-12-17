@@ -7,6 +7,7 @@ import type {
   PublicKeyCredentialRequestOptionsJSON,
   RegistrationResponseJSON,
 } from '@simplewebauthn/browser';
+import type { ServiceFeatures } from '@pipeline-builder/api-core';
 import type { ApiCore } from '../core';
 import { mapStepUpResume, withStepUpResume } from '../errors';
 import type { ApiResponse, AuthTokens, MfaChallenge, Passkey, PasswordChangeChallenge, PlanTier, ReauthProvider, RecoveryCodeStatus, TotpEnrolment, TotpStatus, User, UserPreferences } from '@/types';
@@ -129,7 +130,8 @@ export function authApi(core: ApiCore) {
     /** Get platform service feature flags (public, no auth required). */
     getConfig: async () => {
       return core.request<ApiResponse<{
-        serviceFeatures: Record<string, boolean>;
+        /** Whether each optional instance service is on (api-core's one definition). */
+        serviceFeatures: ServiceFeatures;
         supportAlias: string;
         supportAliases: string[];
         deployTarget: string;

@@ -54,8 +54,6 @@ router.get('/', (_req, res) => {
   sendSuccess(res, 200, {
     serviceFeatures: {
       billing: config.billing.enabled,
-      // Read by Ask's caller profile: compliance tools are offered only when on.
-      compliance: config.compliance.enabled,
       email: config.email.enabled,
       // Social sign-in is available when ANY provider is configured.
       oauth: OAUTH_PROVIDER_NAMES.some((name) => config.oauth[name].enabled),

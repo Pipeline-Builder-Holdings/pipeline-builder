@@ -26,6 +26,14 @@ interface ProposalCardProps {
   onClose: () => void;
 }
 
+/** The keys left out for want of a readable current value, each with why when the tool said (`key (needs compliance:read)`). */
+function unreadableList(p: Proposal): string {
+  return (p.unreadableFields ?? []).map((key) => {
+    const reason = p.unreadableReasons && Object.hasOwn(p.unreadableReasons, key) ? p.unreadableReasons[key] : undefined;
+    return reason ? `${key} (${reason})` : key;
+  }).join(', ');
+}
+
 /**
  * A proposal the Ask agent drafted, as a reviewable card: what it is, the
  * org's policy notes, what the tool left out, the diff or spec, and the
@@ -87,7 +95,7 @@ export function ProposalCard({ proposal, status, error, commitAllowed, isReadOnl
       {((proposal.invalidFields?.length ?? 0) + (proposal.unreadableFields?.length ?? 0)) > 0 && (
         <p className="mt-1 text-2xs text-warning-strong" data-testid="ask-tool-dropped">
           {proposal.invalidFields?.length ? `Out-of-range values, left out: ${proposal.invalidFields.join(', ')}. ` : ''}
-          {proposal.unreadableFields?.length ? `Current value could not be read, so not proposed: ${proposal.unreadableFields.join(', ')}.` : ''}
+          {proposal.unreadableFields?.length ? `Current value could not be read, so not proposed: ${unreadableList(proposal)}.` : ''}
         </p>
       )}
       {meta.filesRequest && (

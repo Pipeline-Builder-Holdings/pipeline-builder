@@ -240,10 +240,11 @@ export function pluginAttributes(config: unknown): Record<string, unknown> {
 
 /** What each tool needs to be offered, and whose rows it reads (rule R5). */
 export const complianceToolMeta = {
-  // A policy dry-run (compliance:read): useless when the instance runs no compliance service.
+  // A policy dry-run (compliance:read). Compliance has no instance switch (the
+  // service always runs and saves are always checked), so permission alone gates it.
   // Its findings name the org's own rules, its parent's propagated ones and the
   // system catalog's subscribed ones — the set the dry-run evaluates.
-  check_compliance: { requires: { permission: 'compliance:read', service: 'compliance' }, scope: 'own-and-parent' },
+  check_compliance: { requires: { permission: 'compliance:read' }, scope: 'own-and-parent' },
 } as const satisfies Partial<Record<AskToolName, ToolMeta>>;
 
 /** The `check_compliance` read tool. */

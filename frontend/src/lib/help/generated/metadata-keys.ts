@@ -1,6 +1,6 @@
 // GENERATED FROM docs/metadata-keys.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: c70971544faafc2a9c02945a6aab77143876399cab717235d3cea488ef0f8e18
+// SOURCE-SHA256: 34a89af065bd73ded17e834174a2faf5205790c87ec0363580415f8f45c486b6
 // SPDX-License-Identifier: Apache-2.0
 import { KeyRound } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -390,9 +390,24 @@ export const metadataKeysTopic: HelpTopic = {
               "aws:cdk:pipelines:codebuildstep:timeout"
             ]
           ]
+        },
+        {
+          "type": "text",
+          "content": "Step timeout"
+        },
+        {
+          "type": "text",
+          "content": "To override a plugin's timeout in your pipeline, set TIMEOUT (aws:cdk:pipelines:codebuildstep:timeout) in the step's metadata or its plugin.metadata, or at pipeline scope to change every step. The value is whole minutes, as a number or a numeric string, from 5 to 2160 (CodeBuild's range); anything else fails synth with an error naming the step."
+        },
+        {
+          "type": "text",
+          "content": "The TIMEOUT key wins over the step's own timeout, which wins over the plugin's timeout. With none of them set, CodeBuild's default of 60 minutes applies."
         }
       ],
-      "anchor": "codebuild-step-configuration"
+      "anchor": "codebuild-step-configuration",
+      "subAnchors": [
+        "step-timeout"
+      ]
     },
     {
       "id": "shell-step-configuration",

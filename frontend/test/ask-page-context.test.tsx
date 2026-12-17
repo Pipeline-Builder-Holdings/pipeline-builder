@@ -67,12 +67,37 @@ describe('askPageContext', () => {
     ['/dashboard/settings/sso', {}, { page: 'settings' }],
     ['/dashboard/settings/incident-reporting', {}, { page: 'settings' }],
     ['/dashboard/usage', {}, { page: 'billing' }],
+    // The consoles the read tools answer for.
+    ['/dashboard/toolchain', {}, { page: 'toolchain' }],
+    ['/dashboard/audit', {}, { page: 'audit' }],
+    ['/dashboard/observability/audit-activity', {}, { page: 'audit' }],
+    ['/dashboard/reports', {}, { page: 'reports' }],
+    ['/dashboard/build-queue', {}, { page: 'plugin-build' }],
+    ['/dashboard/triage', {}, { page: 'plugin-build' }],
+    ['/dashboard/plugins', { tab: 'builds' }, { page: 'plugin-build' }],
+    ['/dashboard/notifications', {}, { page: 'notifications' }],
+    ['/dashboard/observability/alerts', {}, { page: 'notifications' }],
+    ['/dashboard/observability/alert-destinations', {}, { page: 'notifications' }],
+    ['/dashboard/publisher', {}, { page: 'publisher' }],
+    ['/dashboard/deployments', {}, { page: 'deployments' }],
+    ['/dashboard/runners', {}, { page: 'deployments' }],
+    // Install approvals are installs, whichever tab carries the section.
+    ['/dashboard/plugins', { tab: 'security', section: 'approvals' }, { page: 'installs' }],
+    ['/dashboard/plugins', { tab: 'security', section: 'advisories' }, { page: 'plugin' }],
+    // A query param that names the entity the page shows: the publish form of one plugin.
+    ['/dashboard/publisher', { pluginId: PIPELINE_ID }, { page: 'plugin', entityId: PIPELINE_ID }],
+    ['/dashboard/publisher', { pluginId: 'not-a-uuid' }, { page: 'publisher' }],
   ])('%s %j → %j', (pathname, query, expected) => {
     expect(askPageContext(pathname, query)).toEqual(expected);
   });
 
   it('reaches every page the service accepts', () => {
-    const reached = Object.values(ASK_ROUTES).flatMap((r) => [r.page, ...Object.values('tabs' in r ? r.tabs : {})]);
+    const reached = Object.values(ASK_ROUTES).flatMap((r) => [
+      r.page,
+      ...Object.values('tabs' in r ? r.tabs : {}),
+      ...Object.values('sections' in r ? r.sections : {}),
+      ...('entity' in r ? [r.entity.page] : []),
+    ]);
     expect(new Set(reached)).toEqual(new Set(ASK_PAGE_CONTEXTS));
   });
 
