@@ -14,7 +14,11 @@
  *    Create sends exactly the catalog-built body with the provenance header,
  *    then offers no second Create and links to the new report;
  *  - a drafted install change commits to the route the draft names: a gated
- *    one files a change request, an ungated one PATCHes the install.
+ *    one files a change request, an ungated one PATCHes the install;
+ *  - a drafted report change renders as a catalog-labelled diff (no email
+ *    address, no ids), and Apply re-reads the report, then sends only the
+ *    changed fields with the draft's `expectedUpdatedAt` and the provenance
+ *    header, and links to the report; a report changed since is refused.
  *
  * The stream is answered by a dedicated route (registered after the stub, so
  * it wins): the shared stub answers JSON only, and the turn is Server-Sent Events.
@@ -23,6 +27,9 @@
 import { test, expect, type Page } from '@playwright/test';
 import { OWNER, ok, signedInPage, type Backend } from './support/backend';
 import { CREATED_REPORT_ID, RECIPIENT_EMAIL_CANARY, REPORT_REQUEST, askForReport } from './support/fixtures/ask-report';
+import {
+  EDITED_REPORT_ID, EDITED_REPORT_ROUTE, EDIT_RECIPIENT_CANARY, REPORT_EDIT_REQUEST, askForReportEdit,
+} from './support/fixtures/ask-report-edit';
 
 /** The turn's events: two chunks of one in-app doc, then the answer tokens. */
 const ANSWER = [
@@ -211,4 +218,49 @@ test.describe('Ask drafts an install change', () => {
       expect(api.pageErrors).toEqual([]);
     });
   }
+});
+
+test.describe('Ask drafts a report change', () => {
+  test('the diff card renders, and Apply sends only the changed fields with the token and the header', async ({ page }) => {
+    const api = await signedInPage(page, { ...OWNER, features: ['ai_generation', 'stakeholder_reports'] });
+    const card = await askForReportEdit(page, api);
+
+    await expect(card.getByText('Proposed report change')).toBeVisible();
+    await expect(card.getByTestId('ask-diff-cadence')).toContainText('Weekly');
+    await expect(card.getByTestId('ask-diff-cadence')).toContainText('Monthly');
+    const recipients = card.getByTestId('ask-diff-recipients');
+    await expect(recipients).toContainText('Dana Lead');
+    await expect(recipients).toContainText('No longer on the recipient list');
+    await expect(recipients).toContainText('Unnamed recipient');
+    // Only the changed fields are rows.
+    await expect(card.getByTestId('ask-diff-name')).toHaveCount(0);
+    await expect(card.getByTestId('ask-notices')).toContainText('Owned by another member');
+    expect(await card.textContent()).not.toContain(EDIT_RECIPIENT_CANARY);
+    expect(await card.textContent()).not.toContain('@');
+    expect(await card.textContent()).not.toMatch(/rcp-\d/);
+
+    await card.getByRole('button', { name: 'Apply change' }).click();
+    const link = card.getByRole('link', { name: /open the report/i });
+    await expect(link).toHaveAttribute('href', `/dashboard/reports?tab=stakeholder&definition=${EDITED_REPORT_ID}`);
+    await expect(card.getByRole('button', { name: 'Apply change' })).toHaveCount(0);
+
+    expect(api.calls(`GET ${EDITED_REPORT_ROUTE}`)).toHaveLength(1);
+    const puts = api.calls(`PUT ${EDITED_REPORT_ROUTE}`);
+    expect(puts).toHaveLength(1);
+    expect(puts[0]!.headers['x-pb-proposed-by']).toBe('ask-agent');
+    expect(puts[0]!.json).toEqual(REPORT_EDIT_REQUEST);
+    expect(Object.keys(puts[0]!.json as object).sort()).toEqual(['cadence', 'expectedUpdatedAt', 'recipients']);
+    expect(api.pageErrors).toEqual([]);
+  });
+
+  test('a report changed since the draft is refused, and nothing is linked', async ({ page }) => {
+    const api = await signedInPage(page, { ...OWNER, features: ['ai_generation', 'stakeholder_reports'] });
+    const card = await askForReportEdit(page, api, { stale: true });
+
+    await card.getByRole('button', { name: 'Apply change' }).click();
+    await expect(card.getByTestId('ask-stale')).toContainText('changed since the proposal was drafted, so nothing was applied');
+    await expect(card.getByRole('link', { name: /open the report/i })).toHaveCount(0);
+    expect(api.calls(`PUT ${EDITED_REPORT_ROUTE}`)).toHaveLength(1);
+    expect(api.pageErrors).toEqual([]);
+  });
 });

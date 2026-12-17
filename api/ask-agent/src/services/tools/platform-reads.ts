@@ -141,7 +141,7 @@ interface AuditTarget { link: (targetId: unknown) => string; filter?: true; chec
  * user's, an invitation's, an access key's, a support contact's, and any kind
  * added later until it is deliberately listed here — and links to the audit page.
  */
-const AUDIT_TARGETS = {
+export const AUDIT_TARGETS = {
   'pipeline': { link: LINK.pipeline, filter: true, checked: true },
   'plugin': { link: () => LINK.plugins, filter: true, checked: true },
   'plugin-listing': { link: () => LINK.plugins },
@@ -167,7 +167,7 @@ function auditTarget(targetType: unknown): AuditTarget | undefined {
 }
 
 /** Who decides each kind of request `my_requests` reads — by ROLE, never a person: the approver while it waits, the decider once decided. */
-const REQUEST_DECIDERS = {
+export const REQUEST_DECIDERS = {
   exemption: 'a compliance reviewer in your organization (compliance:write)',
   install: 'a plugin approver in your organization (plugin_installs:manage)',
   publish: 'platform moderation (the system organization)',

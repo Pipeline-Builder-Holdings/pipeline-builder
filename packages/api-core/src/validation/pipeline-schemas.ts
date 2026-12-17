@@ -5,7 +5,7 @@ import { z } from 'zod';
 import {
   BaseFilterSchema, BooleanQuerySchema, VisibilitySchema, CatalogMetadataShape, PipelineDescriptionSchema, PipelineKeywordsSchema,
 } from './common-schemas.js';
-import { PUBLISHER_HANDLE_PATTERN } from '../types/ecosystem.js';
+import { PUBLISHER_HANDLE_MAX, PUBLISHER_HANDLE_MIN, PUBLISHER_HANDLE_PATTERN } from '../types/ecosystem.js';
 import { isUnscopedOidcSubjectCondition, UNSCOPED_OIDC_SUBJECT_REASON } from '../types/oidc-subject.js';
 import {
   CODEPIPELINE_MAX_ACTIONS_PER_STAGE, CODEPIPELINE_MAX_STAGES,
@@ -64,7 +64,7 @@ const PluginOptionsSchema = z.object({
    * (docs/plugin-publishing.md). Absent: the org's own plugin, then
    * its parent's, then the Official listing.
    */
-  publisher: z.string().max(39).regex(PUBLISHER_HANDLE_PATTERN, 'publisher must be a publisher handle (lowercase letters, digits and single hyphens)').optional(),
+  publisher: z.string().min(PUBLISHER_HANDLE_MIN).max(PUBLISHER_HANDLE_MAX).regex(PUBLISHER_HANDLE_PATTERN, 'publisher must be a publisher handle (lowercase letters, digits and single hyphens)').optional(),
   alias: z.string().optional(),
   filter: z.record(z.string(), z.unknown()).optional(),
   metadata: z.record(z.string(), z.unknown()).optional(),

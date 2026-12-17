@@ -556,6 +556,11 @@ describe('ai-generation-service', () => {
       expect(result.promptVersion).toBe(PIPELINE_PROMPT_VERSION);
     });
 
+    it('versions the prompt in the pipeline-generate family, the only one the draft store keeps for this feature', () => {
+      // api-core AI_DRAFT_PROMPT_FAMILIES: a version outside it would count every outcome under prompt_version="none".
+      expect(PIPELINE_PROMPT_VERSION).toMatch(/^pipeline-generate@\d{1,6}$/);
+    });
+
     it('applies the shared per-call policy', async () => {
       streamReturning(mockAIOutput);
       const controller = new AbortController();

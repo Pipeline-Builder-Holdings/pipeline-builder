@@ -459,8 +459,13 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
                 // draft's outcome (POST /ask-agent/draft-outcome). A DECLINED
                 // proposal (`error` set) is no draft, so it gets no id: nothing
                 // could be accepted or discarded, and an id would let an outcome
-                // be counted for a draft that never existed.
-                const draftId = output?.error === undefined ? await issueAiDraftId({ orgId, userId, feature: 'agent' }) : undefined;
+                // be counted for a draft that never existed. The id is bound to the
+                // draft's kind and this prompt's version, so its outcome is counted
+                // under both (`ai_draft_outcomes_total`) without the client naming them.
+                const kind = proposalKindLabel(output?.kind);
+                const draftId = output?.error === undefined
+                  ? await issueAiDraftId({ orgId, userId, feature: 'agent', ...(kind === 'unknown' ? {} : { kind }), promptVersion: AGENT_PROMPT_VERSION })
+                  : undefined;
                 sse.send({ type: 'proposal', data: part.output, ...(draftId ? { draftId } : {}) });
               }
               break;

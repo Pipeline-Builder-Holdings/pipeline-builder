@@ -12,7 +12,8 @@
  *    or compute without a section here, fails to COMPILE;
  *  - the Reports page form reads template → cadence and default sections from it;
  *  - the Ask agent drafts a definition from it, and the card it returns commits
- *    {@link buildReportDefinitionRequest} — the same object the form would send.
+ *    {@link buildReportDefinitionRequest} — the same object the form would send;
+ *    an Ask EDIT commits {@link buildReportDefinitionPatch} of the reviewed sides.
  *
  * Dependency-free on purpose: no runtime imports at all (the one import below is
  * `import type`, which the compiler erases), so the browser imports it directly
@@ -21,6 +22,7 @@
  */
 
 import type { FeatureFlag } from './feature-flags.js';
+import type { Permission } from './permissions.js';
 
 // -----------------------------------------------------------------------------
 // Closed vocabularies
@@ -538,4 +540,169 @@ export function buildReportDefinitionRequest(draft: ReportDefinitionDraft): Repo
     autoSend: false,
     aiProvider: null,
   };
+}
+
+// -----------------------------------------------------------------------------
+// Editing a definition
+// -----------------------------------------------------------------------------
+
+/**
+ * The fields an edit draft (Ask's `propose_report_edit`) may change, in the order
+ * a card lists them. Auto-send, the AI provider and the owner are absent BY
+ * DESIGN: the first two send or spend, the third is whose access every scheduled
+ * run uses, and each has its own control on the Reports page.
+ */
+export const REPORT_EDIT_FIELDS = [
+  'name', 'template', 'cadence', 'sections', 'scope', 'recipients', 'timezone', 'weekStart', 'isActive',
+] as const;
+export type ReportEditField = (typeof REPORT_EDIT_FIELDS)[number];
+
+/**
+ * A stored definition as an edit sees it: the editable fields, plus `autoSend`,
+ * which an edit never changes but which decides what changing the recipients
+ * needs ({@link reportEditPermissions}). Every value is concrete: a stored
+ * definition always has its own timezone and week start (the create route fills
+ * in the org's defaults), so an edit can set one but never reset it to "the
+ * organization's default".
+ */
+export interface ReportEditState {
+  readonly name: string;
+  readonly template: ReportTemplateId;
+  readonly cadence: ReportCadence;
+  readonly sections: readonly ReportSectionId[];
+  /** `projects` is present only for a `projects` scope. */
+  readonly scope: { readonly kind: ReportScopeKind; readonly projects?: readonly string[] };
+  /** Recipient ids, never addresses. */
+  readonly recipients: readonly string[];
+  readonly timezone: string;
+  readonly weekStart: WeekStart;
+  readonly isActive: boolean;
+  /** Read-only context: never part of a patch. */
+  readonly autoSend: boolean;
+}
+
+/** The `PUT /reports/stakeholder/definitions/:id` body an edit commits (only changed fields). */
+export interface ReportDefinitionPatchRequest {
+  name?: string;
+  template?: ReportTemplateId;
+  cadence?: ReportCadence;
+  sections?: ReportSectionId[];
+  scope?: { kind: ReportScopeKind; projects?: string[] };
+  recipients?: string[];
+  timezone?: string;
+  weekStart?: WeekStart;
+  isActive?: boolean;
+}
+
+/**
+ * `value` (a definition as the reporting API returns it, or one side of an edit
+ * draft that crossed the wire) read as a {@link ReportEditState}, or null when
+ * any editable part is outside what the update route accepts. Everything else
+ * (`aiProvider`, `ownerId`, `pausedReason`, ids, timestamps) is dropped, so it
+ * has no way into a patch.
+ */
+export function readReportEditState(value: unknown): ReportEditState | null {
+  const L = REPORT_DEFINITION_LIMITS;
+  const d = record(value);
+  if (!d) return null;
+  if (!isString(d.name)) return null;
+  const name = d.name.trim();
+  if (!name || name.length > L.name) return null;
+  if (!oneOf(REPORT_TEMPLATE_IDS, d.template) || !oneOf(REPORT_CADENCES, d.cadence)) return null;
+  const sections = d.sections;
+  if (!Array.isArray(sections) || sections.length === 0 || !sections.every((s) => oneOf(REPORT_SECTION_IDS, s))) return null;
+  if (new Set(sections).size > L.sections) return null;
+  const scope = record(d.scope);
+  if (!scope || !oneOf(REPORT_SCOPE_KINDS, scope.kind)) return null;
+  let projects: string[] | undefined;
+  if (scope.kind === 'projects') {
+    const list = scope.projects;
+    if (!Array.isArray(list) || list.length === 0 || !namesWithin(list, L.projectName)) return null;
+    if (sentNames(list).length > L.projects) return null;
+    projects = sentNames(list);
+  }
+  const recipients = d.recipients;
+  if (!Array.isArray(recipients) || !namesWithin(recipients, L.recipientId)) return null;
+  if (sentNames(recipients).length > L.recipients) return null;
+  if (!isString(d.timezone) || !isValidTimezone(d.timezone)) return null;
+  if (!oneOf(WEEK_STARTS, d.weekStart)) return null;
+  if (typeof d.isActive !== 'boolean' || typeof d.autoSend !== 'boolean') return null;
+  return {
+    name,
+    template: d.template,
+    cadence: d.cadence,
+    sections: [...new Set(sections as ReportSectionId[])],
+    scope: projects ? { kind: 'projects', projects } : { kind: scope.kind },
+    recipients: sentNames(recipients),
+    timezone: d.timezone,
+    weekStart: d.weekStart,
+    isActive: d.isActive,
+    autoSend: d.autoSend,
+  };
+}
+
+const sameList = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((v, i) => v === b[i]);
+const sameSet = (a: readonly string[], b: readonly string[]): boolean => {
+  const sa = new Set(a);
+  const sb = new Set(b);
+  return sa.size === sb.size && [...sa].every((v) => sb.has(v));
+};
+const scopeProjects = (s: ReportEditState['scope']): string[] => (s.kind === 'projects' ? sentNames(s.projects ?? []) : []);
+
+/**
+ * The exact update body for an edit from `current` to `proposed`: ONLY the
+ * fields whose value differs, so a rename sends `{ name }` and never re-sends the
+ * recipients or the scope. Lists are sent as the create schema reads them
+ * (trimmed, each item once). Section ORDER is the report's order, so a reorder is
+ * a change; recipients and projects are sets, so a reorder is not.
+ *
+ * A template change always sends `sections` too: the route resets the sections
+ * to the new template's defaults when the body names none, so sending them is
+ * what makes the list the user reviewed the list that is written.
+ *
+ * `autoSend` is never sent, whatever `proposed` says. The output always parses
+ * with `reportDefinitionPatch` (api-core's tests hold it to that).
+ */
+export function buildReportDefinitionPatch(current: ReportEditState, proposed: ReportEditState): ReportDefinitionPatchRequest {
+  const patch: ReportDefinitionPatchRequest = {};
+  const name = proposed.name.trim();
+  if (name !== current.name.trim()) patch.name = name;
+  const templateChanged = proposed.template !== current.template;
+  if (templateChanged) patch.template = proposed.template;
+  if (proposed.cadence !== current.cadence) patch.cadence = proposed.cadence;
+  const sections = [...new Set(proposed.sections.length > 0 ? proposed.sections : REPORT_TEMPLATES[proposed.template].sections)];
+  if (templateChanged || !sameList(sections, [...new Set(current.sections)])) patch.sections = sections;
+  const projects = scopeProjects(proposed.scope);
+  if (proposed.scope.kind !== current.scope.kind || !sameSet(projects, scopeProjects(current.scope))) {
+    patch.scope = proposed.scope.kind === 'projects' ? { kind: 'projects', projects } : { kind: proposed.scope.kind };
+  }
+  const recipients = sentNames(proposed.recipients);
+  if (!sameSet(recipients, sentNames(current.recipients))) patch.recipients = recipients;
+  if (proposed.timezone !== current.timezone) patch.timezone = proposed.timezone;
+  if (proposed.weekStart !== current.weekStart) patch.weekStart = proposed.weekStart;
+  if (proposed.isActive !== current.isActive) patch.isActive = proposed.isActive;
+  return patch;
+}
+
+/**
+ * Every permission applying an edit needs, as the update route decides it:
+ *  - `reports:write`, always;
+ *  - `reports:rollup` when the edit SENDS a scope and that scope is a rollup
+ *    (moving a report off rollup, or renaming a rollup report, does not need it);
+ *  - `reports:publish` when the report auto-sends and the edit changes who it
+ *    mails (an auto-sending report publishes with no one clicking).
+ *
+ * `changed` is the patch's field names (`Object.keys(buildReportDefinitionPatch(…))`).
+ * Ask's appliability check and the browser's Apply button both read this, and the
+ * reporting route's tests hold it to the route's own checks.
+ */
+export function reportEditPermissions(
+  current: Pick<ReportEditState, 'autoSend'>,
+  proposed: Pick<ReportEditState, 'scope'>,
+  changed: readonly string[],
+): Permission[] {
+  const out: Permission[] = ['reports:write'];
+  if (changed.includes('scope') && proposed.scope.kind === 'rollup') out.push('reports:rollup');
+  if (current.autoSend && changed.includes('recipients')) out.push('reports:publish');
+  return out;
 }

@@ -43,6 +43,7 @@ import { newGenerationRun, type GenerationRoute, type GenerationRun } from '../s
 import {
   AIEmptyOutputError,
   generatePipelineConfig,
+  PIPELINE_PROMPT_VERSION,
   streamPipelineConfig,
   type GenerationRequest,
   type GenerationResult,
@@ -512,11 +513,13 @@ interface DraftCaller { orgId: string; userId: string }
 
 /**
  * The single-use id the console reports this draft's outcome under
- * (`POST /ask-agent/draft-outcome`, feature `pipeline-generate`). Undefined
- * when it could not be issued — the draft is served either way.
+ * (`POST /ask-agent/draft-outcome`, feature `pipeline-generate`), bound to the
+ * prompt version that drafted it (the `prompt_version` of
+ * `ai_draft_outcomes_total`). Undefined when it could not be issued — the
+ * draft is served either way.
  */
 function issueDraftId(caller: DraftCaller): Promise<string | undefined> {
-  return issueAiDraftId({ ...caller, feature: 'pipeline-generate' });
+  return issueAiDraftId({ ...caller, feature: 'pipeline-generate', promptVersion: PIPELINE_PROMPT_VERSION });
 }
 
 /** JSON body of a non-streaming generation (plus any route-specific extras). */

@@ -265,8 +265,11 @@ describe('POST /ask-agent/agent/stream', () => {
     const event = JSON.parse(frame.replace(/^data: /, '').trim());
     expect(event.data).toEqual({ kind: 'pipeline', props: { name: 'x' } });
     expect(typeof event.draftId).toBe('string');
-    expect(await getAiDraftStore().redeem(event.draftId, { orgId: 'org-1', userId: 'u9', feature: 'pipeline-generate' })).toBe('invalid');
-    expect(await getAiDraftStore().redeem(event.draftId, { orgId: 'org-1', userId: 'u9', feature: 'agent' })).toBe('ok');
+    expect((await getAiDraftStore().redeem(event.draftId, { orgId: 'org-1', userId: 'u9', feature: 'pipeline-generate' })).verdict).toBe('invalid');
+    // Bound server-side at issue: the proposal's kind and the prompt that drafted it.
+    const { AGENT_PROMPT_VERSION } = await import('../src/services/agent-prompt.js');
+    expect(await getAiDraftStore().redeem(event.draftId, { orgId: 'org-1', userId: 'u9', feature: 'agent' }))
+      .toEqual({ verdict: 'ok', labels: { kind: 'pipeline', promptVersion: AGENT_PROMPT_VERSION } });
     _setAiDraftStoreForTests();
     if (savedName === undefined) delete process.env.SERVICE_NAME;
     else process.env.SERVICE_NAME = savedName;
@@ -327,7 +330,7 @@ describe('POST /ask-agent/agent/stream', () => {
           proposals: ['pipeline'],
           // The RESOLVED provider/model (+ whose key, prompt version), and the
           // turn's aiCalls slot as it settled.
-          ai: expect.objectContaining({ provider: 'anthropic', model: 'claude-sonnet-5-5', keySource: 'platform', promptVersion: 'ask-agent@8' }),
+          ai: expect.objectContaining({ provider: 'anthropic', model: 'claude-sonnet-5-5', keySource: 'platform', promptVersion: 'ask-agent@9' }),
           quota: expect.objectContaining({ type: 'aiCalls', slot: 'kept' }),
         }),
       }),
@@ -1120,11 +1123,15 @@ describe('POST /ask-agent/agent/stream — caller profile, page context and unav
     for (const kind of ['forbidden', 'plan', 'disabled', 'rate_limited', 'not_found', 'unreachable', 'error']) expect(fixed).toContain(`\`${kind}\``);
     expect(fixed).toMatch(/Never suggest a feature outside its\s+`features` without saying their plan does not include it/);
     expect(fixed).toMatch(/When a draft needs a permission the\s+user lacks, say so up front/);
-    // Reports: drafting is create-only and points to the Reports page; a PDF or a
-    // shared copy is the run's link, never made by Ask.
+    // Reports: a new one is propose_report, a change or pause propose_report_edit; a
+    // platform pause, auto-send, the AI summary, addresses, the owner and deleting stay
+    // with the Reports page. A PDF or a shared copy is the run's link, never made by Ask.
     expect(fixed).toMatch(/propose_report: draft a NEW stakeholder report/);
-    expect(fixed).toMatch(/only creates reports[^.]*change, pause or delete[^.]*\s+\/dashboard\/reports\?tab=stakeholder/);
-    expect(fixed).toMatch(/On the reports\s+page, "set up" or "create a report" means propose_report/);
+    expect(fixed).toMatch(/On the reports page, "set up" or "create a report" means propose_report\./);
+    expect(fixed).toMatch(/propose_report_edit: change, pause or resume an EXISTING report/);
+    expect(fixed).toMatch(/A report the platform paused[^.]*cannot be resumed by Ask/);
+    expect(fixed).toMatch(/Neither report tool turns on\s+auto-send or the AI summary, adds an address or changes the owner; asked to, or to delete a\s+report, explain and link \/dashboard\/reports\?tab=stakeholder/);
+    expect(fixed).not.toMatch(/only creates reports/);
     expect(fixed).toMatch(/"print", "export", "download" or "PDF"[^.]*list_reports[^.]*run link/);
     expect(fixed).toMatch(/share links \(made on that run's screen, with `reports:publish`, only when the\s+organization allows external sharing\)/);
     expect(fixed).toMatch(/never create a share link/);

@@ -291,6 +291,12 @@ export const INSTALL_VERSION_POLICIES = ['pinned', 'patch', 'minor', 'latest'] a
 export type InstallVersionPolicy = (typeof INSTALL_VERSION_POLICIES)[number];
 /** The version policy of an install that names none (the `plugin_installs.version_policy` default). */
 export const DEFAULT_INSTALL_VERSION_POLICY = 'minor' satisfies InstallVersionPolicy;
+/**
+ * Characters in the note an install change request carries for its approver:
+ * the request route refuses a longer one, and Ask's install-change draft is
+ * held to it.
+ */
+export const INSTALL_CHANGE_NOTE_MAX = 1000;
 
 export const INSTALL_STATUSES = ['active', 'pending_approval', 'denied'] as const;
 export type InstallStatus = (typeof INSTALL_STATUSES)[number];

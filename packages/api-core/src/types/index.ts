@@ -41,7 +41,7 @@ export * from './plugin-secret-files.js';
 export * from './quota-catalog.js';
 export * from './wire-vocabulary.js';
 export * from './pipeline-runners.js';
-export { type ComplianceExemptionRequest } from './compliance-exemption.js';
+export { type ComplianceExemptionRequest, COMPLIANCE_EXEMPTION_LIMITS } from './compliance-exemption.js';
 export {
   PLUGIN_SUMMARY_MAX,
   PLUGIN_README_MAX_BYTES,
@@ -239,6 +239,7 @@ export {
   publisherHandleProblem,
   PUBLISHER_HANDLE_PATTERN,
   PUBLISHER_HANDLE_MAX,
+  PUBLISHER_HANDLE_MIN,
   isOfficialAutoApprovalEnabled,
   isPluginPublishingEnabled,
   isAnonymousSubmissionsEnabled,
@@ -365,6 +366,13 @@ export {
   parseWeekStart,
   readReportDefinitionDraft,
   buildReportDefinitionRequest,
+  REPORT_EDIT_FIELDS,
+  readReportEditState,
+  buildReportDefinitionPatch,
+  reportEditPermissions,
+  type ReportEditField,
+  type ReportEditState,
+  type ReportDefinitionPatchRequest,
   type ReportCadence,
   type ReportScopeKind,
   type WeekStart,

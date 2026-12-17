@@ -29,8 +29,10 @@
 
 import { randomUUID, randomBytes } from 'node:crypto';
 import {
+  ConcurrencyConflictError,
   NotFoundError,
   ConflictError,
+  ValidationError,
   ErrorCode,
   hashToken,
   REPORT_SHARE_LINK_TTL_DAYS,
@@ -178,6 +180,15 @@ function purgeStamp(now: Date): { purgeAfter?: Date } {
   return ms > 0 ? { purgeAfter: new Date(now.getTime() + ms) } : {};
 }
 
+/**
+ * A definition's `updated_at` equals `expected` at MILLISECOND precision. Postgres
+ * keeps microseconds; a client's copy of the timestamp (JSON, a JS Date) keeps
+ * milliseconds, so an exact compare would never match. As CrudService's check.
+ */
+function updatedAtMatches(expected: Date): SQL {
+  return sql`date_trunc('milliseconds', ${schema.reportDefinition.updatedAt}) = ${expected.toISOString()}::timestamptz`;
+}
+
 /** The pause reasons that are about the OWNER, and so are lifted by handing the definition to another one. */
 const OWNER_PAUSE_REASONS: ReadonlySet<ReportPauseReason> = new Set(['owner_inactive', 'permission_lost']);
 
@@ -240,23 +251,48 @@ export class StakeholderReportStore {
     return found;
   }
 
+  /**
+   * Apply an edit. With `expectedUpdatedAt` (the `updatedAt` the editor read) the
+   * write lands only if the definition is unchanged since: the check is a predicate
+   * IN the UPDATE, so nothing can slip between a check and the write, and of two
+   * writers holding the same token exactly one lands. A miss is re-read in the same
+   * transaction to tell "changed since" ({@link ConcurrencyConflictError}, 412) from
+   * "not there / not yours" ({@link NotFoundError}). Without it, last write wins.
+   */
   async updateDefinition(
     orgId: string,
     id: string,
     patch: UpdateDefinitionInput,
     updatedBy: string,
+    options: { expectedUpdatedAt?: Date | string } = {},
   ): Promise<ReportDefinition> {
+    const expected = options.expectedUpdatedAt === undefined ? undefined : new Date(options.expectedUpdatedAt);
+    if (expected && Number.isNaN(expected.getTime())) throw new ValidationError('expectedUpdatedAt must be a valid timestamp');
     const set: Record<string, unknown> = { updatedBy, updatedAt: new Date() };
     for (const [key, value] of Object.entries(patch)) {
       if (value !== undefined) set[key] = value;
     }
-    const rows = await withTenantTx((tx) => tx.update(schema.reportDefinition).set(set)
-      .where(and(
-        eq(schema.reportDefinition.id, id),
-        eq(schema.reportDefinition.orgId, orgId),
-        isNull(schema.reportDefinition.deletedAt),
-      ))
-      .returning());
+    const target = and(
+      eq(schema.reportDefinition.id, id),
+      eq(schema.reportDefinition.orgId, orgId),
+      isNull(schema.reportDefinition.deletedAt),
+    );
+    const rows = await withTenantTx(async (tx) => {
+      const written = await tx.update(schema.reportDefinition).set(set)
+        .where(expected ? and(target, updatedAtMatches(expected)) : target)
+        .returning();
+      if (written.length === 0 && expected) {
+        const [current] = await tx.select({ updatedAt: schema.reportDefinition.updatedAt })
+          .from(schema.reportDefinition).where(target).limit(1);
+        if (current) {
+          throw new ConcurrencyConflictError(undefined, {
+            expectedUpdatedAt: expected.toISOString(),
+            currentUpdatedAt: new Date(current.updatedAt).toISOString(),
+          });
+        }
+      }
+      return written;
+    });
     const updated = (rows as ReportDefinition[])[0];
     if (!updated) throw new NotFoundError('Report definition not found');
     return updated;

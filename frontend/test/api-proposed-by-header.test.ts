@@ -55,6 +55,7 @@ const WRITES: Array<{ name: string; call: (api: any, opts?: unknown) => Promise<
   { name: 'updatePipelineTemplate', call: (a, o) => a.templates.updatePipelineTemplate('t1', { name: 't2' }, o) },
   { name: 'putReportingSettings', call: (a, o) => a.reporting.putReportingSettings({ incidentWindowHours: 48 }, o) },
   { name: 'createReportDefinition', call: (a, o) => a.stakeholder.createReportDefinition({ name: 'r', template: 'weekly_delivery', cadence: 'weekly', scope: { kind: 'org' } }, o) },
+  { name: 'updateReportDefinition', call: (a, o) => a.stakeholder.updateReportDefinition('d1', { name: 'r2', expectedUpdatedAt: '2026-12-01T10:00:00.000Z' }, o) },
   { name: 'updateComplianceNotificationPreference', call: (a, o) => a.compliance.updateComplianceNotificationPreference({ emailEnabled: true }, o) },
 ];
 

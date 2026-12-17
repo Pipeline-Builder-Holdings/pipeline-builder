@@ -1770,6 +1770,7 @@ describe('toolset invariants', () => {
       'propose_plugin_edit',
       'propose_plugin_from_repo',
       'propose_report',
+      'propose_report_edit',
       'propose_template',
       'propose_template_edit',
       'recent_changes',

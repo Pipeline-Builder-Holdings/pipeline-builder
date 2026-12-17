@@ -5,7 +5,7 @@ import { useMemo } from 'react';
 import { CodeBlock } from '@/components/ui/CodeBlock';
 import { DescriptionList, type DescriptionItem } from '@/components/ui/DescriptionList';
 import type { Proposal } from './proposal';
-import { isDiffProposal, proposalDiff } from './proposal';
+import { isDiffProposal, proposalDiff, reportEditSides } from './proposal';
 import { ProposalDiffView } from './ProposalDiffView';
 import { ReportProposalDetails } from './ReportProposalDetails';
 
@@ -22,6 +22,15 @@ export function ProposalDetails({ p }: { p: Proposal }) {
   // every render of the card (its commit state, a parent re-render).
   const diffKind = isDiffProposal(p);
   const diff = useMemo(() => (diffKind ? proposalDiff(p) : null), [diffKind, p]);
+
+  if (p.kind === 'report-edit' && !reportEditSides(p)) {
+    return (
+      <p className="text-2xs text-danger" data-testid="ask-report-edit-invalid">
+        This draft doesn&apos;t match what a report can be, so it can&apos;t be applied. Ask again, or edit the report
+        on the Reports page.
+      </p>
+    );
+  }
 
   if (diff) return <ProposalDiffView diff={diff} />;
 

@@ -34,13 +34,21 @@
  *    the definition it creates; the draft is re-read against the shared report
  *    catalog here ({@link reportDraft}), and the commit sends only
  *    `buildReportDefinitionRequest` of that re-read draft.
+ *  - REPORT CHANGE (`report-edit`) — a CHANGE kind whose two sides are re-read
+ *    through the same catalog ({@link reportEditSides}). Its rows are the keys of
+ *    `buildReportDefinitionPatch(current, proposed)`, labelled and valued from the
+ *    catalog, and that patch is exactly what Apply sends.
  */
 
 import {
   ASK_AGENT_PROPOSER, ASK_PROPOSAL_PERMISSION, diffOrgSettings, pickAllowed,
   type OrgSettingChange, type OrgSettingKey, type OrgSettingPatch,
 } from '@pipeline-builder/api-core/ask-proposals';
-import { readReportDefinitionDraft, type ReportDefinitionDraft } from '@pipeline-builder/api-core/report-catalog';
+import {
+  REPORT_CADENCE_LABELS, REPORT_SCOPE_KIND_LABELS, REPORT_SECTIONS, REPORT_TEMPLATES, WEEK_START_LABELS,
+  buildReportDefinitionPatch, readReportDefinitionDraft, readReportEditState, reportEditPermissions,
+  type ReportDefinitionDraft, type ReportDefinitionPatchRequest, type ReportEditState,
+} from '@pipeline-builder/api-core/report-catalog';
 import { FileText, GitBranch, LayoutTemplate, Package, PackageCheck, Settings, ShieldCheck } from 'lucide-react';
 import type { Permission } from '@pipeline-builder/api-core/permissions';
 import type { LucideIcon } from 'lucide-react';
@@ -59,7 +67,8 @@ export type ProposalKind =
   | 'org-settings-edit'
   | 'install-change-request'
   | 'compliance-exemption-request'
-  | 'report';
+  | 'report'
+  | 'report-edit';
 
 /** Where a change proposal commits, as the tool declares it (mirrors `CommitTarget`). */
 interface CommitTarget {
@@ -189,6 +198,14 @@ export interface Proposal {
   lockedSections?: string[];
   /** Plain sentences the tool attached ("couldn't check for an existing report with this name"). */
   notices?: string[];
+
+  // -- report-edit ----------------------------------------------------------
+  /**
+   * Display names by recipient id, for either side's recipients. Never an
+   * address: one that looks like one is not shown. A removed recipient reads
+   * "No longer on the recipient list".
+   */
+  recipientNames?: Record<string, unknown>;
 }
 
 /** Per-kind card presentation + the dashboard the change lands on. */
@@ -263,6 +280,16 @@ export const PROPOSAL_META: Record<ProposalKind, ProposalMeta> = {
     createdText: 'Created — open the report',
     permission: 'reports:write',
   },
+  'report-edit': {
+    label: 'Proposed report change',
+    icon: FileText,
+    createLabel: 'Apply change',
+    ...APPLY_VERBS,
+    // The changed definition's own deep link replaces this once it is applied.
+    href: REPORTS_STAKEHOLDER_HREF,
+    createdText: 'Applied — open the report',
+    permission: 'reports:write',
+  },
 };
 
 /** The card's wording for an install change this member applies directly. */
@@ -302,7 +329,7 @@ export function proposalMeta(p: Proposal): ProposalMeta {
 
 const DIFF_KINDS = new Set<ProposalKind>([
   'pipeline-edit', 'plugin-edit', 'template-edit', 'org-settings-edit',
-  'install-change-request', 'compliance-exemption-request',
+  'install-change-request', 'compliance-exemption-request', 'report-edit',
 ]);
 
 /** True for every kind reviewed as a CURRENT -> PROPOSED diff. */
@@ -443,6 +470,7 @@ export function appliableOrgSettingChanges(changes: readonly OrgSettingChange[])
  * so what is rendered and what is sent cannot drift.
  */
 export function proposalDiff(p: Proposal): ProposalDiff {
+  if (p.kind === 'report-edit') return reportEditDiff(p);
   if (p.kind === 'org-settings-edit') {
     const review = orgSettingsReview(p);
     return { rows: orgSettingsRows(review.changes), unchanged: [], refused: [...review.refused, ...review.invalid] };
@@ -481,6 +509,12 @@ export function requiredPermissions(p: Proposal): Permission[] {
   // Read off the draft itself, not only the stream's commit target: the route
   // refuses a rollup report to anyone without it.
   if (reportDraft(p)?.scope.kind === 'rollup') out.add('reports:rollup');
+  // An edit needs what the update route checks for the body Apply sends (a rollup
+  // scope sent, new recipients on an auto-sending report), from the shared rule.
+  const edit = reportEditSides(p);
+  if (edit) {
+    for (const perm of reportEditPermissions(edit.current, edit.proposed, Object.keys(edit.patch))) out.add(perm);
+  }
   return [...out];
 }
 
@@ -515,6 +549,8 @@ export function proposalReady(p: Proposal): boolean {
         return !!(q.ruleId && q.entityType && q.entityId && q.reason);
       }
       if (p.kind === 'install-change-request' && installCommitMode(p) === null) return false;
+      // Everything the patch would send must be a change the draft declared.
+      if (p.kind === 'report-edit' && proposalDiff(p).refused.length > 0) return false;
       // org-settings needs no extra check: a row exists only for a change the
       // shared allowlist produced, and every spec names a surface this app serves.
       return !!p.id;
@@ -556,4 +592,101 @@ export function reportRecipientNames(p: Proposal, recipientIds: readonly string[
     const name = byId.get(id);
     return name && !name.includes('@') ? name : UNNAMED_RECIPIENT;
   });
+}
+
+// -----------------------------------------------------------------------------
+// Report change — both sides read through the catalog, the patch is the commit
+// -----------------------------------------------------------------------------
+
+/** A report-edit draft's two sides, re-read by the catalog, and the patch Apply sends. */
+export interface ReportEditSides {
+  current: ReportEditState;
+  proposed: ReportEditState;
+  /** `buildReportDefinitionPatch(current, proposed)`: only the changed fields. */
+  patch: ReportDefinitionPatchRequest;
+}
+
+/**
+ * A `report-edit` proposal's sides read by the shared catalog, or null when
+ * either is one the update route would refuse. Keys the edit state does not
+ * define (an `aiProvider`, an `ownerId`) are dropped, and `autoSend` is never
+ * part of the patch, so a stream cannot slip them into the write.
+ */
+export function reportEditSides(p: Proposal): ReportEditSides | null {
+  if (p.kind !== 'report-edit') return null;
+  const current = readReportEditState(p.current);
+  const proposed = readReportEditState(p.proposed);
+  if (!current || !proposed) return null;
+  return { current, proposed, patch: buildReportDefinitionPatch(current, proposed) };
+}
+
+/** Each editable field's row heading, in the order the card lists them. */
+const REPORT_EDIT_LABELS: Record<keyof ReportDefinitionPatchRequest, string> = {
+  name: 'Name',
+  template: 'Template',
+  cadence: 'Cadence',
+  sections: 'Sections',
+  scope: 'Covers',
+  recipients: 'Recipients',
+  timezone: 'Timezone',
+  weekStart: 'Week starts',
+  isActive: 'Status',
+};
+
+/** A list field's value: one item per line, so the row reads as a line diff. */
+const lines = (items: readonly string[], empty: string): string => (items.length > 0 ? items.join('\n') : empty);
+
+/** How one side's value of `field` reads on the card: catalog labels and display names, never ids. */
+function reportEditValue(p: Proposal, s: ReportEditState, field: keyof ReportDefinitionPatchRequest, locked: ReadonlySet<string>): string {
+  switch (field) {
+    case 'name': return s.name;
+    case 'template': return REPORT_TEMPLATES[s.template].label;
+    case 'cadence': return REPORT_CADENCE_LABELS[s.cadence];
+    case 'sections':
+      return lines(s.sections.map((id) => `${REPORT_SECTIONS[id].label}${locked.has(id) && REPORT_SECTIONS[id].requiresFeature ? ' (locked on your plan)' : ''}`), 'None');
+    case 'scope': {
+      const projects = s.scope.projects ?? [];
+      return projects.length > 0 ? `${REPORT_SCOPE_KIND_LABELS[s.scope.kind]}: ${projects.join(', ')}` : REPORT_SCOPE_KIND_LABELS[s.scope.kind];
+    }
+    case 'recipients': return lines(reportEditRecipientNames(p, s.recipients), 'None');
+    case 'timezone': return s.timezone;
+    case 'weekStart': return WEEK_START_LABELS[s.weekStart];
+    case 'isActive': return s.isActive ? 'Active' : 'Paused';
+  }
+}
+
+/** Display names for recipient ids, from the draft's `recipientNames`; never an address. */
+function reportEditRecipientNames(p: Proposal, ids: readonly string[]): string[] {
+  const names = p.recipientNames ?? {};
+  return ids.map((id) => {
+    const raw = Object.hasOwn(names, id) ? names[id] : undefined;
+    const name = isString(raw) ? raw.trim() : '';
+    return name && !name.includes('@') ? name : UNNAMED_RECIPIENT;
+  });
+}
+
+/**
+ * The report-edit diff: one row per field the patch sends, in the catalog's
+ * order, valued through the catalog. A field the patch would send that the draft
+ * did not declare in `changedFields` is listed in `refused` (the injection
+ * signal) and makes the draft unappliable: Apply sends the patch whole, so it is
+ * refused rather than trimmed. Unreadable sides give no rows.
+ */
+function reportEditDiff(p: Proposal): ProposalDiff {
+  const sides = reportEditSides(p);
+  if (!sides) return { rows: [], unchanged: [], refused: [] };
+  const declared = new Set(p.changedFields ?? []);
+  const locked = new Set(p.lockedSections ?? []);
+  const fields = (Object.keys(REPORT_EDIT_LABELS) as Array<keyof ReportDefinitionPatchRequest>)
+    .filter((f) => Object.hasOwn(sides.patch, f));
+  const rows: DiffRow[] = fields.map((field) => {
+    const from = reportEditValue(p, sides.current, field, new Set());
+    const to = reportEditValue(p, sides.proposed, field, locked);
+    return { field, label: REPORT_EDIT_LABELS[field], from, to, redaction: null, block: field === 'sections' || field === 'recipients' };
+  });
+  return {
+    rows,
+    unchanged: [...declared].filter((f) => !Object.hasOwn(sides.patch, f)),
+    refused: fields.filter((f) => !declared.has(f)),
+  };
 }

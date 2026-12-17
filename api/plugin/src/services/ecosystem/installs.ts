@@ -20,7 +20,7 @@
 
 import type { IncomingHttpHeaders } from 'node:http';
 
-import { isoOrNull, actorId, ConflictError, ErrorCode, paginationMeta, type Permission, parsePage, PUBLISHER_HANDLE_PATTERN, type ShadowingMode, withProposalProvenance, compareSemverLenient, parseSemver } from '@pipeline-builder/api-core';
+import { isoOrNull, actorId, ConflictError, ErrorCode, INSTALL_CHANGE_NOTE_MAX, paginationMeta, type Permission, parsePage, PUBLISHER_HANDLE_PATTERN, type ShadowingMode, withProposalProvenance, compareSemverLenient, parseSemver } from '@pipeline-builder/api-core';
 import {
   isUniqueViolation,
   applyPolicyUpdate,
@@ -499,7 +499,7 @@ export async function requestInstallChange(
   if (!plan.gated || can(caller, 'plugin_installs:manage')) {
     throw new EcosystemError(ErrorCode.VALIDATION_ERROR, `This change of ${plan.ref} needs no approval; apply it with PATCH /plugins/installs/${row.id}.`);
   }
-  const note = optionalText(body.note, 1000);
+  const note = optionalText(body.note, INSTALL_CHANGE_NOTE_MAX);
   const pendingChange: InstallChangeRequest = {
     version: plan.target.version, versionPolicy: plan.versionPolicy, requestedBy: caller.userId, requestedAt: new Date().toISOString(), note,
   };

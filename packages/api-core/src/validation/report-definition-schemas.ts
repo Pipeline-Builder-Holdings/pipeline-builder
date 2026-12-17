@@ -5,7 +5,8 @@
  * The stakeholder-report definition body, built from the report catalog.
  *
  * The reporting service's `POST /reports/stakeholder/definitions` parses with
- * `reportDefinitionBody`, and its `PUT /definitions/:id` with `reportDefinitionPatch`,
+ * `reportDefinitionBody`, and its `PUT /definitions/:id` with
+ * `reportDefinitionUpdateRequest` (`reportDefinitionPatch` plus the concurrency token),
  * so a drafting tool (Ask's `propose_report`) and the route agree on one schema: the
  * request a draft becomes (`buildReportDefinitionRequest`) is held to this by
  * api-core's tests.
@@ -67,4 +68,15 @@ export const reportDefinitionBody = z.object({
  */
 export const reportDefinitionPatch = reportDefinitionBody.partial().extend({
   isActive: z.boolean().optional(),
+}).strict();
+
+/**
+ * The update route's body: the patch plus the optimistic-concurrency token.
+ * `expectedUpdatedAt` is the `updatedAt` the editor loaded. Present → the write
+ * lands only if the definition is unchanged since (else 412 PRECONDITION_FAILED);
+ * absent → last write wins. Kept off {@link reportDefinitionPatch} so the patch
+ * stays exactly the data a draft's `buildReportDefinitionPatch` is held to.
+ */
+export const reportDefinitionUpdateRequest = reportDefinitionPatch.extend({
+  expectedUpdatedAt: z.iso.datetime({ offset: true }).optional(),
 }).strict();

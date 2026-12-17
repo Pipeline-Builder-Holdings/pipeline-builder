@@ -31,7 +31,7 @@ jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipe
   setGauge: jest.fn(),
 }));
 
-const { recordAi, recordAiTokens, recordAskFeedback, recordHelpSearchMiss, recordRetrieval, recordToolCall, recordTtft, toolResultOutcome } = await import('../src/services/ai-metrics.js');
+const { recordAi, recordAiTokens, recordAskFeedback, recordAskFeedbackReason, recordHelpSearchMiss, recordRetrieval, recordToolCall, recordTtft, toolResultOutcome } = await import('../src/services/ai-metrics.js');
 
 /** The labels a metric was emitted with, by series kind. */
 const emitted = (name: string) => incCounter.mock.calls.filter((c) => c[0] === name);
@@ -83,16 +83,21 @@ describe('recordAskFeedback', () => {
     ['up', true],
     ['down', false],
   ] as const)('records %s/%s as two bounded labels', (rating, grounded) => {
-    recordAskFeedback(rating, grounded);
+    recordAskFeedback(rating, grounded, 'ask-agent@8');
     const [call] = emitted('ask_feedback_total');
-    expect(call?.[1]).toEqual({ rating, grounded: String(grounded) });
+    expect(call?.[1]).toEqual({ rating, grounded: String(grounded), prompt_version: 'ask-agent@8' });
   });
 
   it('carries NO label identifying the answer or its documents', () => {
     // The documented rule: which docs were cited goes to the audit trail, where
     // it can be queried per organization, not into a Prometheus label.
-    recordAskFeedback('up', true);
-    expect(labelKeys(emitted('ask_feedback_total')[0]?.[1])).toEqual(['grounded', 'rating']);
+    recordAskFeedback('up', true, 'ask-agent@8');
+    expect(labelKeys(emitted('ask_feedback_total')[0]?.[1])).toEqual(['grounded', 'prompt_version', 'rating']);
+  });
+
+  it('the reason after a thumbs-down carries the same prompt version, and nothing else', () => {
+    recordAskFeedbackReason('outdated', 'ask-agent@8');
+    expect(emitted('ask_feedback_reason_total')[0]?.[1]).toEqual({ reason: 'outdated', prompt_version: 'ask-agent@8' });
   });
 });
 

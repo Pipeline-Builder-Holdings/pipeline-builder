@@ -195,7 +195,8 @@ export type AskProposalKind =
   | 'org-settings-edit'
   | 'install-change-request'
   | 'compliance-exemption-request'
-  | 'report';
+  | 'report'
+  | 'report-edit';
 
 /**
  * The permission a caller needs to COMMIT each proposal kind — the one fact the
@@ -227,6 +228,9 @@ export const ASK_PROPOSAL_PERMISSION: Readonly<Record<AskProposalKind, Permissio
   // Creating a stakeholder report definition. A rollup draft needs `reports:rollup`
   // on top, which the draft itself names (its commit permission), as the route does.
   'report': 'reports:write',
+  // Editing a stakeholder report definition. A rollup scope or new recipients on an
+  // auto-sending report need more, which the draft decides (`reportEditPermissions`).
+  'report-edit': 'reports:write',
 };
 
 export type OrgSettingValue = string | number | boolean;

@@ -256,6 +256,20 @@ export const AI_DRAFT_FEATURES = ['agent', 'pipeline-generate', 'plugin-generate
 export type AiDraftFeature = (typeof AI_DRAFT_FEATURES)[number];
 
 /**
+ * The prompt-version family each draft feature's generator stamps on its drafts
+ * (`<family>@<n>`: ask-agent `AGENT_PROMPT_VERSION`, pipeline
+ * `PIPELINE_PROMPT_VERSION`, plugin `PLUGIN_PROMPT_VERSION`). The draft store
+ * keeps a draft's `promptVersion` only when it belongs to its feature's family,
+ * so the `prompt_version` label of `ai_draft_outcomes_total` stays bounded to
+ * the versions the generators actually ship.
+ */
+export const AI_DRAFT_PROMPT_FAMILIES: Readonly<Record<AiDraftFeature, string>> = {
+  'agent': 'ask-agent',
+  'pipeline-generate': 'pipeline-generate',
+  'plugin-generate': 'plugin-generate',
+};
+
+/**
  * Lifetime of a draft id (1 h): long enough for a user to review and edit a
  * draft before creating it, short enough that a harvested id is soon worthless.
  */
@@ -469,6 +483,7 @@ export const ASK_TOOLS = {
   propose_compliance_exemption: { role: 'propose' },
   propose_org_settings: { role: 'propose' },
   propose_report: { role: 'propose', activity: 'Drafting a report for you to review…' },
+  propose_report_edit: { role: 'propose', activity: 'Drafting a change to the report for you to review…' },
 } as const satisfies Record<string, AskToolSpec>;
 export type AskToolName = keyof typeof ASK_TOOLS;
 

@@ -71,6 +71,15 @@
         }
       ]
     },
+    "eval-live": {
+      "name": "eval-live",
+      "description": "Live tool-choice eval on the Platform model; records accuracy in test/fixtures/agent-prompt-fingerprint.json (needs PLATFORM_MODEL_ENABLED=true and AWS credentials)",
+      "steps": [
+        {
+          "exec": "node --disable-warning=DEP0205 --import @swc-node/register/esm-register test/tool-eval-live.ts"
+        }
+      ]
+    },
     "install": {
       "name": "install",
       "description": "Install project dependencies and update lockfile (non-frozen)",

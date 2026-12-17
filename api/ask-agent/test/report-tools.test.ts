@@ -2,14 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * propose_report and list_reports (tools/reports.ts): what the draft fixes, how
+ * propose_report, propose_report_edit and list_reports (tools/reports.ts): what the draft fixes, how
  * named recipients, pipelines and projects resolve, the duplicate check, each read
  * failure, when each tool is offered and what a draft needs to be applied — and
  * that no address, note, draft text or token ever reaches a result.
  */
 
 import { jest, describe, it, expect } from '@jest/globals';
-import { buildReportDefinitionRequest, reportDefinitionBody, SYSTEM_ORG_ID } from '@pipeline-builder/api-core';
+import {
+  buildReportDefinitionPatch, buildReportDefinitionRequest, REPORT_TEMPLATES, reportDefinitionBody, reportDefinitionPatch, SYSTEM_ORG_ID,
+} from '@pipeline-builder/api-core';
 import type { AnyFn } from '@pipeline-builder/api-core/testing';
 
 import { aiCoreWithIdentityTool, FULL_PROFILE, harnessDeps, type ToolEntry } from './helpers/tool-harness.js';
@@ -526,5 +528,273 @@ describe('list_reports', () => {
       .run('list_reports', { report: DEF_ID });
     expect(runs.runs).toEqual({ unavailable: expect.objectContaining({ kind: 'rate_limited', retryAfterSec: 9 }) });
     expect(runs.report).toMatchObject({ id: DEF_ID });
+  });
+});
+
+// ── propose_report_edit ─────────────────────────────────────────────────────
+
+describe('propose_report_edit', () => {
+  const STAMP = '2026-12-01T10:11:12.345Z';
+  const editable = (over: Record<string, unknown> = {}) => definition({ updatedAt: STAMP, ...over });
+  const routes = (def: Record<string, unknown> = editable(), more: Routes = []): Routes => [
+    [DEFINITIONS, defsReply([def])],
+    [RECIPIENTS, { data: { recipients: [recipient(), recipient({ id: 'rcp-2', displayName: 'Sam', email: 'sam@example.com' })] } }],
+    ...more,
+  ];
+  const edit = (changes: Record<string, unknown>, s: Setup = {}, report = 'weekly delivery') =>
+    setup({ reporting: routes(), pipeline: [[PIPELINES, PIPELINE_ROWS]], ...s }).run('propose_report_edit', { report, changes });
+  const patchOf = (out: Record<string, unknown>) => buildReportDefinitionPatch(out.current as never, out.proposed as never);
+
+  describe('the draft', () => {
+    it('"pause my report": both sides, only isActive changes, the read\'s updatedAt, the PUT route — and only the definitions read', async () => {
+      const { run, clients } = setup({ reporting: routes() });
+      const out = await run('propose_report_edit', { report: 'Weekly Delivery', changes: { active: false } });
+      expect(out.error).toBeUndefined();
+      expect(out).toMatchObject({
+        kind: 'report-edit',
+        id: DEF_ID,
+        target: 'Weekly Delivery',
+        changedFields: ['isActive'],
+        changedPaths: [],
+        current: { isActive: true, autoSend: false },
+        proposed: { isActive: false, autoSend: false },
+        baseUpdatedAt: STAMP,
+        commit: { service: 'reporting', method: 'PUT', path: '/reports/stakeholder/definitions/:id', permission: 'reports:write' },
+        refusedFields: [],
+        provenance: { proposedBy: 'ask-agent' },
+      });
+      expect(patchOf(out)).toEqual({ isActive: false });
+      expect(clients.reporting.get.mock.calls.map((c) => c[0])).toEqual(['/reports/stakeholder/definitions']);
+      expect(String(out.description)).toMatch(/refused if the report changed since this draft/);
+    });
+
+    it('"make it monthly": the cadence, nothing else', async () => {
+      const out = await edit({ cadence: 'monthly' });
+      expect(out.changedFields).toEqual(['cadence']);
+      expect(patchOf(out)).toEqual({ cadence: 'monthly' });
+    });
+
+    it('"add DORA": the complete new section list; sections the org\'s plan lacks are kept and marked locked', async () => {
+      const profile = { ...FULL_PROFILE, isSuperAdmin: false, features: [], permissions: ['reports:read', 'reports:write'] };
+      const deps = { ...harnessDeps({ ...setup().clients, reporting: client(routes(editable({ sections: ['success_rate'] }))) }, profile), userId: OWN_USER };
+      const tools = reportTools(deps as never) as unknown as Record<string, ToolEntry>;
+      const out = (await tools.propose_report_edit!.execute({ report: DEF_ID, changes: { sections: ['success_rate', 'dora', 'dora'] } }, {})) as Record<string, unknown>;
+      expect(out.changedFields).toEqual(['sections']);
+      expect(patchOf(out)).toEqual({ sections: ['success_rate', 'dora'] });
+      expect(out.lockedSections).toEqual(['dora']);
+      expect((out.notices as string[]).join(' ')).toMatch(/locked/);
+    });
+
+    it('a rename sends the name only: never the recipients or the scope', async () => {
+      const out = await edit({ name: 'Leads weekly' });
+      expect(out.changedFields).toEqual(['name']);
+      expect(patchOf(out)).toEqual({ name: 'Leads weekly' });
+      expect(reportDefinitionPatch.safeParse(patchOf(out)).success).toBe(true);
+    });
+
+    it('a template change resets the sections to the template\'s own, sends both, and offers the template\'s cadence as a notice only', async () => {
+      const out = await edit({ template: 'monthly_health' });
+      expect(out.changedFields).toEqual(['template', 'sections']);
+      expect(patchOf(out)).toEqual({ template: 'monthly_health', sections: [...REPORT_TEMPLATES.monthly_health.sections] });
+      const notices = (out.notices as string[]).join(' ');
+      expect(notices).toMatch(/resets the sections/);
+      expect(notices).toMatch(/usually monthly; this report stays weekly/);
+      expect((out.proposed as Record<string, unknown>).cadence).toBe('weekly');
+    });
+
+    it('a template change with named sections keeps those', async () => {
+      const out = await edit({ template: 'monthly_health', sections: ['dora'] });
+      expect(patchOf(out)).toEqual({ template: 'monthly_health', sections: ['dora'] });
+      expect((out.notices as string[]).join(' ')).not.toMatch(/resets the sections/);
+    });
+
+    it('a scope moves to named projects of the org (pipelines map to their projects), or to the whole org', async () => {
+      const projects = await edit({ scope: { kind: 'projects', names: ['payments-svc'] } });
+      expect(patchOf(projects)).toEqual({ scope: { kind: 'projects', projects: ['payments'] } });
+      const org = await edit({ scope: { kind: 'org' } });
+      expect(patchOf(org)).toEqual({ scope: { kind: 'org' } });
+      const refused = await edit({ scope: { kind: 'projects', names: ['parent-pipe'] } });
+      expect(refused.error).toMatch(/no pipeline or project of your organization/);
+    });
+
+    it('sets a timezone and a week start; refuses a timezone the route would, before reading', async () => {
+      const out = await edit({ timezone: 'Asia/Tokyo', weekStart: 'sunday' });
+      expect(patchOf(out)).toEqual({ timezone: 'Asia/Tokyo', weekStart: 'sunday' });
+      const { run, clients } = setup({ reporting: routes() });
+      const bad = await run('propose_report_edit', { report: DEF_ID, changes: { timezone: 'Mars/Olympus' } });
+      expect(bad.error).toMatch(/not a timezone/);
+      expect(clients.reporting.get).not.toHaveBeenCalled();
+    });
+
+    it('declines no change at all before reading, and a change that is already so after', async () => {
+      const { run, clients } = setup({ reporting: routes() });
+      expect((await run('propose_report_edit', { report: DEF_ID, changes: {} })).error).toMatch(/Name what to change/);
+      expect((await run('propose_report_edit', { report: DEF_ID, changes: { recipients: {} } })).error).toMatch(/Name what to change/);
+      expect(clients.reporting.get).not.toHaveBeenCalled();
+      expect((await edit({ cadence: 'weekly' })).error).toMatch(/already has those settings/);
+    });
+
+    it('never sets auto-send, the AI provider or the owner: neither side carries the provider or owner, and autoSend is as stored', async () => {
+      const schema = setup().tools.propose_report_edit!.inputSchema;
+      const parsed = schema.parse({ report: DEF_ID, changes: { autoSend: true, aiProvider: 'openai', ownerId: 'u2', name: 'x' } }) as { changes: Record<string, unknown> };
+      expect(Object.keys(parsed.changes)).toEqual(['name']);
+      const out = await edit({ name: 'Leads weekly' }, { reporting: routes(editable({ autoSend: true })) });
+      for (const side of [out.current, out.proposed] as Array<Record<string, unknown>>) {
+        expect(side).not.toHaveProperty('aiProvider');
+        expect(side).not.toHaveProperty('ownerId');
+        expect(side.autoSend).toBe(true);
+      }
+      expect(patchOf(out)).toEqual({ name: 'Leads weekly' });
+    });
+  });
+
+  describe('finding the report', () => {
+    it('by id, or by name folded (case, width, spaces)', async () => {
+      expect((await edit({ active: false }, {}, DEF_ID)).id).toBe(DEF_ID);
+      expect((await edit({ active: false }, {}, '  WEEKLY   delivery ')).id).toBe(DEF_ID);
+    });
+
+    it('an unknown name is declined, linking the list', async () => {
+      expect((await edit({ active: false }, {}, 'nope')).error).toMatch(/No report by that name or id/);
+    });
+
+    it('an ambiguous name is declined with each match\'s id, template and cadence, never its stored name', async () => {
+      const twin = editable({ id: 'def-2', cadence: 'monthly' });
+      const out = await edit({ active: false }, { reporting: [[DEFINITIONS, defsReply([editable(), twin])]] });
+      expect(out.error).toMatch(/More than one report has that name/);
+      expect(out.error).toContain(DEF_ID);
+      expect(out.error).toContain('def-2 (Weekly delivery, Monthly)');
+    });
+
+    it('a rename to another report\'s name is declined; to its own name in other case is not', async () => {
+      const other = editable({ id: 'def-2', name: 'Leads Weekly' });
+      const dup = await edit({ name: 'leads  weekly' }, { reporting: [[DEFINITIONS, defsReply([editable(), other])]] });
+      expect(dup.error).toMatch(/already has another report with this name/);
+      const recase = await edit({ name: 'WEEKLY DELIVERY' }, { reporting: [[DEFINITIONS, defsReply([editable(), other])]] });
+      expect(recase.changedFields).toEqual(['name']);
+    });
+
+    it('another org\'s definition is never found', async () => {
+      const out = await edit({ active: false }, { reporting: [[DEFINITIONS, defsReply([editable({ orgId: 'org-other' })])]] });
+      expect(out.error).toMatch(/No report by that name or id/);
+    });
+  });
+
+  describe('recipients', () => {
+    it('adds an org recipient by name; ids no longer on the list are dropped and named so, not sent', async () => {
+      const out = await edit({ recipients: { add: ['Sam'] } }, { reporting: routes(editable({ recipients: ['rcp-1', 'rcp-gone'] })) });
+      expect(out.error).toBeUndefined();
+      expect(patchOf(out)).toEqual({ recipients: ['rcp-1', 'rcp-2'] });
+      expect(out.recipientNames).toEqual({ 'rcp-1': 'Dana Lead', 'rcp-2': 'Sam', 'rcp-gone': 'No longer on the recipient list' });
+      expect((out.notices as string[]).join(' ')).toMatch(/1 recipient is no longer on the organization's recipient list/);
+    });
+
+    it('removes a recipient who cannot receive reports (a bouncing one is the usual reason)', async () => {
+      const list = { data: { recipients: [recipient({ deliverable: false, blockedReason: 'bouncing' }), recipient({ id: 'rcp-2', displayName: 'Sam' })] } };
+      const out = await edit({ recipients: { remove: ['Dana Lead'] } }, { reporting: [[DEFINITIONS, defsReply([editable({ recipients: ['rcp-1', 'rcp-2'] })])], [RECIPIENTS, list]] });
+      expect(patchOf(out)).toEqual({ recipients: ['rcp-2'] });
+    });
+
+    it('refuses to ADD one who cannot receive reports, or who is not on the org\'s list, and to remove one not on the report', async () => {
+      const list = { data: { recipients: [recipient(), recipient({ id: 'rcp-3', displayName: 'Pat', deliverable: false, blockedReason: 'pending_verification' })] } };
+      const reporting: Routes = [[DEFINITIONS, defsReply([editable({ recipients: ['rcp-1'] })])], [RECIPIENTS, list]];
+      expect((await edit({ recipients: { add: ['Pat'] } }, { reporting })).error).toMatch(/"Pat" \(awaiting confirmation\)/);
+      expect((await edit({ recipients: { add: ['Nobody'] } }, { reporting })).error).toMatch(/not one of your organization's report recipients/);
+      expect((await edit({ recipients: { remove: ['Pat'] } }, { reporting })).error).toMatch(/"Pat" \(not a recipient of this report\)/);
+    });
+
+    it('refuses the same recipient both added and removed, before reading', async () => {
+      const { run, clients } = setup({ reporting: routes() });
+      const out = await run('propose_report_edit', { report: DEF_ID, changes: { recipients: { add: ['Sam'], remove: ['sam'] } } });
+      expect(out.error).toMatch(/both added and removed/);
+      expect(clients.reporting.get).not.toHaveBeenCalled();
+    });
+
+    it('never names an address: a display name holding one is masked, and an address the user typed is not echoed', async () => {
+      const list = { data: { recipients: [recipient({ displayName: `Dana <${EMAIL}>` }), recipient({ id: 'rcp-2', displayName: 'Sam' })] } };
+      const out = await edit({ recipients: { add: ['Sam'] } }, { reporting: [[DEFINITIONS, defsReply([editable({ recipients: ['rcp-1'] })])], [RECIPIENTS, list]] });
+      expect(JSON.stringify(out)).not.toContain(EMAIL);
+      const typed = await edit({ recipients: { add: ['nobody@example.com'] } });
+      expect(JSON.stringify(typed)).not.toContain('nobody@example.com');
+    });
+  });
+
+  describe('pause and resume', () => {
+    it.each([
+      ['entitlement', /Stakeholder Reports plan lapsed/],
+      ['owner_inactive', /no longer an active member.*Transfer it/],
+      ['permission_lost', /no longer holds a permission it needs.*Transfer it/],
+    ])('declines resuming a report the platform paused (%s), saying what fixes it', async (pausedReason, why) => {
+      const out = await edit({ active: true }, { reporting: routes(editable({ isActive: false, pausedReason })) });
+      expect(out).toMatchObject({ kind: 'report-edit', error: expect.stringMatching(why) });
+    });
+
+    it('resumes a report a person paused', async () => {
+      const out = await edit({ active: true }, { reporting: routes(editable({ isActive: false, pausedReason: null })) });
+      expect(patchOf(out)).toEqual({ isActive: true });
+      expect((out.notices as string[]).join(' ')).toMatch(/Resuming schedules its next run/);
+    });
+
+    it('a platform-paused report can still be renamed (only resuming is declined)', async () => {
+      const out = await edit({ name: 'Leads weekly' }, { reporting: routes(editable({ isActive: false, pausedReason: 'entitlement' })) });
+      expect(patchOf(out)).toEqual({ name: 'Leads weekly' });
+    });
+  });
+
+  describe('ownership and what applying needs', () => {
+    it('another member\'s report is drafted, with the notice that runs stay theirs', async () => {
+      const out = await edit({ cadence: 'monthly' }, { reporting: routes(editable({ ownerId: 'user-other' })) });
+      expect(out.error).toBeUndefined();
+      expect((out.notices as string[]).join(' ')).toMatch(/Owned by another member: its scheduled runs keep running as them/);
+      const mine = await edit({ cadence: 'monthly' });
+      expect((mine.notices as string[] | undefined)?.join(' ') ?? '').not.toMatch(/Owned by another member/);
+    });
+
+    it('moving another member\'s report to a rollup says the OWNER needs the grant, and applying needs reports:rollup', async () => {
+      const out = await edit({ scope: { kind: 'rollup' } }, { reporting: routes(editable({ ownerId: 'user-other' })), holds: (p) => p === 'reports:write' });
+      expect((out.notices as string[]).join(' ')).toMatch(/owner must hold "Roll up team reports".*permission_lost/);
+      expect(out.appliable).toEqual({ ok: false, requires: ['reports:write', 'reports:rollup'], missing: ['reports:rollup'] });
+    });
+
+    it('new recipients on an auto-sending report need reports:publish; a rename of it does not', async () => {
+      const reporting = routes(editable({ autoSend: true, recipients: ['rcp-1'] }));
+      const recipients = await edit({ recipients: { add: ['Sam'] } }, { reporting, holds: (p) => p === 'reports:write' });
+      expect(recipients.changedFields).toEqual(['recipients']);
+      expect(recipients.appliable).toEqual({ ok: false, requires: ['reports:write', 'reports:publish'], missing: ['reports:publish'] });
+      const rename = await edit({ name: 'Leads weekly' }, { reporting, holds: (p) => p === 'reports:write' });
+      expect(rename.appliable).toEqual({ ok: true, requires: ['reports:write'], missing: [] });
+    });
+  });
+
+  describe('reads', () => {
+    const forbidden = new DownstreamError('GET /x -> 403', 403, 'INSUFFICIENT_PERMISSIONS', { permission: 'reports:read' });
+
+    it('at most three GETs, in parallel: definitions, recipients when they change, pipelines for a projects scope', async () => {
+      const { run, clients } = setup({ reporting: routes(), pipeline: [[PIPELINES, PIPELINE_ROWS]] });
+      const out = await run('propose_report_edit', { report: DEF_ID, changes: { recipients: { add: ['Sam'] }, scope: { kind: 'projects', names: ['checkout'] }, name: 'x' } });
+      expect(out.error).toBeUndefined();
+      expect(clients.reporting.get.mock.calls.length + clients.pipeline.get.mock.calls.length).toBe(3);
+    });
+
+    it.each([
+      ['definitions', (): Setup => ({ reporting: [[DEFINITIONS, forbidden]] }), { name: 'x' }],
+      ['recipients', (): Setup => ({ reporting: [[DEFINITIONS, defsReply([editable()])], [RECIPIENTS, forbidden]] }), { recipients: { add: ['Sam'] } }],
+      ['pipelines', (): Setup => ({ reporting: routes(), pipeline: [[PIPELINES, forbidden]] }), { scope: { kind: 'projects', names: ['checkout'] } }],
+    ])('a refused %s read declines with a structured unavailable, never a throw', async (_leg, s, changes) => {
+      const out = await edit(changes, s());
+      expect(out.error).toMatch(/needs reports:read/);
+      expect(out.unavailable).toEqual(expect.objectContaining({ kind: 'forbidden', permission: 'reports:read' }));
+      expect(String(out.error)).not.toContain('/reports/');
+    });
+  });
+
+  describe('offering', () => {
+    it('needs reports:read and stakeholder_reports to be offered, and is offered without reports:write', () => {
+      expect(Object.keys(setup({ profile: NO_STAKEHOLDER }).tools)).not.toContain('propose_report_edit');
+      expect(Object.keys(setup({ profile: { ...STAKEHOLDER_ONLY, permissions: [] } }).tools)).not.toContain('propose_report_edit');
+      expect(hiddenTools({ profile: { ...STAKEHOLDER_ONLY, permissions: [] } } as never))
+        .toEqual(expect.arrayContaining([{ name: 'propose_report_edit', needs: 'permission reports:read' }]));
+      expect(Object.keys(setup({ profile: STAKEHOLDER_ONLY }).tools)).toContain('propose_report_edit');
+    });
   });
 });

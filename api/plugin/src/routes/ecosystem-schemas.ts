@@ -17,6 +17,7 @@
  * `plugin-installs.ts`, `plugin-reviews.ts`, `plugin-submissions.ts`).
  */
 
+import { INSTALL_CHANGE_NOTE_MAX } from '@pipeline-builder/api-core/wire-vocabulary';
 import { DEFAULT_CONSUMPTION_POLICY } from '@pipeline-builder/pipeline-data';
 import { z } from 'zod';
 
@@ -163,7 +164,10 @@ export const InstallCreateBody = z.object({
 }).strict();
 
 export const InstallPatchBody = z.object({ versionPolicy: nullableString, version: nullableString }).strict();
-export const InstallChangeRequestBody = InstallPatchBody.extend({ note: optionalText }).strict();
+/** A change request's note for its approver, refused past `INSTALL_CHANGE_NOTE_MAX` (Ask's install draft is held to the same bound). */
+export const InstallChangeRequestBody = InstallPatchBody.extend({
+  note: z.string().max(INSTALL_CHANGE_NOTE_MAX, `note must be at most ${INSTALL_CHANGE_NOTE_MAX} characters`).nullable().optional(),
+}).strict();
 
 /**
  * The consumption-policy fields (a partial update). Their values are checked by

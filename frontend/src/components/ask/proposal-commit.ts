@@ -63,7 +63,7 @@
  */
 
 import { orgSettingRequests, type OrgSettingSurface } from '@pipeline-builder/api-core/ask-proposals';
-import { buildReportDefinitionRequest } from '@pipeline-builder/api-core/report-catalog';
+import { buildReportDefinitionPatch, buildReportDefinitionRequest, readReportEditState } from '@pipeline-builder/api-core/report-catalog';
 import api from '@/lib/api';
 import { isConcurrencyConflict } from '@/lib/api/concurrency';
 import { invalidate } from '@/lib/api-cache';
@@ -71,7 +71,9 @@ import { REPORTS_STAKEHOLDER_HREF, reportDefinitionHref, reportIdParam } from '@
 import type { BuilderProps } from '@/types';
 import { commitPayload, staleFields } from './proposal-diff';
 import type { Proposal } from './proposal';
-import { appliableOrgSettingChanges, installCommitMode, orgSettingsReview, proposalDiff, proposalSides, reportDraft } from './proposal';
+import {
+  appliableOrgSettingChanges, installCommitMode, orgSettingsReview, proposalDiff, proposalSides, reportDraft, reportEditSides,
+} from './proposal';
 import { applyOrgSettingRequests, PROPOSED_BY_AGENT, readOrgSettings } from './org-settings-client';
 
 /**
@@ -253,6 +255,49 @@ async function applyPayload(p: Proposal, id: string, payload: Row): Promise<void
   }
 }
 
+/**
+ * Apply a report change.
+ *
+ * Both sides are re-read through the shared catalog, and the body is
+ * `buildReportDefinitionPatch(current, proposed)` — only the changed fields, the
+ * very keys the card rendered as rows — plus the draft's `baseUpdatedAt` as
+ * `expectedUpdatedAt`, so a definition changed since the draft is a 412 and
+ * nothing is written. A patch field the draft did not declare refuses the whole
+ * apply: the reviewed rows must be all of the write.
+ *
+ * The report is re-read first and compared field by field, in the catalog's own
+ * terms, so a moved REVIEWED field is named before anything is sent.
+ */
+async function commitReportEdit(p: Proposal): Promise<CommitOutcome> {
+  const sides = reportEditSides(p);
+  if (!sides) throw incomplete('the draft does not match the report catalog');
+  const diff = proposalDiff(p);
+  if (diff.refused.length > 0) throw incomplete(`undeclared changes: ${diff.refused.join(', ')}`);
+  if (diff.rows.length === 0) throw incomplete('nothing in this draft can be applied');
+  if (!p.id) throw incomplete('missing id');
+  const id = p.id;
+
+  const live = readReportEditState((await api.getReportDefinition(id)).data?.definition);
+  if (!live) throw new Error('That report no longer exists, so nothing was applied.');
+  const moved = Object.keys(buildReportDefinitionPatch(live, sides.current));
+  const movedRows = diff.rows.filter((r) => moved.includes(r.field)).map((r) => r.label ?? r.field);
+  if (movedRows.length > 0) throw new StaleDraftError(movedRows);
+
+  const token = typeof p.baseUpdatedAt === 'string' ? { expectedUpdatedAt: p.baseUpdatedAt } : {};
+  let res: Awaited<ReturnType<typeof api.updateReportDefinition>>;
+  try {
+    res = await api.updateReportDefinition(id, { ...sides.patch, ...token }, PROPOSED_BY_AGENT);
+  } catch (err) {
+    if (isConcurrencyConflict(err)) throw new StaleDraftError([], CHANGED_SINCE_DRAFTED_MESSAGE);
+    throw err;
+  }
+  if (!res.success) throw new Error('Could not apply the change to the report.');
+  invalidate.reportDefinitions();
+  // The link is built only from a UUID: anything else opens the report list.
+  const linkId = reportIdParam(id);
+  return { href: linkId ? reportDefinitionHref(linkId) : REPORTS_STAKEHOLDER_HREF };
+}
+
 /** Create kinds: the drafted document, committed through the normal create route. Null when `p` is not one. */
 async function commitCreate(p: Proposal): Promise<CommitOutcome | null> {
   if (p.kind === 'pipeline') {
@@ -320,6 +365,8 @@ export async function commitProposal(p: Proposal, opts: CommitOptions = {}): Pro
     await commitOrgSettings(p, opts.skipSurfaces);
     return {};
   }
+
+  if (p.kind === 'report-edit') return commitReportEdit(p);
 
   const diff = proposalDiff(p);
   const payload = commitPayload(proposalSides(p).proposed, diff.rows);

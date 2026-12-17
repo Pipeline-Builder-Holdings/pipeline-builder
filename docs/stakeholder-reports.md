@@ -336,7 +336,7 @@ The model is that provider's **catalog default**: the first model the catalog li
 
 Ask the assistant for a report in your own words ("set up a monthly health report for checkout and payments for the leads") and it returns a **draft report card**, not a report. Nothing is saved until you click **Create report**, which sends the card's draft to the same `POST /api/reports/stakeholder/definitions` the Reports page uses, in your own session and with your own permissions; the audit row records `proposedBy: ask-agent` (see [Audit Events](audit-events.md)). Ask itself never writes.
 
-**It only creates.** Asked to change, pause, resume, transfer or delete a report ("change my report to monthly"), Ask explains how and links the report on the **Reports** page.
+**It creates; changing one is a separate draft.** Asked to change, pause or resume a report ("make my report monthly"), Ask drafts an edit instead (see [Ask can change a report](#ask-can-change-a-report)). Asked to transfer or delete one, it explains how and links the report on the **Reports** page.
 
 **What the draft sets:**
 
@@ -357,6 +357,26 @@ Ask the assistant for a report in your own words ("set up a monthly health repor
 **Delivery, as the card states it.** When a run is published it is emailed to the report's recipients, shown in-app to the members who hold `reports:read`, and posted to your organization's enabled Slack and Teams alert destinations. See [Delivery](#delivery).
 
 **Who gets it.** Ask offers the draft only to an organization with the Stakeholder Reports add-on (`stakeholder_reports`), and to anyone in it. Creating it needs `reports:write` (and `reports:rollup` for a rollup); without them the card names the permissions and **Create report** stays disabled.
+
+## Ask can change a report
+
+Ask the assistant to change a report in your own words ("pause my weekly report", "make it monthly", "add DORA to the leadership report") and it returns a **draft edit card**: the report's current settings beside the proposed ones, with only the changed fields marked. Nothing is saved until you click **Apply**, which sends only those fields to the same `PUT /api/reports/stakeholder/definitions/:id` the Reports page uses, in your own session and with your own permissions; the audit row records `proposedBy: ask-agent` beside what changed (see [Audit Events](audit-events.md)).
+
+**What an edit may change:** the name, the template, the cadence, the sections (the complete new list), the scope, the recipients (adding or removing people already on the distribution list), the timezone and the week start, and whether the report is paused. Name the report or give its id; a name two reports share is declined with each one's id, and a new name another report already has is declined.
+
+- **A new template resets the sections** to that template's own unless you name sections, as the Reports page does; the card shows the reset. The cadence stays as it is, and the card says which cadence the template usually has.
+- **Recipients you add** must be on the distribution list and able to receive reports now, as for a new report. **Recipients you remove** need not be: dropping a bouncing address is the usual reason. A recipient the report still lists but who was removed from the distribution list is dropped from the edit and shown as "No longer on the recipient list".
+- **A timezone or week start** can be set to a value, not reset to "your organization's default".
+
+**What an edit never does.** It never turns on auto-send or the AI summary, never adds a new address (that sends a confirmation email), never changes who owns the report and never deletes it: do those on the Reports page. A report the platform paused (the Stakeholder Reports plan lapsed, its owner is no longer an active member, or its owner lost a permission it needs) is not resumed by Ask, because the next scheduled run would pause it again: Ask says why and what fixes it (the plan, or transferring the report to a member who holds the permission). It may still change the report's other settings. A report a person paused can be resumed.
+
+**Anyone who may write reports may edit any of the organization's reports.** The owner is not asked. When the report belongs to another member the card says so: its scheduled runs keep running as that member, with their access. If the edit moves another member's report to a rollup scope, the card adds that the owner must hold `reports:rollup`, or the next scheduled run pauses the report (`permission_lost`).
+
+**What applying needs.** `reports:write`; plus `reports:rollup` when the edit sets a rollup scope; plus `reports:publish` when the report auto-sends and the edit changes its recipients. Without them the card names the permissions and **Apply** stays disabled.
+
+**A report that changed since the draft is not overwritten.** The card carries the time the report was last changed when Ask read it, and **Apply** sends it as `expectedUpdatedAt`. If the report was edited, paused or resumed since, the update is refused (412) and nothing is written: ask again for a fresh draft. A scheduled run does not count as a change.
+
+To draft an edit Ask reads at most three things: your reports (always), your distribution list (only when recipients change) and your pipelines (only when the scope becomes named projects). It is offered to members who hold `reports:read` in an organization with the add-on.
 
 ## Ask can find a report for you
 

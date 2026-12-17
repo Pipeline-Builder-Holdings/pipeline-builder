@@ -19,7 +19,10 @@
  *        and inside every nested object, stay out) and a code-built secret
  *        never reaches the model's copy (`toModelOutput`);
  *  - R6  its declared scope holds: served another tenant's rows, a tool
- *        scoped `own-org` / `own-and-parent` puts none of them in its result.
+ *        scoped `own-org` / `own-and-parent` puts none of them in its result;
+ *  - inputs: every bound and enum of its input schema is a catalog bound it
+ *        does not loosen, or an Ask-local cap with its reason
+ *        (helpers/tool-input-bounds.ts).
  *
  * The tools that predate the rules may be listed below as EXCEPTIONS, each with
  * its reason; a new tool may not (the last test holds that).
@@ -32,6 +35,7 @@ import {
   aiCoreWithIdentityTool, CANARY, EXTRA_INPUT_TOOLS, FOREIGN_CANARY, FOREIGN_ORG, harnessDeps, recordingClients, routeOf, sampleInputs, SECRET, universalReply,
   type Answer, type RecordedCall, type Route, type ToolEntry,
 } from './helpers/tool-harness.js';
+import { inputConstraints, inputProblem, inputRules } from './helpers/tool-input-bounds.js';
 
 jest.unstable_mockModule('@pipeline-builder/ai-core', aiCoreWithIdentityTool);
 
@@ -44,6 +48,7 @@ const { diagnoseToolMeta } = await import('../src/services/tools/diagnose.js');
 const { editToolMeta } = await import('../src/services/tools/edits.js');
 const { orgSettingsToolMeta } = await import('../src/services/tools/org-settings.js');
 const { remediationToolMeta } = await import('../src/services/tools/remediation.js');
+const { AUDIT_TARGETS, REQUEST_DECIDERS } = await import('../src/services/tools/platform-reads.js');
 
 const permsOf = (r: Route): Set<string> => new Set((r.permissions ?? []).flatMap((g) => g.permissions));
 const featuresOf = (r: Route): Set<string> => new Set(r.features ?? []);
@@ -79,7 +84,7 @@ const NON_WRITING_POSTS: Readonly<Record<string, string>> = {
   'pipeline POST /pipeline-templates/:id/instantiate': 'renders a template into a pipeline DRAFT; saves nothing',
 };
 
-type Check = 'description' | 'calls' | 'throws' | 'unavailable' | 'passthrough' | 'secret' | 'size' | 'scope';
+type Check = 'description' | 'calls' | 'throws' | 'unavailable' | 'passthrough' | 'secret' | 'size' | 'scope' | 'inputs';
 
 /** Pre-rule tools excused from a check, with why. Never a new tool (see the last test). */
 const DRAFT_SECRET = 'pre-rule: a draft is the generator\'s own output, shown whole on the card; its secrets are placeholdered by key (redactForModel), '
@@ -107,6 +112,8 @@ const EXCEPTIONS: Readonly<Record<Check, Readonly<Record<string, string>>>> = {
   },
   // Tenancy: no exception may ever be added here.
   scope: {},
+  // A draft the apply route refuses: no exception may ever be added here.
+  inputs: {},
   size: {
     inspect_pipeline: 'pre-rule: the whole pipeline document (see passthrough); the 32k model-result cap is its backstop',
   },
@@ -183,6 +190,15 @@ const answered: Array<readonly [string, Run[]]> = [['answered', ok], ['foreign r
 const failed = await Promise.all(FAILURES.map(async ([label, make]) => [label, await runAll(async () => { throw make(); })] as const));
 
 /**
+ * Every bound and enum of every built tool's input (the `inputs` check), and the
+ * rule each one is held to.
+ */
+function allInputConstraints() {
+  const tools = buildAgentTools(harnessDeps(recordingClients([], () => async () => ({}))) as never) as unknown as Record<string, ToolEntry>;
+  return Object.entries(tools).flatMap(([name, t]) => inputConstraints(name, t.inputSchema as never));
+}
+const INPUT_RULES = inputRules({ AUDIT_TARGETS, REQUEST_DECIDERS });
+/**
  * The tools that break each check, IGNORING the exceptions (`tool: what`). A
  * check passes when every violator is excused; an exception is stale when its
  * tool no longer violates (the last describe holds both).
@@ -212,6 +228,9 @@ const VIOLATIONS: Readonly<Record<Check, () => Array<[string, string]>>> = {
     .filter((r) => ['own-org', 'own-and-parent'].includes(TOOL_META[r.name]?.scope ?? ''))
     .filter((r) => !r.threw && JSON.stringify(r.output ?? null).includes(FOREIGN_CANARY))
     .map((r) => [r.name, `another organization's row (${TOOL_META[r.name]!.scope})`]),
+  inputs: () => allInputConstraints()
+    .map((c): [string, string | null] => [c.tool, inputProblem(c, INPUT_RULES[c.key])])
+    .filter((v): v is [string, string] => v[1] !== null),
 };
 
 /** `check`'s violators no exception excuses, one line per tool. */
@@ -354,6 +373,21 @@ describe('every tool keeps to its declared scope (R6)', () => {
 
   it('no exception is ever granted for scope: it is tenancy', () => {
     expect(EXCEPTIONS.scope).toEqual({});
+  });
+});
+
+describe('every tool input agrees with the catalog', () => {
+  it('each bound and enum is a catalog bound it does not loosen, or an Ask-local cap with its reason', () => {
+    expect(unexcused('inputs')).toEqual([]);
+  });
+
+  it('every rule in the bounds table names a bound some tool still has', () => {
+    const present = new Set(allInputConstraints().map((c) => c.key));
+    expect(Object.keys(INPUT_RULES).filter((key) => !present.has(key))).toEqual([]);
+  });
+
+  it('no exception is ever granted for inputs: a draft must fit the route that applies it', () => {
+    expect(EXCEPTIONS.inputs).toEqual({});
   });
 });
 

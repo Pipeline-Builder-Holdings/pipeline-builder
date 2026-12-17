@@ -1,6 +1,6 @@
 // GENERATED FROM docs/quotas.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: e5ad0cf55f9eeb325b303882bc6e60b308f50841df3d89ef49e3b40b2cb0458c
+// SOURCE-SHA256: 8d61bc1f23380fa503d6d37cde9fab6681ce19dfe8abd7f560e355d9d11af476
 // SPDX-License-Identifier: Apache-2.0
 import { Gauge } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -705,7 +705,8 @@ export const quotasTopic: HelpTopic = {
             "Scope. By default the org's own usage. includeDescendants=true rolls up over the account (the org and its teams), with a per-team breakdown by team name, and is honoured only for a reports:rollup holder (the reporting rule). Anyone else silently gets their own org.",
             "Calendar. Buckets honour tz / weekStart with the same parsers the reporting dashboards use. The panel sends the org's report timezone and week start (or the browser's zone). The ledger is hourly in UTC, so in a zone whose offset is not a whole hour (e.g. Asia/Kolkata) a boundary hour falls wholly on one side.",
             "Call counts come from the ledger buckets' calls counter: one per after-the-call usage report, i.e. per call that reached the provider (BYOK and weight-0 calls included).",
-            "Costs. Reading the report is free. A draft-outcome ping costs nothing: it is mounted outside the /ask-agent apiCalls meter and check and outside the per-org Ask rate limit (an exhausted org still records outcomes, and they never use up its Asks); it keeps auth, the Ask access check, ai_generation, the org's AI switch and its per-user cap (ASK_DRAFT_OUTCOME_RATE_LIMIT_PER_MIN, default 20). It is counted on ai_draft_outcomes_total{feature,outcome} (failed forwards, each answered 503 for a retry: ai_draft_outcome_forward_failures_total, alerting as AiDraftOutcomeForwardFailures past 5 in an hour)."
+            "Costs. Reading the report is free. A draft-outcome ping costs nothing: it is mounted outside the /ask-agent apiCalls meter and check and outside the per-org Ask rate limit (an exhausted org still records outcomes, and they never use up its Asks); it keeps auth, the Ask access check, ai_generation, the org's AI switch and its per-user cap (ASK_DRAFT_OUTCOME_RATE_LIMIT_PER_MIN, default 20). It is counted on ai_draft_outcomes_total{feature,outcome,kind,prompt_version} (failed forwards, each answered 503 for a retry: ai_draft_outcome_forward_failures_total, alerting as AiDraftOutcomeForwardFailures past 5 in an hour).",
+            "What a draft was, for the operator. kind (the Ask proposal kind, such as pipeline-edit or report; none for a pipeline or plugin generate draft) and prompt_version (the generator's prompt version, such as ask-agent@8, pipeline-generate@7 or plugin-generate@3) are bound to the draft id when the generator issues it and read back from the redeemed record. The browser never sends them, and a body that names them changes nothing. Both are bounded: a kind outside the Ask proposal kinds or a version outside the feature's own family is dropped at issue and counted as none. They live on the Prometheus counter only: the quota count, the AI assistant usage report and its CSV stay per org and feature, and still nothing names a person. The outcomes stay accepted, edited_accepted and discarded: an Apply that fails or finds the draft stale is not an outcome, because Apply can be retried. A draft's outcome is counted once because its id is redeemed once."
           ]
         }
       ],

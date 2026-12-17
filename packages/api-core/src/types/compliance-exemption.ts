@@ -26,3 +26,14 @@ export interface ComplianceExemptionRequest {
   /** ISO-8601 expiry. Omitted means the waiver does not self-expire. */
   expiresAt?: string;
 }
+
+/**
+ * Character bounds of an exemption request's free text: the request route
+ * refuses longer values, and Ask's exemption draft is held to them.
+ */
+export const COMPLIANCE_EXEMPTION_LIMITS = {
+  /** The justification the reviewer reads. */
+  reason: 2000,
+  /** The entity's display label. */
+  entityName: 255,
+} as const;

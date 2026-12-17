@@ -25,6 +25,7 @@ import type {
   ReportDefinitionInput,
   ReportRecipient,
 } from '@/lib/api/domains/stakeholder-reports';
+import { updateDefinitionAsLoaded } from './update-definition';
 
 // Templates (label, what each is FOR, its cadence and default sections),
 // cadences and week starts all come from the shared report catalog: the list the
@@ -165,7 +166,7 @@ export function ReportDefinitionForm({
     await form.run(
       async () => {
         const res = definition
-          ? await api.updateReportDefinition(definition.id, {
+          ? await updateDefinitionAsLoaded(definition, {
             ...fields,
             // Sent only when changed: the server checks each against a permission
             // (`reports:rollup` for a rollup scope; `reports:publish` for auto-send and

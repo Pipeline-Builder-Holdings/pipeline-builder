@@ -344,7 +344,7 @@ describe('stakeholder report routes', () => {
       expect(store.updateDefinition).not.toHaveBeenCalled();
       store.updateDefinition.mockResolvedValue(definition());
       await call('/definitions/:id', 'put', { params: { id: 'def-1' }, body: { aiProvider: null } });
-      expect(store.updateDefinition).toHaveBeenCalledWith('acme', 'def-1', expect.objectContaining({ aiProvider: null }), 'user-lead');
+      expect(store.updateDefinition).toHaveBeenCalledWith('acme', 'def-1', expect.objectContaining({ aiProvider: null }), 'user-lead', { expectedUpdatedAt: undefined });
     });
 
     it('falls back to the template’s own section list, from the report catalog', async () => {
@@ -688,6 +688,138 @@ describe('stakeholder report routes', () => {
         expect(typeof input.id).toBe('string');
         expect(input.nextRunAt.getTime()).toBe(nextRunFor(definition({ id: input.id }) as never, new Date()).getTime());
         expect(payload().definition.nextRunAt).toBe(input.nextRunAt.toISOString());
+      });
+    });
+
+    /**
+     * The optimistic-concurrency token. The editor (the Reports form, or an Ask draft
+     * the user applies) sends the `updatedAt` it read; the store checks it IN the
+     * UPDATE (its own PGlite suite proves the race), and a stale one is a 412 that
+     * writes and audits nothing.
+     */
+    describe('expectedUpdatedAt', () => {
+      const TOKEN = '2026-09-21T12:00:00.000Z';
+
+      it('hands the token to the store\'s single write', async () => {
+        store.requireDefinition.mockResolvedValue(definition());
+        store.updateDefinition.mockResolvedValue(definition({ name: 'Renamed' }));
+        await call('/definitions/:id', 'put', { params: { id: 'def-1' }, body: { name: 'Renamed', expectedUpdatedAt: TOKEN } });
+        expect(store.updateDefinition).toHaveBeenCalledTimes(1);
+        expect(store.updateDefinition.mock.calls[0]![4]).toEqual({ expectedUpdatedAt: TOKEN });
+        // The token is transport, not a field: it is neither written nor audited as one.
+        expect(store.updateDefinition.mock.calls[0]![2]).not.toHaveProperty('expectedUpdatedAt');
+        expect(audit().details.fields).toEqual(['name']);
+      });
+
+      it('without a token, last write wins as before', async () => {
+        store.requireDefinition.mockResolvedValue(definition());
+        store.updateDefinition.mockResolvedValue(definition({ name: 'Renamed' }));
+        await call('/definitions/:id', 'put', { params: { id: 'def-1' }, body: { name: 'Renamed' } });
+        expect(store.updateDefinition.mock.calls[0]![4]).toEqual({ expectedUpdatedAt: undefined });
+      });
+
+      it('a stale token is the store\'s 412 PRECONDITION_FAILED, and nothing is audited', async () => {
+        const { ConcurrencyConflictError } = jest.requireActual('@pipeline-builder/api-core') as typeof import('@pipeline-builder/api-core');
+        store.requireDefinition.mockResolvedValue(definition());
+        store.updateDefinition.mockRejectedValue(new ConcurrencyConflictError(undefined, { expectedUpdatedAt: TOKEN, currentUpdatedAt: '2026-09-21T12:00:05.000Z' }));
+        const err = await call('/definitions/:id', 'put', { params: { id: 'def-1' }, body: { name: 'Renamed', expectedUpdatedAt: TOKEN } }).catch((e: unknown) => e);
+        expect(err).toMatchObject({ statusCode: 412, code: 'PRECONDITION_FAILED' });
+        expect(mockRecordAudit).not.toHaveBeenCalled();
+      });
+
+      it('refuses a token that is not a timestamp, before reading or writing', async () => {
+        await call('/definitions/:id', 'put', { params: { id: 'def-1' }, body: { name: 'Renamed', expectedUpdatedAt: 'yesterday' } });
+        expect(mockSendBadRequest).toHaveBeenCalledWith(expect.anything(), expect.any(String), 'VALIDATION_ERROR');
+        expect(store.requireDefinition).not.toHaveBeenCalled();
+        expect(store.updateDefinition).not.toHaveBeenCalled();
+      });
+    });
+
+    /**
+     * Ask's `propose_report_edit` card commits through this route in the user's own
+     * session; the audit event must say an AI drafted it, and only the exact marker counts.
+     */
+    describe('ask-agent provenance on update', () => {
+      const updated = () => mockRecordAudit.mock.calls.find((c) => c[0].action === 'reporting.report.definition.update')?.[0].details;
+
+      it('gates the update route with `proposable`, after `audited` and ahead of the handler', () => {
+        const names = layers('/definitions/:id', 'put').map((l: any) => l.handle.name);
+        expect(names.indexOf('auditedRoute')).toBeGreaterThanOrEqual(0);
+        expect(names.indexOf('auditedRoute')).toBeLessThan(names.indexOf('proposable'));
+        expect(names.indexOf('proposable')).toBe(names.length - 2);
+      });
+
+      it('refuses a forged proposer with a 400 before the handler runs', () => {
+        const gate = layers('/definitions/:id', 'put').find((l: any) => l.handle.name === 'proposable').handle;
+        const next = jest.fn();
+        const response = res();
+        gate({ method: 'PUT', headers: { [ASK_PROPOSED_BY_HEADER]: 'the-lead' } }, response, next);
+        expect(next).not.toHaveBeenCalled();
+        expect(response.status).toHaveBeenCalledWith(400);
+        gate({ method: 'PUT', headers: { [ASK_PROPOSED_BY_HEADER]: ASK_AGENT_PROPOSER } }, res(), next);
+        expect(next).toHaveBeenCalledTimes(1);
+      });
+
+      it('records proposedBy next to what changed when the request carries the marker', async () => {
+        store.requireDefinition.mockResolvedValue(definition());
+        store.updateDefinition.mockResolvedValue(definition({ name: 'Renamed' }));
+        await call('/definitions/:id', 'put', { params: { id: 'def-1' }, body: { name: 'Renamed' }, headers: { [ASK_PROPOSED_BY_HEADER]: ASK_AGENT_PROPOSER } });
+        expect(updated()).toMatchObject({
+          fields: ['name'], name: 'Renamed', before: { name: 'Weekly delivery' }, after: { name: 'Renamed' }, proposedBy: ASK_AGENT_PROPOSER,
+        });
+      });
+
+      it('records no proposer for an ordinary update, nor for a forged one', async () => {
+        store.requireDefinition.mockResolvedValue(definition());
+        store.updateDefinition.mockResolvedValue(definition({ name: 'Renamed' }));
+        await call('/definitions/:id', 'put', { params: { id: 'def-1' }, body: { name: 'Renamed' } });
+        expect(updated()).not.toHaveProperty('proposedBy');
+        mockRecordAudit.mockClear();
+        await call('/definitions/:id', 'put', { params: { id: 'def-1' }, body: { name: 'Renamed' }, headers: { [ASK_PROPOSED_BY_HEADER]: 'the-lead' } });
+        expect(updated()).not.toHaveProperty('proposedBy');
+      });
+    });
+
+    /**
+     * What applying an edit needs is decided once, in api-core's
+     * `reportEditPermissions` (Ask's appliability and the Apply button read it). This
+     * holds it to the ROUTE: for each edit, the patch it commits is refused for want of
+     * exactly the permissions it names beyond reports:write, and only those.
+     */
+    describe('reportEditPermissions agrees with the route', () => {
+      const current = (over: Record<string, unknown> = {}) => definition({ sections: ['success_rate'], recipients: ['rec-1'], ...over });
+      const cases: Array<[string, Record<string, unknown>, Record<string, unknown>]> = [
+        ['a rename', {}, { name: 'Renamed' }],
+        ['moving to a rollup scope', {}, { scope: { kind: 'rollup' } }],
+        ['moving off a rollup scope', { scope: { kind: 'rollup' } }, { scope: { kind: 'org' } }],
+        ['renaming a rollup report', { scope: { kind: 'rollup' } }, { name: 'Renamed' }],
+        ['recipients on a review-mode report', {}, { recipients: ['rec-1', 'rec-2'] }],
+        ['recipients on an auto-sending report', { autoSend: true }, { recipients: ['rec-1', 'rec-2'] }],
+        ['pausing an auto-sending report', { autoSend: true }, { isActive: false }],
+        ['recipients and rollup on an auto-sending report', { autoSend: true }, { recipients: ['rec-2'], scope: { kind: 'rollup' } }],
+        ['a template change', {}, { template: 'monthly_health', sections: [...REPORT_TEMPLATES.monthly_health.sections] }],
+      ];
+
+      it.each(cases)('%s', async (_label, before, after) => {
+        const { buildReportDefinitionPatch, readReportEditState, reportEditPermissions } = jest.requireActual('@pipeline-builder/api-core') as typeof import('@pipeline-builder/api-core');
+        const from = readReportEditState(JSON.parse(JSON.stringify(current(before))))!;
+        const to = { ...from, ...after } as typeof from;
+        const patch = buildReportDefinitionPatch(from, to);
+        const needed = reportEditPermissions(from, to, Object.keys(patch)).filter((p) => p !== 'reports:write');
+        store.getRecipients.mockResolvedValue([recipient(), recipient({ id: 'rec-2' })]);
+        store.requireDefinition.mockResolvedValue(current(before));
+        store.updateDefinition.mockResolvedValue(current(before));
+
+        // Holding reports:write and what it names, nothing more: applied.
+        await call('/definitions/:id', 'put', { params: { id: 'def-1' }, body: patch, user: { permissions: ['reports:write', ...needed] } });
+        expect(store.updateDefinition).toHaveBeenCalledTimes(1);
+        // Without any one of them: refused 403, nothing written.
+        for (const missing of needed) {
+          store.updateDefinition.mockClear();
+          await call('/definitions/:id', 'put', { params: { id: 'def-1' }, body: patch, user: { permissions: ['reports:write', ...needed.filter((p) => p !== missing)] } });
+          expect([missing, store.updateDefinition.mock.calls.length]).toEqual([missing, 0]);
+          expect(lastRes.status).toHaveBeenCalledWith(403);
+        }
       });
     });
 

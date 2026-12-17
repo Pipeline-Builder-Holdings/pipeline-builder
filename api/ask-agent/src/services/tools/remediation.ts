@@ -31,8 +31,9 @@
 
 import { tool } from '@pipeline-builder/ai-core';
 import type { ToolSet } from '@pipeline-builder/ai-core';
+import { COMPLIANCE_EXEMPTION_LIMITS } from '@pipeline-builder/api-core';
 import type { AskToolName } from '@pipeline-builder/api-core/ai-catalog';
-import { DEFAULT_INSTALL_VERSION_POLICY, INSTALL_VERSION_POLICIES, RULE_TARGETS } from '@pipeline-builder/api-core/wire-vocabulary';
+import { DEFAULT_INSTALL_VERSION_POLICY, INSTALL_CHANGE_NOTE_MAX, INSTALL_VERSION_POLICIES, RULE_TARGETS } from '@pipeline-builder/api-core/wire-vocabulary';
 import { z } from 'zod';
 
 import type { CommitTarget, DeclinedProposal, ExemptionRequestProposal, InstallChangeProposal } from '../proposals.js';
@@ -89,7 +90,7 @@ export function remediationTools(deps: AgentToolDeps): ToolSet {
         installId: ResourceId.describe('The install id (from diagnose_installs)'),
         version: VersionString.optional().describe('The version to move to; omit to only change the policy'),
         versionPolicy: z.enum(INSTALL_VERSION_POLICIES).optional().describe("The install's version policy"),
-        note: z.string().max(1000).optional().describe('A note for the approver: why this change is needed'),
+        note: z.string().max(INSTALL_CHANGE_NOTE_MAX).optional().describe('A note for the approver: why this change is needed'),
       }),
       execute: async ({ installId, version, versionPolicy, note }): Promise<InstallChangeProposal | DeclinedProposal> => {
         if (version === undefined && versionPolicy === undefined) {
@@ -175,9 +176,9 @@ export function remediationTools(deps: AgentToolDeps): ToolSet {
         ruleId: Uuid.describe('The compliance rule to be exempt from (from check_compliance)'),
         entityType: z.enum(RULE_TARGETS).describe('What kind of entity the exemption covers'),
         entityId: Uuid.describe('The pipeline or plugin the exemption covers'),
-        reason: z.string().min(1).max(2000).describe("The justification the reviewer will read — the user's reason, not an invented one"),
+        reason: z.string().min(1).max(COMPLIANCE_EXEMPTION_LIMITS.reason).describe("The justification the reviewer will read — the user's reason, not an invented one"),
         expiresAt: z.string().datetime().optional().describe('ISO-8601 expiry; omit for no expiry'),
-        entityName: z.string().max(255).optional().describe('Display name of the entity, if known'),
+        entityName: z.string().max(COMPLIANCE_EXEMPTION_LIMITS.entityName).optional().describe('Display name of the entity, if known'),
       }),
       execute: async ({ ruleId, entityType, entityId, reason, expiresAt, entityName }): Promise<ExemptionRequestProposal | DeclinedProposal> => {
         // POST /compliance/exemptions refuses an expiry that is already past

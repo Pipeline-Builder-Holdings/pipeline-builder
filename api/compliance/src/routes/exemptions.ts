@@ -18,7 +18,7 @@ import {
   proposable,
   withProposalProvenance,
   RULE_TARGETS,
-  COMPLIANCE_EXEMPTION_DECISIONS, COMPLIANCE_EXEMPTION_STATUSES,
+  COMPLIANCE_EXEMPTION_DECISIONS, COMPLIANCE_EXEMPTION_LIMITS, COMPLIANCE_EXEMPTION_STATUSES,
 } from '@pipeline-builder/api-core';
 import { withRoute } from '@pipeline-builder/api-server';
 import { Router, type Response } from 'express';
@@ -85,8 +85,8 @@ const ExemptionCreateSchema = z.object({
   ruleId: z.string().uuid(),
   entityType: z.enum(RULE_TARGETS),
   entityId: z.string().uuid(),
-  entityName: z.string().max(255).optional(),
-  reason: z.string().min(1).max(2000),
+  entityName: z.string().max(COMPLIANCE_EXEMPTION_LIMITS.entityName).optional(),
+  reason: z.string().min(1).max(COMPLIANCE_EXEMPTION_LIMITS.reason),
   // A request that would lapse before anyone could approve it is a mistake,
   // not a waiver — refuse it rather than file a row the sweep closes at once.
   expiresAt: z.string().datetime()

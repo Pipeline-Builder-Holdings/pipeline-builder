@@ -54,7 +54,7 @@ import {
   parseWeekStart,
   proposable,
   reportDefinitionBody,
-  reportDefinitionPatch,
+  reportDefinitionUpdateRequest,
   userHasPermission,
   withProposalProvenance,
   type Permission,
@@ -269,7 +269,7 @@ export function createStakeholderReportRoutes(): Router {
   }));
 
   // The create body is api-core's `reportDefinitionBody` and an update's is its
-  // `reportDefinitionPatch` (the partial plus pausing), both built from the report
+  // `reportDefinitionUpdateRequest` (the partial plus pausing, plus the token), both built from the report
   // catalog, so what Ask drafts and what this route accepts are one schema.
   // `proposable`: Ask's `propose_report` card commits through this route in the user's
   // own session, and the audit event says so (below).
@@ -354,11 +354,19 @@ export function createStakeholderReportRoutes(): Router {
     return sendSuccess(res, 200, { definition: definitionView(definition) });
   }));
 
-  router.put('/definitions/:id', requirePermission('reports:write'), audited('reporting.report.definition.update'), withRoute(async ({ req, res, ctx, orgId, userId }) => {
+  // The body is api-core's `reportDefinitionUpdateRequest`: the patch plus the
+  // optimistic-concurrency token. `expectedUpdatedAt` (the `updatedAt` the editor read)
+  // is checked IN the store's single UPDATE, so a definition that changed since is a
+  // 412 PRECONDITION_FAILED that writes and audits nothing; without it, last write wins.
+  // `proposable`: Ask's `propose_report_edit` card commits through this route in the
+  // user's own session, and the audit event says so (below). Any `reports:write` member
+  // may edit any of the org's definitions, the owner's or not, as before: a scheduled
+  // run is still authorized as the OWNER, which only the transfer route changes.
+  router.put('/definitions/:id', requirePermission('reports:write'), audited('reporting.report.definition.update'), proposable, withRoute(async ({ req, res, ctx, orgId, userId }) => {
     const id = getParam(req.params, 'id') ?? '';
-    const validation = validateBody(req, reportDefinitionPatch);
+    const validation = validateBody(req, reportDefinitionUpdateRequest);
     if (!validation.ok) return sendBadRequest(res, validation.error, ErrorCode.VALIDATION_ERROR);
-    const body = validation.value;
+    const { expectedUpdatedAt, ...body } = validation.value;
     const prior = await stakeholderReportStore.requireDefinition(orgId, id);
     // Turning auto-send on, or choosing who an auto-sending report mails, is a
     // publish decision — the scheduler then publishes with no one clicking.
@@ -428,7 +436,7 @@ export function createStakeholderReportRoutes(): Router {
     // Kept out of `patch`, which is what the caller changed (and what the audit lists).
     const schedule = reschedule && edited.isActive ? { nextRunAt: nextRunFor(edited, new Date()) } : {};
 
-    const definition = await stakeholderReportStore.updateDefinition(orgId, id, { ...patch, ...schedule }, userId);
+    const definition = await stakeholderReportStore.updateDefinition(orgId, id, { ...patch, ...schedule }, userId, { expectedUpdatedAt });
     ctx.log('COMPLETED', 'Updated report definition', { definitionId: id, fields: Object.keys(patch) });
     recordAudit({
       action: 'reporting.report.definition.update',
@@ -436,14 +444,14 @@ export function createStakeholderReportRoutes(): Router {
       orgId,
       targetType: 'report-definition',
       targetId: id,
-      details: {
+      details: withProposalProvenance(req.headers, {
         fields: Object.keys(patch).sort(),
         name: definition.name,
         // From → to for every field the patch set. Values, not the snapshot: who a
         // report reaches (recipients, scope) and whether it sends itself (autoSend)
         // are the changes a reviewer asks about.
         ...definitionChange(prior as unknown as Record<string, unknown>, definition as unknown as Record<string, unknown>, Object.keys(patch)),
-      },
+      }),
     });
     return sendSuccess(res, 200, { definition: definitionView(definition) });
   }));

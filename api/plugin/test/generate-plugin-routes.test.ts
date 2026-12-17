@@ -49,7 +49,7 @@ const USAGE = { inputTokens: 900, outputTokens: 300, cachedInputTokens: 0, total
 const SERVED_BY = { provider: 'anthropic', model: 'claude-sonnet-5' };
 /** A one-shot generation result (the service's shape). */
 const generated = (over: Record<string, unknown> = {}) => ({
-  config: { name: 'x' }, dockerfile: 'FROM node', dockerfileViolations: [], usage: USAGE, servedBy: SERVED_BY, promptVersion: 'plugin-generate@test', ...over,
+  config: { name: 'x' }, dockerfile: 'FROM node', dockerfileViolations: [], usage: USAGE, servedBy: SERVED_BY, promptVersion: 'plugin-generate@99', ...over,
 });
 /** A streamed generation: `partials`, then `final` — or a mid-stream `error`. */
 function streamed(final: Record<string, unknown> | null, opts: { partials?: unknown[]; error?: Error } = {}) {
@@ -61,7 +61,7 @@ function streamed(final: Record<string, unknown> | null, opts: { partials?: unkn
     final: Promise.resolve(final ? { config: { name: final.name }, dockerfile: final.dockerfile, dockerfileViolations: mockDockerfileViolations(String(final.dockerfile)) } : undefined),
     usage: Promise.resolve(USAGE),
     servedBy: SERVED_BY,
-    promptVersion: 'plugin-generate@test',
+    promptVersion: 'plugin-generate@99',
   });
 }
 
@@ -76,7 +76,7 @@ jest.unstable_mockModule('../src/services/ai-plugin-generation-service.js', () =
   getAvailableProviders: () => mockGetAvailableProviders(),
   generatePluginConfig: mockGeneratePluginConfig,
   streamPluginConfig: mockStreamPluginConfig,
-  PLUGIN_PROMPT_VERSION: 'plugin-generate@test',
+  PLUGIN_PROMPT_VERSION: 'plugin-generate@99',
 }));
 
 const SIMILAR = [{ id: 'p-1', name: 'eslint-lint', version: '2.0.0', category: 'quality', summary: 'Runs ESLint', keywords: ['lint'] }];
@@ -244,7 +244,7 @@ describe('POST /generate — quota reserve auth', () => {
       expect.objectContaining({ prompt: 'make a linter', orgId: 'org-1' }),
       expect.objectContaining({ selection: SELECTION, signal: expect.any(AbortSignal) }),
     );
-    expect(res.json.mock.calls[0][0].data).toEqual(expect.objectContaining({ usage: USAGE, servedBy: SERVED_BY, promptVersion: 'plugin-generate@test' }));
+    expect(res.json.mock.calls[0][0].data).toEqual(expect.objectContaining({ usage: USAGE, servedBy: SERVED_BY, promptVersion: 'plugin-generate@99' }));
     expect(auditRows()).toEqual([expect.objectContaining({
       orgId: 'org-1',
       targetType: 'plugin',
@@ -414,10 +414,13 @@ describe('similarPlugins hint', () => {
         similarPlugins: SIMILAR,
         usage: USAGE,
         servedBy: SERVED_BY,
-        promptVersion: 'plugin-generate@test',
+        promptVersion: 'plugin-generate@99',
         draftId: expect.stringMatching(/^[A-Za-z0-9_-]{32}$/),
       },
     });
+    const { getAiDraftStore } = await import('@pipeline-builder/api-core');
+    expect(await getAiDraftStore().redeem(res.json.mock.calls[0][0].data.draftId, { orgId: 'org-1', userId: 'user-9', feature: 'plugin-generate' }))
+      .toEqual({ verdict: 'ok', labels: { promptVersion: 'plugin-generate@99' } });
   });
 
   it('POST /generate still succeeds with an empty hint when the lookup yields nothing', async () => {
@@ -449,11 +452,13 @@ describe('similarPlugins hint', () => {
     // The final Dockerfile is checked against the catalog rules; violations ride the done event.
     expect(event.data.dockerfileViolations).toEqual(['Dockerfile: the final stage sets no USER']);
     // Who served it and what it cost ride the done event too.
-    expect(event.data).toEqual(expect.objectContaining({ usage: USAGE, servedBy: SERVED_BY, promptVersion: 'plugin-generate@test' }));
+    expect(event.data).toEqual(expect.objectContaining({ usage: USAGE, servedBy: SERVED_BY, promptVersion: 'plugin-generate@99' }));
     // The single-use id the outcome is reported under: plugin-generate, this org + user.
     const { getAiDraftStore } = await import('@pipeline-builder/api-core');
-    expect(await getAiDraftStore().redeem(event.data.draftId, { orgId: 'org-1', userId: 'user-9', feature: 'agent' })).toBe('invalid');
-    expect(await getAiDraftStore().redeem(event.data.draftId, { orgId: 'org-1', userId: 'user-9', feature: 'plugin-generate' })).toBe('ok');
+    expect((await getAiDraftStore().redeem(event.data.draftId, { orgId: 'org-1', userId: 'user-9', feature: 'agent' })).verdict).toBe('invalid');
+    // Bound at issue to the prompt that drafted it (ai_draft_outcomes_total{prompt_version}).
+    expect(await getAiDraftStore().redeem(event.data.draftId, { orgId: 'org-1', userId: 'user-9', feature: 'plugin-generate' }))
+      .toEqual({ verdict: 'ok', labels: { promptVersion: 'plugin-generate@99' } });
   });
 });
 

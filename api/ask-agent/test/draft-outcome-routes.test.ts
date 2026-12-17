@@ -12,6 +12,7 @@
  */
 
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
+import type { AskProposalKind } from '@pipeline-builder/api-core';
 import type { AnyFn } from '@pipeline-builder/api-core/testing';
 import { stubModule } from '@pipeline-builder/api-core/testing';
 import { apiCoreMock } from './helpers/mock-api-core.js';
@@ -59,7 +60,7 @@ jest.unstable_mockModule('@pipeline-builder/pipeline-core', () => stubModule('@p
 
 delete process.env.REDIS_URL;
 delete process.env.REDIS_SENTINELS;
-const { createMemoryAiDraftStore, _setAiDraftStoreForTests, getAiDraftStore } = await import('@pipeline-builder/api-core');
+const { createMemoryAiDraftStore, _setAiDraftStoreForTests, getAiDraftStore, ASK_PROPOSAL_PERMISSION } = await import('@pipeline-builder/api-core');
 const { createDraftOutcomeRoutes } = await import('../src/routes/draft-outcome.js');
 const router = createDraftOutcomeRoutes();
 
@@ -80,8 +81,12 @@ function mockReq(body: unknown, identity: { orgId: string; userId: string } = { 
 
 type DraftFeature = 'agent' | 'pipeline-generate' | 'plugin-generate';
 /** A draft id as a generator would have issued it for user-9 in org-1. */
-async function issued(feature: DraftFeature, ref: { orgId: string; userId: string } = { orgId: 'org-1', userId: 'user-9' }): Promise<string> {
-  return (await getAiDraftStore().issue({ ...ref, feature }))!;
+async function issued(
+  feature: DraftFeature,
+  ref: { orgId: string; userId: string } = { orgId: 'org-1', userId: 'user-9' },
+  labels: { kind?: AskProposalKind; promptVersion?: string } = {},
+): Promise<string> {
+  return (await getAiDraftStore().issue({ ...ref, feature, ...labels }))!;
 }
 
 function mockRes(): any {
@@ -124,7 +129,7 @@ describe('POST /ask-agent/draft-outcome', () => {
     const sent = JSON.stringify(mockPost.mock.calls);
     expect(sent).not.toContain('user-9');
     expect(sent).not.toContain('USER-BEARER');
-    expect(mockIncCounter).toHaveBeenCalledWith('ai_draft_outcomes_total', { feature: 'pipeline-generate', outcome: 'edited_accepted' });
+    expect(mockIncCounter).toHaveBeenCalledWith('ai_draft_outcomes_total', { feature: 'pipeline-generate', outcome: 'edited_accepted', kind: 'none', prompt_version: 'none' });
     expect(res.status).toHaveBeenCalledWith(200);
     expect(res.json).toHaveBeenCalledWith({ success: true, data: { recorded: true } });
   });
@@ -179,6 +184,62 @@ describe('POST /ask-agent/draft-outcome', () => {
     expect(res4.status).toHaveBeenCalledWith(409);
   });
 
+  describe('labels: the draft\'s kind and prompt version, bound when it was issued', () => {
+    const post = async (body: unknown) => {
+      const res = mockRes();
+      await handler()(mockReq(body), res);
+      return res;
+    };
+    const outcomes = () => mockIncCounter.mock.calls.filter(([name]) => name === 'ai_draft_outcomes_total');
+
+    it('counts the outcome under the kind and prompt version the draft was issued with, once; a reuse is 409', async () => {
+      const draftId = await issued('agent', undefined, { kind: 'pipeline-edit', promptVersion: 'ask-agent@8' });
+      expect((await post({ feature: 'agent', outcome: 'accepted', draftId })).status).toHaveBeenCalledWith(200);
+      expect((await post({ feature: 'agent', outcome: 'discarded', draftId })).status).toHaveBeenCalledWith(409);
+      expect(outcomes()).toEqual([['ai_draft_outcomes_total', { feature: 'agent', outcome: 'accepted', kind: 'pipeline-edit', prompt_version: 'ask-agent@8' }]]);
+    });
+
+    it('the labels survive a failed quota write and the retry', async () => {
+      const draftId = await issued('agent', undefined, { kind: 'report', promptVersion: 'ask-agent@8' });
+      mockPost.mockResolvedValueOnce({ statusCode: 500, body: {} });
+      expect((await post({ feature: 'agent', outcome: 'discarded', draftId })).status).toHaveBeenCalledWith(503);
+      expect((await post({ feature: 'agent', outcome: 'discarded', draftId })).status).toHaveBeenCalledWith(200);
+      expect(outcomes()).toEqual([['ai_draft_outcomes_total', { feature: 'agent', outcome: 'discarded', kind: 'report', prompt_version: 'ask-agent@8' }]]);
+    });
+
+    it('a body claiming a kind or prompt version changes nothing: the labels come from the redeemed record, and never leave for quota', async () => {
+      const draftId = await issued('plugin-generate', undefined, { promptVersion: 'plugin-generate@3' });
+      await post({ feature: 'plugin-generate', outcome: 'accepted', draftId, kind: 'report', promptVersion: 'plugin-generate@1', prompt_version: 'forged' });
+      expect(outcomes()).toEqual([['ai_draft_outcomes_total', { feature: 'plugin-generate', outcome: 'accepted', kind: 'none', prompt_version: 'plugin-generate@3' }]]);
+      expect(mockPost.mock.calls[0]?.[1]).toEqual({ quotaType: 'aiCalls', draftOutcome: { feature: 'plugin-generate', outcome: 'accepted', outcomeId: expect.any(String) } });
+    });
+
+    it('keeps both label sets bounded: kind is an Ask proposal kind or none; prompt_version is its feature\'s family or none', async () => {
+      const kinds = new Set<string>([...Object.keys(ASK_PROPOSAL_PERMISSION), 'none']);
+      const cases: Array<[DraftFeature, { kind?: AskProposalKind; promptVersion?: string }]> = [
+        ['agent', { kind: 'template-edit', promptVersion: 'ask-agent@8' }],
+        ['agent', { kind: 'nope' as AskProposalKind, promptVersion: 'pipeline-generate@7' }],
+        ['agent', {}],
+        ['pipeline-generate', { kind: 'pipeline', promptVersion: 'pipeline-generate@7' }],
+        ['plugin-generate', { promptVersion: 'ask-agent@8' }],
+      ];
+      for (const [feature, labels] of cases) {
+        await post({ feature, outcome: 'accepted', draftId: await issued(feature, undefined, labels) });
+      }
+      const family: Record<DraftFeature, RegExp> = { 'agent': /^ask-agent@\d+$/, 'pipeline-generate': /^pipeline-generate@\d+$/, 'plugin-generate': /^plugin-generate@\d+$/ };
+      expect(outcomes()).toHaveLength(cases.length);
+      for (const [, l] of outcomes()) {
+        const labels = l as { feature: DraftFeature; kind: string; prompt_version: string };
+        expect(kinds.has(labels.kind)).toBe(true);
+        if (labels.feature !== 'agent') expect(labels.kind).toBe('none');
+        expect(labels.prompt_version === 'none' || family[labels.feature].test(labels.prompt_version)).toBe(true);
+      }
+      expect(outcomes().map(([, l]) => [(l as Record<string, string>).kind, (l as Record<string, string>).prompt_version])).toEqual([
+        ['template-edit', 'ask-agent@8'], ['none', 'none'], ['none', 'none'], ['none', 'pipeline-generate@7'], ['none', 'none'],
+      ]);
+    });
+  });
+
   describe('draft ids', () => {
     const post = async (body: unknown, identity?: { orgId: string; userId: string }) => {
       const res = mockRes();
@@ -226,7 +287,7 @@ describe('POST /ask-agent/draft-outcome', () => {
     });
 
     it('answers 503 when the draft store cannot verify the id (fail-closed: nothing counted)', async () => {
-      _setAiDraftStoreForTests({ crossService: true, issue: async () => null, redeem: async () => 'unavailable', release: async () => undefined, stop: () => undefined });
+      _setAiDraftStoreForTests({ crossService: true, issue: async () => null, redeem: async () => ({ verdict: 'unavailable' as const }), release: async () => undefined, stop: () => undefined });
       const res = await post({ feature: 'agent', outcome: 'accepted', draftId: 'Z'.repeat(32) });
       expect(res.status).toHaveBeenCalledWith(503);
       expect(mockPost).not.toHaveBeenCalled();

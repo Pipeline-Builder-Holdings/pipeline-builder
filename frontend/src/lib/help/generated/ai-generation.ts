@@ -1,6 +1,6 @@
 // GENERATED FROM docs/ai-generation.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: a229e291a2b27ec9b2fe3a1f2c276e9fe881682437fe3f8baa0d20e6db5949b4
+// SOURCE-SHA256: cfb796f18f3079f664474943200739c156a960f16a9e57e5300266995dc45a40
 // SPDX-License-Identifier: Apache-2.0
 import { Sparkles } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -225,7 +225,7 @@ export const aiGenerationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Asked to set up a report (\"send the leads a monthly health report\"), Ask drafts one with propose_report and shows it as a card; Create report creates it through the reporting service's own create route, in your session, with proposedBy: ask-agent on the audit row. Ask only drafts new reports: asked to change, pause or delete one, it links the report on the Reports page. A draft never turns on auto-send or the AI summary, and never adds a new recipient address. To draft, Ask reads at most three things: your distribution list (only when you name recipients), your pipelines (only when you name projects or pipelines) and your existing reports (to decline a name already in use). It is offered only to an organization with the Stakeholder Reports add-on; creating the report needs reports:write, and reports:rollup for a rollup."
+          "content": "Asked to set up a report (\"send the leads a monthly health report\"), Ask drafts one with propose_report and shows it as a card; Create report creates it through the reporting service's own create route, in your session, with proposedBy: ask-agent on the audit row. Asked to change, pause or resume one, it drafts an edit with propose_report_edit (only the changed fields are sent on Apply, refused if the report changed since; it never turns on auto-send or the AI summary, adds an address or changes the owner); asked to delete one, it links the report on the Reports page. A draft never turns on auto-send or the AI summary, and never adds a new recipient address. To draft, Ask reads at most three things: your distribution list (only when you name recipients), your pipelines (only when you name projects or pipelines) and your existing reports (to decline a name already in use). It is offered only to an organization with the Stakeholder Reports add-on; creating the report needs reports:write, and reports:rollup for a rollup."
         },
         {
           "type": "text",
@@ -302,6 +302,17 @@ export const aiGenerationTopic: HelpTopic = {
         }
       ],
       "anchor": "what-is-sent-to-the-model"
+    },
+    {
+      "id": "what-is-measured-about-ask-s-usefulness",
+      "title": "What is measured about Ask's usefulness",
+      "blocks": [
+        {
+          "type": "text",
+          "content": "Two signals, both without content. A thumbs-up or thumbs-down on an answer is counted with the prompt version that was serving, and its audit row keeps the rating, the doc ids the answer cited and that version; never the question or the answer. What you did with a draft (applied as drafted, applied after edits, or dismissed) is counted per organization, per feature, and for the operator per draft kind and prompt version; it records no person, no prompt and no draft content, and it is not audited. Only outcomes the panel could report are counted: a draft applied more than an hour after it was offered is not. See Quotas: AI assistant usage report."
+        }
+      ],
+      "anchor": "what-is-measured-about-ask-s-usefulness"
     },
     {
       "id": "generate-a-pipeline",

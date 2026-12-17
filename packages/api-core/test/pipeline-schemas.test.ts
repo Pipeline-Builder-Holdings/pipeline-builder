@@ -3,6 +3,7 @@
 
 import { describe, it, expect } from '@jest/globals';
 
+import { PUBLISHER_HANDLE_MAX, PUBLISHER_HANDLE_MIN } from '../src/types/ecosystem.js';
 import { PIPELINE_MAX_STAGES, PIPELINE_MAX_STEPS_PER_STAGE } from '../src/types/pipeline-naming.js';
 import { PipelineCreateSchema, PipelineUpdateSchema } from '../src/validation/pipeline-schemas.js';
 
@@ -117,6 +118,14 @@ describe('PluginOptionsSchema guard', () => {
   it.each(['Acme', 'acme_corp', '-acme', 'a'.repeat(40)])('rejects the malformed publisher handle %s', (publisher) => {
     const result = PipelineCreateSchema.safeParse(basePipeline({ plugin: { publisher, name: 'jest' } }));
     expect(result.success).toBe(false);
+  });
+
+  it('holds a publisher handle to the handle length bounds', () => {
+    const parses = (publisher: string) => PipelineCreateSchema.safeParse(basePipeline({ plugin: { publisher, name: 'jest' } })).success;
+    expect(parses('x'.repeat(PUBLISHER_HANDLE_MIN))).toBe(true);
+    expect(parses('x'.repeat(PUBLISHER_HANDLE_MAX))).toBe(true);
+    expect(parses('x'.repeat(PUBLISHER_HANDLE_MIN - 1))).toBe(false);
+    expect(parses('x'.repeat(PUBLISHER_HANDLE_MAX + 1))).toBe(false);
   });
 
   it('applies to the synth plugin too', () => {

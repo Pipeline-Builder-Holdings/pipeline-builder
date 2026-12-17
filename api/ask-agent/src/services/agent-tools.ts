@@ -20,7 +20,10 @@
 // authenticated caller and is never a model input.
 
 import type { ToolSet } from '@pipeline-builder/ai-core';
-import { aiErrorCode, ASK_PROPOSAL_PERMISSION, askTool, hasPermission, isValidPermission, orgSettingSpec, type AskProposalKind, type Permission } from '@pipeline-builder/api-core';
+import {
+  aiErrorCode, ASK_PROPOSAL_PERMISSION, askTool, hasPermission, isValidPermission, orgSettingSpec, readReportEditState, reportEditPermissions,
+  type AskProposalKind, type Permission,
+} from '@pipeline-builder/api-core';
 
 import { redactForModel } from './secret-redaction.js';
 import type { AgentToolDeps, CallerProfile, HiddenTool, ToolMeta, ToolService } from './tool-deps.js';
@@ -51,6 +54,11 @@ export type { AgentToolDeps } from './tool-deps.js';
  * A draft's own `commit.permission` is ADDED to the kind's entry, never put in
  * its place — the dashboard's rule — so a draft can only be stricter: a rollup
  * report needs `reports:rollup` on top of `reports:write`.
+ *
+ * `report-edit` can need two more than its entry (a rollup scope and new
+ * recipients on an auto-sending report), which one `commit.permission` cannot
+ * say, so it is read off the draft's own sides with api-core's
+ * `reportEditPermissions`, as the dashboard does.
  */
 export function commitPermissions(output: Record<string, unknown>): Permission[] {
   const kind = output.kind as AskProposalKind | undefined;
@@ -58,7 +66,10 @@ export function commitPermissions(output: Record<string, unknown>): Permission[]
   const base = ASK_PROPOSAL_PERMISSION[kind];
   if (base) {
     const own = (output.commit as { permission?: unknown } | undefined)?.permission;
-    return typeof own === 'string' && own !== base && isValidPermission(own) ? [base, own] : [base];
+    const needed = new Set<Permission>(kind === 'report-edit' ? reportEditNeeds(output) : [base]);
+    needed.add(base);
+    if (typeof own === 'string' && isValidPermission(own)) needed.add(own);
+    return [...needed];
   }
   if (kind !== 'org-settings-edit') return [];
   const fields = Array.isArray(output.changedFields) ? output.changedFields : [];
@@ -68,6 +79,14 @@ export function commitPermissions(output: Record<string, unknown>): Permission[]
     if (spec) out.add(spec.permission);
   }
   return [...out];
+}
+
+/** What applying a report edit needs, from its two sides; just `reports:write` when they cannot be read. */
+function reportEditNeeds(output: Record<string, unknown>): Permission[] {
+  const current = readReportEditState(output.current);
+  const proposed = readReportEditState(output.proposed);
+  const changed = Array.isArray(output.changedFields) ? output.changedFields.filter((f): f is string => typeof f === 'string') : [];
+  return current && proposed ? reportEditPermissions(current, proposed, changed) : ['reports:write'];
 }
 
 /**

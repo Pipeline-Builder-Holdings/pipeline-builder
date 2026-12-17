@@ -21,34 +21,35 @@
  *
  * Regenerating refuses a changed fingerprint under an unbumped version, so the
  * regeneration cannot stand in for the bump. Keys of the fixture other than
- * `version` and `fingerprint` (a live-eval result recorded for the version) are
- * kept on regeneration; the checks on them belong to whoever adds them.
+ * `version` and `fingerprint` (the live-eval result, `liveEval`) are kept on
+ * regeneration. The computation itself lives in helpers/prompt-fingerprint.ts,
+ * shared with the live eval (test/tool-eval-live.ts).
  */
 
-import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { jest, describe, it, expect } from '@jest/globals';
-import { ALL_FEATURE_FLAGS, ALL_PERMISSIONS, ASK_PAGE_CONTEXTS, ASK_TOOLS } from '@pipeline-builder/api-core';
-import { z } from 'zod';
+import { ASK_TOOLS } from '@pipeline-builder/api-core';
 
-import { aiCoreWithIdentityTool, FULL_PROFILE, harnessDeps, recordingClients, type ToolEntry } from './helpers/tool-harness.js';
+import { EVERY_GRANT, FINGERPRINT_FIXTURE, promptFingerprint, toolSurface } from './helpers/prompt-fingerprint.js';
+import { liveEvalSchema } from './helpers/tool-eval.js';
+import { aiCoreWithIdentityTool, harnessDeps, recordingClients } from './helpers/tool-harness.js';
 
 jest.unstable_mockModule('@pipeline-builder/ai-core', aiCoreWithIdentityTool);
 
 const { buildAgentTools } = await import('../src/services/agent-tools.js');
 const { AGENT_PROMPT_VERSION, AGENT_SYSTEM } = await import('../src/services/agent-prompt.js');
 const { callerProfileBlock } = await import('../src/services/caller-profile.js');
-type CallerProfile = import('../src/services/tool-deps.js').CallerProfile;
 
-const FIXTURE = resolve(dirname(fileURLToPath(import.meta.url)), 'fixtures/agent-prompt-fingerprint.json');
+const FIXTURE = fileURLToPath(FINGERPRINT_FIXTURE);
 const REGENERATE = 'UPDATE_PROMPT_FINGERPRINT=1 npx jest test/prompt-fingerprint.test.ts';
 
 /**
- * The committed record. `version` and `fingerprint` are checked here; any other
- * key (a live-eval result for the version, `liveEval: { fingerprint, accuracy,
- * perTool, runAt }`) rides along untouched and is checked by its own suite.
+ * The committed record. `version` and `fingerprint` are checked here; a
+ * `liveEval` result (written by the live tool-choice eval, `eval-live`) rides
+ * along and is checked for its shape only: its accuracy and whether it ran
+ * against the current fingerprint are not CI's to judge (CI has no Platform
+ * model to refresh it with).
  */
 interface FingerprintFixture {
   version: string;
@@ -56,67 +57,10 @@ interface FingerprintFixture {
   [extra: string]: unknown;
 }
 
-/** A caller who is OFFERED every tool by holding every permission and feature (not by being superadmin). */
-const EVERY_GRANT: CallerProfile = {
-  ...FULL_PROFILE,
-  isSuperAdmin: false,
-  features: [...ALL_FEATURE_FLAGS],
-  permissions: [...ALL_PERMISSIONS],
-};
-
-const ENTITY_ID = '0b6f8e2a-4c1d-4e7a-9b3f-2d5c8a1e6f40';
-
-/**
- * The caller-profile block for fixed profiles: every branch of its wording
- * (parent org or not, features and permissions or none, superadmin, billing
- * on / off / unknown, hidden tools) and every page's context line, with and
- * without an entity. The inputs are literals, so only WORDING moves the hash
- * (a new feature flag or permission does not).
- */
-function profileBlocks(): string[] {
-  const member: CallerProfile = {
-    role: 'member',
-    tier: 'pro',
-    features: ['ai_generation'],
-    permissions: ['pipelines:read'],
-    isSuperAdmin: false,
-    parentOrgId: 'p',
-    servicesKnown: true,
-    billingEnabled: true,
-    emailEnabled: true,
-  };
-  const bare: CallerProfile = {
-    role: 'member',
-    tier: 'developer',
-    features: [],
-    permissions: [],
-    isSuperAdmin: false,
-    servicesKnown: true,
-    billingEnabled: false,
-    emailEnabled: false,
-  };
-  const superadmin: CallerProfile = { ...bare, role: 'owner', isSuperAdmin: true, servicesKnown: false, billingEnabled: true, emailEnabled: null };
-  return [
-    callerProfileBlock(member, { hidden: [{ name: 'recent_changes', needs: 'permission audit:read' }, { name: 'usage_spend', needs: 'plan feature billing' }] }),
-    callerProfileBlock(bare),
-    callerProfileBlock(superadmin),
-    ...ASK_PAGE_CONTEXTS.flatMap((page) => [
-      callerProfileBlock(member, { context: { page } }),
-      callerProfileBlock(member, { context: { page, entityId: ENTITY_ID } }),
-    ]),
-  ];
-}
-
-/** Every tool the real builder offers EVERY_GRANT: [name, description, JSON-schema input], sorted by name. */
-function toolSurface(): Array<[string, string, unknown]> {
-  const tools = buildAgentTools(harnessDeps(recordingClients([], () => async () => ({})), EVERY_GRANT) as never) as unknown as Record<string, ToolEntry>;
-  return Object.entries(tools)
-    .map(([name, entry]): [string, string, unknown] => [name, entry.description, z.toJSONSchema(entry.inputSchema, { io: 'input', unrepresentable: 'any' })])
-    .sort(([a], [b]) => a.localeCompare(b));
-}
-
-const tools = toolSurface();
-const fingerprint = createHash('sha256').update(JSON.stringify({ system: AGENT_SYSTEM, profiles: profileBlocks(), tools })).digest('hex');
+/** Every tool the real builder offers EVERY_GRANT (see helpers/prompt-fingerprint). */
+const builtTools = buildAgentTools(harnessDeps(recordingClients([], () => async () => ({})), EVERY_GRANT) as never) as unknown as Record<string, unknown>;
+const tools = toolSurface(builtTools);
+const fingerprint = promptFingerprint({ system: AGENT_SYSTEM, callerProfileBlock, tools: builtTools });
 
 /** The integer after `ask-agent@`. */
 const versionNumber = (v: string): number => Number(/^ask-agent@(\d+)$/.exec(v)?.[1] ?? NaN);
@@ -150,5 +94,10 @@ describe('the agent prompt fingerprint', () => {
       throw new Error(`AGENT_PROMPT_VERSION is ${AGENT_PROMPT_VERSION} but the fixture records ${fixture.version}: regenerate it with: ${REGENERATE}`);
     }
     expect({ version: fixture.version, fingerprint: fixture.fingerprint }).toEqual({ version: AGENT_PROMPT_VERSION, fingerprint });
+  });
+
+  it('a recorded live-eval result has the live runner\'s shape (its accuracy and freshness are not checked here)', () => {
+    const parsed = fixture.liveEval === undefined ? { success: true as const } : liveEvalSchema.safeParse(fixture.liveEval);
+    expect(parsed.success ? [] : parsed.error.issues).toEqual([]);
   });
 });

@@ -143,6 +143,16 @@ const SAMPLE_EXTRA_INPUTS: Readonly<Record<string, ReadonlyArray<Record<string, 
   ],
   // A named report: the definitions read, then its runs.
   list_reports: [{ report: 'row-0' }],
+  // An edit of a named report, through every read leg: the definitions alone (a
+  // rename, a pause), the recipients (an add and a remove), the pipelines (a projects
+  // scope), and all three at once.
+  propose_report_edit: [
+    { report: 'row-0', changes: { name: 'Renamed' } },
+    { report: 'row-0', changes: { active: false } },
+    { report: 'row-0', changes: { recipients: { add: ['row-1'], remove: ['row-0'] } } },
+    { report: 'row-0', changes: { scope: { kind: 'projects', names: ['row-1'] } } },
+    { report: 'row-0', changes: { recipients: { add: ['row-2'] }, scope: { kind: 'projects', names: ['row-1'] }, cadence: 'monthly' } },
+  ],
 };
 
 /** A code-built secret: env value by a secret-named key, and inline in free text. */
@@ -257,6 +267,18 @@ function reportRow(i: number, textChars: number, orgId: string): Record<string, 
     aiDraft: { text, ...nestedCanary() },
     delivery: { state: 'delivered', notes: [shortText], ...nestedCanary() },
     scope: { kind: 'projects', projects: [name], ...nestedCanary() },
+    // A definition's stored settings, so an edit of it is drafted (and its result
+    // held to every check), with one recipient id no longer on the list.
+    template: 'weekly_delivery',
+    cadence: 'weekly',
+    sections: ['success_rate'],
+    timezone: 'UTC',
+    weekStart: 'monday',
+    isActive: true,
+    autoSend: false,
+    aiProvider: CANARY,
+    recipients: ['r0', 'r-gone'],
+    updatedAt: '2026-01-01T00:00:00.000Z',
     ...Object.fromEntries(CANARY_FIELDS.map((f) => [f, CANARY])),
   };
 }

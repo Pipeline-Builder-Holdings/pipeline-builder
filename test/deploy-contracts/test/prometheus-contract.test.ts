@@ -662,6 +662,12 @@ describe('plugin ecosystem operations', () => {
         // the second is pricing off an unknown.
         'quota_overshoot_total', 'pipeline_compute_credits_total', 'pipeline_compute_actions_total',
         'ai_tokens_total', 'ai_generation_duration_seconds_bucket', 'help_search_miss_total',
+        // Ask usefulness, by the prompt that produced it: the thumbs-up rate
+        // (`ask_feedback_total`, stamped server-side with the agent prompt
+        // version) and the share of Ask drafts applied (`ai_draft_outcomes_total`,
+        // labelled with the draft's kind and prompt version when its id was
+        // issued). Reported, not alerted: usefulness is not page-worthy.
+        'ask_feedback_total', 'ai_draft_outcomes_total',
         // The Ask agent's cost and injection signals: what one turn's tools charged
         // and what its generation budget refused, and the off-allowlist fields a
         // propose tool refused (alerted as AskProposalRefusedFields).
@@ -723,6 +729,19 @@ describe('plugin ecosystem operations', () => {
     expect(dashboard).toMatchObject({ uid: spec.uid, title: spec.title });
     const exprs = dashboard.panels.flatMap((p) => p.targets ?? []).map((t) => t.expr).join('\n');
     for (const metric of spec.metrics) expect([metric, exprs.includes(metric)]).toEqual([metric, true]);
+  });
+
+  it('compares Ask usefulness across prompt versions: thumbs-up rate, and drafts applied by kind', () => {
+    const dashboard = JSON.parse(read(`${dashboardPath(ALL_TARGETS[0])}/product-health.json`)) as {
+      panels: Array<{ title: string; targets?: Array<{ expr: string }> }>;
+    };
+    const exprsOf = (title: string) => (dashboard.panels.find((p) => p.title === title)?.targets ?? []).map((t) => t.expr).join('\n');
+    const feedback = exprsOf('Answer thumbs-up rate by prompt version');
+    expect(feedback).toContain('ask_feedback_total{rating="up"}');
+    expect(feedback).toMatch(/sum by \([^)]*prompt_version[^)]*\) \(increase\(ask_feedback_total\[/);
+    const applied = exprsOf('Ask drafts applied, by kind and prompt version');
+    expect(applied).toContain('ai_draft_outcomes_total{feature="agent",outcome=~"accepted|edited_accepted"}');
+    expect(applied).toMatch(/sum by \(kind, prompt_version\) \(increase\(ai_draft_outcomes_total\{feature="agent"\}\[/);
   });
 
   it('provisions the dashboard directory, and names every dashboard in the ConfigMap', () => {

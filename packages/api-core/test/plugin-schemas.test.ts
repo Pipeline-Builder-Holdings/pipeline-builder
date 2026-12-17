@@ -3,6 +3,7 @@
 
 import { describe, it, expect } from '@jest/globals';
 
+import { PUBLISHER_HANDLE_MAX, PUBLISHER_HANDLE_MIN } from '../src/types/ecosystem.js';
 import {
   PluginFilterSchema,
   PluginCreateSchema,
@@ -54,6 +55,14 @@ describe('PluginFilterSchema', () => {
   it('accepts a publisher handle and refuses a malformed one', () => {
     expect(PluginFilterSchema.safeParse({ name: 'lint', publisher: 'acme-corp' }).success).toBe(true);
     expect(PluginFilterSchema.safeParse({ name: 'lint', publisher: 'Acme' }).success).toBe(false);
+  });
+
+  it('holds a publisher handle to the handle length bounds', () => {
+    const parses = (publisher: string) => PluginFilterSchema.safeParse({ name: 'lint', publisher }).success;
+    expect(parses('x'.repeat(PUBLISHER_HANDLE_MIN))).toBe(true);
+    expect(parses('x'.repeat(PUBLISHER_HANDLE_MAX))).toBe(true);
+    expect(parses('x'.repeat(PUBLISHER_HANDLE_MIN - 1))).toBe(false);
+    expect(parses('x'.repeat(PUBLISHER_HANDLE_MAX + 1))).toBe(false);
   });
 });
 

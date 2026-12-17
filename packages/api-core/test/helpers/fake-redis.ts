@@ -64,21 +64,26 @@ export function makeFakeRedis() {
         return n;
       }
       if (script.includes('-- release')) {
-        // ai-draft-store RELEASE_DRAFT_SCRIPT.
+        // ai-draft-store RELEASE_DRAFT_SCRIPT: compares only the feature part of `<feature>|<kind>|<prompt>`.
         const [key, feature] = args.map(String);
         const e = liveString(key);
-        if (e && e.value === `${feature}:spent`) e.value = feature;
+        if (e && e.value.endsWith(':spent')) {
+          const base = e.value.slice(0, -':spent'.length);
+          if (base.split('|')[0] === feature) e.value = base;
+        }
         return 0;
       }
       if (script.includes('KEEPTTL')) {
-        // ai-draft-store REDEEM_DRAFT_SCRIPT.
+        // ai-draft-store REDEEM_DRAFT_SCRIPT: compares only the feature part.
         const [key, feature] = args.map(String);
         const e = liveString(key);
-        if (!e) return 'invalid';
-        if (e.value === `${feature}:spent`) return 'used';
-        if (e.value !== feature) return 'invalid';
-        e.value = `${feature}:spent`;
-        return 'ok';
+        if (!e) return ['invalid'];
+        const spent = e.value.endsWith(':spent');
+        const base = spent ? e.value.slice(0, -':spent'.length) : e.value;
+        if (base.split('|')[0] !== feature) return ['invalid'];
+        if (spent) return ['used'];
+        e.value = `${base}:spent`;
+        return ['ok', base];
       }
       throw new Error('fake-redis: unknown script');
     },

@@ -140,6 +140,7 @@ jest.unstable_mockModule('@pipeline-builder/pipeline-core', () => stubModule('@p
 
 ({ withAiCallReservation: realWithAiCallReservation, reserveAiCallSlot: realReserveAiCallSlot } = await import('@pipeline-builder/api-server/lib/api/ai-call-reservation.js'));
 const { createAskRoutes } = await import('../src/routes/ask.js');
+const { AGENT_PROMPT_VERSION } = await import('../src/services/agent-prompt.js');
 const ai = await import('@pipeline-builder/ai-core') as unknown as { resolveModelSelection: jest.Mock<AnyFn>; resolveOrgModelSelection: jest.Mock<AnyFn> };
 
 // -- Helpers ------------------------------------------------------------------
@@ -840,6 +841,20 @@ describe('POST /ask-agent — the client left before the answer was collected', 
   });
 });
 
+describe('POST /ask-agent/feedback — a rated answer carries the prompt version, stamped server-side', () => {
+  it('labels the vote and its audit row with the agent prompt version now serving; a client-sent version is ignored', async () => {
+    auditRecord.mockClear();
+    mockIncCounter.mockClear();
+    const res = mockRes();
+    await getHandler('post', '/feedback')(mockReq({ kind: 'answer', rating: 'up', sources: ['billing.md'], promptVersion: 'ask-agent@1', prompt_version: 'forged' }), res);
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(mockIncCounter).toHaveBeenCalledWith('ask_feedback_total', { rating: 'up', grounded: 'true', prompt_version: AGENT_PROMPT_VERSION });
+    expect(auditRecord).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'ask.feedback', details: { rating: 'up', promptVersion: AGENT_PROMPT_VERSION, sources: ['billing.md'] },
+    }), 'ask-agent');
+  });
+});
+
 describe('POST /ask-agent/feedback — a thumbs-down reason', () => {
   it('counts the allowlisted reason and audits it with the cited docs, never a vote', async () => {
     auditRecord.mockClear();
@@ -847,10 +862,10 @@ describe('POST /ask-agent/feedback — a thumbs-down reason', () => {
     const res = mockRes();
     await getHandler('post', '/feedback')(mockReq({ kind: 'answer-reason', reason: 'outdated', sources: ['billing.md'] }), res);
     expect(res.status).toHaveBeenCalledWith(200);
-    expect(mockIncCounter).toHaveBeenCalledWith('ask_feedback_reason_total', { reason: 'outdated' });
+    expect(mockIncCounter).toHaveBeenCalledWith('ask_feedback_reason_total', { reason: 'outdated', prompt_version: AGENT_PROMPT_VERSION });
     expect(mockIncCounter).not.toHaveBeenCalledWith('ask_feedback_total', expect.anything());
     expect(auditRecord).toHaveBeenCalledWith(expect.objectContaining({
-      action: 'ask.feedback', details: { reason: 'outdated', sources: ['billing.md'] },
+      action: 'ask.feedback', details: { reason: 'outdated', promptVersion: AGENT_PROMPT_VERSION, sources: ['billing.md'] },
     }), 'ask-agent');
   });
 

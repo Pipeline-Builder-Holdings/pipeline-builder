@@ -35,6 +35,7 @@ import { Router, type Request, type Response } from 'express';
 import { requireAskAccess } from '../authz.js';
 import { config, SERVICE_NAME } from '../config.js';
 import { AskFeedbackSchema, AskHowToBodySchema, type AskFeedback, type AskFeedbackKind } from '../request-schema.js';
+import { AGENT_PROMPT_VERSION } from '../services/agent-prompt.js';
 import { recordAi, recordAiTokens, recordAskFeedback, recordAskFeedbackReason, recordHelpSearchMiss, recordRetrieval, recordTtft, recordTurnIncomplete, type AiMetricLabels, type TurnIncomplete } from '../services/ai-metrics.js';
 import { askQuestionRateLimit } from '../services/ask-rate-limit.js';
 import { getDocsIndex } from '../services/docs-index.js';
@@ -350,6 +351,11 @@ function answerHowTo(quotaService: QuotaService, streamed: boolean) {
  * What each kind of feedback records: its metric, and the audit detail it adds
  * (none for a help-search miss, which is counted only). The schema guarantees
  * `rating` for `answer` and `reason` for `answer-reason`.
+ *
+ * A rated answer is stamped with `AGENT_PROMPT_VERSION`, server-side: the panel
+ * rates only agent turns (`/agent/stream`; the how-to routes' answers are never
+ * rated), and the client sends no version, so a rating cannot claim one. A
+ * rating given during a rollout is attributed to the version serving now.
  */
 const FEEDBACK_RECORDERS = {
   'help-search-miss': () => {
@@ -359,12 +365,12 @@ const FEEDBACK_RECORDERS = {
   // The reason after a thumbs-down: the vote was already counted, so this
   // records the reason alone (an allowlisted value, never free text).
   'answer-reason': ({ reason }) => {
-    recordAskFeedbackReason(reason!);
-    return { reason: reason! };
+    recordAskFeedbackReason(reason!, AGENT_PROMPT_VERSION);
+    return { reason: reason!, promptVersion: AGENT_PROMPT_VERSION };
   },
   'answer': ({ rating, sources }) => {
-    recordAskFeedback(rating!, (sources?.length ?? 0) > 0);
-    return { rating: rating! };
+    recordAskFeedback(rating!, (sources?.length ?? 0) > 0, AGENT_PROMPT_VERSION);
+    return { rating: rating!, promptVersion: AGENT_PROMPT_VERSION };
   },
 } satisfies Record<AskFeedbackKind, (feedback: AskFeedback) => Record<string, string> | undefined>;
 

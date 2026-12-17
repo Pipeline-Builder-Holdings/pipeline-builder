@@ -13,6 +13,7 @@
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import type { AnyFn } from '@pipeline-builder/api-core/testing';
 import { stubModule } from '@pipeline-builder/api-core/testing';
+import { INSTALL_CHANGE_NOTE_MAX } from '@pipeline-builder/api-core/wire-vocabulary';
 import { apiCoreMock } from './helpers/mock-api-core.js';
 
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
@@ -149,6 +150,19 @@ describe('install routes', () => {
     const forged = await callChain(method, path, { params: { id: 'i-1' }, body: { version: '2.0.0' }, headers: { 'x-pb-proposed-by': 'someone-else' } });
     expect(forged.statusCode).toBe(400);
     expect(fn).not.toHaveBeenCalled();
+  });
+
+  // The note an Ask install draft carries is held to the same bound (api-core).
+  it('a change request\'s note is refused past INSTALL_CHANGE_NOTE_MAX characters, and accepted at it', async () => {
+    const at = 'n'.repeat(INSTALL_CHANGE_NOTE_MAX);
+    const ok = await call('post', '/installs/:id/change-requests', { params: { id: 'i-1' }, body: { version: '2.0.0', note: at } });
+    expect(ok.statusCode).toBe(201);
+    expect(svc.requestInstallChange).toHaveBeenCalledWith(caller, 'i-1', { version: '2.0.0', note: at }, {});
+
+    svc.requestInstallChange.mockClear();
+    const over = await call('post', '/installs/:id/change-requests', { params: { id: 'i-1' }, body: { version: '2.0.0', note: `${at}n` } });
+    expect(over.statusCode).toBe(400);
+    expect(svc.requestInstallChange).not.toHaveBeenCalled();
   });
 
   it('tolerates a missing query object', async () => {
