@@ -26,7 +26,7 @@
  * shared with the live eval (test/tool-eval-live.ts).
  */
 
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { jest, describe, it, expect } from '@jest/globals';
 import { ASK_TOOLS } from '@pipeline-builder/api-core';
@@ -65,7 +65,15 @@ const fingerprint = promptFingerprint({ system: AGENT_SYSTEM, callerProfileBlock
 /** The integer after `ask-agent@`. */
 const versionNumber = (v: string): number => Number(/^ask-agent@(\d+)$/.exec(v)?.[1] ?? NaN);
 
-const committed: FingerprintFixture | undefined = existsSync(FIXTURE) ? JSON.parse(readFileSync(FIXTURE, 'utf8')) as FingerprintFixture : undefined;
+function readFixture(): FingerprintFixture | undefined {
+  try {
+    return JSON.parse(readFileSync(FIXTURE, 'utf8')) as FingerprintFixture;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw err;
+  }
+}
+const committed = readFixture();
 
 if (process.env.UPDATE_PROMPT_FINGERPRINT === '1') {
   if (committed && committed.fingerprint !== fingerprint && versionNumber(AGENT_PROMPT_VERSION) <= versionNumber(committed.version)) {

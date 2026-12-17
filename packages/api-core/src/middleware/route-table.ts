@@ -21,6 +21,7 @@
 
 import express from 'express';
 import { isQuotaExemptRoute } from './quota-exempt-routes.js';
+import { joinRoutePath } from './route-path.js';
 import { isSafeHttpMethod } from '../constants/http-methods.js';
 import type { Permission } from '../types/permissions.js';
 
@@ -328,11 +329,6 @@ export interface ConditionalGateEntry {
 
 interface Candidate { layer: Layer; prefix: string }
 
-function joinPath(prefix: string, path: string): string {
-  const joined = `${prefix.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`;
-  return joined.length > 1 ? joined.replace(/\/+$/, '') : '/';
-}
-
 function isRouter(handle: unknown): handle is RouterLike {
   return typeof handle === 'function' && Array.isArray((handle as Partial<RouterLike>).stack);
 }
@@ -477,7 +473,7 @@ function walk(stack: Layer[], prefix: string, inherited: Candidate[], out: Route
       const paths = Array.isArray(layer.route.path) ? layer.route.path : [layer.route.path];
       const methods = Object.keys(layer.route.methods).map((m) => (m === '_all' ? '*' : m.toUpperCase()));
       for (const routePath of paths) {
-        const full = joinPath(prefix, String(routePath));
+        const full = joinRoutePath(prefix, String(routePath));
         const chain = [...inherited, ...local].filter((c) => applies(c, full)).map((c) => c.layer.handle);
         for (const method of methods) {
           const key = `${method} ${full}`;
@@ -495,7 +491,7 @@ function walk(stack: Layer[], prefix: string, inherited: Candidate[], out: Route
         }
       }
     } else if (isRouter(layer.handle)) {
-      const mountPath = joinPath(prefix, layer[LAYER_PATH] ?? '/');
+      const mountPath = joinRoutePath(prefix, layer[LAYER_PATH] ?? '/');
       // Middleware that runs before this router (ancestors + earlier siblings)
       // is inherited; applicability is re-checked against each full route path.
       walk(layer.handle.stack, mountPath, [...inherited, ...local], out, seen);

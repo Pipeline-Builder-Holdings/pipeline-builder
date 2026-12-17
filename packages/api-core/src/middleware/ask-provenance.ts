@@ -54,6 +54,7 @@
  */
 
 import type { Request, Response, NextFunction } from 'express';
+import { joinRoutePath } from './route-path.js';
 import { verifyAskProposalToken, type AskProvenanceRefusal } from '../services/ask-proposal-token.js';
 import {
   ASK_AGENT_PROPOSER,
@@ -118,8 +119,7 @@ function headerValue(headers: Request['headers'], name: string): string | undefi
  */
 function matchedRoutePattern(req: Pick<Request, 'baseUrl' | 'route'>): string {
   const routePath = typeof req.route?.path === 'string' ? req.route.path : '';
-  const joined = `${(req.baseUrl ?? '').replace(/\/+$/, '')}/${routePath.replace(/^\/+/, '')}`;
-  return joined.length > 1 ? joined.replace(/\/+$/, '') : '/';
+  return joinRoutePath(req.baseUrl ?? '', routePath);
 }
 
 /** Refuse a provenance claim before the handler runs, counted by reason. */
