@@ -26,6 +26,7 @@ const stores: AiDraftStore[] = [];
 afterEach(() => { while (stores.length) stores.pop()!.stop(); });
 
 const REF: AiDraftRef = { orgId: 'org-a', userId: 'user-1', feature: 'pipeline-generate' };
+const AGENT_REF: AiDraftRef = { ...REF, feature: 'agent' };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function contract(name: string, make: (cfg?: AiDraftStoreConfig) => AiDraftStore | Promise<AiDraftStore>): void {
@@ -40,53 +41,53 @@ function contract(name: string, make: (cfg?: AiDraftStoreConfig) => AiDraftStore
       const store = await build();
       const id = await store.issue(REF);
       expect(id).toMatch(AI_DRAFT_ID_PATTERN);
-      expect(await store.redeem(id!, REF)).toBe('ok');
-      expect(await store.redeem(id!, REF)).toBe('used');
+      expect((await store.redeem(id!, REF)).verdict).toBe('ok');
+      expect((await store.redeem(id!, REF)).verdict).toBe('used');
     });
 
     it('refuses the id for another user or another org (and does not spend it)', async () => {
       const store = await build();
       const id = (await store.issue(REF))!;
-      expect(await store.redeem(id, { ...REF, userId: 'user-2' })).toBe('invalid');
-      expect(await store.redeem(id, { ...REF, orgId: 'org-b' })).toBe('invalid');
-      expect(await store.redeem(id, REF)).toBe('ok');
+      expect((await store.redeem(id, { ...REF, userId: 'user-2' })).verdict).toBe('invalid');
+      expect((await store.redeem(id, { ...REF, orgId: 'org-b' })).verdict).toBe('invalid');
+      expect((await store.redeem(id, REF)).verdict).toBe('ok');
     });
 
     it('refuses the id for a feature other than the one that produced it', async () => {
       const store = await build();
       const id = (await store.issue(REF))!;
-      expect(await store.redeem(id, { ...REF, feature: 'agent' })).toBe('invalid');
-      expect(await store.redeem(id, REF)).toBe('ok');
+      expect((await store.redeem(id, { ...REF, feature: 'agent' })).verdict).toBe('invalid');
+      expect((await store.redeem(id, REF)).verdict).toBe('ok');
     });
 
     it('treats the org case-insensitively (services lower-case it differently)', async () => {
       const store = await build();
       const id = (await store.issue({ ...REF, orgId: 'ORG-A' }))!;
-      expect(await store.redeem(id, REF)).toBe('ok');
+      expect((await store.redeem(id, REF)).verdict).toBe('ok');
     });
 
     it('refuses a forged or malformed id', async () => {
       const store = await build();
       await store.issue(REF);
-      expect(await store.redeem('A'.repeat(32), REF)).toBe('invalid');
-      expect(await store.redeem('not-a-draft-id', REF)).toBe('invalid');
-      expect(await store.redeem('', REF)).toBe('invalid');
+      expect((await store.redeem('A'.repeat(32), REF)).verdict).toBe('invalid');
+      expect((await store.redeem('not-a-draft-id', REF)).verdict).toBe('invalid');
+      expect((await store.redeem('', REF)).verdict).toBe('invalid');
     });
 
     it('refuses an expired id', async () => {
       const store = await build({ ttlMs: 50 });
       const id = (await store.issue(REF))!;
       await sleep(80);
-      expect(await store.redeem(id, REF)).toBe('invalid');
+      expect((await store.redeem(id, REF)).verdict).toBe('invalid');
     });
 
     it('release gives a redeemed id back, redeemable once more (an outcome that could not be recorded)', async () => {
       const store = await build();
       const id = (await store.issue(REF))!;
-      expect(await store.redeem(id, REF)).toBe('ok');
+      expect((await store.redeem(id, REF)).verdict).toBe('ok');
       await store.release(id, REF);
-      expect(await store.redeem(id, REF)).toBe('ok');
-      expect(await store.redeem(id, REF)).toBe('used');
+      expect((await store.redeem(id, REF)).verdict).toBe('ok');
+      expect((await store.redeem(id, REF)).verdict).toBe('used');
     });
 
     it('release changes nothing for an unspent, unknown, foreign or expired id', async () => {
@@ -94,15 +95,49 @@ function contract(name: string, make: (cfg?: AiDraftStoreConfig) => AiDraftStore
       const id = (await store.issue(REF))!;
       await store.release(id, REF);
       await store.release('A'.repeat(32), REF);
-      expect(await store.redeem(id, REF)).toBe('ok');
+      expect((await store.redeem(id, REF)).verdict).toBe('ok');
       await store.release(id, { ...REF, userId: 'user-2' });
       await store.release(id, { ...REF, feature: 'agent' });
-      expect(await store.redeem(id, REF)).toBe('used');
+      expect((await store.redeem(id, REF)).verdict).toBe('used');
       const late = (await store.issue(REF))!;
-      expect(await store.redeem(late, REF)).toBe('ok');
+      expect((await store.redeem(late, REF)).verdict).toBe('ok');
       await sleep(80);
       await store.release(late, REF);
-      expect(await store.redeem(late, REF)).toBe('invalid');
+      expect((await store.redeem(late, REF)).verdict).toBe('invalid');
+    });
+
+    it('redeem answers the labels bound at issue, through a release and a second redeem', async () => {
+      const store = await build();
+      const ref: AiDraftRef = { ...AGENT_REF, kind: 'pipeline-edit', promptVersion: 'ask-agent@8' };
+      const id = (await store.issue(ref))!;
+      expect(await store.redeem(id, AGENT_REF)).toEqual({ verdict: 'ok', labels: { kind: 'pipeline-edit', promptVersion: 'ask-agent@8' } });
+      expect(await store.redeem(id, AGENT_REF)).toEqual({ verdict: 'used' });
+      await store.release(id, AGENT_REF);
+      expect(await store.redeem(id, AGENT_REF)).toEqual({ verdict: 'ok', labels: { kind: 'pipeline-edit', promptVersion: 'ask-agent@8' } });
+    });
+
+    it('the labels come from the record: the redeemer\'s own claim is ignored', async () => {
+      const store = await build();
+      const id = (await store.issue({ ...AGENT_REF, kind: 'plugin', promptVersion: 'ask-agent@8' }))!;
+      const claimed = { ...AGENT_REF, kind: 'report', promptVersion: 'ask-agent@1' } as AiDraftRef;
+      expect(await store.redeem(id, claimed)).toEqual({ verdict: 'ok', labels: { kind: 'plugin', promptVersion: 'ask-agent@8' } });
+    });
+
+    it('a draft issued without labels redeems with none', async () => {
+      const store = await build();
+      const id = (await store.issue(REF))!;
+      expect(await store.redeem(id, REF)).toEqual({ verdict: 'ok', labels: {} });
+    });
+
+    it('keeps the label sets bounded: an unknown kind, a kind on a non-agent draft, or another feature\'s prompt version is dropped', async () => {
+      const store = await build();
+      const odd = { ...AGENT_REF, kind: 'not-a-kind' as never, promptVersion: 'pipeline-generate@7' };
+      const a = (await store.issue(odd))!;
+      expect(await store.redeem(a, AGENT_REF)).toEqual({ verdict: 'ok', labels: {} });
+      const b = (await store.issue({ ...REF, kind: 'pipeline', promptVersion: 'pipeline-generate@7' }))!;
+      expect(await store.redeem(b, REF)).toEqual({ verdict: 'ok', labels: { promptVersion: 'pipeline-generate@7' } });
+      const c = (await store.issue({ ...AGENT_REF, promptVersion: `ask-agent@8${'|'}x` }))!;
+      expect(await store.redeem(c, AGENT_REF)).toEqual({ verdict: 'ok', labels: {} });
     });
 
     it('issues nothing for a caller with no user', async () => {
@@ -123,15 +158,27 @@ describe('Redis AI draft store specifics', () => {
     const id = (await store.issue({ orgId: 'Org:A', userId: 'u:1', feature: 'agent' }))!;
     const key = `ai-draft:${encodeURIComponent('org:a')}:${encodeURIComponent('u:1')}:${id}`;
     const rec = fake.strings.get(key);
-    expect(rec?.value).toBe('agent');
+    expect(rec?.value).toBe('agent||');
     expect(rec!.expiresAt - before).toBeGreaterThanOrEqual(AI_DRAFT_ID_TTL_MS - 1000);
+  });
+
+  it('stores the labels as feature|kind|prompt, and marks a redeem on the whole value', async () => {
+    const fake = makeFakeRedis();
+    const store = createRedisAiDraftStore(fake as never);
+    const id = (await store.issue({ ...AGENT_REF, kind: 'report', promptVersion: 'ask-agent@8' }))!;
+    const [rec] = [...fake.strings.values()];
+    expect(rec?.value).toBe('agent|report|ask-agent@8');
+    await store.redeem(id, AGENT_REF);
+    expect(rec?.value).toBe('agent|report|ask-agent@8:spent');
+    await store.release(id, AGENT_REF);
+    expect(rec?.value).toBe('agent|report|ask-agent@8');
   });
 
   it('fails closed when Redis errors: issue returns null, redeem answers unavailable', async () => {
     const boom = async () => { throw new Error('ECONNREFUSED'); };
     const store = createRedisAiDraftStore({ set: boom, eval: boom });
     expect(await store.issue(REF)).toBeNull();
-    expect(await store.redeem('A'.repeat(32), REF)).toBe('unavailable');
+    expect((await store.redeem('A'.repeat(32), REF)).verdict).toBe('unavailable');
     // A release that cannot reach Redis never throws: the id just stays spent.
     await expect(store.release('A'.repeat(32), REF)).resolves.toBeUndefined();
   });
@@ -147,7 +194,7 @@ describe('process-wide store', () => {
     try {
       const env = createEnvAiDraftStore();
       stores.push(env);
-      expect(await env.redeem((await env.issue(REF))!, REF)).toBe('ok');
+      expect((await env.redeem((await env.issue(REF))!, REF)).verdict).toBe('ok');
       expect(getAiDraftStore()).toBe(getAiDraftStore());
       expect(getAiDraftStore().crossService).toBe(false);
     } finally {
@@ -177,7 +224,7 @@ describe('process-wide store', () => {
       process.env.SERVICE_NAME = 'ask-agent';
       const id = await issueAiDraftId({ ...REF, feature: 'agent' });
       expect(id).toMatch(AI_DRAFT_ID_PATTERN);
-      expect(await getAiDraftStore().redeem(id!, { ...REF, feature: 'agent' })).toBe('ok');
+      expect((await getAiDraftStore().redeem(id!, { ...REF, feature: 'agent' })).verdict).toBe('ok');
     });
 
     it('a shared (Redis) store issues from every service', async () => {
@@ -185,14 +232,14 @@ describe('process-wide store', () => {
       process.env.SERVICE_NAME = 'pipeline';
       const id = await issueAiDraftId(REF);
       expect(id).toMatch(AI_DRAFT_ID_PATTERN);
-      expect(await getAiDraftStore().redeem(id!, REF)).toBe('ok');
+      expect((await getAiDraftStore().redeem(id!, REF)).verdict).toBe('ok');
     });
   });
 
   it('issueAiDraftId never throws: a failing store serves the draft without an id', async () => {
-    _setAiDraftStoreForTests({ crossService: true, issue: async () => { throw new Error('boom'); }, redeem: async () => 'unavailable', release: async () => undefined, stop: () => undefined });
+    _setAiDraftStoreForTests({ crossService: true, issue: async () => { throw new Error('boom'); }, redeem: async () => ({ verdict: 'unavailable' as const }), release: async () => undefined, stop: () => undefined });
     expect(await issueAiDraftId(REF)).toBeUndefined();
-    _setAiDraftStoreForTests({ crossService: true, issue: async () => null, redeem: async () => 'unavailable', release: async () => undefined, stop: () => undefined });
+    _setAiDraftStoreForTests({ crossService: true, issue: async () => null, redeem: async () => ({ verdict: 'unavailable' as const }), release: async () => undefined, stop: () => undefined });
     expect(await issueAiDraftId(REF)).toBeUndefined();
   });
 
@@ -203,7 +250,7 @@ describe('process-wide store', () => {
       stores.push(store);
       const id = (await store.issue(REF))!;
       jest.advanceTimersByTime(2_500);
-      expect(await store.redeem(id, REF)).toBe('invalid');
+      expect((await store.redeem(id, REF)).verdict).toBe('invalid');
     } finally {
       jest.useRealTimers();
     }
@@ -229,15 +276,19 @@ redisSuite()('Redis AI draft store (real Redis)', () => {
     clients.push(client);
     const store = createRedisAiDraftStore(client as never, { ttlMs: 300 });
     const ref = { ...REF, orgId: `org-${Date.now()}-${Math.random()}` };
-    const id = (await store.issue(ref))!;
-    expect(await store.redeem(id, { ...ref, userId: 'other' })).toBe('invalid');
-    expect(await store.redeem(id, { ...ref, feature: 'agent' })).toBe('invalid');
-    expect(await store.redeem(id, ref)).toBe('ok');
-    expect(await store.redeem(id, ref)).toBe('used');
+    const id = (await store.issue({ ...ref, kind: 'pipeline', promptVersion: 'pipeline-generate@7' }))!;
+    expect((await store.redeem(id, { ...ref, userId: 'other' })).verdict).toBe('invalid');
+    expect((await store.redeem(id, { ...ref, feature: 'agent' })).verdict).toBe('invalid');
+    expect((await store.redeem(id, ref)).verdict).toBe('ok');
+    expect((await store.redeem(id, ref)).verdict).toBe('used');
     await store.release(id, ref);
-    expect(await store.redeem(id, ref)).toBe('ok');
+    // The Lua compares only the feature part; the labels survive the release.
+    expect(await store.redeem(id, ref)).toEqual({ verdict: 'ok', labels: { promptVersion: 'pipeline-generate@7' } });
+    const agentId = (await store.issue({ ...ref, feature: 'agent', kind: 'report', promptVersion: 'ask-agent@8' }))!;
+    expect((await store.redeem(agentId, ref)).verdict).toBe('invalid');
+    expect(await store.redeem(agentId, { ...ref, feature: 'agent' })).toEqual({ verdict: 'ok', labels: { kind: 'report', promptVersion: 'ask-agent@8' } });
     const late = (await store.issue(ref))!;
     await sleep(400);
-    expect(await store.redeem(late, ref)).toBe('invalid');
+    expect((await store.redeem(late, ref)).verdict).toBe('invalid');
   });
 });

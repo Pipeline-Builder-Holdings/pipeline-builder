@@ -12,7 +12,7 @@
 
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { ASK_AGENT_PROPOSER, ASK_PROPOSED_BY_HEADER } from '@pipeline-builder/api-core/ask-proposals';
-import { stubModule } from '@pipeline-builder/api-core/testing';
+import { stubModule, verifiedProposalHeaders } from '@pipeline-builder/api-core/testing';
 import type { AnyFn } from '@pipeline-builder/api-core/testing';
 import { apiCoreMock } from './helpers/mock-api-core.js';
 
@@ -461,7 +461,8 @@ describe('PUT /pipelines/:id (update)', () => {
     const applyWith = async (headers: Record<string, unknown>) => {
       mockFindById.mockResolvedValue(existingPipeline);
       mockUpdate.mockResolvedValue({ ...existingPipeline, pipelineName: 'updated-name' });
-      await handler(mockReq({ headers: { authorization: 'Bearer tok', ...headers } }), mockRes());
+      // The SAME bag, not a copy: what the gate verified is keyed by the request's own headers.
+      await handler(mockReq({ headers: Object.assign(headers, { authorization: 'Bearer tok' }) }), mockRes());
     };
 
     it('is gated by `proposable`, ahead of the handler', () => {
@@ -471,9 +472,14 @@ describe('PUT /pipelines/:id (update)', () => {
       expect(names.indexOf('proposable')).toBeLessThan(names.length - 1);
     });
 
-    it('records proposedBy when the request carries the marker', async () => {
+    it('records proposedBy and the proposal id when the gate verified the draft', async () => {
+      await applyWith(verifiedProposalHeaders('draft-9'));
+      expect(details()).toMatchObject({ proposedBy: ASK_AGENT_PROPOSER, proposalId: 'draft-9' });
+    });
+
+    it('records NO proposer for the marker header alone (the gate verifies, the handler never trusts the header)', async () => {
       await applyWith({ [ASK_PROPOSED_BY_HEADER]: ASK_AGENT_PROPOSER });
-      expect(details().proposedBy).toBe(ASK_AGENT_PROPOSER);
+      expect(details()).not.toHaveProperty('proposedBy');
     });
 
     it('records NO proposer for an ordinary edit', async () => {
@@ -487,7 +493,7 @@ describe('PUT /pipelines/:id (update)', () => {
     });
 
     it('leaves every key the handler built untouched', async () => {
-      await applyWith({ [ASK_PROPOSED_BY_HEADER]: ASK_AGENT_PROPOSER });
+      await applyWith(verifiedProposalHeaders());
       // `pipelineName`/`fields`/`setDefault` are the handler's, and stay the
       // handler's — provenance adds one key and overwrites none.
       expect(details()).toMatchObject({

@@ -31,7 +31,7 @@
 
 import { tool } from '@pipeline-builder/ai-core';
 import type { ToolSet } from '@pipeline-builder/ai-core';
-import { isManagedToolchainPlugin, managedToolchainRefName, PUBLISHER_HANDLE_PATTERN } from '@pipeline-builder/api-core';
+import { isManagedToolchainPlugin, managedToolchainRefName, PUBLISHER_HANDLE_MAX, PUBLISHER_HANDLE_MIN, PUBLISHER_HANDLE_PATTERN } from '@pipeline-builder/api-core';
 import type { AskToolName } from '@pipeline-builder/api-core';
 import { collectPluginSteps, pluginLookupFilter } from '@pipeline-builder/pipeline-core';
 import { z } from 'zod';
@@ -58,7 +58,7 @@ import type { Owner } from './shapes.js';
 /** A plugin name the model supplies (query value, never a path segment). */
 const PluginName = z.string().trim().min(1).max(CAP.name).regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, 'must be a plugin name (letters, digits, . _ -)');
 /** A publisher handle (api-core PUBLISHER_HANDLE_PATTERN). */
-const PublisherHandle = z.string().trim().max(39).regex(PUBLISHER_HANDLE_PATTERN, 'must be a publisher handle (lowercase letters, digits, -)');
+const PublisherHandle = z.string().trim().min(PUBLISHER_HANDLE_MIN).max(PUBLISHER_HANDLE_MAX).regex(PUBLISHER_HANDLE_PATTERN, 'must be a publisher handle (lowercase letters, digits, -)');
 /** An exact version. */
 const VersionString = z.string().trim().min(1).max(50).regex(/^[A-Za-z0-9.+_-]+$/, 'must be a version (e.g. 1.4.2)');
 

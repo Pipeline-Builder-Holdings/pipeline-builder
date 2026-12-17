@@ -225,6 +225,11 @@ describe('ai-plugin-generation-service', () => {
       expect(result.promptVersion).toBe(PLUGIN_PROMPT_VERSION);
     });
 
+    it('versions the prompt in the plugin-generate family, the only one the draft store keeps for this feature', () => {
+      // api-core AI_DRAFT_PROMPT_FAMILIES: a version outside it would count every outcome under prompt_version="none".
+      expect(PLUGIN_PROMPT_VERSION).toMatch(/^plugin-generate@\d{1,6}$/);
+    });
+
     it('applies the shared per-call policy and caches the static prompt', async () => {
       streamReturning(mockAIOutput);
       const controller = new AbortController();

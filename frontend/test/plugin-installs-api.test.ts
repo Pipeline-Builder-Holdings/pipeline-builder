@@ -7,7 +7,8 @@
  */
 import { describe, it, expect, jest } from '@jest/globals';
 import type { AnyFn } from './helpers/mock-fn';
-import type { ApiCore } from '../src/lib/api/core';
+import { ASK_AGENT_PROPOSER, ASK_PROPOSAL_TOKEN_HEADER, ASK_PROPOSED_BY_HEADER } from '@pipeline-builder/api-core/ask-proposals';
+import { ApiCore } from '../src/lib/api/core';
 import { pluginInstallsApi } from '../src/lib/api/domains/plugin-installs';
 import { at } from './helpers/at';
 
@@ -20,8 +21,9 @@ function fakeCore() {
     }),
     stepUpHeader: (t?: string) => (t ? { 'X-Step-Up-Token': t } : {}),
     // `requestInstallChange` declares the Ask proposer on the request it FILES,
-    // so the approver can see an assistant drafted it.
-    proposedByHeader: (o?: { proposedByAgent?: boolean }) => (o?.proposedByAgent ? { 'X-PB-Proposed-By': 'ask-agent' } : {}),
+    // so the approver can see an assistant drafted it. The production builder,
+    // so the proposer and its signed token are asserted as the wire carries them.
+    proposedByHeader: ApiCore.prototype.proposedByHeader,
   } as unknown as ApiCore;
   return { api: pluginInstallsApi(core), calls };
 }
@@ -101,6 +103,26 @@ describe('plugin installs API', () => {
     expect(calls[4]).toMatchObject({ path: '/api/plugins/installs/i1/deny', init: { method: 'POST' } });
     expect(body(at(calls, 4).init)).toEqual({ reason: 'not vetted' });
     expect(body(at(calls, 5).init)).toEqual({});
+  });
+
+  // Built in code: a token-shaped literal is the kind of string a secret scanner flags.
+  const TOKEN = 'k'.repeat(24);
+  const PROVENANCE = { [ASK_PROPOSED_BY_HEADER]: ASK_AGENT_PROPOSER, [ASK_PROPOSAL_TOKEN_HEADER]: TOKEN };
+
+  it('an install update declares the Ask proposer, with its signed token, only when given one', async () => {
+    const { api, calls } = fakeCore();
+    await api.updatePluginInstall('i1', { version: '2.0.0' }, { proposalToken: TOKEN });
+    await api.updatePluginInstall('i1', { version: '2.0.0' });
+    expect(calls[0]).toMatchObject({ path: '/api/plugins/installs/i1', init: { method: 'PATCH', headers: PROVENANCE } });
+    expect(at(calls, 1).init.headers).toEqual({});
+  });
+
+  it('a filed install change carries the same pair, on its own route', async () => {
+    const { api, calls } = fakeCore();
+    await api.requestInstallChange('i1', { version: '2.0.0' }, { proposalToken: TOKEN });
+    await api.requestInstallChange('i1', { version: '2.0.0' });
+    expect(calls[0]).toMatchObject({ path: '/api/plugins/installs/i1/change-requests', init: { method: 'POST', headers: PROVENANCE } });
+    expect(at(calls, 1).init.headers).toEqual({});
   });
 
   it('reads the policy and saves a partial policy with the step-up token', async () => {

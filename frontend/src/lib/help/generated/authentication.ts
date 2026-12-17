@@ -1,6 +1,6 @@
 // GENERATED FROM docs/authentication.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 797c1a5befdae3e392eacf1f85b784f674443a3a7f43d4a85ba4bb1e456834d2
+// SOURCE-SHA256: 3fd3fccf30bba570adc7f58a4b0c93e5384130907d3a92e64412c0e3d1cf3036
 // SPDX-License-Identifier: Apache-2.0
 import { Lock } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -3912,6 +3912,54 @@ export const authenticationTopic: HelpTopic = {
         },
         {
           "type": "text",
+          "content": "Ask proposal tokens (signed, never a credential)"
+        },
+        {
+          "type": "text",
+          "content": "ask-agent's key signs one more kind of token: the proposal token Ask attaches to each draft it shows. It is evidence about a draft, not an identity. When you apply the draft, the browser sends it back as X-PB-Proposal-Token beside X-PB-Proposed-By: ask-agent, and the route's proposable gate checks it before the write: the signature and kid (ask-agent's key from the same bundle, under its own kid <ask-agent kid>.ask-proposal, never ask-agent's service kid), its exp, and that it was signed for this user, this organization, this route and this record. Only then does the audit row record proposedBy: ask-agent (Audit Events)."
+        },
+        {
+          "type": "list",
+          "items": [
+            "Claims: type: 'ask_proposal', kind, org, uid (the user; sub is"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "always service:ask-agent), routes, entityId for a route with an :id, draftId, exp. Its kid is no service kid, and it has no principalType and no token_use, so every bearer chain refuses it with 401 without ever reaching the service-token chain: it cannot be used to call anything, and a stale, tampered or hand-made copy never moves service_token_verify_total."
+        },
+        {
+          "type": "list",
+          "items": [
+            "Lifetime: one hour, the same as the draft's id. It can be sent more than"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "once in that hour (an org-settings draft writes up to three services, and a partial apply is retried)."
+        },
+        {
+          "type": "list",
+          "items": [
+            "Refusals: a missing, forged or mismatched token is **400"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "PROPOSAL_UNVERIFIED; an expired one is 400 PROPOSAL_EXPIRED (\"This draft expired; ask again.\"). Nothing is written either way. They are counted in ask_provenance_refused_total{method,reason}, never in service_token_verify_total, so a stale draft cannot fire the ServiceTokenVerifyFailing alert. When the key bundle cannot be read the apply is 503 SERVICE_UNAVAILABLE** (nothing written; try again shortly)."
+        },
+        {
+          "type": "list",
+          "items": [
+            "Rotating ask-agent's key waits out this hour before --finish, not five"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "minutes (Secret Rotation)."
+        },
+        {
+          "type": "text",
           "content": "Internal routes"
         },
         {
@@ -3955,6 +4003,7 @@ export const authenticationTopic: HelpTopic = {
       "subAnchors": [
         "what-a-service-token-may-claim",
         "the-deploy-bootstrap-signer-opt-in-only",
+        "ask-proposal-tokens-signed-never-a-credential",
         "internal-routes"
       ]
     },

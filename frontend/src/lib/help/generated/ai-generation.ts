@@ -1,6 +1,6 @@
 // GENERATED FROM docs/ai-generation.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: a229e291a2b27ec9b2fe3a1f2c276e9fe881682437fe3f8baa0d20e6db5949b4
+// SOURCE-SHA256: 1a001a857d63a157c14a709be429714bf0395d213af2baa70b9155b308998309
 // SPDX-License-Identifier: Apache-2.0
 import { Sparkles } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -204,7 +204,7 @@ export const aiGenerationTopic: HelpTopic = {
             "Plugins. list_plugins finds the plugins your organization can use (its own and its parent's, plus matching catalog listings, where the platform's plugins are), with each version's lifecycle; it says when there are more than it shows. inspect_plugin shows what one plugin runs and needs: install and build commands, Dockerfile, smoke test, env defaults, secret names (never values), required metadata and variables, timeout, network egress, license, changelog, and which of your pipelines use it. A managed toolchain plugin (such as cdk-synth) is readable too, labelled managed-toolchain. A catalog plugin you have not installed shows its configuration only; its commands are readable once installed. compare_plugin_versions shows what changed between two versions, field by field, and how many pipelines are on each; it starts from the version your organization resolves, through your install's pin or version policy. inspect_plugin_build covers scan and build state, and diagnose_installs checks your installs, including those inherited from your parent organization (marked inherited), against published advisories and names the smallest upgrade that clears each. A draft to change an inherited install is declined: only the parent organization can change it.",
             "Platform knowledge. answer_how_to answers how-to questions from these docs, and cites the pages it used. explain_capability answers which plan includes a feature, whether your organization has it, the limit on your plan, and who may use it, from the platform's own catalogs. Asked about a plan (\"what is in Enterprise?\"), it lists the plan's features and limits, what changes from your plan, and, when billing is on and you hold billing:read, what the move would cost you. explain_error explains an error code or a pasted error message: its HTTP status, its entry in Error handling, and any runbook that covers it. Doc answers search with up to three phrasings and know common synonyms (a waiver is an exemption, a run is an execution). Docs written for the people who run the platform (the architecture walkthrough, deploy settings and environment variables, the service mesh, billing-provider setup, and the staff runbooks such as database failover and secret rotation) ground only a superadmin's answers, in the agent and in the plain how-to answer alike.",
             "Your organization. list_compliance_rules (the rules that apply, including inherited and subscribed ones), check_compliance (whether a configuration would pass your rules, recording nothing), my_requests (exemption, install and publish requests with their status, and the decision note where one is recorded; install decisions record none), list_templates (your pipeline templates and the inputs each takes), toolchain_releases (which toolchain release your pipelines run and which you may choose), recent_changes (the audit trail, without emails, IP addresses or user ids; people are named by role), check_quota_headroom (each quota's use, limit and reset), usage_spend (this period's usage, price and seats, and the last six invoices; offered only while billing is on), diagnose_notifications (why notifications do or do not arrive), list_org_alerts (the alerts firing or silenced for your organization right now, firing first; when the alert service cannot be reached it says so rather than reporting none) and roles_with_permission (the built-in and custom Roles that hold a permission, with how many members hold each, never who).",
-            "Stakeholder reports. list_reports lists your organization's saved reports (up to 50, newest first) and, for a report you name, its latest 12 runs, each with a link to it on the Reports page. It returns no recipient names or addresses, lead notes, AI draft text, share-link tokens or section values. It needs reports:read and the Stakeholder Reports add-on. Ask cannot make a PDF or a share link: it links the run's review screen, where PDF and Share link are. See Stakeholder Reports: Ask can find a report for you."
+            "Stakeholder reports. list_reports lists your organization's saved reports (up to 50, newest first) and, for a report you name, its latest 12 runs, each with a link to it on the Reports page. It returns no recipient names or addresses, lead notes, AI draft text, share-link tokens or section values. It needs reports:read and the Stakeholder Reports add-on. Ask cannot make a PDF or a share link: it links the run's review screen, where PDF and Share link are. See Stakeholder Reports: Ask can find a report for you. explain_report_run says what one run reported, section by section: each headline number and its change on the previous period, small or insufficient samples, and locked or failed sections. It reads the latest published run unless you name one (by id or period), and links it. It reads the run's digest, which holds numbers and section ids only, so no pipeline name, note text, failure text, lead notes or AI draft reaches Ask. It needs the same permission and add-on. See Stakeholder Reports: Ask can explain a run."
           ]
         },
         {
@@ -217,7 +217,7 @@ export const aiGenerationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Ask knows where you are. The panel tells Ask which page you are on (a pipeline, a pipeline run, a plugin, a template, installs, compliance, settings, billing, the toolchain, the audit log, reports, plugin builds, notifications and alerts, the publisher page, or deployments and account connectors) and, on a pipeline's page or a plugin's publish form, its id, so \"why did this fail?\" needs no id. On the Plugins page, the Builds tab counts as plugin builds and the install approvals section as installs. The page is a hint only: every read still goes through your own session."
+          "content": "Ask knows where you are. The panel tells Ask which page you are on (a pipeline, a pipeline run, a plugin, a template, installs, compliance, settings, billing, the toolchain, the audit log, reports, plugin builds, notifications and alerts, the publisher page, or deployments and account connectors) and, on a pipeline's page or a plugin's publish form, its id, so \"why did this fail?\" needs no id. On the Plugins page, the Builds tab counts as plugin builds and the install approvals section as installs. The page is a hint only: every read still goes through your own session. Ask is also told which of its tools fit that page best (on Compliance, for example, reading the rules, a dry-run check and an exemption request), counting only the ones you can use. It starts there when they fit, but every tool you can use stays available on every page."
         },
         {
           "type": "text",
@@ -225,7 +225,7 @@ export const aiGenerationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Asked to set up a report (\"send the leads a monthly health report\"), Ask drafts one with propose_report and shows it as a card; Create report creates it through the reporting service's own create route, in your session, with proposedBy: ask-agent on the audit row. Ask only drafts new reports: asked to change, pause or delete one, it links the report on the Reports page. A draft never turns on auto-send or the AI summary, and never adds a new recipient address. To draft, Ask reads at most three things: your distribution list (only when you name recipients), your pipelines (only when you name projects or pipelines) and your existing reports (to decline a name already in use). It is offered only to an organization with the Stakeholder Reports add-on; creating the report needs reports:write, and reports:rollup for a rollup."
+          "content": "Asked to set up a report (\"send the leads a monthly health report\"), Ask drafts one with propose_report and shows it as a card; Create report creates it through the reporting service's own create route, in your session, with proposedBy: ask-agent on the audit row. Asked to change, pause or resume one, it drafts an edit with propose_report_edit (only the changed fields are sent on Apply, refused if the report changed since; it never turns on auto-send or the AI summary, adds an address or changes the owner); asked to delete one, it links the report on the Reports page. A draft never turns on auto-send or the AI summary, and never adds a new recipient address. To draft, Ask reads at most three things: your distribution list (only when you name recipients), your pipelines (only when you name projects or pipelines) and your existing reports (to decline a name already in use). It is offered only to an organization with the Stakeholder Reports add-on; creating the report needs reports:write, and reports:rollup for a rollup."
         },
         {
           "type": "text",
@@ -302,6 +302,17 @@ export const aiGenerationTopic: HelpTopic = {
         }
       ],
       "anchor": "what-is-sent-to-the-model"
+    },
+    {
+      "id": "what-is-measured-about-ask-s-usefulness",
+      "title": "What is measured about Ask's usefulness",
+      "blocks": [
+        {
+          "type": "text",
+          "content": "Two signals, both without content. A thumbs-up or thumbs-down on an answer is counted with the prompt version that was serving, and its audit row keeps the rating, the doc ids the answer cited and that version; never the question or the answer. What you did with a draft (applied as drafted, applied after edits, or dismissed) is counted per organization, per feature, and for the operator per draft kind and prompt version; it records no person, no prompt and no draft content, and it is not audited. Only outcomes the panel could report are counted: a draft applied more than an hour after it was offered is not. See Quotas: AI assistant usage report."
+        }
+      ],
+      "anchor": "what-is-measured-about-ask-s-usefulness"
     },
     {
       "id": "generate-a-pipeline",

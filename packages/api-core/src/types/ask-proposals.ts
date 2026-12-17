@@ -24,6 +24,12 @@
  * The constant exists so the literal is not retyped in two codebases, where a
  * typo would silently produce an unqueryable trail.
  *
+ * The claim is not taken on the browser's word: each draft carries a token
+ * ask-agent SIGNED for this user, org, kind, route (and entity) and draft id, and
+ * a route records `proposedBy` (with `proposalId`, the draft id) only once
+ * `proposable` has verified it. The routes each kind commits through are
+ * {@link ASK_PROPOSAL_COMMIT_ROUTES}.
+ *
  * -----------------------------------------------------------------------------
  * 2. THE ORG-SETTINGS ALLOWLIST
  * -----------------------------------------------------------------------------
@@ -88,15 +94,11 @@ export interface AskProposalProvenance {
 }
 
 /**
- * Merge agent provenance into an audit event's free-form `details`.
- * Provenance is applied LAST so a caller-supplied `proposedBy` cannot overwrite
- * it — the point of the field is that it is not negotiable.
+ * The audit `details` key that carries the proposal's id (the draft id ask-agent
+ * issued with it), so the write's audit row joins the `ask.agent.turn` row that
+ * drafted it. Written only beside a VERIFIED `proposedBy`.
  */
-export function askProposalAuditDetails(
-  details?: Readonly<Record<string, unknown>>,
-): Record<string, unknown> & AskProposalProvenance {
-  return { ...details, proposedBy: ASK_AGENT_PROPOSER };
-}
+export const PROPOSAL_ID_DETAIL_KEY = 'proposalId';
 
 /**
  * The request HEADER a proposal commit stamps, and the only channel provenance
@@ -153,25 +155,13 @@ export function readProposerClaim(headers: unknown): ProposerClaim {
 }
 
 /**
- * The audit `details` for a write, with provenance folded in when — and ONLY
- * when — the request carries the agent marker.
- *
- * `details` is what the HANDLER built and stays authoritative. Provenance is
- * additive: the ONLY key it can ever write is `proposedBy`, so every field the
- * handler set survives untouched, and {@link askProposalAuditDetails} applies
- * that one key LAST so a `proposedBy` arriving from anywhere else cannot speak
- * in its place. A request carrying no marker, or a `foreign` one, gets the
- * handler's details unchanged — an ordinary edit records no `proposedBy` at
- * all, which is the distinction the field exists to make.
+ * The request header carrying the SIGNED proposal token, beside
+ * {@link ASK_PROPOSED_BY_HEADER}. ask-agent mints it when it emits a draft (the
+ * `proposalToken` field of the panel's `proposal` event, never in the model's
+ * view); the browser sends it back on every commit of that draft. A route behind
+ * `proposable` refuses the proposer header without a valid one.
  */
-export function withProposalProvenance(
-  headers: unknown,
-  details?: Readonly<Record<string, unknown>>,
-): Record<string, unknown> {
-  return readProposerClaim(headers) === 'ask-agent'
-    ? askProposalAuditDetails(details)
-    : { ...details };
-}
+export const ASK_PROPOSAL_TOKEN_HEADER = 'x-pb-proposal-token';
 
 // -----------------------------------------------------------------------------
 // The allowlist
@@ -195,7 +185,8 @@ export type AskProposalKind =
   | 'org-settings-edit'
   | 'install-change-request'
   | 'compliance-exemption-request'
-  | 'report';
+  | 'report'
+  | 'report-edit';
 
 /**
  * The permission a caller needs to COMMIT each proposal kind — the one fact the
@@ -227,7 +218,70 @@ export const ASK_PROPOSAL_PERMISSION: Readonly<Record<AskProposalKind, Permissio
   // Creating a stakeholder report definition. A rollup draft needs `reports:rollup`
   // on top, which the draft itself names (its commit permission), as the route does.
   'report': 'reports:write',
+  // Editing a stakeholder report definition. A rollup scope or new recipients on an
+  // auto-sending report need more, which the draft decides (`reportEditPermissions`).
+  'report-edit': 'reports:write',
 };
+
+/** A service a proposal commits to. */
+export type AskProposalService = 'pipeline' | 'plugin' | 'reporting' | 'compliance';
+
+/** One route an Ask proposal may be committed through. */
+export interface AskProposalCommitRoute {
+  readonly service: AskProposalService;
+  readonly method: 'POST' | 'PUT' | 'PATCH';
+  /** The Express route pattern as the service matches it (nginx strips `/api`). */
+  readonly route: string;
+  /** The route parameter naming the entity, when the route has one. */
+  readonly entityParam?: 'id';
+}
+
+/**
+ * Every route each proposal kind commits through: the ONE list behind ask-agent's
+ * commit targets, the signed proposal token's routes and the `proposable`
+ * verifier. A route that mounts `proposable` is in this table and every row here
+ * mounts it; each service's route-coverage test checks both directions.
+ *
+ * Two kinds have more than one row: org settings write up to three surfaces with
+ * one Apply, and an install change is FILED (`change-requests`) when it needs an
+ * approver and applied directly (`PATCH`) when it does not.
+ */
+export const ASK_PROPOSAL_COMMIT_ROUTES: Readonly<Record<AskProposalKind, readonly AskProposalCommitRoute[]>> = {
+  'pipeline': [{ service: 'pipeline', method: 'POST', route: '/pipelines' }],
+  'plugin': [{ service: 'plugin', method: 'POST', route: '/plugins/deploy-generated' }],
+  'template': [{ service: 'pipeline', method: 'POST', route: '/pipeline-templates' }],
+  'pipeline-edit': [{ service: 'pipeline', method: 'PUT', route: '/pipelines/:id', entityParam: 'id' }],
+  'plugin-edit': [{ service: 'plugin', method: 'PUT', route: '/plugins/:id', entityParam: 'id' }],
+  'template-edit': [{ service: 'pipeline', method: 'PUT', route: '/pipeline-templates/:id', entityParam: 'id' }],
+  'org-settings-edit': [
+    { service: 'reporting', method: 'PUT', route: '/reports/settings/incidents' },
+    { service: 'compliance', method: 'PUT', route: '/compliance/notification-preferences' },
+    { service: 'plugin', method: 'PUT', route: '/plugins/security-notifications' },
+  ],
+  'install-change-request': [
+    { service: 'plugin', method: 'POST', route: '/plugins/installs/:id/change-requests', entityParam: 'id' },
+    { service: 'plugin', method: 'PATCH', route: '/plugins/installs/:id', entityParam: 'id' },
+  ],
+  'compliance-exemption-request': [{ service: 'compliance', method: 'POST', route: '/compliance/exemptions' }],
+  'report': [{ service: 'reporting', method: 'POST', route: '/reports/stakeholder/definitions' }],
+  'report-edit': [{ service: 'reporting', method: 'PUT', route: '/reports/stakeholder/definitions/:id', entityParam: 'id' }],
+};
+
+/** `'PUT /pipelines/:id'`: how a route is named in a proposal token and in the table's checks. */
+export function askProposalRouteKey(method: string, route: string): string {
+  return `${method.toUpperCase()} ${route}`;
+}
+
+/** The row of `kind`'s table that `method` + `route` names, if any. */
+export function askProposalCommitRoute(kind: AskProposalKind, method: string, route: string): AskProposalCommitRoute | undefined {
+  const key = askProposalRouteKey(method, route);
+  return ASK_PROPOSAL_COMMIT_ROUTES[kind].find((r) => askProposalRouteKey(r.method, r.route) === key);
+}
+
+/** Whether `kind` is a proposal kind (a string off the wire, or a token's claim). */
+export function isAskProposalKind(kind: unknown): kind is AskProposalKind {
+  return typeof kind === 'string' && Object.prototype.hasOwnProperty.call(ASK_PROPOSAL_COMMIT_ROUTES, kind);
+}
 
 export type OrgSettingValue = string | number | boolean;
 

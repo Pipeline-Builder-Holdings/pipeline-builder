@@ -34,9 +34,10 @@
  * tell "the admin changed this" from "an AI drafted it and the admin applied it".
  */
 
-import { ASK_AGENT_PROPOSER } from '@pipeline-builder/api-core';
+import { ASK_AGENT_PROPOSER, ASK_PROPOSAL_COMMIT_ROUTES } from '@pipeline-builder/api-core';
 import type {
-  AskProposalKind, AskProposalProvenance, ComplianceExemptionRequest, OrgSettingRequest, OrgSettingValue, ReportDefinitionDraft, ReportSectionId,
+  AskProposalKind, AskProposalProvenance, ComplianceExemptionRequest, OrgSettingRequest, OrgSettingValue, ReportDefinitionDraft, ReportEditField,
+  ReportEditState, ReportSectionId,
 } from '@pipeline-builder/api-core';
 import type { TemplateDraftValidation } from '@pipeline-builder/pipeline-core';
 import type { DownstreamErrorDetails } from './downstream-error.js';
@@ -59,6 +60,18 @@ export interface CommitTarget {
   path: string;
   /** The capability the USER must hold — the UI hides/disables Apply without it. */
   permission: string;
+}
+
+/**
+ * The commit target for `kind` through its `method` route, read from api-core's
+ * `ASK_PROPOSAL_COMMIT_ROUTES` — the table the proposal token is signed from and
+ * every proposable route verifies against — so a draft cannot name a route the
+ * verifier does not know. Throws at module load for a pair the table lacks.
+ */
+export function commitTargetFor(kind: AskProposalKind, method: CommitTarget['method'], permission: string): CommitTarget {
+  const row = ASK_PROPOSAL_COMMIT_ROUTES[kind].find((r) => r.method === method);
+  if (!row) throw new Error(`No ${method} commit route for proposal kind ${kind}`);
+  return { service: row.service, method: row.method, path: row.route, permission };
 }
 
 /** One rule the org's policy engine raised against a draft. */
@@ -302,7 +315,8 @@ export interface ExemptionRequestProposal extends ProposalBase {
 
 /**
  * A new stakeholder report definition (`POST /reports/stakeholder/definitions`).
- * CREATE-only: Ask never edits, pauses or deletes a report.
+ * Editing, pausing and resuming one is a {@link ReportEditProposal}; Ask never
+ * deletes a report.
  *
  * `draft` is api-core's {@link ReportDefinitionDraft}, and the card commits
  * exactly `buildReportDefinitionRequest(draft)` — the request the reporting route
@@ -325,6 +339,49 @@ export interface ReportProposal extends ProposalBase {
   commit: CommitTarget;
 }
 
+/**
+ * A change to an existing stakeholder report definition
+ * (`PUT /reports/stakeholder/definitions/:id`): the diff contract of
+ * {@link EditProposal}, with both sides as api-core's {@link ReportEditState}.
+ *
+ * Apply sends `buildReportDefinitionPatch(current, proposed)` (only the changed
+ * fields; `changedFields` is its keys) plus `expectedUpdatedAt: baseUpdatedAt`, so
+ * a report that changed since the draft is a 412 and nothing is written. What
+ * applying needs is `reportEditPermissions(current, proposed, changedFields)`:
+ * `reports:write`, plus `reports:rollup` for a new rollup scope, plus
+ * `reports:publish` for new recipients on an auto-sending report.
+ *
+ * Auto-send, the AI provider and the owner are not fields of either side, so a
+ * draft cannot change them. `current.autoSend` is carried only because it decides
+ * what changing the recipients needs.
+ */
+export interface ReportEditProposal extends ProposalBase {
+  kind: 'report-edit';
+  /** The definition's id — goes into `commit.path`'s `:id`. */
+  id: string;
+  /** The report's name for the card (untrusted text, capped and marked). */
+  target: string;
+  changedFields: ReportEditField[];
+  current: ReportEditState;
+  proposed: ReportEditState;
+  /** Always empty: every report field is a whole value. Kept for the shared diff contract. */
+  changedPaths: string[];
+  /**
+   * A display name for each recipient id either side lists, when the edit touches
+   * the recipients (never an address). An id that is no longer on the org's list
+   * reads "No longer on the recipient list".
+   */
+  recipientNames: Record<string, string>;
+  /** The proposed sections the org's plan lacks the feature for: kept, and shown locked. */
+  lockedSections: ReportSectionId[];
+  /** Plain sentences for the card (another member owns it, a rollup needs the owner's grant, sections reset). */
+  notices?: string[];
+  /** The `updatedAt` of the definition read; Apply sends it as `expectedUpdatedAt`. */
+  baseUpdatedAt?: string;
+  /** PUT `/reports/stakeholder/definitions/:id` under `reports:write` (more per `reportEditPermissions`). */
+  commit: CommitTarget;
+}
+
 /** Every reviewable draft the Ask agent can emit. */
 export type AskProposal =
   | PipelineProposal
@@ -334,7 +391,8 @@ export type AskProposal =
   | OrgSettingsProposal
   | InstallChangeProposal
   | ExemptionRequestProposal
-  | ReportProposal;
+  | ReportProposal
+  | ReportEditProposal;
 
 export type ProposalKind = AskProposal['kind'];
 
@@ -360,17 +418,24 @@ export interface DeclinedProposal {
    */
   code?: string;
   details?: DownstreamErrorDetails;
+  /** Set when a read the draft needed could not be done: why, structured (rule R2). */
+  unavailable?: Unavailable;
   refusedFields: string[];
   provenance: AskProposalProvenance;
 }
 
 /** Build a {@link DeclinedProposal}. */
-export function declined(kind: ProposalKind, error: string, refusal?: { code?: string; details?: DownstreamErrorDetails }): DeclinedProposal {
+export function declined(
+  kind: ProposalKind,
+  error: string,
+  refusal?: { code?: string; details?: DownstreamErrorDetails; unavailable?: Unavailable },
+): DeclinedProposal {
   return {
     kind,
     error,
     ...(refusal?.code ? { code: refusal.code } : {}),
     ...(refusal?.details ? { details: refusal.details } : {}),
+    ...(refusal?.unavailable ? { unavailable: refusal.unavailable } : {}),
     refusedFields: [],
     provenance: ASK_PROVENANCE,
   };

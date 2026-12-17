@@ -45,7 +45,7 @@ export {
   MESSAGE_BULK_MAX_IDS,
 } from './message-schemas.js';
 export * from './ai-schemas.js';
-export { reportDefinitionBody, reportDefinitionPatch } from './report-definition-schemas.js';
+export { reportDefinitionBody, reportDefinitionPatch, reportDefinitionUpdateRequest } from './report-definition-schemas.js';
 export {
   validate,
   validateQuery,

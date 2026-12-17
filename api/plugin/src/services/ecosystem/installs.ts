@@ -20,7 +20,7 @@
 
 import type { IncomingHttpHeaders } from 'node:http';
 
-import { isoOrNull, actorId, ConflictError, ErrorCode, paginationMeta, type Permission, parsePage, PUBLISHER_HANDLE_PATTERN, type ShadowingMode, withProposalProvenance, compareSemverLenient, parseSemver } from '@pipeline-builder/api-core';
+import { isoOrNull, actorId, ConflictError, ErrorCode, INSTALL_CHANGE_NOTE_MAX, paginationMeta, type Permission, parsePage, PUBLISHER_HANDLE_PATTERN, type ShadowingMode, withProposalProvenance, compareSemverLenient, parseSemver } from '@pipeline-builder/api-core';
 import {
   isUniqueViolation,
   applyPolicyUpdate,
@@ -448,7 +448,13 @@ async function applyInstallChange(
  * policy gates needs an approver (majors never flow without re-approval);
  * a member without one REQUESTS the change instead (POST …/change-requests).
  */
-export async function updateInstall(caller: Caller, id: string, body: Record<string, unknown>) {
+export async function updateInstall(
+  caller: Caller,
+  id: string,
+  body: Record<string, unknown>,
+  /** The request's header bag, for the Ask proposer the route's `proposable` gate verified (as {@link requestInstallChange}). */
+  headers?: IncomingHttpHeaders,
+) {
   need(caller, 'plugins:install');
   const row = await ownRow(caller, id);
   const plan = await planInstallChange(caller, row, body);
@@ -457,7 +463,7 @@ export async function updateInstall(caller: Caller, id: string, body: Record<str
       `Moving ${plan.ref} across a major or breaking version needs an approver (plugin_installs:manage) in your organization; request the change instead.`,
       { requestable: true });
   }
-  await applyInstallChange(caller, row, { versionPolicy: plan.versionPolicy, version: plan.target.version }, plan.ref);
+  await applyInstallChange(caller, row, { versionPolicy: plan.versionPolicy, version: plan.target.version }, plan.ref, withProposalProvenance(headers));
   return { install: installView((await standing(caller, plan.listing)).state, caller.orgId), needsApproval: needsApproval(caller, plan.policy, plan.publisher.tier) };
 }
 
@@ -478,11 +484,10 @@ export async function requestInstallChange(
   id: string,
   body: Record<string, unknown>,
   /**
-   * The request headers, for the Ask-proposer claim. Threaded in rather than
-   * read here because the audit is written in this service while the header
-   * only exists at the route — and the approver who decides this row (N11,
-   * `plugin_installs:manage`) is the reader who needs to know an assistant
-   * drafted it.
+   * The request's header bag: what the route's `proposable` gate verified is
+   * keyed by it, and this service writes the audit row. The approver who
+   * decides this row (N11, `plugin_installs:manage`) is the reader who needs to
+   * know an assistant drafted it.
    */
   headers?: IncomingHttpHeaders,
 ) {
@@ -493,7 +498,7 @@ export async function requestInstallChange(
   if (!plan.gated || can(caller, 'plugin_installs:manage')) {
     throw new EcosystemError(ErrorCode.VALIDATION_ERROR, `This change of ${plan.ref} needs no approval; apply it with PATCH /plugins/installs/${row.id}.`);
   }
-  const note = optionalText(body.note, 1000);
+  const note = optionalText(body.note, INSTALL_CHANGE_NOTE_MAX);
   const pendingChange: InstallChangeRequest = {
     version: plan.target.version, versionPolicy: plan.versionPolicy, requestedBy: caller.userId, requestedAt: new Date().toISOString(), note,
   };
@@ -507,7 +512,7 @@ export async function requestInstallChange(
     affectedOrgId: caller.orgId,
     targetType: 'plugin-install',
     targetId: row.id,
-    details: withProposalProvenance(headers ?? {}, {
+    details: withProposalProvenance(headers, {
       listing: plan.ref, from: { versionPolicy: row.versionPolicy, version: row.pinnedVersion }, to: { versionPolicy: plan.versionPolicy, version: plan.target.version },
     }),
   });

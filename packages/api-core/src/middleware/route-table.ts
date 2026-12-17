@@ -462,7 +462,15 @@ function toEntry(method: string, path: string, gates: RouteGate[]): RouteTableEn
   return entry;
 }
 
-function walk(stack: Layer[], prefix: string, inherited: Candidate[], out: RouteTableEntry[], seen: Set<string>): void {
+/** One reachable method + path and every function that runs before (and as) its handler. */
+export interface RouteChain {
+  method: string;
+  path: string;
+  /** Inherited middleware, then the route's own layers, in run order. */
+  chain: unknown[];
+}
+
+function walk(stack: Layer[], prefix: string, inherited: Candidate[], out: RouteChain[], seen: Set<string>): void {
   const local: Candidate[] = [];
   for (const layer of stack) {
     if (layer.route) {
@@ -483,7 +491,7 @@ function walk(stack: Layer[], prefix: string, inherited: Candidate[], out: Route
           const routeFns = layer.route.stack
             .filter((l) => l.method === undefined || l.method.toUpperCase() === method)
             .map((l) => l.handle);
-          out.push(toEntry(method, full, collectGates([...chain, ...routeFns])));
+          out.push({ method, path: full, chain: [...chain, ...routeFns] });
         }
       }
     } else if (isRouter(layer.handle)) {
@@ -498,16 +506,28 @@ function walk(stack: Layer[], prefix: string, inherited: Candidate[], out: Route
 }
 
 /**
+ * Every reachable method + path of an assembled Express app (or router) with the
+ * functions that run for it, in order. {@link buildRouteTable} projects these
+ * into gate entries; a check that needs a specific middleware's presence (the
+ * `proposable` parity check) reads the chain directly.
+ */
+export function buildRouteChains(app: unknown): RouteChain[] {
+  const root = (app as { router?: RouterLike }).router ?? (app as RouterLike);
+  const out: RouteChain[] = [];
+  if (!root || !Array.isArray(root.stack)) return out;
+  walk(root.stack, '/', [], out, new Set());
+  return out;
+}
+
+/**
  * Build the route table of an assembled Express app (or router): one entry per
  * reachable method + path with every gate that runs before its handler.
  * HEAD is folded into GET, as Express does.
  */
 export function buildRouteTable(app: unknown): RouteTableEntry[] {
-  const root = (app as { router?: RouterLike }).router ?? (app as RouterLike);
-  const out: RouteTableEntry[] = [];
-  if (!root || !Array.isArray(root.stack)) return out;
-  walk(root.stack, '/', [], out, new Set());
-  return out.sort((a, b) => (a.path === b.path ? a.method.localeCompare(b.method) : a.path.localeCompare(b.path)));
+  return buildRouteChains(app)
+    .map((r) => toEntry(r.method, r.path, collectGates(r.chain)))
+    .sort((a, b) => (a.path === b.path ? a.method.localeCompare(b.method) : a.path.localeCompare(b.path)));
 }
 
 /** Whether a method mutates state (everything except GET/HEAD/OPTIONS). */

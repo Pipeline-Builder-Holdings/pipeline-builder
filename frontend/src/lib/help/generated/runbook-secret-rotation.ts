@@ -1,6 +1,6 @@
 // GENERATED FROM docs/runbooks/secret-rotation.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 110884f4020b3edafaefa1754c34aa3ce055389fa64fcf8d8f7d035fcba65c56
+// SOURCE-SHA256: 5ff26e3e2a43f1586ccdf2e3a17dc46be92b2366e3babb826f494b9d69165b40
 // SPDX-License-Identifier: Apache-2.0
 import { KeyRound } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -584,7 +584,7 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "still in flight."
+          "content": "still in flight. For ask-agent, wait 60 minutes instead: its key also signs the proposal token on each Ask draft, which lives an hour (the draft's lifetime), and a draft shown before the rotation could not be applied once the retiring key is gone (400 PROPOSAL_UNVERIFIED)."
         },
         {
           "type": "list",

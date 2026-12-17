@@ -203,7 +203,11 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
           // One event per draft: each is its own card, and its own outcome.
           const proposal = ev.data as Proposal;
           patchWith((last) => ({
-            proposals: [...(last.proposals ?? []), { proposal, ...(ev.draftId ? { draftId: ev.draftId } : {}) }],
+            proposals: [...(last.proposals ?? []), {
+              proposal,
+              ...(ev.draftId ? { draftId: ev.draftId } : {}),
+              ...(ev.proposalToken ? { proposalToken: ev.proposalToken } : {}),
+            }],
             activity: undefined,
           }));
           if (!proposal?.error) draftOutcomes.offered('agent', ev.data, ev.draftId);

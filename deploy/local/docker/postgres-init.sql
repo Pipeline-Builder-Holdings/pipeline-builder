@@ -2138,9 +2138,15 @@ CREATE INDEX IF NOT EXISTS report_definition_due_idx
 CREATE INDEX IF NOT EXISTS report_definition_purge_idx
     ON report_definitions (purge_after) WHERE deleted_at IS NOT NULL;
 
+-- updated_at is the editor's concurrency token. A write that changes ONLY the
+-- scheduler's bookkeeping (next_run_at at each claim, last_run_at per reported
+-- period) is not an edit: it leaves updated_at alone, so an open edit form or Ask
+-- draft does not go stale whenever the report runs. Every other write bumps it.
 CREATE TRIGGER trigger_report_definitions_updated
     BEFORE UPDATE ON report_definitions
-    FOR EACH ROW EXECUTE FUNCTION update_modified_column();
+    FOR EACH ROW
+    WHEN ((to_jsonb(NEW) - ARRAY['next_run_at', 'last_run_at', 'updated_at']) IS DISTINCT FROM (to_jsonb(OLD) - ARRAY['next_run_at', 'last_run_at', 'updated_at']))
+    EXECUTE FUNCTION update_modified_column();
 
 CREATE TABLE IF NOT EXISTS report_runs (
     id VARCHAR(255) PRIMARY KEY,

@@ -14,7 +14,7 @@
 import type {
   ReportCadence, ReportPauseReason, ReportRecipientBlockReason, ReportRunStatus, ReportScopeKind, ReportSectionId, ReportTemplateId, WeekStart,
 } from '@pipeline-builder/api-core/report-catalog';
-import type { reportDefinitionBody, reportDefinitionPatch } from '@pipeline-builder/api-core';
+import type { reportDefinitionBody, reportDefinitionUpdateRequest } from '@pipeline-builder/api-core';
 import type { FeatureFlag } from '@pipeline-builder/api-core/feature-flags';
 import type { ReportSummaryRefusal } from '@pipeline-builder/api-core/wire-vocabulary';
 import type { ApiCore } from '../core';
@@ -200,11 +200,13 @@ export interface ReportPolicy {
 
 /**
  * The bodies of a create and an edit: what api-core's `reportDefinitionBody` and
- * `reportDefinitionPatch` parse — the route's own schemas, strict, so an unknown key
- * (an `ownerId`, say: the creator owns it) is refused.
+ * `reportDefinitionUpdateRequest` parse — the route's own schemas, strict, so an
+ * unknown key (an `ownerId`, say: the creator owns it) is refused. An edit may carry
+ * `expectedUpdatedAt`, the `updatedAt` of the copy the editor read: a definition
+ * changed since is refused with a 412 instead of overwritten.
  */
 export type ReportDefinitionInput = ReturnType<typeof reportDefinitionBody.parse>;
-type ReportDefinitionPatch = ReturnType<typeof reportDefinitionPatch.parse>;
+export type ReportDefinitionPatch = ReturnType<typeof reportDefinitionUpdateRequest.parse>;
 
 const BASE = '/api/reports/stakeholder';
 /**
@@ -225,7 +227,8 @@ export function stakeholderReportsApi(core: ApiCore) {
 
     /**
      * Takes `opts` so an Ask report proposal can declare itself: the route is
-     * `proposable` and records `proposedBy` on its audit event from the header.
+     * `proposable` and, once it verifies the signed proposal token, records
+     * `proposedBy` and the draft id on its audit event.
      */
     createReportDefinition: async (body: ReportDefinitionInput, opts?: ProposedByOptions) =>
       core.request<ApiResponse<{ definition: ReportDefinition }>>(`${BASE}/definitions`, {
@@ -234,10 +237,20 @@ export function stakeholderReportsApi(core: ApiCore) {
         headers: core.proposedByHeader(opts),
       }),
 
-    updateReportDefinition: async (id: string, body: ReportDefinitionPatch) =>
+    /** One definition, as the list returns it. Ask's edit card re-reads the report with this before it applies. */
+    getReportDefinition: async (id: string) =>
+      core.request<ApiResponse<{ definition: ReportDefinition }>>(`${BASE}/definitions/${encodeURIComponent(id)}`),
+
+    /**
+     * Takes `opts` so an Ask report-edit proposal can declare itself: the route is
+     * `proposable` and, once it verifies the signed proposal token, records
+     * `proposedBy` and the draft id on its audit event.
+     */
+    updateReportDefinition: async (id: string, body: ReportDefinitionPatch, opts?: ProposedByOptions) =>
       core.request<ApiResponse<{ definition: ReportDefinition }>>(`${BASE}/definitions/${encodeURIComponent(id)}`, {
         method: 'PUT',
         body: JSON.stringify(body),
+        headers: core.proposedByHeader(opts),
       }),
 
     deleteReportDefinition: async (id: string) =>

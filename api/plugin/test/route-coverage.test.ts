@@ -25,6 +25,7 @@ import {
   findSystemOrgGuardViolations,
   findDynamicAuthzViolations,
   type InternalRouteDeclaration,
+  findProposableRouteDrift,
   findQuotaCoverageViolations,
   type QuotaCoverageException,
   type RouteCoverageException,
@@ -135,6 +136,7 @@ const QUOTA_EXCEPTIONS: QuotaCoverageException[] = [
 ];
 
 let table: RouteTableEntry[];
+let proposableDrift: { unlisted: string[]; unmounted: string[] };
 
 beforeAll(async () => {
   const [{ createApp }, { createQuotaService }, { mountRoutes }] = await Promise.all([
@@ -148,6 +150,7 @@ beforeAll(async () => {
   const { app, sseManager } = createApp({ enableOpenApi: false, logStream: true });
   mountRoutes(app, { quotaService: createQuotaService(), sseManager });
   table = buildRouteTable(app);
+  proposableDrift = findProposableRouteDrift(app, 'plugin');
 });
 
 describe('plugin route coverage', () => {
@@ -211,5 +214,11 @@ describe('plugin route coverage', () => {
 
   it('matches the route table the frontend reads', () => {
     expect(compareRouteTableSnapshot(table, snapshotFile)).toBeNull();
+  });
+});
+
+describe('Ask proposal routes', () => {
+  it('mounts `proposable` on exactly the routes ASK_PROPOSAL_COMMIT_ROUTES names for plugin', () => {
+    expect(proposableDrift).toEqual({ unlisted: [], unmounted: [] });
   });
 });

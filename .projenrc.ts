@@ -1698,6 +1698,18 @@ for (const svc of services) {
       'docker:publish': `${stageDocs}; ${scripts['docker:publish']}`,
     });
     project.addGitIgnore('/docs/');
+    // The LIVE tool-choice eval: asks the Platform model each case in
+    // test/ask-tool-eval-cases.ts (three runs, the first tool call scored) and
+    // records the accuracy beside the prompt fingerprint in
+    // test/fixtures/agent-prompt-fingerprint.json. A script, not a jest suite,
+    // and never part of `test`: it needs PLATFORM_MODEL_ENABLED=true and AWS
+    // credentials, which CI does not have. Without them it stops with one line
+    // and writes nothing. @swc-node/register (a root devDependency) runs the
+    // TypeScript as it stands; DEP0205 is its own module.register() notice.
+    project.addTask('eval-live', {
+      description: 'Live tool-choice eval on the Platform model; records accuracy in test/fixtures/agent-prompt-fingerprint.json (needs PLATFORM_MODEL_ENABLED=true and AWS credentials)',
+      exec: 'node --disable-warning=DEP0205 --import @swc-node/register/esm-register test/tool-eval-live.ts',
+    });
   } else {
     project.addScripts(scripts);
   }

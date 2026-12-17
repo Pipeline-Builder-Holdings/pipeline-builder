@@ -1,6 +1,6 @@
 // GENERATED FROM docs/api-reference.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 32b5003c41858086cf908b83818064b5492487fe1699ea4e242edf8a85b6ff20
+// SOURCE-SHA256: 624f4d87a69a89ab76701d2a2ae1efe387d751263457bd68210db4e2aededc56
 // SPDX-License-Identifier: Apache-2.0
 import { Code } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -1266,7 +1266,7 @@ export const apiReferenceTopic: HelpTopic = {
               "'help-search-miss', rating?: 'up' \\",
               "'down' (required for an answer), reason?: 'wrong' \\",
               "'outdated' \\",
-              "'unanswered' (required for an answer-reason: the optional reason after a thumbs-down, its own record so the vote counts once), sources?: string[] (doc ids, ≤ 20) } → { recorded: true }. Carries no free text by construction. An answer rating and a reason are audited ask.feedback; a reason is counted in ask_feedback_reason_total{reason}`"
+              "'unanswered' (required for an answer-reason: the optional reason after a thumbs-down, its own record so the vote counts once), sources?: string[] (doc ids, ≤ 20) } → { recorded: true }. Carries no free text by construction. An answer rating and a reason are audited ask.feedback; a rating is counted in ask_feedback_total{rating,grounded,prompt_version} and a reason in ask_feedback_reason_total{reason,prompt_version}`"
             ],
             [
               "POST",
@@ -8117,7 +8117,7 @@ export const apiReferenceTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "77 routes, from frontend/src/generated/route-table/reporting.json."
+          "content": "78 routes, from frontend/src/generated/route-table/reporting.json."
         },
         {
           "type": "table",
@@ -8614,6 +8614,13 @@ export const apiReferenceTopic: HelpTopic = {
             ],
             [
               "GET",
+              "/reports/stakeholder/runs/:id/digest",
+              "reports:read; feature stakeholder_reports",
+              "apiCalls",
+              "—"
+            ],
+            [
+              "GET",
               "/reports/stakeholder/runs/:id/links",
               "reports:read; feature stakeholder_reports",
               "apiCalls",
@@ -8933,7 +8940,12 @@ export const apiReferenceTopic: HelpTopic = {
               "quarterly; scope `{ kind: 'org' \\",
               "'projects' \\",
               "'rollup', projects? } (a projects scope names 1-50 projects); sections 1-24 report-catalog section ids (omitted → the template's own); timezone a valid IANA name (omitted → the org policy's default, then UTC); weekStart monday` \\",
-              "sunday (omitted → the org policy's default, then monday); recipients up to 50 ids from the org's distribution list (an unknown id → 400); autoSend (true needs reports:publish); aiProvider a provider the org saved a key for, or null (another → 400). Unknown keys, ownerId included, are refused with 400. X-PB-Proposed-By: ask-agent adds proposedBy to the audit row; any other value → 400. reports:write (+ reports:rollup for a rollup) + feature stakeholder_reports"
+              "sunday (omitted → the org policy's default, then monday); recipients up to 50 ids from the org's distribution list (an unknown id → 400); autoSend (true needs reports:publish); aiProvider a provider the org saved a key for, or null (another → 400). Unknown keys, ownerId included, are refused with 400. X-PB-Proposed-By: ask-agent with the draft's signed X-PB-Proposal-Token adds proposedBy and proposalId to the audit row; the header without a valid token → 400 PROPOSAL_UNVERIFIED (expired → 400 PROPOSAL_EXPIRED), any other value → 400. reports:write (+ reports:rollup for a rollup) + feature stakeholder_reports"
+            ],
+            [
+              "PUT",
+              "/reports/stakeholder/definitions/:id",
+              "Edit a stakeholder report definition. Body: any of the create body's fields plus isActive (false pauses, true resumes and clears the pause reason), validated by api-core's reportDefinitionUpdateRequest (reportDefinitionPatch — the schema Ask's propose_report_edit drafts against — plus expectedUpdatedAt). Only the fields sent change; a new template without sections resets the sections to the template's own. expectedUpdatedAt (optional, ISO-8601 with offset): the definition's updatedAt as the editor read it. The write lands only if the definition is unchanged since, compared at millisecond precision inside the update itself; otherwise 412 PRECONDITION_FAILED (details: { expectedUpdatedAt, currentUpdatedAt }) and nothing is written. Omitted → last write wins. The response's definition.updatedAt is the stored value, the token for the next edit; a scheduled run does not change it. Unknown keys, ownerId included, are refused with 400. X-PB-Proposed-By: ask-agent with the draft's signed X-PB-Proposal-Token adds proposedBy and proposalId to the audit row; the header without a valid token → 400 PROPOSAL_UNVERIFIED (expired → 400 PROPOSAL_EXPIRED), any other value → 400. reports:write (+ reports:rollup when it sets a rollup scope, + reports:publish when it turns on auto-send or changes an auto-sending report's recipients) + feature stakeholder_reports"
             ],
             [
               "GET",

@@ -83,22 +83,25 @@ export const NO_TOKENS: AITokenUsage = Object.freeze({ inputTokens: 0, outputTok
 /**
  * A reader's verdict on an answer.
  *
- * Low-cardinality on purpose: rating and whether the answer cited anything. The
+ * Low-cardinality on purpose: rating, whether the answer cited anything, and the
+ * prompt version that answered (`prompt_version`: one value per shipped prompt,
+ * so the thumbs-up rate can be compared across a prompt change). The
  * WHICH — the docs involved — goes to the audit trail, where it can be queried
  * per organization; a Prometheus label per doc would multiply the series by the
  * size of the corpus.
  */
-export function recordAskFeedback(rating: AskFeedbackRating, grounded: boolean): void {
-  incCounter('ask_feedback_total', { rating, grounded: String(grounded) });
+export function recordAskFeedback(rating: AskFeedbackRating, grounded: boolean, promptVersion: string): void {
+  incCounter('ask_feedback_total', { rating, grounded: String(grounded), prompt_version: promptVersion });
 }
 
 /**
  * The reason a reader gave after a thumbs-down (`ask_feedback_reason_total`):
- * one bounded label from the api-core ASK_FEEDBACK_REASONS allowlist. The docs
- * involved go to the audit trail, like the vote's.
+ * one bounded label from the api-core ASK_FEEDBACK_REASONS allowlist, plus the
+ * prompt version, as on the vote. The docs involved go to the audit trail, like
+ * the vote's.
  */
-export function recordAskFeedbackReason(reason: AskFeedbackReason): void {
-  incCounter('ask_feedback_reason_total', { reason });
+export function recordAskFeedbackReason(reason: AskFeedbackReason, promptVersion: string): void {
+  incCounter('ask_feedback_reason_total', { reason, prompt_version: promptVersion });
 }
 
 /**
@@ -184,6 +187,19 @@ export type TurnIncomplete = 'length' | 'step-limit';
 /** A turn that ended short (`ask_turn_incomplete_total{route,reason}`). */
 export function recordTurnIncomplete(route: string, reason: TurnIncomplete): void {
   incCounter('ask_turn_incomplete_total', { route, reason });
+}
+
+/** The peer service a turn's forwarded client is bound to: 8 bounded values. */
+export type ReadCacheService = 'pipeline' | 'plugin' | 'platform' | 'ops-center' | 'compliance' | 'reporting' | 'quota' | 'billing';
+
+/**
+ * One forwarded GET met the turn's read cache (`ask_read_cache_total{service,result}`):
+ * `hit` (answered from an earlier or in-flight read of the same path), `miss`
+ * (sent to the peer and, unless it failed or was too large, kept) or `skip`
+ * (a read the cache never takes: one carrying options, or platform `/config`).
+ */
+export function recordReadCache(service: ReadCacheService, result: 'hit' | 'miss' | 'skip'): void {
+  incCounter('ask_read_cache_total', { service, result });
 }
 
 /** Seconds from the turn's start to the first answer token (`ai_ttft_seconds`) — what the reader waits on. */

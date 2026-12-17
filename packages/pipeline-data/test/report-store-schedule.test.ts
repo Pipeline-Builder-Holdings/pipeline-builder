@@ -91,7 +91,7 @@ describe('dueDefinitions', () => {
 describe('claimDefinition', () => {
   it('advances the schedule only while `next_run_at` still equals what the scan saw', async () => {
     tx.queue([{ id: 'def-1' }]);
-    await expect(store.claimDefinition('def-1', SEEN, NEXT, NOW)).resolves.toBe(true);
+    await expect(store.claimDefinition('def-1', SEEN, NEXT)).resolves.toBe(true);
 
     const q = tx.of('update')[0];
     const where = q?.whereSql() ?? '';
@@ -105,13 +105,16 @@ describe('claimDefinition', () => {
     // The claim does NOT mark periods reported: a pause verdict or a run cut short
     // after the claim would otherwise lose every period it owed.
     expect(set).not.toHaveProperty('lastRunAt');
+    // Nor is a scheduled run an EDIT: `updated_at` is an editor's concurrency token, and
+    // a claim that bumped it would make every open edit form stale at each run.
+    expect(set).not.toHaveProperty('updatedAt');
   });
 
   it('never claims a definition deleted or deactivated after the scan saw it', async () => {
     // deleteDefinition tombstones without clearing next_run_at, so the next_run_at
     // predicate alone would still win the claim and deliver a deleted report.
     tx.queue([{ id: 'def-1' }]);
-    await store.claimDefinition('def-1', SEEN, NEXT, NOW);
+    await store.claimDefinition('def-1', SEEN, NEXT);
     const where = tx.of('update')[0]?.whereSql() ?? '';
     expect(where).toContain('is_active');
     expect(where).toContain('deleted_at');
@@ -119,12 +122,12 @@ describe('claimDefinition', () => {
 
   it('reports a LOST race rather than throwing', async () => {
     tx.queue([]); // 0 rows updated ⇒ another runner claimed it
-    await expect(store.claimDefinition('def-1', SEEN, NEXT, NOW)).resolves.toBe(false);
+    await expect(store.claimDefinition('def-1', SEEN, NEXT)).resolves.toBe(false);
   });
 
   it('runs as sysadmin, like the scan it follows', async () => {
     tx.queue([{ id: 'def-1' }]);
-    await store.claimDefinition('def-1', SEEN, NEXT, NOW);
+    await store.claimDefinition('def-1', SEEN, NEXT);
     expect(scopes).toEqual([{ isSuperAdmin: true }]);
   });
 });
@@ -175,15 +178,30 @@ describe('resumeDefinition', () => {
   });
 });
 
-describe('setNextRun', () => {
-  it('writes the schedule without claiming anything', async () => {
-    tx.queue([]);
-    await store.setNextRun(ORG, 'def-1', NEXT);
-    const q = tx.of('update')[0];
-    expect((q?.arg('set') as Record<string, unknown>).nextRunAt).toBe(NEXT);
-    // Org-scoped, unlike the claim: this one is called from a request.
-    expect(q?.whereSql()).toContain('org_id');
-    expect(scopes).toEqual([]);
+describe('createDefinition', () => {
+  it('inserts with the id and schedule the caller derived, so one write schedules it', async () => {
+    tx.queue([{ id: 'def-new' }]);
+    await store.createDefinition({
+      id: 'def-new',
+      orgId: ORG,
+      name: 'Weekly',
+      template: 'weekly_delivery',
+      sections: ['dora'],
+      cadence: 'weekly',
+      timezone: 'UTC',
+      weekStart: 'monday',
+      scope: { kind: 'org' },
+      recipients: [],
+      autoSend: false,
+      aiProvider: null,
+      ownerId: 'user-lead',
+      createdBy: 'user-lead',
+      nextRunAt: NEXT,
+    });
+    const values = tx.of('insert')[0]?.arg('values') as Record<string, unknown>;
+    // The schedule's jitter is keyed on the id, so the id has to be the caller's.
+    expect(values.id).toBe('def-new');
+    expect(values.nextRunAt).toBe(NEXT);
   });
 });
 

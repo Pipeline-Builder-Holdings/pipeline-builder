@@ -13,6 +13,7 @@
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import { act, renderHook } from '@testing-library/react';
 import type { AnyFn } from './helpers/mock-fn';
+import { TEST_PROPOSAL_TOKEN, TEST_PROVENANCE } from './helpers/proposal-token';
 import type { ChatMessage } from '../src/components/ask/ask-chat';
 import type { Proposal } from '../src/components/ask/proposal';
 import { proposalReady } from '../src/components/ask/proposal';
@@ -51,12 +52,12 @@ beforeEach(() => {
 describe('commitProposal', () => {
   it('refuses an edit whose live entity could not be read, and writes nothing', async () => {
     getPipelineById.mockResolvedValue({ success: true, data: {} });
-    await expect(commitProposal(EDIT)).rejects.toThrow(/no longer exists/i);
+    await expect(commitProposal(EDIT, TEST_PROVENANCE)).rejects.toThrow(/no longer exists/i);
     expect(updatePipeline).not.toHaveBeenCalled();
   });
 
   it('refuses an edit with no id before reading anything', async () => {
-    await expect(commitProposal({ ...EDIT, id: undefined })).rejects.toThrow(/incomplete/i);
+    await expect(commitProposal({ ...EDIT, id: undefined }, TEST_PROVENANCE)).rejects.toThrow(/incomplete/i);
     expect(getPipelineById).not.toHaveBeenCalled();
     expect(updatePipeline).not.toHaveBeenCalled();
   });
@@ -78,7 +79,7 @@ describe('useProposalActions', () => {
   it('a double click commits once', async () => {
     let resolve!: (v: unknown) => void;
     createPipeline.mockReturnValue(new Promise((r) => { resolve = r; }));
-    const messages: ChatMessage[] = [{ role: 'assistant', content: '', proposals: [{ proposal: { kind: 'pipeline', props: { project: 'web' } } }] }];
+    const messages: ChatMessage[] = [{ role: 'assistant', content: '', proposals: [{ proposal: { kind: 'pipeline', props: { project: 'web' } }, proposalToken: TEST_PROPOSAL_TOKEN }] }];
     const setMessages = jest.fn();
     const { result } = renderHook(() => useProposalActions({
       messages,

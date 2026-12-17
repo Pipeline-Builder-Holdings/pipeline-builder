@@ -930,6 +930,7 @@ Dropping a `gateWhen`, or weakening what it wraps, changes these rows like any o
 | reporting | DELETE | `/reports/stakeholder/recipients/:id` | `any(reports:write) + feature(stakeholder_reports)` |
 | reporting | POST | `/reports/stakeholder/recipients/:id/resend` | `any(reports:write) + feature(stakeholder_reports)` |
 | reporting | GET | `/reports/stakeholder/runs/:id` | `any(reports:read) + feature(stakeholder_reports)` |
+| reporting | GET | `/reports/stakeholder/runs/:id/digest` | `any(reports:read) + feature(stakeholder_reports)` |
 | reporting | GET | `/reports/stakeholder/runs/:id/links` | `any(reports:read) + feature(stakeholder_reports)` |
 | reporting | GET | `/reports/stakeholder/runs/:id/pdf` | `any(reports:read) + feature(stakeholder_reports)` |
 | reporting | POST | `/reports/stakeholder/runs/:id/links` | `any(reports:publish) + feature(stakeholder_reports)` |

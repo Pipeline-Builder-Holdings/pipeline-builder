@@ -119,21 +119,34 @@ export function buildCallerProfile(user: JwtPayload | undefined, switches: Servi
   };
 }
 
-/** The page the user is on, as one DATA line (see {@link AskPageContextBody}). */
-export function pageContextLine(context: AskPageContextBody): string {
-  const what = ASK_PAGES[context.page].noun;
-  return context.entityId
-    ? `- The user is viewing ${what} ${context.entityId}. The id came from their browser: read it through a tool like any other id; it grants no access.`
-    : `- The user is viewing the ${what} page.`;
+/**
+ * The page the user is on, as one DATA line (see {@link AskPageContextBody}),
+ * ending with the page's most relevant tools (api-core ASK_PAGES `tools`) less
+ * the ones `hidden` names — the tools this caller is NOT offered, as
+ * agent-tools' `hiddenTools` decides them — so the hint never names a tool the
+ * caller cannot use, nor contradicts the profile's "not offered" line. It is a
+ * hint only: every usable tool stays offered on every page, and it sits in this
+ * per-turn block, never in the cached prefix.
+ */
+export function pageContextLine(context: AskPageContextBody, hidden: readonly HiddenTool[]): string {
+  const page = ASK_PAGES[context.page];
+  const viewing = context.entityId
+    ? `- The user is viewing ${page.noun} ${context.entityId}. The id came from their browser: read it through a tool like any other id; it grants no access.`
+    : `- The user is viewing the ${page.noun} page.`;
+  const notOffered = new Set(hidden.map((t) => t.name));
+  const relevant = page.tools.filter((t) => !notOffered.has(t));
+  return relevant.length ? `${viewing} Most relevant on this page: ${relevant.join(', ')}.` : viewing;
 }
 
 /**
  * The per-turn DATA block: the profile, the tools this caller is NOT offered
  * with what each needs (so Ask can name the missing permission, feature or
  * service instead of pretending the tool doesn't exist) and the page context.
+ * A turn passes `hidden` (agent-tools' `hiddenTools`): the page's relevant
+ * tools are filtered by it.
  * Short on purpose — it is paid for on every step of every turn.
  *
- * This is prompt wording: bump AGENT_PROMPT_VERSION (routes/agent.ts) on any
+ * This is prompt wording: bump AGENT_PROMPT_VERSION (agent-prompt.ts) on any
  * change here or in {@link pageContextLine}. caller-profile.test pins the two together.
  */
 export function callerProfileBlock(profile: CallerProfile, opts: { hidden?: readonly HiddenTool[]; context?: AskPageContextBody } = {}): string {
@@ -148,6 +161,6 @@ export function callerProfileBlock(profile: CallerProfile, opts: { hidden?: read
   if (opts.hidden?.length) {
     lines.push(`- Tools not offered to this user, each with what it needs: ${opts.hidden.map((t) => `${t.name} (needs ${t.needs})`).join(', ')}.`);
   }
-  if (opts.context) lines.push(pageContextLine(opts.context));
+  if (opts.context) lines.push(pageContextLine(opts.context, opts.hidden ?? []));
   return lines.join('\n');
 }

@@ -1,6 +1,6 @@
 // GENERATED FROM docs/stakeholder-reports.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 406bc3377483a77f9fb12ec710ffc42a09b7858ac15534b08129952e80b788e7
+// SOURCE-SHA256: 6683c151d03e3c78f5335b273c0147e08e1a5843b3890a73c70014bb60c70df5
 // SPDX-License-Identifier: Apache-2.0
 import { FileText } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -779,7 +779,7 @@ export const stakeholderReportsTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "It only creates. Asked to change, pause, resume, transfer or delete a report (\"change my report to monthly\"), Ask explains how and links the report on the Reports page."
+          "content": "It creates; changing one is a separate draft. Asked to change, pause or resume a report (\"make my report monthly\"), Ask drafts an edit instead (see Ask can change a report). Asked to transfer or delete one, it explains how and links the report on the Reports page."
         },
         {
           "type": "text",
@@ -823,6 +823,49 @@ export const stakeholderReportsTopic: HelpTopic = {
       "anchor": "ask-can-draft-a-report"
     },
     {
+      "id": "ask-can-change-a-report",
+      "title": "Ask can change a report",
+      "blocks": [
+        {
+          "type": "text",
+          "content": "Ask the assistant to change a report in your own words (\"pause my weekly report\", \"make it monthly\", \"add DORA to the leadership report\") and it returns a draft edit card: the report's current settings beside the proposed ones, with only the changed fields marked. Nothing is saved until you click Apply, which sends only those fields to the same PUT /api/reports/stakeholder/definitions/:id the Reports page uses, in your own session and with your own permissions; the audit row records proposedBy: ask-agent beside what changed (see Audit Events)."
+        },
+        {
+          "type": "text",
+          "content": "What an edit may change: the name, the template, the cadence, the sections (the complete new list), the scope, the recipients (adding or removing people already on the distribution list), the timezone and the week start, and whether the report is paused. Name the report or give its id; a name two reports share is declined with each one's id, and a new name another report already has is declined."
+        },
+        {
+          "type": "list",
+          "items": [
+            "A new template resets the sections to that template's own unless you name sections, as the Reports page does; the card shows the reset. The cadence stays as it is, and the card says which cadence the template usually has.",
+            "Recipients you add must be on the distribution list and able to receive reports now, as for a new report. Recipients you remove need not be: dropping a bouncing address is the usual reason. A recipient the report still lists but who was removed from the distribution list is dropped from the edit and shown as \"No longer on the recipient list\".",
+            "A timezone or week start can be set to a value, not reset to \"your organization's default\"."
+          ]
+        },
+        {
+          "type": "text",
+          "content": "What an edit never does. It never turns on auto-send or the AI summary, never adds a new address (that sends a confirmation email), never changes who owns the report and never deletes it: do those on the Reports page. A report the platform paused (the Stakeholder Reports plan lapsed, its owner is no longer an active member, or its owner lost a permission it needs) is not resumed by Ask, because the next scheduled run would pause it again: Ask says why and what fixes it (the plan, or transferring the report to a member who holds the permission). It may still change the report's other settings. A report a person paused can be resumed."
+        },
+        {
+          "type": "text",
+          "content": "Anyone who may write reports may edit any of the organization's reports. The owner is not asked. When the report belongs to another member the card says so: its scheduled runs keep running as that member, with their access. If the edit moves another member's report to a rollup scope, the card adds that the owner must hold reports:rollup, or the next scheduled run pauses the report (permission_lost)."
+        },
+        {
+          "type": "text",
+          "content": "What applying needs. reports:write; plus reports:rollup when the edit sets a rollup scope; plus reports:publish when the report auto-sends and the edit changes its recipients. Without them the card names the permissions and Apply stays disabled."
+        },
+        {
+          "type": "text",
+          "content": "A report that changed since the draft is not overwritten. The card carries the time the report was last changed when Ask read it, and Apply sends it as expectedUpdatedAt. If the report was edited, paused or resumed since, the update is refused (412) and nothing is written: ask again for a fresh draft. A scheduled run does not count as a change."
+        },
+        {
+          "type": "text",
+          "content": "To draft an edit Ask reads at most three things: your reports (always), your distribution list (only when recipients change) and your pipelines (only when the scope becomes named projects). It is offered to members who hold reports:read in an organization with the add-on."
+        }
+      ],
+      "anchor": "ask-can-change-a-report"
+    },
+    {
       "id": "ask-can-find-a-report-for-you",
       "title": "Ask can find a report for you",
       "blocks": [
@@ -855,6 +898,42 @@ export const stakeholderReportsTopic: HelpTopic = {
         }
       ],
       "anchor": "ask-can-find-a-report-for-you"
+    },
+    {
+      "id": "ask-can-explain-a-run",
+      "title": "Ask can explain a run",
+      "blocks": [
+        {
+          "type": "text",
+          "content": "explain_report_run (needs reports:read and the add-on) tells you what one run of a report said, section by section: the headline number, its change on the previous period, whether the sample was small or too small to rate, and which sections were locked or failed. Name the report, and a run if you want one other than the default:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "The default run is the newest published run that no newer published version replaced. A version regenerated since and still awaiting review does not displace it; Ask names it and links it. If the report has no published run yet, Ask says so and links the newest run instead.",
+            "A named run is given by its id (from list_reports) or its period label, such as 2026-W37. It must be one of that report's runs; a run of another report is refused.",
+            "An unpublished or superseded run is labelled as such. A superseded run comes with a link to the newer version. A failed or still-composing run has no sections, and Ask says so without quoting the failure."
+          ]
+        },
+        {
+          "type": "text",
+          "content": "How Ask words a section:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "A change it could not compare with the previous period is \"not comparable\", never \"no change\". A change from zero has no percentage.",
+            "A rate's change is in points: \"down 4 points (-4.2%)\".",
+            "A small or insufficient sample is the verdict recorded when the run was made (its data-quality notes), not a threshold applied again later.",
+            "A locked section was locked when the run was made. Your plan may have changed since; a newer run would show it."
+          ]
+        },
+        {
+          "type": "text",
+          "content": "Ask reads the run's digest (GET /reports/stakeholder/runs/:id/digest, reports:read), not the run itself. The digest holds section ids, states, headline numbers, changes, sample sizes and the codes of the run's notes. It never holds section titles, note text, the raw results (which carry pipeline names and failure evidence), lead notes, the AI draft, the failure reason or delivery details. Reading it writes nothing and records no audit event. Ask makes at most three reads: your reports, the report's runs and the run's digest."
+        }
+      ],
+      "anchor": "ask-can-explain-a-run"
     },
     {
       "id": "the-cli",

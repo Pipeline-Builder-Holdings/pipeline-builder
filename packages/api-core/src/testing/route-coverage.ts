@@ -34,7 +34,9 @@
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { isWriteMethod, type RouteTableEntry } from '../middleware/route-table.js';
+import { PROPOSABLE_GATE } from '../middleware/ask-provenance.js';
+import { buildRouteChains, isWriteMethod, type RouteTableEntry } from '../middleware/route-table.js';
+import { ASK_PROPOSAL_COMMIT_ROUTES, askProposalRouteKey, type AskProposalCommitRoute, type AskProposalService } from '../types/ask-proposals.js';
 import { isSystemOrgOnlyPermission } from '../types/permissions.js';
 
 /** A rule a route is allowed not to satisfy, with the reason it is exempt. */
@@ -383,4 +385,32 @@ export function compareRouteTableSnapshot(table: readonly RouteTableEntry[], fil
     changed.length ? `  changed: ${changed.join(', ')}` : '',
     '  Re-run with UPDATE_ROUTE_TABLES=1 to refresh it, then review the diff.',
   ].filter(Boolean).join('\n');
+}
+
+/**
+ * The Ask proposal parity check: the routes of `app` whose chain runs
+ * `proposable`, against the rows of `ASK_PROPOSAL_COMMIT_ROUTES` that name
+ * `service`. Both lists come back empty when they agree:
+ *
+ *  - `unlisted`: a route mounts `proposable` but no proposal kind commits there,
+ *    so a verified token could never name it and the gate can only refuse;
+ *  - `unmounted`: a kind commits through a route that does not mount the gate,
+ *    so its writes would record no provenance at all.
+ *
+ * Each service that commits proposals runs this from its route-coverage test, on
+ * the app its `mountRoutes` builds; api-core's own test pins the set of services
+ * the table names, so together the two directions cover every row.
+ */
+export function findProposableRouteDrift(app: unknown, service: AskProposalService): { unlisted: string[]; unmounted: string[] } {
+  const mounted = new Set(buildRouteChains(app)
+    .filter((r) => r.chain.some((fn) => typeof fn === 'function' && (fn as unknown as Record<symbol, unknown>)[PROPOSABLE_GATE] === true))
+    .map((r) => askProposalRouteKey(r.method, r.path)));
+  const listed = new Set((Object.values(ASK_PROPOSAL_COMMIT_ROUTES) as ReadonlyArray<readonly AskProposalCommitRoute[]>)
+    .flat()
+    .filter((r) => r.service === service)
+    .map((r) => askProposalRouteKey(r.method, r.route)));
+  return {
+    unlisted: [...mounted].filter((k) => !listed.has(k)).sort(),
+    unmounted: [...listed].filter((k) => !mounted.has(k)).sort(),
+  };
 }

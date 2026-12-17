@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash } from 'node:crypto';
-import { createLogger, ErrorCode, errorMessage, getAiDraftStore, getServiceAuthHeader, InternalHttpClient, requireFeature, requireOrgAIEnabled, sendBadRequest, sendError, sendSuccess, validateBody, type AiDraftRedeemResult } from '@pipeline-builder/api-core';
+import { createLogger, ErrorCode, errorMessage, getAiDraftStore, getServiceAuthHeader, InternalHttpClient, requireFeature, requireOrgAIEnabled, sendBadRequest, sendError, sendSuccess, validateBody, type AiDraftRedeemVerdict } from '@pipeline-builder/api-core';
 import { incCounter, rateLimitByOrg, withRoute } from '@pipeline-builder/api-server';
 import { Config } from '@pipeline-builder/pipeline-core';
 import { Router } from 'express';
@@ -18,7 +18,7 @@ const REDEEM_REFUSALS = {
   used: { status: 409, message: 'This draft\'s outcome was already recorded', code: ErrorCode.CONFLICT },
   unavailable: { status: 503, message: 'Draft outcomes cannot be verified right now', code: ErrorCode.SERVICE_UNAVAILABLE },
   invalid: { status: 400, message: 'Unknown or expired draft id', code: ErrorCode.VALIDATION_ERROR },
-} as const satisfies Record<Exclude<AiDraftRedeemResult, 'ok'>, { status: number; message: string; code: ErrorCode }>;
+} as const satisfies Record<Exclude<AiDraftRedeemVerdict, 'ok'>, { status: number; message: string; code: ErrorCode }>;
 
 /**
  * The outcome's dedup key for quota: a one-way hash of the single-use draft id.
@@ -76,6 +76,10 @@ async function forwardDraftOutcome(orgId: string, feature: string, outcome: stri
  * generation those gates admitted, and an org that turned AI off reports none). NOT audited, on
  * purpose: an audit row carries its actor, and this signal must never be
  * attributable to a person — it is counted per org and feature, nothing else.
+ * The operator metric `ai_draft_outcomes_total{feature,outcome,kind,prompt_version}`
+ * adds the draft's Ask proposal kind and the prompt version that drafted it,
+ * both bound server-side when the id was issued (never sent by the client).
+ * The quota count and the tenant usage report stay per org and feature.
  *
  * Each outcome names the `draftId` the generator issued with the draft
  * (pipeline / plugin generate, or an agent proposal): single use, ~1 h, bound
@@ -111,10 +115,10 @@ export function createDraftOutcomeRoutes(): Router {
     const parsed = validateBody(req, AskDraftOutcomeSchema);
     if (!parsed.ok) return sendBadRequest(res, parsed.error);
     const { feature, outcome, draftId } = parsed.value;
-    const verdict = await getAiDraftStore().redeem(draftId, { orgId, userId, feature });
-    if (verdict !== 'ok') {
-      ctx.log('WARN', 'Draft outcome refused', { feature, verdict });
-      const refusal = REDEEM_REFUSALS[verdict];
+    const redeemed = await getAiDraftStore().redeem(draftId, { orgId, userId, feature });
+    if (redeemed.verdict !== 'ok') {
+      ctx.log('WARN', 'Draft outcome refused', { feature, verdict: redeemed.verdict });
+      const refusal = REDEEM_REFUSALS[redeemed.verdict];
       return sendError(res, refusal.status, refusal.message, refusal.code);
     }
     if (!(await forwardDraftOutcome(orgId, feature, outcome, outcomeIdOf(draftId)))) {
@@ -123,7 +127,11 @@ export function createDraftOutcomeRoutes(): Router {
       res.setHeader('Retry-After', '5');
       return sendError(res, 503, 'The draft outcome could not be recorded right now; send it again', ErrorCode.SERVICE_UNAVAILABLE);
     }
-    incCounter('ai_draft_outcomes_total', { feature, outcome });
+    // The draft's kind and prompt version come from the REDEEMED record (bound
+    // by the generator at issue, bounded by the store), never from the body:
+    // an operator metric only, not forwarded to quota and naming nobody.
+    const { kind, promptVersion } = redeemed.labels;
+    incCounter('ai_draft_outcomes_total', { feature, outcome, kind: kind ?? 'none', prompt_version: promptVersion ?? 'none' });
     ctx.log('COMPLETED', 'Draft outcome', { feature, outcome });
     return sendSuccess(res, 200, { recorded: true });
   }));

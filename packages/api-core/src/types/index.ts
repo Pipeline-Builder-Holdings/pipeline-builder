@@ -41,7 +41,7 @@ export * from './plugin-secret-files.js';
 export * from './quota-catalog.js';
 export * from './wire-vocabulary.js';
 export * from './pipeline-runners.js';
-export { type ComplianceExemptionRequest } from './compliance-exemption.js';
+export { type ComplianceExemptionRequest, COMPLIANCE_EXEMPTION_LIMITS } from './compliance-exemption.js';
 export {
   PLUGIN_SUMMARY_MAX,
   PLUGIN_README_MAX_BYTES,
@@ -189,10 +189,14 @@ export {
 export {
   ASK_AGENT_PROPOSER,
   ASK_PROPOSED_BY_HEADER,
+  ASK_PROPOSAL_TOKEN_HEADER,
   PROPOSED_BY_DETAIL_KEY,
-  askProposalAuditDetails,
+  PROPOSAL_ID_DETAIL_KEY,
   readProposerClaim,
-  withProposalProvenance,
+  ASK_PROPOSAL_COMMIT_ROUTES,
+  askProposalCommitRoute,
+  askProposalRouteKey,
+  isAskProposalKind,
   ASK_PROPOSAL_PERMISSION,
   ORG_SETTING_PROPOSAL_ALLOWLIST,
   ORG_SETTING_PROPOSAL_EXCLUSIONS,
@@ -203,8 +207,10 @@ export {
   pickAllowed,
   diffOrgSettings,
   orgSettingRequests,
+  type AskProposalCommitRoute,
   type AskProposalKind,
   type AskProposalProvenance,
+  type AskProposalService,
   type ProposerClaim,
   type OrgSettingChange,
   type OrgSettingKey,
@@ -239,6 +245,7 @@ export {
   publisherHandleProblem,
   PUBLISHER_HANDLE_PATTERN,
   PUBLISHER_HANDLE_MAX,
+  PUBLISHER_HANDLE_MIN,
   isOfficialAutoApprovalEnabled,
   isPluginPublishingEnabled,
   isAnonymousSubmissionsEnabled,
@@ -365,6 +372,13 @@ export {
   parseWeekStart,
   readReportDefinitionDraft,
   buildReportDefinitionRequest,
+  REPORT_EDIT_FIELDS,
+  readReportEditState,
+  buildReportDefinitionPatch,
+  reportEditPermissions,
+  type ReportEditField,
+  type ReportEditState,
+  type ReportDefinitionPatchRequest,
   type ReportCadence,
   type ReportScopeKind,
   type WeekStart,

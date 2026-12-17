@@ -107,6 +107,19 @@ export {
   withoutServiceAuthorityClaims,
   type ServiceJwtVerifyOptions,
 } from './service-keys.js';
+// The signed Ask proposal token: ask-agent signs (with its own key), every
+// proposable route verifies through `proposable`.
+export {
+  ASK_PROPOSAL_SIGNER,
+  ASK_PROPOSAL_TTL_MS,
+  ASK_PROVENANCE_REFUSAL_REASONS,
+  signAskProposalToken,
+  verifyAskProposalToken,
+  type AskProposalGrant,
+  type AskProposalRequest,
+  type AskProposalVerdict,
+  type AskProvenanceRefusal,
+} from './ask-proposal-token.js';
 // The breaker is wired by the shared HTTP client; services consume its EFFECT,
 // not the class. Only the operational surface is public.
 export {
@@ -215,8 +228,11 @@ export {
   getAiDraftStore,
   issueAiDraftId,
   _setAiDraftStoreForTests,
+  type AiDraftLabels,
+  type AiDraftOwner,
   type AiDraftRef,
   type AiDraftRedeemResult,
+  type AiDraftRedeemVerdict,
   type AiDraftRedis,
   type AiDraftStore,
   type AiDraftStoreConfig,

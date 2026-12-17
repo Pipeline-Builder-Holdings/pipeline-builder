@@ -671,12 +671,12 @@ export function pluginsApi(core: ApiCore) {
     },
 
     /** Save them (`org_settings:write`); editable even while the operator knob is off. */
-    updatePluginRemediationSettings: async (body: PluginRemediationSettingsWrite, opts?: ProposedByOptions) => {
-      // The PUT answers only the saved settings, not the whole view.
+    updatePluginRemediationSettings: async (body: PluginRemediationSettingsWrite) => {
+      // The PUT answers only the saved settings, not the whole view. No Ask
+      // draft commits here, so it carries no proposal provenance.
       return core.request<ApiResponse<{ settings: PluginRemediationSettings }>>('/api/plugins/remediation-settings', {
         method: 'PUT',
         body: JSON.stringify(body),
-        headers: core.proposedByHeader(opts),
       });
     },
 

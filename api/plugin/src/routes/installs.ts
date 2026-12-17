@@ -83,9 +83,12 @@ export function createInstallRoutes(): Router {
       sendSuccess(res, 200, await rejectInstallChange(caller, param(req, 'id'), bodyFrom(req, OptionalReasonBody).reason));
     }));
 
+  // `proposable`: an Ask install draft that needs no approver is applied here
+  // (the change-request route refuses it), so the proposer is recorded here too.
   router.patch('/installs/:id', requirePermission('plugins:install') as RequestHandler, audited('plugin.install.upgrade') as RequestHandler,
+    proposable as RequestHandler,
     ecosystemRoute(async ({ req, res, caller }) => {
-      sendSuccess(res, 200, await updateInstall(caller, param(req, 'id'), bodyFrom(req, InstallPatchBody)));
+      sendSuccess(res, 200, await updateInstall(caller, param(req, 'id'), bodyFrom(req, InstallPatchBody), req.headers));
     }));
 
   router.delete('/installs/:id', requirePermission('plugins:install') as RequestHandler, audited('plugin.install.remove') as RequestHandler,

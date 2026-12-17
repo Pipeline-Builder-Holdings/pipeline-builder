@@ -261,7 +261,7 @@ jest.unstable_mockModule('../src/services/ai-generation-service.js', () => ({
   streamPipelineConfig: mockStreamPipelineConfig,
   generatePipelineConfig: mockGeneratePipelineConfig,
   AIEmptyOutputError,
-  PIPELINE_PROMPT_VERSION: 'pipeline-generate@test',
+  PIPELINE_PROMPT_VERSION: 'pipeline-generate@99',
 }));
 
 /** The stored-token read through a pipeline runner (runners/repository-inspect.ts). */
@@ -469,7 +469,7 @@ function createMockStreamResult( partials: Record<string, unknown>[],
     final: Promise.resolve(final),
     usage: Promise.resolve(USAGE),
     servedBy: { provider: 'anthropic', model: 'claude-sonnet-5' },
-    promptVersion: 'pipeline-generate@test',
+    promptVersion: 'pipeline-generate@99',
   };
 }
 
@@ -576,7 +576,7 @@ describe('POST /generate/from-url/stream', () => {
         keywords: ['nodejs'],
         usage: USAGE,
         servedBy: { provider: 'anthropic', model: 'claude-sonnet-5' },
-        promptVersion: 'pipeline-generate@test',
+        promptVersion: 'pipeline-generate@99',
       }),
     }));
 
@@ -605,7 +605,7 @@ describe('POST /generate/from-url/stream', () => {
         route: 'from-url-stream',
         gitProvider: 'github',
         quota: expect.objectContaining({ type: 'aiCalls', slot: 'kept', used: 1, limit: 1000 }),
-        ai: expect.objectContaining({ provider: 'anthropic', model: 'claude-sonnet-5', keySource: 'platform', quotaSlot: 'kept', promptVersion: 'pipeline-generate@test', tokens: USAGE }),
+        ai: expect.objectContaining({ provider: 'anthropic', model: 'claude-sonnet-5', keySource: 'platform', quotaSlot: 'kept', promptVersion: 'pipeline-generate@99', tokens: USAGE }),
       }),
     })]);
     // The audit row never carries the prompt.
@@ -1055,7 +1055,9 @@ describe('POST /generate/from-url/stream', () => {
     const res = mockSseRes();
     await handler(mockReq(), res);
     const done = parseSseEvents(res.chunks).find((e: any) => e.type === 'done') as { data: { draftId?: string } };
-    expect(await getAiDraftStore().redeem(done.data.draftId!, { orgId: 'test-org', userId: 'test-user', feature: 'pipeline-generate' })).toBe('ok');
+    // Bound at issue to the prompt that drafted it (ai_draft_outcomes_total{prompt_version}).
+    expect(await getAiDraftStore().redeem(done.data.draftId!, { orgId: 'test-org', userId: 'test-user', feature: 'pipeline-generate' }))
+      .toEqual({ verdict: 'ok', labels: { promptVersion: 'pipeline-generate@99' } });
   });
 
   it('an empty final output ends the stream with an error event, settled as a failure — never a success with nothing in it', async () => {
@@ -1269,7 +1271,7 @@ describe('POST /generate (aiCalls refund policy)', () => {
       keywords: [],
       usage: USAGE,
       servedBy: { provider: 'anthropic', model: 'claude-sonnet-5' },
-      promptVersion: 'pipeline-generate@test',
+      promptVersion: 'pipeline-generate@99',
     });
     await handler(mockReq({ body: {} }), mockSseRes());
     const data = mockSendSuccess.mock.calls[0][2] as { draftId?: string };
@@ -1283,7 +1285,7 @@ describe('POST /generate (aiCalls refund policy)', () => {
       keywords: ['node'],
       usage: USAGE,
       servedBy: { provider: 'anthropic', model: 'claude-sonnet-5' },
-      promptVersion: 'pipeline-generate@test',
+      promptVersion: 'pipeline-generate@99',
     });
 
     const req = mockReq({ body: {} });
@@ -1343,7 +1345,7 @@ describe('POST /generate/from-url (JSON)', () => {
       keywords: ['node'],
       usage: USAGE,
       servedBy: { provider: 'anthropic', model: 'claude-sonnet-5' },
-      promptVersion: 'pipeline-generate@test',
+      promptVersion: 'pipeline-generate@99',
     });
   });
 
@@ -1383,8 +1385,9 @@ describe('POST /generate/from-url (JSON)', () => {
     await handler(mockReq({ body: {} }), mockSseRes());
     const data = mockSendSuccess.mock.calls[0][2] as { draftId?: string };
     expect(typeof data.draftId).toBe('string');
-    expect(await getAiDraftStore().redeem(data.draftId!, { orgId: 'test-org', userId: 'other-user', feature: 'pipeline-generate' })).toBe('invalid');
-    expect(await getAiDraftStore().redeem(data.draftId!, { orgId: 'test-org', userId: 'test-user', feature: 'pipeline-generate' })).toBe('ok');
+    expect((await getAiDraftStore().redeem(data.draftId!, { orgId: 'test-org', userId: 'other-user', feature: 'pipeline-generate' })).verdict).toBe('invalid');
+    expect(await getAiDraftStore().redeem(data.draftId!, { orgId: 'test-org', userId: 'test-user', feature: 'pipeline-generate' }))
+      .toEqual({ verdict: 'ok', labels: { promptVersion: 'pipeline-generate@99' } });
   });
 
   it('never auto-creates missing plugins (drafts have no side effects)', async () => {
@@ -1989,7 +1992,7 @@ describe('repository reads leave an audit row', () => {
       props: { project: 'app', organization: 'test', stages: [] },
       usage: USAGE,
       servedBy: { provider: 'anthropic', model: 'claude-sonnet-5' },
-      promptVersion: 'pipeline-generate@test',
+      promptVersion: 'pipeline-generate@99',
     });
   });
 
@@ -2051,7 +2054,7 @@ describe('missing plugins on every generation route', () => {
     mockDbChain.then.mockImplementation((resolve: Function) => resolve([]));
     mockReserveQuota.mockResolvedValue({ exceeded: false, quota: { type: 'aiCalls', limit: 1000, used: 1, remaining: 999, resetAt: '2026-01-01T00:00:00Z' } });
     mockGeneratePipelineConfig.mockResolvedValue({
-      props: PROPS, usage: USAGE, servedBy: { provider: 'anthropic', model: 'claude-sonnet-5' }, promptVersion: 'pipeline-generate@test',
+      props: PROPS, usage: USAGE, servedBy: { provider: 'anthropic', model: 'claude-sonnet-5' }, promptVersion: 'pipeline-generate@99',
     });
     mockParseGitUrl.mockReturnValue(VALID_PARSED_URL);
     mockAnalyzeRepository.mockResolvedValue(MOCK_ANALYSIS);

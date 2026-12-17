@@ -5,27 +5,52 @@ import crypto from 'crypto';
 
 import { createEnvRedisClient } from './env-redis.js';
 import { serviceIdentity } from './service-keys.js';
-import { AI_DRAFT_ID_PATTERN, AI_DRAFT_ID_TTL_MS, type AiDraftFeature } from '../types/ai-catalog.js';
+import { AI_DRAFT_ID_PATTERN, AI_DRAFT_ID_TTL_MS, AI_DRAFT_PROMPT_FAMILIES, type AiDraftFeature } from '../types/ai-catalog.js';
+import { isAskProposalKind, type AskProposalKind } from '../types/ask-proposals.js';
 import { createLogger } from '../utils/logger.js';
 import { errorMessage } from '../utils/response.js';
 
 const logger = createLogger('ai-draft-store');
 
-/** Who a draft was produced for, and by which feature. */
-export interface AiDraftRef {
+/**
+ * What a draft was, recorded with its id when it is issued and handed back by
+ * {@link AiDraftStore.redeem}: the operator metric's labels
+ * (`ai_draft_outcomes_total{kind,prompt_version}`). Bound server-side by the
+ * generator, so a client reporting an outcome can never claim them. Bounded:
+ * `kind` is an Ask proposal kind (agent drafts only), `promptVersion` is in its
+ * feature's {@link AI_DRAFT_PROMPT_FAMILIES} family; anything else is dropped
+ * at issue. Neither names a person or carries content.
+ */
+export interface AiDraftLabels {
+  /** The Ask proposal kind (feature `agent` only). */
+  kind?: AskProposalKind;
+  /** The generator's prompt version, e.g. `ask-agent@8`. */
+  promptVersion?: string;
+}
+
+/** Who a draft was produced for and by which feature: the binding a redeem must match. */
+export interface AiDraftOwner {
   orgId: string;
   userId: string;
   feature: AiDraftFeature;
 }
 
+/** A draft as its generator issues it: the binding, plus its labels. */
+export interface AiDraftRef extends AiDraftOwner, AiDraftLabels {}
+
 /**
- * Result of {@link AiDraftStore.redeem}:
+ * Verdict of {@link AiDraftStore.redeem}:
  *  - `ok`          — the id was live, issued to this org + user for this feature, and is now spent;
  *  - `invalid`     — unknown, expired, forged, or issued to another org / user / feature;
  *  - `used`        — the id was already redeemed once;
  *  - `unavailable` — the backend could not answer (fail-closed: nothing is counted).
  */
-export type AiDraftRedeemResult = 'ok' | 'invalid' | 'used' | 'unavailable';
+export type AiDraftRedeemVerdict = 'ok' | 'invalid' | 'used' | 'unavailable';
+
+/** Result of {@link AiDraftStore.redeem}: an `ok` carries the labels the draft was issued with. */
+export type AiDraftRedeemResult =
+  | { verdict: 'ok'; labels: AiDraftLabels }
+  | { verdict: Exclude<AiDraftRedeemVerdict, 'ok'> };
 
 /**
  * Short-lived, single-use draft ids for AI-generated drafts.
@@ -54,15 +79,18 @@ export interface AiDraftStore {
   readonly crossService: boolean;
   /** Issue a draft id for `ref`, or null when the backend could not record it. */
   issue(ref: AiDraftRef): Promise<string | null>;
-  /** Redeem `draftId` for `ref`, exactly once. */
-  redeem(draftId: string, ref: AiDraftRef): Promise<AiDraftRedeemResult>;
+  /**
+   * Redeem `draftId` for `owner`, exactly once. An `ok` answers the labels the
+   * draft was ISSUED with; any labels on `owner` are ignored.
+   */
+  redeem(draftId: string, owner: AiDraftOwner): Promise<AiDraftRedeemResult>;
   /**
    * Undo a redeem whose outcome could not be recorded (the quota write
    * failed): a spent id, still live and bound to `ref`, becomes redeemable
    * again for the rest of its lifetime. Anything else is left alone. Never
    * throws: an id that cannot be released just stays spent.
    */
-  release(draftId: string, ref: AiDraftRef): Promise<void>;
+  release(draftId: string, owner: AiDraftOwner): Promise<void>;
   /** Release timers. */
   stop(): void;
 }
@@ -83,14 +111,34 @@ function recordKey(draftId: string, ref: Pick<AiDraftRef, 'orgId' | 'userId'>): 
 }
 
 /** A redeemable ref: a well-formed id and a known org + user. */
-function redeemable(draftId: string, ref: AiDraftRef): boolean {
+function redeemable(draftId: string, ref: AiDraftOwner): boolean {
   return typeof draftId === 'string' && AI_DRAFT_ID_PATTERN.test(draftId) && !!ref.orgId && !!ref.userId;
 }
+
+/** `<family>@<n>` for each feature's own prompt family (the families are plain `[a-z-]` names). */
+const PROMPT_VERSION_PATTERNS = Object.fromEntries(
+  Object.entries(AI_DRAFT_PROMPT_FAMILIES).map(([feature, family]) => [feature, new RegExp(`^${family}@\\d{1,6}$`)]),
+) as Record<AiDraftFeature, RegExp>;
+
+/**
+ * The labels a draft of `feature` may carry, bounded: an Ask proposal kind on
+ * an agent draft only, and a prompt version of the feature's own family
+ * (`<family>@<n>`). Anything else is dropped rather than refused: the draft is
+ * still served, its outcome just counts under `none`.
+ */
+function boundedAiDraftLabels(feature: AiDraftFeature, labels: AiDraftLabels): AiDraftLabels {
+  const out: AiDraftLabels = {};
+  if (feature === 'agent' && isAskProposalKind(labels.kind)) out.kind = labels.kind;
+  if (typeof labels.promptVersion === 'string' && PROMPT_VERSION_PATTERNS[feature].test(labels.promptVersion)) out.promptVersion = labels.promptVersion;
+  return out;
+}
+
+const INVALID: AiDraftRedeemResult = Object.freeze({ verdict: 'invalid' });
 
 /** In-memory backend — single-process fallback when Redis isn't configured. */
 export function createMemoryAiDraftStore(config: AiDraftStoreConfig = {}): AiDraftStore {
   const ttlMs = config.ttlMs ?? AI_DRAFT_ID_TTL_MS;
-  const records = new Map<string, { feature: AiDraftFeature; spent: boolean; expiresAt: number }>();
+  const records = new Map<string, { feature: AiDraftFeature; labels: AiDraftLabels; spent: boolean; expiresAt: number }>();
   const sweep = (): void => {
     const now = Date.now();
     for (const [k, r] of records) if (now >= r.expiresAt) records.delete(k);
@@ -103,21 +151,21 @@ export function createMemoryAiDraftStore(config: AiDraftStoreConfig = {}): AiDra
     async issue(ref) {
       if (!ref.orgId || !ref.userId) return null;
       const id = newDraftId();
-      records.set(recordKey(id, ref), { feature: ref.feature, spent: false, expiresAt: Date.now() + ttlMs });
+      records.set(recordKey(id, ref), { feature: ref.feature, labels: boundedAiDraftLabels(ref.feature, ref), spent: false, expiresAt: Date.now() + ttlMs });
       return id;
     },
     async redeem(draftId, ref) {
-      if (!redeemable(draftId, ref)) return 'invalid';
+      if (!redeemable(draftId, ref)) return INVALID;
       const key = recordKey(draftId, ref);
       const r = records.get(key);
       if (!r || Date.now() >= r.expiresAt) {
         records.delete(key);
-        return 'invalid';
+        return INVALID;
       }
-      if (r.feature !== ref.feature) return 'invalid';
-      if (r.spent) return 'used';
+      if (r.feature !== ref.feature) return INVALID;
+      if (r.spent) return { verdict: 'used' };
       r.spent = true;
-      return 'ok';
+      return { verdict: 'ok', labels: { ...r.labels } };
     },
     async release(draftId, ref) {
       if (!redeemable(draftId, ref)) return;
@@ -135,29 +183,56 @@ export interface AiDraftRedis {
 }
 
 /**
- * Atomic single-use redeem. The stored value is the producing feature, or
- * `<feature>:spent` once redeemed (kept until the id's own expiry, so a reuse
- * answers `used`). A feature mismatch spends nothing.
+ * The stored value: `<feature>|<kind>|<promptVersion>` (an absent label is an
+ * empty segment), with `:spent` appended once redeemed. No segment can hold
+ * `|` or `:` (features are a closed catalog, labels are bounded at issue).
+ */
+function recordValue(ref: AiDraftRef): string {
+  const labels = boundedAiDraftLabels(ref.feature, ref);
+  return `${ref.feature}|${labels.kind ?? ''}|${labels.promptVersion ?? ''}`;
+}
+
+/** The labels of a stored (unspent) value, re-bounded: the record is the only source. */
+function labelsOfRecord(feature: AiDraftFeature, value: unknown): AiDraftLabels {
+  if (typeof value !== 'string') return {};
+  const [, kind, promptVersion] = value.split('|');
+  return boundedAiDraftLabels(feature, { kind: (kind || undefined) as AskProposalKind | undefined, promptVersion: promptVersion || undefined });
+}
+
+/**
+ * Atomic single-use redeem. Only the FEATURE part of the stored value (before
+ * the first `|`) is compared; the labels ride along untouched. The value gains
+ * `:spent` once redeemed (kept until the id's own expiry, so a reuse answers
+ * `used`). A feature mismatch spends nothing. Answers `{'ok', <value>}`, so the
+ * caller reads the labels from the same atomic step.
  *
  * KEYS: record key. ARGV: feature.
  */
 const REDEEM_DRAFT_SCRIPT = `
 local v = redis.call('GET', KEYS[1])
-if not v then return 'invalid' end
-if v == ARGV[1] .. ':spent' then return 'used' end
-if v ~= ARGV[1] then return 'invalid' end
-redis.call('SET', KEYS[1], ARGV[1] .. ':spent', 'KEEPTTL')
-return 'ok'`;
+if not v then return {'invalid'} end
+local spent = string.sub(v, -6) == ':spent'
+local base = v
+if spent then base = string.sub(v, 1, -7) end
+if string.match(base, '^[^|]*') ~= ARGV[1] then return {'invalid'} end
+if spent then return {'used'} end
+redis.call('SET', KEYS[1], base .. ':spent', 'KEEPTTL')
+return {'ok', base}`;
 
 /**
- * Atomic release: `<feature>:spent` back to `<feature>`, keeping the id's own
- * TTL; an unspent, unknown or other-feature record is left alone.
+ * Atomic release: `<value>:spent` back to `<value>`, keeping the id's own TTL
+ * and the labels; an unspent, unknown or other-feature record is left alone.
+ * Compares only the feature part, as the redeem does.
  *
  * KEYS: record key. ARGV: feature.
  */
 const RELEASE_DRAFT_SCRIPT = `-- release
-if redis.call('GET', KEYS[1]) == ARGV[1] .. ':spent' then
-  redis.call('SET', KEYS[1], ARGV[1], 'KEEPTTL')
+local v = redis.call('GET', KEYS[1])
+if v and string.sub(v, -6) == ':spent' then
+  local base = string.sub(v, 1, -7)
+  if string.match(base, '^[^|]*') == ARGV[1] then
+    redis.call('SET', KEYS[1], base, 'KEEPTTL')
+  end
 end
 return 0`;
 
@@ -175,7 +250,7 @@ export function createRedisAiDraftStore(redis: AiDraftRedis, config: AiDraftStor
       if (!ref.orgId || !ref.userId) return null;
       try {
         const id = newDraftId();
-        await redis.set(recordKey(id, ref), ref.feature, 'PX', ttlMs, 'NX');
+        await redis.set(recordKey(id, ref), recordValue(ref), 'PX', ttlMs, 'NX');
         return id;
       } catch (err) {
         logger.warn('AI draft id issue failed', { error: errorMessage(err) });
@@ -183,13 +258,15 @@ export function createRedisAiDraftStore(redis: AiDraftRedis, config: AiDraftStor
       }
     },
     async redeem(draftId, ref) {
-      if (!redeemable(draftId, ref)) return 'invalid';
+      if (!redeemable(draftId, ref)) return INVALID;
       try {
         const out = await redis.eval(REDEEM_DRAFT_SCRIPT, 1, recordKey(draftId, ref), ref.feature);
-        return out === 'ok' || out === 'used' ? out : 'invalid';
+        const [verdict, value] = Array.isArray(out) ? out : [];
+        if (verdict === 'ok') return { verdict: 'ok', labels: labelsOfRecord(ref.feature, value) };
+        return verdict === 'used' ? { verdict: 'used' } : INVALID;
       } catch (err) {
         logger.warn('AI draft id redeem failed (fail-closed)', { error: errorMessage(err) });
-        return 'unavailable';
+        return { verdict: 'unavailable' };
       }
     },
     async release(draftId, ref) {

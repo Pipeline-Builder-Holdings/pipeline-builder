@@ -998,6 +998,19 @@ asymmetries worth stating:
   Once the owning service is fixed, a dead leg is
   put back in the queue with **Redrive** on that page, or `POST /api/admin/cascade/:id/redrive`,
   rather than by editing `cascade_outbox` in Mongo.
+- **The *AI assistance* row compares Ask across prompt versions.** *Answer thumbs-up
+  rate by prompt version* divides thumbs-up by all rated answers over 7 days,
+  `by (prompt_version, grounded)` of `ask_feedback_total`; the version is stamped
+  server-side, so a rating given during a rollout counts for the version serving
+  then. *Ask drafts applied, by kind and prompt version* divides `accepted` plus
+  `edited_accepted` by all outcomes of `ai_draft_outcomes_total{feature="agent"}`
+  over 7 days, `by (kind, prompt_version)`; both labels are bound to the draft id
+  when the agent offers the draft. Its denominator is REPORTED outcomes only: a
+  draft applied after its id expired (about an hour), dismissals past the per-user
+  cap (`ASK_DRAFT_OUTCOME_RATE_LIMIT_PER_MIN`, 20 a minute by default, as when a
+  long conversation is cleared) and a closed tab report nothing. Those misses are
+  rare and do not depend on the kind, so kinds and versions still compare. Neither
+  panel is alerted: usefulness is not page-worthy.
 - **The *Alert delivery* row answers a question no other panel can**: whether
   anyone would hear any of them. `alert_delivery_enabled` and
   `alert_delivery_configured` are deliberately separate — the first is what a

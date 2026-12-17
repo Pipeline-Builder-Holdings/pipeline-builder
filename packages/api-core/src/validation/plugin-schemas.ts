@@ -6,7 +6,7 @@ import { BaseFilterSchema, BooleanQuerySchema, VisibilitySchema, CatalogMetadata
 import { PluginCatalogEditsSchema } from './plugin-catalog-metadata.js';
 import { BUILD_CLASSES, BUILD_SIZES } from '../types/build-catalog.js';
 import { LIFECYCLE_STAGES } from '../types/catalog-metadata.js';
-import { PUBLISHER_HANDLE_PATTERN } from '../types/ecosystem.js';
+import { PUBLISHER_HANDLE_MAX, PUBLISHER_HANDLE_MIN, PUBLISHER_HANDLE_PATTERN } from '../types/ecosystem.js';
 import { PLUGIN_FAILURE_BEHAVIORS } from '../types/plugin-catalog.js';
 import type { PluginLifecycle } from '../types/plugin-wire.js';
 
@@ -21,7 +21,7 @@ export const PluginFilterSchema = BaseFilterSchema.extend({
   /** `exact`: `name` matches the whole name (default: a case-insensitive substring). */
   nameMatch: z.literal('exact').optional(),
   /** Resolve through this publisher's installed listing; lookup only. */
-  publisher: z.string().max(39).regex(PUBLISHER_HANDLE_PATTERN).optional(),
+  publisher: z.string().min(PUBLISHER_HANDLE_MIN).max(PUBLISHER_HANDLE_MAX).regex(PUBLISHER_HANDLE_PATTERN).optional(),
   version: z.string().min(1).optional(),
   orgId: z.string().min(1).optional(),
   pluginType: z.string().optional(),

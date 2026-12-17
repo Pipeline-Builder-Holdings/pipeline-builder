@@ -30,8 +30,10 @@
  * `POST /runs/:id/redeliver`, which skips everyone who already has it.
  */
 
+import { randomUUID } from 'node:crypto';
 import {
   AI_PROVIDER_NAMES,
+  ConcurrencyConflictError,
   ErrorCode,
   REPORT_SHARE_LINK_TTL_DAYS,
   REPORT_TEMPLATES,
@@ -53,7 +55,7 @@ import {
   parseWeekStart,
   proposable,
   reportDefinitionBody,
-  reportDefinitionPatch,
+  reportDefinitionUpdateRequest,
   userHasPermission,
   withProposalProvenance,
   type Permission,
@@ -88,6 +90,7 @@ import { missingOwnerPermission, type OwnerPermission } from '../services/report
 import { pdfAvailable, renderPdf } from '../services/report-pdf.js';
 import { composeRun } from '../services/report-runner.js';
 import { nextRunFor } from '../services/report-schedule.js';
+import { snapshotDigest } from '../services/snapshot-digest.js';
 
 /** Why a user cannot take over a definition, by the owner permission they lack. */
 const OWNER_PERMISSION_REFUSALS = {
@@ -268,7 +271,7 @@ export function createStakeholderReportRoutes(): Router {
   }));
 
   // The create body is api-core's `reportDefinitionBody` and an update's is its
-  // `reportDefinitionPatch` (the partial plus pausing), both built from the report
+  // `reportDefinitionUpdateRequest` (the partial plus pausing, plus the token), both built from the report
   // catalog, so what Ask drafts and what this route accepts are one schema.
   // `proposable`: Ask's `propose_report` card commits through this route in the user's
   // own session, and the audit event says so (below).
@@ -303,7 +306,15 @@ export function createStakeholderReportRoutes(): Router {
       if (problem) return sendBadRequest(res, problem, ErrorCode.VALIDATION_ERROR);
     }
 
+    // SCHEDULE IT, in the INSERT. Without a `next_run_at` the definition is saved and
+    // never becomes due — the scheduler's scan is `next_run_at <= now`, and a null never
+    // matches. The per-definition jitter is keyed on the id, which is what keeps a report
+    // landing in roughly the same slot each period, so the id is chosen here, before the
+    // write: one write, and the response is the stored row.
+    const id = randomUUID();
     const definition = await stakeholderReportStore.createDefinition({
+      id,
+      nextRunAt: nextRunFor({ id, cadence: body.cadence, timezone: tz, weekStart }, new Date()),
       orgId,
       name: body.name,
       template: body.template,
@@ -321,11 +332,6 @@ export function createStakeholderReportRoutes(): Router {
       ownerId: userId,
       createdBy: userId,
     });
-    // SCHEDULE IT. Without this the definition is saved and never becomes due — the
-    // scheduler's scan is `next_run_at <= now`, and a null never matches. The value has
-    // to be derived after the insert because the per-definition jitter is keyed on the
-    // id, which is what keeps a report landing in roughly the same slot each period.
-    await stakeholderReportStore.setNextRun(orgId, definition.id, nextRunFor(definition, new Date()));
     ctx.log('COMPLETED', 'Created report definition', { definitionId: definition.id, template: definition.template });
     recordAudit({
       action: 'reporting.report.definition.create',
@@ -350,12 +356,33 @@ export function createStakeholderReportRoutes(): Router {
     return sendSuccess(res, 200, { definition: definitionView(definition) });
   }));
 
-  router.put('/definitions/:id', requirePermission('reports:write'), audited('reporting.report.definition.update'), withRoute(async ({ req, res, ctx, orgId, userId }) => {
+  // The body is api-core's `reportDefinitionUpdateRequest`: the patch plus the
+  // optimistic-concurrency token. `expectedUpdatedAt` (the `updatedAt` the editor read)
+  // is checked against the definition as read, and again IN the store's single UPDATE,
+  // so a definition that changed since is a 412 PRECONDITION_FAILED that writes and
+  // audits nothing. Without a token the UPDATE is pinned to the `updatedAt` this request
+  // read, so a change landing between the read and the write is a 412 too, never a
+  // write the permission checks did not see. Not there, or another org's, is a 404.
+  // `proposable`: Ask's `propose_report_edit` card commits through this route in the
+  // user's own session, and the audit event says so (below). Any `reports:write` member
+  // may edit any of the org's definitions, the owner's or not, as before: a scheduled
+  // run is still authorized as the OWNER, which only the transfer route changes.
+  router.put('/definitions/:id', requirePermission('reports:write'), audited('reporting.report.definition.update'), proposable, withRoute(async ({ req, res, ctx, orgId, userId }) => {
     const id = getParam(req.params, 'id') ?? '';
-    const validation = validateBody(req, reportDefinitionPatch);
+    const validation = validateBody(req, reportDefinitionUpdateRequest);
     if (!validation.ok) return sendBadRequest(res, validation.error, ErrorCode.VALIDATION_ERROR);
-    const body = validation.value;
+    const { expectedUpdatedAt, ...body } = validation.value;
     const prior = await stakeholderReportStore.requireDefinition(orgId, id);
+    // A token the definition has already moved past is answered here, before the body
+    // is checked against state the editor never saw: a draft naming a recipient removed
+    // since is a "reload", not a 400 about that recipient. The store's in-UPDATE check
+    // still decides a race that lands after this read.
+    if (expectedUpdatedAt !== undefined && new Date(expectedUpdatedAt).getTime() !== prior.updatedAt.getTime()) {
+      throw new ConcurrencyConflictError(undefined, {
+        expectedUpdatedAt: new Date(expectedUpdatedAt).toISOString(),
+        currentUpdatedAt: prior.updatedAt.toISOString(),
+      });
+    }
     // Turning auto-send on, or choosing who an auto-sending report mails, is a
     // publish decision — the scheduler then publishes with no one clicking.
     const autoSendAfter = body.autoSend ?? prior.autoSend;
@@ -409,19 +436,27 @@ export function createStakeholderReportRoutes(): Router {
       if (body.isActive) patch.pausedReason = null;
     }
 
-    const definition = await stakeholderReportStore.updateDefinition(orgId, id, patch, userId);
     // The schedule is DERIVED from the cadence, the timezone and the week start, so a
     // change to any of them has to re-derive it — otherwise a report switched from
     // weekly to monthly would keep firing on the old boundary. Resuming re-derives it
     // too: pausing clears `next_run_at`, so a resumed definition with no new value
-    // would be active and permanently not due.
+    // would be active and permanently not due. It is derived from the definition AS
+    // EDITED and saved in the same UPDATE, so there is one write and the response
+    // carries the stored `updatedAt` — the token a client sends with its next edit.
+    const edited = { ...prior, ...patch } as ReportDefinition;
     const reschedule = patch.cadence !== undefined
       || patch.timezone !== undefined
       || patch.weekStart !== undefined
       || patch.isActive === true;
-    if (reschedule && definition.isActive) {
-      await stakeholderReportStore.setNextRun(orgId, id, nextRunFor(definition, new Date()));
-    }
+    // Kept out of `patch`, which is what the caller changed (and what the audit lists).
+    const schedule = reschedule && edited.isActive ? { nextRunAt: nextRunFor(edited, new Date()) } : {};
+
+    const definition = await stakeholderReportStore.updateDefinition(orgId, id, { ...patch, ...schedule }, userId, {
+      // ALWAYS pinned to the row read above, token or not: the permission checks
+      // (autoSend, rollup) and the schedule were decided against `prior`, so a
+      // concurrent change must not let this write land on a definition they never saw.
+      expectedUpdatedAt: expectedUpdatedAt ?? prior.updatedAt,
+    });
     ctx.log('COMPLETED', 'Updated report definition', { definitionId: id, fields: Object.keys(patch) });
     recordAudit({
       action: 'reporting.report.definition.update',
@@ -429,14 +464,14 @@ export function createStakeholderReportRoutes(): Router {
       orgId,
       targetType: 'report-definition',
       targetId: id,
-      details: {
+      details: withProposalProvenance(req.headers, {
         fields: Object.keys(patch).sort(),
         name: definition.name,
         // From → to for every field the patch set. Values, not the snapshot: who a
         // report reaches (recipients, scope) and whether it sends itself (autoSend)
         // are the changes a reviewer asks about.
         ...definitionChange(prior as unknown as Record<string, unknown>, definition as unknown as Record<string, unknown>, Object.keys(patch)),
-      },
+      }),
     });
     return sendSuccess(res, 200, { definition: definitionView(definition) });
   }));
@@ -586,6 +621,25 @@ export function createStakeholderReportRoutes(): Router {
   router.get('/runs/:id', requirePermission('reports:read'), withRoute(async ({ req, res, orgId }) => {
     const run = await stakeholderReportStore.requireRun(orgId, getParam(req.params, 'id') ?? '');
     return sendSuccess(res, 200, { run: runView(run, { snapshot: true }) });
+  }));
+
+  /**
+   * `GET /runs/:id/digest` — what the run said, as ids and numbers.
+   *
+   * `snapshotDigest`'s projection of the stored run: each section's registry id, state,
+   * headline number, change, sample size and the CODES of its notes. No section titles,
+   * note prose, raw results (pipeline names, failure evidence), lead notes, AI draft,
+   * failure reason or delivery detail, so a reader that only needs the numbers (Ask's
+   * `explain_report_run`) never receives the rest. A failed or composing run answers
+   * with its status and no sections.
+   *
+   * Side effects: none. One read of the run, pinned to the caller's org (another org's
+   * id is a 404); no write, no audit row, no AI call. Not `/summary`, which is the POST
+   * that drafts the AI executive summary.
+   */
+  router.get('/runs/:id/digest', requirePermission('reports:read'), withRoute(async ({ req, res, orgId }) => {
+    const run = await stakeholderReportStore.requireRun(orgId, getParam(req.params, 'id') ?? '');
+    return sendSuccess(res, 200, { digest: snapshotDigest(run) });
   }));
 
   /**

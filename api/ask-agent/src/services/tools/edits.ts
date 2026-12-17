@@ -51,7 +51,7 @@ import { z } from 'zod';
 
 import { checkDraft, checkPipelineEdit, pipelineAttributes } from './compliance.js';
 import type { CommitTarget, DeclinedProposal, EditProposal } from '../proposals.js';
-import { ASK_PROVENANCE, declined } from '../proposals.js';
+import { ASK_PROVENANCE, commitTargetFor, declined } from '../proposals.js';
 import { restoreSecrets } from '../secret-redaction.js';
 import type { AgentToolDeps, ToolMeta } from '../tool-deps.js';
 import { ResourceId } from '../tool-deps.js';
@@ -72,9 +72,12 @@ const TEMPLATE_EDIT_FIELDS = ['name', 'description', 'keywords', 'category', 'pr
 /** Editable plugin fields: the descriptive catalog table, and nothing else. */
 const PLUGIN_EDIT_FIELDS = PLUGIN_CATALOG_FIELDS;
 
-const PIPELINE_COMMIT: CommitTarget = { service: 'pipeline', method: 'PUT', path: '/pipelines/:id', permission: 'pipelines:write' };
-const PLUGIN_COMMIT: CommitTarget = { service: 'plugin', method: 'PUT', path: '/plugins/:id', permission: 'plugins:write' };
-const TEMPLATE_COMMIT: CommitTarget = { service: 'pipeline', method: 'PUT', path: '/pipeline-templates/:id', permission: 'templates:write' };
+/** Each edit kind's update route, from api-core's commit table. */
+export const EDIT_COMMITS: Readonly<Record<EditProposal['kind'], CommitTarget>> = {
+  'pipeline-edit': commitTargetFor('pipeline-edit', 'PUT', 'pipelines:write'),
+  'plugin-edit': commitTargetFor('plugin-edit', 'PUT', 'plugins:write'),
+  'template-edit': commitTargetFor('template-edit', 'PUT', 'templates:write'),
+};
 
 /**
  * The body schema of each commit route — the api-core schema `PUT /pipelines/:id`,
@@ -235,7 +238,7 @@ export function editTools(deps: AgentToolDeps): ToolSet {
           allowed: PIPELINE_EDIT_FIELDS,
           changes: asRecord(changes),
           reason,
-          commit: PIPELINE_COMMIT,
+          commit: EDIT_COMMITS['pipeline-edit'],
           payload: PipelineUpdateSchema,
           label: (c) => String(c.pipelineName ?? c.project ?? id),
         });
@@ -280,7 +283,7 @@ export function editTools(deps: AgentToolDeps): ToolSet {
           allowed: PLUGIN_EDIT_FIELDS,
           changes: asRecord(changes),
           reason,
-          commit: PLUGIN_COMMIT,
+          commit: EDIT_COMMITS['plugin-edit'],
           payload: PluginUpdateSchema,
           label: (c) => String(c.name ?? id),
         });
@@ -325,7 +328,7 @@ export function editTools(deps: AgentToolDeps): ToolSet {
           allowed: TEMPLATE_EDIT_FIELDS,
           changes: asRecord(changes),
           reason,
-          commit: TEMPLATE_COMMIT,
+          commit: EDIT_COMMITS['template-edit'],
           payload: PipelineTemplateUpdateSchema,
           label: (c) => String(c.name ?? id),
         });

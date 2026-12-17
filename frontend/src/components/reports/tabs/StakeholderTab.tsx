@@ -28,6 +28,7 @@ import type {
 } from '@/lib/api/domains/stakeholder-reports';
 import type { TabDataStatus } from '../useReportData';
 import { ReportDefinitionForm } from '../stakeholder/ReportDefinitionForm';
+import { updateDefinitionAsLoaded } from '../stakeholder/update-definition';
 import { ReportPreview } from '../stakeholder/ReportPreview';
 import { ReportPolicyCard } from '../stakeholder/ReportPolicyCard';
 import { ReportTransferDialog } from '../stakeholder/ReportTransferDialog';
@@ -246,7 +247,8 @@ export function StakeholderTab({
 
   const setActive = async (definition: ReportDefinition, isActive: boolean) => {
     await action.run(
-      async () => { await api.updateReportDefinition(definition.id, { isActive }); },
+      // Sent as loaded: a report changed since (an edit, an Ask change) is a 412, not overwritten.
+      async () => { await updateDefinitionAsLoaded(definition, { isActive }); },
       { onSuccess: () => { invalidate.reportDefinitions(); } },
     );
   };

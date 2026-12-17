@@ -74,11 +74,14 @@ export function pluginInstallsApi(core: ApiCore) {
         body: JSON.stringify(body),
       }),
 
-    /** Upgrade or change the version policy. */
-    updatePluginInstall: async (id: string, body: UpdateInstallBody) =>
+    /** Upgrade or change the version policy. 403 with `details.requestable`
+     *  when the change needs an approver (request it instead). An Ask draft
+     *  that needs no approver is applied here, declaring its proposer. */
+    updatePluginInstall: async (id: string, body: UpdateInstallBody, opts?: ProposedByOptions) =>
       core.request<ApiResponse<{ install: InstallView }>>(`/api/plugins/installs/${enc(id)}`, {
         method: 'PATCH',
         body: JSON.stringify(body),
+        headers: core.proposedByHeader(opts),
       }),
 
     /** Uninstall, or withdraw a pending request. `implicitFallback`: an Official listing keeps resolving implicitly. */

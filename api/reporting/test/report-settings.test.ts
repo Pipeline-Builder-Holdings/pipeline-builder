@@ -12,7 +12,7 @@
 
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { ASK_AGENT_PROPOSER, ASK_PROPOSED_BY_HEADER } from '@pipeline-builder/api-core/ask-proposals';
-import { stubModule } from '@pipeline-builder/api-core/testing';
+import { stubModule, verifiedProposalHeaders } from '@pipeline-builder/api-core/testing';
 import { apiCoreMock } from './helpers/mock-api-core.js';
 
 const mockRecordAudit = jest.fn<(event: any) => void>();
@@ -100,9 +100,14 @@ describe('reporting settings routes', () => {
       expect(names.indexOf('proposable')).toBeLessThan(names.length - 1);
     });
 
-    it('records proposedBy when the request carries the marker', async () => {
+    it('records proposedBy and the proposal id when the gate verified the draft', async () => {
+      await put(verifiedProposalHeaders('d-7'));
+      expect(auditDetails()).toEqual({ incidentWindowHours: 72, before: { incidentWindowHours: 48 }, proposedBy: ASK_AGENT_PROPOSER, proposalId: 'd-7' });
+    });
+
+    it('records NO proposer for the bare marker header: only the gate\'s verdict counts', async () => {
       await put({ [ASK_PROPOSED_BY_HEADER]: ASK_AGENT_PROPOSER });
-      expect(auditDetails()).toEqual({ incidentWindowHours: 72, before: { incidentWindowHours: 48 }, proposedBy: ASK_AGENT_PROPOSER });
+      expect(auditDetails()).not.toHaveProperty('proposedBy');
     });
 
     it('records NO proposer for an ordinary admin edit', async () => {
@@ -118,7 +123,7 @@ describe('reporting settings routes', () => {
     });
 
     it('cannot overwrite what the handler put in details', async () => {
-      await put({ [ASK_PROPOSED_BY_HEADER]: ASK_AGENT_PROPOSER });
+      await put(verifiedProposalHeaders());
       // The handler's own key survives verbatim; provenance only ADDS.
       expect(auditDetails().incidentWindowHours).toBe(72);
       expect(mockSetSettings).toHaveBeenCalledWith('acme', { incidentWindowHours: 72 });

@@ -26,18 +26,31 @@
  *  - REMEDIATION (`install-change-request`, `compliance-exemption-request`) —
  *    the platform already has an approval queue for these, so committing FILES
  *    A REQUEST into it. The user requests; an approver who was never in the
- *    conversation decides.
+ *    conversation decides. The one exception is an install change that needs
+ *    no approver for this member: the queue route refuses it, so the draft
+ *    names the install's own PATCH and the commit applies it
+ *    ({@link installCommitMode}).
  *  - REPORT (`report`) — a drafted stakeholder report definition. Reviewed as
  *    the definition it creates; the draft is re-read against the shared report
  *    catalog here ({@link reportDraft}), and the commit sends only
  *    `buildReportDefinitionRequest` of that re-read draft.
+ *  - REPORT CHANGE (`report-edit`) — a CHANGE kind whose two sides are re-read
+ *    through the same catalog ({@link reportEditSides}). Its rows are the keys of
+ *    `buildReportDefinitionPatch(current, proposed)`, labelled and valued from the
+ *    catalog, and that patch is exactly what Apply sends.
  */
 
 import {
   ASK_AGENT_PROPOSER, ASK_PROPOSAL_PERMISSION, diffOrgSettings, pickAllowed,
   type OrgSettingChange, type OrgSettingKey, type OrgSettingPatch,
 } from '@pipeline-builder/api-core/ask-proposals';
-import { readReportDefinitionDraft, type ReportDefinitionDraft } from '@pipeline-builder/api-core/report-catalog';
+import {
+  REPORT_CADENCE_LABELS, REPORT_SCOPE_KIND_LABELS, REPORT_SECTIONS, REPORT_TEMPLATES, WEEK_START_LABELS,
+  buildReportDefinitionPatch, readReportDefinitionDraft, readReportEditState, reportEditPermissions,
+  type ReportDefinitionDraft, type ReportDefinitionPatchRequest, type ReportEditState,
+} from '@pipeline-builder/api-core/report-catalog';
+import type { COMPLIANCE_EXEMPTION_LIMITS } from '@pipeline-builder/api-core';
+import { INSTALL_CHANGE_NOTE_MAX } from '@pipeline-builder/api-core/wire-vocabulary';
 import { FileText, GitBranch, LayoutTemplate, Package, PackageCheck, Settings, ShieldCheck } from 'lucide-react';
 import type { Permission } from '@pipeline-builder/api-core/permissions';
 import type { LucideIcon } from 'lucide-react';
@@ -56,7 +69,8 @@ export type ProposalKind =
   | 'org-settings-edit'
   | 'install-change-request'
   | 'compliance-exemption-request'
-  | 'report';
+  | 'report'
+  | 'report-edit';
 
 /** Where a change proposal commits, as the tool declares it (mirrors `CommitTarget`). */
 interface CommitTarget {
@@ -186,6 +200,14 @@ export interface Proposal {
   lockedSections?: string[];
   /** Plain sentences the tool attached ("couldn't check for an existing report with this name"). */
   notices?: string[];
+
+  // -- report-edit ----------------------------------------------------------
+  /**
+   * Display names by recipient id, for either side's recipients. Never an
+   * address: one that looks like one is not shown. A removed recipient reads
+   * "No longer on the recipient list".
+   */
+  recipientNames?: Record<string, unknown>;
 }
 
 /** Per-kind card presentation + the dashboard the change lands on. */
@@ -260,11 +282,56 @@ export const PROPOSAL_META: Record<ProposalKind, ProposalMeta> = {
     createdText: 'Created — open the report',
     permission: 'reports:write',
   },
+  'report-edit': {
+    label: 'Proposed report change',
+    icon: FileText,
+    createLabel: 'Apply change',
+    ...APPLY_VERBS,
+    // The changed definition's own deep link replaces this once it is applied.
+    href: REPORTS_STAKEHOLDER_HREF,
+    createdText: 'Applied — open the report',
+    permission: 'reports:write',
+  },
 };
+
+/** The card's wording for an install change this member applies directly. */
+const INSTALL_DIRECT_META: ProposalMeta = {
+  ...PROPOSAL_META['install-change-request'],
+  createLabel: 'Apply change',
+  ...APPLY_VERBS,
+  createdText: 'Applied — open installs',
+  filesRequest: false,
+};
+
+/** The two routes an install-change draft can name, as ask-agent emits them. */
+const INSTALL_REQUEST_PATH = '/plugins/installs/:id/change-requests';
+const INSTALL_DIRECT_PATH = '/plugins/installs/:id';
+
+/**
+ * How an install-change draft commits, read off the target the draft names:
+ * `request` files into the approval queue (the change needs an approver),
+ * `apply` PATCHes the install (it does not, and the queue route would refuse
+ * it). Null for any other target — a draft naming a route the browser has no
+ * client for is not appliable, rather than sent somewhere it did not name.
+ * Either way the route re-decides the gate, so a tampered target can only
+ * fail, never skip an approver.
+ */
+export function installCommitMode(p: Proposal): 'request' | 'apply' | null {
+  if (p.kind !== 'install-change-request') return null;
+  const c = p.commit;
+  if (c?.method === 'POST' && c.path === INSTALL_REQUEST_PATH) return 'request';
+  if (c?.method === 'PATCH' && c.path === INSTALL_DIRECT_PATH) return 'apply';
+  return null;
+}
+
+/** How the card presents this proposal: its kind's entry, or the direct-apply wording for an ungated install change. */
+export function proposalMeta(p: Proposal): ProposalMeta {
+  return installCommitMode(p) === 'apply' ? INSTALL_DIRECT_META : PROPOSAL_META[p.kind];
+}
 
 const DIFF_KINDS = new Set<ProposalKind>([
   'pipeline-edit', 'plugin-edit', 'template-edit', 'org-settings-edit',
-  'install-change-request', 'compliance-exemption-request',
+  'install-change-request', 'compliance-exemption-request', 'report-edit',
 ]);
 
 /** True for every kind reviewed as a CURRENT -> PROPOSED diff. */
@@ -289,21 +356,47 @@ export function isDiffProposal(p: Proposal): boolean {
 export const ASK_AGENT_PROVENANCE_NOTE =
   `Drafted by the Ask agent (${ASK_AGENT_PROPOSER}) and filed after review by the requester.`;
 
-/** Which free-text field on a kind carries the provenance sentence to approvers. */
-const PROVENANCE_FIELD: Partial<Record<ProposalKind, string>> = {
-  'install-change-request': 'note',
-  'compliance-exemption-request': 'reason',
+/**
+ * The exemption route's bound on `reason`. api-core exports it only from the
+ * server barrel, which must not reach the client bundle, so it is restated here
+ * and typed as api-core's literal: a change to that limit fails the typecheck.
+ */
+const EXEMPTION_REASON_MAX: (typeof COMPLIANCE_EXEMPTION_LIMITS)['reason'] = 2000;
+
+/**
+ * Which free-text field on a kind carries the provenance sentence to approvers,
+ * and the most characters its route accepts in that field.
+ */
+const PROVENANCE_FIELD: Partial<Record<ProposalKind, { field: string; max: number }>> = {
+  'install-change-request': { field: 'note', max: INSTALL_CHANGE_NOTE_MAX },
+  'compliance-exemption-request': { field: 'reason', max: EXEMPTION_REASON_MAX },
 };
 
-/** Fold the provenance sentence into a field the route already delivers to approvers. */
+const PROVENANCE_SEPARATOR = '\n\n';
+
+/**
+ * Fold the provenance sentence into a field the route already delivers to
+ * approvers. The drafted text is shortened (ending in "…") when the two would
+ * pass the route's limit, so Apply is not refused for the sentence it added;
+ * the diff shows the folded value, so what is reviewed is what is filed.
+ */
 function withProvenance(kind: ProposalKind, proposed: Record<string, unknown> | undefined, changed: string[] | undefined) {
-  const field = PROVENANCE_FIELD[kind];
-  if (!field) return { proposed, changed };
+  const spec = PROVENANCE_FIELD[kind];
+  if (!spec) return { proposed, changed };
+  const { field, max } = spec;
   const existing = typeof proposed?.[field] === 'string' ? String(proposed[field]).trim() : '';
+  const room = max - ASK_AGENT_PROVENANCE_NOTE.length - PROVENANCE_SEPARATOR.length;
+  const kept = existing.length > room ? `${dropLoneHighSurrogate(existing.slice(0, room - 1)).trimEnd()}…` : existing;
   return {
-    proposed: { ...proposed, [field]: existing ? `${existing}\n\n${ASK_AGENT_PROVENANCE_NOTE}` : ASK_AGENT_PROVENANCE_NOTE },
+    proposed: { ...proposed, [field]: kept ? `${kept}${PROVENANCE_SEPARATOR}${ASK_AGENT_PROVENANCE_NOTE}` : ASK_AGENT_PROVENANCE_NOTE },
     changed: changed?.includes(field) ? changed : [...(changed ?? []), field],
   };
+}
+
+/** `s` without a trailing half of a surrogate pair (a cut through an emoji). */
+function dropLoneHighSurrogate(s: string): string {
+  const last = s.charCodeAt(s.length - 1);
+  return last >= 0xd800 && last <= 0xdbff ? s.slice(0, -1) : s;
 }
 
 /**
@@ -320,6 +413,12 @@ export function proposalSides(p: Proposal): { current: Record<string, unknown>; 
     const req = p.request ?? {};
     const { proposed, changed } = withProvenance(p.kind, req, Object.keys(req));
     return { current: {}, proposed: proposed ?? {}, changed: changed ?? [] };
+  }
+  // A directly-applied install change has no approver and no note field (the
+  // PATCH body is version and policy only): its provenance rides the request
+  // header, so neither the note nor the provenance sentence is part of it.
+  if (installCommitMode(p) === 'apply') {
+    return { current: p.current ?? {}, proposed: p.proposed ?? {}, changed: p.changedFields ?? [] };
   }
   // The install change-request's note travels beside the diff on the wire; it is
   // part of what gets filed, so it is folded in and reviewed like any other field.
@@ -399,6 +498,7 @@ export function appliableOrgSettingChanges(changes: readonly OrgSettingChange[])
  * so what is rendered and what is sent cannot drift.
  */
 export function proposalDiff(p: Proposal): ProposalDiff {
+  if (p.kind === 'report-edit') return reportEditDiff(p);
   if (p.kind === 'org-settings-edit') {
     const review = orgSettingsReview(p);
     return { rows: orgSettingsRows(review.changes), unchanged: [], refused: [...review.refused, ...review.invalid] };
@@ -437,6 +537,12 @@ export function requiredPermissions(p: Proposal): Permission[] {
   // Read off the draft itself, not only the stream's commit target: the route
   // refuses a rollup report to anyone without it.
   if (reportDraft(p)?.scope.kind === 'rollup') out.add('reports:rollup');
+  // An edit needs what the update route checks for the body Apply sends (a rollup
+  // scope sent, new recipients on an auto-sending report), from the shared rule.
+  const edit = reportEditSides(p);
+  if (edit) {
+    for (const perm of reportEditPermissions(edit.current, edit.proposed, Object.keys(edit.patch))) out.add(perm);
+  }
   return [...out];
 }
 
@@ -464,12 +570,15 @@ export function proposalReady(p: Proposal): boolean {
     case 'report':
       return reportDraft(p) !== null;
     default: {
-      const rows = proposalDiff(p).rows;
-      if (!rows.some((r) => !r.redaction)) return false;
+      const diff = proposalDiff(p);
+      if (!diff.rows.some((r) => !r.redaction)) return false;
       if (p.kind === 'compliance-exemption-request') {
         const q = p.request ?? {};
         return !!(q.ruleId && q.entityType && q.entityId && q.reason);
       }
+      if (p.kind === 'install-change-request' && installCommitMode(p) === null) return false;
+      // Everything the patch would send must be a change the draft declared.
+      if (p.kind === 'report-edit' && diff.refused.length > 0) return false;
       // org-settings needs no extra check: a row exists only for a change the
       // shared allowlist produced, and every spec names a surface this app serves.
       return !!p.id;
@@ -511,4 +620,101 @@ export function reportRecipientNames(p: Proposal, recipientIds: readonly string[
     const name = byId.get(id);
     return name && !name.includes('@') ? name : UNNAMED_RECIPIENT;
   });
+}
+
+// -----------------------------------------------------------------------------
+// Report change — both sides read through the catalog, the patch is the commit
+// -----------------------------------------------------------------------------
+
+/** A report-edit draft's two sides, re-read by the catalog, and the patch Apply sends. */
+export interface ReportEditSides {
+  current: ReportEditState;
+  proposed: ReportEditState;
+  /** `buildReportDefinitionPatch(current, proposed)`: only the changed fields. */
+  patch: ReportDefinitionPatchRequest;
+}
+
+/**
+ * A `report-edit` proposal's sides read by the shared catalog, or null when
+ * either is one the update route would refuse. Keys the edit state does not
+ * define (an `aiProvider`, an `ownerId`) are dropped, and `autoSend` is never
+ * part of the patch, so a stream cannot slip them into the write.
+ */
+export function reportEditSides(p: Proposal): ReportEditSides | null {
+  if (p.kind !== 'report-edit') return null;
+  const current = readReportEditState(p.current);
+  const proposed = readReportEditState(p.proposed);
+  if (!current || !proposed) return null;
+  return { current, proposed, patch: buildReportDefinitionPatch(current, proposed) };
+}
+
+/** Each editable field's row heading, in the order the card lists them. */
+const REPORT_EDIT_LABELS: Record<keyof ReportDefinitionPatchRequest, string> = {
+  name: 'Name',
+  template: 'Template',
+  cadence: 'Cadence',
+  sections: 'Sections',
+  scope: 'Covers',
+  recipients: 'Recipients',
+  timezone: 'Timezone',
+  weekStart: 'Week starts',
+  isActive: 'Status',
+};
+
+/** A list field's value: one item per line, so the row reads as a line diff. */
+const lines = (items: readonly string[], empty: string): string => (items.length > 0 ? items.join('\n') : empty);
+
+/** How one side's value of `field` reads on the card: catalog labels and display names, never ids. */
+function reportEditValue(p: Proposal, s: ReportEditState, field: keyof ReportDefinitionPatchRequest, locked: ReadonlySet<string>): string {
+  switch (field) {
+    case 'name': return s.name;
+    case 'template': return REPORT_TEMPLATES[s.template].label;
+    case 'cadence': return REPORT_CADENCE_LABELS[s.cadence];
+    case 'sections':
+      return lines(s.sections.map((id) => `${REPORT_SECTIONS[id].label}${locked.has(id) && REPORT_SECTIONS[id].requiresFeature ? ' (locked on your plan)' : ''}`), 'None');
+    case 'scope': {
+      const projects = s.scope.projects ?? [];
+      return projects.length > 0 ? `${REPORT_SCOPE_KIND_LABELS[s.scope.kind]}: ${projects.join(', ')}` : REPORT_SCOPE_KIND_LABELS[s.scope.kind];
+    }
+    case 'recipients': return lines(reportEditRecipientNames(p, s.recipients), 'None');
+    case 'timezone': return s.timezone;
+    case 'weekStart': return WEEK_START_LABELS[s.weekStart];
+    case 'isActive': return s.isActive ? 'Active' : 'Paused';
+  }
+}
+
+/** Display names for recipient ids, from the draft's `recipientNames`; never an address. */
+function reportEditRecipientNames(p: Proposal, ids: readonly string[]): string[] {
+  const names = p.recipientNames ?? {};
+  return ids.map((id) => {
+    const raw = Object.hasOwn(names, id) ? names[id] : undefined;
+    const name = isString(raw) ? raw.trim() : '';
+    return name && !name.includes('@') ? name : UNNAMED_RECIPIENT;
+  });
+}
+
+/**
+ * The report-edit diff: one row per field the patch sends, in the catalog's
+ * order, valued through the catalog. A field the patch would send that the draft
+ * did not declare in `changedFields` is listed in `refused` (the injection
+ * signal) and makes the draft unappliable: Apply sends the patch whole, so it is
+ * refused rather than trimmed. Unreadable sides give no rows.
+ */
+function reportEditDiff(p: Proposal): ProposalDiff {
+  const sides = reportEditSides(p);
+  if (!sides) return { rows: [], unchanged: [], refused: [] };
+  const declared = new Set(p.changedFields ?? []);
+  const locked = new Set(p.lockedSections ?? []);
+  const fields = (Object.keys(REPORT_EDIT_LABELS) as Array<keyof ReportDefinitionPatchRequest>)
+    .filter((f) => Object.hasOwn(sides.patch, f));
+  const rows: DiffRow[] = fields.map((field) => {
+    const from = reportEditValue(p, sides.current, field, new Set());
+    const to = reportEditValue(p, sides.proposed, field, locked);
+    return { field, label: REPORT_EDIT_LABELS[field], from, to, redaction: null, block: field === 'sections' || field === 'recipients' };
+  });
+  return {
+    rows,
+    unchanged: [...declared].filter((f) => !Object.hasOwn(sides.patch, f)),
+    refused: fields.filter((f) => !declared.has(f)),
+  };
 }

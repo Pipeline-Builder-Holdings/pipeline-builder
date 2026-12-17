@@ -12,6 +12,7 @@
  */
 
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
+import { verifiedProposalHeaders } from '@pipeline-builder/api-core/testing';
 
 import { setupEcosystemHarness } from './helpers/ecosystem-harness.js';
 
@@ -154,9 +155,14 @@ describe('settings', () => {
     const updateAudit = () => h.audit.mock.calls.map((c: any[]) => c[0])
       .find((e: any) => e.action === 'plugin.security_notifications.update');
 
-    it('records proposedBy when the request carried the marker', async () => {
+    it('records proposedBy and the proposal id when the route verified the draft', async () => {
+      await svc.putSecurityPrefs(ORG, 'u', { digestMode: 'weekly' }, verifiedProposalHeaders('d-5'));
+      expect(updateAudit().details).toMatchObject({ proposedBy: 'ask-agent', proposalId: 'd-5', digestMode: 'weekly' });
+    });
+
+    it('records NO proposer for the bare marker header (the gate verifies, never the service)', async () => {
       await svc.putSecurityPrefs(ORG, 'u', { digestMode: 'weekly' }, { [HEADER]: 'ask-agent' });
-      expect(updateAudit().details).toMatchObject({ proposedBy: 'ask-agent', digestMode: 'weekly' });
+      expect(updateAudit().details).not.toHaveProperty('proposedBy');
     });
 
     it('records NO proposer for an ordinary admin save', async () => {
@@ -170,7 +176,7 @@ describe('settings', () => {
     });
 
     it('cannot displace what the service put in details', async () => {
-      await svc.putSecurityPrefs(ORG, 'u', { notifyRescan: false }, { [HEADER]: 'ask-agent' });
+      await svc.putSecurityPrefs(ORG, 'u', { notifyRescan: false }, verifiedProposalHeaders());
       expect(updateAudit().details).toMatchObject({
         fields: ['notifyRescan'], notifyRescan: false, webhookSecretSet: false, proposedBy: 'ask-agent',
       });

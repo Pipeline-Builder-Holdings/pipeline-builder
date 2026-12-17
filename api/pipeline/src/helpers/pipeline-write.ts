@@ -588,8 +588,9 @@ export async function createOnePipeline(
     targetType: 'pipeline',
     targetId: pipeline.id,
     // The caller's details stay authoritative (`bulk: true` and friends);
-    // `proposedBy: 'ask-agent'` is added only when the request carried the Ask
-    // panel's provenance header, and is the only key provenance can write.
+    // `proposedBy: 'ask-agent'` and `proposalId` are added only when the route's
+    // `proposable` gate verified the Ask panel's signed proposal token (single
+    // create; bulk create has no gate, so it never records a proposer).
     details: withProposalProvenance(req.headers, {
       project: pipeline.project,
       organization: pipeline.organization,

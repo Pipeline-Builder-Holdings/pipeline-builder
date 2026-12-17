@@ -16,6 +16,7 @@ import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import { act, renderHook } from '@testing-library/react';
 import { useState } from 'react';
 import type { AnyFn } from './helpers/mock-fn';
+import { TEST_PROPOSAL_TOKEN, TEST_PROVENANCE } from './helpers/proposal-token';
 import type { ChatMessage } from '../src/components/ask/ask-chat';
 import type { Proposal } from '../src/components/ask/proposal';
 import { PartialApplyError, commitProposal } from '../src/components/ask/proposal-commit';
@@ -65,27 +66,27 @@ beforeEach(() => {
 
 describe('commitProposal — partial apply', () => {
   it('throws PartialApplyError naming the surfaces that landed', async () => {
-    const err = await commitProposal(ORG_SETTINGS).catch((e: unknown) => e);
+    const err = await commitProposal(ORG_SETTINGS, TEST_PROVENANCE).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(PartialApplyError);
     expect((err as PartialApplyError).applied).toEqual(['pluginSecurityNotifications']);
     expect((err as Error).message).toMatch(/Applied 1 of 2.*Not applied: compliance notifications/);
   });
 
   it('a retry skipping the applied surface checks and sends only the rest', async () => {
-    await commitProposal(ORG_SETTINGS).catch(() => {});
+    await commitProposal(ORG_SETTINGS, TEST_PROVENANCE).catch(() => {});
     // The landed surface now holds the proposed value.
     pluginSecurityReads(false);
     updateComplianceNotificationPreference.mockResolvedValue({ success: true });
-    await commitProposal(ORG_SETTINGS, { skipSurfaces: ['pluginSecurityNotifications'] });
+    await commitProposal(ORG_SETTINGS, { ...TEST_PROVENANCE, skipSurfaces: ['pluginSecurityNotifications'] });
     expect(updatePluginSecurityNotifications).toHaveBeenCalledTimes(1);
-    expect(updateComplianceNotificationPreference).toHaveBeenLastCalledWith({ emailEnabled: true }, { proposedByAgent: true });
+    expect(updateComplianceNotificationPreference).toHaveBeenLastCalledWith({ emailEnabled: true }, TEST_PROVENANCE);
   });
 });
 
 describe('useProposalActions — retry after a partial apply', () => {
   it('remembers the applied surfaces on the message and the retry succeeds', async () => {
     const { result } = renderHook(() => {
-      const [messages, setMessages] = useState<ChatMessage[]>([{ role: 'assistant', content: 'x', proposals: [{ proposal: ORG_SETTINGS }] }]);
+      const [messages, setMessages] = useState<ChatMessage[]>([{ role: 'assistant', content: 'x', proposals: [{ proposal: ORG_SETTINGS, proposalToken: TEST_PROPOSAL_TOKEN }] }]);
       const actions = useProposalActions({
         messages, setMessages, can: () => true, isReadOnly: false,
         draftOutcomes: { accepted: jest.fn(), discarded: jest.fn() } as never,
@@ -113,7 +114,7 @@ describe('useProposalActions — the transcript changes under a commit in flight
     const accepted = jest.fn();
     const OTHER: Proposal = { ...ORG_SETTINGS, id: 'org-2' };
     const { result } = renderHook(() => {
-      const [messages, setMessages] = useState<ChatMessage[]>([{ role: 'assistant', content: 'x', proposals: [{ proposal: ORG_SETTINGS }] }]);
+      const [messages, setMessages] = useState<ChatMessage[]>([{ role: 'assistant', content: 'x', proposals: [{ proposal: ORG_SETTINGS, proposalToken: TEST_PROPOSAL_TOKEN }] }]);
       const actions = useProposalActions({
         messages, setMessages, can: () => true, isReadOnly: false,
         draftOutcomes: { accepted, discarded: jest.fn() } as never,

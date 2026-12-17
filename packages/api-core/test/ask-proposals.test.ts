@@ -17,8 +17,9 @@ import {
   ORG_SETTING_PROPOSAL_ALLOWLIST,
   ORG_SETTING_PROPOSAL_EXCLUSIONS,
   ORG_SETTING_PROPOSAL_KEYS,
+  ASK_PROPOSAL_TOKEN_HEADER,
+  PROPOSAL_ID_DETAIL_KEY,
   PROPOSED_BY_DETAIL_KEY,
-  askProposalAuditDetails,
   diffOrgSettings,
   isProposableOrgSetting,
   isValidOrgSettingValue,
@@ -26,7 +27,6 @@ import {
   orgSettingSpec,
   pickAllowed,
   readProposerClaim,
-  withProposalProvenance,
   type OrgSettingKey,
 } from '../src/types/ask-proposals.js';
 import { isValidPermission } from '../src/types/permissions.js';
@@ -46,19 +46,11 @@ describe('ASK_PROPOSAL_PERMISSION', () => {
 });
 
 describe('audit provenance', () => {
-  it('stamps proposedBy onto arbitrary details', () => {
-    expect(askProposalAuditDetails({ fields: ['digestMode'] }))
-      .toEqual({ fields: ['digestMode'], proposedBy: 'ask-agent' });
+  it('names the proposer, its audit keys and both headers', () => {
     expect(ASK_AGENT_PROPOSER).toBe('ask-agent');
     expect(PROPOSED_BY_DETAIL_KEY).toBe('proposedBy');
-  });
-
-  it('works with no details at all', () => {
-    expect(askProposalAuditDetails()).toEqual({ proposedBy: 'ask-agent' });
-  });
-
-  it('cannot be overwritten by the caller', () => {
-    expect(askProposalAuditDetails({ proposedBy: 'the-admin' }).proposedBy).toBe('ask-agent');
+    expect(PROPOSAL_ID_DETAIL_KEY).toBe('proposalId');
+    expect(ASK_PROPOSAL_TOKEN_HEADER).toBe('x-pb-proposal-token');
   });
 });
 
@@ -87,44 +79,6 @@ describe('reading the provenance header', () => {
     for (const forged of ['the-admin', 'Ask-Agent', ' ask-agent', 'ask-agent ', 'ask-agent-2', 'ask', 42, { proposedBy: 'ask-agent' }]) {
       expect(readProposerClaim(headers(forged))).toBe('foreign');
     }
-  });
-});
-
-describe('folding provenance into a handler\'s audit details', () => {
-  const marked = { [ASK_PROPOSED_BY_HEADER]: ASK_AGENT_PROPOSER };
-  const handlerDetails = { fields: ['digestMode'], pipelineName: 'acme-web' };
-
-  it('adds proposedBy when the request carries the marker, keeping every handler key', () => {
-    expect(withProposalProvenance(marked, handlerDetails))
-      .toEqual({ fields: ['digestMode'], pipelineName: 'acme-web', proposedBy: 'ask-agent' });
-  });
-
-  it('records NO proposer for an ordinary request', () => {
-    expect(withProposalProvenance({}, handlerDetails)).toEqual(handlerDetails);
-    expect(withProposalProvenance({}, handlerDetails)).not.toHaveProperty('proposedBy');
-  });
-
-  it('records NO proposer for a forged claim — it is dropped, never stored', () => {
-    const forged = { [ASK_PROPOSED_BY_HEADER]: 'the-admin' };
-    expect(withProposalProvenance(forged, handlerDetails)).toEqual(handlerDetails);
-    expect(withProposalProvenance(forged, handlerDetails)).not.toHaveProperty('proposedBy');
-  });
-
-  it('cannot overwrite a key the handler set — proposedBy is the only key it writes', () => {
-    const before = { ...handlerDetails };
-    const out = withProposalProvenance(marked, handlerDetails);
-    expect(out.fields).toEqual(['digestMode']);
-    expect(out.pipelineName).toBe('acme-web');
-    expect(Object.keys(out).filter((k) => !(k in handlerDetails))).toEqual(['proposedBy']);
-    // The handler's own object is never mutated.
-    expect(handlerDetails).toEqual(before);
-  });
-
-  it('copies rather than aliases, with or without a marker', () => {
-    expect(withProposalProvenance(marked, handlerDetails)).not.toBe(handlerDetails);
-    expect(withProposalProvenance({}, handlerDetails)).not.toBe(handlerDetails);
-    expect(withProposalProvenance(marked)).toEqual({ proposedBy: 'ask-agent' });
-    expect(withProposalProvenance({})).toEqual({});
   });
 });
 

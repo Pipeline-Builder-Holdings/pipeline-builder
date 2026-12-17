@@ -1121,7 +1121,7 @@
   {
    "id": 29,
    "type": "timeseries",
-   "title": "Answer feedback by rating",
+   "title": "Answer thumbs-up rate by prompt version",
    "datasource": {
     "type": "prometheus",
     "uid": "${datasource}"
@@ -1139,12 +1139,14 @@
       "type": "prometheus",
       "uid": "${datasource}"
      },
-     "expr": "sum by (rating, grounded) (increase(ask_feedback_total[24h]))",
-     "legendFormat": "{{rating}} grounded={{grounded}}"
+     "expr": "sum by (prompt_version, grounded) (increase(ask_feedback_total{rating=\"up\"}[7d])) / clamp_min(sum by (prompt_version, grounded) (increase(ask_feedback_total[7d])), 1)",
+     "legendFormat": "{{prompt_version}} grounded={{grounded}}"
     }
    ],
    "fieldConfig": {
-    "defaults": {},
+    "defaults": {
+     "unit": "percentunit"
+    },
     "overrides": []
    },
    "options": {
@@ -1158,7 +1160,51 @@
      "sort": "desc"
     }
    },
-   "description": "`grounded` says whether the answer cited retrieved context. Bad ratings on GROUNDED answers mean retrieval found the wrong thing; bad ratings on ungrounded ones mean it found nothing — different fixes."
+   "description": "Share of rated Ask answers that got a thumbs-up over 7 days, per agent prompt version (stamped server-side; a rating given during a rollout counts for the version serving then). Compare a new version against the last one before trusting a prompt change. `grounded` says whether the answer cited retrieved context. Bad ratings on GROUNDED answers mean retrieval found the wrong thing; bad ratings on ungrounded ones mean it found nothing — different fixes. Reported, not alerted."
+  },
+  {
+   "id": 54,
+   "type": "timeseries",
+   "title": "Ask drafts applied, by kind and prompt version",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${datasource}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 87,
+    "w": 24,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${datasource}"
+     },
+     "expr": "sum by (kind, prompt_version) (increase(ai_draft_outcomes_total{feature=\"agent\",outcome=~\"accepted|edited_accepted\"}[7d])) / clamp_min(sum by (kind, prompt_version) (increase(ai_draft_outcomes_total{feature=\"agent\"}[7d])), 1)",
+     "legendFormat": "{{kind}} {{prompt_version}}"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit"
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom",
+     "showLegend": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "description": "Share of Ask drafts the user applied (as drafted or after edits) over 7 days, per proposal kind and agent prompt version. Both labels are bound to the draft id when the agent offers it, never sent by the browser. The denominator is REPORTED outcomes only: a draft applied more than an hour after it was offered (the draft id has expired), dismissals past the per-user outcome cap (ASK_DRAFT_OUTCOME_RATE_LIMIT_PER_MIN, 20 a minute by default), or a closed tab reports nothing. Those misses are rare and not specific to a kind, so the comparison holds. No person and no content is recorded. Reported, not alerted."
   },
   {
    "id": 30,
@@ -1167,7 +1213,7 @@
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 87,
+    "y": 95,
     "w": 24,
     "h": 1
    },
@@ -1183,7 +1229,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 88,
+    "y": 96,
     "w": 24,
     "h": 8
    },
@@ -1249,7 +1295,7 @@
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 96,
+    "y": 104,
     "w": 24,
     "h": 1
    },
@@ -1265,7 +1311,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 97,
+    "y": 105,
     "w": 12,
     "h": 8
    },
@@ -1325,7 +1371,7 @@
    },
    "gridPos": {
     "x": 12,
-    "y": 97,
+    "y": 105,
     "w": 12,
     "h": 8
    },
@@ -1364,7 +1410,7 @@
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 105,
+    "y": 113,
     "w": 24,
     "h": 1
    },
@@ -1380,7 +1426,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 106,
+    "y": 114,
     "w": 8,
     "h": 8
    },
@@ -1452,7 +1498,7 @@
    },
    "gridPos": {
     "x": 8,
-    "y": 106,
+    "y": 114,
     "w": 8,
     "h": 8
    },
@@ -1494,7 +1540,7 @@
    },
    "gridPos": {
     "x": 16,
-    "y": 106,
+    "y": 114,
     "w": 8,
     "h": 8
    },
@@ -1536,7 +1582,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 114,
+    "y": 122,
     "w": 12,
     "h": 8
    },
@@ -1578,7 +1624,7 @@
    },
    "gridPos": {
     "x": 12,
-    "y": 114,
+    "y": 122,
     "w": 12,
     "h": 8
    },
@@ -1620,7 +1666,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 122,
+    "y": 130,
     "w": 12,
     "h": 8
    },
@@ -1659,7 +1705,7 @@
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 130,
+    "y": 138,
     "w": 24,
     "h": 1
    },
@@ -1675,7 +1721,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 131,
+    "y": 139,
     "w": 12,
     "h": 8
    },
@@ -1719,7 +1765,7 @@
    },
    "gridPos": {
     "x": 12,
-    "y": 131,
+    "y": 139,
     "w": 12,
     "h": 8
    },
@@ -1763,7 +1809,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 139,
+    "y": 147,
     "w": 24,
     "h": 8
    },
@@ -1804,7 +1850,7 @@
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 147,
+    "y": 155,
     "w": 24,
     "h": 1
    },
@@ -1820,7 +1866,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 148,
+    "y": 156,
     "w": 12,
     "h": 8
    },
@@ -1873,7 +1919,7 @@
    },
    "gridPos": {
     "x": 12,
-    "y": 148,
+    "y": 156,
     "w": 12,
     "h": 8
    },
@@ -1914,7 +1960,7 @@
   "collapsed": false,
   "gridPos": {
    "x": 0,
-   "y": 156,
+   "y": 164,
    "w": 24,
    "h": 1
   },
@@ -1930,7 +1976,7 @@
   },
   "gridPos": {
    "x": 0,
-   "y": 157,
+   "y": 165,
    "w": 12,
    "h": 8
   },
@@ -1974,7 +2020,7 @@
   },
   "gridPos": {
    "x": 12,
-   "y": 157,
+   "y": 165,
    "w": 12,
    "h": 8
   },
@@ -2018,8 +2064,8 @@
   },
   "gridPos": {
    "x": 0,
-   "y": 165,
-   "w": 24,
+   "y": 173,
+   "w": 12,
    "h": 8
   },
   "targets": [
@@ -2080,12 +2126,56 @@
   "description": "Seconds until the first streamed token (p50/p90), what a reader waits before anything appears; questions whose docs retrieval returned no chunk (the answer is ungrounded); and the size of the docs index (0 means it is empty and every answer is ungrounded)."
  },
  {
+  "id": 55,
+  "type": "timeseries",
+  "title": "Ask turn read cache: hits, misses and skips",
+  "datasource": {
+   "type": "prometheus",
+   "uid": "${datasource}"
+  },
+  "gridPos": {
+   "x": 12,
+   "y": 173,
+   "w": 12,
+   "h": 8
+  },
+  "targets": [
+   {
+    "refId": "A",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "${datasource}"
+    },
+    "expr": "sum by (service, result) (rate(ask_read_cache_total[15m]))",
+    "legendFormat": "{{service}} {{result}}"
+   }
+  ],
+  "fieldConfig": {
+   "defaults": {
+    "unit": "reqps"
+   },
+   "overrides": []
+  },
+  "options": {
+   "legend": {
+    "displayMode": "list",
+    "placement": "bottom",
+    "showLegend": true
+   },
+   "tooltip": {
+    "mode": "multi",
+    "sort": "desc"
+   }
+  },
+  "description": "Forwarded GETs an Ask turn's tools made, by peer service: `hit` was answered by an earlier (or in-flight) read of the same path in the same turn, `miss` went to the peer, `skip` is a read the cache never takes (one with its own timeout, or platform /config). The cache lives for one turn only; hits are requests the peers did not have to serve."
+ },
+ {
   "id": 901,
   "type": "row",
   "title": "Stakeholder reports and compliance scans — the slow jobs, and what AI drafting produced",
   "gridPos": {
    "x": 0,
-   "y": 173,
+   "y": 181,
    "w": 24,
    "h": 1
   },
@@ -2102,7 +2192,7 @@
   },
   "gridPos": {
    "x": 0,
-   "y": 174,
+   "y": 182,
    "w": 12,
    "h": 8
   },
@@ -2146,7 +2236,7 @@
   },
   "gridPos": {
    "x": 12,
-   "y": 174,
+   "y": 182,
    "w": 12,
    "h": 8
   },
@@ -2199,7 +2289,7 @@
   },
   "gridPos": {
    "x": 0,
-   "y": 182,
+   "y": 190,
    "w": 12,
    "h": 8
   },

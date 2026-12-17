@@ -32,6 +32,7 @@ import { stubStorageCleanup } from './support/fixtures/storage';
 import { stubCascade, stubOrganizations } from './support/fixtures/admin';
 import { settle } from './support/pages';
 import { askForReport } from './support/fixtures/ask-report';
+import { askForReportEdit } from './support/fixtures/ask-report-edit';
 
 test.skip(process.platform !== 'linux', 'Screenshot baselines are Linux renders: run them in the Playwright Docker image (e2e/README.md).');
 
@@ -111,6 +112,20 @@ for (const scheme of ['light', 'dark'] as const) {
       const api = await frozen(page, { ...OWNER, features: ['ai_generation', 'stakeholder_reports'] });
       const card = await askForReport(page, api);
       await expect(card).toHaveScreenshot(`ask-report-card-${scheme}.png`, { mask: [page.locator('time')] });
+    });
+    // The Ask report-change card on its own: a drafted change as its diff, before Apply.
+    test('ask-report-edit-card', async ({ page }) => {
+      const api = await frozen(page, { ...OWNER, features: ['ai_generation', 'stakeholder_reports'] });
+      const card = await askForReportEdit(page, api);
+      await expect(card).toHaveScreenshot(`ask-report-edit-card-${scheme}.png`, { mask: [page.locator('time')] });
+    });
+    // The same card after Apply, when the server found the draft past its signed lifetime.
+    test('ask-expired-card', async ({ page }) => {
+      const api = await frozen(page, { ...OWNER, features: ['ai_generation', 'stakeholder_reports'] });
+      const card = await askForReportEdit(page, api, { expired: true });
+      await card.getByRole('button', { name: 'Apply change' }).click();
+      await expect(card.getByTestId('ask-expired')).toBeVisible();
+      await expect(card).toHaveScreenshot(`ask-expired-card-${scheme}.png`, { mask: [page.locator('time')] });
     });
     test.describe('mobile', () => {
       test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });

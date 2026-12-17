@@ -29,8 +29,10 @@
 
 import { randomUUID, randomBytes } from 'node:crypto';
 import {
+  ConcurrencyConflictError,
   NotFoundError,
   ConflictError,
+  ValidationError,
   ErrorCode,
   hashToken,
   REPORT_SHARE_LINK_TTL_DAYS,
@@ -113,6 +115,12 @@ export function mintReportToken(): { token: string; tokenHash: string } {
 
 /** What creating a definition needs. */
 export interface CreateDefinitionInput {
+  /**
+   * The id to create it under; generated when absent. A caller that schedules the
+   * definition in the same INSERT passes one, because the schedule's jitter is keyed
+   * on the id.
+   */
+  id?: string;
   orgId: string;
   name: string;
   template: ReportTemplateId;
@@ -172,6 +180,15 @@ function purgeStamp(now: Date): { purgeAfter?: Date } {
   return ms > 0 ? { purgeAfter: new Date(now.getTime() + ms) } : {};
 }
 
+/**
+ * A definition's `updated_at` equals `expected` at MILLISECOND precision. Postgres
+ * keeps microseconds; a client's copy of the timestamp (JSON, a JS Date) keeps
+ * milliseconds, so an exact compare would never match. As CrudService's check.
+ */
+function updatedAtMatches(expected: Date): SQL {
+  return sql`date_trunc('milliseconds', ${schema.reportDefinition.updatedAt}) = ${expected.toISOString()}::timestamptz`;
+}
+
 /** The pause reasons that are about the OWNER, and so are lifted by handing the definition to another one. */
 const OWNER_PAUSE_REASONS: ReadonlySet<ReportPauseReason> = new Set(['owner_inactive', 'permission_lost']);
 
@@ -188,7 +205,7 @@ export class StakeholderReportStore {
   // ── Definitions ────────────────────────────────────────────────────────────
 
   async createDefinition(input: CreateDefinitionInput): Promise<ReportDefinition> {
-    const id = randomUUID();
+    const id = input.id ?? randomUUID();
     const rows = await withTenantTx((tx) => tx.insert(schema.reportDefinition).values({
       id,
       orgId: input.orgId,
@@ -234,23 +251,48 @@ export class StakeholderReportStore {
     return found;
   }
 
+  /**
+   * Apply an edit. With `expectedUpdatedAt` (the `updatedAt` the editor read) the
+   * write lands only if the definition is unchanged since: the check is a predicate
+   * IN the UPDATE, so nothing can slip between a check and the write, and of two
+   * writers holding the same token exactly one lands. A miss is re-read in the same
+   * transaction to tell "changed since" ({@link ConcurrencyConflictError}, 412) from
+   * "not there / not yours" ({@link NotFoundError}). Without it, last write wins.
+   */
   async updateDefinition(
     orgId: string,
     id: string,
     patch: UpdateDefinitionInput,
     updatedBy: string,
+    options: { expectedUpdatedAt?: Date | string } = {},
   ): Promise<ReportDefinition> {
+    const expected = options.expectedUpdatedAt === undefined ? undefined : new Date(options.expectedUpdatedAt);
+    if (expected && Number.isNaN(expected.getTime())) throw new ValidationError('expectedUpdatedAt must be a valid timestamp');
     const set: Record<string, unknown> = { updatedBy, updatedAt: new Date() };
     for (const [key, value] of Object.entries(patch)) {
       if (value !== undefined) set[key] = value;
     }
-    const rows = await withTenantTx((tx) => tx.update(schema.reportDefinition).set(set)
-      .where(and(
-        eq(schema.reportDefinition.id, id),
-        eq(schema.reportDefinition.orgId, orgId),
-        isNull(schema.reportDefinition.deletedAt),
-      ))
-      .returning());
+    const target = and(
+      eq(schema.reportDefinition.id, id),
+      eq(schema.reportDefinition.orgId, orgId),
+      isNull(schema.reportDefinition.deletedAt),
+    );
+    const rows = await withTenantTx(async (tx) => {
+      const written = await tx.update(schema.reportDefinition).set(set)
+        .where(expected ? and(target, updatedAtMatches(expected)) : target)
+        .returning();
+      if (written.length === 0 && expected) {
+        const [current] = await tx.select({ updatedAt: schema.reportDefinition.updatedAt })
+          .from(schema.reportDefinition).where(target).limit(1);
+        if (current) {
+          throw new ConcurrencyConflictError(undefined, {
+            expectedUpdatedAt: expected.toISOString(),
+            currentUpdatedAt: new Date(current.updatedAt).toISOString(),
+          });
+        }
+      }
+      return written;
+    });
     const updated = (rows as ReportDefinition[])[0];
     if (!updated) throw new NotFoundError('Report definition not found');
     return updated;
@@ -1430,11 +1472,15 @@ export class StakeholderReportStore {
    * REPORTED, and the catch-up list counts from it — advanced here, a pause verdict
    * or a run cut short after the claim lost every period it still owed. The caller
    * records each period as it completes ({@link recordPeriodRun}).
+   *
+   * Nor does it touch `updatedAt`: a scheduled run is not an edit, and that column is
+   * an editor's concurrency token. The table's modtime trigger skips a write that
+   * changes only `next_run_at` / `last_run_at` for the same reason.
    */
-  async claimDefinition(id: string, seenNextRunAt: Date, nextRunAt: Date, now = new Date()): Promise<boolean> {
+  async claimDefinition(id: string, seenNextRunAt: Date, nextRunAt: Date): Promise<boolean> {
     return runWithTenantContext({ isSuperAdmin: true }, async () => {
       const claimed = await withTenantTx((tx) => tx.update(schema.reportDefinition)
-        .set({ nextRunAt, updatedAt: now })
+        .set({ nextRunAt })
         .where(and(
           eq(schema.reportDefinition.id, id),
           eq(schema.reportDefinition.nextRunAt, seenNextRunAt),
@@ -1463,23 +1509,6 @@ export class StakeholderReportStore {
         .set({ lastRunAt: sql`GREATEST(COALESCE(${schema.reportDefinition.lastRunAt}, ${periodEnd}), ${periodEnd})` })
         .where(eq(schema.reportDefinition.id, id)));
     });
-  }
-
-  /**
-   * Set (or clear) a definition's `nextRunAt` without claiming it.
-   *
-   * Used when a definition is created, resumed, or has its cadence/timezone changed
-   * — the schedule has to be re-derived from the calendar rather than left at
-   * whatever the old cadence produced.
-   */
-  async setNextRun(orgId: string, id: string, nextRunAt: Date | null): Promise<void> {
-    await withTenantTx((tx) => tx.update(schema.reportDefinition)
-      .set({ nextRunAt, updatedAt: new Date() })
-      .where(and(
-        eq(schema.reportDefinition.orgId, orgId),
-        eq(schema.reportDefinition.id, id),
-        isNull(schema.reportDefinition.deletedAt),
-      )));
   }
 
   /**

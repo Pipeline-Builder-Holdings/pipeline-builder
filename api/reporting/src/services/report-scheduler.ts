@@ -371,7 +371,6 @@ async function runOne(
       definition.id,
       seen,
       nextRunFor(definition, now),
-      now,
     );
     if (!claimed) {
       emitCounter('report_claim_lost_total', {});

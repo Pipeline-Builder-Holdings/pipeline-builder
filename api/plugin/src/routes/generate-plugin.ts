@@ -27,7 +27,7 @@ import { Router, type Request, type Response } from 'express';
 import { config } from '../config.js';
 import { parentOrgIdOf } from '../helpers/plugin-helpers.js';
 import { newGenerationRun, type GenerationModelRequest, type GenerationRun } from '../services/ai-generation-run.js';
-import { AIEmptyOutputError, getAvailableProviders, generatePluginConfig, streamPluginConfig } from '../services/ai-plugin-generation-service.js';
+import { AIEmptyOutputError, getAvailableProviders, generatePluginConfig, PLUGIN_PROMPT_VERSION, streamPluginConfig } from '../services/ai-plugin-generation-service.js';
 import { findSimilarPlugins } from '../services/similar-plugin-lookup.js';
 
 /**
@@ -100,7 +100,8 @@ function tierOf(req: Request): string | undefined {
  *
  * Each generated draft also carries a single-use `draftId` (api-core
  * `issueAiDraftId`, feature `plugin-generate`, bound to the caller's org + user,
- * ~1 h) that the console sends back with the draft's outcome
+ * ~1 h, and to `PLUGIN_PROMPT_VERSION`, the `prompt_version` its outcome is
+ * counted under) that the console sends back with the draft's outcome
  * (`POST /ask-agent/draft-outcome`).
  *
  * @returns Express Router with AI generation endpoints
@@ -146,7 +147,7 @@ export function createGeneratePluginRoutes(quotaService: QuotaService): Router {
       // The single-use id the console reports this draft's outcome under
       // (POST /ask-agent/draft-outcome); the draft is served without one if it
       // could not be issued.
-      const draftId = await issueAiDraftId({ orgId, userId, feature: 'plugin-generate' });
+      const draftId = await issueAiDraftId({ orgId, userId, feature: 'plugin-generate', promptVersion: PLUGIN_PROMPT_VERSION });
       // The catalog Dockerfile rules the draft breaks (empty when compliant):
       // returned, never accepted silently.
       sendSuccess(res, 200, {
@@ -200,7 +201,7 @@ export function createGeneratePluginRoutes(quotaService: QuotaService): Router {
         // The slot stays kept (it was consumed when the request was sent).
         if (!final) throw new AIEmptyOutputError();
         const usage = await result.usage;
-        const draftId = await issueAiDraftId({ orgId, userId, feature: 'plugin-generate' });
+        const draftId = await issueAiDraftId({ orgId, userId, feature: 'plugin-generate', promptVersion: PLUGIN_PROMPT_VERSION });
         sse.send({
           type: 'done',
           data: { ...final, similarPlugins, usage, servedBy: result.servedBy, promptVersion: result.promptVersion, ...(draftId ? { draftId } : {}) },

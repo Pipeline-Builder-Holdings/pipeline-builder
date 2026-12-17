@@ -14,6 +14,7 @@
  */
 
 export * from './any-fn.js';
+export * from './ask-proposals.js';
 export * from './audit-binding.js';
 export * from './internal-contracts.js';
 export * from './mock-api-core.js';

@@ -111,6 +111,13 @@ export enum ErrorCode {
   /** A proof-of-work answer is missing, malformed, expired, too easy, wrong,
    *  or was already used (anonymous submissions). */
   PROOF_OF_WORK_INVALID = 'PROOF_OF_WORK_INVALID',
+  /** A write claimed to apply an Ask draft (`X-PB-Proposed-By: ask-agent`) without
+   *  a proposal token that verifies for this user, org, route and entity. Nothing
+   *  was written; ask again. */
+  PROPOSAL_UNVERIFIED = 'PROPOSAL_UNVERIFIED',
+  /** A write applied an Ask draft whose proposal token has expired (drafts live
+   *  an hour). Nothing was written; ask again for a fresh draft. */
+  PROPOSAL_EXPIRED = 'PROPOSAL_EXPIRED',
   TEMPLATE_UNKNOWN_PATH = 'TEMPLATE_UNKNOWN_PATH',
   TEMPLATE_CYCLE = 'TEMPLATE_CYCLE',
   TEMPLATE_PARSE_ERROR = 'TEMPLATE_PARSE_ERROR',
@@ -481,6 +488,8 @@ export const ErrorCodeStatus: Record<ErrorCode, number> = {
   [ErrorCode.VALIDATION_ERROR]: 400,
   [ErrorCode.MISSING_REQUIRED_FIELD]: 400,
   [ErrorCode.PROOF_OF_WORK_INVALID]: 400,
+  [ErrorCode.PROPOSAL_UNVERIFIED]: 400,
+  [ErrorCode.PROPOSAL_EXPIRED]: 400,
   [ErrorCode.TEMPLATE_UNKNOWN_PATH]: 400,
   [ErrorCode.TEMPLATE_CYCLE]: 400,
   [ErrorCode.TEMPLATE_PARSE_ERROR]: 400,

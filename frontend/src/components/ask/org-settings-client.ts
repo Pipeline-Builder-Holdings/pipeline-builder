@@ -27,14 +27,7 @@ import {
 } from '@pipeline-builder/api-core/ask-proposals';
 import api from '@/lib/api';
 import type { ProposedByOptions } from '@/lib/api/util';
-
-/**
- * Every write this module makes is an agent draft the user reviewed and
- * clicked Apply on, so the marker is constant rather than a parameter — there
- * is no path through here that is not a proposal commit. `proposal-commit`
- * marks its own writes with the same constant.
- */
-export const PROPOSED_BY_AGENT: ProposedByOptions = { proposedByAgent: true };
+import { ProposalProvenanceError, provenanceRefusal } from './proposal-provenance';
 
 interface SurfaceClient {
   /** Human name, for a partial-failure message. */
@@ -44,10 +37,11 @@ interface SurfaceClient {
   /**
    * Write a partial body, keyed by the API's own field names.
    *
-   * `opts` carries the one thing that is not part of the body: the provenance
-   * marker (rule 6), which every write from here sets because every write from
-   * here IS an agent draft the user applied. It rides the `X-PB-Proposed-By`
-   * header, so it can never be mistaken for one of the reviewed fields.
+   * `opts` carries the one thing that is not part of the body: the draft's
+   * signed provenance (rule 6), which every write from here sends because every
+   * write from here IS an agent draft the user applied. It rides the
+   * `X-PB-Proposed-By` and `X-PB-Proposal-Token` headers, so it can never be
+   * mistaken for one of the reviewed fields.
    */
   apply: (body: Record<string, unknown>, opts: ProposedByOptions) => Promise<void>;
 }
@@ -102,15 +96,22 @@ export interface OrgSettingFailure {
 }
 
 /**
- * Apply the planned requests, one per surface.
+ * Apply the planned requests, one per surface, each with the draft's one
+ * provenance token (it is signed for every surface the draft names, and reused
+ * by a retry).
  *
  * Applied surfaces are reported alongside failed ones rather than unwound:
  * there is no transaction across three services, and silently "rolling back" a
  * setting by writing the old value is another unreviewed write. The caller says
  * plainly which ones landed.
+ *
+ * A refusal of the token itself (expired, unverified) ends the apply at once:
+ * every remaining surface carries the same token and would be refused the same
+ * way. It is thrown as a {@link ProposalProvenanceError} naming what landed.
  */
 export async function applyOrgSettingRequests(
   requests: readonly OrgSettingRequest[],
+  provenance: ProposedByOptions,
 ): Promise<{ applied: OrgSettingSurface[]; failed: OrgSettingFailure[] }> {
   const applied: OrgSettingSurface[] = [];
   const failed: OrgSettingFailure[] = [];
@@ -121,9 +122,14 @@ export async function applyOrgSettingRequests(
       continue;
     }
     try {
-      await client.apply(req.body, PROPOSED_BY_AGENT);
+      await client.apply(req.body, provenance);
       applied.push(req.surface);
     } catch (e) {
+      const refused = provenanceRefusal(e);
+      if (refused) {
+        const prefix = applied.length > 0 ? `Applied ${applied.length} of ${requests.length} settings groups. ` : '';
+        throw new ProposalProvenanceError(refused.reason, applied, prefix);
+      }
       failed.push({ surface: req.surface, label: client.label, message: e instanceof Error ? e.message : String(e) });
     }
   }

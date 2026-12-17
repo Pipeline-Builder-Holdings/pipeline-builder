@@ -143,6 +143,19 @@ const SAMPLE_EXTRA_INPUTS: Readonly<Record<string, ReadonlyArray<Record<string, 
   ],
   // A named report: the definitions read, then its runs.
   list_reports: [{ report: 'row-0' }],
+  // A named report's latest published run (definitions, runs, digest), a run named
+  // by id (the same three), and one named by period label.
+  explain_report_run: [{ report: 'row-0' }, { report: 'row-0', run: 'r1' }, { report: 'row-0', run: 'row-1' }],
+  // An edit of a named report, through every read leg: the definitions alone (a
+  // rename, a pause), the recipients (an add and a remove), the pipelines (a projects
+  // scope), and all three at once.
+  propose_report_edit: [
+    { report: 'row-0', changes: { name: 'Renamed' } },
+    { report: 'row-0', changes: { active: false } },
+    { report: 'row-0', changes: { recipients: { add: ['row-1'], remove: ['row-0'] } } },
+    { report: 'row-0', changes: { scope: { kind: 'projects', names: ['row-1'] } } },
+    { report: 'row-0', changes: { recipients: { add: ['row-2'] }, scope: { kind: 'projects', names: ['row-1'] }, cadence: 'monthly' } },
+  ],
 };
 
 /** A code-built secret: env value by a secret-named key, and inline in free text. */
@@ -252,11 +265,64 @@ function reportRow(i: number, textChars: number, orgId: string): Record<string, 
     verified: true,
     deliverable: true,
     periodLabel: name,
+    // A published run no newer version replaced, so a default run is chosen.
+    status: 'published',
+    supersededBy: null,
     leadNotes: text,
     failureReason: text,
     aiDraft: { text, ...nestedCanary() },
     delivery: { state: 'delivered', notes: [shortText], ...nestedCanary() },
     scope: { kind: 'projects', projects: [name], ...nestedCanary() },
+    // A definition's stored settings, so an edit of it is drafted (and its result
+    // held to every check), with one recipient id no longer on the list.
+    template: 'weekly_delivery',
+    cadence: 'weekly',
+    sections: ['success_rate'],
+    timezone: 'UTC',
+    weekStart: 'monday',
+    isActive: true,
+    autoSend: false,
+    aiProvider: CANARY,
+    recipients: ['r0', 'r-gone'],
+    updatedAt: '2026-01-01T00:00:00.000Z',
+    ...Object.fromEntries(CANARY_FIELDS.map((f) => [f, CANARY])),
+  };
+}
+
+/**
+ * A run digest (reporting's `GET /runs/:id/digest`) for the fixture's first report
+ * and run (`r0`; a named run other than `r0` is then refused as not this report's),
+ * with every section the catalog has, secrets and canaries planted in the fields
+ * the route must never send, so the tool's allowlist is what keeps them out.
+ */
+function runDigest(n: number, textChars: number): Record<string, unknown> {
+  const text = `see password=${SECRET} ${'t'.repeat(textChars)}`;
+  const ids = ['success_rate', 'execution_count', 'dora', 'dora_trend', 'errors', 'duration'];
+  return {
+    runId: 'r0',
+    definitionId: 'r0',
+    periodLabel: 'row-0',
+    version: 1,
+    status: 'published',
+    publishedAt: '2026-01-01T00:00:00.000Z',
+    supersededBy: 'r1',
+    sections: Array.from({ length: Math.max(n, 1) }, (_, i) => ({
+      id: ids[i % ids.length],
+      state: ['ok', 'ok', 'ok', 'locked', 'failed', 'ok'][i % ids.length],
+      requiresFeature: 'advanced_reporting',
+      headline: { label: 'Total', value: i, unit: '%' },
+      change: { absolute: i, percent: i % 2 ? null : i, direction: ['up', 'down', 'flat', 'unknown'][i % 4] },
+      sampleSize: i,
+      sample: ['ok', 'low', 'insufficient'][i % 3],
+      notes: ['low_sample', 'missing_deploy_tag', 'rule_unavailable'],
+      title: text,
+      current: [{ pipelineName: text }],
+      message: text,
+      ...nestedCanary(),
+    })),
+    notes: ['missing_commit_data'],
+    failureReason: text,
+    leadNotes: text,
     ...Object.fromEntries(CANARY_FIELDS.map((f) => [f, CANARY])),
   };
 }
@@ -273,6 +339,7 @@ export function universalReply(n: number, textChars: number, orgId: string = OWN
       ...row(0, textChars, orgId),
       ...Object.fromEntries(LIST_KEYS.map((k) => [k, rows])),
       ...Object.fromEntries(REPORT_LIST_KEYS.map((k) => [k, reportRows])),
+      digest: runDigest(n, textChars),
       pagination: { hasMore: false },
     },
   };
