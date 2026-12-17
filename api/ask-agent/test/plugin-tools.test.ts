@@ -173,6 +173,23 @@ describe('links', () => {
     // The org plugins page seeds its search from ?q=.
     expect(fs.readFileSync(pageFor(LINK.orgPlugin('x'))!, 'utf8')).toMatch(/router\.query\.q/);
   });
+
+  it('a report and a run link open the Reports page\'s stakeholder tab with the keys the page reads (frontend lib/report-links)', () => {
+    const def = '0b6f8e2a-4c1d-4e7a-9b3f-2d5c8a1e6f40';
+    const runId = '1c7a9f3b-5d2e-4f8b-8c4a-3e6d9b2f7a51';
+    const links = fs.readFileSync(path.resolve(__dirname, '../../../frontend/src/lib/report-links.ts'), 'utf8');
+    const key = (name: string) => links.match(new RegExp(`export const ${name} = '([^']+)'`))?.[1];
+    const [definitionKey, runKey] = [key('REPORT_DEFINITION_PARAM'), key('REPORT_RUN_PARAM')];
+    expect([definitionKey, runKey]).toEqual(['definition', 'run']);
+    for (const href of [LINK.reports, LINK.report(def), LINK.reportRun(def, runId)]) {
+      expect(pageFor(href)).toMatch(/reports\.tsx$/);
+      expect(new URL(href, 'https://x').searchParams.get('tab')).toBe('stakeholder');
+    }
+    const report = new URL(LINK.report(def), 'https://x').searchParams;
+    expect([report.get(definitionKey!), report.get(runKey!)]).toEqual([def, null]);
+    const runLink = new URL(LINK.reportRun(def, runId), 'https://x').searchParams;
+    expect([runLink.get(definitionKey!), runLink.get(runKey!)]).toEqual([def, runId]);
+  });
 });
 
 describe('list_plugins', () => {

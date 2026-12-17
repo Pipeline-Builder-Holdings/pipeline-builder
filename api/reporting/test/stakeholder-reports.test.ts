@@ -24,6 +24,8 @@
  */
 
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
+import { ASK_AGENT_PROPOSER, ASK_PROPOSED_BY_HEADER } from '@pipeline-builder/api-core/ask-proposals';
+import { REPORT_TEMPLATES } from '@pipeline-builder/api-core/report-catalog';
 import type { AnyFn } from '@pipeline-builder/api-core/testing';
 import { stubModule } from '@pipeline-builder/api-core/testing';
 import { apiCoreMock } from './helpers/mock-api-core.js';
@@ -141,17 +143,12 @@ jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@p
   renderReportHtml: (input: any) => { renderedWith.push(input); return actualHtml.renderReportHtml(input); },
   reportFileName: actualHtml.reportFileName,
   composeSnapshot: (...a: unknown[]) => mockComposeSnapshot(...a),
-  getReportSection: (id: string) => (['success_rate', 'dora', 'build_success'].includes(id) ? { id } : undefined),
-  getReportTemplate: (t: string) => (t === 'weekly_delivery' ? { sections: ['success_rate'] } : undefined),
   resolvePeriod: () => PERIOD,
   resolvePeriodByLabel: (label: string) => (label === '2026-W37' ? PERIOD : null),
   rejectUnreportablePeriod: () => null,
   // The SCHEDULE, not the period a report covers: the create and update routes derive
   // `next_run_at` from it, and a definition with none never becomes due.
   nextPeriodBoundary: () => new Date('2026-09-28T05:00:00.000Z'),
-  REPORT_CADENCES: ['weekly', 'monthly', 'quarterly'],
-  REPORT_SCOPE_KINDS: ['org', 'projects', 'rollup'],
-  REPORT_TEMPLATES: ['weekly_delivery', 'monthly_health', 'quarterly_review'],
   MAX_SHARE_LINK_TTL_DAYS: 180,
   DEFAULT_SHARE_LINK_TTL_DAYS: 30,
 }));
@@ -352,10 +349,39 @@ describe('stakeholder report routes', () => {
       expect(store.updateDefinition).toHaveBeenCalledWith('acme', 'def-1', expect.objectContaining({ aiProvider: null }), 'user-lead');
     });
 
-    it('falls back to the template’s own section list', async () => {
+    it('falls back to the template’s own section list, from the report catalog', async () => {
       store.createDefinition.mockResolvedValue(definition());
       await call('/definitions', 'post', { body });
-      expect(store.createDefinition.mock.calls[0][0].sections).toEqual(['success_rate']);
+      expect(store.createDefinition.mock.calls[0][0].sections).toEqual([...REPORT_TEMPLATES.weekly_delivery.sections]);
+    });
+
+    /**
+     * Ask drafts a report and the user's own session commits it through THIS route,
+     * so the audit event must say an AI drafted it — and only the exact marker counts.
+     */
+    describe('ask-agent provenance', () => {
+      const created = () => mockRecordAudit.mock.calls.find((c) => c[0].action === 'reporting.report.definition.create')?.[0].details;
+
+      it('gates the create route with `proposable`, ahead of the handler', () => {
+        const names = layers('/definitions', 'post').map((l: any) => l.handle.name);
+        expect(names).toContain('proposable');
+        expect(names.indexOf('proposable')).toBeLessThan(names.length - 1);
+      });
+
+      it('records proposedBy when the request carries the marker', async () => {
+        store.createDefinition.mockResolvedValue(definition());
+        await call('/definitions', 'post', { body, headers: { [ASK_PROPOSED_BY_HEADER]: ASK_AGENT_PROPOSER } });
+        expect(created()).toMatchObject({ name: 'Weekly delivery', template: 'weekly_delivery', proposedBy: ASK_AGENT_PROPOSER });
+      });
+
+      it('records no proposer for an ordinary create, nor for a forged one', async () => {
+        store.createDefinition.mockResolvedValue(definition());
+        await call('/definitions', 'post', { body });
+        expect(created()).not.toHaveProperty('proposedBy');
+        mockRecordAudit.mockClear();
+        await call('/definitions', 'post', { body, headers: { [ASK_PROPOSED_BY_HEADER]: 'the-lead' } });
+        expect(created()).not.toHaveProperty('proposedBy');
+      });
     });
 
     /**
@@ -383,17 +409,6 @@ describe('stakeholder report routes', () => {
       expect(audit().action).toBe('reporting.report.definition.create');
       expect(audit().details.recipients).toBe(2);
       expect(JSON.stringify(audit().details)).not.toContain('@');
-    });
-
-    /**
-     * A template in the catalog whose spec cannot be resolved: the enum admits it,
-     * so the only thing standing between that and a report with no sections is
-     * this check. It fails the save rather than storing an empty report.
-     */
-    it('refuses a template whose section list cannot be resolved', async () => {
-      await call('/definitions', 'post', { body: { ...body, template: 'quarterly_review' } });
-      expect(mockSendBadRequest.mock.calls[0][1]).toContain('Unknown report template');
-      expect(store.createDefinition).not.toHaveBeenCalled();
     });
 
     it('rejects an unknown section id', async () => {
@@ -480,7 +495,7 @@ describe('stakeholder report routes', () => {
       store.requireDefinition.mockResolvedValue(definition());
       store.updateDefinition.mockResolvedValue(definition({ template: 'weekly_delivery' }));
       await call('/definitions/:id', 'put', { params: { id: 'def-1' }, body: { template: 'weekly_delivery' } });
-      expect(store.updateDefinition.mock.calls[0][2]).toMatchObject({ sections: ['success_rate'] });
+      expect(store.updateDefinition.mock.calls[0][2]).toMatchObject({ sections: [...REPORT_TEMPLATES.weekly_delivery.sections] });
     });
 
     it('an explicit section list survives a template change', async () => {

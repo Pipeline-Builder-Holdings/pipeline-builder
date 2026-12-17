@@ -27,39 +27,20 @@
  * lock-step, name for name).
  */
 
-import type { WeekStart } from '@pipeline-builder/api-core';
+// The closed vocabularies (cadence, template, scope kind, run status, pause reason,
+// week start) are api-core's report catalog: one list the reporting route, this
+// schema, the Reports page and Ask all read.
+import type {
+  ReportCadence,
+  ReportPauseReason,
+  ReportRunStatus,
+  ReportScopeKind,
+  ReportTemplateId,
+  WeekStart,
+} from '@pipeline-builder/api-core';
 import { sql } from 'drizzle-orm';
 import { boolean, index, integer, pgTable, text, timestamp, uniqueIndex, varchar } from 'drizzle-orm/pg-core';
 import { jsonb } from './jsonb.js';
-
-/** How often a definition produces a report. */
-export const REPORT_CADENCES = ['weekly', 'monthly', 'quarterly'] as const;
-export type ReportCadence = (typeof REPORT_CADENCES)[number];
-
-/** The manager-facing templates. Each is a fixed list of section ids. */
-export const REPORT_TEMPLATES = ['weekly_delivery', 'monthly_health', 'quarterly_review'] as const;
-export type ReportTemplate = (typeof REPORT_TEMPLATES)[number];
-
-/**
- * A run's lifecycle. `drafting` → `ready_for_review` → `published`, with `failed`
- * as a terminal side branch. Nothing reaches a manager before `published`, which
- * is what makes the lead's approval the gate.
- */
-export const REPORT_RUN_STATUSES = ['drafting', 'ready_for_review', 'published', 'failed'] as const;
-export type ReportRunStatus = (typeof REPORT_RUN_STATUSES)[number];
-
-/**
- * Why a definition stopped running. Recorded rather than inferred, because the
- * three causes need different fixes and the lead sees this string: the add-on
- * lapsed, the owner was deactivated, or the owner lost the permission that let
- * them author it.
- */
-export const REPORT_PAUSE_REASONS = ['entitlement', 'owner_inactive', 'permission_lost'] as const;
-export type ReportPauseReason = (typeof REPORT_PAUSE_REASONS)[number];
-
-/** What a definition reports on. */
-export const REPORT_SCOPE_KINDS = ['org', 'projects', 'rollup'] as const;
-export type ReportScopeKind = (typeof REPORT_SCOPE_KINDS)[number];
 
 /** The `scope` JSON: which pipelines a run covers. */
 export interface ReportScope {
@@ -84,7 +65,7 @@ export const reportDefinition = pgTable('report_definitions', {
    */
   ownerId: text('owner_id').notNull(),
   name: varchar('name', { length: 200 }).notNull(),
-  template: varchar('template', { length: 40 }).$type<ReportTemplate>().notNull(),
+  template: varchar('template', { length: 40 }).$type<ReportTemplateId>().notNull(),
   /** Section ids, resolved through the section registry at run time. */
   sections: jsonb('sections').$type<string[]>().default([]).notNull(),
   cadence: varchar('cadence', { length: 20 }).$type<ReportCadence>().notNull(),

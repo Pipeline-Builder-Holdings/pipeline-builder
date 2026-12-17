@@ -129,6 +129,19 @@ const SAMPLE_EXTRA_INPUTS: Readonly<Record<string, ReadonlyArray<Record<string, 
   inspect_pipeline_step: [{ pipelineId: 'p1', step: 'synth' }, { pipelineId: 'p1', step: 'Build/row-1' }],
   // The "plan" topic: the plan catalog plus billing's plan preview (billing on, known, for FULL_PROFILE).
   explain_capability: [{ topic: 'Enterprise plan' }],
+  // Every read leg: named recipients (a draft that resolves them), a
+  // projects scope (the pipeline read; the fixture's pipelines name no project,
+  // so it is refused), both at once (all three reads), a rollup, and a name an
+  // existing report has.
+  propose_report: [
+    { recipients: ['row-0'] },
+    { scope: { kind: 'projects', names: ['row-0'] } },
+    { recipients: ['row-0'], scope: { kind: 'projects', names: ['row-0'] } },
+    { scope: { kind: 'rollup' } },
+    { name: 'row-0' },
+  ],
+  // A named report: the definitions read, then its runs.
+  list_reports: [{ report: 'row-0' }],
 };
 
 /** A code-built secret: env value by a secret-named key, and inline in free text. */
@@ -154,6 +167,16 @@ const LIST_KEYS = [
   'exemptions', 'events', 'entries', 'items', 'releases', 'versions', 'results', 'rows', 'groups', 'categories', 'violations',
   'changeRequests', 'publishRequests', 'publications', 'eligible', 'audit', 'logs', 'usage',
 ];
+/**
+ * The stakeholder-report reads' list keys. Their rows are a compact
+ * {@link reportRow}, at most {@link REPORT_LIST_ROWS} of them even in the large
+ * fixture: their tools return no free text but a name and cap at 50 reports and
+ * 12 runs, so that many rows already overflow every cap — and the large reply
+ * (which inspect_pipeline returns whole) sits within a few hundred kilobytes of
+ * a string's size limit, so full-size rows here would break it.
+ */
+const REPORT_LIST_KEYS = ['definitions', 'recipients', 'runs'];
+const REPORT_LIST_ROWS = 55;
 
 /**
  * One row in every shape a tool might read, with secrets and canaries planted —
@@ -214,12 +237,44 @@ function row(i: number, textChars: number, orgId: string = OWN_ORG): Record<stri
 }
 
 /**
+ * A stakeholder report row (a definition, a recipient or a run), secrets and
+ * canaries planted at the top and in each nested object: a confirmed recipient's
+ * display name, a definition's scope, a run's notes, AI draft and delivery.
+ */
+function reportRow(i: number, orgId: string): Record<string, unknown> {
+  const shortText = `see password=${SECRET}`;
+  const name = orgId === OWN_ORG ? `row-${i}` : `${FOREIGN_CANARY}-${i}`;
+  return {
+    id: `r${i}`,
+    name,
+    orgId,
+    displayName: name,
+    verified: true,
+    periodLabel: name,
+    leadNotes: shortText,
+    failureReason: shortText,
+    aiDraft: { text: shortText, ...nestedCanary() },
+    delivery: { state: 'delivered', notes: [shortText], ...nestedCanary() },
+    scope: { kind: 'projects', projects: [name], ...nestedCanary() },
+    ...Object.fromEntries(CANARY_FIELDS.map((f) => [f, CANARY])),
+  };
+}
+
+/**
  * A reply every read can parse: a row at the top, and `n` rows under every list
  * key — all belonging to `orgId` (the caller's org unless told otherwise).
  */
 export function universalReply(n: number, textChars: number, orgId: string = OWN_ORG): unknown {
   const rows = Array.from({ length: n }, (_, i) => row(i, textChars, orgId));
-  return { data: { ...row(0, textChars, orgId), ...Object.fromEntries(LIST_KEYS.map((k) => [k, rows])), pagination: { hasMore: false } } };
+  const reportRows = Array.from({ length: Math.min(n, REPORT_LIST_ROWS) }, (_, i) => reportRow(i, orgId));
+  return {
+    data: {
+      ...row(0, textChars, orgId),
+      ...Object.fromEntries(LIST_KEYS.map((k) => [k, rows])),
+      ...Object.fromEntries(REPORT_LIST_KEYS.map((k) => [k, reportRows])),
+      pagination: { hasMore: false },
+    },
+  };
 }
 
 type Json = Record<string, unknown>;

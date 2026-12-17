@@ -25,7 +25,7 @@
  */
 
 import { writeFileSync } from 'node:fs';
-import { WEEK_STARTS } from '@pipeline-builder/api-core';
+import { REPORT_CADENCES, REPORT_SCOPE_KINDS, REPORT_TEMPLATE_IDS, REPORT_TEMPLATES, WEEK_STARTS, type ReportTemplateId } from '@pipeline-builder/api-core';
 import { Command, Option } from 'commander';
 import pico from 'picocolors';
 import type { ApiClient } from '../utils/api-client.js';
@@ -35,18 +35,8 @@ import { printInfo, printKeyValue, printSection, printSuccess, printWarning } fr
 
 const { bold, dim, green, yellow } = pico;
 
-/** The choices the API accepts (pipeline-data's REPORT_TEMPLATES / REPORT_CADENCES / REPORT_SCOPE_KINDS; test/report.test.ts keeps them equal). */
-export const REPORT_TEMPLATE_CHOICES = ['weekly_delivery', 'monthly_health', 'quarterly_review'] as const;
-export const REPORT_CADENCE_CHOICES = ['weekly', 'monthly', 'quarterly'] as const;
-export const REPORT_SCOPE_CHOICES = ['org', 'projects', 'rollup'] as const;
 /** A share link's lifetime bound in days (pipeline-data MAX_SHARE_LINK_TTL_DAYS). */
 export const SHARE_LINK_MAX_DAYS = 180;
-/** Each template's natural cadence: the default when `--cadence` is not given. */
-const TEMPLATE_CADENCE: Record<(typeof REPORT_TEMPLATE_CHOICES)[number], (typeof REPORT_CADENCE_CHOICES)[number]> = {
-  weekly_delivery: 'weekly',
-  monthly_health: 'monthly',
-  quarterly_review: 'quarterly',
-};
 
 /** The API shape the CLI reads. Narrowed to what it prints. */
 interface ReportDefinition {
@@ -225,11 +215,11 @@ export function report(program: Command): void {
     .command('create')
     .description('Save a new scheduled report. The creator owns it; a scheduled run is authorized as the owner.')
     .requiredOption('-n, --name <name>', 'Report name, as its recipients will see it')
-    .addOption(new Option('-t, --template <template>', 'The report template').choices(REPORT_TEMPLATE_CHOICES).default('weekly_delivery'))
-    .addOption(new Option('--cadence <cadence>', 'How often it runs (default: the template\'s own — weekly, monthly or quarterly)').choices(REPORT_CADENCE_CHOICES))
+    .addOption(new Option('-t, --template <template>', 'The report template').choices(REPORT_TEMPLATE_IDS).default('weekly_delivery'))
+    .addOption(new Option('--cadence <cadence>', 'How often it runs (default: the template\'s own — weekly, monthly or quarterly)').choices(REPORT_CADENCES))
     .option('-z, --timezone <tz>', 'IANA timezone the period is cut in (defaults to the server\'s report default)')
     .addOption(new Option('--week-start <day>', 'The first day of a weekly period').choices(WEEK_STARTS))
-    .addOption(new Option('--scope <kind>', 'What the report covers').choices(REPORT_SCOPE_CHOICES).default('org'))
+    .addOption(new Option('--scope <kind>', 'What the report covers').choices(REPORT_SCOPE_KINDS).default('org'))
     .option('--projects <names>', 'Comma-separated project names (with --scope projects)')
     .option('--recipients <ids>', 'Comma-separated recipient IDs from the org\'s distribution list (`report recipients`)')
     .option('--auto-send', 'Publish without review. Off by default — the review step is where the context goes.')))
@@ -238,11 +228,11 @@ export function report(program: Command): void {
       if (options.scope === 'projects' && projects.length === 0) {
         throw new Error('--scope projects needs --projects with at least one project name');
       }
-      const template = options.template as (typeof REPORT_TEMPLATE_CHOICES)[number];
+      const template = options.template as ReportTemplateId;
       const body: Record<string, unknown> = {
         name: options.name,
         template,
-        cadence: options.cadence ?? TEMPLATE_CADENCE[template],
+        cadence: options.cadence ?? REPORT_TEMPLATES[template].cadence,
         scope: options.scope === 'projects' ? { kind: 'projects', projects } : { kind: options.scope },
         recipients: splitList(options.recipients),
         autoSend: options.autoSend === true,

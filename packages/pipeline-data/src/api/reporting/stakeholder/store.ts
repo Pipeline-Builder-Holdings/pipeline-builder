@@ -28,19 +28,25 @@
  */
 
 import { randomUUID, randomBytes } from 'node:crypto';
-import { NotFoundError, ConflictError, ErrorCode, hashToken, type WeekStart } from '@pipeline-builder/api-core';
+import {
+  NotFoundError,
+  ConflictError,
+  ErrorCode,
+  hashToken,
+  type ReportCadence,
+  type ReportPauseReason,
+  type ReportRunStatus,
+  type ReportTemplateId,
+  type WeekStart,
+} from '@pipeline-builder/api-core';
 import { and, asc, desc, eq, gt, inArray, isNull, lt, lte, sql, type SQL } from 'drizzle-orm';
 import { schema } from '../../../database/drizzle-schema.js';
 import type {
-  ReportCadence,
   ReportDefinition,
-  ReportPauseReason,
   ReportRecipient,
   ReportRun,
-  ReportRunStatus,
   ReportScope,
   ReportShareLink,
-  ReportTemplate,
 } from '../../../database/schema/reporting-stakeholder.js';
 import { runWithTenantContext, withTenantTx } from '../../../database/tenancy.js';
 import { softDeleteRetentionMs } from '../../crud-service.js';
@@ -109,7 +115,7 @@ export function mintReportToken(): { token: string; tokenHash: string } {
 export interface CreateDefinitionInput {
   orgId: string;
   name: string;
-  template: ReportTemplate;
+  template: ReportTemplateId;
   sections: string[];
   cadence: ReportCadence;
   timezone: string;
@@ -127,7 +133,7 @@ export interface CreateDefinitionInput {
 /** The mutable half of a definition. */
 export interface UpdateDefinitionInput {
   name?: string;
-  template?: ReportTemplate;
+  template?: ReportTemplateId;
   sections?: string[];
   cadence?: ReportCadence;
   timezone?: string;

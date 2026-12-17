@@ -95,6 +95,12 @@ export const LINK = {
   connectors: '/dashboard/runners',
   alerts: '/dashboard/observability/alerts',
   roles: '/dashboard/members?tab=roles',
+  /** The Reports page's stakeholder tab (the org's report definitions). */
+  reports: '/dashboard/reports?tab=stakeholder',
+  /** One stakeholder report, opened on the Reports page. */
+  report: (definitionId: string): string => `/dashboard/reports?tab=stakeholder&definition=${enc(definitionId)}`,
+  /** One run of a report: its review screen, where the PDF and Share link buttons are. */
+  reportRun: (definitionId: string, runId: string): string => `/dashboard/reports?tab=stakeholder&definition=${enc(definitionId)}&run=${enc(runId)}`,
 } as const;
 
 // -----------------------------------------------------------------------------

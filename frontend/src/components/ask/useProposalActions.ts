@@ -85,8 +85,8 @@ export function useProposalActions({ messages, setMessages, can, isReadOnly, dra
     committing.current.add(p);
     patch({ status: 'creating', error: undefined });
     try {
-      await runCommit(p, { skipSurfaces: alreadyApplied });
-      patch({ status: 'created' });
+      const outcome = await runCommit(p, { skipSurfaces: alreadyApplied });
+      patch({ status: 'created', ...(outcome.href ? { createdHref: outcome.href } : {}) });
       // Credited only while the draft is still on screen: a conversation
       // cleared under the write already reported it discarded.
       if (messagesRef.current[index]?.proposals?.some((e) => e.proposal === p)) draftOutcomes.accepted(entry.draftId);

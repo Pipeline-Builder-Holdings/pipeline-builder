@@ -22,6 +22,7 @@ import { pipelineTemplatesApi } from '@/lib/api/domains/pipeline-templates';
 import { pipelinesApi } from '@/lib/api/domains/pipelines';
 import { pluginsApi } from '@/lib/api/domains/plugins';
 import { reportingApi } from '@/lib/api/domains/reporting';
+import { stakeholderReportsApi } from '@/lib/api/domains/stakeholder-reports';
 import { at } from './helpers/at';
 
 type Call = { path: string; init?: RequestInit };
@@ -53,6 +54,7 @@ const WRITES: Array<{ name: string; call: (api: any, opts?: unknown) => Promise<
   { name: 'createPipelineTemplate', call: (a, o) => a.templates.createPipelineTemplate({ name: 't', props: {} }, o) },
   { name: 'updatePipelineTemplate', call: (a, o) => a.templates.updatePipelineTemplate('t1', { name: 't2' }, o) },
   { name: 'putReportingSettings', call: (a, o) => a.reporting.putReportingSettings({ incidentWindowHours: 48 }, o) },
+  { name: 'createReportDefinition', call: (a, o) => a.stakeholder.createReportDefinition({ name: 'r', template: 'weekly_delivery', cadence: 'weekly', scope: { kind: 'org' } }, o) },
   { name: 'updateComplianceNotificationPreference', call: (a, o) => a.compliance.updateComplianceNotificationPreference({ emailEnabled: true }, o) },
 ];
 
@@ -63,6 +65,7 @@ function apis(core: ApiCore) {
     templates: pipelineTemplatesApi(core),
     reporting: reportingApi(core),
     compliance: complianceApi(core),
+    stakeholder: stakeholderReportsApi(core),
   };
 }
 

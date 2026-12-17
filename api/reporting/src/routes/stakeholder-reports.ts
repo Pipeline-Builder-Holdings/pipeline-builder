@@ -33,6 +33,7 @@
 import {
   AI_PROVIDER_NAMES,
   ErrorCode,
+  REPORT_TEMPLATES,
   WEEK_STARTS,
   actorId,
   audited,
@@ -49,27 +50,23 @@ import {
   validateBody,
   parseReportTimezone,
   parseWeekStart,
+  proposable,
+  reportDefinitionBody,
   userHasPermission,
+  withProposalProvenance,
   type Permission,
 } from '@pipeline-builder/api-core';
 import { rateLimitByOrg, withRoute } from '@pipeline-builder/api-server';
 import {
   stakeholderReportStore,
-  getReportTemplate,
-  getReportSection,
-  REPORT_CADENCES,
-  REPORT_SCOPE_KINDS,
-  REPORT_TEMPLATES,
   MAX_SHARE_LINK_TTL_DAYS,
   DEFAULT_SHARE_LINK_TTL_DAYS,
   renderReportHtml,
   reportFileName,
-  type ReportCadence,
   type ReportDefinition,
   type ReportRecipient,
   type ReportRun,
   type ReportShareLink,
-  type ReportTemplate,
 } from '@pipeline-builder/pipeline-data';
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
@@ -101,45 +98,17 @@ const OWNER_PERMISSION_REFUSALS = {
 /** The redeliver refusal while another attempt holds the run's delivery. */
 const STILL_DELIVERING = 'This report is still being delivered — check back in a few minutes';
 
-/** Section ids a definition may carry. Checked against the live registry. */
-const sectionIdSchema = z.string().min(1).max(64).refine((id) => getReportSection(id) !== undefined, {
-  message: 'Unknown report section',
-});
-
-const scopeSchema = z.object({
-  kind: z.enum(REPORT_SCOPE_KINDS),
-  projects: z.array(z.string().min(1).max(200)).max(50).optional(),
-}).strict().superRefine((scope, ctx) => {
-  if (scope.kind === 'projects' && (!scope.projects || scope.projects.length === 0)) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'scope.kind "projects" needs at least one project' });
-  }
-});
-
-const definitionBody = z.object({
-  name: z.string().trim().min(1).max(200),
-  template: z.enum(REPORT_TEMPLATES),
-  /** Omitted ⇒ the template's own section list. */
-  sections: z.array(sectionIdSchema).min(1).max(24).optional(),
-  cadence: z.enum(REPORT_CADENCES),
-  timezone: z.string().min(1).max(64).optional(),
-  weekStart: z.enum(WEEK_STARTS).optional(),
-  scope: scopeSchema,
-  recipients: z.array(z.string().min(1).max(255)).max(50).optional(),
-  autoSend: z.boolean().optional(),
-  /**
-   * The saved org-key provider a scheduled run's AI draft uses (its catalog default
-   * model); null or omitted → no scheduled draft. Checked against the org's saved
-   * keys on create and update ({@link aiProviderProblem}).
-   */
-  aiProvider: z.string().trim().min(1).max(64).nullable().optional(),
-}).strict();
-
 /** `POST /runs/:id/summary`: the provider is always named; nothing picks one. */
 const summaryBody = z.object({
   provider: z.string().trim().min(1).max(64),
 }).strict();
 
-const definitionPatch = definitionBody.partial().extend({
+/**
+ * The create body is api-core's `reportDefinitionBody` (built from the report
+ * catalog), so what Ask drafts and what this route accepts are one schema. An update
+ * is the partial of it, plus pausing and resuming.
+ */
+const definitionPatch = reportDefinitionBody.partial().extend({
   isActive: z.boolean().optional(),
 }).strict();
 
@@ -298,8 +267,10 @@ export function createStakeholderReportRoutes(): Router {
     return sendSuccess(res, 200, { definitions: definitions.map(definitionView) });
   }));
 
-  router.post('/definitions', requirePermission('reports:write'), audited('reporting.report.definition.create'), withRoute(async ({ req, res, ctx, orgId, userId }) => {
-    const validation = validateBody(req, definitionBody);
+  // `proposable`: Ask's `propose_report` card commits through this route in the user's
+  // own session, and the audit event says so (below).
+  router.post('/definitions', requirePermission('reports:write'), audited('reporting.report.definition.create'), proposable, withRoute(async ({ req, res, ctx, orgId, userId }) => {
+    const validation = validateBody(req, reportDefinitionBody);
     if (!validation.ok) return sendBadRequest(res, validation.error, ErrorCode.VALIDATION_ERROR);
     const body = validation.value;
 
@@ -317,10 +288,7 @@ export function createStakeholderReportRoutes(): Router {
     const weekStart = parseWeekStart({ weekStart: body.weekStart ?? policy.defaultWeekStart ?? undefined });
     if (typeof weekStart !== 'string') return sendBadRequest(res, weekStart.error, ErrorCode.VALIDATION_ERROR);
 
-    const sections = body.sections ?? getReportTemplate(body.template)?.sections;
-    if (!sections || sections.length === 0) {
-      return sendBadRequest(res, `Unknown report template "${body.template}"`, ErrorCode.VALIDATION_ERROR);
-    }
+    const sections = body.sections ?? REPORT_TEMPLATES[body.template].sections;
     const rollupRefused = refuseUnauthorizedRollup(req, body.scope.kind);
     if (rollupRefused) return sendPermissionRefusal(res, rollupRefused);
     const autoSendRefused = refuseUnauthorizedAutoSend(req, body.autoSend === true);
@@ -335,9 +303,9 @@ export function createStakeholderReportRoutes(): Router {
     const definition = await stakeholderReportStore.createDefinition({
       orgId,
       name: body.name,
-      template: body.template as ReportTemplate,
+      template: body.template,
       sections: [...sections],
-      cadence: body.cadence as ReportCadence,
+      cadence: body.cadence,
       timezone: tz,
       weekStart,
       scope: body.scope,
@@ -362,14 +330,14 @@ export function createStakeholderReportRoutes(): Router {
       orgId,
       targetType: 'report-definition',
       targetId: definition.id,
-      details: {
+      details: withProposalProvenance(req.headers, {
         name: definition.name,
         template: definition.template,
         cadence: definition.cadence,
         sections: definition.sections.length,
         autoSend: definition.autoSend,
         recipients: definition.recipients.length,
-      },
+      }),
     });
     return sendSuccess(res, 201, { definition: definitionView(definition) });
   }));
@@ -427,7 +395,7 @@ export function createStakeholderReportRoutes(): Router {
       // Changing the template resets the section list unless the caller named one
       // — otherwise a "monthly health" report would keep the weekly sections and
       // the template name would be a lie.
-      patch.sections = [...(body.sections ?? getReportTemplate(body.template)?.sections ?? [])];
+      patch.sections = [...(body.sections ?? REPORT_TEMPLATES[body.template].sections)];
     } else if (body.sections !== undefined) {
       patch.sections = [...body.sections];
     }

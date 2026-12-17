@@ -12,6 +12,7 @@ import { describe, it, expect } from '@jest/globals';
 
 import {
   ASK_AGENT_PROPOSER,
+  ASK_PROPOSAL_PERMISSION,
   ASK_PROPOSED_BY_HEADER,
   ORG_SETTING_PROPOSAL_ALLOWLIST,
   ORG_SETTING_PROPOSAL_EXCLUSIONS,
@@ -28,7 +29,21 @@ import {
   withProposalProvenance,
   type OrgSettingKey,
 } from '../src/types/ask-proposals.js';
+import { isValidPermission } from '../src/types/permissions.js';
 import { PLUGIN_SECURITY_DIGEST_MODES } from '../src/types/wire-vocabulary.js';
+
+describe('ASK_PROPOSAL_PERMISSION', () => {
+  it('names a real permission (or null, for the per-setting org-settings rule) for every proposal kind', () => {
+    for (const [kind, perm] of Object.entries(ASK_PROPOSAL_PERMISSION)) {
+      expect([kind, perm === null || isValidPermission(perm)]).toEqual([kind, true]);
+    }
+    expect(Object.entries(ASK_PROPOSAL_PERMISSION).filter(([, p]) => p === null).map(([k]) => k)).toEqual(['org-settings-edit']);
+  });
+
+  it('a report draft is committed with reports:write', () => {
+    expect(ASK_PROPOSAL_PERMISSION.report).toBe('reports:write');
+  });
+});
 
 describe('audit provenance', () => {
   it('stamps proposedBy onto arbitrary details', () => {

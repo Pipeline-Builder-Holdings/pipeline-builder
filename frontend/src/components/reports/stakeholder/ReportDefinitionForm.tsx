@@ -1,7 +1,10 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { WeekStart } from '@pipeline-builder/api-core';
+import {
+  REPORT_CADENCES, REPORT_CADENCE_LABELS, REPORT_SCOPE_KINDS, REPORT_SCOPE_KIND_LABELS, REPORT_SECTIONS, REPORT_TEMPLATES, REPORT_TEMPLATE_IDS, WEEK_STARTS, WEEK_START_LABELS,
+  isValidTimezone, type ReportCadence, type ReportScopeKind, type ReportTemplateId, type WeekStart,
+} from '@pipeline-builder/api-core/report-catalog';
 import { useState } from 'react';
 import Link from 'next/link';
 import { Button } from '@/components/ui/Button';
@@ -17,38 +20,14 @@ import { AI_PROVIDER_NAMES } from '@/lib/ai-constants';
 import { orgSettingsHref } from '@/lib/org-settings-sections';
 import api from '@/lib/api';
 import type {
-  ReportCadence,
   ReportDefinition,
   ReportDefinitionInput,
   ReportRecipient,
-  ReportTemplate,
 } from '@/lib/api/domains/stakeholder-reports';
 
-/** The three templates, with what each is FOR rather than what it contains, in menu order. */
-const TEMPLATES = {
-  weekly_delivery: {
-    label: 'Weekly delivery',
-    cadence: 'weekly',
-    blurb: 'What shipped and what broke, for a manager who wants one screen on Monday.',
-  },
-  monthly_health: {
-    label: 'Monthly health',
-    cadence: 'monthly',
-    blurb: 'Delivery plus reliability and plugin health, with the month-over-month move.',
-  },
-  quarterly_review: {
-    label: 'Quarterly review',
-    cadence: 'quarterly',
-    blurb: 'The full picture for a review conversation, including trends.',
-  },
-} as const satisfies Record<ReportTemplate, { label: string; cadence: ReportCadence; blurb: string }>;
-
-/** The cadences, in menu order. */
-const CADENCE_LABELS = {
-  weekly: 'Weekly',
-  monthly: 'Monthly',
-  quarterly: 'Quarterly',
-} as const satisfies Record<ReportCadence, string>;
+// Templates (label, what each is FOR, its cadence and default sections),
+// cadences and week starts all come from the shared report catalog: the list the
+// reporting route validates with and the Ask agent drafts from.
 
 /**
  * A short, honest timezone list plus whatever the browser is set to.
@@ -66,7 +45,9 @@ function timezoneOptions(...lead: (string | undefined)[]): string[] {
     'Europe/London', 'Europe/Berlin', 'Europe/Madrid', 'Asia/Kolkata', 'Asia/Singapore',
     'Asia/Tokyo', 'Australia/Sydney',
   ];
-  return [...new Set([...lead, local, ...common].filter((z): z is string => !!z))];
+  // The server's own timezone rule: a zone it would refuse (a stale org default,
+  // an odd browser value) is never offered.
+  return [...new Set([...lead, local, ...common].filter((z): z is string => !!z && isValidTimezone(z)))];
 }
 
 /** Why an address would be skipped, in words a lead can act on, per stored `blockedReason`. */
@@ -122,14 +103,17 @@ export function ReportDefinitionForm({
 }: ReportDefinitionFormProps) {
   const form = useFormState();
   const [name, setName] = useState(definition?.name ?? '');
-  const [template, setTemplate] = useState<ReportTemplate>(definition?.template ?? 'weekly_delivery');
+  const [template, setTemplate] = useState<ReportTemplateId>(definition?.template ?? REPORT_TEMPLATE_IDS[0]);
   const [cadence, setCadence] = useState<ReportCadence>(definition?.cadence ?? 'weekly');
-  const orgWeekStart = orgDefaults?.weekStart === 'sunday' || orgDefaults?.weekStart === 'monday' ? orgDefaults.weekStart : undefined;
+  const orgWeekStart = WEEK_STARTS.find((w) => w === orgDefaults?.weekStart);
+  const orgZone = orgDefaults?.timezone?.trim();
+  const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const [timezone, setTimezone] = useState(
-    definition?.timezone ?? (orgDefaults?.timezone?.trim() || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'),
+    definition?.timezone
+      ?? (orgZone && isValidTimezone(orgZone) ? orgZone : browserZone && isValidTimezone(browserZone) ? browserZone : 'UTC'),
   );
   const [weekStart, setWeekStart] = useState<WeekStart>(definition?.weekStart ?? orgWeekStart ?? 'monday');
-  const [scopeKind, setScopeKind] = useState<'org' | 'projects' | 'rollup'>(definition?.scope.kind ?? 'org');
+  const [scopeKind, setScopeKind] = useState<ReportScopeKind>(definition?.scope.kind ?? 'org');
   const [projects, setProjects] = useState((definition?.scope.projects ?? []).join(', '));
   const [autoSend, setAutoSend] = useState(definition?.autoSend ?? false);
   const [selected, setSelected] = useState<string[]>(definition?.recipients ?? []);
@@ -146,9 +130,9 @@ export function ReportDefinitionForm({
   const [zones] = useState(() => timezoneOptions(timezone));
 
   /** Picking a template moves the cadence with it — that is what the template means. */
-  const pickTemplate = (id: ReportTemplate) => {
+  const pickTemplate = (id: ReportTemplateId) => {
     setTemplate(id);
-    setCadence(TEMPLATES[id].cadence);
+    setCadence(REPORT_TEMPLATES[id].cadence);
   };
 
   const toggleRecipient = (id: string) => {
@@ -196,16 +180,26 @@ export function ReportDefinitionForm({
           <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={200} required placeholder="Platform team — weekly delivery" />
         </FormField>
 
-        <FormField label="Template" hint={TEMPLATES[template].blurb}>
-          <Select value={template} onChange={(e) => pickTemplate(e.target.value as ReportTemplate)}>
-            {(Object.keys(TEMPLATES) as ReportTemplate[]).map((id) => <option key={id} value={id}>{TEMPLATES[id].label}</option>)}
+        <FormField label="Template" hint={REPORT_TEMPLATES[template].description}>
+          <Select value={template} onChange={(e) => pickTemplate(e.target.value as ReportTemplateId)}>
+            {REPORT_TEMPLATE_IDS.map((id) => <option key={id} value={id}>{REPORT_TEMPLATES[id].label}</option>)}
           </Select>
         </FormField>
+        {/* What the template puts in front of a manager, in reading order. None is
+            marked locked: this form is only reachable with the Stakeholder Reports
+            add-on, which covers the gated sections inside a report (the catalog's
+            REPORT_FEATURE_SUBSTITUTES). */}
+        <div className="text-xs text-fg-muted">
+          <p>Sections in this template:</p>
+          <ul className="mt-0.5 list-disc pl-5" data-testid="report-template-sections">
+            {REPORT_TEMPLATES[template].sections.map((id) => <li key={id}>{REPORT_SECTIONS[id].label}</li>)}
+          </ul>
+        </div>
 
         <div className="grid gap-4 sm:grid-cols-2">
           <FormField label="Cadence">
             <Select value={cadence} onChange={(e) => setCadence(e.target.value as ReportCadence)}>
-              {(Object.keys(CADENCE_LABELS) as ReportCadence[]).map((c) => <option key={c} value={c}>{CADENCE_LABELS[c]}</option>)}
+              {REPORT_CADENCES.map((c) => <option key={c} value={c}>{REPORT_CADENCE_LABELS[c]}</option>)}
             </Select>
           </FormField>
           <FormField
@@ -221,8 +215,7 @@ export function ReportDefinitionForm({
         {cadence === 'weekly' && (
           <FormField label="Week starts on">
             <Select value={weekStart} onChange={(e) => setWeekStart(e.target.value as WeekStart)}>
-              <option value="monday">Monday</option>
-              <option value="sunday">Sunday</option>
+              {WEEK_STARTS.map((w) => <option key={w} value={w}>{WEEK_START_LABELS[w]}</option>)}
             </Select>
           </FormField>
         )}
@@ -234,11 +227,11 @@ export function ReportDefinitionForm({
             : undefined}
         >
           <Select value={scopeKind} onChange={(e) => setScopeKind(e.target.value as typeof scopeKind)}>
-            <option value="org">This organization</option>
-            <option value="projects">Specific projects</option>
-            <option value="rollup" disabled={!canRollup}>
-              This organization and its teams{canRollup ? '' : ' — needs permission'}
-            </option>
+            {REPORT_SCOPE_KINDS.map((k) => (
+              <option key={k} value={k} disabled={k === 'rollup' && !canRollup}>
+                {REPORT_SCOPE_KIND_LABELS[k]}{k === 'rollup' && !canRollup ? ' — needs permission' : ''}
+              </option>
+            ))}
           </Select>
         </FormField>
 

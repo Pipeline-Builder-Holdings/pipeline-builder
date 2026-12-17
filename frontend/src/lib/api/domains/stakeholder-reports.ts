@@ -11,24 +11,22 @@
  * "not entitled or not permitted", never "no data".
  */
 
-import type { WeekStart } from '@pipeline-builder/api-core';
+import type {
+  ReportCadence, ReportPauseReason, ReportRunStatus, ReportScopeKind, ReportSectionId, ReportTemplateId, WeekStart,
+} from '@pipeline-builder/api-core/report-catalog';
 import type { ReportSummaryRefusal } from '@pipeline-builder/api-core/wire-vocabulary';
 import type { ApiCore } from '../core';
+import type { ProposedByOptions } from '../util';
 import type { ApiResponse } from '@/types';
 import type { StakeholderReportUsage } from '@/types/storage-cleanup';
 
-/** How often a definition produces a report. */
-export type ReportCadence = 'weekly' | 'monthly' | 'quarterly';
-/** The manager-facing templates. */
-export type ReportTemplate = 'weekly_delivery' | 'monthly_health' | 'quarterly_review';
-/** A run's lifecycle. Nothing reaches a manager before `published`. */
-type ReportRunStatus = 'drafting' | 'ready_for_review' | 'published' | 'failed';
-/** Why a definition stopped running — the lead sees this, so it names the fix. */
-type ReportPauseReason = 'entitlement' | 'owner_inactive' | 'permission_lost';
+// The vocabularies (cadence, template, section, scope kind, week start, run
+// status, pause reason) are the shared report catalog's, the list the reporting
+// route validates with, so none of them is restated here.
 
 /** What a definition reports on. */
 interface ReportScope {
-  kind: 'org' | 'projects' | 'rollup';
+  kind: ReportScopeKind;
   projects?: string[];
 }
 
@@ -36,8 +34,8 @@ interface ReportScope {
 export interface ReportDefinition {
   id: string;
   name: string;
-  template: ReportTemplate;
-  sections: string[];
+  template: ReportTemplateId;
+  sections: ReportSectionId[];
   cadence: ReportCadence;
   /** IANA name. Periods are cut in THIS zone, not the viewer's. */
   timezone: string;
@@ -201,10 +199,10 @@ export interface ReportPolicy {
 /** The body of a create; a PUT takes the same fields, all optional. */
 export interface ReportDefinitionInput {
   name: string;
-  template: ReportTemplate;
+  template: ReportTemplateId;
   cadence: ReportCadence;
   scope: ReportScope;
-  sections?: string[];
+  sections?: ReportSectionId[];
   timezone?: string;
   weekStart?: WeekStart;
   recipients?: string[];
@@ -231,10 +229,15 @@ export function stakeholderReportsApi(core: ApiCore) {
     listReportDefinitions: async (opts?: { signal?: AbortSignal }) =>
       core.request<ApiResponse<{ definitions: ReportDefinition[] }>>(`${BASE}/definitions`, { signal: opts?.signal }),
 
-    createReportDefinition: async (body: ReportDefinitionInput) =>
+    /**
+     * Takes `opts` so an Ask report proposal can declare itself: the route is
+     * `proposable` and records `proposedBy` on its audit event from the header.
+     */
+    createReportDefinition: async (body: ReportDefinitionInput, opts?: ProposedByOptions) =>
       core.request<ApiResponse<{ definition: ReportDefinition }>>(`${BASE}/definitions`, {
         method: 'POST',
         body: JSON.stringify(body),
+        headers: core.proposedByHeader(opts),
       }),
 
     updateReportDefinition: async (id: string, body: Partial<ReportDefinitionInput> & { isActive?: boolean }) =>

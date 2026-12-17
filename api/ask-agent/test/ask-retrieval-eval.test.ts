@@ -117,6 +117,16 @@ const FIXTURES: ReadonlyArray<readonly [question: string, expected: readonly str
   ['can Ask change settings for me', ['ai-generation.md']],
   ['what can Ask read about my plugins', ['ai-generation.md']],
   ['how do I turn off AI for my organization', ['ai-generation.md']],
+  // Ask and stakeholder reports: Ask drafts a new report (propose_report) and finds one (list_reports);
+  // changing an existing report is the Reports page's.
+  ['set up a weekly report', ['stakeholder-reports.md', 'ai-generation.md']],
+  ['send the leads a monthly health report', ['stakeholder-reports.md']],
+  ['can Ask create reports?', ['ai-generation.md', 'stakeholder-reports.md']],
+  ['change my report to monthly', ['stakeholder-reports.md']],
+  ['why are DORA panels locked in my report', ['stakeholder-reports.md']],
+  ['download last month\'s report as a PDF', ['stakeholder-reports.md']],
+  ['how do I share a report outside the company', ['stakeholder-reports.md']],
+  ['can Ask find my report', ['stakeholder-reports.md', 'ai-generation.md']],
   // Other
   ['how do I start from a sample pipeline', ['samples.md']],
   ['how do I transfer a plugin to another publisher', ['plugin-publishing.md']],

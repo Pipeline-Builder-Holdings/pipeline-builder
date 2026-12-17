@@ -7,7 +7,7 @@ import { useAuthGuard } from '@/hooks/useAuthGuard';
 import { AccessDenied } from '@/components/ui/AccessDenied';
 import { useGroupedUrlTab } from '@/hooks/useGroupedUrlTab';
 import { GroupedTabs, type GroupedTabItem } from '@/components/ui/GroupedTabs';
-import { REPORTS_TABS, reportAt, type ReportId, type ReportsSection, type ReportsTab } from '@/lib/page-tabs/reports';
+import { REPORTS_CLEAR_ON_SELECT, REPORTS_TABS, reportAt, type ReportId, type ReportsSection, type ReportsTab } from '@/lib/page-tabs/reports';
 import { useOrgHierarchy } from '@/hooks/useOrgHierarchy';
 import { useFeatureGate } from '@/hooks/useFeatureGate';
 import { LoadingPage } from '@/components/ui/Loading';
@@ -68,8 +68,6 @@ const SECTION_LABELS: Record<ReportsSection, string> = {
   scorecard: 'Scorecard',
   insights: 'Insights',
 };
-/** Query keys a report keeps for its own inner tabs, dropped on a switch. */
-const REPORT_INNER_KEYS = ['sub', 'panel'] as const;
 
 // Quick date-range presets. Each maps to a rolling window ending today; the
 // bounds are computed client-side as `YYYY-MM-DD` (the format the native date
@@ -149,7 +147,7 @@ export default function ReportsPage() {
 
   // `?tab=` + `?section=` on load and on browser back/forward; shallow URL
   // write-back (the active report keys its own fetch off its filters).
-  const { tab, section, select } = useGroupedUrlTab(REPORTS_TABS, { clearOnSelect: REPORT_INNER_KEYS });
+  const { tab, section, select } = useGroupedUrlTab(REPORTS_TABS, { clearOnSelect: REPORTS_CLEAR_ON_SELECT });
   // The report on screen (named by its report id).
   const topTab: ReportId = reportAt({ tab, section });
 

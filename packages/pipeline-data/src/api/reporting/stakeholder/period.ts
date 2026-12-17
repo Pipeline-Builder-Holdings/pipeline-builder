@@ -18,9 +18,8 @@
 
 import {
   civilIn, instantOfCivil, parseUnitLabel, shiftUnit, startOfUnit, unitLabel,
-  type CalendarUnit, type CivilDate, type WeekStart,
+  type CalendarUnit, type CivilDate, type ReportCadence, type WeekStart,
 } from '@pipeline-builder/api-core';
-import type { ReportCadence } from '../../../database/schema/reporting-stakeholder.js';
 
 /** The calendar unit each cadence reports on. */
 const UNIT: Readonly<Record<ReportCadence, CalendarUnit>> = { weekly: 'week', monthly: 'month', quarterly: 'quarter' };

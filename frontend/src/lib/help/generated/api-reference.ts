@@ -1,6 +1,6 @@
 // GENERATED FROM docs/api-reference.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: a072659af1b17bef767979ece268de59ed8b85a87a2e426e641439893af382f2
+// SOURCE-SHA256: c45464b77529acb7a313bd0b36e47c6a512f782e912953a0f3dd7a3eb730a8eb
 // SPDX-License-Identifier: Apache-2.0
 import { Code } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -8922,6 +8922,18 @@ export const apiReferenceTopic: HelpTopic = {
               "GET",
               "/reports/stakeholder/usage",
               "Stakeholder-report storage for the caller's org, read-only: { definitions, runs, snapshotBytes, activeShareLinks, oldestRunAt } — live (not deleted) definitions; every stored run, including a deleted definition's runs until that definition is purged; sum(pg_column_size(snapshot)) over those runs (stored bytes); share links not revoked and not expired; the oldest stored run's created_at (ISO-8601, or null). Cache-Control: private, no-store. reports:read + feature stakeholder_reports"
+            ],
+            [
+              "POST",
+              "/reports/stakeholder/definitions",
+              "Create a stakeholder report definition. Body { name, template, cadence, scope, sections?, timezone?, weekStart?, recipients?, autoSend?, aiProvider? }, validated by api-core's reportDefinitionBody (the schema Ask's propose_report drafts against): template one of weekly_delivery \\",
+              "monthly_health \\",
+              "quarterly_review; cadence weekly \\",
+              "monthly \\",
+              "quarterly; scope `{ kind: 'org' \\",
+              "'projects' \\",
+              "'rollup', projects? } (a projects scope names 1-50 projects); sections 1-24 ids from the report catalog (REPORT_SECTION_IDS; omitted → the template's own); timezone a valid IANA name (omitted → the org policy's default, then UTC); weekStart monday` \\",
+              "sunday; recipients up to 50 recipient ids from the org's distribution list; autoSend (true needs reports:publish); aiProvider a saved org-key provider or null. Unknown keys, ownerId included, are refused with 400. Accepts X-PB-Proposed-By: ask-agent, which adds proposedBy to the audit row. reports:write (+ reports:rollup for a rollup) + feature stakeholder_reports"
             ],
             [
               "GET",

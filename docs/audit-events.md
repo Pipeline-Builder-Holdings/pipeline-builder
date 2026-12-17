@@ -411,6 +411,7 @@ says how the change was DRAFTED, never who is answerable for it.
 The browser asserts it with the `X-PB-Proposed-By` request header, and the
 routes that accept it (`pipeline.create`/`.update`, `plugin.deploy`/`.update`,
 `pipeline_template.create`/`.update`, `reporting.settings.update`,
+`reporting.report.definition.create`,
 `compliance.notification-preference.update`,
 `plugin.security_notifications.update`, and the two that file into an approval
 queue, `compliance.exemption.request` and `plugin.install.change-request`) carry

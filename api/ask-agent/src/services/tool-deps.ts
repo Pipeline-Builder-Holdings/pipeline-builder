@@ -74,6 +74,12 @@ export interface AgentToolDeps {
    */
   orgId: string;
   /**
+   * The AUTHENTICATED caller's user id, never a model input and never put in a
+   * result: a tool compares a row's owner with it to say "you" or "another
+   * member" without naming anyone (list_reports).
+   */
+  userId: string;
+  /**
    * Reserve one `aiCalls` slot for a generation this service runs IN-PROCESS on
    * the model's behalf. The turn's own slot pays for the agent's reasoning; an
    * extra model invocation must pay its own, exactly as the delegated

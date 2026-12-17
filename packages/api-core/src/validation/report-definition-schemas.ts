@@ -1,0 +1,60 @@
+// Copyright 2026 Pipeline Builder Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The stakeholder-report definition body, built from the report catalog.
+ *
+ * The reporting service's `POST /reports/stakeholder/definitions` parses with
+ * this, and its `PUT /definitions/:id` with the partial of it, so a drafting tool
+ * (Ask's `propose_report`) and the route agree on one schema: the request a draft
+ * becomes (`buildReportDefinitionRequest`) is held to this by api-core's tests.
+ */
+
+import { z } from 'zod';
+import {
+  REPORT_CADENCES,
+  REPORT_DEFINITION_LIMITS,
+  REPORT_SCOPE_KINDS,
+  REPORT_SECTION_IDS,
+  REPORT_TEMPLATE_IDS,
+  WEEK_STARTS,
+  isValidTimezone,
+} from '../types/report-catalog.js';
+
+const L = REPORT_DEFINITION_LIMITS;
+
+/** Which pipelines a definition covers. A `projects` scope names at least one. */
+export const reportScopeSchema = z.object({
+  kind: z.enum(REPORT_SCOPE_KINDS),
+  projects: z.array(z.string().min(1).max(L.projectName)).max(L.projects).optional(),
+}).strict().superRefine((scope, ctx) => {
+  if (scope.kind === 'projects' && (!scope.projects || scope.projects.length === 0)) {
+    ctx.addIssue({ code: 'custom', message: 'scope.kind "projects" needs at least one project' });
+  }
+});
+
+/** A definition as created. `ownerId` is absent on purpose: the creator owns it. */
+export const reportDefinitionBody = z.object({
+  name: z.string().trim().min(1).max(L.name),
+  template: z.enum(REPORT_TEMPLATE_IDS),
+  /** Omitted ⇒ the template's own section list. */
+  sections: z.array(z.enum(REPORT_SECTION_IDS)).min(1).max(L.sections).optional(),
+  cadence: z.enum(REPORT_CADENCES),
+  /** Omitted ⇒ the organization's default, then UTC. */
+  timezone: z.string().min(1).max(L.timezone)
+    .refine(isValidTimezone, { message: 'timezone must be a valid IANA timezone name (e.g. America/Chicago)' })
+    .optional(),
+  /** Omitted ⇒ the organization's default, then Monday. */
+  weekStart: z.enum(WEEK_STARTS).optional(),
+  scope: reportScopeSchema,
+  /** Recipient ids from the org's distribution list, not raw addresses. */
+  recipients: z.array(z.string().min(1).max(L.recipientId)).max(L.recipients).optional(),
+  autoSend: z.boolean().optional(),
+  /**
+   * The saved org-key provider a scheduled run's AI draft uses; null or omitted →
+   * no scheduled draft. The route checks it against the org's saved keys.
+   */
+  aiProvider: z.string().trim().min(1).max(64).nullable().optional(),
+}).strict();
+
+export type ReportDefinitionBody = z.output<typeof reportDefinitionBody>;

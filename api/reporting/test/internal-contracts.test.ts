@@ -9,9 +9,8 @@
  */
 
 import { describe, it, expect, beforeAll } from '@jest/globals';
-import { OWNER_LEFT_PAUSE_REASONS, REPORTING_INTERNAL, buildRouteTable, internalContractsServedBy, type RouteTableEntry } from '@pipeline-builder/api-core';
+import { OWNER_LEFT_PAUSE_REASONS, REPORT_PAUSE_REASONS, REPORTING_INTERNAL, buildRouteTable, internalContractsServedBy, type RouteTableEntry } from '@pipeline-builder/api-core';
 import { findContractMountViolations, roundTripContractSample, type ContractSample } from '@pipeline-builder/api-core/testing';
-import { REPORT_PAUSE_REASONS } from '@pipeline-builder/pipeline-data';
 
 process.env.JWT_SECRET ||= 'internal-contracts-test-secret';
 

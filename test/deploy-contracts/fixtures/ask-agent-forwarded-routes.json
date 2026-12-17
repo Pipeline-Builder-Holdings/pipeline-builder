@@ -278,5 +278,20 @@
     "service": "reporting",
     "method": "GET",
     "path": "/reports/settings/incidents"
+  },
+  {
+    "service": "reporting",
+    "method": "GET",
+    "path": "/reports/stakeholder/definitions"
+  },
+  {
+    "service": "reporting",
+    "method": "GET",
+    "path": "/reports/stakeholder/definitions/:id/runs"
+  },
+  {
+    "service": "reporting",
+    "method": "GET",
+    "path": "/reports/stakeholder/recipients"
   }
 ]

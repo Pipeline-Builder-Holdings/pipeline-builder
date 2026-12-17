@@ -23,6 +23,11 @@ describe('ASK_TOOLS', () => {
     expect(citing).toEqual(['answer_how_to', 'explain_capability', 'explain_error']);
   });
 
+  it('drafts a report and lists reports, each with its own line', () => {
+    expect(askTool('propose_report')).toEqual({ role: 'propose', activity: 'Drafting a report for you to review…' });
+    expect(askTool('list_reports')).toEqual({ role: 'read', activity: 'Looking at your reports…' });
+  });
+
   it('knows its own names only — never the prototype', () => {
     expect(isAskToolName('list_plugins')).toBe(true);
     expect(isAskToolName('constructor')).toBe(false);

@@ -18,7 +18,7 @@
  *    when it is really the second draws exactly the wrong conclusion.
  */
 
-import { MIN_DORA_SAMPLE, type WeekStart } from '@pipeline-builder/api-core';
+import { MIN_DORA_SAMPLE, reportFeatureHeld, type FeatureFlag, type WeekStart } from '@pipeline-builder/api-core';
 import type { ResolvedPeriod } from './period.js';
 import { resolveIncidentWindowHours } from '../dora-scoring.js';
 import { getReportSection, type SectionContext, type SectionDataSource, type SectionSpec } from './sections.js';
@@ -101,29 +101,6 @@ export interface ComposeOptions {
   /** Features the org holds. A section needing one that is absent renders locked. */
   features: readonly string[];
   now?: Date;
-}
-
-/**
- * Features that, inside a REPORT, stand in for another.
- *
- * Buying Stakeholder Reports buys the DORA SECTIONS of a report. It does not buy the
- * live DORA dashboard, which stays behind `advanced_reporting` and is gated on its own
- * routes — so this substitution is deliberately scoped to composition and exists
- * nowhere else. Without it, a Pro customer who bought the reports add-on would open
- * their first weekly report and find its headline panels locked behind a second
- * purchase, which is not what the add-on's own description promises.
- *
- * Stated as data rather than an `if`, so adding a section that needs a different
- * feature cannot silently inherit the carve-out.
- */
-export const REPORT_FEATURE_SUBSTITUTES: Readonly<Record<string, readonly string[]>> = Object.freeze({
-  advanced_reporting: ['stakeholder_reports'],
-});
-
-/** Does the org hold `required`, or something that stands in for it in a report? */
-function satisfies(features: readonly string[], required: string): boolean {
-  if (features.includes(required)) return true;
-  return (REPORT_FEATURE_SUBSTITUTES[required] ?? []).some((alt) => features.includes(alt));
 }
 
 /**
@@ -385,7 +362,7 @@ export async function composeSnapshot(sectionIdList: readonly string[], opts: Co
       continue;
     }
 
-    if (spec.requiresFeature && !satisfies(features, spec.requiresFeature)) {
+    if (spec.requiresFeature && !reportFeatureHeld(spec.requiresFeature, (f: FeatureFlag) => features.includes(f))) {
       sections.push({
         id, title: spec.title, state: 'locked', requiresFeature: spec.requiresFeature,
       });

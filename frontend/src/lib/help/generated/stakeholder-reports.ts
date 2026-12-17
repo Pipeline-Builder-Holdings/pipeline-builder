@@ -1,6 +1,6 @@
 // GENERATED FROM docs/stakeholder-reports.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: a39822dc3535c539ae5f4e8e566ecc3121b8ed1d3ad917f975b59ff84f387216
+// SOURCE-SHA256: 9900ffa17c3a648bd9fdbc3fcf737b61e05c7341da3d44856a1fd899b5a43299
 // SPDX-License-Identifier: Apache-2.0
 import { FileText } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -234,17 +234,17 @@ export const stakeholderReportsTopic: HelpTopic = {
           ],
           "rows": [
             [
-              "Weekly delivery summary",
+              "Weekly delivery (weekly_delivery)",
               "weekly",
               "What shipped and what broke, for a manager who wants one screen on Monday."
             ],
             [
-              "Monthly engineering health",
+              "Monthly health (monthly_health)",
               "monthly",
               "Delivery plus reliability and plugin health, with the month-over-month move."
             ],
             [
-              "Quarterly review",
+              "Quarterly review (quarterly_review)",
               "quarterly",
               "The full picture for a review conversation, including trends."
             ]
@@ -252,7 +252,11 @@ export const stakeholderReportsTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Sections come from the same queries the dashboards run, over the same window — so a manager who compares a report with the dashboard finds the same numbers. A section whose entitlement the org lacks (the DORA sections need advanced_reporting) renders locked and the rest of the report still goes out; a section that fails to compute says so. Neither silently becomes a zero."
+          "content": "The template's cadence is a new report's default; a report may run on another cadence. The template list, each template's default sections and cadence, and the section list are one catalog in @pipeline-builder/api-core (REPORT_TEMPLATES, REPORT_SECTIONS), which the create route validates with and the Reports form, the CLI and Ask read."
+        },
+        {
+          "type": "text",
+          "content": "Sections come from the same queries the dashboards run, over the same window — so a manager who compares a report with the dashboard finds the same numbers. A section whose entitlement the org lacks renders locked and the rest of the report still goes out; a section that fails to compute says so. Neither silently becomes a zero. The sections gated on advanced_reporting on the dashboards (Delivery metrics (DORA), Delivery trend, Deploy environments, What reached production, Vulnerability exposure and Compliance trend) are carried by the Stakeholder Reports add-on inside a report (see Plans), so a saved report shows them even without Advanced Reporting."
         },
         {
           "type": "text",
@@ -764,6 +768,101 @@ export const stakeholderReportsTopic: HelpTopic = {
         }
       ],
       "anchor": "the-ai-drafted-summary"
+    },
+    {
+      "id": "ask-can-draft-a-report",
+      "title": "Ask can draft a report",
+      "blocks": [
+        {
+          "type": "text",
+          "content": "Ask the assistant for a report in your own words (\"set up a monthly health report for checkout and payments for the leads\") and it returns a draft report card, not a report. Nothing is saved until you click Create report on the card. That creates the report through the same POST /api/reports/stakeholder/definitions the Reports page uses, in your own session and with your own permissions, and the audit row records proposedBy: ask-agent (see Audit Events). Ask itself never writes."
+        },
+        {
+          "type": "text",
+          "content": "It only creates. Ask drafts new reports (propose_report). Asked to change, pause, resume, transfer or delete a report (\"change my report to monthly\"), it explains how and links to the report on the Reports page, where you make the change yourself."
+        },
+        {
+          "type": "text",
+          "content": "What the draft sets:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "Template and cadence. One of the three templates; the cadence defaults to the template's own and can be changed (\"a weekly health report\").",
+            "Sections. The template's own list, or the sections you name, by their catalog names. An unknown section is refused.",
+            "Scope. The whole organization, named projects, or a rollup of your teams. You can name pipelines or projects: Ask maps each pipeline to its project, removes duplicates, and refuses a name that matches neither. At most 50 projects. A rollup draft needs reports:rollup as well as reports:write, and the card says so before you click.",
+            "Recipients. Only people already on your organization's distribution list who have confirmed their address, or who are members. Ask matches the names you give; an unknown name is refused, and an address still awaiting confirmation is refused with \"awaiting confirmation\". The card shows display names, never email addresses.",
+            "Timezone and week start. Only when you give them; a timezone must be a valid IANA name. Otherwise the card says \"your organization's default\" and the server applies the report policy's defaults."
+          ]
+        },
+        {
+          "type": "text",
+          "content": "What the draft never sets:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "Auto-send is always off, so the report lead reviews each run before it is sent. Turning auto-send on is a publishing decision: it is made on the Reports page and needs reports:publish.",
+            "The AI summary provider is always unset (aiProvider: null), so no summary is drafted for scheduled runs. You can choose one of your organization's saved keys later on the Reports page.",
+            "New recipients. Adding an address sends a confirmation email, so Ask never adds one. Add it on the Reports page, then ask again."
+          ]
+        },
+        {
+          "type": "text",
+          "content": "It also does not run, publish or share a report, and does not change the organization's report policy. The card links to the Reports page for each."
+        },
+        {
+          "type": "text",
+          "content": "A name already in use is declined. Names are compared trimmed and case-insensitively, against your organization's reports that have not been deleted. When Ask cannot read the existing reports, it drafts anyway and says it could not check the name."
+        },
+        {
+          "type": "text",
+          "content": "Locked sections. The sections gated on Advanced Reporting on the dashboards are carried by the add-on in a report, so a draft does not show them locked and the report renders them. See What a report covers."
+        },
+        {
+          "type": "text",
+          "content": "Delivery, as the card states it. When a run is published, it is emailed to the report's recipients (one message per address), shown in-app to the members who hold reports:read, and posted to your organization's enabled Slack and Teams alert destinations. See Delivery."
+        },
+        {
+          "type": "text",
+          "content": "When Ask offers it. Only to an organization with the Stakeholder Reports add-on (stakeholder_reports). Without it, Ask says the add-on is needed and can explain which plans include it. Ask offers the draft to anyone in the organization; creating it from the card needs reports:write, and the card says which permission is missing before you click."
+        }
+      ],
+      "anchor": "ask-can-draft-a-report"
+    },
+    {
+      "id": "ask-can-find-a-report-for-you",
+      "title": "Ask can find a report for you",
+      "blocks": [
+        {
+          "type": "text",
+          "content": "Ask can't print or export a report, but it takes you one click from it. list_reports (needs reports:read and the add-on) lists your organization's reports, newest first and up to 50: each one's name, template, cadence, scope, whether it is active or paused (and why), its next and last run, whether auto-send and the AI summary are on, how many recipients it has, and whether you own it or another member does. Name a report and it also lists its last 12 runs: the period, status, when it was published, whether an AI draft exists, and how delivery went. Each report and each run comes with a link."
+        },
+        {
+          "type": "text",
+          "content": "It never shows recipients' names or addresses, lead notes, AI draft text, share-link tokens or section values."
+        },
+        {
+          "type": "text",
+          "content": "PDF and sharing. Asked to \"download\", \"export\" or \"print\" a report, Ask finds the run and links its review screen, where PDF saves it (see PDF downloads). Asked to share one outside the company, Ask explains share links and links the run; it never creates a share link or renders a PDF itself."
+        },
+        {
+          "type": "text",
+          "content": "Links to a report and a run. The Reports page opens a report or a run from its URL, so a link can be bookmarked, sent to a colleague, or followed from Ask:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "/dashboard/reports?tab=stakeholder&definition=<id> opens that report;",
+            "/dashboard/reports?tab=stakeholder&definition=<id>&run=<id> opens that run's review screen."
+          ]
+        },
+        {
+          "type": "text",
+          "content": "Selecting a report or a run updates the URL, and the browser's back and forward buttons move between them. The ids are UUIDs; anything else is ignored. An unknown id, or one from another organization, shows the list with a \"report not found\" notice."
+        }
+      ],
+      "anchor": "ask-can-find-a-report-for-you"
     },
     {
       "id": "the-cli",

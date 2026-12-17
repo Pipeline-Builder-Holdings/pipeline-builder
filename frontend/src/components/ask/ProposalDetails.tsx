@@ -7,6 +7,7 @@ import { DescriptionList, type DescriptionItem } from '@/components/ui/Descripti
 import type { Proposal } from './proposal';
 import { isDiffProposal, proposalDiff } from './proposal';
 import { ProposalDiffView } from './ProposalDiffView';
+import { ReportProposalDetails } from './ReportProposalDetails';
 
 /**
  * The review body of a proposal card.
@@ -23,6 +24,8 @@ export function ProposalDetails({ p }: { p: Proposal }) {
   const diff = useMemo(() => (diffKind ? proposalDiff(p) : null), [diffKind, p]);
 
   if (diff) return <ProposalDiffView diff={diff} />;
+
+  if (p.kind === 'report') return <ReportProposalDetails p={p} />;
 
   if (p.kind === 'plugin') {
     const c = (p.config ?? {});

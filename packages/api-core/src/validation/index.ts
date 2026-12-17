@@ -46,6 +46,11 @@ export {
 } from './message-schemas.js';
 export * from './ai-schemas.js';
 export {
+  reportDefinitionBody,
+  reportScopeSchema,
+  type ReportDefinitionBody,
+} from './report-definition-schemas.js';
+export {
   validate,
   validateQuery,
   validateBody,

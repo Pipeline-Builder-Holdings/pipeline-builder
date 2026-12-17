@@ -24,7 +24,7 @@
  * Jan 31 → Feb 28 → Mar 31 → Apr 30 rather than sliding to the 28th for good.
  */
 
-import type { WeekStart } from './params.js';
+import type { WeekStart } from '../types/report-catalog.js';
 
 /** A calendar date: `month` is 1–12, `day` is 1–31. */
 export interface CivilDate {

@@ -15,6 +15,7 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { REPORT_CADENCES, REPORT_SCOPE_KINDS, REPORT_TEMPLATE_IDS, REPORT_TEMPLATES } from '@pipeline-builder/api-core';
 import { useTempHome } from './helpers/temp-home.js';
 
 const HOME = useTempHome('pm-report-');
@@ -138,8 +139,8 @@ describe('create', () => {
     expect(seen).toHaveLength(0);
   });
 
-  it('refuses a template, scope or week start the API does not know', async () => {
-    for (const bad of [['-t', 'weekly'], ['--scope', 'team'], ['--week-start', 'friday']]) {
+  it('refuses a template, cadence, scope or week start the API does not know', async () => {
+    for (const bad of [['-t', 'weekly'], ['--cadence', 'daily'], ['--scope', 'team'], ['--week-start', 'friday']]) {
       const err = await cli('create', '-n', 'Q', ...bad);
       expect(String((err as Error).message)).toMatch(/Allowed choices/);
     }
@@ -230,11 +231,22 @@ describe('report pdf file handling', () => {
   });
 });
 
-describe('the CLI\'s choices match the API\'s', () => {
-  it('templates, cadences, scopes and the share-link bound come from the same lists the reporting service validates with', async () => {
-    const schema = await import('../../pipeline-data/lib/database/schema/reporting-stakeholder.js');
-    expect([...reportModule.REPORT_TEMPLATE_CHOICES]).toEqual([...schema.REPORT_TEMPLATES]);
-    expect([...reportModule.REPORT_CADENCE_CHOICES]).toEqual([...schema.REPORT_CADENCES]);
-    expect([...reportModule.REPORT_SCOPE_CHOICES]).toEqual([...schema.REPORT_SCOPE_KINDS]);
+describe('the CLI\'s choices are the report catalog the reporting service validates with', () => {
+  it.each(REPORT_TEMPLATE_IDS)('create -t %s sends that template\'s catalog cadence when --cadence is omitted', async (template) => {
+    handler = (_req, _body, res) => json(res, 201, ok({ definition }));
+    expect(await cli('create', '-n', 'R', '-t', template, '--json')).toBeUndefined();
+    expect(JSON.parse(seen[0]!.body)).toMatchObject({ template, cadence: REPORT_TEMPLATES[template].cadence });
+  });
+
+  it('accepts every catalog cadence and scope kind', async () => {
+    handler = (_req, _body, res) => json(res, 201, ok({ definition }));
+    for (const cadence of REPORT_CADENCES) {
+      for (const scope of REPORT_SCOPE_KINDS) {
+        seen.length = 0;
+        const extra = scope === 'projects' ? ['--projects', 'a'] : [];
+        expect(await cli('create', '-n', 'R', '--cadence', cadence, '--scope', scope, ...extra, '--json')).toBeUndefined();
+        expect(JSON.parse(seen[0]!.body)).toMatchObject({ cadence, scope: { kind: scope } });
+      }
+    }
   });
 });
