@@ -2065,7 +2065,7 @@
   "gridPos": {
    "x": 0,
    "y": 173,
-   "w": 24,
+   "w": 12,
    "h": 8
   },
   "targets": [
@@ -2124,6 +2124,50 @@
    }
   },
   "description": "Seconds until the first streamed token (p50/p90), what a reader waits before anything appears; questions whose docs retrieval returned no chunk (the answer is ungrounded); and the size of the docs index (0 means it is empty and every answer is ungrounded)."
+ },
+ {
+  "id": 55,
+  "type": "timeseries",
+  "title": "Ask turn read cache: hits, misses and skips",
+  "datasource": {
+   "type": "prometheus",
+   "uid": "${datasource}"
+  },
+  "gridPos": {
+   "x": 12,
+   "y": 173,
+   "w": 12,
+   "h": 8
+  },
+  "targets": [
+   {
+    "refId": "A",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "${datasource}"
+    },
+    "expr": "sum by (service, result) (rate(ask_read_cache_total[15m]))",
+    "legendFormat": "{{service}} {{result}}"
+   }
+  ],
+  "fieldConfig": {
+   "defaults": {
+    "unit": "reqps"
+   },
+   "overrides": []
+  },
+  "options": {
+   "legend": {
+    "displayMode": "list",
+    "placement": "bottom",
+    "showLegend": true
+   },
+   "tooltip": {
+    "mode": "multi",
+    "sort": "desc"
+   }
+  },
+  "description": "Forwarded GETs an Ask turn's tools made, by peer service: `hit` was answered by an earlier (or in-flight) read of the same path in the same turn, `miss` went to the peer, `skip` is a read the cache never takes (one with its own timeout, or platform /config). The cache lives for one turn only; hits are requests the peers did not have to serve."
  },
  {
   "id": 901,

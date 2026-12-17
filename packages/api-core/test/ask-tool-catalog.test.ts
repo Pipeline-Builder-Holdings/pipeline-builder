@@ -28,6 +28,10 @@ describe('ASK_TOOLS', () => {
     expect(askTool('list_reports')).toEqual({ role: 'read', activity: 'Looking at your reports…' });
   });
 
+  it('explains a report run as a read, with its own line', () => {
+    expect(askTool('explain_report_run')).toEqual({ role: 'read', activity: 'Reading the report run…' });
+  });
+
   it('knows its own names only — never the prototype', () => {
     expect(isAskToolName('list_plugins')).toBe(true);
     expect(isAskToolName('constructor')).toBe(false);

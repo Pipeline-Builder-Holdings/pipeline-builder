@@ -89,6 +89,7 @@ import { missingOwnerPermission, type OwnerPermission } from '../services/report
 import { pdfAvailable, renderPdf } from '../services/report-pdf.js';
 import { composeRun } from '../services/report-runner.js';
 import { nextRunFor } from '../services/report-schedule.js';
+import { snapshotDigest } from '../services/snapshot-digest.js';
 
 /** Why a user cannot take over a definition, by the owner permission they lack. */
 const OWNER_PERMISSION_REFUSALS = {
@@ -601,6 +602,25 @@ export function createStakeholderReportRoutes(): Router {
   router.get('/runs/:id', requirePermission('reports:read'), withRoute(async ({ req, res, orgId }) => {
     const run = await stakeholderReportStore.requireRun(orgId, getParam(req.params, 'id') ?? '');
     return sendSuccess(res, 200, { run: runView(run, { snapshot: true }) });
+  }));
+
+  /**
+   * `GET /runs/:id/digest` — what the run said, as ids and numbers.
+   *
+   * `snapshotDigest`'s projection of the stored run: each section's registry id, state,
+   * headline number, change, sample size and the CODES of its notes. No section titles,
+   * note prose, raw results (pipeline names, failure evidence), lead notes, AI draft,
+   * failure reason or delivery detail, so a reader that only needs the numbers (Ask's
+   * `explain_report_run`) never receives the rest. A failed or composing run answers
+   * with its status and no sections.
+   *
+   * Side effects: none. One read of the run, pinned to the caller's org (another org's
+   * id is a 404); no write, no audit row, no AI call. Not `/summary`, which is the POST
+   * that drafts the AI executive summary.
+   */
+  router.get('/runs/:id/digest', requirePermission('reports:read'), withRoute(async ({ req, res, orgId }) => {
+    const run = await stakeholderReportStore.requireRun(orgId, getParam(req.params, 'id') ?? '');
+    return sendSuccess(res, 200, { digest: snapshotDigest(run) });
   }));
 
   /**

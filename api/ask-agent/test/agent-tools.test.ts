@@ -1744,6 +1744,7 @@ describe('toolset invariants', () => {
       'diagnose_notifications',
       'explain_capability',
       'explain_error',
+      'explain_report_run',
       'inspect_dora_drivers',
       'inspect_pipeline',
       'inspect_pipeline_deploy',

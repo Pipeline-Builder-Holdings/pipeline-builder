@@ -20,7 +20,7 @@ import { LINK } from './tools/shapes.js';
  * fails when the hash moves while this value does not (regenerate its fixture
  * with `UPDATE_PROMPT_FINGERPRINT=1` after bumping).
  */
-export const AGENT_PROMPT_VERSION = 'ask-agent@9';
+export const AGENT_PROMPT_VERSION = 'ask-agent@10';
 
 export const AGENT_SYSTEM = [
   'You are the Pipeline Builder "Ask" assistant. You help users understand and use the platform.',
@@ -76,6 +76,10 @@ export const AGENT_SYSTEM = [
   '  that report and give the run link: the user opens the run and chooses PDF. Asked to share one,',
   '  explain share links (made on that run\'s screen, with `reports:publish`, only when the',
   '  organization allows external sharing) and link the run; never create a share link.',
+  '- explain_report_run: what one report run said, section by section (the latest published run unless',
+  '  one is named). Use its `reading` wording: `not comparable` is never "no change", a locked section',
+  '  was locked when that run was made (the plan may differ now), and a small or insufficient sample is',
+  '  said as such. Give the run link; a superseded or unpublished run is labelled, say so.',
   '',
   'A read that could not be done returns `unavailable` with a `kind`. Say the REAL reason, never a',
   'generic failure: `forbidden` — the user lacks the permission it names; `plan` — their plan lacks',

@@ -393,6 +393,23 @@ It never returns recipients' names or addresses, lead notes, AI draft text, shar
 
 Selecting a report or a run updates the URL, and Back and Forward move between them. The ids are UUIDs; anything else is ignored. An id that is not one of your organization's reports, or a run that is not that report's, shows the list with a "not found" notice.
 
+## Ask can explain a run
+
+`explain_report_run` (needs `reports:read` and the add-on) tells you what one run of a report said, section by section: the headline number, its change on the previous period, whether the sample was small or too small to rate, and which sections were locked or failed. Name the report, and a run if you want one other than the default:
+
+- **The default run** is the newest published run that no newer version replaced. If the report has no published run yet, Ask says so and links the newest run instead.
+- **A named run** is given by its id (from `list_reports`) or its period label, such as `2026-W37`. It must be one of that report's runs; a run of another report is refused.
+- **An unpublished or superseded run** is labelled as such. A superseded run comes with a link to the newer version. A failed or still-composing run has no sections, and Ask says so without quoting the failure.
+
+How Ask words a section:
+
+- A change it could not compare with the previous period is "not comparable", never "no change". A change from zero has no percentage.
+- A rate's change is in points: "down 4 points (-4.2%)".
+- A small or insufficient sample is the verdict recorded when the run was made (its [data-quality notes](#data-quality-notes)), not a threshold applied again later.
+- A locked section was locked when the run was made. Your plan may have changed since; a newer run would show it.
+
+Ask reads the run's **digest** (`GET /reports/stakeholder/runs/:id/digest`, `reports:read`), not the run itself. The digest holds section ids, states, headline numbers, changes, sample sizes and the codes of the run's notes. It never holds section titles, note text, the raw results (which carry pipeline names and failure evidence), lead notes, the AI draft, the failure reason or delivery details. Reading it writes nothing and records no audit event. Ask makes at most three reads: your reports, the report's runs and the run's digest.
+
 ## The CLI
 
 `pipeline-manager report` covers the verbs a lead drives:

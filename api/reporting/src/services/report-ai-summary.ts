@@ -66,7 +66,8 @@ import {
   type ReportSummaryRefusal,
 } from '@pipeline-builder/api-core';
 import { incCounter, reserveAiCallSlot, type AiCallReservationOptions, type AiCallSlot } from '@pipeline-builder/api-server';
-import type { ComposedSection, DataQualityNote, ReportSnapshot } from '@pipeline-builder/pipeline-data';
+import type { ComposedSection, ReportSnapshot } from '@pipeline-builder/pipeline-data';
+import { sampleVerdicts, sectionNumbers, type SampleVerdict } from './snapshot-digest.js';
 
 const logger = createLogger('report-ai-summary');
 
@@ -129,13 +130,14 @@ export interface Fact {
 }
 
 /**
- * The sample notes the composer writes, as the fixed phrase the model is given. Codes,
- * not messages: the note text is manager prose with its own numbers in it, and every
- * number the model sees has to be one the grounding check knows about.
+ * The composer's sample verdicts (from its `low_sample` / `insufficient_sample` notes),
+ * as the fixed phrase the model is given. Codes, not messages: the note text is manager
+ * prose with its own numbers in it, and every number the model sees has to be one the
+ * grounding check knows about.
  */
-const SAMPLE_HEDGES: Readonly<Partial<Record<DataQualityNote['code'], string>>> = {
-  low_sample: 'small sample, treat the rate with caution',
-  insufficient_sample: 'not enough data to rate this period',
+const SAMPLE_HEDGES: Readonly<Record<Exclude<SampleVerdict, 'ok'>, string>> = {
+  low: 'small sample, treat the rate with caution',
+  insufficient: 'not enough data to rate this period',
 };
 
 /**
@@ -144,28 +146,28 @@ const SAMPLE_HEDGES: Readonly<Partial<Record<DataQualityNote['code'], string>>> 
  * Exported because it is the thing worth testing directly: what reaches the model is the
  * entire security boundary of this feature, and a test that asserts the PROMPT is a test
  * of a string, while a test that asserts the FACTS is a test of the contract.
+ *
+ * The per-section numbers and sample verdicts are read by the same helpers as the run
+ * digest (`snapshot-digest.ts`), so the two cannot disagree about what a run said.
  */
 export function factsFromSnapshot(snapshot: ReportSnapshot): Fact[] {
   const facts: Fact[] = [];
-  const hedges = new Map<string, string>();
-  for (const note of snapshot.notes ?? []) {
-    const hedge = SAMPLE_HEDGES[note.code];
-    if (hedge && note.sectionId && !hedges.has(note.sectionId)) hedges.set(note.sectionId, hedge);
-  }
+  const verdicts = sampleVerdicts(snapshot.notes);
   for (const raw of snapshot.sections ?? []) {
     if (raw.state !== 'ok') continue;
-    if (raw.headline && typeof raw.headline.value === 'number') {
+    const { headline, change: stored, sampleSize } = sectionNumbers(raw);
+    if (headline) {
       // `unknown` is "the previous period could not be compared", not "no change".
-      const change = raw.change && raw.change.direction !== 'unknown' ? raw.change : null;
-      const hedge = hedges.get(raw.id);
+      const change = stored && stored.direction !== 'unknown' ? stored : null;
+      const verdict = verdicts.get(raw.id);
       facts.push({
-        label: `${raw.title}: ${raw.headline.label}`,
-        value: raw.headline.value,
-        ...(raw.headline.unit ? { unit: raw.headline.unit } : {}),
-        ...(change && typeof change.percent === 'number' ? { changePct: change.percent } : {}),
-        ...(change && Number.isFinite(change.absolute) ? { changeAbsolute: change.absolute } : {}),
-        ...(typeof raw.sampleSize === 'number' ? { sampleSize: raw.sampleSize } : {}),
-        ...(hedge ? { hedge } : {}),
+        label: `${raw.title}: ${headline.label}`,
+        value: headline.value,
+        ...(headline.unit ? { unit: headline.unit } : {}),
+        ...(change && change.percent !== null ? { changePct: change.percent } : {}),
+        ...(change ? { changeAbsolute: change.absolute } : {}),
+        ...(sampleSize !== null ? { sampleSize } : {}),
+        ...(verdict ? { hedge: SAMPLE_HEDGES[verdict] } : {}),
       });
     }
     facts.push(...listFacts(raw));

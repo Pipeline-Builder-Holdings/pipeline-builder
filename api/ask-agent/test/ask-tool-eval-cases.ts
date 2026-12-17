@@ -26,6 +26,9 @@ const MEMBER: EvalCaller = {
   features: ['ai_generation'],
 };
 
+/** A member who reads the org's reports (the Stakeholder Reports add-on, no write). */
+const MEMBER_WITH_REPORTS: EvalCaller = { permissions: MEMBER.permissions, features: ['ai_generation', 'stakeholder_reports'] };
+
 /** A member who also builds: writes pipelines, templates and plugins, installs plugins, writes reports, reads the audit log. */
 const BUILDER: EvalCaller = {
   permissions: [...MEMBER.permissions, 'pipelines:write', 'templates:write', 'plugins:write', 'plugins:install', 'reports:write', 'audit:read'],
@@ -103,6 +106,8 @@ export const ASK_TOOL_EVAL_CASES: readonly ToolEvalCase[] = [
 
   // Stakeholder reports.
   { question: 'Which reports do we send to leadership, and when did they last run?', page: 'reports', caller: BUILDER, expect: { tools: ['list_reports'] } },
+  { question: 'What did the latest Weekly delivery report say about our success rate?', page: 'reports', caller: MEMBER_WITH_REPORTS, expect: { tools: ['explain_report_run', 'list_reports'] } },
+  { question: 'Why does the DORA section of the Leadership digest report say there is not enough data?', caller: MEMBER_WITH_REPORTS, expect: { tools: ['explain_report_run', 'list_reports'] } },
   { question: 'Set up a weekly delivery-health report for the payments project.', page: 'reports', caller: BUILDER, expect: { tools: ['propose_report'] } },
   { question: 'Pause my Weekly delivery report while the team is on holiday.', page: 'reports', caller: BUILDER, expect: { tools: ['propose_report_edit', 'list_reports'] } },
   { question: 'Make the Leadership digest report monthly instead of weekly.', caller: BUILDER, expect: { tools: ['propose_report_edit', 'list_reports'] } },

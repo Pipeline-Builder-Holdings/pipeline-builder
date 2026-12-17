@@ -1767,6 +1767,7 @@ describe('stakeholder report routes', () => {
       ['/definitions/:id/runs', 'get', 'reports:read'],
       ['/definitions/:id/runs', 'post', 'reports:write'],
       ['/runs/:id', 'get', 'reports:read'],
+      ['/runs/:id/digest', 'get', 'reports:read'],
       ['/runs/:id/notes', 'put', 'reports:write'],
       ['/runs/:id/publish', 'post', 'reports:publish'],
       ['/runs/:id/redeliver', 'post', 'reports:publish'],
@@ -1847,6 +1848,50 @@ describe('stakeholder report routes', () => {
   });
 
   // ── The member's PDF ──────────────────────────────────────────────────────
+
+  describe('GET /runs/:id/digest', () => {
+    const digest = (req: any = {}) => call('/runs/:id/digest', 'get', { params: { id: 'run-1' }, ...req });
+
+    it('reads the run in the caller\'s org and answers with its digest, writing nothing', async () => {
+      store.requireRun.mockResolvedValue(run({
+        status: 'published',
+        leadNotes: 'Ping the lead',
+        aiDraft: 'A draft',
+        snapshot: {
+          sections: [{ id: 'success_rate', title: 'Success rate', state: 'ok', headline: { label: 'Success rate', value: 91, unit: '%' }, current: [{ pipelineName: 'payments-api' }] }],
+          notes: [{ code: 'low_sample', sectionId: 'success_rate', message: 'payments-api has 3 runs' }],
+        },
+      }));
+      await digest();
+      expect(store.requireRun).toHaveBeenCalledWith('acme', 'run-1');
+      expect(mockSendSuccess.mock.calls[0]?.[1]).toBe(200);
+      expect(payload().digest).toMatchObject({
+        runId: 'run-1',
+        definitionId: 'def-1',
+        status: 'published',
+        sections: [{ id: 'success_rate', state: 'ok', headline: { value: 91 }, sample: 'low', notes: ['low_sample'] }],
+      });
+      expect(JSON.stringify(payload())).not.toMatch(/payments-api|Ping the lead|A draft/);
+      expect(mockRecordAudit).not.toHaveBeenCalled();
+      for (const write of ['createRun', 'completeRun', 'failRun', 'setRunNotes', 'publishRun', 'recordDelivery', 'supersedeEarlierVersions']) {
+        expect(store[write as keyof typeof store]).not.toHaveBeenCalled();
+      }
+    });
+
+    it('a failed run answers 200 with its status and no sections, never the failure text', async () => {
+      store.requireRun.mockResolvedValue(run({ status: 'failed', snapshot: null, failureReason: 'stack trace here' }));
+      await digest();
+      expect(mockSendSuccess.mock.calls[0]?.[1]).toBe(200);
+      expect(payload().digest).toMatchObject({ status: 'failed', sections: [] });
+      expect(JSON.stringify(payload())).not.toContain('stack trace here');
+    });
+
+    it('a run of another org is not found (the store pins the org)', async () => {
+      store.requireRun.mockRejectedValue(Object.assign(new Error('Report run not found'), { statusCode: 404 }));
+      await expect(digest()).rejects.toThrow('Report run not found');
+      expect(mockSendSuccess).not.toHaveBeenCalled();
+    });
+  });
 
   describe('GET /runs/:id/pdf', () => {
     const pdf = (req: any = {}) => call('/runs/:id/pdf', 'get', { params: { id: 'run-1' }, ...req });

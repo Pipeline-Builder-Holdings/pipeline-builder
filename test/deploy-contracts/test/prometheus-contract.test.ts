@@ -676,6 +676,9 @@ describe('plugin ecosystem operations', () => {
         // and AskLatencyHigh's companion, so a page lands on a panel.
         'ai_requests_total', 'quota_denied_total{type="aiCalls"}',
         'ai_ttft_seconds_bucket', 'ask_retrieval_empty_total', 'ask_docs_index_chunks',
+        // What the per-turn read cache saves: the share of a turn's forwarded
+        // GETs answered by an earlier read of the same path. Reported, not alerted.
+        'ask_read_cache_total',
         'billing_invoice_ingested_total',
         // Report AI summaries by outcome (the series behind
         // ReportSummaryUngroundedHigh) and the two slow paths a report or a

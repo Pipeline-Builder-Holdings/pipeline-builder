@@ -1460,7 +1460,7 @@ Every route of every service listed below (Pipeline, Plugin, Ask Agent, Complian
 
 ### Reporting Service — every route
 
-77 routes, from `frontend/src/generated/route-table/reporting.json`.
+78 routes, from `frontend/src/generated/route-table/reporting.json`.
 
 | Method | Endpoint | Requires | Meters | Audit action |
 |--------|----------|----------|--------|--------------|
@@ -1533,6 +1533,7 @@ Every route of every service listed below (Pipeline, Plugin, Ask Agent, Complian
 | `DELETE` | `/reports/stakeholder/recipients/:id` | `reports:write`; feature `stakeholder_reports` | `apiCalls` | `reporting.report.recipient.removed` |
 | `POST` | `/reports/stakeholder/recipients/:id/resend` | `reports:write`; feature `stakeholder_reports` | `apiCalls` | `reporting.report.recipient.resend` |
 | `GET` | `/reports/stakeholder/runs/:id` | `reports:read`; feature `stakeholder_reports` | `apiCalls` | — |
+| `GET` | `/reports/stakeholder/runs/:id/digest` | `reports:read`; feature `stakeholder_reports` | `apiCalls` | — |
 | `GET` | `/reports/stakeholder/runs/:id/links` | `reports:read`; feature `stakeholder_reports` | `apiCalls` | — |
 | `POST` | `/reports/stakeholder/runs/:id/links` | `reports:publish`; feature `stakeholder_reports` | `apiCalls` | `reporting.report.link.created` |
 | `PUT` | `/reports/stakeholder/runs/:id/notes` | `reports:write`; feature `stakeholder_reports` | `apiCalls` | `reporting.report.run.notes` |

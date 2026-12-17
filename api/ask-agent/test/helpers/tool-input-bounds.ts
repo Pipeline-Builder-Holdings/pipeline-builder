@@ -222,6 +222,8 @@ export function inputRules({ AUDIT_TARGETS, REQUEST_DECIDERS }: DerivedSources):
     'propose_report_edit.changes.weekStart enum': oneOf('WEEK_STARTS', WEEK_STARTS),
     'list_reports.report minLength': NON_EMPTY,
     'list_reports.report maxLength': limit('REPORT_DEFINITION_LIMITS.name', REPORT_DEFINITION_LIMITS.name),
+    'explain_report_run.report minLength': NON_EMPTY,
+    'explain_report_run.report maxLength': limit('REPORT_DEFINITION_LIMITS.name', REPORT_DEFINITION_LIMITS.name),
 
     // platform reads: vocabularies derived from the tables that give them meaning
     'my_requests.kind enum': oneOf('keys of REQUEST_DECIDERS', Object.keys(REQUEST_DECIDERS)),

@@ -1,6 +1,6 @@
 // GENERATED FROM docs/stakeholder-reports.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 0d1fd7eaea797e87d257e5223021e14888057392c64d01e5225dc7453ce0d7b5
+// SOURCE-SHA256: a8df70d17ac8eff95053ae18e6f778431541f6f9a5920b677bd86c6323e64d46
 // SPDX-License-Identifier: Apache-2.0
 import { FileText } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -898,6 +898,42 @@ export const stakeholderReportsTopic: HelpTopic = {
         }
       ],
       "anchor": "ask-can-find-a-report-for-you"
+    },
+    {
+      "id": "ask-can-explain-a-run",
+      "title": "Ask can explain a run",
+      "blocks": [
+        {
+          "type": "text",
+          "content": "explain_report_run (needs reports:read and the add-on) tells you what one run of a report said, section by section: the headline number, its change on the previous period, whether the sample was small or too small to rate, and which sections were locked or failed. Name the report, and a run if you want one other than the default:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "The default run is the newest published run that no newer version replaced. If the report has no published run yet, Ask says so and links the newest run instead.",
+            "A named run is given by its id (from list_reports) or its period label, such as 2026-W37. It must be one of that report's runs; a run of another report is refused.",
+            "An unpublished or superseded run is labelled as such. A superseded run comes with a link to the newer version. A failed or still-composing run has no sections, and Ask says so without quoting the failure."
+          ]
+        },
+        {
+          "type": "text",
+          "content": "How Ask words a section:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "A change it could not compare with the previous period is \"not comparable\", never \"no change\". A change from zero has no percentage.",
+            "A rate's change is in points: \"down 4 points (-4.2%)\".",
+            "A small or insufficient sample is the verdict recorded when the run was made (its data-quality notes), not a threshold applied again later.",
+            "A locked section was locked when the run was made. Your plan may have changed since; a newer run would show it."
+          ]
+        },
+        {
+          "type": "text",
+          "content": "Ask reads the run's digest (GET /reports/stakeholder/runs/:id/digest, reports:read), not the run itself. The digest holds section ids, states, headline numbers, changes, sample sizes and the codes of the run's notes. It never holds section titles, note text, the raw results (which carry pipeline names and failure evidence), lead notes, the AI draft, the failure reason or delivery details. Reading it writes nothing and records no audit event. Ask makes at most three reads: your reports, the report's runs and the run's digest."
+        }
+      ],
+      "anchor": "ask-can-explain-a-run"
     },
     {
       "id": "the-cli",

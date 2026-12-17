@@ -1,6 +1,6 @@
 // GENERATED FROM docs/api-reference.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 4962b4ea70d7c72dd5be339862ab2e1414785a6267decc6c5b842578fc36884d
+// SOURCE-SHA256: 7ad7f2661136db3cd86eb1580644add7ca3c6f8a00ad46594ec6834adf50334a
 // SPDX-License-Identifier: Apache-2.0
 import { Code } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -8117,7 +8117,7 @@ export const apiReferenceTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "77 routes, from frontend/src/generated/route-table/reporting.json."
+          "content": "78 routes, from frontend/src/generated/route-table/reporting.json."
         },
         {
           "type": "table",
@@ -8608,6 +8608,13 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "GET",
               "/reports/stakeholder/runs/:id",
+              "reports:read; feature stakeholder_reports",
+              "apiCalls",
+              "—"
+            ],
+            [
+              "GET",
+              "/reports/stakeholder/runs/:id/digest",
               "reports:read; feature stakeholder_reports",
               "apiCalls",
               "—"

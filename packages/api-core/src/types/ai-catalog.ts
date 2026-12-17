@@ -467,8 +467,9 @@ export const ASK_TOOLS = {
   inspect_pipeline_deploy: { role: 'read', activity: 'Checking deploys and connectors…' },
   list_org_alerts: { role: 'read', activity: 'Checking alerts…' },
   roles_with_permission: { role: 'read', activity: 'Checking which roles hold it…' },
-  // Stakeholder reports: find one (and its runs, one click from the PDF).
+  // Stakeholder reports: find one (and its runs, one click from the PDF), and say what a run reported.
   list_reports: { role: 'read', activity: 'Looking at your reports…' },
+  explain_report_run: { role: 'read', activity: 'Reading the report run…' },
   // Drafts. A delegated draft can take minutes: a blank bubble that long reads as hung.
   propose_pipeline: { role: 'propose', activity: 'Drafting a pipeline…' },
   propose_pipeline_from_repo: { role: 'propose', activity: 'Drafting a pipeline…' },

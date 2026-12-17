@@ -189,6 +189,19 @@ export function recordTurnIncomplete(route: string, reason: TurnIncomplete): voi
   incCounter('ask_turn_incomplete_total', { route, reason });
 }
 
+/** The peer service a turn's forwarded client is bound to: 8 bounded values. */
+export type ReadCacheService = 'pipeline' | 'plugin' | 'platform' | 'ops-center' | 'compliance' | 'reporting' | 'quota' | 'billing';
+
+/**
+ * One forwarded GET met the turn's read cache (`ask_read_cache_total{service,result}`):
+ * `hit` (answered from an earlier or in-flight read of the same path), `miss`
+ * (sent to the peer and, unless it failed or was too large, kept) or `skip`
+ * (a read the cache never takes: one carrying options, or platform `/config`).
+ */
+export function recordReadCache(service: ReadCacheService, result: 'hit' | 'miss' | 'skip'): void {
+  incCounter('ask_read_cache_total', { service, result });
+}
+
 /** Seconds from the turn's start to the first answer token (`ai_ttft_seconds`) — what the reader waits on. */
 export function recordTtft(route: string, served: AiMetricLabels, startedAt: number): void {
   observe('ai_ttft_seconds', { route, provider: served.provider ?? 'unresolved', model: served.model ?? 'unresolved' }, (Date.now() - startedAt) / 1000);

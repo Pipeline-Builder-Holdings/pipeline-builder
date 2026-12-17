@@ -28,11 +28,22 @@
  * screen, where the PDF and Share link buttons are. It never renders a PDF
  * (`GET /runs/:id/pdf` starts a Chromium render) and never mints a share link.
  *
- * Reads (R1, R4): at most three GETs a call, in parallel, each side-effect
- * reviewed — `/reports/stakeholder/definitions`, `/reports/stakeholder/recipients`,
- * `/reports/stakeholder/definitions/:id/runs` (all `reports:read`, no write, no
- * audit row) and the pipeline list (`pipelines:read`). Ask's on-behalf marker
- * keeps them off the apiCalls meter.
+ * `explain_report_run` says what one run reported, section by section: the
+ * newest published run no newer version replaced, unless a run is named (by id
+ * or period label, and it must be one of that report's runs). It reads the run's
+ * DIGEST (`GET /runs/:id/digest`): section ids, states, numbers and note codes,
+ * never the run itself, so no pipeline name, note prose, failure text, lead
+ * notes or AI draft reaches it. The wording is Ask's own, from closed tables:
+ * a change it could not compare is "not comparable", never "no change"; a locked
+ * section was locked when the run was made; a small or insufficient sample is
+ * the composer's verdict at the time (its note codes), not a threshold re-applied.
+ *
+ * Reads (R1, R4): at most three GETs a call, in parallel where independent,
+ * each side-effect reviewed — `/reports/stakeholder/definitions`,
+ * `/reports/stakeholder/recipients`, `/reports/stakeholder/definitions/:id/runs`,
+ * `/reports/stakeholder/runs/:id/digest` (all `reports:read`, no write, no audit
+ * row) and the pipeline list (`pipelines:read`). Ask's on-behalf marker keeps
+ * them off the apiCalls meter.
  *
  * Shaping (R3, R6): nothing of a recipient but its id and display name (an
  * address in a display name is masked); no lead notes, AI draft text, share
@@ -47,6 +58,7 @@ import { tool } from '@pipeline-builder/ai-core';
 import type { ToolSet } from '@pipeline-builder/ai-core';
 import {
   buildReportDefinitionPatch,
+  FEATURE_METADATA,
   isValidTimezone,
   lockedReportSections,
   readReportEditState,
@@ -59,17 +71,19 @@ import {
   REPORT_SCOPE_KIND_LABELS,
   REPORT_SCOPE_KINDS,
   REPORT_SECTION_IDS,
+  REPORT_SECTIONS,
   REPORT_TEMPLATE_IDS,
   REPORT_TEMPLATES,
   reportDefinitionPatch,
   WEEK_STARTS,
 } from '@pipeline-builder/api-core';
-import type { ReportDefinitionDraft, ReportEditField, ReportEditState, ReportPauseReason, ReportSectionId } from '@pipeline-builder/api-core';
+import type { FeatureFlag, ReportDefinitionDraft, ReportEditField, ReportEditState, ReportPauseReason, ReportSectionId } from '@pipeline-builder/api-core';
 import type { AskToolName } from '@pipeline-builder/api-core/ai-catalog';
 import { z } from 'zod';
 
 import type { CommitTarget, DeclinedProposal, ProposalKind, ReportEditProposal, ReportProposal } from '../proposals.js';
 import { ASK_PROVENANCE, commitTargetFor, declined } from '../proposals.js';
+import { ResourceId } from '../tool-deps.js';
 import type { AgentToolDeps, ToolMeta } from '../tool-deps.js';
 import { asArray, asRecord, asUntrusted, listPage, schemaProblems, settleRead, unwrap } from '../tool-helpers.js';
 import type { Unavailable } from '../tool-helpers.js';
@@ -78,6 +92,7 @@ import { CAP, LINK, MAX_ROWS, noAddress, ownerOf, unavailableText } from './shap
 const DEFINITIONS = '/reports/stakeholder/definitions';
 const RECIPIENTS = '/reports/stakeholder/recipients';
 const runsOf = (definitionId: string) => `${DEFINITIONS}/${encodeURIComponent(definitionId)}/runs`;
+const digestOf = (runId: string) => `/reports/stakeholder/runs/${encodeURIComponent(runId)}/digest`;
 
 /** How many reports `list_reports` lists. */
 const MAX_REPORTS = 50;
@@ -280,10 +295,9 @@ function reportRow(d: Record<string, unknown>, userId: string) {
   };
 }
 
-/** One run as `list_reports` returns it: no notes, draft text, failure text, snapshot or delivery detail. */
-function runRow(r: Record<string, unknown>, definitionId: string) {
+/** What every tool says of a run: id, period, version, status, when published, and its link. */
+function runBasics(r: Record<string, unknown>, definitionId: string) {
   const id = String(r.id);
-  const state = asRecord(r.delivery).state;
   return {
     id,
     period: asUntrusted(r.periodLabel, CAP.name),
@@ -291,10 +305,135 @@ function runRow(r: Record<string, unknown>, definitionId: string) {
     status: labelOf(REPORT_RUN_STATUS_LABELS, r.status),
     published: typeof r.publishedAt === 'string',
     publishedAt: str(r.publishedAt),
-    aiDraft: r.aiDraft !== null && r.aiDraft !== undefined,
-    delivery: state === 'delivering' || state === 'delivered' || state === 'failed' ? state : null,
     link: LINK.reportRun(definitionId, id),
   };
+}
+
+/** One run as `list_reports` returns it: no notes, draft text, failure text, snapshot or delivery detail. */
+function runRow(r: Record<string, unknown>, definitionId: string) {
+  const state = asRecord(r.delivery).state;
+  const { link, ...basics } = runBasics(r, definitionId);
+  return {
+    ...basics,
+    aiDraft: r.aiDraft !== null && r.aiDraft !== undefined,
+    delivery: state === 'delivering' || state === 'delivered' || state === 'failed' ? state : null,
+    link,
+  };
+}
+
+// -----------------------------------------------------------------------------
+// explain_report_run: a run's digest, in words
+// -----------------------------------------------------------------------------
+
+/** The note codes the composer writes, in Ask's words (never the note's own prose). */
+const NOTE_TEXT: Readonly<Record<string, string>> = {
+  missing_deploy_tag: 'Some pipelines\' deploys were not counted (they carry no deploy tags yet): this is not "zero deploys".',
+  missing_commit_data: 'Lead time could not be measured for some environments: no deploy carried a commit timestamp.',
+  low_sample: 'Small sample: read the counts, not the rate.',
+  insufficient_sample: 'Some delivery measures had too few observations to rate this period.',
+  section_failed: 'Could not be computed for this period.',
+  section_locked: 'Locked on the organization\'s plan when this run was made.',
+  rule_unavailable: 'Some needs-attention checks could not run this period: a pipeline not listed was not checked for those, so this is not an all-clear.',
+};
+/** The codes a section's own `reading` already says (its state, its sample). */
+const READ_CODES = new Set(['low_sample', 'insufficient_sample', 'section_failed', 'section_locked']);
+const SAMPLES = ['ok', 'low', 'insufficient'] as const;
+const SECTION_STATES = ['ok', 'locked', 'failed'] as const;
+const DIRECTIONS = ['up', 'down', 'flat', 'unknown'] as const;
+
+const isOneOf = <T extends string>(set: readonly T[], v: unknown): v is T => typeof v === 'string' && (set as readonly string[]).includes(v);
+const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const sectionLabel = (id: ReportSectionId): string => REPORT_SECTIONS[id].label;
+const featureLabel = (f: unknown): string | null => (typeof f === 'string' && Object.hasOwn(FEATURE_METADATA, f) ? FEATURE_METADATA[f as FeatureFlag].label : null);
+const noteTexts = (codes: unknown, skip: ReadonlySet<string> = new Set()): string[] =>
+  [...new Set(asArray(codes).filter((c): c is string => typeof c === 'string' && Object.hasOwn(NOTE_TEXT, c) && !skip.has(c)))].map((c) => NOTE_TEXT[c]!);
+
+/**
+ * A change versus the previous period, in words. `unknown` means the previous
+ * period could not be compared: "not comparable", never "no change". A null
+ * percent off a known direction is a change from zero, which has no percentage.
+ */
+function changeText(change: { absolute: number; percent: number | null; direction: (typeof DIRECTIONS)[number] }, unit: string | undefined): string {
+  if (change.direction === 'unknown') return 'Not comparable with the previous period: it could not be compared, so the change is unknown (not zero).';
+  if (change.direction === 'flat') return 'No change on the previous period.';
+  const size = `${Math.abs(change.absolute)}${unit === '%' ? ' points' : ''}`;
+  const way = change.direction === 'up' ? 'up' : 'down';
+  if (change.percent === null) return `${way === 'up' ? 'Up' : 'Down'} ${size} from zero on the previous period (no percentage: the previous period was 0).`;
+  return `${way === 'up' ? 'Up' : 'Down'} ${size} (${change.percent > 0 ? '+' : ''}${change.percent}%) on the previous period.`;
+}
+
+/** One digest section, shaped and worded; null for one outside the catalog. */
+function explainSection(raw: Record<string, unknown>) {
+  if (!isOneOf(REPORT_SECTION_IDS, raw.id) || !isOneOf(SECTION_STATES, raw.state)) return null;
+  const id = raw.id;
+  const sample = isOneOf(SAMPLES, raw.sample) ? raw.sample : 'ok';
+  const h = asRecord(raw.headline);
+  const headline = finite(h.value)
+    ? { ...(typeof h.label === 'string' ? { label: asUntrusted(h.label, CAP.name)! } : {}), value: h.value, ...(h.unit === '%' ? { unit: '%' } : {}) }
+    : null;
+  const c = asRecord(raw.change);
+  const change = finite(c.absolute) && isOneOf(DIRECTIONS, c.direction)
+    ? { absolute: c.absolute, percent: finite(c.percent) ? c.percent : null, direction: c.direction }
+    : null;
+  const sampleSize = finite(raw.sampleSize) ? raw.sampleSize : null;
+
+  const words: string[] = [];
+  if (raw.state === 'locked') {
+    const feature = featureLabel(raw.requiresFeature);
+    words.push(`Locked when this run was made: the organization's plan did not include ${feature ? `the ${feature} feature` : 'the feature it needs'} then. `
+      + 'The plan may have changed since; a newer run would show it.');
+  } else if (raw.state === 'failed') {
+    words.push('Could not be computed when this run was made; the rest of the report is unaffected.');
+  } else {
+    if (headline) words.push(`${headline.label ?? sectionLabel(id)} ${headline.value}${headline.unit ?? ''}.`);
+    else words.push('No single headline number; open the run for the detail.');
+    if (headline && change) words.push(changeText(change, headline.unit));
+    if (sample === 'low') words.push(`Small sample${sampleSize !== null ? ` (${sampleSize} observation${sampleSize === 1 ? '' : 's'})` : ''}: read the counts, not the rate.`);
+    if (sample === 'insufficient') words.push('Not enough data to rate this period.');
+  }
+
+  return {
+    id,
+    section: sectionLabel(id),
+    state: raw.state,
+    reading: words.join(' '),
+    ...(headline ? { headline } : {}),
+    ...(change ? { change } : {}),
+    ...(sampleSize !== null ? { sampleSize } : {}),
+    sample,
+    notes: noteTexts(raw.notes, READ_CODES),
+  };
+}
+
+/** What a run's status means for reading it, when it is not simply the published report. */
+function runNotices(d: Record<string, unknown>, newer: string | null): string[] {
+  const notices: string[] = [];
+  if (newer) notices.push(`Superseded: a newer version of this period's report replaced it; read that one (${newer}).`);
+  switch (d.status) {
+    case 'ready_for_review':
+      notices.push('Not yet published: the report lead has not sent this run, and it can still be regenerated.');
+      break;
+    case 'drafting':
+      notices.push('Still being composed: it has no sections yet.');
+      break;
+    case 'failed':
+      notices.push('This run failed, so it has no report. Open it for the reason, or generate the period again on the Reports page.');
+      break;
+    default:
+      break;
+  }
+  return notices;
+}
+
+/**
+ * The run `asked` names among a report's runs (newest first): by id, else by
+ * period label (folded), preferring the version no newer one replaced.
+ */
+function runNamed(runs: ReadonlyArray<Record<string, unknown>>, asked: string): Record<string, unknown> | undefined {
+  const byId = runs.find((r) => r.id === asked);
+  if (byId) return byId;
+  const byPeriod = runs.filter((r) => fold(r.periodLabel) === fold(asked));
+  return byPeriod.find((r) => !r.supersededBy) ?? byPeriod[0];
 }
 
 /** What each tool needs to be offered, and whose rows it reads (rule R5). */
@@ -306,6 +445,7 @@ export const reportToolMeta = {
   // reports:write (to apply) is the draft's appliability, as for every draft.
   propose_report_edit: { requires: { permission: 'reports:read', feature: 'stakeholder_reports' }, scope: 'own-org' },
   list_reports: { requires: { permission: 'reports:read', feature: 'stakeholder_reports' }, scope: 'own-org' },
+  explain_report_run: { requires: { permission: 'reports:read', feature: 'stakeholder_reports' }, scope: 'own-org' },
 } as const satisfies Partial<Record<AskToolName, ToolMeta>>;
 
 const NameList = (max: number, each: number) => z.array(z.string().trim().min(1).max(each)).min(1).max(max);
@@ -702,6 +842,82 @@ export function reportTools(deps: AgentToolDeps): ToolSet {
           runs: runs.ok
             ? { rows: runs.value.slice(0, MAX_RUNS).map((r) => runRow(r, id)), hasMore: runs.value.length > MAX_RUNS }
             : { unavailable: runs.unavailable },
+          pdf: PDF_HINT,
+        };
+      },
+    }),
+
+    explain_report_run: tool({
+      description:
+        'Explain what one stakeholder report run said, section by section: each headline number, its change on the previous '
+        + 'period, small or insufficient samples, and locked or failed sections, with the run\'s link. Defaults to the latest '
+        + 'published run; name a run by id or period label (e.g. 2026-W37) for another. Numbers only: never pipeline names, '
+        + 'notes or failure text. Read-only.',
+      inputSchema: z.object({
+        report: z.string().trim().min(1).max(REPORT_DEFINITION_LIMITS.name).describe('The report\'s name or id'),
+        run: ResourceId.optional().describe('A run id (from list_reports) or period label; omit for the latest published run'),
+      }),
+      execute: async ({ report, run }) => {
+        // Read 1: the report.
+        const read = await readDefinitions();
+        if (!read.ok) return { unavailable: read.unavailable, link: LINK.reports };
+        const match = resolveReport(read.value, report);
+        if ('missing' in match) {
+          return { unavailable: { kind: 'not_found', message: 'No report by that name or id in your organization.' } satisfies Unavailable, link: LINK.reports };
+        }
+        if ('ambiguous' in match) {
+          return {
+            ambiguous: true,
+            message: 'More than one report has that name. Ask which one they mean.',
+            matches: match.ambiguous.slice(0, MAX_ROWS).map((d) => reportRow(d, userId)),
+          };
+        }
+        const id = String(match.found.id);
+        const reportOut = { id, name: asUntrusted(match.found.name, CAP.name), link: LINK.report(id) };
+
+        // Read 2: its runs, newest first — which run, and (by id or period) that it is this report's.
+        const runs = await settleRead(async () => asArray(asRecord(unwrap(await reporting.get(runsOf(id)))).runs).map(asRecord).filter(notForeign));
+        let chosen: Record<string, unknown> | undefined;
+        if (run === undefined) {
+          if (!runs.ok) return { report: reportOut, unavailable: runs.unavailable };
+          chosen = runs.value.find((r) => r.status === 'published' && !r.supersededBy);
+          if (!chosen) {
+            const newest = runs.value[0];
+            return {
+              report: reportOut,
+              message: newest ? 'No published run yet. The newest run is below; open it to review or publish it.' : 'No published run yet: this report has not run.',
+              newest: newest ? runRow(newest, id) : null,
+            };
+          }
+        } else if (runs.ok) {
+          chosen = runNamed(runs.value, run);
+        }
+
+        // Read 3: the run's digest. A run not among the runs read (an older one, or the
+        // list unreadable) is read by the id given, and checked against the report below.
+        const runId = chosen ? String(chosen.id) : run!;
+        const digestRead = await settleRead(async () => asRecord(asRecord(unwrap(await reporting.get(digestOf(runId)))).digest));
+        if (!digestRead.ok) {
+          const unavailable: Unavailable = digestRead.unavailable.kind === 'not_found'
+            ? { kind: 'not_found', message: 'No run of this report by that id or period.' }
+            : digestRead.unavailable;
+          return { report: reportOut, ...(chosen ? { run: runBasics(chosen, id) } : {}), unavailable };
+        }
+        const d = digestRead.value;
+        if (d.definitionId !== id || d.runId !== runId) {
+          return { report: reportOut, unavailable: { kind: 'not_found', message: 'That run is not one of this report\'s runs.' } satisfies Unavailable };
+        }
+
+        const newer = typeof d.supersededBy === 'string' && d.supersededBy ? LINK.reportRun(id, d.supersededBy) : null;
+        const sections = asArray(d.sections).map(asRecord).map(explainSection).filter((x) => x !== null)
+          .slice(0, REPORT_DEFINITION_LIMITS.sections);
+        const notices = runNotices(d, newer);
+        return {
+          report: reportOut,
+          run: { ...runBasics({ ...d, id: runId }, id), superseded: newer !== null, ...(newer ? { newerVersion: newer } : {}) },
+          ...(notices.length ? { notices } : {}),
+          sections,
+          reportNotes: noteTexts(d.notes),
           pdf: PDF_HINT,
         };
       },

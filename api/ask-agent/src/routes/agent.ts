@@ -55,6 +55,7 @@ import { failureOutcome, resolveAskModel } from '../services/model-window.js';
 import { ASK_MAX_AGENT_STEPS, ASK_MAX_OUTPUT_TOKENS, ASK_MAX_TURN_GENERATIONS, ASK_TEMPERATURE } from '../services/model.js';
 import { proposalTokenFor } from '../services/proposal-token.js';
 import type { AgentToolDeps, DelegatedSettlement } from '../services/tool-deps.js';
+import { cachedClient, TurnReadCache } from '../services/turn-read-cache.js';
 
 const logger = createLogger('ask-agent');
 
@@ -269,20 +270,23 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
       // Who is asking, from the VERIFIED token — decides which tools are
       // offered, and is told to the model as DATA (callerProfileBlock).
       const profile = buildCallerProfile(req.user, switches);
+      const readCache = new TurnReadCache();
       const deps: AgentToolDeps = {
         // Advisory only — see `withAppliability`. Read from the VERIFIED token,
         // never from anything the model can reach, and `isSuperAdmin` counts
         // because a superadmin holds every permission implicitly.
         holdsPermission: (permission) => hasPermission(req.user?.permissions, permission, req.user?.isSuperAdmin),
         index,
-        pipeline: pipelineClient(userAuth, onBehalf, turnSignal),
-        plugin: pluginClient(userAuth, onBehalf, turnSignal),
-        platform: platformClient(userAuth, onBehalf, turnSignal),
-        opsCenter: opsCenterClient(userAuth, onBehalf, turnSignal),
-        compliance: complianceClient(userAuth, onBehalf, turnSignal),
-        reporting: reportingClient(userAuth, onBehalf, turnSignal),
-        quota: quotaClient(userAuth, onBehalf, turnSignal),
-        billing: billingClient(userAuth, onBehalf, turnSignal),
+        // Every forwarded client of the turn shares ONE read cache (built per
+        // turn, below the tools): a GET two tools make reaches the peer once.
+        pipeline: cachedClient(pipelineClient(userAuth, onBehalf, turnSignal), 'pipeline', readCache),
+        plugin: cachedClient(pluginClient(userAuth, onBehalf, turnSignal), 'plugin', readCache),
+        platform: cachedClient(platformClient(userAuth, onBehalf, turnSignal), 'platform', readCache),
+        opsCenter: cachedClient(opsCenterClient(userAuth, onBehalf, turnSignal), 'ops-center', readCache),
+        compliance: cachedClient(complianceClient(userAuth, onBehalf, turnSignal), 'compliance', readCache),
+        reporting: cachedClient(reportingClient(userAuth, onBehalf, turnSignal), 'reporting', readCache),
+        quota: cachedClient(quotaClient(userAuth, onBehalf, turnSignal), 'quota', readCache),
+        billing: cachedClient(billingClient(userAuth, onBehalf, turnSignal), 'billing', readCache),
         profile,
         // The ONE read that does not ride the caller's token: platform's
         // internal email-status route answers with a single instance-wide

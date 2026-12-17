@@ -293,5 +293,10 @@
     "service": "reporting",
     "method": "GET",
     "path": "/reports/stakeholder/recipients"
+  },
+  {
+    "service": "reporting",
+    "method": "GET",
+    "path": "/reports/stakeholder/runs/:id/digest"
   }
 ]

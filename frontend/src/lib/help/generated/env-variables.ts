@@ -1,6 +1,6 @@
 // GENERATED FROM docs/environment-variables.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 94047c04b927124142b2b2a750b5a1ea9cbfd7893d358c090d212e4a6713a359
+// SOURCE-SHA256: 02271e8f22e746a38282d2910c143aceea97c75d057f1f12131adc4d8a06a1b9
 // SPDX-License-Identifier: Apache-2.0
 import { FileCode } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -5887,6 +5887,7 @@ export const envVariablesTopic: HelpTopic = {
             "ask_retrieval_hits / ask_retrieval_empty_total (docs chunks retrieved per question, and questions that retrieved none);",
             "ask_tool_calls_total{tool,outcome,kind} (ok, declined, unavailable — the tool's read, or one of its legs, was refused or failed and the result says why — or error: the tool threw; kind is none unless the outcome is unavailable, else one of forbidden, signed_out, plan, disabled, not_found, rate_limited, unreachable, error) and ask_tool_duration_seconds{tool,outcome} (agent turns);",
             "ask_turn_incomplete_total{route,reason}: an answer cut at the output cap (length) or an agent turn that ran out of steps while still calling tools (step-limit);",
+            "ask_read_cache_total{service,result}: an agent turn's forwarded GETs by peer service (pipeline, plugin, platform, ops-center, compliance, reporting, quota, billing). Within one turn, a GET of a path already read is answered from that read (hit, including a read still in flight) instead of going to the peer again (miss); a read with its own timeout and platform /config are never cached (skip), and POSTs are not counted. The cache lives for one turn, keeps at most 16 answers, drops a failed read at once and never keeps a body over 256 KiB;",
             "the ask_docs_index_chunks gauge."
           ]
         },
