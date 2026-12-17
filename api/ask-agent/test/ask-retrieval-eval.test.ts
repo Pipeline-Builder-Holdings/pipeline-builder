@@ -26,8 +26,8 @@ process.env.ASK_DOCS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '
 const { getDocsIndex, OPERATOR_DOCS } = await import('../src/services/docs-index.js');
 const { searchMerged, searchScope } = await import('../src/services/tools/knowledge.js');
 
-const TENANT = searchScope({ isSuperAdmin: false } as never);
-const SUPERADMIN = searchScope({ isSuperAdmin: true } as never);
+const TENANT = searchScope({ isSuperAdmin: false });
+const SUPERADMIN = searchScope({ isSuperAdmin: true });
 
 /** question → the doc files (relative to docs/) any one of which answers it. */
 const FIXTURES: ReadonlyArray<readonly [question: string, expected: readonly string[]]> = [

@@ -8,20 +8,17 @@
  * pipeline-builder's synth step).
  */
 
-import { isFailOnlyCategory, managedToolchainRefName, stepExemptionPluginMismatch } from '@pipeline-builder/api-core';
+import { isFailOnlyCategory, managedToolchainRefName, PLUGIN_FAILURE_BEHAVIORS, stepExemptionPluginMismatch } from '@pipeline-builder/api-core';
 import {
   buildStepCommands, builtStepKind, builtStepTimeoutMinutes, explainBuiltStepEnv, pipelineScopeMetadata, SECURITY_REPORT_UPLOAD_ENV,
-  stepCommandOverrideKeys, stepPlanInputs,
+  stepCommandOverrideKeys, stepMetadataOverrideKeys, stepPlanInputs,
 } from '@pipeline-builder/pipeline-core';
-import type { BuiltStepInput, ExplainedEnvVar, PluginStepRef, StepExemptionGate } from '@pipeline-builder/pipeline-core';
+import type { BuiltStepInput, ExplainedEnvVar, PluginStepRef, StepExemptionGate, StepPlanInputs } from '@pipeline-builder/pipeline-core';
 
 import { commandLists, isSecretName, isTemplated, MAX, stringList } from './shape.js';
 import { asArray, asRecord, asUntrusted, unwrap } from '../../tool-helpers.js';
 import type { Unavailable } from '../../tool-helpers.js';
 import { CAP } from '../shapes.js';
-
-/** pipeline-core's reserved metadata namespace (CDK construct props, never env). */
-const CDK_PREFIX = 'aws:cdk:';
 
 /** The step's own config object (`props.synth`, or `props.stages[i].steps[j]`). */
 export function stepConfigOf(props: Record<string, unknown>, ref: PluginStepRef): Record<string, unknown> {
@@ -36,13 +33,20 @@ export function stepSummary(ref: PluginStepRef, props: Record<string, unknown>):
   const cfg = stepConfigOf(props, ref);
   const stage = /^stages\[(\d+)\]/.exec(ref.path);
   const stageName = stage ? asRecord(asArray(props.stages)[Number(stage[1])]).stageName : null;
+  // Names the pipeline author wrote: capped like every other tenant string (a key
+  // past CAP.stepKey could not be asked for anyway).
   return {
-    key: ref.label,
-    stage: typeof stageName === 'string' ? stageName : null,
-    plugin: { name: ref.name, ...(ref.publisher ? { publisher: ref.publisher } : {}), ...(ref.alias ? { alias: ref.alias } : {}) },
+    key: ref.label.slice(0, CAP.stepKey),
+    stage: typeof stageName === 'string' ? asUntrusted(stageName, CAP.name) : null,
+    plugin: {
+      name: asUntrusted(ref.name, CAP.name),
+      ...(ref.publisher ? { publisher: ref.publisher } : {}),
+      ...(ref.alias ? { alias: asUntrusted(ref.alias, CAP.name) } : {}),
+    },
     ...(managedToolchainRefName(ref) ? { managedToolchain: true } : {}),
-    ...(typeof cfg.position === 'string' ? { position: cfg.position } : {}),
-    ...(typeof cfg.failureBehavior === 'string' ? { failureBehavior: cfg.failureBehavior } : {}),
+    // Only the values the build reads: anything else is the pipeline author's free text.
+    ...(cfg.position === 'pre' || cfg.position === 'post' ? { position: cfg.position } : {}),
+    ...((PLUGIN_FAILURE_BEHAVIORS as readonly unknown[]).includes(cfg.failureBehavior) ? { failureBehavior: cfg.failureBehavior } : {}),
   };
 }
 
@@ -74,6 +78,16 @@ function exemptionOf(read: ExemptionsRead, ref: PluginStepRef, rec: Record<strin
   };
 }
 
+/**
+ * The build refuses the step (stepPlanInputs / metadataEnvDoors throw, as synth
+ * does). The refusal's own text quotes tenant values, so the model gets this.
+ */
+const BUILD_REFUSES: Unavailable = {
+  kind: 'error',
+  message: 'The build would refuse this step: a step setting has a type it cannot run with (env, commands, timeout or failureBehavior), '
+    + 'or a metadata env setting is not a JSON object. Read the step with inspect_pipeline.',
+};
+
 /** Where the model is told a value came from. */
 type ValueFrom = 'platform' | 'plugin' | 'pipeline' | 'build' | 'secret';
 
@@ -102,11 +116,17 @@ export function explainStep(
   const synth = ref.path === 'synth';
   const category = typeof rec.category === 'string' ? rec.category : null;
   // The pipeline's inputs for this step, as synth derives them.
-  const plan = stepPlanInputs(
-    pipelineScopeMetadata({ global: props.global, defaults: props.defaults }),
-    synth ? { synth: stepConfig } : { stage: stepConfig },
-    { category, failureBehavior: typeof rec.failureBehavior === 'string' ? rec.failureBehavior : null, timeout: typeof rec.timeout === 'number' ? rec.timeout : null },
-  );
+  let plan: StepPlanInputs;
+  try {
+    plan = stepPlanInputs(
+      pipelineScopeMetadata({ global: props.global, defaults: props.defaults }),
+      synth ? { synth: stepConfig } : { stage: stepConfig },
+      { category, failureBehavior: typeof rec.failureBehavior === 'string' ? rec.failureBehavior : null, timeout: typeof rec.timeout === 'number' ? rec.timeout : null },
+      ref.label,
+    );
+  } catch {
+    return { unavailable: BUILD_REFUSES };
+  }
   const step: BuiltStepInput = {
     plugin: {
       name: typeof rec.name === 'string' ? rec.name : null,
@@ -140,13 +160,7 @@ export function explainStep(
   try {
     explained = explainBuiltStepEnv(step, ref.label);
   } catch {
-    // The build refuses the same step (a metadata env door that is not a JSON object).
-    return {
-      unavailable: {
-        kind: 'error',
-        message: 'The build would refuse this step: one of its metadata env settings is not a JSON object. Read the step\'s metadata with inspect_pipeline.',
-      } satisfies Unavailable,
-    };
+    return { unavailable: BUILD_REFUSES };
   }
 
   // Env rows: every variable whose winning value is not a secret reference set
@@ -207,8 +221,7 @@ export function explainStep(
     plan.failureBehavior,
     exemption.gate,
   );
-  const merged = { ...asRecord(rec.metadata), ...plan.metadata };
-  const overrides = cut(Object.keys(merged).filter((k) => k.startsWith(CDK_PREFIX)), MAX.entries, 'metadataOverridesNotShown');
+  const overrides = cut(stepMetadataOverrideKeys(step), MAX.entries, 'metadataOverridesNotShown');
   const replacedBy = stepCommandOverrideKeys(step);
 
   return {

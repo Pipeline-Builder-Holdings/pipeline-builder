@@ -1,6 +1,6 @@
 // GENERATED FROM docs/metadata-keys.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 34a89af065bd73ded17e834174a2faf5205790c87ec0363580415f8f45c486b6
+// SOURCE-SHA256: 5caea6947a3de873cc374a2f8e01490e08ad73a3f2c317dd5ddf9e1b95331598
 // SPDX-License-Identifier: Apache-2.0
 import { KeyRound } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -401,7 +401,7 @@ export const metadataKeysTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "The TIMEOUT key wins over the step's own timeout, which wins over the plugin's timeout. With none of them set, CodeBuild's default of 60 minutes applies."
+          "content": "The TIMEOUT key wins over the step's own timeout (minutes, a number or a numeric string), which wins over the plugin's timeout. With none of them set, CodeBuild's default of 60 minutes applies."
         }
       ],
       "anchor": "codebuild-step-configuration",

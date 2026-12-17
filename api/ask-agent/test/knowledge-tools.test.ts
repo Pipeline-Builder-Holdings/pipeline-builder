@@ -32,6 +32,7 @@ import {
   TIER_FEATURES,
   type FeatureFlag,
   type Permission,
+  type PlanTier,
 } from '@pipeline-builder/api-core';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -43,7 +44,7 @@ const { getDocsIndex, OPERATOR_DOCS } = await import('../src/services/docs-index
 type Exec = (input: unknown, opts?: unknown) => Promise<Record<string, unknown>>;
 type Profile = {
   role: string;
-  tier: 'developer' | 'pro' | 'team' | 'business' | 'enterprise' | 'unlimited';
+  tier: PlanTier;
   features: string[];
   permissions: Permission[];
   isSuperAdmin: boolean;

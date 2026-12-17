@@ -32,7 +32,6 @@
 
 import {
   AI_PROVIDER_NAMES,
-  DENIALS,
   ErrorCode,
   WEEK_STARTS,
   actorId,
@@ -44,6 +43,7 @@ import {
   requirePermission,
   sendBadRequest,
   sendError,
+  sendPermissionDenied,
   sendSuccess,
   getParam,
   validateBody,
@@ -1238,7 +1238,7 @@ export function createStakeholderReportRoutes(): Router {
 function refuseUnauthorizedRollup(req: Request, kind: string): PermissionRefusal | null {
   if (kind !== 'rollup') return null;
   if (userHasPermission(req, 'reports:rollup')) return null;
-  return { permission: 'reports:rollup', message: 'A rollup report includes your descendant teams, which needs the "Roll up team reports" permission.' };
+  return { permission: 'reports:rollup', why: 'A rollup report includes your descendant teams, which needs the "Roll up team reports" permission.' };
 }
 
 /**
@@ -1250,15 +1250,15 @@ function refuseUnauthorizedRollup(req: Request, kind: string): PermissionRefusal
 function refuseUnauthorizedAutoSend(req: Request, armsAutoSend: boolean): PermissionRefusal | null {
   if (!armsAutoSend) return null;
   if (userHasPermission(req, 'reports:publish')) return null;
-  return { permission: 'reports:publish', message: 'An auto-send report publishes itself every period, which needs the "Publish reports" permission.' };
+  return { permission: 'reports:publish', why: 'An auto-send report publishes itself every period, which needs the "Publish reports" permission.' };
 }
 
-/** A permission refusal: the sentence the caller reads, and the permission that would grant. */
-interface PermissionRefusal { permission: Permission; message: string }
+/** A permission refusal: the permission that would grant, and why it is needed. */
+interface PermissionRefusal { permission: Permission; why: string }
 
-/** Answer a {@link PermissionRefusal} as a 403 naming the permission in api-core's shared {@link DENIALS} shape. */
+/** Answer a {@link PermissionRefusal} as api-core's 403 naming the permission (message sentence and `details`). */
 function sendPermissionRefusal(res: Response, refusal: PermissionRefusal): void {
-  sendError(res, 403, DENIALS.permission.because(refusal.message, [refusal.permission]), ErrorCode.INSUFFICIENT_PERMISSIONS, DENIALS.permission.details([refusal.permission]));
+  sendPermissionDenied(res, [refusal.permission], refusal.why);
 }
 
 /**

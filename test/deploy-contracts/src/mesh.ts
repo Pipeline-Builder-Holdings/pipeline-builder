@@ -16,27 +16,31 @@
  * plus the waypoint's own hop.
  */
 
-import { readdirSync } from 'fs';
-import { join } from 'path';
-import { REPO_ROOT, yamlDocs } from './index.js';
+import { parse } from 'yaml';
+import { read, yamlDocs } from './index.js';
 
 export type Doc = Record<string, any>;
 
 export const NS = 'pipeline-builder';
 export const principalOf = (sa: string): string => `cluster.local/ns/${NS}/sa/${sa}`;
-export const WAYPOINT_LABEL = 'istio.io/use-waypoint';
+const WAYPOINT_LABEL = 'istio.io/use-waypoint';
 
-/** Every YAML document in a target's k8s manifests. */
+/**
+ * Every YAML document a target applies: the files its k8s kustomization lists
+ * under `resources:`, the set `kubectl kustomize` renders (the jest run has no
+ * kubectl). A manifest kept beside them but not applied (eks/ec2's
+ * cilium-network-policies.yaml) is not the target's.
+ */
 export function k8sDocs(target: string): Doc[] {
   const dir = `${target}/k8s`;
-  return readdirSync(join(REPO_ROOT, dir)).filter((f) => f.endsWith('.yaml'))
-    .flatMap((f) => yamlDocs<Doc>(`${dir}/${f}`));
+  const { resources } = parse(read(`${dir}/kustomization.yaml`)) as { resources: string[] };
+  return resources.filter((r) => r.endsWith('.yaml')).flatMap((f) => yamlDocs<Doc>(`${dir}/${f}`));
 }
 
 /**
- * The AuthorizationPolicies the mesh target applies: every one in its k8s
- * manifests, not only istio.yaml / istio-internal-routes.yaml (grafana.yaml and
- * kiali.yaml carry their workload's own ALLOW).
+ * The AuthorizationPolicies the mesh target applies: every one it applies, not
+ * only istio.yaml / istio-internal-routes.yaml (grafana.yaml and kiali.yaml
+ * carry their workload's own ALLOW).
  */
 export function policiesOf(target: string): Doc[] {
   return k8sDocs(target).filter((d) => d.kind === 'AuthorizationPolicy');
@@ -51,7 +55,7 @@ export function istioMatch(pattern: string, value: string): boolean {
   if (pattern.startsWith('*')) return value.endsWith(pattern.slice(1));
   return pattern === value;
 }
-export const anyMatch = (patterns: string[], value: string): boolean => patterns.some((p) => istioMatch(p, value));
+const anyMatch = (patterns: string[], value: string): boolean => patterns.some((p) => istioMatch(p, value));
 
 export interface MeshRequest { principal: string; namespace: string; method: string; path: string; port: string }
 
@@ -153,14 +157,27 @@ export function topology(target: string, policies = policiesOf(target)): Topolog
   return { serviceAccountOf, podLabelsOf, serviceOf, policies };
 }
 
-/** Policies ztunnel enforces on the workload (selector, or namespace-wide). */
-export function workloadPolicies(topo: Topology, deployment: string): Doc[] {
-  const labels = topo.podLabelsOf.get(deployment) ?? {};
-  return topo.policies.filter((p) => {
-    if (p.metadata.namespace !== NS || p.spec.targetRefs) return false;
-    const sel: Record<string, string> = p.spec.selector?.matchLabels ?? {};
-    return Object.entries(sel).every(([k, v]) => labels[k] === v);
-  });
+/**
+ * The AuthorizationPolicies ztunnel enforces on a pod labelled `labels`: those
+ * in the namespace whose selector picks it or that have none, ALLOW and DENY
+ * alike; never a waypoint's (`targetRefs`). Non-policy docs are skipped, so a
+ * target's whole manifest set may be passed.
+ */
+export function workloadPolicies(docs: Doc[], labels: Record<string, string>): Doc[] {
+  return docs.filter((p) => p.kind === 'AuthorizationPolicy' && p.metadata?.namespace === NS
+    && !p.spec?.targetRefs && selects(p.spec?.selector, labels));
+}
+
+/**
+ * The pod labels of the workload a Service routes to (its `spec.selector`), or
+ * undefined when no Deployment/StatefulSet backs it. A Service is judged by the
+ * pods it reaches, not by a Deployment that happens to share its name
+ * (rustfs-console fronts rustfs).
+ */
+export function backendLabels(topo: Topology, service: string): Record<string, string> | undefined {
+  const sel = topo.serviceOf.get(service)?.spec?.selector as Record<string, string> | undefined;
+  if (!sel) return undefined;
+  return [...topo.podLabelsOf.values()].find((labels) => selects({ matchLabels: sel }, labels));
 }
 
 /** Policies the waypoint enforces for traffic addressed to the Service. */
@@ -185,11 +202,13 @@ export function meshGaps(topo: Topology, contract: MeshCall, caller: string, noC
   if (!sa) return [`${where}: no Deployment named '${caller}'${noCaller}`];
   const svc = topo.serviceOf.get(contract.service);
   if (!svc) return [`${where}: no Service named '${contract.service}'`];
+  const labels = backendLabels(topo, contract.service);
+  if (!labels) return [`${where}: Service '${contract.service}' selects no Deployment or StatefulSet`];
   const port = String(svc.spec.ports?.[0]?.targetPort ?? svc.spec.ports?.[0]?.port);
   const base = { namespace: NS, method: contract.method, path: concretePath(contract.path), port };
   const gaps: string[] = [];
 
-  const workload = workloadPolicies(topo, contract.service);
+  const workload = workloadPolicies(topo.policies, labels);
   const direct = evaluate(workload, { ...base, principal: principalOf(sa) }, 'workload');
   if (!direct.allowed) gaps.push(`${where}: workload layer refuses sa/${sa} — ${direct.why}`);
 
@@ -215,6 +234,7 @@ export function selects(selector: Doc | undefined, labels: Record<string, string
     if (e.operator === 'NotIn' && has && e.values.includes(labels[e.key])) return false;
     if (e.operator === 'Exists' && !has) return false;
     if (e.operator === 'DoesNotExist' && has) return false;
+    if (!['In', 'NotIn', 'Exists', 'DoesNotExist'].includes(e.operator)) throw new Error(`unsupported LabelSelector operator: ${e.operator}`);
   }
   return true;
 }

@@ -33,7 +33,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { jest, describe, it, expect } from '@jest/globals';
 
-import { aiCoreWithIdentityTool, harnessDeps, recordingClients, routeMatches, sampleInputs, universalReply, type RecordedCall, type Route, type ToolEntry } from './helpers/tool-harness.js';
+import { aiCoreWithIdentityTool, harnessDeps, recordingClients, routeOf, sampleInputs, universalReply, type RecordedCall, type ToolEntry } from './helpers/tool-harness.js';
 
 jest.unstable_mockModule('@pipeline-builder/ai-core', aiCoreWithIdentityTool);
 
@@ -41,21 +41,7 @@ const { buildAgentTools } = await import('../src/services/agent-tools.js');
 const { readServiceSwitches, resetServiceSwitches } = await import('../src/services/caller-profile.js');
 
 const here = dirname(fileURLToPath(import.meta.url));
-const tableDir = resolve(here, '../../../frontend/src/generated/route-table');
 const MANIFEST = resolve(here, '../../../test/deploy-contracts/fixtures/ask-agent-forwarded-routes.json');
-
-const tables = new Map<string, Route[]>();
-function servedBy(service: string): Route[] {
-  if (!tables.has(service)) tables.set(service, JSON.parse(readFileSync(resolve(tableDir, `${service}.json`), 'utf8')) as Route[]);
-  return tables.get(service)!;
-}
-
-/** The most specific served route for a call (fewest `:params`), or undefined. */
-function routeOf(call: RecordedCall): Route | undefined {
-  return servedBy(call.service)
-    .filter((r) => routeMatches(r, call.method, call.path))
-    .sort((a, b) => (a.path.match(/:/g)?.length ?? 0) - (b.path.match(/:/g)?.length ?? 0))[0];
-}
 
 /** What the peers answer: empty bodies, then rows under every list key. */
 const REPLIES: readonly unknown[] = [{ data: {} }, universalReply(2, 10)];
@@ -84,28 +70,26 @@ async function runEveryTool(): Promise<{ calls: RecordedCall[]; ran: string[]; n
   return { calls, ran: [...ran], noInput: [...noInput] };
 }
 
+const { calls, ran, noInput } = await runEveryTool();
+
 describe('forwarded tool calls reach a served route', () => {
-  it('runs every tool (each schema yields a sample input)', async () => {
-    const { ran, noInput } = await runEveryTool();
+  it('runs every tool (each schema yields a sample input)', () => {
     expect(noInput).toEqual([]);
     // The tool this guards first: its alert-destination leg moved to ops-center.
     expect(ran).toContain('diagnose_notifications');
   });
 
-  it('records the turn\'s own caller-token read too (the instance switches)', async () => {
-    const { calls } = await runEveryTool();
+  it('records the turn\'s own caller-token read too (the instance switches)', () => {
     expect(calls).toContainEqual({ client: 'platform', service: 'platform', method: 'GET', path: '/config' });
   });
 
-  it('asks each service only for routes that service serves', async () => {
-    const { calls } = await runEveryTool();
+  it('asks each service only for routes that service serves', () => {
     expect(calls.length).toBeGreaterThan(0);
     const unserved = calls.filter((c) => !routeOf(c)).map((c) => `${c.client} ${c.method} ${c.path}`);
     expect(unserved).toEqual([]);
   });
 
-  it('the (service, method, route) set equals the deploy manifest the reachability contract checks', async () => {
-    const { calls } = await runEveryTool();
+  it('the (service, method, route) set equals the deploy manifest the reachability contract checks', () => {
     const recorded = [...new Set(calls.map((c) => {
       const route = routeOf(c);
       return route ? JSON.stringify({ service: c.service, method: c.method, path: route.path }) : null;

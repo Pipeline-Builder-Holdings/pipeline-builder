@@ -181,6 +181,39 @@ describe('diagnose_installs — upgrade, warnings and blocks are shaped', () => 
   });
 });
 
+describe('diagnose_installs — inherited installs and long advisory lists', () => {
+  it('says which installs are the parent org\'s, and caps one install\'s advisories at MAX_ROWS', async () => {
+    const advisories = Array.from({ length: 30 }, (_, i) => ({ id: `a${i}`, severity: 'high', summary: 'RCE', fixedVersion: `1.${i}.0` }));
+    plugin.get.mockResolvedValue({
+      data: {
+        installs: [
+          { id: 'i1', publisherHandle: 'acme', name: 'scan', resolvedVersion: '1.0.0', status: 'active', inherited: true, advisories },
+          { id: 'i2', publisherHandle: 'acme', name: 'lint', resolvedVersion: '1.0.0', status: 'active', advisories: [] },
+        ],
+      },
+    });
+    const out = await run('diagnose_installs');
+    const [install] = out.installs as Array<Record<string, unknown>>;
+    expect(install!.inherited).toBe(true);
+    expect((install!.advisories as unknown[]).length).toBe(20);
+    // The fix still accounts for every advisory, not only the ones listed.
+    expect(install!.clearedBy).toBe('1.29.0');
+  });
+});
+
+describe('inspect_pipeline — the deploy registration', () => {
+  it('is allowlisted like inspect_pipeline_deploy: no stack name, the identity mismatch only as a flag', async () => {
+    pipeline.get.mockResolvedValueOnce({
+      data: {
+        pipeline: { id: 'p1', orgId: 'org-own', pipelineName: 'api' },
+        registration: { registered: true, lastDeployed: '2026-12-03T00:00:00.000Z', stackName: 'api-stack-internal', region: 'us-east-1', hasEvents: true, identityMismatch: { expected: 'exp-name', actual: 'act-name' }, extra: 'dropped' },
+      },
+    });
+    const out = await run('inspect_pipeline', { id: 'p1' });
+    expect(out.registration).toEqual({ registered: true, lastDeployed: '2026-12-03T00:00:00.000Z', region: 'us-east-1', hasEvents: true, identityMismatch: true });
+  });
+});
+
 describe('untrusted text converges on asUntrusted (R6)', () => {
   it('list_pipelines and inspect_pipeline mask and cap descriptions with the [CUT] marker, not a quoted JSON string', async () => {
     pipeline.get.mockResolvedValueOnce({ data: { pipelines: [{ id: 'p1', pipelineName: 'api', description: `deploy token=${SECRET} ` + 'd'.repeat(400) }], pagination: { hasMore: false } } });

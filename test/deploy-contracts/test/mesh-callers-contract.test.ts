@@ -215,6 +215,16 @@ describe('the evaluator catches what it is meant to (self-check against mutated 
     });
   });
 
+  it('judges a Service by the workload it selects, not by a Deployment that shares its name', () => {
+    // rustfs-console fronts the rustfs pods: rustfs's ALLOW decides who reaches
+    // it. Looking up a Deployment named `rustfs-console` finds none, and with no
+    // labels no selector policy applies, so a vacuous "no ALLOW selects it" admits all.
+    const topo = topology(target);
+    const call = { service: 'rustfs-console', method: 'GET', path: '/', label: 't' };
+    expect(meshGapsOf(topo, call, 'plugin-quarantine-builder').join('\n')).toContain('workload layer refuses sa/plugin-quarantine-builder');
+    expect(meshGapsOf(topo, { ...call, service: 'no-such' }, 'plugin')).toEqual(['plugin -> no-such (t: GET /): no Service named \'no-such\'']);
+  });
+
   it('refuses a policy action it does not model, rather than ignoring it', () => {
     const custom: Doc = { metadata: { name: 't-custom', namespace: NS }, spec: { action: 'CUSTOM', provider: { name: 'x' }, rules: [{}] } };
     const req: MeshRequest = { namespace: NS, method: 'GET', path: '/', port: '3000', principal: principalOf('ask-agent') };

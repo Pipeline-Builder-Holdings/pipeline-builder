@@ -18,6 +18,7 @@
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import type { AnyFn } from '@pipeline-builder/api-core/testing';
 import { stubModule } from '@pipeline-builder/api-core/testing';
+import { sql } from 'drizzle-orm';
 import { apiCoreMock } from './helpers/mock-api-core.js';
 
 const mockFindById = jest.fn<AnyFn>();
@@ -87,6 +88,9 @@ jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@p
   scopeOrgIds: (s: { orgId: string }) => [s.orgId],
   executeRows: realPgResult.executeRows,
   stepLabelOf: realStepResolution.stepLabelOf,
+  // The viewer's private rung (its SQL is pinned in pipeline-data viewer-context.test.ts
+  // and against Postgres in plugin-usage-sql.test.ts): a marker here.
+  privateRungSql: (alias: string) => sql.raw(`PRIVATE_RUNG(${alias})`),
   // Exact `x.y.z[-pre][+build]` is a pin; anything else is a range (mirrors pipeline-data).
   isVersionRange: (spec: string) => !/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/.test(spec),
   // The route was migrated from direct `db.execute(...)` to
@@ -376,13 +380,11 @@ describe('GET /plugins/plugin-usage', () => {
       expect(res.status).toHaveBeenCalledWith(200);
     });
 
-    it('binds the viewer into the pipelines read (another author\'s private pipeline stays out)', async () => {
+    it('applies the viewer\'s private rung to the pipelines read (another author\'s private pipeline stays out)', async () => {
       mockExecute.mockResolvedValue({ rows: [] });
       const res = mockRes();
-      await handler({ __orgId: 'org-a', user: { sub: 'u-1', isSuperAdmin: false }, query: { name: 'lint' } } as any, res);
-      const strings = collectStrings(mockExecute.mock.calls[2][0]);
-      expect(strings.join(' ')).toContain("p.visibility <> 'private'");
-      expect(strings).toContain('u-1');
+      await handler({ __orgId: 'org-a', query: { name: 'lint' } } as any, res);
+      expect(collectStrings(mockExecute.mock.calls[2][0]).join(' ')).toContain('PRIVATE_RUNG(p)');
     });
 
     it('runs all three reads in ONE tenant transaction', async () => {

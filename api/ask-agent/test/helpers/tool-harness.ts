@@ -15,6 +15,9 @@
  * BEFORE importing agent-tools.
  */
 
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { jest } from '@jest/globals';
 import type { AnyFn } from '@pipeline-builder/api-core/testing';
 import { stubModule } from '@pipeline-builder/api-core/testing';
@@ -28,7 +31,7 @@ const actualAiCore = jest.requireActual('@pipeline-builder/ai-core') as Record<s
 export const aiCoreWithIdentityTool = () => stubModule('@pipeline-builder/ai-core', { ...actualAiCore, tool: (def: unknown) => def });
 
 /** Which service's host each tool client is bound to (internal-http.ts). */
-export const CLIENT_SERVICE = {
+const CLIENT_SERVICE = {
   pipeline: 'pipeline',
   plugin: 'plugin',
   platform: 'platform',
@@ -39,7 +42,7 @@ export const CLIENT_SERVICE = {
   billing: 'billing',
 } as const;
 
-export type ClientName = keyof typeof CLIENT_SERVICE;
+type ClientName = keyof typeof CLIENT_SERVICE;
 
 /** One forwarded call a tool made. */
 export interface RecordedCall { client: ClientName; service: string; method: 'GET' | 'POST'; path: string }
@@ -140,7 +143,7 @@ const CANARY_FIELDS = ['sourceKey', 'sourceSha256', 'readmeHtml', 'email', 'ipAd
 const nestedCanary = (): Record<string, string> => ({ sourceKey: CANARY });
 
 /** The org every fixture row belongs to: the caller's (harnessDeps' `orgId`). */
-export const OWN_ORG = 'org-1';
+const OWN_ORG = 'org-1';
 /** Another tenant (not the caller's org, its parent or the system org). */
 export const FOREIGN_ORG = 'org-foreign';
 /** The name a FOREIGN row carries: an own-org tool's result must never hold it. */
@@ -267,7 +270,7 @@ function jsonOf(schema: z.ZodType): Json {
 }
 
 /** The minimal valid input for `name` (required fields only), or null when none could be made (the suite reports it). */
-export function sampleInput(name: string, schema: z.ZodType): Record<string, unknown> | null {
+function sampleInput(name: string, schema: z.ZodType): Record<string, unknown> | null {
   const input = { ...(synth(jsonOf(schema), false) as Record<string, unknown>), ...(SAMPLE_OVERRIDES[name] ?? {}) };
   return schema.safeParse(input).success ? input : null;
 }
@@ -294,8 +297,25 @@ export const EXTRA_INPUT_TOOLS: readonly string[] = Object.keys(SAMPLE_EXTRA_INP
 export interface Route { method: string; path: string; permissions?: Array<{ mode: string; permissions: string[] }>; features?: string[] }
 
 /** Whether `route` serves (method, path). */
-export function routeMatches(route: Route, method: string, path: string): boolean {
+function routeMatches(route: Route, method: string, path: string): boolean {
   if (route.method !== method) return false;
   const pattern = new RegExp(`^${route.path.split('/').map((seg) => (seg.startsWith(':') ? '[^/]+' : seg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))).join('/')}$`);
   return pattern.test(path.split('?')[0]!);
+}
+
+/** The generated route tables, one per service (frontend/src/generated/route-table). */
+const TABLE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../frontend/src/generated/route-table');
+const tables = new Map<string, Route[]>();
+
+/** Every route `service` serves, from its generated route table. */
+function servedBy(service: string): Route[] {
+  if (!tables.has(service)) tables.set(service, JSON.parse(readFileSync(resolve(TABLE_DIR, `${service}.json`), 'utf8')) as Route[]);
+  return tables.get(service)!;
+}
+
+/** The most specific route the call's service serves for it (fewest `:params`), or undefined when none does. */
+export function routeOf(call: Pick<RecordedCall, 'service' | 'method' | 'path'>): Route | undefined {
+  return servedBy(call.service)
+    .filter((r) => routeMatches(r, call.method, call.path))
+    .sort((a, b) => (a.path.match(/:/g)?.length ?? 0) - (b.path.match(/:/g)?.length ?? 0))[0];
 }

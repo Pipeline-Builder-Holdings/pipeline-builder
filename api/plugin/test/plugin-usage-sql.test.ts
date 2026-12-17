@@ -20,10 +20,10 @@ const raw = testDb.raw;
 
 const TENANT = 'aaaaaaaaaaaaaaaaaaaaaaa1';
 const OTHER = 'bbbbbbbbbbbbbbbbbbbbbbb2';
-const asTenant = <T>(fn: (tx: any) => Promise<T>) => realPipelineData.runWithTenantContext({ orgId: TENANT, isSuperAdmin: false }, () => testDb.withTenantTx(fn));
 const VIEWER = { userId: 'user-1', isSuperAdmin: false };
+/** The read as `viewer` makes it: the request's tenant context carries who is asking. */
 const usage = (name: string, publisher: string | null = null, viewer: { userId: string; isSuperAdmin: boolean } = VIEWER) =>
-  asTenant((tx) => pipelinesUsing(tx, TENANT, viewer, { name, publisher }));
+  realPipelineData.runWithTenantContext({ orgId: TENANT, ...viewer }, () => testDb.withTenantTx((tx) => pipelinesUsing(tx, TENANT, { name, publisher })));
 
 afterAll(async () => { await raw.close(); });
 

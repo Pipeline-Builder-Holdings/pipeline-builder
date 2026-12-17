@@ -18,29 +18,16 @@
  *   - A public-egress rule that excepts all of 169.254.0.0/16 breaks TLS under
  *     ambient; one that excepts nothing hands out IMDS credentials.
  *
- * The manifests are parsed from each target's kustomization `resources:` — the
+ * The manifests are each target's kustomization `resources:` (src/mesh.ts k8sDocs) — the
  * same set `kubectl kustomize` renders (the jest run has no kubectl).
  */
 
 import { describe, it, expect } from '@jest/globals';
-import { parse, parseAllDocuments } from 'yaml';
+import { parseAllDocuments } from 'yaml';
 import { K8S_TARGETS, read } from '../src/index.js';
-import { evaluate, netpolAdmits, NS, principalOf, selects, type Doc } from '../src/mesh.js';
+import { evaluate, k8sDocs, netpolAdmits, NS, principalOf, selects, workloadPolicies, type Doc } from '../src/mesh.js';
 
 type Labels = Record<string, string>;
-
-function loadTarget(target: string): Doc[] {
-  const kz = parse(read(`${target}/k8s/kustomization.yaml`));
-  const docs: Doc[] = [];
-  for (const res of kz.resources as string[]) {
-    if (!res.endsWith('.yaml')) continue;
-    for (const d of parseAllDocuments(read(`${target}/k8s/${res}`))) {
-      const j = d.toJSON();
-      if (j && typeof j === 'object') docs.push(j);
-    }
-  }
-  return docs;
-}
 
 interface ScrapeTarget { app: string; labels: Labels; port: number; sa: string }
 
@@ -60,18 +47,6 @@ function scrapeTargets(docs: Doc[]): ScrapeTarget[] {
   }
   return out;
 }
-
-/**
- * The policies ztunnel enforces on a workload labelled `labels`: every
- * AuthorizationPolicy in the namespace whose selector picks it (or that has no
- * selector), ALLOW and DENY alike. Waypoint (`targetRefs`) policies are not
- * the workload's.
- */
-const workloadPolicies = (docs: Doc[], labels: Labels) => docs.filter((d) =>
-  d.kind === 'AuthorizationPolicy'
-  && d.metadata?.namespace === NS
-  && !d.spec?.targetRefs
-  && selects(d.spec?.selector, labels));
 
 /** The ALLOW policies among a workload's policies. */
 const allowPolicies = (docs: Doc[], labels: Labels) => workloadPolicies(docs, labels)
@@ -98,7 +73,7 @@ const publicEgressPorts = (docs: Doc[], labels: Labels): number[] => egressRules
   .flatMap((r) => (r.ports ?? []).map((p: Doc) => Number(p.port)));
 
 describe.each(K8S_TARGETS)('network contract — %s', (target) => {
-  const docs = loadTarget(target);
+  const docs = k8sDocs(target);
   const targets = scrapeTargets(docs);
   const prom = { app: 'prometheus' };
 
@@ -452,7 +427,7 @@ describe.each(K8S_TARGETS)('network contract — %s', (target) => {
 });
 
 describe('network contract — eks backup + NetworkPolicy enforcement', () => {
-  const docs = loadTarget('deploy/aws/eks');
+  const docs = k8sDocs('deploy/aws/eks');
   const backup = { app: 'db-backup' };
 
   it('lets the backup CronJob reach every datastore it dumps, and S3', () => {

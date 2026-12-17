@@ -19,7 +19,9 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock());
 type ActiveFilter = ViewerScopedFilter & { isActive?: boolean };
 
 const { runWithTenantContext } = await import('../src/database/tenancy.js');
-const { withViewerContext, currentViewerUserId, viewerCacheSegment } = await import('../src/api/viewer-context.js');
+const { withViewerContext, currentViewerUserId, viewerCacheSegment, privateRungSql } = await import('../src/api/viewer-context.js');
+const { PgDialect } = await import('drizzle-orm/pg-core');
+const dialect = new PgDialect();
 
 describe('withViewerContext', () => {
   it('stamps the tenant context viewer onto a bare filter', () => {
@@ -143,5 +145,25 @@ describe('viewerCacheSegment', () => {
       () => ({ segment: viewerCacheSegment(), stamped: withViewerContext({}).viewerUserId }),
     );
     expect(both.segment).toBe(both.stamped);
+  });
+});
+
+describe('privateRungSql', () => {
+  const rung = (ctx?: { userId?: string; isSuperAdmin: boolean }) =>
+    dialect.sqlToQuery(ctx ? runWithTenantContext({ orgId: 'org-1', ...ctx }, () => privateRungSql('p')) : privateRungSql('p'));
+
+  it('shows the viewer every non-private row and their own private ones', () => {
+    expect(rung({ userId: 'user-1', isSuperAdmin: false })).toMatchObject({
+      sql: '("p".visibility <> \'private\' OR "p".created_by = $1)', params: ['user-1'],
+    });
+  });
+
+  it('lifts the rung for a super-admin', () => {
+    expect(rung({ userId: 'admin-1', isSuperAdmin: true })).toEqual({ sql: 'TRUE', params: [] });
+  });
+
+  it('fails CLOSED without a viewer: no private row at all', () => {
+    expect(rung()).toEqual({ sql: '"p".visibility <> \'private\'', params: [] });
+    expect(rung({ isSuperAdmin: false })).toEqual({ sql: '"p".visibility <> \'private\'', params: [] });
   });
 });

@@ -30,9 +30,11 @@ import { useAskAvailability } from './useAskAvailability';
 import { useProposalActions } from './useProposalActions';
 
 /**
- * The "Ask" agent panel — a streaming chat grounded in the platform docs.
- * Opens from the topbar Ask action. Conversation state is client-side (the
- * transcript is sent back as history each turn, and kept in sessionStorage
+ * The "Ask" agent panel — a streaming chat grounded in the platform docs and
+ * in what the reader's own token can read (pipelines, runs, plugins, settings),
+ * told which console page it was asked from. Opens from the topbar Ask action.
+ * Conversation state is client-side (the transcript is sent back as history
+ * each turn, and kept in sessionStorage
  * across a drawer close — see transcript-store). The agent itself changes
  * nothing; a drafted proposal is applied only by the reader's own Apply,
  * through the same write routes (and permissions) as the dashboard.

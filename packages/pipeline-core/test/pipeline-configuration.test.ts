@@ -249,6 +249,14 @@ describe('PipelineConfiguration', () => {
           SYNTH_KEY: 'synth',
         }),
       );
+      // The synth step builds with that same metadata (step-plan's synth inputs).
+      expect(config.synthPlan.metadata).toEqual(config.metadata.merged);
+    });
+
+    it('a synth env value the build cannot run with stops the synth, naming the synth step', () => {
+      expect(() => new PipelineConfiguration(validProps({
+        synth: { source: { type: 's3', options: { bucketName: 'b' } }, plugin: { name: 'cdk-synth' }, env: { A: { x: 1 } } },
+      } as any))).toThrow(/synth.*env\.A/);
     });
   });
 

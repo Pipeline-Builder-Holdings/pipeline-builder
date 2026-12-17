@@ -41,14 +41,14 @@ import { ResourceId } from '../tool-deps.js';
 import { asArray, asRecord, asUntrusted, ListFilter, listPage, listQuery, settleRead, unwrap } from '../tool-helpers.js';
 import type { Unavailable } from '../tool-helpers.js';
 import {
-  catalogCandidates, catalogInScope, catalogItems, catalogVersion, listingOf, MAX, OUT_OF_SCOPE, OWNER_ORDER, pluginLink, pluginScope,
+  catalogCandidates, catalogInScope, catalogItems, catalogVersion, listingOf, MAX, OWNER_ORDER, pluginLink, pluginScope,
   publisherOf, resolveWarnings, sameIdentity, SECURITY_ELSEWHERE, shapeCatalogDetail, shapeCatalogRow, shapeListRow, shapePluginDetail,
   shapeUsedBy, SPARSE_FIELDS, UNTRUSTED, usagePath, versionCounts,
 } from './plugins/shape.js';
 import type { UsageIdentity } from './plugins/shape.js';
 import { explainStep, stepConfigOf, stepSummary } from './plugins/step-plan.js';
 import { diffVersions, pickPair, usedByPair } from './plugins/version-diff.js';
-import { CAP, compareVersions, LINK, MAX_ROWS, ownerOf } from './shapes.js';
+import { CAP, compareVersions, LINK, MAX_ROWS, OUT_OF_SCOPE, ownerOf } from './shapes.js';
 import type { Owner } from './shapes.js';
 
 // -----------------------------------------------------------------------------
@@ -175,12 +175,12 @@ export function pluginTools(deps: AgentToolDeps): ToolSet {
             untrusted: UNTRUSTED,
           };
         }
-        if (!name) return { unavailable: { kind: 'error', message: 'Pass id or name.' } satisfies Unavailable };
+        if (!name) return { error: 'Pass id or name.' };
 
         if (version && isManagedToolchainPlugin(name)) {
           return {
             name,
-            unavailable: { kind: 'error', message: `${name} is part of the managed toolchain: its version moves with the toolchain release (a pipeline pins toolchain.release), not on its own. Read it without a version.` } satisfies Unavailable,
+            error: `${name} is part of the managed toolchain: its version moves with the toolchain release (a pipeline pins toolchain.release), not on its own. Read it without a version.`,
           };
         }
         const requested: UsageIdentity = { name, publisher: publisher ?? null };
@@ -254,7 +254,7 @@ export function pluginTools(deps: AgentToolDeps): ToolSet {
         if (isManagedToolchainPlugin(name)) {
           return {
             name,
-            refused: `${name} is part of the managed toolchain: its versions move with the toolchain release, not one by one. `
+            error: `${name} is part of the managed toolchain: its versions move with the toolchain release, not one by one. `
               + 'Compare toolchain releases instead (toolchain_releases), and pin one with the pipeline\'s toolchain.release.',
           };
         }
@@ -269,8 +269,9 @@ export function pluginTools(deps: AgentToolDeps): ToolSet {
           if (!cat.ok) return { name, publisher, unavailable: cat.unavailable };
           const l = listingOf(cat.value);
           if (!catalogInScope(l, deps)) return { name, publisher, unavailable: OUT_OF_SCOPE };
+          // Only this publisher's listing, in scope, anchors the default.
           const lookedUp = found.ok ? asRecord(asRecord(unwrap(found.value)).plugin) : {};
-          const row = ownerOf(lookedUp.orgId, deps) === null ? {} : lookedUp;
+          const row = ownerOf(lookedUp.orgId, deps) !== null && publisherOf(lookedUp) === publisher ? lookedUp : {};
           const resolved: UsageIdentity = { name: typeof row.name === 'string' ? row.name : typeof l.name === 'string' ? l.name : name, publisher };
           const versions = asArray(l.versions).map(asRecord).filter((v) => typeof v.version === 'string')
             .sort((x, y) => compareVersions(String(y.version), String(x.version)));
@@ -280,7 +281,7 @@ export function pluginTools(deps: AgentToolDeps): ToolSet {
           const resolvedVersion = typeof row.version === 'string' && listed.includes(row.version) ? row.version : null;
           const newestLive = String(versions.find((v) => v.yanked !== true)?.version ?? '') || null;
           const pick = pickPair(listed, from, to, resolvedVersion ?? newestLive);
-          if ('unavailable' in pick) return { name, publisher, ...pick, versions: listed.slice(0, MAX.catalogVersions) };
+          if (!('from' in pick)) return { name, publisher, ...pick, versions: listed.slice(0, MAX.catalogVersions) };
           const used = await usageOf(resolved);
           // Every version after `from` up to `to`: its lifecycle and changelog.
           const between = versions.filter((v) => compareVersions(String(v.version), pick.from) > 0 && compareVersions(String(v.version), pick.to) <= 0);
@@ -336,15 +337,20 @@ export function pluginTools(deps: AgentToolDeps): ToolSet {
         const resolvedRow = live.find((r) => r.isDefault === true) ?? live[0];
         const resolved = typeof resolvedRow?.version === 'string' ? resolvedRow.version : null;
         const pick = pickPair(listed, from, to, resolved);
-        if ('unavailable' in pick) return { name, ...pick, versions: listed.slice(0, MAX.catalogVersions) };
+        if (!('from' in pick)) return { name, ...pick, versions: listed.slice(0, MAX.catalogVersions) };
 
+        const unreadable = { name, from: pick.from, to: pick.to, unavailable: { kind: 'not_found', message: 'One of the two versions could not be read.' } satisfies Unavailable };
         const ids = [pick.from, pick.to].map((v) => rows.find((r) => r.version === v)?.id).filter((x): x is string => typeof x === 'string');
+        // Without both ids the list read would not be pinned to them.
+        if (ids.length !== 2) return unreadable;
         const full = await settleRead(async () => listPage(await plugin.get(`/plugins?${ids.map((x) => `id=${enc(x)}`).join('&')}&limit=2`), 'plugins'));
         if (!full.ok) return { name, from: pick.from, to: pick.to, unavailable: full.unavailable };
-        const byVersion = new Map(full.value.rows.filter((r) => ownerOf(r.orgId, deps) !== null).map((r) => [String(r.version), r]));
+        const byVersion = new Map(full.value.rows
+          .filter((r) => ownerOf(r.orgId, deps) !== null && typeof r.name === 'string' && r.name.toLowerCase() === name.toLowerCase())
+          .map((r) => [String(r.version), r]));
         const a = byVersion.get(pick.from);
         const b = byVersion.get(pick.to);
-        if (!a || !b) return { name, from: pick.from, to: pick.to, unavailable: { kind: 'not_found', message: 'One of the two versions could not be read.' } satisfies Unavailable };
+        if (!a || !b) return unreadable;
         // The org's (or its parent's) stored rows are counted with no publisher.
         const identity: UsageIdentity = { name: String(a.name ?? name), publisher: null };
         return {

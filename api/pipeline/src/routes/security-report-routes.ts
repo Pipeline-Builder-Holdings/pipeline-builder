@@ -4,7 +4,6 @@
 import {
   actorId,
   audited,
-  DENIALS,
   ErrorCode,
   errorMessage,
   getParam,
@@ -15,6 +14,7 @@ import {
   sendBadRequest,
   sendEntityNotFound,
   sendError,
+  sendPermissionDenied,
   sendSuccess,
   tagRouteGate,
   userHasPermission,
@@ -60,11 +60,7 @@ export function requireReportUploader(req: Request, res: Response, next: NextFun
   if (!req.user) return sendError(res, 401, 'Authentication required', ErrorCode.UNAUTHORIZED);
   if (hasScope(req, UPLOAD_SCOPE) || userHasPermission(req, 'pipelines:write')) return next();
   recordAuthzDenial(req, `pipelines:write or scope:${UPLOAD_SCOPE}`);
-  return sendError(
-    res, 403,
-    DENIALS.permission.because(`Uploading a security report needs pipelines:write or a '${UPLOAD_SCOPE}'-scoped key.`, ['pipelines:write']),
-    ErrorCode.INSUFFICIENT_PERMISSIONS, DENIALS.permission.details(['pipelines:write']),
-  );
+  return sendPermissionDenied(res, ['pipelines:write'], `Uploading a security report needs pipelines:write or a '${UPLOAD_SCOPE}'-scoped key.`);
 }
 // Either credential admits the upload: the table records both the member
 // permission (what the frontend's can(...) reads) and the machine scope.

@@ -37,7 +37,7 @@ import {
   securityGroupConfigFromMetadata,
 } from '../core/metadata-config.js';
 import { isTrue } from '../core/metadata-helpers.js';
-import type { CodeBuildDefaults, NetworkConfig } from '../core/network-types.js';
+import type { CodeBuildDefaults } from '../core/network-types.js';
 import { resolveNetwork } from '../core/network.js';
 import { createCodeBuildStep, curatedSelfMutationImage, getComputeType, platformImageRegistryEnv, resolveDefaultBuildImage } from '../core/pipeline-helpers.js';
 import { PIPELINE_REGISTRATION_SECRET_ENV, PIPELINE_REGISTRATION_SECRET_LEAF } from '../core/pipeline-registration.js';
@@ -395,7 +395,7 @@ export class PipelineBuilder extends Construct {
         plugin,
         input: source,
         metadata: synthPlan.metadata,
-        network: synthPlan.network as NetworkConfig | undefined,
+        network: synthPlan.network,
         scope: this,
         defaultComputeType,
         artifactManager,
@@ -702,8 +702,8 @@ export class PipelineBuilder extends Construct {
 
   /**
    * Resolves CodeBuildDefaults into the shape expected by CDK's codeBuildDefaults.
-   * Combines network config, security groups, and pipeline-level environment variables
-   * (PIPELINE_ID, EXECUTION_ID, PLATFORM_BASE_URL) available to all CodeBuild actions.
+   * Combines network config, security groups, and the pipeline-level environment
+   * variables every CodeBuild action gets (step-plan's PIPELINE_DEFAULT_ENV).
    */
   private resolveDefaults(
     defaults: CodeBuildDefaults | undefined,

@@ -39,9 +39,8 @@ import type { CommitTarget, DeclinedProposal, ExemptionRequestProposal, InstallC
 import { ASK_PROVENANCE, declined } from '../proposals.js';
 import type { AgentToolDeps, ToolMeta } from '../tool-deps.js';
 import { ResourceId } from '../tool-deps.js';
-import { asArray, asRecord, changedPaths, settleRead, unwrap } from '../tool-helpers.js';
-import { OUT_OF_SCOPE } from './plugins/shape.js';
-import { ownerOf, unavailableText } from './shapes.js';
+import { asArray, asRecord, asUntrusted, changedPaths, settleRead, unwrap } from '../tool-helpers.js';
+import { CAP, listingRef, MAX_ROWS, OUT_OF_SCOPE, ownerOf, unavailableText } from './shapes.js';
 
 /** Approval-gated: the change goes into the org's queue for someone else to decide. */
 const INSTALL_CHANGE_REQUEST: CommitTarget = {
@@ -102,6 +101,11 @@ export function remediationTools(deps: AgentToolDeps): ToolSet {
 
         const row = asArray(read.value?.installs).map(asRecord).find((i) => i.id === installId);
         if (!row) return declined('install-change-request', `No install ${installId} in this organization.`);
+        // Scope (R5): the list also carries the parent org's installs this org
+        // inherits; only the org that made an install can change it.
+        if (row.inherited === true) {
+          return declined('install-change-request', 'That install is your parent organization\'s (inherited); only the parent organization can change it.');
+        }
         if (row.status !== 'active') {
           return declined('install-change-request', `That install is ${String(row.status)}; only an active install can be changed.`);
         }
@@ -137,17 +141,18 @@ export function remediationTools(deps: AgentToolDeps): ToolSet {
         return {
           kind: 'install-change-request',
           id: installId,
-          target: `${String(row.publisherHandle)}/${String(row.name)}`,
+          target: listingRef(row),
           changedFields,
           current,
           proposed,
           changedPaths: changedFields.flatMap((f) => changedPaths(current[f], proposed[f], f)),
           commit: gated ? INSTALL_CHANGE_REQUEST : INSTALL_DIRECT,
           note,
-          clears: advisories.map((a) => ({
+          clears: advisories.slice(0, MAX_ROWS).map((a) => ({
             id: typeof a.id === 'string' ? a.id : undefined,
             severity: typeof a.severity === 'string' ? a.severity : undefined,
-            summary: typeof a.summary === 'string' ? a.summary : undefined,
+            // A publisher's text (rule R6).
+            summary: typeof a.summary === 'string' ? asUntrusted(a.summary, CAP.summary)! : undefined,
             fixedVersion: (a.fixedVersion ?? null) as string | null,
           })),
           description: gated
@@ -191,13 +196,14 @@ export function remediationTools(deps: AgentToolDeps): ToolSet {
           return declined('compliance-exemption-request', `Could not read rule ${ruleId}: ${unavailableText(OUT_OF_SCOPE)}`);
         }
 
+        // A rule author's text (rule R6).
+        const ruleName = asUntrusted(rule.name, CAP.name) ?? ruleId;
         // An exemption is only meaningful against a rule that is actually
         // enforcing. Naming an inactive one would file a request for nothing.
         if (rule.isActive === false) {
-          return declined('compliance-exemption-request', `Rule "${String(rule.name ?? ruleId)}" is not active, so nothing is being blocked by it.`);
+          return declined('compliance-exemption-request', `Rule "${ruleName}" is not active, so nothing is being blocked by it.`);
         }
 
-        const ruleName = String(rule.name ?? ruleId);
         return {
           kind: 'compliance-exemption-request',
           target: entityName ? `${ruleName} — ${entityName}` : ruleName,

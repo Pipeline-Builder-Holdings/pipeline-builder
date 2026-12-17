@@ -134,7 +134,7 @@ export function registerPluginRoutes(): void {
       + '`publisher/name` qualified). `versions`: per resolved plugin, version and image digest, how many pipelines '
       + 'declare it and how many run it. With `name` (and optional `publisher`, the resolved identity: none = the '
       + 'org\'s own plugin, else that publisher\'s listing) the answer adds `pipelines` — `[{ id, name, version, '
-      + 'stepKeys }]`, one entry per pipeline and the version its config resolves to today, at most 50 — and '
+      + 'stepKeys }]`, one entry per pipeline and each version its config resolves to today, at most 50 — and '
       + '`truncated` (more than 50); another author\'s private pipeline is left out. With `name`, `versions` is that '
       + 'plugin\'s only, and the caller needs `pipelines:read` too. Without `name` the answer is `{ counts, versions }`.',
     tags,

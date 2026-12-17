@@ -69,6 +69,8 @@ describe('resolveBuildShape — the size gate', () => {
     expect(refused.ok === false && refused.error).toContain('not available on the developer tier');
     // The message names what the tier DOES have, so the remedy is readable.
     expect(refused.ok === false && refused.error).toContain('1x');
+    // The refusal's details name the size refused (BUILD_SIZE_NOT_AVAILABLE `details.buildSize`).
+    expect(refused).toMatchObject({ reason: 'tier', buildSize: '2x' });
   });
 
   it('admits exactly what the tier ladder lists, tier by tier', () => {

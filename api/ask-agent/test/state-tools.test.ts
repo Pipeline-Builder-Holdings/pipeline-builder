@@ -227,7 +227,17 @@ describe('inspect_pipeline_security', () => {
     expect(exp).not.toHaveProperty('imageDigest');
     expect((exp.topFindings as unknown[]).length).toBeLessThanOrEqual(3);
     expect((exp.topFindings as Array<Record<string, unknown>>)[0]).toEqual({ id: 'CVE-2026-0', severity: 'critical', packageName: expect.any(String), packageVersion: '1.0', fixedIn: ['1.1', '1.2', '1.3'] });
-    expect(plugins.buildImage).toEqual({ releaseVersion: '3.1.0', severity: 'ok', catalogState: 'published', behindDefault: true, toolchainUnmanaged: false, defaultReleaseVersion: '3.2.0' });
+    expect(plugins.buildImage).toEqual({
+      releaseVersion: '3.1.0',
+      severity: 'ok',
+      catalogState: 'published',
+      behindDefault: true,
+      toolchainUnmanaged: false,
+      defaultReleaseVersion: '3.2.0',
+      scan: { flagged: false, kev: 0, criticalFixable: 0, highFixable: 0, critical: 0, high: 0, scannedAt: null, stale: false, unscanned: true },
+      warnings: [],
+      exposures: [],
+    });
     const s = text(out);
     expect(s).not.toContain(SECRET);
     expect(s).not.toContain('user-123');
@@ -235,6 +245,41 @@ describe('inspect_pipeline_security', () => {
     expect(s).not.toContain('sha256:');
     expect(s).not.toContain('pkg:x');
     expect(s).toContain('vendor says unreachable');
+  });
+
+  it('grades the build image like a step: its scan, warnings and open exposures (no digest, no person)', async () => {
+    const body = securityBody();
+    Object.assign(body.data.buildImage, {
+      severity: 'error',
+      scan: { flagged: true, kev: 1, criticalFixable: 1, highFixable: 0, critical: 1, high: 0, scannedAt: '2026-12-01T00:00:00.000Z', stale: false, unscanned: false },
+      currentWarnings: [{ code: 'VULN_KEV', severity: 'error', message: withSecret('a KEV-listed critical') }],
+      exposures: [exposure({ plugin: 'pipeline-bootstrap', version: '3.1.0' })],
+    });
+    route(plugin, { '/plugins/pipelines/': body });
+    route(pipeline, { '/pipelines/': reportsBody() });
+    const out = await run('inspect_pipeline_security', { pipelineId: PIPELINE });
+    const image = (out.plugins as Record<string, unknown>).buildImage as Record<string, unknown>;
+    expect(image).toMatchObject({ severity: 'error', scan: { flagged: true, kev: 1, critical: 1 } });
+    expect((image.warnings as Array<Record<string, unknown>>).map((w) => w.code)).toEqual(['VULN_KEV']);
+    expect((image.exposures as Array<Record<string, unknown>>)[0]).toMatchObject({ plugin: 'pipeline-bootstrap', version: '3.1.0', triageState: 'accepted' });
+    const s = text(image);
+    expect(s).not.toContain(SECRET);
+    expect(s).not.toContain('user-123');
+    expect(s).not.toContain('sha256:');
+  });
+
+  it('names an uploaded report\'s Critical findings before its High ones', async () => {
+    const findings = [
+      { id: 'CVE-H1', severity: 'high', packageName: 'a', packageVersion: '1', fixedIn: [] },
+      { id: 'CVE-H2', severity: 'high', packageName: 'b', packageVersion: '1', fixedIn: [] },
+      { id: 'CVE-H3', severity: 'high', packageName: 'c', packageVersion: '1', fixedIn: [] },
+      { id: 'CVE-C1', severity: 'critical', packageName: 'd', packageVersion: '1', fixedIn: [] },
+    ];
+    route(plugin, { '/plugins/pipelines/': securityBody() });
+    route(pipeline, { '/pipelines/': reportsBody(1, { findings }) });
+    const out = await run('inspect_pipeline_security', { pipelineId: PIPELINE });
+    const r = ((out.uploadedReports as Record<string, unknown>).reports as Array<Record<string, unknown>>)[0]!;
+    expect((r.topFindings as Array<Record<string, unknown>>).map((f) => f.id)).toEqual(['CVE-C1', 'CVE-H1', 'CVE-H2']);
   });
 
   it('sums the uploaded reports: counts, latest, and per report its tool, stage and worst findings', async () => {
@@ -273,11 +318,26 @@ describe('inspect_pipeline_security', () => {
   });
 
   it('a refused leg is a structured unavailable beside the leg that answered', async () => {
-    route(plugin, { '/plugins/pipelines/': new DownstreamError('GET -> 404', 404) });
+    route(plugin, { '/plugins/pipelines/': new DownstreamError('GET -> 403', 403, 'INSUFFICIENT_PERMISSIONS', { permission: 'pipelines:read' }) });
     route(pipeline, { '/pipelines/': reportsBody(1) });
     const out = await run('inspect_pipeline_security', { pipelineId: PIPELINE });
-    expect(out.plugins).toEqual({ unavailable: expect.objectContaining({ kind: 'not_found' }) });
+    expect(out.plugins).toEqual({ unavailable: expect.objectContaining({ kind: 'forbidden' }) });
     expect((out.uploadedReports as Record<string, unknown>).latestAt).toBe('2026-12-02T00:00:00.000Z');
+  });
+
+  it('a 404 on the security view of a pipeline that IS readable says the view is not visible, not that the pipeline is missing', async () => {
+    route(plugin, { '/plugins/pipelines/': new DownstreamError('GET -> 404', 404, 'NOT_FOUND') });
+    route(pipeline, { '/pipelines/': reportsBody(1) });
+    const out = await run('inspect_pipeline_security', { pipelineId: PIPELINE });
+    expect(out.plugins).toEqual({ notVisible: true, note: expect.stringContaining('private pipeline only to its author') });
+    expect(text(out.plugins)).not.toMatch(/not found/i);
+  });
+
+  it('a 404 from both legs (another member\'s private pipeline, or none) is one not-visible answer', async () => {
+    route(plugin, { '/plugins/pipelines/': new DownstreamError('GET -> 404', 404, 'NOT_FOUND') });
+    route(pipeline, { '/pipelines/': new DownstreamError('GET -> 404', 404, 'NOT_FOUND') });
+    const out = await run('inspect_pipeline_security', { pipelineId: PIPELINE });
+    expect(out).toEqual({ pipelineId: PIPELINE, unavailable: expect.objectContaining({ kind: 'not_found' }), note: expect.stringContaining('private pipeline') });
   });
 
   it('refuses a pipeline id that is not an opaque id', () => {
@@ -447,6 +507,31 @@ describe('list_org_alerts', () => {
     expect((out.alerts as unknown[]).length).toBe(MAX_ROWS);
     expect(out.hasMore).toBe(true);
     expect(out.firing).toBe(MAX_ROWS + 4);
+  });
+
+  it('an Alertmanager the route could not reach (its degraded empty list) is unreachable, not "nothing alerting"', async () => {
+    route(opsCenter, { '/observability/alerts': { data: { alerts: [], degraded: true } } });
+    const out = await run('list_org_alerts');
+    expect(out).toEqual({ unavailable: expect.objectContaining({ kind: 'unreachable' }) });
+  });
+
+  it('lists firing alerts before muted ones, newest first, so the cap never hides a firing one', async () => {
+    const muted = Array.from({ length: MAX_ROWS }, (_, i) => alert({ org_id: ORG, tenancy: 'org', alertname: `Muted${i}` }, { status: { state: 'suppressed', silencedBy: ['s'] } }));
+    route(opsCenter, {
+      '/observability/alerts': {
+        data: {
+          alerts: [
+            ...muted,
+            alert({ org_id: ORG, tenancy: 'org', alertname: 'Older' }, { startsAt: '2026-12-01T00:00:00.000Z' }),
+            alert({ org_id: ORG, tenancy: 'org', alertname: 'Newer' }, { startsAt: '2026-12-05T00:00:00.000Z' }),
+          ],
+        },
+      },
+    });
+    const out = await run('list_org_alerts');
+    const names = (out.alerts as Array<Record<string, unknown>>).map((r) => r.alertname);
+    expect(names.slice(0, 2)).toEqual(['Newer', 'Older']);
+    expect(out.firing).toBe(2);
   });
 
   it('a refused read is unavailable', async () => {

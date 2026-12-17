@@ -27,11 +27,15 @@ const BILLING_CONFIG = 'api/billing/src/config/billing-config.ts';
 /** `cpuCredits` -> `CPU_CREDITS`, exactly as billing's `envDimension` does it. */
 const envDimension = (key: string) => key.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toUpperCase();
 
-/** Bundle id -> the env dimensions its grant map names, from the `b('<id>', …, { … }, …)` catalog calls. */
+/**
+ * Bundle id -> the env dimensions its grant map names, from the catalog calls
+ * `b('<id>', name, description, { … }, …)` and the feature add-on's `sold(…)`,
+ * which takes the same leading arguments.
+ */
 function bundleGrants(): Map<string, Set<string>> {
   const src = read(BILLING_CONFIG);
   const out = new Map<string, Set<string>>();
-  for (const m of src.matchAll(/\bb\('([a-z_]+)',\s*'[^']*',\s*(?:'[^']*'|`[^`]*`),\s*\{([^}]*)\}/g)) {
+  for (const m of src.matchAll(/\b(?:b|sold)\('([a-z_]+)',\s*'[^']*',\s*(?:'[^']*'|`[^`]*`),\s*\{([^}]*)\}/g)) {
     const dims = [...m[2]!.matchAll(/(\w+):/g)].map((d) => envDimension(d[1]!));
     out.set(m[1]!.toUpperCase(), new Set(dims));
   }

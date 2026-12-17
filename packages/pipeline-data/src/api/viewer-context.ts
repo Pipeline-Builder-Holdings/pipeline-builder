@@ -30,6 +30,7 @@
  * nothing on the per-user rung rather than matching everything.
  */
 
+import { sql, type SQL } from 'drizzle-orm';
 import { getTenantContext } from '../database/tenancy.js';
 
 /** The viewer fields a per-user predicate reads off a filter. */
@@ -110,4 +111,22 @@ export function withViewerContext<F extends ViewerScopedFilter>(filter: Partial<
     viewerUserId: ctx?.userId,
     viewerIsSuperAdmin: ctx?.isSuperAdmin ?? false,
   };
+}
+
+/**
+ * The `private` rung as a raw-SQL predicate, for a hand-written query over a
+ * table with `visibility` and `created_by` (pipelines, plugins) aliased
+ * `alias`: `alias.visibility <> 'private' OR alias.created_by = <viewer>`,
+ * the same ladder as the access-control builder's own-org leg. The viewer
+ * comes only from the request's tenant context, like {@link withViewerContext}:
+ * a super-admin sees every row (`TRUE`), and no viewer (no scope, or a scope
+ * without a user) sees no private row at all — fails CLOSED.
+ */
+export function privateRungSql(alias: string): SQL {
+  const ctx = getTenantContext();
+  if (ctx?.isSuperAdmin) return sql`TRUE`;
+  const t = sql.identifier(alias);
+  return ctx?.userId
+    ? sql`(${t}.visibility <> 'private' OR ${t}.created_by = ${ctx.userId})`
+    : sql`${t}.visibility <> 'private'`;
 }

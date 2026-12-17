@@ -111,6 +111,24 @@ describe('explainBuiltStepEnv agrees with createCodeBuildStep', () => {
     expectParity(p, metadata, { STEP: 'step' });
   });
 
+  it('an action-env door\'s `type` is not a reference: the action env carries the value as plaintext', () => {
+    const typed = { value: 'arn:secret', type: 'SECRETS_MANAGER' };
+    expectParity(plugin(), { 'aws:cdk:pipelines:codebuildstep:env': { ACT: typed } }, {});
+    const shell = plugin({ pluginType: 'ShellStep', secrets: [] });
+    const metadata = { 'aws:cdk:pipelines:shellstep:env': { ACT: typed } };
+    built(shell, metadata, {});
+    expect(mockShellStep).toHaveBeenCalledTimes(1);
+    expectParity(shell, metadata, {});
+  });
+
+  it('a ShellStep plugin whose image the build cannot resolve stays a ShellStep (nothing else promotes it)', () => {
+    // No construct scope: the builder resolves no plugin image, so the image does not promote it.
+    const p = plugin({ pluginType: 'ShellStep', buildType: 'build_image', imageDigest: `sha256:${'a'.repeat(64)}`, imageRepository: 'org-1/p', secrets: [] });
+    built(p, {}, {});
+    expect(mockShellStep).toHaveBeenCalledTimes(1);
+    expect(mockCodeBuildStep).not.toHaveBeenCalled();
+  });
+
   it('a ShellStep promoted by its metadata: the CodeBuildStep doors, not the shellstep one', () => {
     const p = plugin({ pluginType: 'ShellStep' });
     const metadata = { ...METADATA_DOORS, 'aws:cdk:pipelines:shellstep:env': { IGNORED: 'x' } };

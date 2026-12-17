@@ -15,8 +15,10 @@
  *    reports the pipeline's own scan steps uploaded (counts per tool and stage,
  *    latest upload). Read-only; upload and delete are the POST/DELETE.
  *
- * Both answer 404 for a pipeline the caller's org does not own, so the scope is
- * own-org; an uploaded report row of another org is still dropped (R6).
+ * Scope: own-org. The plugin route answers 404 for a pipeline the caller's org
+ * does not own; the reports route reads any pipeline the org can see (a shared
+ * or sample one too) but only the reports the CALLER's org uploaded. An
+ * uploaded report row of another org is still dropped, whoever asks (R6).
  *
  * Shaping (R3/R6): allowlists only. No person (`triagedBy`, `submittedBy`), no
  * digest, purl or image path. Text someone else wrote — an acceptance reason,
@@ -41,10 +43,18 @@ export const securityToolMeta = {
 const TOP_FINDINGS = 3;
 /** How many fixed-in versions of one finding are named. */
 const FIXED_IN = 3;
-/** How many warnings of one step are relayed. */
+/** How many warnings of one step (or of the build image) are relayed. */
 const STEP_WARNINGS = 5;
 
 const enc = encodeURIComponent;
+
+/** Both legs answered 404 (rule R2: said in our words, never "it does not exist"). */
+const NOT_VISIBLE = 'No pipeline with this id is visible to you: it may not exist, may belong to another organization, '
+  + 'or may be another member\'s private pipeline.';
+
+/** The plugin security view answered 404 while the pipeline itself was readable. */
+const SECURITY_VIEW_SCOPE = 'The plugin security view is shown only for your organization\'s own pipelines, and for a '
+  + 'private pipeline only to its author; this pipeline exists but its view is not visible to you.';
 
 /** A version's scan facts, as the security view returns them. */
 const SCAN_FIELDS = ['flagged', 'kev', 'criticalFixable', 'highFixable', 'critical', 'high', 'scannedAt', 'stale', 'unscanned'] as const;
@@ -75,6 +85,15 @@ function exposure(e: Record<string, unknown>) {
   };
 }
 
+/** A version's scan state, current warnings and open exposures — the part a step and the build image share. */
+function vulnerabilityState(v: Record<string, unknown>) {
+  return {
+    scan: v.scan ? pickFields(v.scan, SCAN_FIELDS) : null,
+    warnings: lookupWarnings(v.currentWarnings, () => true).slice(0, STEP_WARNINGS),
+    exposures: asArray(v.exposures).slice(0, MAX_ROWS).map((e) => exposure(asRecord(e))),
+  };
+}
+
 /** One step of the security view. */
 function step(s: Record<string, unknown>) {
   return {
@@ -83,13 +102,11 @@ function step(s: Record<string, unknown>) {
     declaredVersion: asUntrusted(s.declaredVersion, CAP.name),
     version: asUntrusted(s.version, CAP.name),
     ...pickFields(s, ['severity', 'withinPolicy', 'catalogState']),
-    scan: s.scan ? pickFields(s.scan, SCAN_FIELDS) : null,
-    warnings: lookupWarnings(s.currentWarnings, () => true).slice(0, STEP_WARNINGS),
-    exposures: asArray(s.exposures).slice(0, MAX_ROWS).map((e) => exposure(asRecord(e))),
+    ...vulnerabilityState(s),
   };
 }
 
-/** The pipeline's build image (the toolchain release its deploy runs on). */
+/** The pipeline's build image (the toolchain release its deploy runs on), graded like a step. */
 function buildImage(b: unknown) {
   if (!b || typeof b !== 'object') return null;
   const rec = asRecord(b);
@@ -97,12 +114,17 @@ function buildImage(b: unknown) {
   return {
     ...pickFields(rec, ['releaseVersion', 'severity', 'catalogState', 'behindDefault', 'toolchainUnmanaged']),
     ...(typeof def === 'string' ? { defaultReleaseVersion: def } : {}),
+    ...vulnerabilityState(rec),
   };
 }
 
-/** One uploaded report: its tool and stage, counts, when, and its worst findings by name. */
+/** The severities an uploaded report's findings are NAMED at, worst first (the rest are only counted). */
+const NAMED_SEVERITIES = ['critical', 'high'] as const;
+
+/** One uploaded report: its tool and stage, counts, when, and its worst findings by name (Critical before High). */
 function uploadedReport(r: Record<string, unknown>) {
-  const worst = asArray(r.findings).map(asRecord).filter((f) => f.severity === 'critical' || f.severity === 'high');
+  const findings = asArray(r.findings).map(asRecord);
+  const worst = NAMED_SEVERITIES.flatMap((sev) => findings.filter((f) => f.severity === sev));
   return {
     tool: asUntrusted(r.tool, CAP.name),
     stage: asUntrusted(r.stage, CAP.name),
@@ -118,7 +140,8 @@ export function securityTools(deps: AgentToolDeps): ToolSet {
     inspect_pipeline_security: tool({
       description:
         'Read one pipeline\'s security: per step, the plugin version it runs, its scan state and grade, and open '
-        + 'vulnerability exposures with their triage (accepted until when, false positive); the build image\'s release; '
+        + 'vulnerability exposures with their triage (accepted until when, false positive); the build image\'s release, '
+        + 'scan and exposures; '
         + 'and the security reports the pipeline\'s scan steps uploaded (counts by severity, per tool and stage, latest '
         + 'upload). Use it for "is pipeline X secure?", "which steps run a vulnerable image?", "what did our Trivy upload '
         + 'find?". Read-only.',
@@ -131,6 +154,11 @@ export function securityTools(deps: AgentToolDeps): ToolSet {
           settleRead(async () => unwrap<unknown>(await pipeline.get(`/pipelines/${enc(pipelineId)}/security-reports`))),
         ]);
 
+        // A 404 from both legs: no pipeline with this id is visible to the caller.
+        if (!security.ok && !reports.ok && security.unavailable.kind === 'not_found' && reports.unavailable.kind === 'not_found') {
+          return { pipelineId, unavailable: reports.unavailable, note: NOT_VISIBLE };
+        }
+
         let plugins: unknown;
         if (security.ok) {
           const body = asRecord(security.value);
@@ -141,6 +169,9 @@ export function securityTools(deps: AgentToolDeps): ToolSet {
             hasMore: steps.length > MAX_ROWS,
             buildImage: buildImage(body.buildImage),
           };
+        } else if (security.unavailable.kind === 'not_found') {
+          // The pipeline read answered, so it exists: the view is just not this caller's to see.
+          plugins = { notVisible: true, note: SECURITY_VIEW_SCOPE };
         } else {
           plugins = { unavailable: security.unavailable };
         }

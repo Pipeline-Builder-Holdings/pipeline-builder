@@ -297,11 +297,11 @@ export interface PluginFilter extends CommonFilter {
   readonly name?: string;
 
   /**
-   * How `name` matches: `contains` (default — case-insensitive substring, for
-   * list/search) or `exact` (resolution — the lookup path). Internal: not in
-   * the public filter schema.
+   * How `name` matches: absent, a case-insensitive substring (list/search);
+   * `exact`, the whole name (resolution, and `GET /plugins?nameMatch=exact` for
+   * one plugin's versions).
    */
-  readonly nameMatch?: 'exact' | 'contains';
+  readonly nameMatch?: 'exact';
 
   /**
    * Publisher handle of an installed listing to resolve through.

@@ -231,7 +231,7 @@ export class StageBuilder {
     // it is merged in the plan — otherwise per-step overrides are silently
     // ignored and the build falls back to plugin defaults.
     // Order (last wins): global < plugin-ref metadata < step-level metadata.
-    const plan = stepPlanInputs(this.globalMetadata, { stage: stepConfig }, plugin);
+    const plan = stepPlanInputs(this.globalMetadata, { stage: stepConfig }, plugin, stepKey);
     // TWO different identities, deliberately kept apart:
     //  - `stepIdAlias` names the CDK construct. For an unqualified reference
     //    it stays as it always was (`alias ?? name`), because changing it
@@ -304,7 +304,7 @@ export class StageBuilder {
       uniqueId: this.uniqueId,
       plugin,
       metadata: plan.metadata,
-      network: stepConfig.network,
+      network: plan.network,
       scope: this.scope,
       defaultComputeType: this.defaultComputeType,
       input,

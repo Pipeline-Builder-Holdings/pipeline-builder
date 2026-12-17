@@ -359,10 +359,12 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
       // (and keep its slot) unseen.
       const turnSignal = aiCallSignal(clientAbortSignal(res), AGENT_TURN_TIMEOUT_MS);
       const conversation = normalizeHistory(history);
-      const platform = platformClient(userAuth, onBehalf, turnSignal);
       // The docs index and the instance's service switches (platform's public
       // `/config`, reused for a minute) in parallel: neither waits on the other.
-      const [index, switches] = await Promise.all([getDocsIndex(), readServiceSwitches(platform)]);
+      // The switches' client is NOT bound to this turn's signal: the read is shared
+      // by every turn that starts while it runs, so this caller leaving must not cut
+      // it for another (it has its own short timeout).
+      const [index, switches] = await Promise.all([getDocsIndex(), readServiceSwitches(platformClient(userAuth, onBehalf))]);
       // Who is asking, from the VERIFIED token — decides which tools are
       // offered, and is told to the model as DATA (callerProfileBlock).
       const profile = buildCallerProfile(req.user, switches);
@@ -374,7 +376,7 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
         index,
         pipeline: pipelineClient(userAuth, onBehalf, turnSignal),
         plugin: pluginClient(userAuth, onBehalf, turnSignal),
-        platform,
+        platform: platformClient(userAuth, onBehalf, turnSignal),
         opsCenter: opsCenterClient(userAuth, onBehalf, turnSignal),
         compliance: complianceClient(userAuth, onBehalf, turnSignal),
         reporting: reportingClient(userAuth, onBehalf, turnSignal),

@@ -4,7 +4,8 @@
 /**
  * The docs that describe Ask, held to the code they describe: the page list,
  * the read tools and the unavailable kinds are each written out by hand in
- * docs/ai-generation.md and docs/api-reference.md, so adding a page, a tool or
+ * docs/ai-generation.md, docs/api-reference.md and docs/environment-variables.md
+ * (the metric's `kind` label), so adding a page, a tool or
  * a kind without the docs fails here instead of leaving them silently stale.
  */
 
@@ -58,7 +59,10 @@ describe('docs/ai-generation.md "What Ask can read and explain"', () => {
   it('names no tool Ask does not have', () => {
     const named = [...askSection.matchAll(/`([a-z]+(?:_[a-z]+)+)`/g)].map((m) => m[1]!);
     const tools = new Set<string>(Object.keys(ASK_TOOLS));
-    expect(named.filter((n) => /^(list|inspect|explain|answer|diagnose|check|compare|my|recent|usage|toolchain|roles|propose)_/.test(n) && !tools.has(n))).toEqual([]);
+    // Tool-shaped: it starts as some tool's name does (`list_`, `explain_`, …), so a
+    // renamed or removed tool still named here fails, and a feature key does not.
+    const verbs = new Set([...tools].map((t) => t.split('_')[0]!));
+    expect(named.filter((n) => verbs.has(n.split('_')[0]!) && !tools.has(n))).toEqual([]);
   });
 
   it('"Ask knows where you are" names every page Ask is told about', () => {
@@ -82,5 +86,14 @@ describe('docs/api-reference.md POST /ask-agent/agent/stream', () => {
     const documented = [...kinds!.matchAll(/'([a-z_]+)'/g)].map((m) => m[1]!);
     expect(documented.filter((k) => !isUnavailableKind(k))).toEqual([]);
     expect(documented.sort()).toEqual(Object.keys(KINDS).sort());
+  });
+});
+
+describe('docs/environment-variables.md ask_tool_calls_total', () => {
+  it('lists exactly the kinds the metric\'s kind label takes', () => {
+    const line = read('environment-variables.md').split('\n').find((l) => l.includes('`ask_tool_calls_total{tool,outcome,kind}`'));
+    const kinds = /`kind` is `none` unless the outcome is `unavailable`, else one of ((?:`[a-z_]+`(?:, )?)+)/.exec(line ?? '')?.[1];
+    expect(kinds).toBeDefined();
+    expect([...kinds!.matchAll(/`([a-z_]+)`/g)].map((m) => m[1]!).sort()).toEqual(Object.keys(KINDS).sort());
   });
 });

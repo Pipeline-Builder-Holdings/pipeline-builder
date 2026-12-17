@@ -579,15 +579,16 @@ describe('billing catalog enumerations are documented', () => {
   const ENV_DOC = readFileSync(join(REPO_ROOT, 'docs/environment-variables.md'), 'utf-8');
 
   /**
-   * Ids declared by the `b(...)` / `c(...)` catalog helpers, each paired with its
+   * Ids declared by the catalog helpers (`b(...)` and the feature add-on's
+   * `sold(...)` for bundles, `c(...)` for combos), each paired with its
    * own declaration text. A declaration can span lines (`seat` carries its
    * `volumeTiers` on a continuation line), so a segment runs to the next
    * declaration or to the array terminator — never to end-of-file, which would
    * let unrelated later code answer a question about the last entry.
    */
-  function declarations(helper: 'b' | 'c'): { id: string; text: string }[] {
+  function declarations(helpers: string[]): { id: string; text: string }[] {
     const starts: { id: string; at: number }[] = [];
-    const re = new RegExp(`\\b${helper}\\('([a-z_]+)'`, 'g');
+    const re = new RegExp(`\\b(?:${helpers.join('|')})\\('([a-z_]+)'`, 'g');
     for (let m = re.exec(CATALOG); m; m = re.exec(CATALOG)) starts.push({ id: m[1]!, at: m.index });
     return starts.map(({ id, at }, i) => {
       const terminator = CATALOG.indexOf('\n  ];', at);
@@ -597,8 +598,8 @@ describe('billing catalog enumerations are documented', () => {
     });
   }
 
-  const bundles = declarations('b');
-  const combos = declarations('c');
+  const bundles = declarations(['b', 'sold']);
+  const combos = declarations(['c']);
   const upper = (xs: { id: string }[]) => xs.map((x) => x.id.toUpperCase()).sort();
 
   /** The ids the doc spells out, from the two prose enumerations. */

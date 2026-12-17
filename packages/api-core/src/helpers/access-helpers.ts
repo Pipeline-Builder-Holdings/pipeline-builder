@@ -73,16 +73,14 @@ export function requireVisibilityWriteAccess(
 }
 
 /**
- * A refusal verdict as the error every write path answers with. `needs-publish`
+ * A refusal verdict as the error every write path answers with (the route
+ * gate, the dry-run validator, a create that would overwrite). `needs-publish`
  * is a missing PERMISSION, so it names `publishPermission` (message sentence and
  * `details`, the DENIALS shape); `not-author` is no permission at all, so it
- * names none. Keyed off {@link VISIBILITY_WRITE_REFUSAL}, so a verdict added to
- * the union has no message until someone writes one.
+ * names none.
  */
 export function visibilityWriteRefusal(verdict: VisibilityWriteRefusal, publishPermission: Permission): AppError {
-  return verdict === 'needs-publish'
-    ? new PermissionDeniedError([publishPermission], VISIBILITY_WRITE_REFUSAL[verdict])
-    : new ForbiddenError(VISIBILITY_WRITE_REFUSAL[verdict]);
+  return VISIBILITY_WRITE_ERROR[verdict](publishPermission);
 }
 
 /** Why a write was refused, or `'ok'`. See {@link checkVisibilityWriteAccess}. */
@@ -92,24 +90,23 @@ export type VisibilityWriteVerdict = 'ok' | 'needs-publish' | 'not-author';
 export type VisibilityWriteRefusal = Exclude<VisibilityWriteVerdict, 'ok'>;
 
 /**
- * Why each refusal happened, in the caller's words. KEYED, which is the point.
+ * Why each refusal happened, in the caller's words. KEYED, which is the point:
+ * a `Record` over `Exclude<…, 'ok'>` makes adding a verdict a COMPILE error
+ * until it says what it means (and, in {@link visibilityWriteRefusal}, what it
+ * answers with) — a ternary would report a new verdict as an old one.
  *
- * Three places turn a verdict into a message, and none of them used to be
- * exhaustive: the two services ended their switch on a bare `case 'ok':` that
- * fell out of the block, so a FOURTH refusal verdict would have let the write
- * THROUGH, and the helper below used a ternary, so a fourth would have been
- * reported as `not-author` — wrong, though at least still refused.
- *
- * A `Record` over `Exclude<…, 'ok'>` makes adding a verdict a COMPILE error in
- * every consumer until each says what it means, and it removes the copy: this
- * public-resource sentence previously existed three times, in three packages.
- *
- * The messages name the RUNG, not the permission, because the caller cannot act
- * on a permission id and the rung is what they would have to change.
+ * The messages name the RUNG, which is what the caller would have to change;
+ * `needs-publish`'s error appends the standard sentence naming the permission.
  */
 export const VISIBILITY_WRITE_REFUSAL: Readonly<Record<VisibilityWriteRefusal, string>> = {
   'needs-publish': 'You lack permission to modify this public resource.',
   'not-author': 'Only the author can modify a private resource.',
+};
+
+/** The error each refusal answers with; see {@link visibilityWriteRefusal}. */
+const VISIBILITY_WRITE_ERROR: Readonly<Record<VisibilityWriteRefusal, (publishPermission: Permission) => AppError>> = {
+  'needs-publish': (publishPermission) => new PermissionDeniedError([publishPermission], VISIBILITY_WRITE_REFUSAL['needs-publish']),
+  'not-author': () => new ForbiddenError(VISIBILITY_WRITE_REFUSAL['not-author']),
 };
 
 /**

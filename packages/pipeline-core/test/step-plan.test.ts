@@ -14,9 +14,10 @@ import { apiCoreMock } from './helpers/mock-api-core.js';
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock());
 
 const {
-  buildStepCommands, builtStepKind, builtStepTimeoutMinutes, explainBuiltStepEnv, stepCommandOverrideKeys, stepMetadataKey, stepPlanInputs,
-  SECURITY_REPORT_KEY_ENV, SECURITY_REPORT_UPLOAD_ENV, STEP_BOOTSTRAP_CMD, STEP_METADATA_NAMESPACE,
+  buildStepCommands, builtStepKind, builtStepTimeoutMinutes, explainBuiltStepEnv, stepCommandOverrideKeys, stepMetadataOverrideKeys, stepPlanInputs,
+  SECURITY_REPORT_KEY_ENV, SECURITY_REPORT_UPLOAD_ENV, STEP_BOOTSTRAP_CMD,
 } = await import('../src/index.js');
+const { STEP_METADATA_NAMESPACE, stepMetadataKey } = await import('../src/core/metadata-config.js');
 const {
   buildStepEnv, PIPELINE_DEFAULT_ENV, pipelineDefaultEnv, requiredStepSecrets, STEP_ACTION_ENV, stepOutputDirectory, stepUploadsReports,
 } = await import('../src/core/step-plan.js');
@@ -247,6 +248,11 @@ describe('the built step: kind, command overrides, timeout', () => {
     expect(builtStepTimeoutMinutes({ plugin: shell })).toBeUndefined();
   });
 
+  it('lists the aws:cdk:* keys the built step carries, the plugin\'s and the pipeline\'s', () => {
+    expect(stepMetadataOverrideKeys({ plugin: { metadata: md({ 'aws:cdk:pipelines:codebuildstep:cache': '{}', 'P': 'p' }) }, metadata: md({ 'aws:cdk:codebuild:buildenvironment:privileged': true, 'M': 'm' }) }))
+      .toEqual(['aws:cdk:pipelines:codebuildstep:cache', 'aws:cdk:codebuild:buildenvironment:privileged']);
+  });
+
   it('builds metadata keys as the builder reads them', () => {
     expect(stepMetadataKey(STEP_METADATA_NAMESPACE.CODE_BUILD_STEP, 'installCommands')).toBe('aws:cdk:pipelines:codebuildstep:installcommands');
   });
@@ -267,11 +273,36 @@ describe('stepPlanInputs', () => {
     }, { category: 'build', failureBehavior: 'fail', timeout: 30 });
     expect(plan).toEqual({
       metadata: { G: 'global', D: 'ref', R: 'step' },
-      customization: { preInstallCommands: undefined, postInstallCommands: undefined, preCommands: ['pre'], postCommands: undefined, env: { E: 'e' } },
+      customization: { preInstallCommands: undefined, postInstallCommands: undefined, preCommands: ['pre', '7'], postCommands: undefined, env: { E: 'e', N: '3' } },
       authoredFailureBehavior: 'warn',
       failureBehavior: 'warn',
       timeout: 30,
     });
+  });
+
+  // Stored pipeline JSON is not typed: a scalar is the string CodeBuild reads,
+  // anything else stops the synth naming the step (never silently dropped).
+  it('reads scalars as the strings the build runs with, and a numeric-string timeout as minutes', () => {
+    const plan = stepPlanInputs({}, { stage: { env: { PORT: 8080, ON: true, NONE: null }, postCommands: ['a', 1], timeout: '30' } }, {}, 'Build/x');
+    expect(plan.customization.env).toEqual({ PORT: '8080', ON: 'true' });
+    expect(plan.customization.postCommands).toEqual(['a', '1']);
+    expect(plan.timeout).toBe(30);
+  });
+
+  it('a blank timeout string is no timeout, not zero minutes', () => {
+    expect(stepPlanInputs({}, { stage: { timeout: '   ' } }, { timeout: 45 }, 'Build/x').timeout).toBe(45);
+  });
+
+  it.each([
+    ['an env value that is an object', { env: { A: { x: 1 } } }, /Build\/x.*env\.A/],
+    ['env that is not an object', { env: ['A'] }, /Build\/x.*env/],
+    ['a command that is an object', { preCommands: [{ run: 'x' }] }, /Build\/x.*preCommands/],
+    ['commands that are not a list', { postInstallCommands: 'npm ci' }, /Build\/x.*postInstallCommands/],
+    ['a timeout that is not a number', { timeout: 'soon' }, /Build\/x.*timeout/],
+    ['a negative timeout', { timeout: '-5' }, /Build\/x.*timeout/],
+    ['an unknown failureBehavior', { failureBehavior: 'WARN' }, /Build\/x.*failureBehavior/],
+  ])('refuses %s, naming the step', (_label, stage, message) => {
+    expect(() => stepPlanInputs({}, { stage }, {}, 'Build/x')).toThrow(message);
   });
 
   it('a fail-only category runs as fail whatever was authored', () => {

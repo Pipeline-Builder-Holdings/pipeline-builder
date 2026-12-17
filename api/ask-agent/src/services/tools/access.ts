@@ -44,7 +44,7 @@ export function accessTools(deps: AgentToolDeps): ToolSet {
         const read = await settleRead(async () => unwrap<unknown>(await platform.get(`/organization/${encodeURIComponent(deps.orgId)}/roles`)));
         if (!read.ok) return { permission, unavailable: read.unavailable };
         const roles = asArray(asRecord(read.value).roles).map(asRecord);
-        const holding = roles.filter((r) => hasPermission(asArray<string>(r.permissions).filter((p) => typeof p === 'string'), permission));
+        const holding = roles.filter((r) => hasPermission(asArray<string>(r.permissions), permission));
         return {
           permission,
           youHoldIt: hasPermission(profile.permissions, permission, profile.isSuperAdmin),

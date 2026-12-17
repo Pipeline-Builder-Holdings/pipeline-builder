@@ -6,7 +6,7 @@
  * between them, field by field.
  */
 
-import { isSecretName, lifecycleOf, MAX, names, stringList } from './shape.js';
+import { isSecretName, lifecycleOf, MAX, shortText, stringList } from './shape.js';
 import { asArray, asRecord, asUntrusted } from '../../tool-helpers.js';
 import type { Unavailable } from '../../tool-helpers.js';
 import { CAP } from '../shapes.js';
@@ -67,27 +67,31 @@ export function lineDiff(before: readonly string[], after: readonly string[]): s
 
 const toLines = (v: unknown): string[] => (typeof v === 'string' ? v.split('\n') : stringList(v));
 
-/** Added/removed members of two name lists. */
+/** Added/removed members of two whole name lists, each side's report at most `MAX.entries` names. */
 function setDiff(a: unknown, b: unknown): { added: string[]; removed: string[] } | undefined {
-  const before = new Set(names(a, MAX.versionWindow));
-  const after = new Set(names(b, MAX.versionWindow));
+  const before = new Set(stringList(a));
+  const after = new Set(stringList(b));
   const added = [...after].filter((x) => !before.has(x));
   const removed = [...before].filter((x) => !after.has(x));
-  return added.length || removed.length ? { added, removed } : undefined;
+  const shown = (xs: string[]) => xs.slice(0, MAX.entries).map((x) => shortText(x) ?? '');
+  return added.length || removed.length ? { added: shown(added), removed: shown(removed) } : undefined;
 }
 
-/** Env default changes; a secret-named value is withheld on both sides. */
+/** Env default changes (own keys only); a secret-named value is withheld on both sides. */
 function envDiff(from: unknown, to: unknown): Array<Record<string, unknown>> {
   const envFrom = asRecord(from);
   const envTo = asRecord(to);
+  const at = (env: Record<string, unknown>, k: string): unknown => (Object.hasOwn(env, k) ? env[k] : undefined);
   return [...new Set([...Object.keys(envFrom), ...Object.keys(envTo)])]
-    .filter((k) => envFrom[k] !== envTo[k])
+    .filter((k) => at(envFrom, k) !== at(envTo, k))
     .slice(0, MAX.entries)
     .map((name) => {
       const secret = isSecretName(name);
+      const before = at(envFrom, name);
+      const after = at(envTo, name);
       const shown = (v: unknown) => (v === undefined || secret ? null : asUntrusted(v, CAP.envValue));
-      const change = !(name in envFrom) ? 'added' : !(name in envTo) ? 'removed' : 'changed';
-      return { name, change, from: shown(envFrom[name]), to: shown(envTo[name]), ...(secret ? { withheld: 'secret-named' } : {}) };
+      const change = before === undefined ? 'added' : after === undefined ? 'removed' : 'changed';
+      return { name: shortText(name), change, from: shown(before), to: shown(after), ...(secret ? { withheld: 'secret-named' } : {}) };
     });
 }
 
@@ -123,16 +127,21 @@ export function diffVersions(from: Record<string, unknown>, to: Record<string, u
 }
 
 /**
- * Resolve `from`/`to` against the versions (newest first). Defaults: the
- * resolved version and the newest after it; when the resolved one IS the
- * newest, the one before it and it.
+ * Resolve `from`/`to` against the versions (newest first). Both given: older →
+ * newer, whichever order they came in; the same version twice is declined.
+ * Defaults: the resolved version and the newest after it; when the resolved one
+ * IS the newest, the one before it and it.
  */
 export function pickPair(
   versions: readonly string[], from: string | undefined, to: string | undefined, resolved: string | null,
-): { from: string; to: string } | { unavailable: Unavailable } {
+): { from: string; to: string } | { unavailable: Unavailable } | { error: string } {
   const missing = [from, to].filter((v): v is string => v !== undefined && !versions.includes(v));
   if (missing.length) return { unavailable: { kind: 'not_found', message: `No version ${missing.join(' or ')} of this plugin.` } };
-  if (from && to) return { from, to };
+  if (from && to) {
+    if (from === to) return { error: `from and to are both ${from}: give two different versions.` };
+    // Newest first, so the older one sits at the higher index.
+    return versions.indexOf(from) > versions.indexOf(to) ? { from, to } : { from: to, to: from };
+  }
   const anchor = from ?? to ?? resolved ?? versions[0];
   const idx = versions.indexOf(anchor ?? '');
   if (idx < 0) return { unavailable: { kind: 'not_found', message: 'This plugin has no versions to compare.' } };

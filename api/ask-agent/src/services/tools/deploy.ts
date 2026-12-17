@@ -28,7 +28,6 @@ import { z } from 'zod';
 import type { AgentToolDeps, ToolMeta } from '../tool-deps.js';
 import { ResourceId } from '../tool-deps.js';
 import { asRecord, asUntrusted, listPage, pickFields, settleRead, unwrap } from '../tool-helpers.js';
-import type { Unavailable } from '../tool-helpers.js';
 import { CAP, LINK, MAX_ROWS, ownerOf } from './shapes.js';
 
 export const deployToolMeta = {
@@ -37,12 +36,21 @@ export const deployToolMeta = {
 
 const enc = encodeURIComponent;
 
-type Leg = { ok: true; value: unknown } | { ok: false; unavailable: Unavailable };
-
 /** A leg whose 404 is an answer (`absent`), any other failure a structured `unavailable`. */
-function legOr(leg: Leg, absent: Record<string, true>, shape: (v: Record<string, unknown>) => unknown): unknown {
+function legOr(leg: Awaited<ReturnType<typeof settleRead<unknown>>>, absent: Record<string, true>, shape: (v: Record<string, unknown>) => unknown): unknown {
   if (leg.ok) return shape(asRecord(unwrap(leg.value)));
   return leg.unavailable.kind === 'not_found' ? absent : { unavailable: leg.unavailable };
+}
+
+/**
+ * A pipeline's deploy registration (`GET /pipelines/:id`'s `registration`), by
+ * allowlist: no stack name, and an identity mismatch only as a flag (rule R3).
+ * `inspect_pipeline` returns the same shape.
+ */
+export function registrationOf(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== 'object') return null;
+  const r = asRecord(value);
+  return { ...pickFields(r, ['registered', 'lastDeployed', 'region', 'hasEvents']), identityMismatch: !!r.identityMismatch };
 }
 
 /** The latest deploy, by allowlist: status, stage, region, the failure's CODE and class, times, the connector's label. */
@@ -87,9 +95,9 @@ export function deployTools(deps: AgentToolDeps): ToolSet {
           const read = await settleRead(async () => pipeline.get(`/pipelines/registry?limit=${MAX_ROWS}`));
           if (!read.ok) return { unavailable: read.unavailable };
           const page = listPage(read.value, 'registry');
-          const rows = page.rows.filter((r) => !foreign(r.orgId));
+          // One page of MAX_ROWS, so `hasMore` is the route's own.
           return {
-            deployed: rows.slice(0, MAX_ROWS).map((r) => ({
+            deployed: page.rows.filter((r) => !foreign(r.orgId)).slice(0, MAX_ROWS).map((r) => ({
               pipelineId: typeof r.pipelineId === 'string' ? r.pipelineId : null,
               pipelineName: asUntrusted(r.pipelineName, CAP.name),
               ...pickFields(r, ['region', 'lastDeployed']),
@@ -97,7 +105,7 @@ export function deployTools(deps: AgentToolDeps): ToolSet {
               connector: asUntrusted(asRecord(r.runner).label ?? null, CAP.name),
               link: LINK.pipeline(r.pipelineId),
             })),
-            hasMore: page.hasMore || rows.length > MAX_ROWS,
+            hasMore: page.hasMore,
             link: LINK.deployments,
           };
         }
@@ -116,13 +124,10 @@ export function deployTools(deps: AgentToolDeps): ToolSet {
         if (foreign(doc.orgId)) {
           return { pipelineId, ownPipeline: false, note: 'This pipeline belongs to another organization (shared or a sample): only your own pipelines are deployed from here.' };
         }
-        const registration = body.registration && typeof body.registration === 'object' ? asRecord(body.registration) : null;
         return {
           pipelineId,
           pipelineName: asUntrusted(doc.pipelineName ?? null, CAP.name),
-          registration: registration
-            ? { ...pickFields(registration, ['registered', 'lastDeployed', 'region', 'hasEvents']), identityMismatch: !!registration.identityMismatch }
-            : null,
+          registration: registrationOf(body.registration),
           latestDeploy: legOr(latest, { notDeployed: true }, deploy),
           connector: legOr(link, { notRegistered: true }, connectorLink),
           link: LINK.pipeline(pipelineId),

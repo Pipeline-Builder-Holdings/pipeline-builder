@@ -1,6 +1,6 @@
 // GENERATED FROM docs/environment-variables.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: cfe0b309d3723aace5de5e46a9a312e671b78dd65352d97f86876ae1ed8d0241
+// SOURCE-SHA256: 94047c04b927124142b2b2a750b5a1ea9cbfd7893d358c090d212e4a6713a359
 // SPDX-License-Identifier: Apache-2.0
 import { FileCode } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -5885,7 +5885,7 @@ export const envVariablesTopic: HelpTopic = {
             "ai_generation_duration_seconds{route,provider,model};",
             "ai_ttft_seconds (time to the first streamed token);",
             "ask_retrieval_hits / ask_retrieval_empty_total (docs chunks retrieved per question, and questions that retrieved none);",
-            "ask_tool_calls_total{tool,outcome,kind} (ok, declined, unavailable — the tool's read, or one of its legs, was refused or failed and the result says why — or error: the tool threw; kind is none unless the outcome is unavailable, else one of forbidden, plan, disabled, not_found, rate_limited, unreachable, error) and ask_tool_duration_seconds{tool,outcome} (agent turns);",
+            "ask_tool_calls_total{tool,outcome,kind} (ok, declined, unavailable — the tool's read, or one of its legs, was refused or failed and the result says why — or error: the tool threw; kind is none unless the outcome is unavailable, else one of forbidden, signed_out, plan, disabled, not_found, rate_limited, unreachable, error) and ask_tool_duration_seconds{tool,outcome} (agent turns);",
             "ask_turn_incomplete_total{route,reason}: an answer cut at the output cap (length) or an agent turn that ran out of steps while still calling tools (step-limit);",
             "the ask_docs_index_chunks gauge."
           ]

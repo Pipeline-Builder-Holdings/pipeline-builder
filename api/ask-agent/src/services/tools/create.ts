@@ -89,6 +89,15 @@ const GENERATION_BUDGET_SPENT =
   `This reply has already started its limit of ${ASK_MAX_TURN_GENERATIONS} AI drafts. `
   + 'Finish with the drafts you have; the user can ask for more in a new message.';
 
+/**
+ * The instantiate route's 400: the values did not fill the template (a required
+ * input missing, a value of the wrong type, a filled-in source that cannot
+ * deploy, another organization named). Our wording — never the peer's body.
+ */
+const TEMPLATE_VALUES_REFUSED = 'No draft was generated: the template refused these values. A required input may be missing, '
+  + 'a value may have the wrong type, or the filled-in source may not be deployable. Check the template\'s inputs with '
+  + 'list_templates and ask the user for the missing or corrected values.';
+
 /** The most inputs of one catalog template the model is shown. */
 const MAX_TEMPLATE_INPUTS = 30;
 
@@ -444,7 +453,7 @@ export function createTools(deps: AgentToolDeps): ToolSet {
           const inputs = asArray(t.inputs);
           return {
             id: t.id,
-            name: t.name,
+            name: asUntrusted(t.name, CAP.name),
             description: asUntrusted(t.description, CAP.summary),
             inputs: inputs.slice(0, MAX_TEMPLATE_INPUTS).map(asRecord).map((i) => ({ name: i.name, type: i.type, required: i.required === true })),
             // Said, so a template filled or edited from this list is not read as having only these inputs.
@@ -474,9 +483,15 @@ export function createTools(deps: AgentToolDeps): ToolSet {
         const body: Record<string, unknown> = { project };
         if (pipelineName) body.pipelineName = pipelineName;
         if (inputs) body.inputs = inputs;
-        const rendered = await settleRead(async () => unwrap<Generated>(await pipeline.post(`/pipeline-templates/${encodeURIComponent(templateId)}/instantiate`, body)) ?? {});
-        if (!rendered.ok) return notDrafted('pipeline', rendered.unavailable);
-        const data = rendered.value;
+        let data: Generated;
+        try {
+          data = unwrap<Generated>(await pipeline.post(`/pipeline-templates/${encodeURIComponent(templateId)}/instantiate`, body)) ?? {};
+        } catch (err) {
+          // A 400 is the template refusing THESE values: say what to fix, in our words.
+          return err instanceof DownstreamError && err.status === 400
+            ? declined('pipeline', TEMPLATE_VALUES_REFUSED)
+            : notDrafted('pipeline', unavailableOf(err));
+        }
         // A rendered template is a concrete pipeline draft — same commit path as propose_pipeline.
         return pipelineDraft(data);
       },

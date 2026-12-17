@@ -13,10 +13,10 @@ import {
   assessVersionVulns, type ScannedRecord, type VersionVulnAssessment, type VulnAcceptance,
 } from '@pipeline-builder/api-core';
 import {
-  acceptanceKey, activeAcceptances, effectiveConsumptionPolicy, executeRows, scopeOrgIds, withTenantTx,
+  acceptanceKey, activeAcceptances, effectiveConsumptionPolicy, executeRows, privateRungSql, scopeOrgIds, withTenantTx,
   type ConsumptionPolicy, type PipelineAcceptances,
 } from '@pipeline-builder/pipeline-data';
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import { listingSource } from '../services/ecosystem/installs-store.js';
 
 /** The org's effective consumption policy (a team's merged with its root's). */
@@ -25,13 +25,32 @@ export async function consumptionPolicyFor(scope: { orgId: string; rootOrgId?: s
   return effectiveConsumptionPolicy(await listingSource.policiesForOrgs(orgIds), orgIds[0]!, orgIds[1]);
 }
 
-/** A live pipeline of `orgId` (id + name), or null — the ownership check every pipeline-scoped call starts with. */
+/**
+ * A pipeline of `orgId` (id + name) that is not deleted, or null — the ownership
+ * check synth's lookup context starts with (the build resolves for the pipeline
+ * whoever wrote it). A MEMBER reading a pipeline uses {@link visiblePipeline}.
+ */
 export async function ownedPipeline(orgId: string, pipelineId: string): Promise<{ id: string; name: string | null } | null> {
+  return pipelineOfOrg(orgId, pipelineId, sql`TRUE`);
+}
+
+/**
+ * {@link ownedPipeline} as the request's viewer sees it: another author's
+ * PRIVATE pipeline is null (pipeline-data `privateRungSql`, the rung every
+ * pipeline read applies; a superadmin sees it) — the check every member-facing
+ * pipeline-security route starts with.
+ */
+export async function visiblePipeline(orgId: string, pipelineId: string): Promise<{ id: string; name: string | null } | null> {
+  return pipelineOfOrg(orgId, pipelineId, privateRungSql('pipelines'));
+}
+
+async function pipelineOfOrg(orgId: string, pipelineId: string, rung: SQL): Promise<{ id: string; name: string | null } | null> {
   if (!/^[0-9a-f-]{36}$/i.test(pipelineId)) return null;
   // `id::text` is always lower case, so the id is compared in lower case too.
   const rows = await withTenantTx((tx) => executeRows<{ id: string; pipeline_name: string | null }>(tx, sql`
     SELECT id::text AS id, pipeline_name FROM pipelines
      WHERE id::text = ${pipelineId.toLowerCase()} AND lower(org_id) = ${orgId.toLowerCase()} AND deleted_at IS NULL
+       AND ${rung}
   `));
   return rows[0] ? { id: rows[0].id, name: rows[0].pipeline_name } : null;
 }

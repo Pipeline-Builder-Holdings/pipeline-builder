@@ -430,8 +430,10 @@ describe('loadBillingConfig', () => {
       const { bundles } = loadBillingConfig();
       for (const [flag, addOn] of Object.entries(FEATURE_ADDONS)) {
         const bundle = bundles.find((x) => x.features?.includes(flag));
-        expect({ flag, tiers: bundle?.availableForTiers, requires: bundle?.requires ?? [], requiresAnyOf: bundle?.requiresAnyOf ?? [] })
-          .toEqual({ flag, tiers: [...addOn!.availableForTiers], requires: [...(addOn!.requires ?? [])], requiresAnyOf: [...(addOn!.requiresAnyOf ?? [])] });
+        // `perContact`: the bundle grants support contacts (or upgrades of them), one per unit.
+        const perContact = Object.keys(bundle?.grants ?? {}).some((k) => k === 'supportContacts' || k === 'supportPremiumContacts');
+        expect({ flag, tiers: bundle?.availableForTiers, requires: bundle?.requires ?? [], requiresAnyOf: bundle?.requiresAnyOf ?? [], perContact })
+          .toEqual({ flag, tiers: [...addOn!.availableForTiers], requires: [...(addOn!.requires ?? [])], requiresAnyOf: [...(addOn!.requiresAnyOf ?? [])], perContact: addOn!.perContact === true });
       }
       // Every feature-granting bundle has its row in the table.
       for (const b of bundles.filter((x) => (x.features ?? []).length > 0)) {

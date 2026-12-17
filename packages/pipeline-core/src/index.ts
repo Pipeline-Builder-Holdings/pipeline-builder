@@ -47,10 +47,9 @@ export * from './core/security-group-types.js';
 export { replaceNonAlphanumeric, extractMetadataEnv, resolveFailureBehavior, failureBehaviorPinned, wrapCommandsForFailureBehavior, wrapCommandsForExemption, STEP_BOOTSTRAP_CMD, type StepExemptionGate } from './core/metadata-helpers.js';
 // CDK-free: a plugin step's inputs, env (with provenance) and ordered commands, as the build renders them
 export {
-  buildStepCommands, builtStepKind, builtStepTimeoutMinutes, explainBuiltStepEnv, stepCommandOverrideKeys, stepPlanInputs,
+  buildStepCommands, builtStepKind, builtStepTimeoutMinutes, explainBuiltStepEnv, stepCommandOverrideKeys, stepMetadataOverrideKeys, stepPlanInputs,
   type BuiltStepInput, type BuiltStepKind, type EnvSource, type ExplainedEnvVar, type StepCustomization, type StepPlanInputs,
 } from './core/step-plan.js';
-export { STEP_METADATA_NAMESPACE, stepMetadataKey, type MetadataNamespace } from './core/metadata-config.js';
 export {
   BUILD_IMAGE_MANIFEST_ACTION,
   BUILD_IMAGE_MANIFEST_STAGE,

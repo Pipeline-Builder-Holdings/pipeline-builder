@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { Permission } from './permissions.js';
-import type { PlanTier } from './plan-tiers.js';
-import { PLAN_TIER_IDS, type PlanTierLimits } from './tier-limits.js';
+import { STANDARD_TIERS, type PlanTier, type PlanTierLimits } from './tier-limits.js';
 
 // Feature flag identifiers
 
@@ -281,9 +280,6 @@ export interface FeatureAddOn {
   perContact?: true;
 }
 
-/** Every purchasable plan (all but `unlimited`, the billing-off tier). */
-const EVERY_PLAN: readonly PlanTier[] = PLAN_TIER_IDS.filter((t) => t !== 'unlimited');
-
 /**
  * THE add-on facts per feature, keyed: which plans can buy it and what it needs
  * held first. Billing's bundle rows read their tiers and prerequisites from
@@ -303,9 +299,9 @@ export const FEATURE_ADDONS: Readonly<Partial<Record<FeatureFlag, FeatureAddOn>>
   // Not sold to Developer: a single developer has nobody to report upward to.
   stakeholder_reports: { availableForTiers: ['pro', 'team', 'business'] },
   // Support is included in no tier and sold on every plan, per contact.
-  support_standard: { availableForTiers: EVERY_PLAN, perContact: true },
-  support_priority: { availableForTiers: EVERY_PLAN, perContact: true },
-  support_premium: { availableForTiers: EVERY_PLAN, requiresAnyOf: ['support_standard', 'support_priority'], perContact: true },
+  support_standard: { availableForTiers: STANDARD_TIERS, perContact: true },
+  support_priority: { availableForTiers: STANDARD_TIERS, perContact: true },
+  support_premium: { availableForTiers: STANDARD_TIERS, requiresAnyOf: ['support_standard', 'support_priority'], perContact: true },
 };
 
 /** The one record per feature flag: display text, the limits it is bounded by, the permissions that use it. */

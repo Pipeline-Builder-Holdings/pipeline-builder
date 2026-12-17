@@ -1612,7 +1612,7 @@ The AI routes emit `ai_requests_total{route,provider,model,outcome,key_source,co
 - `ai_generation_duration_seconds{route,provider,model}`;
 - `ai_ttft_seconds` (time to the first streamed token);
 - `ask_retrieval_hits` / `ask_retrieval_empty_total` (docs chunks retrieved per question, and questions that retrieved none);
-- `ask_tool_calls_total{tool,outcome,kind}` (`ok`, `declined`, `unavailable` — the tool's read, or one of its legs, was refused or failed and the result says why — or `error`: the tool threw; `kind` is `none` unless the outcome is `unavailable`, else one of `forbidden`, `plan`, `disabled`, `not_found`, `rate_limited`, `unreachable`, `error`) and `ask_tool_duration_seconds{tool,outcome}` (agent turns);
+- `ask_tool_calls_total{tool,outcome,kind}` (`ok`, `declined`, `unavailable` — the tool's read, or one of its legs, was refused or failed and the result says why — or `error`: the tool threw; `kind` is `none` unless the outcome is `unavailable`, else one of `forbidden`, `signed_out`, `plan`, `disabled`, `not_found`, `rate_limited`, `unreachable`, `error`) and `ask_tool_duration_seconds{tool,outcome}` (agent turns);
 - `ask_turn_incomplete_total{route,reason}`: an answer cut at the output cap (`length`) or an agent turn that ran out of steps while still calling tools (`step-limit`);
 - the `ask_docs_index_chunks` gauge.
 

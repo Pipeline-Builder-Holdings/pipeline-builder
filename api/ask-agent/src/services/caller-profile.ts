@@ -12,9 +12,8 @@
  * It carries no personal data: no email, no username, no user or org name.
  */
 
-import { ASK_PAGES, DEFAULT_TIER, createLogger, errorMessage, isValidFeatureFlag, type JwtPayload, type ServiceFeature } from '@pipeline-builder/api-core';
+import { ASK_PAGES, DEFAULT_TIER, createLogger, errorMessage, isValidFeatureFlag, type AskPageContextBody, type JwtPayload, type ServiceFeature } from '@pipeline-builder/api-core';
 
-import type { AskPageContextBody } from '../request-schema.js';
 import type { ServiceClient } from './internal-http.js';
 import type { CallerProfile, HiddenTool } from './tool-deps.js';
 import { unwrap } from './tool-helpers.js';

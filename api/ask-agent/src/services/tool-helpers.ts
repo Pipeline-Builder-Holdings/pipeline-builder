@@ -2,13 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Shared plumbing for the agent's read + propose tools.
- *
- * Three jobs:
- *  - unwrap the services' `{ data: … }` envelope,
- *  - SHAPE a downstream read into the few facts the model needs (anything in
- *    the model's context can surface in its prose, so addresses, webhook URLs
- *    and raw error bodies must never get there),
+ * Shared plumbing for the agent's read + propose tools:
+ *  - unwrap the services' `{ data: … }` envelope and page a list route;
+ *  - word a peer's refusal of a delegated generation ({@link peerRefusal}) —
+ *    from its status and ErrorCode, never its body;
+ *  - report a failed read as a structured {@link Unavailable} ({@link settleRead},
+ *    rule R2);
+ *  - SHAPE a downstream read into the few facts the model needs: an allowlist
+ *    ({@link pickFields}, R3) and someone else's text masked and capped
+ *    ({@link asUntrusted}, R6) — anything in the model's context can surface in
+ *    its prose, so addresses, webhook URLs and raw error bodies must never get there;
  *  - turn a model-supplied `changes` object plus the entity's CURRENT state into
  *    the `{ changedFields, current, proposed, changedPaths, refusedFields }`
  *    diff every change proposal carries: allowlisted fields only, the reviewed
@@ -199,6 +202,11 @@ const UNAVAILABLE_MESSAGES = {
 
 export type UnavailableKind = keyof typeof UNAVAILABLE_MESSAGES;
 
+/** Our one-line wording for an {@link UnavailableKind}. */
+export function unavailableMessage(kind: UnavailableKind): string {
+  return UNAVAILABLE_MESSAGES[kind];
+}
+
 /** True for an {@link UnavailableKind} (own keys only). */
 export function isUnavailableKind(kind: string): kind is UnavailableKind {
   return Object.hasOwn(UNAVAILABLE_MESSAGES, kind);
@@ -244,7 +252,7 @@ const UNREACHABLE_SOCKET_CODES: ReadonlySet<string> = new Set(['ECONNREFUSED', '
 
 /** The structured {@link Unavailable} for a failed read. Reads only status, code and allowlisted details. */
 export function unavailableOf(err: unknown): Unavailable {
-  const of = (kind: UnavailableKind, extra: Omit<Unavailable, 'kind' | 'message'> = {}): Unavailable => ({ kind, ...extra, message: UNAVAILABLE_MESSAGES[kind] });
+  const of = (kind: UnavailableKind, extra: Omit<Unavailable, 'kind' | 'message'> = {}): Unavailable => ({ kind, ...extra, message: unavailableMessage(kind) });
   if (err instanceof DownstreamError) {
     const d = err.details ?? {};
     // A plan refusal names its feature: the shared `requireFeature` gate answers

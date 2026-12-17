@@ -16,7 +16,7 @@ import { aiCoreWithIdentityTool, FULL_PROFILE, harnessDeps, recordingClients, ty
 jest.unstable_mockModule('@pipeline-builder/ai-core', aiCoreWithIdentityTool);
 
 const { listingRef, quotaHeadroom } = await import('../src/services/tools/shapes.js');
-const { compareVersions, lookupWarnings, ownerOf } = await import('../src/services/tools/shapes.js');
+const { compareVersions, lookupWarnings, ownerOf, unavailableText } = await import('../src/services/tools/shapes.js');
 const { SYSTEM_ORG_ID } = await import('@pipeline-builder/api-core');
 const { diagnoseTools } = await import('../src/services/tools/diagnose.js');
 const { createTools } = await import('../src/services/tools/create.js');
@@ -116,6 +116,14 @@ describe('lookupWarnings', () => {
     expect(JSON.stringify(out)).not.toMatch(/CVE-1|findings/);
     expect(JSON.stringify(out)).not.toContain(SECRET);
     expect(String(out[1]!.message)).toMatch(/\[CUT: \d+ more characters\]$/);
+  });
+});
+
+describe('unavailableText', () => {
+  it('is the kind\'s own wording when the unavailable carries no message, plus the permission it named', () => {
+    expect(unavailableText({ kind: 'not_found' })).toMatch(/^Not found/);
+    expect(unavailableText({ kind: 'forbidden', permission: 'audit:read' })).toMatch(/^You do not have permission.*\(needs audit:read\)$/);
+    expect(unavailableText({ kind: 'error', message: 'Our own sentence.' })).toBe('Our own sentence.');
   });
 });
 

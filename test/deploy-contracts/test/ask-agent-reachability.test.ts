@@ -66,7 +66,7 @@ const apiServices = (topo: Topology): string[] => [...topo.serviceOf.values()]
 /** Does ztunnel (the workload layer, DENY first) admit sa/ask-agent to `service` on the API port? */
 function workloadAdmitsAsk(topo: Topology, service: string): boolean {
   const sa = topo.serviceAccountOf.get(CALLER)!;
-  return evaluate(workloadPolicies(topo, service),
+  return evaluate(workloadPolicies(topo.policies, topo.podLabelsOf.get(service)!),
     { principal: principalOf(sa), namespace: NS, method: 'GET', path: '/', port: String(API_PORT) }, 'workload').allowed;
 }
 
@@ -168,9 +168,10 @@ describe('every route an Ask tool calls is reachable from ask-agent', () => {
   it.each(K8S_TARGETS)('%s: sa/ask-agent is admitted only by one dedicated `<svc>-allow-ask-agent` per peer', (target) => {
     // One shape for every peer, so auditing or removing Ask's reach is one
     // policy per service and no shared caller list mixes Ask in.
+    const ask = principalOf(topology(target).serviceAccountOf.get(CALLER)!);
     const naming = policiesOf(target)
       .filter((p) => (p.spec?.action ?? 'ALLOW') === 'ALLOW' && !p.spec?.targetRefs)
-      .filter((p) => (p.spec.rules ?? []).some((r: Doc) => (r.from ?? []).some((f: Doc) => (f.source?.principals ?? []).includes(principalOf(CALLER)))))
+      .filter((p) => (p.spec.rules ?? []).some((r: Doc) => (r.from ?? []).some((f: Doc) => (f.source?.principals ?? []).includes(ask))))
       .filter((p) => PEERS.includes(p.spec.selector?.matchLabels?.app))
       .map((p) => `${p.spec.selector.matchLabels.app}: ${p.metadata.name}`)
       .sort();
@@ -178,7 +179,7 @@ describe('every route an Ask tool calls is reachable from ask-agent', () => {
     for (const service of PEERS) {
       const own = policiesOf(target).find((p) => p.metadata.name === `${service}-allow-ask-agent`)!;
       expect([target, service, own.spec.rules.flatMap((r: Doc) => r.from.flatMap((f: Doc) => f.source.principals))])
-        .toEqual([target, service, [principalOf(CALLER)]]);
+        .toEqual([target, service, [ask]]);
     }
   });
 

@@ -83,8 +83,8 @@ function singular(token: string): string {
 }
 
 /**
- * Lowercase, split on non-alphanumerics, drop stopwords and 1-char tokens, fold
- * plurals. A `snake_case` identifier (`NOT_FOUND`, `ASK_TOP_K`) is ALSO kept
+ * Lowercase, split on non-alphanumerics, drop 1-char tokens, fold plurals, then
+ * drop stopwords (after the fold, so "needs" is filler as "need" is). A `snake_case` identifier (`NOT_FOUND`, `ASK_TOP_K`) is ALSO kept
  * whole beside its parts: its parts are common words, so without the whole
  * token a chunk naming the code ranked no higher than one saying "not found".
  *
@@ -95,8 +95,9 @@ function singular(token: string): string {
 export function tokenize(text: string, extraStopwords?: ReadonlySet<string>): string[] {
   const lower = text.toLowerCase();
   const tokens = (lower.match(/[a-z0-9]+/g) ?? [])
-    .filter((t) => t.length > 1 && !STOPWORDS.has(t) && !extraStopwords?.has(t))
-    .map(singular);
+    .filter((t) => t.length > 1 && !STOPWORDS.has(t))
+    .map(singular)
+    .filter((t) => !STOPWORDS.has(t) && !extraStopwords?.has(t));
   for (const ident of lower.match(/[a-z0-9]+(?:_[a-z0-9]+)+/g) ?? []) tokens.push(ident);
   return tokens;
 }

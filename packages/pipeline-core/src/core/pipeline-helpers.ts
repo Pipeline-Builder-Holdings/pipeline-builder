@@ -20,7 +20,7 @@ import { SECURITY_REPORT_KEY_ENV, SECURITY_REPORT_SECRET_LEAF, SECURITY_REPORT_U
 import { CURATED_SELF_MUTATION_IMAGE } from './self-mutation.js';
 import { PLUGIN_IMAGE_REPOSITORY_RE } from './step-manifest.js';
 import {
-  buildStepCommands, buildStepEnv, metadataEnvDoors, PLATFORM_IMAGE_NAMESPACE_ENV, PLATFORM_IMAGE_REGISTRY_ENV, PLATFORM_REGISTRY_SECRET_ENV,
+  buildStepCommands, buildStepEnv, metadataDoorEnv, metadataEnvDoors, PLATFORM_IMAGE_NAMESPACE_ENV, PLATFORM_IMAGE_REGISTRY_ENV, PLATFORM_REGISTRY_SECRET_ENV,
   requiredStepSecrets, shellStepPromotion, STEP_ACTION_ENV, stepOutputDirectory, stepUploadsReports,
 } from './step-plan.js';
 import { Config, CoreConstants } from '../config/app-config.js';
@@ -523,13 +523,13 @@ export function createCodeBuildStep(options: CodeBuildStepOptions): ShellStep | 
   const codeBuildStepMeta = metadataForCodeBuildStep(merged);
 
   if (plugin.pluginType === PluginType.SHELL_STEP) {
-    const promoteFor = shellStepPromotion({ plugin, metadata, env: customEnv, timeout, network, orgId: orgId ?? null });
+    const promoteFor = shellStepPromotion({ plugin, metadata, env: customEnv, timeout, network, orgId: orgId ?? null, pluginImage: !!pluginBuildImage });
     if (promoteFor.length === 0) {
       // Metadata `shellstep:env` MERGES between the plan env and the action env:
       // spread whole (with the rest of the shellstep props) it REPLACED the env,
       // dropping the plugin's and step's variables and PIPELINE_EXECUTION_ID.
       const { env: _metaShellEnv, ...metaShellProps } = metadataForShellStep(merged);
-      const doorEnv = Object.fromEntries(metadataEnvDoors(merged, 'shell', id).flatMap((d) => Object.entries(d.vars).map(([k, v]) => [k, v.value])));
+      const doorEnv = plainEnv(metadataDoorEnv(metadataEnvDoors(merged, 'shell', id), 'action'));
       return register(new ShellStep(id, {
         ...programmatic,
         ...(additionalInputs && { additionalInputs }),
@@ -589,8 +589,8 @@ export function createCodeBuildStep(options: CodeBuildStepOptions): ShellStep | 
   const { environmentVariables: _stepMetaEnvVars, ...stepMetaBuildEnv } = stepBuildEnvOverride;
   const { environmentVariables: _keyMetaEnvVars, ...keyMetaBuildEnv } = keyBuildEnvOverride;
   const doors = metadataEnvDoors(merged, 'codebuild', id);
-  const projectDoorEnv = Object.assign({}, ...doors.filter((d) => d.level === 'project').map((d) => d.vars)) as Record<string, never>;
-  const actionDoorEnv = Object.fromEntries(doors.filter((d) => d.level === 'action').flatMap((d) => Object.entries(d.vars).map(([k, v]) => [k, v.value])));
+  const projectDoorEnv = metadataDoorEnv(doors, 'project') as Record<string, never>;
+  const actionDoorEnv = plainEnv(metadataDoorEnv(doors, 'action'));
 
   const step = new CodeBuildStep(id, {
     ...programmatic,
@@ -625,6 +625,11 @@ export function createCodeBuildStep(options: CodeBuildStepOptions): ShellStep | 
   });
 
   return register(step);
+}
+
+/** Action env is plaintext: a metadata door's variables by value. */
+function plainEnv(vars: Record<string, { value: string }>): Record<string, string> {
+  return Object.fromEntries(Object.entries(vars).map(([name, v]) => [name, v.value]));
 }
 
 /** The shell every CodeBuildStep's buildspec pins (see createCodeBuildStep). */

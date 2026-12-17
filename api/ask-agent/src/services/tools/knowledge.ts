@@ -77,8 +77,8 @@ export const knowledgeToolMeta = {
 export const MAX_QUERIES = 3;
 
 /** What a caller's searches leave out: the operator-only docs, for everyone but a superadmin. */
-export function searchScope(profile: CallerProfile): GroundingSearchOptions {
-  return { excludeDocs: profile.isSuperAdmin ? undefined : OPERATOR_DOCS };
+export function searchScope(caller: Pick<CallerProfile, 'isSuperAdmin'>): GroundingSearchOptions {
+  return { excludeDocs: caller.isSuperAdmin ? undefined : OPERATOR_DOCS };
 }
 
 /**
@@ -153,6 +153,23 @@ const CANDIDATES: readonly Candidate[] = [
   ...PERMISSION_CATALOG.map((p): Candidate => ({ kind: 'permission', key: p.id, label: p.label, text: `${p.description} ${p.category}` })),
 ];
 
+/** A candidate's match words: its key and label (strong), its description (weak). */
+interface CandidateWords { name: ReadonlySet<string>; desc: ReadonlySet<string> }
+
+/**
+ * Each candidate's words, folded once on first use (not at module load, so
+ * importing this module calls nothing in ai-core).
+ */
+const candidateWords = new WeakMap<Candidate, CandidateWords>();
+function wordsOf(c: Candidate): CandidateWords {
+  let w = candidateWords.get(c);
+  if (!w) {
+    w = { name: new Set([...words(c.key), ...words(c.label)]), desc: new Set(words(c.text)) };
+    candidateWords.set(c, w);
+  }
+  return w;
+}
+
 /**
  * How well `topic` names a candidate: an exact key or label wins outright;
  * otherwise the share of the topic's words found in the key and label (heavy)
@@ -163,8 +180,7 @@ function matchScore(topic: string, c: Candidate): number {
   if (t === c.key.toLowerCase() || t === c.label.toLowerCase()) return 100;
   const tw = words(topic);
   if (tw.length === 0) return 0;
-  const name = new Set([...words(c.key), ...words(c.label)]);
-  const desc = new Set(words(c.text));
+  const { name, desc } = wordsOf(c);
   let score = 0;
   for (const w of tw) {
     if (name.has(w)) score += 10;
@@ -453,7 +469,7 @@ function refusalHints(message: string): { permissions?: string[]; feature?: stri
 // Tools
 // ---------------------------------------------------------------------------
 
-/** The knowledge tools. Docs and catalogs only: no peer call. */
+/** The knowledge tools. Docs and catalogs only; the one peer read is a plan's price (billing). */
 export function knowledgeTools(deps: AgentToolDeps): ToolSet {
   return {
     answer_how_to: tool({

@@ -9,10 +9,12 @@
  * step (Ask's step inspector) reads the same inputs, merge and order as the build.
  */
 
+import { PLUGIN_FAILURE_BEHAVIORS, type PluginFailureBehavior as FailureBehavior } from '@pipeline-builder/api-core';
 import { asInt, buildConfigFromMetadata, metadataObject, networkConfigFromMetadata, STEP_METADATA_NAMESPACE, stepMetadataKey } from './metadata-config.js';
 import { STEP_BOOTSTRAP_CMD, extractMetadataEnv, merge, resolveFailureBehavior, wrapCommandsForExemption, wrapCommandsForFailureBehavior, type StepExemptionGate } from './metadata-helpers.js';
+import type { NetworkConfig } from './network-types.js';
 import { PIPELINE_REGISTRATION_SECRET_ENV } from './pipeline-registration.js';
-import { PluginType, type MetaDataType } from './pipeline-types.js';
+import { CDK_METADATA_PREFIX, PluginType, type MetaDataType } from './pipeline-types.js';
 import { PLATFORM_CA_BUNDLE_ENV, PLATFORM_TLS_VERIFY_ENV } from './platform-tls.js';
 import { SECURITY_REPORT_KEY_ENV, SECURITY_REPORT_UPLOAD_ENV } from './security-reports.js';
 
@@ -33,8 +35,6 @@ export interface StepCustomization {
   /** Custom environment variables merged on top of the plugin's env */
   readonly env?: Record<string, string>;
 }
-
-type FailureBehavior = 'fail' | 'warn' | 'ignore';
 
 // -----------------------------------------------------------------------------
 // The step's inputs from the pipeline
@@ -64,7 +64,7 @@ export interface StepPlanInputs {
   readonly metadata: MetaDataType;
   readonly customization: StepCustomization;
   /** The step's network config, as the pipeline wrote it. */
-  readonly network?: unknown;
+  readonly network?: NetworkConfig;
   /** failureBehavior as authored (step, else plugin); none on the synth step. */
   readonly authoredFailureBehavior?: FailureBehavior;
   /** The failureBehavior the step runs with (a fail-only category always fails); none on the synth step. */
@@ -73,17 +73,51 @@ export interface StepPlanInputs {
   readonly timeout?: number;
 }
 
+const isFailureBehavior = (v: unknown): v is FailureBehavior => (PLUGIN_FAILURE_BEHAVIORS as readonly unknown[]).includes(v);
 const asObject = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {});
-const strings = (v: unknown): string[] | undefined => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : undefined);
-const stringRecord = (v: unknown): Record<string, string> | undefined => (v && typeof v === 'object' && !Array.isArray(v)
-  ? Object.fromEntries(Object.entries(v).filter((e): e is [string, string] => typeof e[1] === 'string'))
-  : undefined);
-const failureBehaviorOf = (v: unknown): FailureBehavior | undefined => (v === 'fail' || v === 'warn' || v === 'ignore' ? v : undefined);
-const finite = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+const absent = (v: unknown): v is undefined | null => v === undefined || v === null;
+const isScalar = (v: unknown): v is string | number | boolean => typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean';
+
+/**
+ * Reads a step's own fields from pipeline JSON, which the API stores untyped
+ * (the step schema passes them through). A scalar is the string CodeBuild runs
+ * with (`PORT: 8080` → `"8080"`); anything the build cannot run with stops the
+ * synth naming the step and field, never silently dropped.
+ */
+function stepFieldReader(label: string) {
+  const refuse = (field: string, what: string, got: unknown): never => {
+    throw new Error(`Step "${label}": ${field} must be ${what}, got ${JSON.stringify(got)}`);
+  };
+  return {
+    commands(field: string, v: unknown): string[] | undefined {
+      if (absent(v)) return undefined;
+      if (!Array.isArray(v)) return refuse(field, 'a list of commands', v);
+      return v.map((c, i) => (isScalar(c) ? String(c) : refuse(`${field}[${i}]`, 'a command (a string)', c)));
+    },
+    env(v: unknown): Record<string, string> | undefined {
+      if (absent(v)) return undefined;
+      if (typeof v !== 'object' || Array.isArray(v)) return refuse('env', 'an object of variables', v);
+      return Object.fromEntries(Object.entries(v as Record<string, unknown>)
+        .filter(([, value]) => !absent(value))
+        .map(([name, value]) => [name, isScalar(value) ? String(value) : refuse(`env.${name}`, 'a string', value)]));
+    },
+    timeout(v: unknown): number | undefined {
+      if (absent(v) || (typeof v === 'string' && v.trim() === '')) return undefined;
+      const n = typeof v === 'number' ? v : typeof v === 'string' ? Number(v.trim()) : NaN;
+      return Number.isFinite(n) && n >= 0 ? n : refuse('timeout', 'a number of minutes, 0 or more', v);
+    },
+    failureBehavior(v: unknown): FailureBehavior | undefined {
+      if (absent(v)) return undefined;
+      return isFailureBehavior(v) ? v : refuse('failureBehavior', `one of ${PLUGIN_FAILURE_BEHAVIORS.join(', ')}`, v);
+    },
+  };
+}
 
 /**
  * One step's build inputs from the pipeline — the one derivation the synth
- * (pipeline-builder, stage-builder) and anything explaining a step share.
+ * (pipeline-configuration for the synth step, stage-builder for a stage step)
+ * and anything explaining a step share. `label` names the step in a refusal
+ * (`synth`, or the stage step's `<stage>/<plugin>` key).
  *
  * Metadata, last wins: `inherited` (global ← defaults.metadata) ← the synth's
  * `metadata`; for a stage step, `inherited` ← the plugin reference's metadata ←
@@ -94,22 +128,26 @@ export function stepPlanInputs(
   inherited: MetaDataType,
   step: { synth: StepConfigLike } | { stage: StageStepConfigLike },
   plugin: { category?: string | null; failureBehavior?: string | null; timeout?: number | null } = {},
+  label: string = 'synth' in step ? 'synth' : 'step',
 ): StepPlanInputs {
+  const read = stepFieldReader(label);
   const cfg: StepConfigLike = 'synth' in step ? step.synth : step.stage;
   const customization: StepCustomization = {
-    preInstallCommands: strings(cfg.preInstallCommands),
-    postInstallCommands: strings(cfg.postInstallCommands),
-    preCommands: strings(cfg.preCommands),
-    postCommands: strings(cfg.postCommands),
-    env: stringRecord(cfg.env),
+    preInstallCommands: read.commands('preInstallCommands', cfg.preInstallCommands),
+    postInstallCommands: read.commands('postInstallCommands', cfg.postInstallCommands),
+    preCommands: read.commands('preCommands', cfg.preCommands),
+    postCommands: read.commands('postCommands', cfg.postCommands),
+    env: read.env(cfg.env),
   };
-  const network = cfg.network ?? undefined;
+  const network = (cfg.network ?? undefined) as NetworkConfig | undefined;
   if ('synth' in step) {
     return { metadata: merge(inherited, asObject(cfg.metadata) as MetaDataType), customization, ...(network !== undefined && { network }) };
   }
   const stage = step.stage;
-  const authoredFailureBehavior = failureBehaviorOf(stage.failureBehavior) ?? failureBehaviorOf(plugin.failureBehavior);
-  const timeout = finite(stage.timeout) ?? finite(plugin.timeout);
+  // The plugin's own failureBehavior and timeout are validated when it is published.
+  const authoredFailureBehavior = read.failureBehavior(stage.failureBehavior)
+    ?? (isFailureBehavior(plugin.failureBehavior) ? plugin.failureBehavior : undefined);
+  const timeout = read.timeout(stage.timeout) ?? (typeof plugin.timeout === 'number' ? plugin.timeout : undefined);
   return {
     metadata: merge(inherited, asObject(asObject(stage.plugin).metadata) as MetaDataType, asObject(stage.metadata) as MetaDataType),
     customization,
@@ -239,6 +277,11 @@ function envVarMap(raw: Record<string, unknown> | undefined): Record<string, Met
   }));
 }
 
+/** The variables a step's doors at one level set, merged in build order (last wins). */
+export function metadataDoorEnv(doors: readonly MetadataEnvDoor[], level: MetadataEnvDoor['level']): Record<string, MetadataEnvVar> {
+  return Object.assign({}, ...doors.filter((d) => d.level === level).map((d) => d.vars)) as Record<string, MetadataEnvVar>;
+}
+
 /**
  * The metadata doors that set a built step's env, in the order the builder
  * applies them. A CodeBuildStep: `codebuildstep:buildenvironment`'s
@@ -287,6 +330,12 @@ export interface BuiltStepInput {
   readonly network?: unknown;
   /** Without one no Secrets Manager variable can be named; every platform pipeline has one, so an explanation assumes it. */
   readonly orgId?: string | null;
+  /**
+   * Whether the plugin's image resolves (the builder's `resolvePluginImage`, which
+   * also needs the registry config and a scope). Unset: whenever the plugin has
+   * an image, as on every platform build.
+   */
+  readonly pluginImage?: boolean;
 }
 
 /** The step's metadata as the builder merges it: the plugin's catalog metadata under the pipeline's. */
@@ -309,7 +358,7 @@ export function shellStepPromotion(step: BuiltStepInput): string[] {
   const secretEnv = !!orgId && (requiredStepSecrets(step.plugin).length > 0 || stepUploadsReports(buildStepEnv({ env: step.plugin.env ?? {} }, merged, step.env)));
   const codeBuildStepKeys = Object.keys(buildConfigFromMetadata(merged, STEP_METADATA_NAMESPACE.CODE_BUILD_STEP));
   return [
-    runsPluginImage(step.plugin) && 'the plugin image is actually used',
+    (step.pluginImage ?? runsPluginImage(step.plugin)) && 'the plugin image is actually used',
     secretEnv && 'its Secrets Manager env vars are injected',
     step.timeout && 'its timeout applies',
     (step.network ?? networkConfigFromMetadata(merged)) && 'it runs in its network',
@@ -325,6 +374,11 @@ export function builtStepKind(step: BuiltStepInput): BuiltStepKind {
   if (step.plugin.pluginType === PluginType.MANUAL_APPROVAL_STEP) return 'manual-approval';
   if (step.plugin.pluginType === PluginType.SHELL_STEP && shellStepPromotion(step).length === 0) return 'shell';
   return 'codebuild';
+}
+
+/** The `aws:cdk:*` metadata keys the built step carries (CodeBuild construct settings, never env). */
+export function stepMetadataOverrideKeys(step: BuiltStepInput): string[] {
+  return Object.keys(builtStepMetadata(step)).filter((key) => key.startsWith(CDK_METADATA_PREFIX));
 }
 
 /** The metadata keys that replace the step's programmatic install/build commands on its path (a ShellStep reads `shellstep:*`, a CodeBuildStep `codebuildstep:*`). */
@@ -382,7 +436,8 @@ export function explainBuiltStepEnv(step: BuiltStepInput, stepId = 'step'): Expl
   }
   const door = (d: MetadataEnvDoor): void => {
     for (const [name, v] of Object.entries(d.vars)) {
-      const reference = v.type !== undefined && v.type !== 'PLAINTEXT';
+      // Only the project env has variable types; the action env is plaintext.
+      const reference = d.level === 'project' && v.type !== undefined && v.type !== 'PLAINTEXT';
       set(name, 'metadata-env', reference ? '' : v.value, { metadataKey: d.key, ...(reference && { secret: 'metadata-reference' as const }) });
     }
   };
@@ -422,7 +477,7 @@ export function stepOutputDirectory(dir: string | null | undefined): string | un
 export function buildStepCommands(
   plugin: { installCommands?: string[]; commands?: string[]; primaryOutputDirectory?: string | null },
   custom?: StepCustomization,
-  failureBehavior?: 'fail' | 'warn' | 'ignore',
+  failureBehavior?: FailureBehavior,
   exemption?: StepExemptionGate,
 ): { installCommands: string[]; commands: string[] } {
   const userCommands = [

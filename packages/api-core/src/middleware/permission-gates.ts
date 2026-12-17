@@ -18,7 +18,7 @@ import { ErrorCode } from '../types/error-codes.js';
 import { type Permission, hasPermission } from '../types/permissions.js';
 import { createLogger } from '../utils/logger.js';
 import { emitCounter } from '../utils/metric-emitter.js';
-import { sendError } from '../utils/response.js';
+import { sendError, sendPermissionDenied } from '../utils/response.js';
 
 const logger = createLogger('auth-middleware');
 /**
@@ -131,7 +131,7 @@ function denyPermission(
   missing: readonly Permission[] = permissions,
 ): void {
   recordAuthzDenial(req, permissions.join(` ${mode} `));
-  sendError(res, HttpStatus.FORBIDDEN, DENIALS.permission.message(missing, mode), ErrorCode.INSUFFICIENT_PERMISSIONS, DENIALS.permission.details(missing));
+  sendPermissionDenied(res, missing, undefined, mode);
 }
 
 /**

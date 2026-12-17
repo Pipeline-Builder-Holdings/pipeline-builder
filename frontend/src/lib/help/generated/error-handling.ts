@@ -1,6 +1,6 @@
 // GENERATED FROM docs/error-handling.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 432287ea4d816b0ccb336353ab26a8cab4b45d7ae0b9b21deb68356ad6439ed3
+// SOURCE-SHA256: 21af9c2d834e5c6959d0eae14000190f4f96ca39f71008b3b58936dbeb408c34
 // SPDX-License-Identifier: Apache-2.0
 import { TriangleAlert } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -1000,7 +1000,7 @@ export const errorHandlingTopic: HelpTopic = {
             [
               "INSUFFICIENT_PERMISSIONS",
               "403",
-              "The caller lacks what the route requires. \"Missing required permission: <permission>\" names the permission (several joined by or / and) — ask an admin for a Role that carries it; a refusal with its own reason ends in that same sentence, and details.permission / details.permissions name it too. \"This feature requires a higher plan (<feature>)\" means the organization's plan does not include that feature — an upgrade or add-on bundle unlocks it (details.feature). Also an internal-only route called from outside. A refusal no permission or plan feature grants has its own code instead (BUILD_SIZE_NOT_AVAILABLE, REPORT_SHARING_DISABLED, BILLING_MANAGED_BY_PARENT, ADDONS_MANAGED_IN_MARKETPLACE)"
+              "The caller lacks what the route requires. \"Missing required permission: <permission>\" names the permission (several joined by or / and) — ask an admin for a Role that carries it; a refusal with its own reason ends in that same sentence, and details.permission / details.permissions name it too. \"This feature requires a higher plan (<feature>)\" means the organization's plan does not include that feature — an upgrade or add-on bundle unlocks it (details.feature). Also a system-administrator-only route, or an internal-only route called from outside (no details: no permission or plan grants either). A refusal no permission or plan feature grants has its own code instead (BUILD_SIZE_NOT_AVAILABLE, REPORT_SHARING_DISABLED, BILLING_MANAGED_BY_PARENT, ADDONS_MANAGED_IN_MARKETPLACE)"
             ],
             [
               "NOT_FOUND",

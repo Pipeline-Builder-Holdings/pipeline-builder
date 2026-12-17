@@ -342,8 +342,24 @@ describe('inspect_plugin', () => {
     const p = out.plugin as Record<string, unknown>;
     expect(String(p.license)).toMatch(/^L{128} \[CUT: 4872 more characters\]$/);
     expect(String(p.category).length).toBeLessThan(200);
-    expect((p.buildArgNames as string[])[0]!.length).toBe(128);
+    expect((p.buildArgNames as string[])[0]).toBe(`${'A'.repeat(128)} [CUT: 372 more characters]`);
     expect(modelCopy(out)).not.toContain(SECRET);
+  });
+
+  it('masks author-written names: egress hosts, required vars and metadata, secret names, type keys', async () => {
+    routes(plugin, [[/^\/plugins\/p1$/, {
+      data: {
+        plugin: row({
+          networkEgress: [`https://u:${SECRET}@registry.example`],
+          requiredVars: [`token=${SECRET}`],
+          requiredMetadata: [`password=${SECRET}`],
+          secrets: [{ name: `api_key=${SECRET}`, required: true }],
+          metadataTypes: { [`secret=${SECRET}`]: 'string' },
+        }),
+      },
+    }], [/plugin-usage/, usage]]);
+    const out = await run('inspect_plugin', { id: 'p1' });
+    expect(JSON.stringify(out)).not.toContain(SECRET);
   });
 
   it('a managed toolchain plugin (the system org\'s row, answered by the toolchain resolver) is read, labelled managed-toolchain', async () => {
@@ -518,9 +534,12 @@ describe('inspect_plugin', () => {
     expect(plugin.get).toHaveBeenCalledTimes(3);
   });
 
-  it('refuses a version pin on a managed toolchain name without calling anything, and needs id or name', async () => {
-    expect((await run('inspect_plugin', { name: 'cdk-synth', version: '1.0.0' })).unavailable).toMatchObject({ kind: 'error', message: expect.stringMatching(/toolchain release/) });
-    expect((await run('inspect_plugin', {})).unavailable).toMatchObject({ kind: 'error' });
+  it('declines (`error`, not a read failure) a version pin on a managed toolchain name, and a call with neither id nor name, without reading', async () => {
+    for (const input of [{ name: 'cdk-synth', version: '1.0.0' }, {}]) {
+      const out = await run('inspect_plugin', input);
+      expect(typeof out.error).toBe('string');
+      expect(out.unavailable).toBeUndefined();
+    }
     expect(plugin.get).not.toHaveBeenCalled();
   });
 
@@ -549,9 +568,10 @@ describe('compare_plugin_versions', () => {
     },
   };
 
-  it('refuses a managed toolchain name without calling anything', async () => {
+  it('declines (`error`) a managed toolchain name without calling anything', async () => {
     const out = await run('compare_plugin_versions', { name: 'pipeline-bootstrap' });
-    expect(String(out.refused)).toMatch(/toolchain release/);
+    expect(typeof out.error).toBe('string');
+    expect(out.refused).toBeUndefined();
     expect(plugin.get).not.toHaveBeenCalled();
   });
 
@@ -710,6 +730,72 @@ describe('compare_plugin_versions', () => {
     expect(String(changes.license!.to)).toMatch(/^L{128} \[CUT: 4872 more characters\]$/);
     expect(modelCopy(out)).not.toContain(SECRET);
   });
+
+  it('from and to given newer-first are compared older → newer', async () => {
+    routes(plugin, [
+      [/^\/plugins\?name=/, { data: { plugins: versions } }],
+      [/^\/plugins\/plugin-usage$/, usageAll],
+      [/^\/plugins\?id=/, { data: { plugins: [row({ id: 'v3', version: '1.3.0' }), row({ id: 'v1', version: '1.1.0' })] } }],
+    ]);
+    const out = await run('compare_plugin_versions', { name: 'node-build', from: '1.3.0', to: '1.1.0' });
+    expect(out).toMatchObject({ from: '1.1.0', to: '1.3.0' });
+    expect(paths(plugin)).toContain('/plugins?id=v1&id=v3&limit=2');
+  });
+
+  it('a catalog listing\'s from/to given newer-first still lists the versions between them', async () => {
+    routes(plugin, [
+      [/^\/public\/plugins\/acme\/lint$/, { data: { listing: { name: 'lint', versions: [{ version: '3.0.0', changelog: 'Three' }, { version: '2.1.0' }, { version: '2.0.0' }] } } }],
+      [/^\/plugins\/find\?/, new DownstreamError('GET /plugins/find -> 404', 404)],
+      [/plugin-usage/, { data: { versions: [], pipelines: [] } }],
+    ]);
+    const out = await run('compare_plugin_versions', { name: 'lint', publisher: 'acme', from: '3.0.0', to: '2.0.0' });
+    expect(out).toMatchObject({ from: '2.0.0', to: '3.0.0' });
+    expect(((out.changes as Record<string, unknown>).versions as Array<{ version: string }>).map((v) => v.version)).toEqual(['3.0.0', '2.1.0']);
+  });
+
+  it('declines the same version as from and to before reading the two rows', async () => {
+    routes(plugin, [
+      [/^\/plugins\?name=/, { data: { plugins: versions } }],
+      [/^\/plugins\/plugin-usage$/, usageAll],
+    ]);
+    const out = await run('compare_plugin_versions', { name: 'node-build', from: '1.2.0', to: '1.2.0' });
+    expect(typeof out.error).toBe('string');
+    expect(out.changes).toBeUndefined();
+    expect(paths(plugin).some((p) => p.startsWith('/plugins?id='))).toBe(false);
+  });
+
+  it('a full-row answer for ANOTHER plugin at the same version is never diffed', async () => {
+    routes(plugin, [
+      [/^\/plugins\?name=/, { data: { plugins: versions } }],
+      [/^\/plugins\/plugin-usage$/, usageAll],
+      [/^\/plugins\?id=/, { data: { plugins: [row({ id: 'v2', version: '1.2.0' }), row({ id: 'zz', name: 'other-plugin', version: '1.3.0' })] } }],
+    ]);
+    const out = await run('compare_plugin_versions', { name: 'node-build' });
+    expect(out.unavailable).toMatchObject({ kind: 'not_found' });
+    expect(out.changes).toBeUndefined();
+  });
+
+  it('an env key named like an Object.prototype member is diffed as an own key, never the prototype\'s', async () => {
+    routes(plugin, [
+      [/^\/plugins\?name=/, { data: { plugins: [row({ id: 'v2', version: '1.2.0', isDefault: true }), row({ id: 'v1', version: '1.1.0', isDefault: false })] } }],
+      [/^\/plugins\/plugin-usage$/, usageAll],
+      [/^\/plugins\?id=/, { data: { plugins: [row({ id: 'v1', version: '1.1.0' }), row({ id: 'v2', version: '1.2.0', env: { NODE_VERSION: '20', toString: 'x' } })] } }],
+    ]);
+    const out = await run('compare_plugin_versions', { name: 'node-build' });
+    expect((out.changes as Record<string, unknown>).envDefaults).toEqual([{ name: 'toString', change: 'added', from: null, to: 'x' }]);
+    expect(JSON.stringify(out)).not.toMatch(/native code/);
+  });
+
+  it('a catalog lookup that resolved to something other than this publisher\'s listing never anchors the default', async () => {
+    routes(plugin, [
+      [/^\/public\/plugins\/acme\/lint$/, { data: { listing: { name: 'lint', versions: [{ version: '2.0.0' }, { version: '1.1.0' }, { version: '1.0.0' }] } } }],
+      [/^\/plugins\/find\?/, { data: { plugin: { ...row({ name: 'lint', version: '1.0.0' }), publisher: 'other-pub', source: 'listing' }, warnings: [] } }],
+      [/plugin-usage/, { data: { versions: [], pipelines: [] } }],
+    ]);
+    const out = await run('compare_plugin_versions', { name: 'lint', publisher: 'acme' });
+    expect(out.resolvedVersion).toBeUndefined();
+    expect(out).toMatchObject({ from: '1.1.0', to: '2.0.0' });
+  });
 });
 
 describe('lineDiff', () => {
@@ -758,6 +844,18 @@ describe('inspect_pipeline_step', () => {
       { key: 'Build/gate', stage: 'Build', plugin: { name: 'approve', alias: 'gate' } },
     ]);
     expect(out.link).toBe(`/dashboard/pipelines/${PIPELINE_ID}`);
+  });
+
+  it('the step list caps the names the pipeline author wrote, and shows only the failureBehavior and position the build reads', async () => {
+    const long = structuredClone(props) as unknown as { stages: Array<{ stageName: string; steps: Array<Record<string, unknown>> }> };
+    long.stages[0]!.steps[1] = { plugin: { name: 'approve', alias: 'g'.repeat(500) }, failureBehavior: 'x'.repeat(300), position: 'later' };
+    pipeline.get.mockResolvedValue({ data: { pipeline: { ...doc.data.pipeline, props: long } } });
+    const out = await run('inspect_pipeline_step', { pipelineId: PIPELINE_ID });
+    const step = (out.steps as Array<Record<string, unknown>>)[2]!;
+    expect((step.key as string).length).toBeLessThanOrEqual(200);
+    expect(((step.plugin as Record<string, string>).alias).length).toBeLessThan(500);
+    expect(step.failureBehavior).toBeUndefined();
+    expect(step.position).toBeUndefined();
   });
 
   it('one step: install starts as the build\'s does — bootstrap, then creating the plugin\'s output directory', async () => {
@@ -959,6 +1057,13 @@ describe('inspect_pipeline_step', () => {
     const refused = await run('inspect_pipeline_step', { pipelineId: PIPELINE_ID, step: 'Build/node-build' });
     expect(refused.unavailable).toMatchObject({ kind: 'error', message: expect.stringMatching(/refuse/) });
     expect(modelCopy(refused)).not.toContain('not json');
+
+    // A step field the build cannot run with is refused the same way, never quoted back.
+    shellProps.stages[0]!.steps[0]!.metadata = {};
+    shellProps.stages[0]!.steps[0]!.failureBehavior = 'IGNORE-ME';
+    const badField = await run('inspect_pipeline_step', { pipelineId: PIPELINE_ID, step: 'Build/node-build' });
+    expect(badField.unavailable).toMatchObject({ kind: 'error', message: expect.stringMatching(/refuse/) });
+    expect(modelCopy(badField)).not.toContain('IGNORE-ME');
   });
 
   // T9: a cut list says how many it left out.

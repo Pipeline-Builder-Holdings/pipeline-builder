@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
-  attachmentDisposition, DENIALS, getParam, ErrorCode, isSystemAdmin, isManagedToolchainPlugin, isSystemOrgId, managedRefPinsVersion, requirePermission, sendBadRequest, sendError, sendSuccess, sendPaginatedNested,
+  attachmentDisposition, getParam, PUBLISHER_HANDLE_MAX, sendPermissionDenied, ErrorCode, isManagedToolchainPlugin, isSystemOrgId, managedRefPinsVersion, requirePermission, sendBadRequest, sendError, sendSuccess, sendPaginatedNested,
   parsePaginationParams, validateQuery, PluginFilterSchema, sendEntityNotFound, maxSeverity, severityAtLeast,
   parseVulnWaivers, SYSTEM_ORG_ID, TOOLCHAIN_RELEASE_VERSION_PATTERN, MANAGED_TOOLCHAIN,
   compareSemverLenient, isVersionRange, userHasPermission,
@@ -434,9 +434,8 @@ const respondWithSinglePlugin = async (
   return done(listedRecord, [...resolutionWarnings, ...assessment.warnings], listed.resolution.suggestedVersion);
 };
 
-/** `pipeline_plugin_resolution`'s `plugin_name` / `plugin_publisher` widths: a longer value matches no row. */
+/** `pipeline_plugin_resolution`'s `plugin_name` width (its `plugin_publisher` is PUBLISHER_HANDLE_MAX wide): a longer value matches no row. */
 const PLUGIN_NAME_COLUMN_MAX = 255;
-const PUBLISHER_COLUMN_MAX = 39;
 
 /**
  * The one plugin `GET /plugins/plugin-usage` is asked about: null without
@@ -448,7 +447,7 @@ function pluginUsageTarget(query: Record<string, unknown>): { name: string; publ
   if (name === undefined) return publisher === undefined ? null : 'publisher needs a name.';
   if (typeof name !== 'string' || name.length === 0 || name.length > PLUGIN_NAME_COLUMN_MAX) return `name must be given once, 1-${PLUGIN_NAME_COLUMN_MAX} characters.`;
   if (publisher === undefined) return { name, publisher: null };
-  if (typeof publisher !== 'string' || publisher.length === 0 || publisher.length > PUBLISHER_COLUMN_MAX) return `publisher must be given once, 1-${PUBLISHER_COLUMN_MAX} characters.`;
+  if (typeof publisher !== 'string' || publisher.length === 0 || publisher.length > PUBLISHER_HANDLE_MAX) return `publisher must be given once, 1-${PUBLISHER_HANDLE_MAX} characters.`;
   return { name, publisher };
 }
 
@@ -508,14 +507,13 @@ export function createReadPluginRoutes(): Router {
   // author's PRIVATE pipeline is left out (as every pipeline read does). It names pipelines,
   // so it needs `pipelines:read` too (403 naming it). With `name`, `versions` is that
   // plugin's only. Without `name` the answer is unchanged.
-  router.get('/plugin-usage', requirePermission('plugins:read'), withRoute(async ({ req, res, ctx, orgId, userId }) => {
+  router.get('/plugin-usage', requirePermission('plugins:read'), withRoute(async ({ req, res, ctx, orgId }) => {
     const one = pluginUsageTarget(req.query as Record<string, unknown>);
     if (typeof one === 'string') return sendBadRequest(res, one, ErrorCode.VALIDATION_ERROR);
     // `pipelines` names pipelines and their steps: a pipelines read.
     if (one && !userHasPermission(req, 'pipelines:read')) {
-      return sendError(res, 403, DENIALS.permission.message(['pipelines:read']), ErrorCode.INSUFFICIENT_PERMISSIONS, DENIALS.permission.details(['pipelines:read']));
+      return sendPermissionDenied(res, ['pipelines:read']);
     }
-    const viewer = { userId, isSuperAdmin: isSystemAdmin(req) };
     // Explicit per-org scoping (defense-in-depth) on top of `withTenantTx`'s
     // `app.org_id`, mirroring how the lookup and ai-generation services scope.
     // The route-context `orgId` is already lowercased to match stored org ids.
@@ -554,7 +552,7 @@ export function createReadPluginRoutes(): Router {
          GROUP BY 1, 2, 3, 4
          ORDER BY 1, 2, 3
       `);
-      return { rows: refRows, versionRows: resolvedRows, usedBy: one ? await pipelinesUsing(tx, orgId, viewer, one) : null };
+      return { rows: refRows, versionRows: resolvedRows, usedBy: one ? await pipelinesUsing(tx, orgId, one) : null };
     });
     const counts: Record<string, number> = {};
     for (const row of rows) {

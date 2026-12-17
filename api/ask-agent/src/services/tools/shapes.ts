@@ -15,7 +15,7 @@
 import { compareSemver, isSemver, SYSTEM_ORG_ID } from '@pipeline-builder/api-core';
 
 import type { AgentToolDeps } from '../tool-deps.js';
-import { asArray, asRecord, asUntrusted } from '../tool-helpers.js';
+import { asArray, asRecord, asUntrusted, unavailableMessage } from '../tool-helpers.js';
 import type { Unavailable } from '../tool-helpers.js';
 
 // -----------------------------------------------------------------------------
@@ -46,15 +46,25 @@ export const CAP = {
   buildOutput: 500,
   /** One keyword or tag. */
   keyword: 100,
+  /** One install or build command line. */
   command: 500,
+  /** A plugin's whole Dockerfile. */
   dockerfile: 6000,
+  /** A plugin version's changelog. */
   changelog: 2000,
+  /** A plugin's smoke test. */
   smokeTest: 1000,
+  /** One env or metadata default value. */
   envValue: 200,
+  /** What a declared secret is for (never its value). */
   secretDescription: 200,
+  /** A homepage, source or documentation URL. */
   url: 300,
+  /** One `- old` / `+ new` line of a version diff. */
   diffLine: 300,
+  /** A pipeline step key. */
   stepKey: 200,
+  /** A closed-vocabulary word: a declared value type, a warning severity. */
   typeName: 20,
 } as const satisfies Record<string, number>;
 
@@ -97,6 +107,9 @@ export type Owner = 'your-org' | 'parent-org' | 'platform';
 /** Which orgs' rows a read keeps besides the caller's own: its parent's (default on) and the system org's (default off). */
 export interface ScopeOptions { parent?: boolean; system?: boolean }
 
+/** What the scope check reads of the tool deps. */
+export type ScopeDeps = Pick<AgentToolDeps, 'orgId' | 'profile'>;
+
 /**
  * Whose row it is, or null when it is OUTSIDE the scope. Defence in depth: the
  * peer services already scope by org, and this drops anything outside the
@@ -106,7 +119,7 @@ export interface ScopeOptions { parent?: boolean; system?: boolean }
  */
 export function ownerOf(
   orgId: unknown,
-  deps: Pick<AgentToolDeps, 'orgId' | 'profile'>,
+  deps: ScopeDeps,
   { parent = true, system = false }: ScopeOptions = {},
 ): Owner | null | undefined {
   if (typeof orgId !== 'string' || orgId === '') return undefined;
@@ -198,6 +211,12 @@ export function listingRef(install: Record<string, unknown>): string {
  * permission it named) — never the error's own text, which names the peer's
  * method and path (rule R2).
  */
+/** A record outside the tool's declared scope (another organization's). */
+export const OUT_OF_SCOPE: Unavailable = {
+  kind: 'forbidden',
+  message: 'This record belongs to another organization. Ask reads only your organization, its parent organization and the platform catalog.',
+};
+
 export function unavailableText(u: Unavailable): string {
-  return `${u.message ?? 'The read failed.'}${u.permission ? ` (needs ${u.permission})` : ''}`;
+  return `${u.message ?? unavailableMessage(u.kind)}${u.permission ? ` (needs ${u.permission})` : ''}`;
 }

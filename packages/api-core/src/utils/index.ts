@@ -27,6 +27,7 @@ export {
   errorMessage,
   sendBadRequest,
   sendInternalError,
+  sendPermissionDenied,
   parsePaginationParams,
   type PaginationParams,
   type SortParams,

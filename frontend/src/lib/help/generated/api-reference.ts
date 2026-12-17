@@ -1,6 +1,6 @@
 // GENERATED FROM docs/api-reference.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: c8c38f5c3c3de823e0037e8398ee0a2bc7f4f6f4ab072d026a93ee6ff75c54cc
+// SOURCE-SHA256: a072659af1b17bef767979ece268de59ed8b85a87a2e426e641439893af382f2
 // SPDX-License-Identifier: Apache-2.0
 import { Code } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -538,6 +538,23 @@ export const apiReferenceTopic: HelpTopic = {
               "GET",
               "/plugins/plugin-usage[?name=&publisher=]",
               "Counts pipelines (in caller's org) referencing each plugin (counts: keyed by name for unqualified references and publisher/name for qualified ones) and, per resolved version and image, how many declare and run it (versions). With name (and optional publisher: the resolved identity, none = the org's own plugin) it adds pipelines: [{ id, name, version, stepKeys }] — one entry per live pipeline and the version its config resolves to today, at most 50 — and truncated; another author's private pipeline is left out, as every pipeline read leaves it out. With name, versions covers that plugin only, and the name form also needs pipelines:read (a 403 names it). A repeated, empty or over-long value, or publisher without name, is 400"
+            ],
+            [
+              "GET",
+              "/plugins/pipelines/:pipelineId/security",
+              "One pipeline's plugin security: per step, the plugin version it runs, its scan state and grade, and open exposures with their triage; and the build image's release, scan and exposures (pipelines:read). 404 for a pipeline of another org, and for another author's private pipeline, as every pipeline read does (a superadmin sees it)"
+            ],
+            [
+              "GET",
+              "/plugins/pipelines/:pipelineId/exposures",
+              "The pipeline's open plugin-image exposures (pipelines:read); 404 as for /security"
+            ],
+            [
+              "POST",
+              "/plugins/pipelines/:pipelineId/exposures/:exposureId/triage",
+              "`{ action: 'accept' \\",
+              "'false_positive' \\",
+              "'reopen', reason?, acceptedUntil? } — accept (a reason and an ISO acceptedUntil required), mark false positive or reopen one exposure (pipelines:write; audited pipeline.vuln.accepted, pipeline.vuln.false_positive, pipeline.vuln.reopened); 404 as for /security`"
             ],
             [
               "GET",
@@ -1207,7 +1224,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/ask-agent",
-              "Body { query, history? } only (the how-to routes take no repoToken or context). One JSON answer: { text, sources: [{ id, title?, url? }], incomplete? } (the docs it cited; incomplete: 'length' when the answer was cut at the output cap). Refusals as above. Audited ask.query"
+              "Body { query, history? } only (the how-to routes take no repoToken or context). One JSON answer, grounded on the product docs (the operator-only docs, such as environment variables and the staff runbooks, only for a superadmin): { text, sources: [{ id, title?, url? }], incomplete? } (the docs it cited; incomplete: 'length' when the answer was cut at the output cap). Refusals as above. Audited ask.query"
             ],
             [
               "POST",

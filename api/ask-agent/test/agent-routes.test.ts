@@ -668,10 +668,11 @@ describe('POST /ask-agent/agent/stream — cost controls (client disconnect, gen
   it('binds every forwarded client to the SAME turn signal the tools abort with', async () => {
     streamParts = turn(...text('hi'));
     await handler(mockReq({ query: 'help me' }), mockRes());
-    const deps = (buildAgentTools.mock.calls[0] as unknown as [{ abortSignal: AbortSignal }])[0];
-    for (const client of [pipelineClient, pluginClient, platformClient, opsCenterClient, complianceClient, reportingClient, quotaClient]) {
-      expect(client.mock.calls[0]?.[2]).toBe(deps.abortSignal);
-    }
+    const deps = (buildAgentTools.mock.calls[0] as unknown as [Record<string, unknown> & { abortSignal: AbortSignal }])[0];
+    const clients = { pipeline: pipelineClient, plugin: pluginClient, platform: platformClient, opsCenter: opsCenterClient, compliance: complianceClient, reporting: reportingClient, quota: quotaClient, billing: billingClient };
+    // The call that made each client the tools were handed carried THAT signal (identity, not shape).
+    const unbound = Object.entries(clients).filter(([name, factory]) => factory.mock.calls[factory.mock.results.findIndex((r) => r.value === deps[name])]?.[2] !== deps.abortSignal);
+    expect(unbound.map(([name]) => name)).toEqual([]);
   });
 
   it('grants ASK_MAX_TURN_GENERATIONS charged generations per turn, then refuses (counted)', async () => {
@@ -997,8 +998,18 @@ describe('POST /ask-agent/agent/stream — caller profile, page context and unav
     });
     expect(billingClient).toHaveBeenCalledWith('Bearer USER-tok', expect.anything(), expect.anything());
     expect(depsOf().billing).toBe(billingClient.mock.results[0]!.value);
-    // The tools get the SAME platform client the switches were read through.
-    expect(depsOf().platform).toBe(platformClient.mock.results[0]!.value);
+  });
+
+  it('reads /config through a client NOT bound to this turn\'s signal: the read is shared, so one caller leaving must not cut it for another', async () => {
+    configReply({ billing: true });
+    streamParts = turn(...text('ok'));
+    await handler(withUser({ query: 'q' }), mockRes());
+    const results = platformClient.mock.results.map((r) => r.value as { get: { mock: { calls: unknown[][] } } });
+    const switchesCall = platformClient.mock.calls[results.findIndex((c) => c.get.mock.calls.some(([p]) => p === '/config'))]!;
+    expect(switchesCall[0]).toBe('Bearer USER-tok');
+    expect(switchesCall[2]).toBeUndefined();
+    // The tools' own platform client still rides the turn's signal.
+    expect(platformClient.mock.calls[results.indexOf(depsOf().platform as never)]![2]).toBe(depsOf().abortSignal);
   });
 
   it('the static prompt stays the FIRST, cacheable system part, identical for every caller; the profile is a separate part', async () => {

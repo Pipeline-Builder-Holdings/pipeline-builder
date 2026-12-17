@@ -33,7 +33,7 @@ export interface AgentToolDeps {
   /**
    * Who is asking, built once per turn from the VERIFIED token claims plus the
    * instance switches (routes/agent.ts). Decides which tools are OFFERED this
-   * turn (agent-tools `toolOffered`); never an access check — every read
+   * turn (agent-tools `unmetRequirement`); never an access check — every read
    * still rides the caller's token and the owning service re-checks.
    */
   profile: CallerProfile;
@@ -141,7 +141,7 @@ export interface AgentToolDeps {
 export interface CallerProfile {
   role: string;
   tier: PlanTier;
-  features: readonly string[];
+  features: readonly FeatureFlag[];
   permissions: readonly Permission[];
   isSuperAdmin: boolean;
   parentOrgId?: string;

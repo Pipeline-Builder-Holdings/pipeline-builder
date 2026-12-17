@@ -41,6 +41,12 @@ export const PLAN_TIER_IDS = ['developer', 'pro', 'team', 'business', 'enterpris
 /** Available plan tier identifiers ({@link PLAN_TIER_IDS}). */
 export type PlanTier = (typeof PLAN_TIER_IDS)[number];
 
+/** The standard, billing-selectable tiers — the ones offered as purchasable plans
+ *  and shown in tier pickers: every tier except `unlimited`, which is the
+ *  billing-DISABLED default and is never displayed/selectable when billing is
+ *  enabled. Derived off {@link PLAN_TIER_IDS} so adding a tier flows through. */
+export const STANDARD_TIERS: readonly PlanTier[] = PLAN_TIER_IDS.filter((t) => t !== 'unlimited');
+
 /**
  * A tier key as product copy: `developer` → "Developer", `pro_plus` → "Pro Plus".
  *

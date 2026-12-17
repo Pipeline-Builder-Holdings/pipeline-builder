@@ -86,8 +86,9 @@ function assertMayOverwrite(
  * What each refusal means for a pipeline CREATE that found an existing row.
  *
  * `needs-publish` is api-core's shared refusal (the rung is the same
- * everywhere, so the wording should be too, and it names `pipelines:publish`); `not-author` is pipeline's own,
- * because the caller is creating rather than editing and "already exists and
+ * everywhere, so the wording should be too; it names `pipelines:publish`);
+ * `not-author` is pipeline's own, because the caller is creating rather than
+ * editing and "already exists and
  * belongs to another author" is the actionable fact. The error TYPES differ for
  * the same reason — one is an authority problem (403), the other a collision
  * (409).

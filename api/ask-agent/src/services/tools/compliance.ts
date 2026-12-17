@@ -21,15 +21,15 @@
 
 import { tool } from '@pipeline-builder/ai-core';
 import type { ToolSet } from '@pipeline-builder/ai-core';
-import { maskLine, pickRuleAttributes, RULE_TARGETS, type RuleTarget } from '@pipeline-builder/api-core';
+import { pickRuleAttributes, RULE_TARGETS, type RuleTarget } from '@pipeline-builder/api-core';
 import type { AskToolName } from '@pipeline-builder/api-core/ai-catalog';
 import { deployedPipelineNames, replaceNonAlphanumeric } from '@pipeline-builder/pipeline-core';
 import { z } from 'zod';
 
 import type { ComplianceFinding, ComplianceNote, PipelineDraftValidation } from '../proposals.js';
 import type { AgentToolDeps, ToolMeta } from '../tool-deps.js';
-import { asArray, asRecord, unavailableOf, unwrap } from '../tool-helpers.js';
-import { unavailableText } from './shapes.js';
+import { asArray, asRecord, asUntrusted, unavailableOf, unwrap } from '../tool-helpers.js';
+import { CAP, unavailableText } from './shapes.js';
 
 /** What the compliance service answers a dry-run with. */
 interface DryRunResult {
@@ -55,10 +55,10 @@ function shapeFindings(raw: unknown[]): ComplianceFinding[] {
     const f = asRecord(v);
     return {
       ...(typeof f.ruleId === 'string' ? { ruleId: f.ruleId } : {}),
-      ...(typeof f.ruleName === 'string' ? { ruleName: f.ruleName } : {}),
-      ...(typeof f.severity === 'string' ? { severity: f.severity } : {}),
-      // A rule author's text: masked (rule R3/R6) — the card shows the same copy.
-      message: typeof f.message === 'string' ? maskLine(f.message) : 'Rule violated',
+      // A rule author's text: masked and capped (rule R4/R6) — the card shows the same copy.
+      ...(typeof f.ruleName === 'string' ? { ruleName: asUntrusted(f.ruleName, CAP.name)! } : {}),
+      ...(typeof f.severity === 'string' ? { severity: f.severity.slice(0, CAP.typeName) } : {}),
+      message: typeof f.message === 'string' ? asUntrusted(f.message, CAP.message)! : 'Rule violated',
     };
   });
 }

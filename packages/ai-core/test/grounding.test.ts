@@ -254,6 +254,13 @@ describe('tokenize — identifiers and plurals', () => {
     expect(tokenize('statuses aliases matches')).toEqual(tokenize('status alias match'));
     expect(tokenize('alias bias status')).toEqual(['alias', 'bias', 'status']);
   });
+
+  it('drops a plural whose singular is a stopword ("needs", "uses" are filler like "need", "use")', () => {
+    expect(tokenize('it needs uses wants gets')).toEqual([]);
+    expect(tokenize('what a build needs')).toEqual(tokenize('what a build need'));
+    // A caller's extra stopwords are dropped in their plural too.
+    expect(tokenize('SSO features', new Set(['feature']))).toEqual(['sso']);
+  });
 });
 
 describe('buildGroundingIndex — exact identifiers', () => {
@@ -316,7 +323,7 @@ describe('buildGroundingIndex — synonym expansion', () => {
 });
 
 describe('buildGroundingIndex — excluded docs', () => {
-  it('never returns a chunk of an excluded doc, and ranks the rest as if it were absent', () => {
+  it('never returns a chunk of an excluded doc, and floors and cuts the rest as if it were absent', () => {
     const index = buildDocsIndexFromFiles([
       { id: 'operator.md', content: '# Invoices\nStripe invoices for operators: invoices, invoices, invoices.' },
       { id: 'tenant.md', content: '# Billing\nDownload your invoices from the Billing tab.' },

@@ -183,32 +183,63 @@ function withSafeFailures(tools: ToolSet, signal: AbortSignal | undefined): Tool
 }
 
 /**
+ * Every tool module: its declarations (rule R5) beside the builder of its
+ * tools — ONE list, so a module is added in one place and its tools can never
+ * be built without their declarations (or the other way round).
+ */
+const TOOL_MODULES: ReadonlyArray<{ meta: Readonly<Record<string, ToolMeta>>; build: (deps: AgentToolDeps) => ToolSet }> = [
+  // Docs, platform capabilities and error codes.
+  { meta: knowledgeToolMeta, build: knowledgeTools },
+  // Diagnosis + catalog reads.
+  { meta: diagnoseToolMeta, build: diagnoseTools },
+  // Policy awareness.
+  { meta: complianceToolMeta, build: complianceTools },
+  // Create proposals (each compliance-checked; templates additionally validated).
+  { meta: createToolMeta, build: createTools },
+  // Edit proposals.
+  { meta: editToolMeta, build: editTools },
+  // Remediation into the org's existing approval queues.
+  { meta: remediationToolMeta, build: remediationTools },
+  // Org settings, behind the shared allowlist.
+  { meta: orgSettingsToolMeta, build: orgSettingsTools },
+  // The org's rules, requests, toolchain, recent changes, usage and spend.
+  { meta: platformReadToolMeta, build: platformReadTools },
+  // Plugins, their versions and the steps that run them.
+  { meta: pluginToolMeta, build: pluginTools },
+  // A pipeline's security and deploys; the org's alerts and Roles.
+  { meta: securityToolMeta, build: securityTools },
+  { meta: deployToolMeta, build: deployTools },
+  { meta: alertToolMeta, build: alertTools },
+  { meta: accessToolMeta, build: accessTools },
+];
+
+/** Merge per-module records into one, refusing a name two modules both claim (a spread would silently keep the last). */
+function mergeByName<T>(parts: ReadonlyArray<Readonly<Record<string, T>>>, what: string): Record<string, T> {
+  const out: Record<string, T> = {};
+  for (const part of parts) {
+    for (const [name, value] of Object.entries(part)) {
+      if (Object.hasOwn(out, name)) throw new Error(`Ask tool ${name} is declared by two modules (${what})`);
+      out[name] = value;
+    }
+  }
+  return out;
+}
+
+/**
  * Every tool's declaration (rule R5), by tool name — one entry per tool
  * {@link buildAgentTools} can return and per api-core ASK_TOOLS entry (the
  * conformance suite holds the three equal).
  */
-export const TOOL_META: Readonly<Record<string, ToolMeta>> = {
-  ...knowledgeToolMeta,
-  ...diagnoseToolMeta,
-  ...complianceToolMeta,
-  ...createToolMeta,
-  ...editToolMeta,
-  ...remediationToolMeta,
-  ...orgSettingsToolMeta,
-  ...platformReadToolMeta,
-  ...pluginToolMeta,
-  ...securityToolMeta,
-  ...deployToolMeta,
-  ...alertToolMeta,
-  ...accessToolMeta,
-};
+export const TOOL_META: Readonly<Record<string, ToolMeta>> = mergeByName(TOOL_MODULES.map((m) => m.meta), 'TOOL_META');
 
 /**
  * The FIRST requirement of a tool this caller does not meet this turn (rule
  * R5), in the order: permission (a superadmin holds every one), plan feature (a
  * superadmin has every one), then the instance's optional service (nobody is
  * exempt from that: the service is not there). Undefined when the tool is
- * usable. Worded for the caller profile (`permission audit:read`).
+ * usable — the tool is then OFFERED. Offering only, never an access check:
+ * every read still rides the caller's token. Worded for the caller profile
+ * (`permission audit:read`).
  */
 export function unmetRequirement(meta: ToolMeta, profile: CallerProfile): string | undefined {
   const req = meta.requires;
@@ -217,15 +248,6 @@ export function unmetRequirement(meta: ToolMeta, profile: CallerProfile): string
   if (req.feature && !profile.isSuperAdmin && !profile.features.includes(req.feature)) return `plan feature ${req.feature}`;
   if (req.service && profile[SERVICE_SWITCH[req.service]] !== true) return `the ${req.service} service, which is off on this instance`;
   return undefined;
-}
-
-/**
- * Whether a tool is USABLE by this caller this turn (rule R5): it has no
- * {@link unmetRequirement}. Offering only — never an access check: every read
- * still rides the caller's token.
- */
-export function toolOffered(meta: ToolMeta, profile: CallerProfile): boolean {
-  return unmetRequirement(meta, profile) === undefined;
 }
 
 /** The caller-profile switch that says the instance runs each optional service. */
@@ -250,36 +272,11 @@ export function hiddenTools(deps: Pick<AgentToolDeps, 'profile'>): HiddenTool[] 
 
 /** Every tool, before offering. */
 function allTools(deps: AgentToolDeps): ToolSet {
-  return {
-    // Docs, platform capabilities and error codes.
-    ...knowledgeTools(deps),
-
-    // Diagnosis + catalog reads.
-    ...diagnoseTools(deps),
-    // Policy awareness.
-    ...complianceTools(deps),
-    // Create proposals (each compliance-checked; templates additionally validated).
-    ...createTools(deps),
-    // Edit proposals.
-    ...editTools(deps),
-    // Remediation into the org's existing approval queues.
-    ...remediationTools(deps),
-    // Org settings, behind the shared allowlist.
-    ...orgSettingsTools(deps),
-    // The org's rules, requests, toolchain, recent changes, usage and spend.
-    ...platformReadTools(deps),
-    // Plugins, their versions and the steps that run them.
-    ...pluginTools(deps),
-    // A pipeline's security and deploys; the org's alerts and Roles.
-    ...securityTools(deps),
-    ...deployTools(deps),
-    ...alertTools(deps),
-    ...accessTools(deps),
-  };
+  return mergeByName(TOOL_MODULES.map((m) => m.build(deps)), 'tools');
 }
 
 /**
- * Only the tools {@link toolOffered} admits for this caller. A tool without a
+ * Only the tools this caller meets every requirement of ({@link unmetRequirement}). A tool without a
  * declaration is a build error, never offered or hidden by default: every
  * suite that builds the tools fails on it.
  */
@@ -287,7 +284,7 @@ function offered(tools: ToolSet, profile: CallerProfile): ToolSet {
   return Object.fromEntries(Object.entries(tools).filter(([name]) => {
     const meta = Object.hasOwn(TOOL_META, name) ? TOOL_META[name] : undefined;
     if (!meta || !askTool(name)) throw new Error(`Ask tool ${name} has no TOOL_META or api-core ASK_TOOLS entry`);
-    return toolOffered(meta, profile);
+    return unmetRequirement(meta, profile) === undefined;
   }));
 }
 

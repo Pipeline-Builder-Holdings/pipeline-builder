@@ -441,7 +441,7 @@ services:
       REPORTING_SERVICE_PORT: ${REPORTING_SERVICE_PORT:-3000}
       QUOTA_SERVICE_HOST: ${QUOTA_SERVICE_HOST:-quota}
       QUOTA_SERVICE_PORT: ${QUOTA_SERVICE_PORT:-3000}
-      # usage_spend: the caller's own usage and spend (GET /billing/usage).
+      # usage_spend and explain_capability: the caller's usage, invoices and plan preview.
       BILLING_SERVICE_HOST: ${BILLING_SERVICE_HOST:-billing}
       BILLING_SERVICE_PORT: ${BILLING_SERVICE_PORT:-3000}
       # The same switch platform serves the dashboard: false makes ask-agent

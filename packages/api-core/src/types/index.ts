@@ -238,6 +238,7 @@ export {
   publisherTermsVersion,
   publisherHandleProblem,
   PUBLISHER_HANDLE_PATTERN,
+  PUBLISHER_HANDLE_MAX,
   isOfficialAutoApprovalEnabled,
   isPluginPublishingEnabled,
   isAnonymousSubmissionsEnabled,

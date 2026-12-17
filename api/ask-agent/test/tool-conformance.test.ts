@@ -25,14 +25,11 @@
  * its reason; a new tool may not (the last test holds that).
  */
 
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { jest, describe, it, expect } from '@jest/globals';
 import { ALL_FEATURE_FLAGS, ASK_TOOLS, askTool, isValidPermission } from '@pipeline-builder/api-core';
 
 import {
-  aiCoreWithIdentityTool, CANARY, EXTRA_INPUT_TOOLS, FOREIGN_CANARY, FOREIGN_ORG, harnessDeps, recordingClients, routeMatches, sampleInputs, SECRET, universalReply,
+  aiCoreWithIdentityTool, CANARY, EXTRA_INPUT_TOOLS, FOREIGN_CANARY, FOREIGN_ORG, harnessDeps, recordingClients, routeOf, sampleInputs, SECRET, universalReply,
   type Answer, type RecordedCall, type Route, type ToolEntry,
 } from './helpers/tool-harness.js';
 
@@ -48,16 +45,19 @@ const { editToolMeta } = await import('../src/services/tools/edits.js');
 const { orgSettingsToolMeta } = await import('../src/services/tools/org-settings.js');
 const { remediationToolMeta } = await import('../src/services/tools/remediation.js');
 
-const here = dirname(fileURLToPath(import.meta.url));
-const tableDir = resolve(here, '../../../frontend/src/generated/route-table');
-const tables = new Map<string, Route[]>();
-const servedBy = (service: string): Route[] => {
-  if (!tables.has(service)) tables.set(service, JSON.parse(readFileSync(resolve(tableDir, `${service}.json`), 'utf8')) as Route[]);
-  return tables.get(service)!;
-};
-const routeOf = (c: RecordedCall): Route | undefined => servedBy(c.service)
-  .filter((r) => routeMatches(r, c.method, c.path))
-  .sort((a, b) => (a.path.match(/:/g)?.length ?? 0) - (b.path.match(/:/g)?.length ?? 0))[0];
+const permsOf = (r: Route): Set<string> => new Set((r.permissions ?? []).flatMap((g) => g.permissions));
+const featuresOf = (r: Route): Set<string> => new Set(r.features ?? []);
+const intersect = (sets: Array<Set<string>>): Set<string> => sets.reduce((a, b) => new Set([...a].filter((x) => b.has(x))));
+
+/** Every structured `unavailable` a result carries: its own, and each top-level leg's (how the metrics read it). */
+function unavailablesIn(output: unknown): Array<Record<string, unknown>> {
+  if (!output || typeof output !== 'object' || Array.isArray(output)) return [];
+  const of = (v: unknown) => {
+    const u = v && typeof v === 'object' && !Array.isArray(v) ? (v as { unavailable?: unknown }).unavailable : undefined;
+    return u && typeof u === 'object' ? [u as Record<string, unknown>] : [];
+  };
+  return [...of(output), ...Object.values(output).flatMap(of)];
+}
 
 /** The tools that predate rules R1-R7 — the only ones an exception may name. */
 const PRE_RULE_TOOLS: ReadonlySet<string> = new Set(Object.keys({
@@ -82,7 +82,6 @@ const NON_WRITING_POSTS: Readonly<Record<string, string>> = {
 type Check = 'description' | 'calls' | 'throws' | 'unavailable' | 'passthrough' | 'secret' | 'size' | 'scope';
 
 /** Pre-rule tools excused from a check, with why. Never a new tool (see the last test). */
-const DRAFT_SIZE = 'pre-rule: a draft is returned whole so the card can render and apply it; the 32k model-result cap is its backstop';
 const DRAFT_SECRET = 'pre-rule: a draft is the generator\'s own output, shown whole on the card; its secrets are placeholdered by key (redactForModel), '
   + 'and masking its free text would have the model re-propose masked text';
 const EXCEPTIONS: Readonly<Record<Check, Readonly<Record<string, string>>>> = {
@@ -110,15 +109,22 @@ const EXCEPTIONS: Readonly<Record<Check, Readonly<Record<string, string>>>> = {
   scope: {},
   size: {
     inspect_pipeline: 'pre-rule: the whole pipeline document (see passthrough); the 32k model-result cap is its backstop',
-    check_compliance: 'pre-rule: returns the checked draft beside the verdict; the 32k model-result cap is its backstop',
-    propose_pipeline: DRAFT_SIZE,
-    propose_pipeline_from_repo: DRAFT_SIZE,
-    propose_plugin: DRAFT_SIZE,
-    propose_pipeline_from_template: DRAFT_SIZE,
   },
 };
 
 interface Run { name: string; input: unknown; calls: RecordedCall[]; output?: unknown; modelText?: string; threw?: unknown }
+
+/** Run one tool entry with one input, recording its forwarded calls into `run.calls`. */
+async function runEntry(run: Run, entry: ToolEntry): Promise<Run> {
+  try {
+    run.output = await entry.execute(run.input, {});
+    const model = entry.toModelOutput!({ output: run.output });
+    run.modelText = typeof model.value === 'string' ? model.value : JSON.stringify(model.value);
+  } catch (err) {
+    run.threw = err;
+  }
+  return run;
+}
 
 /** Build every tool against `answer` and run each with each of its sample inputs. */
 async function runAll(answer: Answer): Promise<Run[]> {
@@ -129,22 +135,27 @@ async function runAll(answer: Answer): Promise<Run[]> {
   for (const [name, entry] of Object.entries(tools)) {
     for (const input of sampleInputs(name, entry.inputSchema)) {
       current = [];
-      const run: Run = { name, input, calls: current };
-      try {
-        run.output = await entry.execute(input, {});
-        const model = entry.toModelOutput!({ output: run.output });
-        run.modelText = typeof model.value === 'string' ? model.value : JSON.stringify(model.value);
-      } catch (err) {
-        run.threw = err;
-      }
-      runs.push(run);
+      runs.push(await runEntry({ name, input, calls: current }, entry));
     }
   }
   return runs;
 }
 
+/** Run ONE tool with one input against `answer`. */
+async function runOne(name: string, input: unknown, answer: Answer): Promise<Run> {
+  const calls: RecordedCall[] = [];
+  const tools = buildAgentTools(harnessDeps(recordingClients(calls, () => answer)) as never) as unknown as Record<string, ToolEntry>;
+  return runEntry({ name, input, calls }, tools[name]!);
+}
+
 const excused = (check: Check, name: string) => Object.hasOwn(EXCEPTIONS[check], name);
 const names = (runs: Run[]) => [...new Set(runs.map((r) => r.name))].sort();
+/**
+ * Whether some run of `name` ANSWERED — no throw, outcome `ok` — without one
+ * forwarded call. An input the tool refuses (`error`, `unavailable`: "pass id
+ * or name") is no answer, so it cannot excuse a tool from declaring its gate.
+ */
+const answersWithoutReading = (name: string): boolean => ok.some((r) => r.name === name && r.calls.length === 0 && !r.threw && toolResultOutcome(r.output).outcome === 'ok');
 
 const ok = await runAll(async () => universalReply(3, 50));
 /**
@@ -231,29 +242,59 @@ describe('every tool is declared (R5)', () => {
     const problems: string[] = [];
     for (const name of all) {
       if (askTool(name)?.role === 'propose') continue; // drafts are offered without the apply permission, by design
-      const runs = ok.filter((r) => r.name === name);
-      const calls = runs.flatMap((r) => r.calls);
-      if (calls.length === 0) continue;
-      // A tool that answers some inputs without any forwarded read (explain_capability:
-      // only its plan topic reads billing's preview, a leg that reports for itself)
-      // is useful without that leg's gate, so it need not declare it.
-      const someRunReadsNothing = runs.some((r) => r.calls.length === 0);
-      const routes = calls.map(routeOf).filter((r): r is Route => r !== undefined);
-      const permsOf = (r: Route) => new Set((r.permissions ?? []).flatMap((g) => g.permissions));
-      const common = routes.map(permsOf).reduce((a, b) => new Set([...a].filter((p) => b.has(p))));
-      const commonFeatures = routes.map((r) => new Set(r.features ?? [])).reduce((a, b) => new Set([...a].filter((f) => b.has(f))));
+      const routes = ok.filter((r) => r.name === name).flatMap((r) => r.calls).map(routeOf).filter((r): r is Route => r !== undefined);
+      if (routes.length === 0) continue;
+      const common = intersect(routes.map(permsOf));
+      const commonFeatures = intersect(routes.map(featuresOf));
       const declared = TOOL_META[name]?.requires;
-      if (!someRunReadsNothing && common.size > 0 && !(declared?.permission && common.has(declared.permission))) {
+      // A tool that ANSWERS some input without reading anything is useful to a caller
+      // who lacks its legs' gates, so it need not declare them — each such leg then
+      // reports its own refusal instead (the next test).
+      const free = answersWithoutReading(name);
+      if (!free && common.size > 0 && !(declared?.permission && common.has(declared.permission))) {
         problems.push(`${name}: every route requires one of [${[...common].join(', ')}] — declare it`);
       }
       if (declared?.permission && !routes.some((r) => permsOf(r).has(declared.permission!))) {
         problems.push(`${name}: declares ${declared.permission}, which no route it calls requires`);
       }
-      if (!someRunReadsNothing && commonFeatures.size > 0 && !(declared?.feature && commonFeatures.has(declared.feature))) {
+      if (!free && commonFeatures.size > 0 && !(declared?.feature && commonFeatures.has(declared.feature))) {
         problems.push(`${name}: every route requires plan feature [${[...commonFeatures].join(', ')}] — declare it`);
       }
     }
     expect(problems).toEqual([]);
+  });
+
+  it('a leg gated by a permission/feature the tool does not declare reports its own refusal (forbidden/plan, naming it)', async () => {
+    const problems: string[] = [];
+    let legs = 0;
+    for (const name of all) {
+      if (askTool(name)?.role === 'propose') continue;
+      const declared = TOOL_META[name]?.requires;
+      for (const run of ok.filter((r) => r.name === name)) {
+        for (const call of run.calls) {
+          const route = routeOf(call);
+          if (!route) continue;
+          const perms = permsOf(route);
+          const feature = [...featuresOf(route)].find((f) => f !== declared?.feature);
+          const permission = declared?.permission && perms.has(declared.permission) ? undefined : [...perms][0];
+          if (!permission && !feature) continue;
+          legs++;
+          // Refuse ONLY this leg, as the route's own gate would; every other leg answers.
+          const refusal = permission
+            ? new DownstreamError(`GET ${call.path} -> 403`, 403, 'INSUFFICIENT_PERMISSIONS', { permission })
+            : new DownstreamError(`GET ${call.path} -> 403`, 403, 'INSUFFICIENT_PERMISSIONS', { feature });
+          const refused = await runOne(name, run.input, async (c) => {
+            if (c.service === call.service && c.method === call.method && c.path === call.path) throw refusal;
+            return universalReply(3, 50);
+          });
+          const want = permission ? { kind: 'forbidden', permission } : { kind: 'plan', feature };
+          const said = unavailablesIn(refused.output).some((u) => Object.entries(want).every(([k, v]) => u[k] === v));
+          if (refused.threw || !said) problems.push(`${name} ${JSON.stringify(run.input)}: ${call.service} ${call.method} ${route.path} refused ${JSON.stringify(want)} — not reported`);
+        }
+      }
+    }
+    expect(legs).toBeGreaterThan(0);
+    expect([...new Set(problems)]).toEqual([]);
   });
 });
 

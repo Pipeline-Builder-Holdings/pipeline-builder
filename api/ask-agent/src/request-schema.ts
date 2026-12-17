@@ -1,8 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { AI_DRAFT_FEATURES, AI_DRAFT_ID_PATTERN, AI_DRAFT_OUTCOMES, ASK_FEEDBACK_REASONS, ASK_PAGE_CONTEXTS } from '@pipeline-builder/api-core';
-import type { AskPageContextBody } from '@pipeline-builder/api-core';
+import { AI_DRAFT_FEATURES, AI_DRAFT_ID_PATTERN, AI_DRAFT_OUTCOMES, ASK_FEEDBACK_REASONS, ASK_PAGE_CONTEXTS, type AskPageContextBody } from '@pipeline-builder/api-core';
 import { z } from 'zod';
 
 /**
@@ -77,9 +76,6 @@ export const AskAgentBodySchema = questionBody({
     entityId: z.uuid().optional(),
   }).optional(),
 }, 'query, history, repoToken and context');
-
-/** The page an agent question was asked from: api-core's one definition, which the panel sends. */
-export type { AskPageContextBody };
 
 /**
  * The schema's `context` IS api-core's {@link AskPageContextBody}, both ways: a

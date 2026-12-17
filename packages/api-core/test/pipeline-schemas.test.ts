@@ -44,6 +44,49 @@ describe('StageStepSchema guard', () => {
   });
 });
 
+// The step fields the synth reads (pipeline-core stepPlanInputs) are held to
+// exactly what it accepts, so a value the synth would refuse is refused at
+// create/update instead: a scalar is accepted (CodeBuild runs it as a string),
+// null means absent, anything else is refused.
+describe('StageStepSchema: step fields the synth reads', () => {
+  const step = (fields: Record<string, unknown>) => basePipeline({ plugin: { name: 'java' }, ...fields });
+  const ok = (fields: Record<string, unknown>) => PipelineCreateSchema.safeParse(step(fields)).success;
+  const synthOk = (fields: Record<string, unknown>) => PipelineCreateSchema.safeParse({
+    ...basePipeline({ plugin: { name: 'java' } }),
+    props: { ...basePipeline({ plugin: { name: 'java' } }).props, synth: { plugin: { name: 'cdk-synth' }, ...fields } },
+  }).success;
+
+  it.each(['preInstallCommands', 'postInstallCommands', 'preCommands', 'postCommands'])('%s: scalars or null, nothing else', (field) => {
+    expect(ok({ [field]: ['echo a', 8080, true] })).toBe(true);
+    expect(ok({ [field]: null })).toBe(true);
+    expect(ok({ [field]: 'echo a' })).toBe(false);
+    expect(ok({ [field]: [{ run: 'x' }] })).toBe(false);
+    expect(ok({ [field]: [null] })).toBe(false);
+    expect(synthOk({ [field]: [['nested']] })).toBe(false);
+    expect(synthOk({ [field]: ['echo a', 1] })).toBe(true);
+  });
+
+  it('env: an object of scalars (a null value is dropped), nothing else', () => {
+    expect(ok({ env: { PORT: 8080, DEBUG: true, NAME: 'x', GONE: null } })).toBe(true);
+    expect(ok({ env: null })).toBe(true);
+    expect(ok({ env: ['PORT=1'] })).toBe(false);
+    expect(ok({ env: 'PORT=1' })).toBe(false);
+    expect(ok({ env: { PORT: { value: 1 } } })).toBe(false);
+    expect(synthOk({ env: { A: [1] } })).toBe(false);
+    expect(synthOk({ env: { A: 1 } })).toBe(true);
+  });
+
+  it('timeout: a number, or a string that reads as one', () => {
+    for (const t of [30, '30', ' 7.5 ', '', '   ', null, 0, '0']) expect({ t, ok: ok({ timeout: t }) }).toEqual({ t, ok: true });
+    for (const t of ['thirty', '30m', true, [30], { minutes: 30 }, -5, '-5']) expect({ t, ok: ok({ timeout: t }) }).toEqual({ t, ok: false });
+  });
+
+  it('failureBehavior: one of fail, warn, ignore (or null)', () => {
+    for (const f of ['fail', 'warn', 'ignore', null]) expect({ f, ok: ok({ failureBehavior: f }) }).toEqual({ f, ok: true });
+    for (const f of ['skip', 'FAIL', true]) expect({ f, ok: ok({ failureBehavior: f }) }).toEqual({ f, ok: false });
+  });
+});
+
 describe('PluginOptionsSchema guard', () => {
   it('accepts a version range through filter', () => {
     const result = PipelineCreateSchema.safeParse(basePipeline({

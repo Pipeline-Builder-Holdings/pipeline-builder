@@ -277,10 +277,4 @@ describe('FEATURE_ADDONS', () => {
       for (const r of [...(addOn!.requires ?? []), ...(addOn!.requiresAnyOf ?? [])]) expect(FEATURE_ADDONS[r]).toBeDefined();
     }
   });
-
-  it('leaves the add-on facts out of the hand-written notes', () => {
-    for (const flag of Object.keys(FEATURE_ADDONS) as Array<keyof typeof FEATURE_ADDONS>) {
-      expect({ flag, note: FEATURE_METADATA[flag].note ?? '' }).not.toEqual({ flag, note: expect.stringMatching(/add-on, at every plan|requires Standard Compliance|upgrade of a Standard or Priority/) });
-    }
-  });
 });

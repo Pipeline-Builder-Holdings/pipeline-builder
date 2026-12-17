@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Ask page context (Phase 4d) and the new tools' activity labels:
+ * Ask page context and the running tool's activity label:
  *
  *  - each console route maps to its page, an entity id only where the route
  *    shows that entity and only when it is a UUID; the route catalog names real
@@ -21,10 +21,12 @@ import { existsSync } from 'fs';
 import { join } from 'path';
 import { ASK_PAGE_CONTEXTS, ASK_TOOLS } from '@pipeline-builder/api-core/ai-catalog';
 import { ASK_ROUTES, askPageContext } from '../src/components/ask/page-context';
+import { PLUGINS_TABS } from '../src/lib/page-tabs/plugins';
 import { askApi } from '../src/lib/api/domains/ask';
 import { AskPanel } from '../src/components/ask/AskPanel';
 
 const PIPELINE_ID = '0b6f8e2a-4c1d-4e7a-9b3f-2d5c8a1e6f40';
+const PLUGIN_ID = '5d2c7a10-8e4b-4f3a-a1c6-9b0e2f7d4c81';
 
 /** The router the panel sees; null = no Pages router mounted. */
 let mockRouter: { pathname: string; query: Record<string, string | string[] | undefined> } | null = null;
@@ -81,11 +83,15 @@ describe('askPageContext', () => {
     ['/dashboard/publisher', {}, { page: 'publisher' }],
     ['/dashboard/deployments', {}, { page: 'deployments' }],
     ['/dashboard/runners', {}, { page: 'deployments' }],
-    // Install approvals are installs, whichever tab carries the section.
+    // Security's install approvals are installs; the page honours a section only
+    // under its own tab, so a stray `?section=approvals` is still the catalog.
     ['/dashboard/plugins', { tab: 'security', section: 'approvals' }, { page: 'installs' }],
-    ['/dashboard/plugins', { tab: 'security', section: 'advisories' }, { page: 'plugin' }],
+    ['/dashboard/plugins', { tab: 'security', section: 'vulnerabilities' }, { page: 'plugin' }],
+    ['/dashboard/plugins', { section: 'approvals' }, { page: 'plugin' }],
+    ['/dashboard/plugins', { tab: 'catalog', section: 'approvals' }, { page: 'plugin' }],
+    ['/dashboard/plugins', { tab: 'constructor', section: 'approvals' }, { page: 'plugin' }],
     // A query param that names the entity the page shows: the publish form of one plugin.
-    ['/dashboard/publisher', { pluginId: PIPELINE_ID }, { page: 'plugin', entityId: PIPELINE_ID }],
+    ['/dashboard/publisher', { pluginId: PLUGIN_ID }, { page: 'plugin', entityId: PLUGIN_ID }],
     ['/dashboard/publisher', { pluginId: 'not-a-uuid' }, { page: 'publisher' }],
   ])('%s %j → %j', (pathname, query, expected) => {
     expect(askPageContext(pathname, query)).toEqual(expected);
@@ -95,7 +101,7 @@ describe('askPageContext', () => {
     const reached = Object.values(ASK_ROUTES).flatMap((r) => [
       r.page,
       ...Object.values('tabs' in r ? r.tabs : {}),
-      ...Object.values('sections' in r ? r.sections : {}),
+      ...Object.values('sections' in r ? r.sections : {}).flatMap((bySection) => Object.values(bySection)),
       ...('entity' in r ? [r.entity.page] : []),
     ]);
     expect(new Set(reached)).toEqual(new Set(ASK_PAGE_CONTEXTS));
@@ -104,6 +110,15 @@ describe('askPageContext', () => {
   it('names only real console pages', () => {
     for (const route of Object.keys(ASK_ROUTES)) {
       expect([route, existsSync(join(__dirname, '..', 'pages', `${route}.tsx`))]).toEqual([route, true]);
+    }
+  });
+
+  it('names only tabs and sections the plugins page has', () => {
+    const route = ASK_ROUTES['/dashboard/plugins'];
+    const groups: Readonly<Record<string, readonly string[]>> = PLUGINS_TABS.groups;
+    for (const tab of Object.keys(route.tabs)) expect([tab, Object.hasOwn(groups, tab)]).toEqual([tab, true]);
+    for (const [tab, bySection] of Object.entries(route.sections)) {
+      for (const section of Object.keys(bySection)) expect([tab, section, groups[tab]?.includes(section)]).toEqual([tab, section, true]);
     }
   });
 

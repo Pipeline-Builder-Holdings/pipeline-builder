@@ -42,7 +42,10 @@ function templateStream(object: unknown, { respond = true, error }: { respond?: 
 const mockPlatformModelWindow = jest.fn<AnyFn>(() => ({ state: 'always-on', message: null, resumesAt: null, closesAt: null }));
 /** ai-core's output classifier (its behaviour is ai-core's output-failure suite). */
 const mockOutputFailure = jest.fn<AnyFn>(() => undefined);
+/** The REAL tokenizer (loaded before ai-core is stubbed): explain_capability folds topics exactly as the docs index does. */
+const { tokenize } = await import('@pipeline-builder/ai-core');
 jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipeline-builder/ai-core', {
+  tokenize,
   outputFailure: (...a: unknown[]) => mockOutputFailure(...a),
   tool: (def: unknown) => def,
   buildGroundingContext: (hits: Array<{ doc: { title?: string; text: string } }>) => hits.map((h) => `${h.doc.title}: ${h.doc.text}`).join('\n'),
@@ -61,7 +64,7 @@ jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipelin
   asPromptDataBlock: (label: string, value: unknown) => `<<<DATA ${label}>>>\n${JSON.stringify(value)}\n<<<END ${label}>>>`,
 }));
 
-const { buildAgentTools, hiddenTools, toolOffered, unmetRequirement } = await import('../src/services/agent-tools.js');
+const { buildAgentTools, hiddenTools, unmetRequirement } = await import('../src/services/agent-tools.js');
 const { buildCallerProfile, callerProfileBlock, readServiceSwitches, resetServiceSwitches } = await import('../src/services/caller-profile.js');
 const { DownstreamError } = await import('../src/services/downstream-error.js');
 /** The options a DELEGATED generation is posted with (the generation timeout). */
@@ -2115,16 +2118,16 @@ describe('tools are OFFERED only when usable this turn (rule R5)', () => {
     expect(hiddenTools({ profile: FULL_PROFILE as never })).toEqual([]);
   });
 
-  it('toolOffered: permission, plan feature and service each gate; superadmin passes permission and feature, never a switched-off service', () => {
+  it('offering: permission, plan feature and service each gate; superadmin passes permission and feature, never a switched-off service', () => {
     const p = { ...member, features: ['advanced_reporting'] } as never;
-    expect(toolOffered({ scope: 'own-org' }, p)).toBe(true);
-    expect(toolOffered({ scope: 'own-org', requires: { permission: 'pipelines:read' } }, p)).toBe(true);
-    expect(toolOffered({ scope: 'own-org', requires: { permission: 'audit:read' } }, p)).toBe(false);
-    expect(toolOffered({ scope: 'own-org', requires: { feature: 'advanced_reporting' } }, p)).toBe(true);
-    expect(toolOffered({ scope: 'own-org', requires: { feature: 'sso' } }, p)).toBe(false);
-    expect(toolOffered({ scope: 'own-org', requires: { service: 'billing' } }, { ...member, billingEnabled: false } as never)).toBe(false);
+    expect(unmetRequirement({ scope: 'own-org' }, p)).toBeUndefined();
+    expect(unmetRequirement({ scope: 'own-org', requires: { permission: 'pipelines:read' } }, p)).toBeUndefined();
+    expect(unmetRequirement({ scope: 'own-org', requires: { permission: 'audit:read' } }, p)).toBeDefined();
+    expect(unmetRequirement({ scope: 'own-org', requires: { feature: 'advanced_reporting' } }, p)).toBeUndefined();
+    expect(unmetRequirement({ scope: 'own-org', requires: { feature: 'sso' } }, p)).toBeDefined();
+    expect(unmetRequirement({ scope: 'own-org', requires: { service: 'billing' } }, { ...member, billingEnabled: false } as never)).toBeDefined();
     const admin = { ...member, isSuperAdmin: true, billingEnabled: false } as never;
-    expect(toolOffered({ scope: 'own-org', requires: { permission: 'audit:read', feature: 'sso' } }, admin)).toBe(true);
-    expect(toolOffered({ scope: 'own-org', requires: { service: 'billing' } }, admin)).toBe(false);
+    expect(unmetRequirement({ scope: 'own-org', requires: { permission: 'audit:read', feature: 'sso' } }, admin)).toBeUndefined();
+    expect(unmetRequirement({ scope: 'own-org', requires: { service: 'billing' } }, admin)).toBeDefined();
   });
 });

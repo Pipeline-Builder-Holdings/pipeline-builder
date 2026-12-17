@@ -28,7 +28,6 @@ export const STEP_METADATA_NAMESPACE = {
 } as const;
 export type MetadataNamespace = (typeof STEP_METADATA_NAMESPACE)[keyof typeof STEP_METADATA_NAMESPACE];
 const NAMESPACE = STEP_METADATA_NAMESPACE;
-type Namespace = MetadataNamespace;
 
 interface NamespaceKeyConfig {
   booleanKeys: readonly string[];
@@ -44,7 +43,7 @@ interface NamespaceKeyConfig {
   constructKeys?: readonly string[];
 }
 
-const NAMESPACE_KEY_MAP: Record<Namespace, NamespaceKeyConfig> = {
+const NAMESPACE_KEY_MAP: Record<MetadataNamespace, NamespaceKeyConfig> = {
   [NAMESPACE.SHELL_STEP]: {
     booleanKeys: [],
     passthroughKeys: ['additionalInputs', 'commands', 'env', 'envFromCfnOutputs', 'input', 'installCommands', 'primaryOutputDirectory'],
@@ -64,8 +63,6 @@ const NAMESPACE_KEY_MAP: Record<Namespace, NamespaceKeyConfig> = {
     constructKeys: ['artifactBucket', 'codeBuildDefaults', 'codePipeline', 'crossRegionReplicationBuckets', 'dockerCredentials', 'role', 'synth', 'synthCodeBuildDefaults'],
   },
 };
-
-const EMPTY_KEY_CONFIG: NamespaceKeyConfig = { booleanKeys: [], passthroughKeys: [] };
 
 /** The metadata key that sets `prop` of a namespace's construct, as the builder reads it (lower-case). */
 export function stepMetadataKey(namespace: MetadataNamespace, prop: string): string {
@@ -92,20 +89,19 @@ export function metadataObject(raw: unknown, key: string, stepId: string): Recor
 /** Extract CDK construct config from metadata for a given namespace. */
 export function buildConfigFromMetadata(
   metadata: MetaDataType,
-  namespace: string,
+  namespace: MetadataNamespace,
 ): Record<string, unknown> {
-  const { booleanKeys, passthroughKeys, constructKeys = [] } =
-    NAMESPACE_KEY_MAP[namespace as Namespace] ?? EMPTY_KEY_CONFIG;
+  const { booleanKeys, passthroughKeys, constructKeys = [] } = NAMESPACE_KEY_MAP[namespace];
 
   const result: Record<string, unknown> = {};
 
   for (const key of booleanKeys) {
-    const raw = metadata[stepMetadataKey(namespace as Namespace, key)];
+    const raw = metadata[stepMetadataKey(namespace, key)];
     if (raw !== undefined) result[key] = isTrue(raw);
   }
 
   for (const key of passthroughKeys) {
-    const metaKey = stepMetadataKey(namespace as Namespace, key);
+    const metaKey = stepMetadataKey(namespace, key);
     const raw = metadata[metaKey];
     if (raw === undefined) continue;
     if (constructKeys.includes(key) && isJsonValue(raw)) {

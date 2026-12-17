@@ -865,7 +865,9 @@ spec:
 ---
 # =============================================================================
 # "Ask" agent — ServiceAccount + istio authz (appended; additive to the per-
-# service policies above so ask-agent's egress to quota/platform is permitted).
+# service policies above). Each peer Ask's tools call admits sa/ask-agent through
+# its own `<svc>-allow-ask-agent` below; test/deploy-contracts
+# ask-agent-reachability holds that set to the services the tools really call.
 # =============================================================================
 apiVersion: v1
 kind: ServiceAccount
@@ -915,7 +917,8 @@ spec:
         - operation:
             ports: ["3000"]
 ---
-# ask-agent -> quota (aiCalls reservation). Unions with quota-allow.
+# ask-agent -> quota (the aiCalls reservation on ask-agent's service token; the
+# caller's quota read on the caller's forwarded token). Unions with quota-allow.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata:
@@ -957,7 +960,8 @@ spec:
         - operation:
             ports: ["3000"]
 ---
-# ask-agent -> pipeline (propose_pipeline / list_pipelines forward the user token).
+# ask-agent -> pipeline (the pipeline drafts, and the pipeline, template, deploy,
+# runner-link and security-report reads; the caller's forwarded token).
 # Additive; unions with pipeline-allow.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
@@ -978,7 +982,9 @@ spec:
         - operation:
             ports: ["3000"]
 ---
-# ask-agent -> plugin (propose_plugin forwards the user token). Additive; unions with plugin-allow.
+# ask-agent -> plugin (propose_plugin's draft, and the plugin, install, build-queue
+# and pipeline-security reads; the caller's forwarded token). Additive; unions
+# with plugin-allow.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata:
@@ -998,7 +1004,9 @@ spec:
         - operation:
             ports: ["3000"]
 ---
-# ask-agent -> compliance (check_compliance dry-runs, list_compliance_rules, my_requests, recent_changes, the notification and exemption reads; the caller's forwarded token). The Service
+# ask-agent -> compliance (check_compliance dry-runs, list_compliance_rules,
+# my_requests, recent_changes, the notification and exemption reads; the
+# caller's forwarded token). The Service
 # is waypoint-attached, so in normal operation this traffic arrives as
 # sa/pb-waypoint and the waypoint's own rules (istio-internal-routes.yaml) judge
 # ask-agent; this policy keeps Ask working on the documented waypoint rollback
@@ -1022,7 +1030,9 @@ spec:
         - operation:
             ports: ["3000"]
 ---
-# ask-agent -> reporting (inspect_pipeline_run, inspect_dora_drivers, the incident-settings read; the caller's forwarded token). The Service
+# ask-agent -> reporting (inspect_pipeline_run, inspect_dora_drivers, the build
+# health, flaky-stage and error-pattern reports, the incident-settings read; the
+# caller's forwarded token). The Service
 # is waypoint-attached, so in normal operation this traffic arrives as
 # sa/pb-waypoint and the waypoint's own rules (istio-internal-routes.yaml) judge
 # ask-agent; this policy keeps Ask working on the documented waypoint rollback
@@ -1046,8 +1056,9 @@ spec:
         - operation:
             ports: ["3000"]
 ---
-# ask-agent -> ops-center (diagnose_notifications reads the alert destinations; list_org_alerts reads the caller's
-# org's active alerts; the caller's forwarded token). The Service
+# ask-agent -> ops-center (diagnose_notifications reads the alert destinations;
+# list_org_alerts reads the caller's org's active alerts; the caller's forwarded
+# token). The Service
 # is waypoint-attached, so in normal operation this traffic arrives as
 # sa/pb-waypoint and the waypoint's own rules (istio-internal-routes.yaml) judge
 # ask-agent; this policy keeps Ask working on the documented waypoint rollback

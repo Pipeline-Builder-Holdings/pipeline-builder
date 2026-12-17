@@ -12,7 +12,9 @@
  *   POST /plugins/runtime-check                        plugins:read     the current grade of the digests a pipeline runs
  *
  * Every route answers 404 for a pipeline the caller's org does not own (the
- * same answer as one that does not exist). Vulnerability state never blocks a
+ * same answer as one that does not exist); the member-facing routes also for
+ * another author's PRIVATE pipeline (as every pipeline read does). The runtime
+ * check is the build's own call, so any pipeline of the org counts there. Vulnerability state never blocks a
  * pipeline: the runtime check grades (`ok|info|warning|error|critical`), and a
  * triage only changes how loud a finding is for THIS pipeline.
  */
@@ -22,7 +24,7 @@ import { pipelineExposures } from '@pipeline-builder/pipeline-data';
 import { Router, type RequestHandler } from 'express';
 
 import { bodyOf, ecosystemRoute, param } from './ecosystem-route.js';
-import { ownedPipeline } from '../helpers/lookup-vuln-policy.js';
+import { ownedPipeline, visiblePipeline } from '../helpers/lookup-vuln-policy.js';
 import { EcosystemError, type Caller } from '../services/ecosystem/context.js';
 import {
   parseRuntimeCheck, parseTriage, pipelineSecurity, runtimeCheck, shapeExposure, triagePipelineExposure,
@@ -31,8 +33,8 @@ import {
 /** The caller's resolution scope (a team's root org rides along). */
 const scopeOf = (caller: Caller) => ({ orgId: caller.orgId, ...(caller.parentOrgId ? { rootOrgId: caller.parentOrgId } : {}) });
 
-async function pipelineOf(caller: Caller, pipelineId: string): Promise<{ id: string; name: string | null }> {
-  const pipeline = await ownedPipeline(caller.orgId, pipelineId);
+async function pipelineOf(caller: Caller, pipelineId: string, read: typeof ownedPipeline = visiblePipeline): Promise<{ id: string; name: string | null }> {
+  const pipeline = await read(caller.orgId, pipelineId);
   if (!pipeline) throw new EcosystemError(ErrorCode.NOT_FOUND, 'Pipeline not found');
   return pipeline;
 }
@@ -66,7 +68,7 @@ export function createPipelineSecurityRoutes(): Router {
 
   router.post('/runtime-check', requirePermission('plugins:read') as RequestHandler, audited('pipeline.runtime_check.flagged') as RequestHandler, ecosystemRoute(async ({ req, res, caller }) => {
     const { pipelineId, steps, executionId } = parseRuntimeCheck(bodyOf(req));
-    const pipeline = await pipelineOf(caller, pipelineId);
+    const pipeline = await pipelineOf(caller, pipelineId, ownedPipeline);
     res.setHeader('Cache-Control', 'no-store');
     sendSuccess(res, 200, await runtimeCheck(scopeOf(caller), pipeline, steps, { actorId: actorId({ userId: caller.userId }), ...(executionId ? { executionId } : {}) }));
   }));

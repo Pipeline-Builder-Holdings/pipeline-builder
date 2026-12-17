@@ -12,9 +12,15 @@
  * that carries the org's id with `tenancy: platform` is the operators'),
  * whoever asks.
  *
+ * Failure (R2): when Alertmanager cannot be reached the route still answers
+ * 200, `{ alerts: [], degraded: true }` (a dashboard's empty state). That is
+ * NOT "nothing is alerting": it is reported as `unavailable: unreachable`.
+ *
  * Shaping (R3/R6): the alert's name, severity, state and start; its summary and
  * description (written by whoever wrote the rule) through `asUntrusted`. No
- * generator URL (an internal Prometheus address), no other label.
+ * generator URL (an internal Prometheus address), no other label. Firing alerts
+ * are listed before silenced or inhibited ones, newest first, so the cap never
+ * hides a firing alert behind a muted one.
  */
 
 import { tool } from '@pipeline-builder/ai-core';
@@ -22,8 +28,9 @@ import type { ToolSet } from '@pipeline-builder/ai-core';
 import type { AskToolName } from '@pipeline-builder/api-core';
 import { z } from 'zod';
 
+import { PeerTransportError } from '../downstream-error.js';
 import type { AgentToolDeps, ToolMeta } from '../tool-deps.js';
-import { asArray, asRecord, asUntrusted, settleRead, unwrap } from '../tool-helpers.js';
+import { asArray, asRecord, asUntrusted, settleRead, unavailableOf, unwrap } from '../tool-helpers.js';
 import { CAP, LINK, MAX_ROWS } from './shapes.js';
 
 export const alertToolMeta = {
@@ -32,6 +39,12 @@ export const alertToolMeta = {
 
 /** The label an org's own alerts carry (ops-center `ORG_TENANCY`). */
 const ORG_TENANCY = 'org';
+
+/** Alertmanager's state of an alert that is firing (not silenced or inhibited). */
+const ACTIVE = 'active';
+
+/** What the route answers when Alertmanager could not be reached: an empty list is not "nothing alerting". */
+const ALERTMANAGER_DOWN = unavailableOf(new PeerTransportError('alertmanager', 'unreachable'));
 
 export function alertTools(deps: AgentToolDeps): ToolSet {
   const { opsCenter } = deps;
@@ -46,13 +59,18 @@ export function alertTools(deps: AgentToolDeps): ToolSet {
       execute: async () => {
         const read = await settleRead(async () => unwrap<unknown>(await opsCenter.get('/observability/alerts')));
         if (!read.ok) return { unavailable: read.unavailable };
-        const rows = asArray(asRecord(read.value).alerts).map(asRecord).filter((a) => {
-          const labels = asRecord(a.labels);
-          return typeof labels.org_id === 'string' && labels.org_id.toLowerCase() === own && labels.tenancy === ORG_TENANCY;
-        });
+        const body = asRecord(read.value);
+        if (body.degraded === true) return { unavailable: ALERTMANAGER_DOWN };
         const stateOf = (a: Record<string, unknown>) => asRecord(a.status).state;
+        const startOf = (a: Record<string, unknown>) => (typeof a.startsAt === 'string' ? a.startsAt : '');
+        const rows = asArray(body.alerts).map(asRecord)
+          .filter((a) => {
+            const labels = asRecord(a.labels);
+            return typeof labels.org_id === 'string' && labels.org_id.toLowerCase() === own && labels.tenancy === ORG_TENANCY;
+          })
+          .sort((a, b) => Number(stateOf(b) === ACTIVE) - Number(stateOf(a) === ACTIVE) || startOf(b).localeCompare(startOf(a)));
         return {
-          firing: rows.filter((a) => stateOf(a) === 'active').length,
+          firing: rows.filter((a) => stateOf(a) === ACTIVE).length,
           alerts: rows.slice(0, MAX_ROWS).map((a) => {
             const labels = asRecord(a.labels);
             const annotations = asRecord(a.annotations);

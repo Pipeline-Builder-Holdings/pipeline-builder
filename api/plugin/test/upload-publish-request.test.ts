@@ -102,6 +102,7 @@ jest.unstable_mockModule('../src/services/remediation/toolchain-inputs.js', () =
 
 ({ withQuotaReservation: realWithQuotaReservation } = await import('@pipeline-builder/api-server/lib/api/quota-reservation.js'));
 const { createUploadPluginRoutes } = await import('../src/routes/upload-plugin.js');
+const { DENIALS } = await import('@pipeline-builder/api-core');
 const router = createUploadPluginRoutes({} as any, { bindStreamOwner: jest.fn(async () => undefined) } as any);
 const upload = (() => {
   const layer = (router.stack as any[]).find((l) => l.route?.path === '/' && l.route?.methods?.post);
@@ -136,7 +137,8 @@ describe('POST /plugins with publishRequest=true', () => {
     await done;
     expect(res.status).toHaveBeenCalledWith(403);
     expect(res.json.mock.calls[0][0].details).toEqual({ permission: 'plugins:publish', permissions: ['plugins:publish'] });
-    expect(res.json.mock.calls[0][0].message).toContain('Missing required permission: plugins:publish.');
+    // The message itself names it too (a copy pasted into Ask still parses).
+    expect(DENIALS.permission.fromMessage(res.json.mock.calls[0][0].message)).toEqual(['plugins:publish']);
     expect(mockDeployVersion).not.toHaveBeenCalled();
   });
 
@@ -185,21 +187,20 @@ describe('POST /plugins with publishRequest=true', () => {
   });
 });
 
-// A metadata-only upload stores its version in `deployVersion`. A step after
-// that throwing (the source record, the publish request) used to refund the
-// `plugins` slot the stored row was charged to — the row stayed, its quota unit
-// came back, and the version's later delete refunded it a second time.
 describe('POST /plugins with a build size the tier lacks', () => {
   it('answers BUILD_SIZE_NOT_AVAILABLE with the reason and size, not a permission refusal', async () => {
     const { res, done } = call({ buildSize: '4x' }, ['plugins:write']);
     await done;
     expect(res.status).toHaveBeenCalledWith(403);
-    // (This suite's sendError stub drops the code; deploy-generated-idempotency pins BUILD_SIZE_NOT_AVAILABLE.)
-    expect(res.json.mock.calls[0][0]).toMatchObject({ details: { reason: 'tier', buildSize: '4x' } });
+    expect(res.json.mock.calls[0][0]).toMatchObject({ code: 'BUILD_SIZE_NOT_AVAILABLE', details: { reason: 'tier', buildSize: '4x' } });
     expect(mockDeployVersion).not.toHaveBeenCalled();
   });
 });
 
+// A metadata-only upload stores its version in `deployVersion`. A step after
+// that throwing (the source record, the publish request) used to refund the
+// `plugins` slot the stored row was charged to — the row stayed, its quota unit
+// came back, and the version's later delete refunded it a second time.
 describe('POST /plugins (metadata_only) — quota after the version is stored', () => {
   it('keeps the plugins slot when a post-store step throws', async () => {
     mockKeepVersionSource.mockRejectedValueOnce(new Error('db blip'));
