@@ -37,7 +37,7 @@ spec:
       labels:
         app: billing
         app.kubernetes.io/component: backend
-        version: "6.8.7"
+        version: "6.8.8"
         track: stable
       annotations:
         prometheus.io/scrape: "true"
@@ -81,7 +81,7 @@ spec:
               echo "Dependencies ready"
       containers:
         - name: billing
-          image: ghcr.io/mwashburn160/billing:6.8.7@sha256:1b962e07cc2fab3ae0afc5d5cbaedc4f7fabb526917dc5dc2abde648f9f415bf
+          image: ghcr.io/mwashburn160/billing:6.8.8@sha256:65b0f6560319e58ad48eb780b251cb14806001a2d209c807f72c0b59484ca6dd
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000
