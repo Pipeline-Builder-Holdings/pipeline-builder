@@ -88,3 +88,4 @@ cb4a6ce6c0fc5c99de3bd28f4896186dc1a6219b:packages/ai-core/test/platform-bedrock-
 # Synthetic: an invalid-timezone test case ('America/Chicago;') in the report catalog tests; the value is now built in code.
 d2f05c6787a443f0fca6a3ab195d19c0b733b2bc:packages/api-core/test/report-catalog.test.ts:generic-api-key:148
 37046001e076a8d7815ec7755513dcb06375f199:packages/api-core/test/report-catalog.test.ts:generic-api-key:174
+c03af89ade84c12c98620c2d32c4f330b08cc6c4:packages/api-core/test/report-catalog.test.ts:generic-api-key:174
