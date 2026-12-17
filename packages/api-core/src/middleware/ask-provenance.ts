@@ -13,11 +13,11 @@
  *
  * That is a client writing into the hash-chained audit trail, so the channel is
  * made as narrow as a channel can be: ONE header, ONE accepted value (the
- * shared `ASK_AGENT_PROPOSER` constant), writing ONE additive key. There is no
- * free text and no object to merge — `withProposalProvenance` re-derives the
- * fragment from the constant rather than copying anything off the request, so
- * the worst a caller can do is assert the one thing the header exists to
- * assert.
+ * shared `ASK_AGENT_PROPOSER` constant), writing TWO additive keys. There is no
+ * free text and no object to merge — `withProposalProvenance` writes the
+ * constant and the draft id out of the VERIFIED token rather than copying
+ * anything off the request, so the worst a caller can do is assert the one
+ * thing the header exists to assert, for a draft ask-agent signed for them.
  *
  * REJECT, NOT IGNORE. A value other than the constant fails the request with a
  * 400 before the handler runs, because:
@@ -109,8 +109,14 @@ function headerValue(headers: Request['headers'], name: string): string | undefi
   return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
 
-/** The Express route pattern a route-level middleware is running for (`/pipelines/:id`). */
-export function matchedRoutePattern(req: Pick<Request, 'baseUrl' | 'route'>): string {
+/**
+ * The Express route pattern a route-level middleware is running for (`/pipelines/:id`).
+ * `req.baseUrl` is the URL the router MOUNT matched, not its pattern, so a
+ * proposable route's mount prefix must be static (every one is): under a
+ * parameterised mount the pattern would never equal its table row, and the gate
+ * would refuse every proposal there (closed, never open).
+ */
+function matchedRoutePattern(req: Pick<Request, 'baseUrl' | 'route'>): string {
   const routePath = typeof req.route?.path === 'string' ? req.route.path : '';
   const joined = `${(req.baseUrl ?? '').replace(/\/+$/, '')}/${routePath.replace(/^\/+/, '')}`;
   return joined.length > 1 ? joined.replace(/\/+$/, '') : '/';

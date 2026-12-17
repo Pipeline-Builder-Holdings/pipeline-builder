@@ -2422,15 +2422,18 @@ ask-agent's key signs one more kind of token: the **proposal token** Ask attache
 each draft it shows. It is evidence about a draft, not an identity. When you apply
 the draft, the browser sends it back as `X-PB-Proposal-Token` beside
 `X-PB-Proposed-By: ask-agent`, and the route's `proposable` gate checks it before
-the write: the signature and `kid` (ask-agent's key in the same bundle), its
+the write: the signature and `kid` (ask-agent's key from the same bundle, under its
+own kid `<ask-agent kid>.ask-proposal`, never ask-agent's service kid), its
 `exp`, and that it was signed for **this user, this organization, this route and
 this record**. Only then does the audit row record `proposedBy: ask-agent`
 ([Audit Events](audit-events.md)).
 
 - **Claims:** `type: 'ask_proposal'`, `kind`, `org`, `uid` (the user; `sub` is
   always `service:ask-agent`), `routes`, `entityId` for a route with an `:id`,
-  `draftId`, `exp`. No `principalType` and no `token_use`, so **every bearer chain
-  refuses it with 401**: it cannot be used to call anything.
+  `draftId`, `exp`. Its kid is no service kid, and it has no `principalType` and no
+  `token_use`, so **every bearer chain refuses it with 401** without ever reaching
+  the service-token chain: it cannot be used to call anything, and a stale,
+  tampered or hand-made copy never moves `service_token_verify_total`.
 - **Lifetime:** one hour, the same as the draft's id. It can be sent more than
   once in that hour (an org-settings draft writes up to three services, and a
   partial apply is retried).
@@ -2439,7 +2442,8 @@ this record**. Only then does the audit row record `proposedBy: ask-agent`
   draft expired; ask again."). Nothing is written either way. They are counted in
   `ask_provenance_refused_total{method,reason}`, never in
   `service_token_verify_total`, so a stale draft cannot fire the
-  `ServiceTokenVerifyFailing` alert.
+  `ServiceTokenVerifyFailing` alert. When the key bundle cannot be read the
+  apply is **503 `SERVICE_UNAVAILABLE`** (nothing written; try again shortly).
 - **Rotating ask-agent's key** waits out this hour before `--finish`, not five
   minutes ([Secret Rotation](runbooks/secret-rotation.md#internal-service-signing-keys-es256-per-service)).
 

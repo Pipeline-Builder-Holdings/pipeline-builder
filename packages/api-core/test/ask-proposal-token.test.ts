@@ -13,12 +13,14 @@
  * service-token verify counter the critical cross-service-forgery alert reads.
  */
 
+import crypto from 'crypto';
 import type { AddressInfo } from 'net';
 import { jest, describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from '@jest/globals';
 import express, { Router, type NextFunction, type Request, type Response } from 'express';
 import jwt from 'jsonwebtoken';
 import { ASK_PROVENANCE_REFUSED_COUNTER, proposable, withProposalProvenance } from '../src/middleware/ask-provenance.js';
 import { requireAuth } from '../src/middleware/auth.js';
+import { verifyBearerToken } from '../src/middleware/jwt-verify.js';
 import { verifyServicePrincipal } from '../src/middleware/service-tokens.js';
 import {
   ASK_PROPOSAL_SIGNER,
@@ -27,7 +29,9 @@ import {
   verifyAskProposalToken,
   type AskProposalGrant,
 } from '../src/services/ask-proposal-token.js';
+import { isServiceKid, verifyServiceJwt } from '../src/services/service-keys.js';
 import { installTestServiceKeys, type TestServiceKeysHandle } from '../src/testing/service-tokens.js';
+import { installTestJwks, uninstallTestJwks } from '../src/testing/user-tokens.js';
 import { AI_DRAFT_ID_TTL_MS } from '../src/types/ai-catalog.js';
 import {
   ASK_AGENT_PROPOSER,
@@ -38,6 +42,7 @@ import {
   askProposalRouteKey,
   type AskProposalKind,
 } from '../src/types/ask-proposals.js';
+import { compactJws, decodeJwtHeader, encodeJwsSigningInput } from '../src/utils/jwk.js';
 import { resetCounterEmitter, setCounterEmitter } from '../src/utils/metric-emitter.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -58,6 +63,25 @@ const EDIT: AskProposalGrant = {
 };
 const AS_EDIT = { method: 'PUT', route: '/pipelines/:id', org: 'org-1', uid: 'u-1', params: { id: 'p-1' } };
 
+/** A service's own (bundle) kid. */
+const serviceKid = (service: string): string => keys.keys.get(service)!.kid;
+/** The kid a proposal token signed with `service`'s key carries. */
+const proposalKid = (service: string): string => `${serviceKid(service)}.ask-proposal`;
+
+/**
+ * Sign `claims` with `service`'s private key under any `kid` — what a holder of
+ * that key (or, with a junk signature, anyone) can put on the wire.
+ */
+function handSign(service: string, kid: string, claims: Record<string, unknown>, expiresInSeconds = 300): string {
+  const now = Math.floor(Date.now() / 1000);
+  const input = encodeJwsSigningInput(kid, { iat: now, exp: now + expiresInSeconds, ...claims });
+  const signature = crypto.sign('sha256', Buffer.from(input, 'utf-8'), { key: keys.keys.get(service)!.privateKey, dsaEncoding: 'ieee-p1363' });
+  return compactJws(input, signature);
+}
+
+/** A grant's claims as ask-agent signs them. */
+const proposalClaims = (grant: AskProposalGrant = EDIT): Record<string, unknown> => ({ type: 'ask_proposal', ...grant, sub: `service:${ASK_PROPOSAL_SIGNER}` });
+
 /** Sign as ask-agent would (the process must BE ask-agent to hold its key). */
 function mint(grant: AskProposalGrant = EDIT): string {
   keys.becomeService('ask-agent');
@@ -68,6 +92,25 @@ function mint(grant: AskProposalGrant = EDIT): string {
 function mintExpired(grant: AskProposalGrant = EDIT): string {
   const now = jest.spyOn(Date, 'now').mockReturnValue(Date.now() - ASK_PROPOSAL_TTL_MS - 60_000);
   try { return mint(grant); } finally { now.mockRestore(); }
+}
+
+/**
+ * Run `fn` in a process that cannot verify any token: a production process
+ * without its issuer/audience pins (the same refusal as an unreadable key bundle).
+ */
+async function unverifiable<T>(fn: () => T | Promise<T>): Promise<T> {
+  const saved = { NODE_ENV: process.env.NODE_ENV, JWT_ISSUER: process.env.JWT_ISSUER, JWT_AUDIENCE: process.env.JWT_AUDIENCE };
+  process.env.NODE_ENV = 'production';
+  delete process.env.JWT_ISSUER;
+  delete process.env.JWT_AUDIENCE;
+  try {
+    return await fn();
+  } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
 }
 
 describe('the kind → route table', () => {
@@ -91,7 +134,7 @@ describe('the kind → route table', () => {
     expect([...fromTable].sort()).toEqual([...fromAllowlist].sort());
   });
 
-  it('lists 14 routes (the 13 that mounted the gate, less bulk create, plus the install PATCH and the report edit), each once', () => {
+  it('lists 14 routes, each once', () => {
     const all = kinds.flatMap((k) => ASK_PROPOSAL_COMMIT_ROUTES[k].map((r) => askProposalRouteKey(r.method, r.route)));
     expect(all).toHaveLength(14);
     expect(new Set(all).size).toBe(14);
@@ -131,7 +174,7 @@ describe('verifyAskProposalToken', () => {
   });
 
   it('refuses a FORGED token: another service\'s key, or a tampered signature', () => {
-    const otherSigner = keys.signAs('billing', ASK_PROPOSAL_SIGNER, { ...EDIT, type: 'ask_proposal', principalType: undefined, token_use: undefined });
+    const otherSigner = handSign('billing', proposalKid('billing'), proposalClaims());
     expect(reason(verify(otherSigner))).toBe('wrong_signer');
     const token = mint();
     const tampered = `${token.slice(0, token.lastIndexOf('.'))}.${'A'.repeat(86)}`;
@@ -155,19 +198,41 @@ describe('verifyAskProposalToken', () => {
     expect(reason(verify(token, { params: { id: 'p-2' } }))).toBe('mismatch');
   });
 
+  it('refuses a token naming no entity on a route that edits one', () => {
+    const { entityId: _omitted, ...noEntity } = EDIT;
+    const v = verify(mint(noEntity));
+    expect(v).toEqual({ ok: false, reason: 'mismatch', mismatch: 'entity' });
+  });
+
+  it('answers keys_unavailable (not a forgery) when the process cannot verify at all', async () => {
+    const token = mint();
+    expect(await unverifiable(() => reason(verify(token)))).toBe('keys_unavailable');
+  });
+
   it('refuses a route its kind does not commit to, even when the token names it', () => {
     const token = mint({ ...EDIT, routes: ['PUT /plugins/:id'] });
     expect(reason(verify(token, { route: '/plugins/:id' }))).toBe('mismatch');
   });
 
+  it('is signed under a purpose kid of ask-agent\'s key, never the service kid a bearer chain knows', () => {
+    const kid = decodeJwtHeader(mint())?.kid;
+    expect(kid).toBe(proposalKid('ask-agent'));
+    expect(isServiceKid(kid!)).toBe(false);
+  });
+
+  it('refuses a proposal signed under ask-agent\'s real SERVICE kid, even with ask-agent\'s own key', () => {
+    expect(reason(verify(handSign('ask-agent', serviceKid('ask-agent'), proposalClaims())))).toBe('bad_signature');
+  });
+
   it('refuses garbage and an ordinary service token', () => {
     expect(reason(verify('not-a-token'))).toBe('malformed');
-    expect(reason(verify(keys.sign('ask-agent', { organizationId: 'org-1' })))).toBe('malformed');
+    // Under ask-agent's service kid, which no proposal is signed under.
+    expect(reason(verify(keys.sign('ask-agent', { organizationId: 'org-1' })))).toBe('bad_signature');
   });
 
   it('never touches service_token_verify_total, so the forgery alert cannot fire on a stale draft', () => {
     verify(mint());
-    verify(keys.signAs('billing', ASK_PROPOSAL_SIGNER, { ...EDIT, type: 'ask_proposal' }));
+    verify(handSign('billing', proposalKid('billing'), proposalClaims()));
     verify('x.y.z');
     verify(mintExpired());
     verify(mint(), { uid: 'u-2' });
@@ -180,13 +245,47 @@ describe('a proposal token is not a credential', () => {
   let base: string;
 
   beforeAll(async () => {
+    // The user chain answers from a reachable JWKS, as in a deployment.
+    installTestJwks();
     const app = express();
     app.get('/plain', requireAuth, (_req, res) => { res.json({ ok: true }); });
     server = app.listen(0);
     await new Promise<void>((resolve) => server.once('listening', resolve));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   });
-  afterAll(async () => { await new Promise<void>((resolve) => server.close(() => resolve())); });
+  afterAll(async () => {
+    uninstallTestJwks();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  /** A signature nobody made. */
+  const junk = (token: string): string => `${token.slice(0, token.lastIndexOf('.'))}.${'A'.repeat(86)}`;
+  const handMade = (kid: string): string => compactJws(encodeJwsSigningInput(kid, proposalClaims()), Buffer.alloc(64));
+  /** Every bearer token below, by what it is and which kid it carries. */
+  const bearers = (): Array<{ label: string; token: string; proposalKid: boolean }> => [
+    { label: 'an expired proposal token', token: mintExpired(), proposalKid: true },
+    { label: 'a tampered proposal token', token: junk(mint()), proposalKid: true },
+    { label: 'a hand-made token under the proposal kid', token: handMade(proposalKid('ask-agent')), proposalKid: true },
+    { label: 'a hand-made token under ask-agent\'s real kid', token: handMade(serviceKid('ask-agent')), proposalKid: false },
+  ];
+  const verifyCounts = () => counted.filter((c) => c.name === 'service_token_verify_total');
+
+  it('every bearer chain refuses each with a 401, and the proposal-kid ones never reach the service-token verify counter', async () => {
+    for (const { label, token, proposalKid: underProposalKid } of bearers()) {
+      keys.becomeService('billing');
+      counted.length = 0;
+      const res = await fetch(`${base}/plain`, { headers: { authorization: `Bearer ${token}` } });
+      const principal = verifyServicePrincipal({ headers: { authorization: `Bearer ${token}` } } as Request);
+      const bearer = await verifyBearerToken(token).then(() => 'accepted', () => 'refused');
+      expect({ label, status: res.status, principal, bearer }).toEqual({ label, status: 401, principal: false, bearer: 'refused' });
+      if (underProposalKid) expect({ label, counted: verifyCounts() }).toEqual({ label, counted: [] });
+    }
+  });
+
+  it('verifyServiceJwt refuses the proposal kid without counting it', () => {
+    expect(() => verifyServiceJwt(mint(), { kid: proposalKid('ask-agent') })).toThrow(jwt.JsonWebTokenError);
+    expect(verifyCounts()).toEqual([]);
+  });
 
   it('answers 401 when presented as a bearer token', async () => {
     const token = mint();
@@ -276,7 +375,7 @@ describe('proposable, on a real route', () => {
     for (const [path, headers] of [
       ['/pipelines/p-1', { ...agent(token), 'x-test-user': 'u-2' }],
       ['/pipelines/p-2', agent(token)],
-      ['/pipelines/p-1', agent(keys.signAs('billing', ASK_PROPOSAL_SIGNER, { ...EDIT, type: 'ask_proposal' }))],
+      ['/pipelines/p-1', agent(handSign('billing', proposalKid('billing'), proposalClaims()))],
     ] as Array<[string, Record<string, string>]>) {
       const out = await send(path, 'PUT', headers);
       expect([path, out.status, out.body.code]).toEqual([path, 400, 'PROPOSAL_UNVERIFIED']);
@@ -290,6 +389,14 @@ describe('proposable, on a real route', () => {
     const out = await send('/pipelines/p-1', 'PUT', agent(mintExpired()));
     expect([out.status, out.body.code, out.body.message]).toEqual([400, 'PROPOSAL_EXPIRED', 'This draft expired; ask again.']);
     expect(counted).toContainEqual({ name: ASK_PROVENANCE_REFUSED_COUNTER, labels: { method: 'PUT', reason: 'expired' } });
+  });
+
+  it('a token the process cannot verify is 503 SERVICE_UNAVAILABLE (retryable), never a forgery', async () => {
+    const token = mint();
+    const out = await unverifiable(() => send('/pipelines/p-1', 'PUT', agent(token)));
+    expect([out.status, out.body.code]).toEqual([503, 'SERVICE_UNAVAILABLE']);
+    expect(recorded).toBeUndefined();
+    expect(counted).toContainEqual({ name: ASK_PROVENANCE_REFUSED_COUNTER, labels: { method: 'PUT', reason: 'keys_unavailable' } });
   });
 
   it('counts every refusal on one label set, the foreign proposer included', async () => {

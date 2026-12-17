@@ -3,8 +3,8 @@
 
 /**
  * Stakeholder reports: draft a new one (`propose_report`), draft a change to one
- * (`propose_report_edit`), and find the ones the org has, with their recent runs
- * (`list_reports`).
+ * (`propose_report_edit`), find the ones the org has, with their recent runs
+ * (`list_reports`), and say what one run reported (`explain_report_run`).
  *
  * `propose_report` returns a draft definition card; Apply sends api-core's
  * `buildReportDefinitionRequest(draft)` to `POST /reports/stakeholder/definitions`
@@ -29,8 +29,10 @@
  * (`GET /runs/:id/pdf` starts a Chromium render) and never mints a share link.
  *
  * `explain_report_run` says what one run reported, section by section: the
- * newest published run no newer version replaced, unless a run is named (by id
- * or period label, and it must be one of that report's runs). It reads the run's
+ * newest published run no newer PUBLISHED version replaced (a regenerated version
+ * still awaiting review does not displace what recipients got; it is named),
+ * unless a run is named (by id or period label, and it must be one of that
+ * report's runs). It reads the run's
  * DIGEST (`GET /runs/:id/digest`): section ids, states, numbers and note codes,
  * never the run itself, so no pipeline name, note prose, failure text, lead
  * notes or AI draft reaches it. The wording is Ask's own, from closed tables:
@@ -221,16 +223,16 @@ function refusalText(refused: readonly string[]): string {
   return `${why.join(' ')} Refused: ${refused.join('; ')}.`;
 }
 
-/**
- * The one report `report` names among `rows` (the org's live definitions): by id
- * first, else by name (folded). Shared by every tool that takes a report.
- */
-export type ResolvedReport =
+type ResolvedReport =
   | { found: Record<string, unknown> }
   | { missing: true }
   | { ambiguous: Array<Record<string, unknown>> };
 
-export function resolveReport(rows: ReadonlyArray<Record<string, unknown>>, report: string): ResolvedReport {
+/**
+ * The one report `report` names among `rows` (the org's live definitions): by id
+ * first, else by name (folded). Shared by every tool that takes a report.
+ */
+function resolveReport(rows: ReadonlyArray<Record<string, unknown>>, report: string): ResolvedReport {
   const byId = rows.filter((d) => d.id === report);
   const matches = byId.length ? byId : rows.filter((d) => fold(d.name) === fold(report));
   if (matches.length === 0) return { missing: true };
@@ -260,12 +262,16 @@ function systemPauseRefusal(reason: ReportPauseReason, id: string): string {
 
 const isSystemPause = (v: unknown): v is ReportPauseReason => typeof v === 'string' && Object.hasOwn(REPORT_PAUSE_REASON_LABELS, v);
 
-/** The read's `updatedAt` as the update route compares it (ISO, milliseconds), when it has one. */
-function baseUpdatedAtOf(definition: Record<string, unknown>): { baseUpdatedAt?: string } {
+/** The read's `updatedAt` as the update route compares it (ISO, milliseconds), or null when it has none. */
+function baseUpdatedAtOf(definition: Record<string, unknown>): string | null {
   const v = definition.updatedAt;
   const d = typeof v === 'string' ? new Date(v) : null;
-  return d && !Number.isNaN(d.getTime()) ? { baseUpdatedAt: d.toISOString() } : {};
+  return d && !Number.isNaN(d.getTime()) ? d.toISOString() : null;
 }
+
+/** The refusal for recipients named both to add and to remove, as the user named them (no address, capped). */
+const bothAddedAndRemoved = (names: readonly string[]): string =>
+  `A recipient cannot be both added and removed: ${names.map((n) => `"${noAddress(n).slice(0, CAP.name)}"`).join(', ')}.`;
 
 /** A declined draft whose read failed: the reason in words and as a structured `unavailable` (R2). */
 function readDeclined(kind: ProposalKind, what: string, unavailable: Unavailable): DeclinedProposal {
@@ -335,6 +341,12 @@ const NOTE_TEXT: Readonly<Record<string, string>> = {
   section_locked: 'Locked on the organization\'s plan when this run was made.',
   rule_unavailable: 'Some needs-attention checks could not run this period: a pipeline not listed was not checked for those, so this is not an all-clear.',
 };
+/**
+ * The headline labels the composer writes (reporting's snapshot-digest allowlist).
+ * Any other label is not shown: the section's catalog label is, so the wording
+ * stays Ask's own even if a route passes something through.
+ */
+const HEADLINE_LABELS: ReadonlySet<string> = new Set(['Success rate', 'Total', 'Deploys', 'Outdated']);
 /** The codes a section's own `reading` already says (its state, its sample). */
 const READ_CODES = new Set(['low_sample', 'insufficient_sample', 'section_failed', 'section_locked']);
 const SAMPLES = ['ok', 'low', 'insufficient'] as const;
@@ -369,7 +381,7 @@ function explainSection(raw: Record<string, unknown>) {
   const sample = isOneOf(SAMPLES, raw.sample) ? raw.sample : 'ok';
   const h = asRecord(raw.headline);
   const headline = finite(h.value)
-    ? { ...(typeof h.label === 'string' ? { label: asUntrusted(h.label, CAP.name)! } : {}), value: h.value, ...(h.unit === '%' ? { unit: '%' } : {}) }
+    ? { ...(typeof h.label === 'string' && HEADLINE_LABELS.has(h.label) ? { label: h.label } : {}), value: h.value, ...(h.unit === '%' ? { unit: '%' } : {}) }
     : null;
   const c = asRecord(raw.change);
   const change = finite(c.absolute) && isOneOf(DIRECTIONS, c.direction)
@@ -405,10 +417,17 @@ function explainSection(raw: Record<string, unknown>) {
   };
 }
 
+/** The newer version that replaced a run: its link, and whether it is published (null when unknown). */
+interface NewerVersion { link: string; published: boolean | null }
+
 /** What a run's status means for reading it, when it is not simply the published report. */
-function runNotices(d: Record<string, unknown>, newer: string | null): string[] {
+function runNotices(d: Record<string, unknown>, newer: NewerVersion | null): string[] {
   const notices: string[] = [];
-  if (newer) notices.push(`Superseded: a newer version of this period's report replaced it; read that one (${newer}).`);
+  if (newer && d.status === 'published' && newer.published === false) {
+    notices.push(`A newer version of this period's report was generated and is not published yet (${newer.link}); this run is the version that was published.`);
+  } else if (newer) {
+    notices.push(`Superseded: a newer version of this period's report replaced it; read that one (${newer.link}).`);
+  }
   switch (d.status) {
     case 'ready_for_review':
       notices.push('Not yet published: the report lead has not sent this run, and it can still be regenerated.');
@@ -426,14 +445,26 @@ function runNotices(d: Record<string, unknown>, newer: string | null): string[] 
 }
 
 /**
+ * The published runs among `runs` that no newer PUBLISHED version replaced, in
+ * the list's order. A version regenerated since and still awaiting review does
+ * not displace the one recipients got.
+ */
+function publishedRuns(runs: ReadonlyArray<Record<string, unknown>>): Array<Record<string, unknown>> {
+  const published = runs.filter((r) => r.status === 'published');
+  const publishedIds = new Set(published.map((r) => r.id));
+  return published.filter((r) => !(typeof r.supersededBy === 'string' && publishedIds.has(r.supersededBy)));
+}
+
+/**
  * The run `asked` names among a report's runs (newest first): by id, else by
- * period label (folded), preferring the version no newer one replaced.
+ * period label (folded), preferring the version that was published, else the
+ * newest version.
  */
 function runNamed(runs: ReadonlyArray<Record<string, unknown>>, asked: string): Record<string, unknown> | undefined {
   const byId = runs.find((r) => r.id === asked);
   if (byId) return byId;
   const byPeriod = runs.filter((r) => fold(r.periodLabel) === fold(asked));
-  return byPeriod.find((r) => !r.supersededBy) ?? byPeriod[0];
+  return publishedRuns(byPeriod)[0] ?? byPeriod[0];
 }
 
 /** What each tool needs to be offered, and whose rows it reads (rule R5). */
@@ -635,9 +666,7 @@ export function reportTools(deps: AgentToolDeps): ToolSet {
           return declined(kind, `Scope names are only used for a projects scope; a "${changes.scope.kind}" report covers ${changes.scope.kind === 'org' ? 'the whole organization' : 'this organization and its teams'}.`);
         }
         const both = add.filter((a) => remove.some((r) => fold(r) === fold(a)));
-        if (both.length > 0) {
-          return declined(kind, `A recipient cannot be both added and removed: ${both.map((b) => `"${noAddress(b).slice(0, CAP.name)}"`).join(', ')}.`);
-        }
+        if (both.length > 0) return declined(kind, bothAddedAndRemoved(both));
 
         // Up to three reads, in parallel (R4): the report (always: it is what is edited,
         // and the rename duplicate check), the distribution list when recipients change,
@@ -659,7 +688,9 @@ export function reportTools(deps: AgentToolDeps): ToolSet {
         const definition = match.found;
         const id = String(definition.id);
         const current = readReportEditState(definition);
-        if (!current) {
+        // Without the read's updatedAt, Apply could not be refused when the report changed since.
+        const baseUpdatedAt = baseUpdatedAtOf(definition);
+        if (!current || baseUpdatedAt === null) {
           return declined(kind, `This report's stored settings are not ones Ask can edit. Edit it on the Reports page (${LINK.report(id)}).`);
         }
         if (recipientRead && !recipientRead.ok) {
@@ -724,12 +755,16 @@ export function reportTools(deps: AgentToolDeps): ToolSet {
             else refused.push(`${shownAs('remove', asked)} (${found.length === 0 ? 'not a recipient of this report' : 'matches more than one recipient'})`);
           }
           const added: string[] = [];
+          const addedAndRemoved: string[] = [];
           for (const asked of add) {
             const hit = deliverableRecipient(recipientRead.value, asked);
             if ('refused' in hit) { refused.push(hit.refused); continue; }
             const rid = String(hit.row.id);
+            // Named once to add and once to remove under two names (an id and a display name).
+            if (removed.has(rid)) { addedAndRemoved.push(asked); continue; }
             if (!kept.includes(rid) && !added.includes(rid)) added.push(rid);
           }
+          if (addedAndRemoved.length > 0) return declined(kind, bothAddedAndRemoved(addedAndRemoved));
           recipients = [...kept.filter((rid) => !removed.has(rid)), ...added];
           for (const rid of [...kept, ...added]) recipientNames[rid] = recipientName(live.get(rid)!);
           for (const rid of gone) recipientNames[rid] = GONE_RECIPIENT;
@@ -789,7 +824,7 @@ export function reportTools(deps: AgentToolDeps): ToolSet {
           recipientNames,
           lockedSections,
           ...(notices.length ? { notices } : {}),
-          ...baseUpdatedAtOf(definition),
+          baseUpdatedAt,
           commit: EDIT_COMMIT,
           description: EDIT_DESCRIPTION,
           refusedFields: [],
@@ -880,7 +915,7 @@ export function reportTools(deps: AgentToolDeps): ToolSet {
         let chosen: Record<string, unknown> | undefined;
         if (run === undefined) {
           if (!runs.ok) return { report: reportOut, unavailable: runs.unavailable };
-          chosen = runs.value.find((r) => r.status === 'published' && !r.supersededBy);
+          chosen = publishedRuns(runs.value)[0];
           if (!chosen) {
             const newest = runs.value[0];
             return {
@@ -908,13 +943,17 @@ export function reportTools(deps: AgentToolDeps): ToolSet {
           return { report: reportOut, unavailable: { kind: 'not_found', message: 'That run is not one of this report\'s runs.' } satisfies Unavailable };
         }
 
-        const newer = typeof d.supersededBy === 'string' && d.supersededBy ? LINK.reportRun(id, d.supersededBy) : null;
+        const newerId = typeof d.supersededBy === 'string' && d.supersededBy ? d.supersededBy : null;
+        const newerRow = newerId && runs.ok ? runs.value.find((r) => r.id === newerId) : undefined;
+        const newer: NewerVersion | null = newerId
+          ? { link: LINK.reportRun(id, newerId), published: newerRow ? newerRow.status === 'published' : null }
+          : null;
         const sections = asArray(d.sections).map(asRecord).map(explainSection).filter((x) => x !== null)
           .slice(0, REPORT_DEFINITION_LIMITS.sections);
         const notices = runNotices(d, newer);
         return {
           report: reportOut,
-          run: { ...runBasics({ ...d, id: runId }, id), superseded: newer !== null, ...(newer ? { newerVersion: newer } : {}) },
+          run: { ...runBasics({ ...d, id: runId }, id), superseded: newer !== null, ...(newer ? { newerVersion: newer.link } : {}) },
           ...(notices.length ? { notices } : {}),
           sections,
           reportNotes: noteTexts(d.notes),

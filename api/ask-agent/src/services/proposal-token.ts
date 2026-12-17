@@ -14,13 +14,14 @@
  * What it binds, per kind, all read off the draft the tool built:
  *  - the routes: the draft's own `commit` target (edits, the install change — filed
  *    or applied — the exemption request, the reports), each surface request of an
- *    org-settings draft, or the kind's one create route (pipeline, plugin, template);
+ *    org-settings draft, or — for a draft with no `commit` — the kind's route when
+ *    its table has exactly one (the pipeline, plugin and template creates);
  *  - the entity: the draft's `id`, for a route with an `:id`;
  *  - who and where: the caller's user and org, as this turn verified them;
  *  - the draft id, which the write's audit row records as `proposalId`.
  *
- * A target outside api-core's commit table, or an `:id` route with no id, gets NO
- * token (and a warning): the route would refuse the token anyway, and signing a
+ * A target outside api-core's commit table, no target at all, or an `:id` route
+ * with no id, gets NO token (and a warning): the route would refuse the token anyway, and signing a
  * route the verifier does not know would hide the bug.
  */
 
@@ -61,14 +62,18 @@ export function proposalTokenFor(output: unknown, who: ProposalTokenSubject): st
   const kind = draft?.kind;
   if (!isAskProposalKind(kind)) return undefined;
 
+  // With no `commit`, only a kind with ONE route falls back to it: a kind with
+  // several (an install change's queue POST and direct PATCH) must name the one
+  // it means, or a draft for the queue could be applied directly.
+  const table = ASK_PROPOSAL_COMMIT_ROUTES[kind];
   const targets = draft?.commit !== undefined
     ? [targetOf(draft.commit)]
     : kind === 'org-settings-edit'
       ? (Array.isArray(draft?.requests) ? draft.requests : []).map(targetOf)
-      : ASK_PROPOSAL_COMMIT_ROUTES[kind].map((r) => ({ method: r.method, path: r.route }));
+      : table.length === 1 ? [{ method: table[0]!.method, path: table[0]!.route }] : [];
   const rows = targets.map((t) => (t ? askProposalCommitRoute(kind, t.method, t.path) : undefined));
   if (rows.length === 0 || rows.some((r) => r === undefined)) {
-    logger.warn('Ask draft names a commit route outside the proposal table; no proposal token issued', { kind });
+    logger.warn('Ask draft names no commit route the proposal table knows; no proposal token issued', { kind });
     return undefined;
   }
   const routes = [...new Set((rows as AskProposalCommitRoute[]).map((r) => askProposalRouteKey(r.method, r.route)))];

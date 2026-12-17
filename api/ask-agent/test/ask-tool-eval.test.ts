@@ -19,7 +19,7 @@
  * (the `eval-live` task, test/tool-eval-live.ts), which needs the Platform model.
  */
 
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { jest, describe, it, expect } from '@jest/globals';
@@ -28,8 +28,8 @@ import { ASK_PAGE_CONTEXTS, ASK_TOOLS, askTool } from '@pipeline-builder/api-cor
 import { ASK_TOOL_EVAL_CASES } from './ask-tool-eval-cases.js';
 import { EVERY_GRANT, FINGERPRINT_FIXTURE, promptFingerprint } from './helpers/prompt-fingerprint.js';
 import {
-  caseKeys, contextFor, evalDeps, EvalSetupError, liveEvalSchema, NO_PLATFORM_MODEL, NO_PROPOSE, profileFor, requireCurrentFixture,
-  requirePlatformModel, runLiveEval, scoreFirstCall, toolsWithoutCase, unknownTools, writeLiveEval, type LiveEval, type ToolEvalCase,
+  caseKeys, contextFor, evalDeps, EvalSetupError, firstCallOf, liveEvalSchema, modelVisibleTools, NO_PLATFORM_MODEL, NO_PROPOSE, notOffered, profileFor,
+  requireCurrentFixture, requirePlatformModel, runLiveEval, scoreFirstCall, toolsWithoutCase, unknownTools, writeLiveEval, type LiveEval, type ToolEvalCase,
 } from './helpers/tool-eval.js';
 import { aiCoreWithIdentityTool, harnessDeps, recordingClients } from './helpers/tool-harness.js';
 
@@ -131,6 +131,26 @@ describe('scoring one first tool call', () => {
     for (const t of PROPOSE_TOOLS) expect(scoreFirstCall(noPropose, t)).toBe(false);
   });
 
+  it('a call to a tool the caller is not offered, or to no catalog tool, is wrong for every case', () => {
+    expect(scoreFirstCall(noPropose, notOffered('usage_spend'))).toBe(false);
+    expect(scoreFirstCall(noPropose, 'delete_pipeline')).toBe(false);
+    expect(scoreFirstCall(tools, notOffered('inspect_pipeline'))).toBe(false);
+  });
+
+  it('reads the first tool call of a step, marking one to a tool that was not offered', () => {
+    const offered = { inspect_pipeline: {}, list_pipelines: {} };
+    expect(firstCallOf([], offered)).toBeNull();
+    expect(firstCallOf(undefined, offered)).toBeNull();
+    expect(firstCallOf([{ toolName: 'list_pipelines' }, { toolName: 'inspect_pipeline' }], offered)).toBe('list_pipelines');
+    expect(firstCallOf([{ toolName: 'usage_spend' }], offered)).toBe(notOffered('usage_spend'));
+    expect(firstCallOf([{ toolName: 'toString' }], offered)).toBe(notOffered('toString'));
+  });
+
+  it('describes the caller with the role the case gives, a member by default', () => {
+    expect(profileFor({ permissions: [], features: [] }).role).toBe('member');
+    expect(profileFor({ role: 'admin', permissions: [], features: [] }).role).toBe('admin');
+  });
+
   it('counts a case toward its expected tools, or toward noPropose', () => {
     expect(caseKeys(tools)).toEqual(['inspect_pipeline', 'propose_pipeline_edit']);
     expect(caseKeys(noPropose)).toEqual([NO_PROPOSE]);
@@ -192,6 +212,24 @@ describe('a live run with a fake model', () => {
     await expect(runLiveEval({ cases, runs: 3, firstToolCall: async () => { throw new Error('ExpiredTokenException'); } })).rejects.toThrow('ExpiredTokenException');
   });
 
+  it('starts no new model call once one has failed', async () => {
+    let started = 0;
+    const run = runLiveEval({
+      cases,
+      runs: 3,
+      concurrency: 2,
+      firstToolCall: async () => {
+        started++;
+        if (started === 1) throw new Error('ThrottlingException');
+        await new Promise((r) => setTimeout(r, 5));
+        return 'list_pipelines';
+      },
+    });
+    await expect(run).rejects.toThrow('ThrottlingException');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(started).toBe(2);
+  });
+
   it('refuses a run count that is not a positive integer', async () => {
     await expect(runLiveEval({ cases, runs: 0, firstToolCall: async () => null })).rejects.toThrow('runs must be a positive integer');
   });
@@ -216,29 +254,70 @@ describe('recording the live result in the fingerprint fixture', () => {
     return file;
   };
 
+  const recorded = { version: 'ask-agent@9', fingerprint: 'a'.repeat(64) };
+
   it('adds liveEval and keeps the version and fingerprint as they are', () => {
-    const file = tempFixture({ version: 'ask-agent@9', fingerprint: 'b'.repeat(64) });
+    const file = tempFixture(recorded);
     writeLiveEval(file, liveEval);
-    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ version: 'ask-agent@9', fingerprint: 'b'.repeat(64), liveEval });
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ ...recorded, liveEval });
     expect(readFileSync(file, 'utf8').endsWith('}\n')).toBe(true);
+    expect(readdirSync(join(file, '..'))).toEqual(['fixture.json']);
   });
 
   it('replaces an earlier liveEval', () => {
-    const file = tempFixture({ version: 'ask-agent@9', fingerprint: 'b'.repeat(64), liveEval: { ...liveEval, accuracy: 0.1 } });
+    const file = tempFixture({ ...recorded, liveEval: { ...liveEval, accuracy: 0.1 } });
     writeLiveEval(file, liveEval);
     expect((JSON.parse(readFileSync(file, 'utf8')) as { liveEval: LiveEval }).liveEval.accuracy).toBe(0.5);
   });
 
   it('never writes a malformed result', () => {
-    const file = tempFixture({ version: 'ask-agent@9', fingerprint: 'b'.repeat(64) });
+    const file = tempFixture(recorded);
     expect(() => writeLiveEval(file, { ...liveEval, accuracy: 1.5 })).toThrow();
     expect(() => writeLiveEval(file, { ...liveEval, fingerprint: 'nope' })).toThrow();
-    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ version: 'ask-agent@9', fingerprint: 'b'.repeat(64) });
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(recorded);
+  });
+
+  it('never writes a result beside a fingerprint it did not run against', () => {
+    const file = tempFixture({ ...recorded, fingerprint: 'b'.repeat(64) });
+    expect(() => writeLiveEval(file, liveEval)).toThrow(EvalSetupError);
+    expect(() => writeLiveEval(tempFixture({ ...recorded, version: 'ask-agent@10' }), liveEval)).toThrow(EvalSetupError);
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ ...recorded, fingerprint: 'b'.repeat(64) });
+  });
+
+  it('a write that cannot finish leaves the fixture as it was', () => {
+    const file = tempFixture(recorded);
+    // The sibling the new content is staged in cannot be written.
+    mkdirSync(`${file}.${process.pid}.tmp`);
+    expect(() => writeLiveEval(file, liveEval)).toThrow();
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(recorded);
   });
 
   it('the shape the fingerprint suite checks refuses an unknown key', () => {
     expect(liveEvalSchema.safeParse(liveEval).success).toBe(true);
     expect(liveEvalSchema.safeParse({ ...liveEval, extra: 1 }).success).toBe(false);
+  });
+
+  it('the recorded result must add up: totals, accuracies, failures and runs agree', () => {
+    const wrong = (patch: Partial<LiveEval>): boolean => liveEvalSchema.safeParse({ ...liveEval, ...patch }).success;
+    expect(wrong({ passed: 3 })).toBe(false);
+    expect(wrong({ accuracy: 1 })).toBe(false);
+    expect(wrong({ failures: [] })).toBe(false);
+    expect(wrong({ failures: [{ question: 'q', expected: ['noPropose (no propose_* call)'], got: ['propose_pipeline'] }] })).toBe(false);
+    expect(wrong({ perTool: { list_pipelines: { cases: 1, passed: 2, accuracy: 1 } } })).toBe(false);
+    expect(wrong({ perTool: { list_pipelines: { cases: 2, passed: 1, accuracy: 1 } } })).toBe(false);
+  });
+});
+
+describe('the tools a live call sends', () => {
+  it('are what a real turn sends, less execute: one step never runs a tool', () => {
+    const execute = async (): Promise<string> => 'ran';
+    const sent = modelVisibleTools({ a: { description: 'd', inputSchema: 's', execute, providerOptions: { x: 1 }, strict: true } } as never);
+    expect(sent).toEqual({ a: { description: 'd', inputSchema: 's', providerOptions: { x: 1 }, strict: true } });
+  });
+
+  it('is every tool the real builder offers the caller', () => {
+    const deps = evalDeps(profileFor(ASK_TOOL_EVAL_CASES[0]!.caller));
+    expect(Object.keys(modelVisibleTools(buildAgentTools(deps)))).toEqual(Object.keys(buildAgentTools(deps)));
   });
 });
 
@@ -272,7 +351,8 @@ describe('the live runner preflight', () => {
   it('fingerprints the same tool surface as the CI pin', () => {
     const harness = buildAgentTools(harnessDeps(recordingClients([], () => async () => ({})), EVERY_GRANT) as never) as unknown as Record<string, unknown>;
     const live = buildAgentTools(evalDeps(EVERY_GRANT)) as unknown as Record<string, unknown>;
-    expect(promptFingerprint({ system: AGENT_SYSTEM, callerProfileBlock, tools: live })).toBe(promptFingerprint({ system: AGENT_SYSTEM, callerProfileBlock, tools: harness }));
+    const sources = { system: AGENT_SYSTEM, callerProfileBlock, unmetRequirement };
+    expect(promptFingerprint({ ...sources, tools: live })).toBe(promptFingerprint({ ...sources, tools: harness }));
     expect(FINGERPRINT_FIXTURE.pathname.endsWith('/test/fixtures/agent-prompt-fingerprint.json')).toBe(true);
   });
 });

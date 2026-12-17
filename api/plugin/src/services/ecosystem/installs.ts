@@ -452,7 +452,7 @@ export async function updateInstall(
   caller: Caller,
   id: string,
   body: Record<string, unknown>,
-  /** The request headers, for the Ask-proposer claim (as {@link requestInstallChange}). */
+  /** The request's header bag, for the Ask proposer the route's `proposable` gate verified (as {@link requestInstallChange}). */
   headers?: IncomingHttpHeaders,
 ) {
   need(caller, 'plugins:install');
@@ -463,7 +463,7 @@ export async function updateInstall(
       `Moving ${plan.ref} across a major or breaking version needs an approver (plugin_installs:manage) in your organization; request the change instead.`,
       { requestable: true });
   }
-  await applyInstallChange(caller, row, { versionPolicy: plan.versionPolicy, version: plan.target.version }, plan.ref, withProposalProvenance(headers ?? {}));
+  await applyInstallChange(caller, row, { versionPolicy: plan.versionPolicy, version: plan.target.version }, plan.ref, withProposalProvenance(headers));
   return { install: installView((await standing(caller, plan.listing)).state, caller.orgId), needsApproval: needsApproval(caller, plan.policy, plan.publisher.tier) };
 }
 
@@ -484,11 +484,10 @@ export async function requestInstallChange(
   id: string,
   body: Record<string, unknown>,
   /**
-   * The request headers, for the Ask-proposer claim. Threaded in rather than
-   * read here because the audit is written in this service while the header
-   * only exists at the route — and the approver who decides this row (N11,
-   * `plugin_installs:manage`) is the reader who needs to know an assistant
-   * drafted it.
+   * The request's header bag: what the route's `proposable` gate verified is
+   * keyed by it, and this service writes the audit row. The approver who
+   * decides this row (N11, `plugin_installs:manage`) is the reader who needs to
+   * know an assistant drafted it.
    */
   headers?: IncomingHttpHeaders,
 ) {
@@ -513,7 +512,7 @@ export async function requestInstallChange(
     affectedOrgId: caller.orgId,
     targetType: 'plugin-install',
     targetId: row.id,
-    details: withProposalProvenance(headers ?? {}, {
+    details: withProposalProvenance(headers, {
       listing: plan.ref, from: { versionPolicy: row.versionPolicy, version: row.pinnedVersion }, to: { versionPolicy: plan.versionPolicy, version: plan.target.version },
     }),
   });

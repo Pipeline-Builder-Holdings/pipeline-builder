@@ -67,6 +67,7 @@ import { orgSettingRequests, type OrgSettingSurface } from '@pipeline-builder/ap
 import { buildReportDefinitionPatch, buildReportDefinitionRequest, readReportEditState } from '@pipeline-builder/api-core/report-catalog';
 import api from '@/lib/api';
 import { isConcurrencyConflict } from '@/lib/api/concurrency';
+import { ApiError } from '@/lib/api/errors';
 import type { ProposedByOptions } from '@/lib/api/util';
 import { invalidate } from '@/lib/api-cache';
 import { REPORTS_STAKEHOLDER_HREF, reportDefinitionHref, reportIdParam } from '@/lib/report-links';
@@ -176,7 +177,7 @@ async function readLiveState(p: Proposal, id: string): Promise<Row | null> {
     case 'install-change-request': {
       const installs = (await api.listPluginInstalls()).data?.installs ?? [];
       const live = installs.find((i) => i.id === id);
-      if (!live) throw new Error('That install no longer exists, so nothing was requested.');
+      if (!live) throw new Error(`That install no longer exists, so nothing was ${installCommitMode(p) === 'apply' ? 'applied' : 'requested'}.`);
       // Normalized into the field names the change-request body uses, which are
       // the names the diff compared — `pinnedVersion` is the install's baseline.
       return { version: live.pinnedVersion, versionPolicy: live.versionPolicy };
@@ -269,6 +270,16 @@ async function applyPayload(p: Proposal, id: string, payload: Row, by: ProposedB
   }
 }
 
+/** The stored definition, or undefined when it is gone (the service's 404). */
+async function readReportDefinition(id: string): Promise<unknown> {
+  try {
+    return (await api.getReportDefinition(id)).data?.definition;
+  } catch (err) {
+    if (err instanceof ApiError && err.statusCode === 404) return undefined;
+    throw err;
+  }
+}
+
 /**
  * Apply a report change.
  *
@@ -291,7 +302,7 @@ async function commitReportEdit(p: Proposal, by: ProposedByOptions): Promise<Com
   if (!p.id) throw incomplete('missing id');
   const id = p.id;
 
-  const live = readReportEditState((await api.getReportDefinition(id)).data?.definition);
+  const live = readReportEditState(await readReportDefinition(id));
   if (!live) throw new Error('That report no longer exists, so nothing was applied.');
   const moved = Object.keys(buildReportDefinitionPatch(live, sides.current));
   const movedRows = diff.rows.filter((r) => moved.includes(r.field)).map((r) => r.label ?? r.field);

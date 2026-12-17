@@ -49,6 +49,8 @@ import {
   buildReportDefinitionPatch, readReportDefinitionDraft, readReportEditState, reportEditPermissions,
   type ReportDefinitionDraft, type ReportDefinitionPatchRequest, type ReportEditState,
 } from '@pipeline-builder/api-core/report-catalog';
+import type { COMPLIANCE_EXEMPTION_LIMITS } from '@pipeline-builder/api-core';
+import { INSTALL_CHANGE_NOTE_MAX } from '@pipeline-builder/api-core/wire-vocabulary';
 import { FileText, GitBranch, LayoutTemplate, Package, PackageCheck, Settings, ShieldCheck } from 'lucide-react';
 import type { Permission } from '@pipeline-builder/api-core/permissions';
 import type { LucideIcon } from 'lucide-react';
@@ -354,21 +356,47 @@ export function isDiffProposal(p: Proposal): boolean {
 export const ASK_AGENT_PROVENANCE_NOTE =
   `Drafted by the Ask agent (${ASK_AGENT_PROPOSER}) and filed after review by the requester.`;
 
-/** Which free-text field on a kind carries the provenance sentence to approvers. */
-const PROVENANCE_FIELD: Partial<Record<ProposalKind, string>> = {
-  'install-change-request': 'note',
-  'compliance-exemption-request': 'reason',
+/**
+ * The exemption route's bound on `reason`. api-core exports it only from the
+ * server barrel, which must not reach the client bundle, so it is restated here
+ * and typed as api-core's literal: a change to that limit fails the typecheck.
+ */
+const EXEMPTION_REASON_MAX: (typeof COMPLIANCE_EXEMPTION_LIMITS)['reason'] = 2000;
+
+/**
+ * Which free-text field on a kind carries the provenance sentence to approvers,
+ * and the most characters its route accepts in that field.
+ */
+const PROVENANCE_FIELD: Partial<Record<ProposalKind, { field: string; max: number }>> = {
+  'install-change-request': { field: 'note', max: INSTALL_CHANGE_NOTE_MAX },
+  'compliance-exemption-request': { field: 'reason', max: EXEMPTION_REASON_MAX },
 };
 
-/** Fold the provenance sentence into a field the route already delivers to approvers. */
+const PROVENANCE_SEPARATOR = '\n\n';
+
+/**
+ * Fold the provenance sentence into a field the route already delivers to
+ * approvers. The drafted text is shortened (ending in "…") when the two would
+ * pass the route's limit, so Apply is not refused for the sentence it added;
+ * the diff shows the folded value, so what is reviewed is what is filed.
+ */
 function withProvenance(kind: ProposalKind, proposed: Record<string, unknown> | undefined, changed: string[] | undefined) {
-  const field = PROVENANCE_FIELD[kind];
-  if (!field) return { proposed, changed };
+  const spec = PROVENANCE_FIELD[kind];
+  if (!spec) return { proposed, changed };
+  const { field, max } = spec;
   const existing = typeof proposed?.[field] === 'string' ? String(proposed[field]).trim() : '';
+  const room = max - ASK_AGENT_PROVENANCE_NOTE.length - PROVENANCE_SEPARATOR.length;
+  const kept = existing.length > room ? `${dropLoneHighSurrogate(existing.slice(0, room - 1)).trimEnd()}…` : existing;
   return {
-    proposed: { ...proposed, [field]: existing ? `${existing}\n\n${ASK_AGENT_PROVENANCE_NOTE}` : ASK_AGENT_PROVENANCE_NOTE },
+    proposed: { ...proposed, [field]: kept ? `${kept}${PROVENANCE_SEPARATOR}${ASK_AGENT_PROVENANCE_NOTE}` : ASK_AGENT_PROVENANCE_NOTE },
     changed: changed?.includes(field) ? changed : [...(changed ?? []), field],
   };
+}
+
+/** `s` without a trailing half of a surrogate pair (a cut through an emoji). */
+function dropLoneHighSurrogate(s: string): string {
+  const last = s.charCodeAt(s.length - 1);
+  return last >= 0xd800 && last <= 0xdbff ? s.slice(0, -1) : s;
 }
 
 /**
@@ -542,15 +570,15 @@ export function proposalReady(p: Proposal): boolean {
     case 'report':
       return reportDraft(p) !== null;
     default: {
-      const rows = proposalDiff(p).rows;
-      if (!rows.some((r) => !r.redaction)) return false;
+      const diff = proposalDiff(p);
+      if (!diff.rows.some((r) => !r.redaction)) return false;
       if (p.kind === 'compliance-exemption-request') {
         const q = p.request ?? {};
         return !!(q.ruleId && q.entityType && q.entityId && q.reason);
       }
       if (p.kind === 'install-change-request' && installCommitMode(p) === null) return false;
       // Everything the patch would send must be a change the draft declared.
-      if (p.kind === 'report-edit' && proposalDiff(p).refused.length > 0) return false;
+      if (p.kind === 'report-edit' && diff.refused.length > 0) return false;
       // org-settings needs no extra check: a row exists only for a change the
       // shared allowlist produced, and every spec names a surface this app serves.
       return !!p.id;

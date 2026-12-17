@@ -160,6 +160,21 @@ describe('what the next turn sends back', () => {
     expect(history[1]!.content).not.toContain('cdk-synth');
   });
 
+  it('a draft\'s proposal token stays with its card: never stored with the transcript, never sent back as history', async () => {
+    askAgentStream.mockReturnValueOnce(gen([{ type: 'proposal', data: PIPELINE, draftId: DRAFT_1, proposalToken: TEST_PROPOSAL_TOKEN }, { type: 'done' }]));
+    await renderReady();
+    ask('a pipeline for shop');
+    await screen.findByRole('button', { name: /Create pipeline/i });
+    askAgentStream.mockReturnValueOnce(gen([{ type: 'token', data: 'ok' }, { type: 'done' }]));
+    ask('and now?');
+    await waitFor(() => expect(askAgentStream).toHaveBeenCalledTimes(2));
+    await screen.findByText('ok');
+    const stored = Object.keys(window.sessionStorage).map((k) => window.sessionStorage.getItem(k) ?? '').join('\n');
+    expect(stored).toContain('a pipeline for shop');
+    expect(stored).not.toContain(TEST_PROPOSAL_TOKEN);
+    expect(JSON.stringify(historyOf(1))).not.toContain(TEST_PROPOSAL_TOKEN);
+  });
+
   it('a stopped answer goes back without the "(stopped)" marker', async () => {
     let release: () => void = () => {};
     const gate = new Promise<void>((r) => { release = r; });

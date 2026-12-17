@@ -650,6 +650,19 @@ describe('AskPanel remediation proposals', () => {
     await screen.findByText('Applied — open installs');
   });
 
+  it('an ungated install that was removed since the draft says nothing was applied, not "requested"', async () => {
+    propose(INSTALL_DIRECT);
+    listPluginInstalls.mockResolvedValue({ success: true, data: { installs: [] } });
+
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    ask('upgrade the scanner');
+
+    await waitFor(() => expect(screen.getByRole('button', { name: /Apply change/i })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: /Apply change/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('That install no longer exists, so nothing was applied.');
+    expect(updatePluginInstall).not.toHaveBeenCalled();
+  });
+
   it('refuses an install draft whose commit target is neither install route', async () => {
     propose({ ...INSTALL_CHANGE, commit: { service: 'plugin', method: 'DELETE', path: '/plugins/installs/:id', permission: 'plugins:install' } });
     listPluginInstalls.mockResolvedValue({ success: true, data: { installs: [{ id: 'i1', pinnedVersion: '1.0.0', versionPolicy: 'pinned' }] } });

@@ -397,7 +397,7 @@ Selecting a report or a run updates the URL, and Back and Forward move between t
 
 `explain_report_run` (needs `reports:read` and the add-on) tells you what one run of a report said, section by section: the headline number, its change on the previous period, whether the sample was small or too small to rate, and which sections were locked or failed. Name the report, and a run if you want one other than the default:
 
-- **The default run** is the newest published run that no newer version replaced. If the report has no published run yet, Ask says so and links the newest run instead.
+- **The default run** is the newest published run that no newer published version replaced. A version regenerated since and still awaiting review does not displace it; Ask names it and links it. If the report has no published run yet, Ask says so and links the newest run instead.
 - **A named run** is given by its id (from `list_reports`) or its period label, such as `2026-W37`. It must be one of that report's runs; a run of another report is refused.
 - **An unpublished or superseded run** is labelled as such. A superseded run comes with a link to the newer version. A failed or still-composing run has no sections, and Ask says so without quoting the failure.
 

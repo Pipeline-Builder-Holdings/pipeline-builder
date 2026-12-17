@@ -347,7 +347,7 @@ describe('stakeholder report routes', () => {
       expect(store.updateDefinition).not.toHaveBeenCalled();
       store.updateDefinition.mockResolvedValue(definition());
       await call('/definitions/:id', 'put', { params: { id: 'def-1' }, body: { aiProvider: null } });
-      expect(store.updateDefinition).toHaveBeenCalledWith('acme', 'def-1', expect.objectContaining({ aiProvider: null }), 'user-lead', { expectedUpdatedAt: undefined });
+      expect(store.updateDefinition).toHaveBeenCalledWith('acme', 'def-1', expect.objectContaining({ aiProvider: null }), 'user-lead', { expectedUpdatedAt: NOW });
     });
 
     it('falls back to the template’s own section list, from the report catalog', async () => {
@@ -733,11 +733,34 @@ describe('stakeholder report routes', () => {
         expect(audit().details.fields).toEqual(['name']);
       });
 
-      it('without a token, last write wins as before', async () => {
+      it('without a token, the write is pinned to the definition the permission checks read', async () => {
         store.requireDefinition.mockResolvedValue(definition());
         store.updateDefinition.mockResolvedValue(definition({ name: 'Renamed' }));
         await call('/definitions/:id', 'put', { params: { id: 'def-1' }, body: { name: 'Renamed' } });
-        expect(store.updateDefinition.mock.calls[0]![4]).toEqual({ expectedUpdatedAt: undefined });
+        expect(store.updateDefinition.mock.calls[0]![4]).toEqual({ expectedUpdatedAt: NOW });
+      });
+
+      it('without a token, a change between the read and the write is a 412 that writes nothing', async () => {
+        // A member without reports:publish changes recipients while autoSend is off; an
+        // admin turns autoSend on in between. The recipients must not land on a report that
+        // now sends itself, so the store refuses any write not pinned to the row it read.
+        const { ConcurrencyConflictError } = jest.requireActual('@pipeline-builder/api-core') as typeof import('@pipeline-builder/api-core');
+        const written: unknown[] = [];
+        store.requireDefinition.mockResolvedValue(definition({ autoSend: false }));
+        store.getRecipients.mockResolvedValue([recipient()]);
+        store.updateDefinition.mockImplementation(async (_org: unknown, _id: unknown, patch: unknown, _by: unknown, options: any) => {
+          if (options?.expectedUpdatedAt !== undefined) {
+            throw new ConcurrencyConflictError(undefined, { currentUpdatedAt: '2026-09-21T12:00:05.000Z' });
+          }
+          written.push(patch);
+          return definition({ autoSend: true });
+        });
+        const err = await call('/definitions/:id', 'put', {
+          params: { id: 'def-1' }, body: { recipients: ['rec-1'] },
+        }).catch((e: unknown) => e);
+        expect(err).toMatchObject({ statusCode: 412, code: 'PRECONDITION_FAILED' });
+        expect(written).toEqual([]);
+        expect(mockRecordAudit).not.toHaveBeenCalled();
       });
 
       it('a stale token is the store\'s 412 PRECONDITION_FAILED, and nothing is audited', async () => {
@@ -746,6 +769,25 @@ describe('stakeholder report routes', () => {
         store.updateDefinition.mockRejectedValue(new ConcurrencyConflictError(undefined, { expectedUpdatedAt: TOKEN, currentUpdatedAt: '2026-09-21T12:00:05.000Z' }));
         const err = await call('/definitions/:id', 'put', { params: { id: 'def-1' }, body: { name: 'Renamed', expectedUpdatedAt: TOKEN } }).catch((e: unknown) => e);
         expect(err).toMatchObject({ statusCode: 412, code: 'PRECONDITION_FAILED' });
+        expect(mockRecordAudit).not.toHaveBeenCalled();
+      });
+
+      it('a token the definition already moved past is a 412 before the body is checked against it', async () => {
+        // The draft names a recipient removed since it was made. The definition changed,
+        // so the answer is "reload", not a 400 about a recipient the reload would not offer.
+        store.requireDefinition.mockResolvedValue(definition({ updatedAt: new Date('2026-09-21T12:00:05.000Z') }));
+        store.getRecipients.mockResolvedValue([]);
+        const err = await call('/definitions/:id', 'put', {
+          params: { id: 'def-1' }, body: { recipients: ['rcp-gone'], expectedUpdatedAt: TOKEN },
+        }).catch((e: unknown) => e);
+        expect(err).toMatchObject({
+          statusCode: 412,
+          code: 'PRECONDITION_FAILED',
+          details: { expectedUpdatedAt: TOKEN, currentUpdatedAt: '2026-09-21T12:00:05.000Z' },
+        });
+        expect(mockSendBadRequest).not.toHaveBeenCalled();
+        expect(store.getRecipients).not.toHaveBeenCalled();
+        expect(store.updateDefinition).not.toHaveBeenCalled();
         expect(mockRecordAudit).not.toHaveBeenCalled();
       });
 

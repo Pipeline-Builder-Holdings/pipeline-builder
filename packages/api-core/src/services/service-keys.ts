@@ -194,6 +194,18 @@ interface LoadedBundle {
 
 let bundle: LoadedBundle | undefined;
 
+/**
+ * Separates a service kid from a purpose in a PURPOSE-BOUND kid
+ * (`<service kid>.<purpose>`). An RFC 7638 thumbprint is base64url, which never
+ * contains it, and no service-kid lookup here answers for a kid that does.
+ */
+const PURPOSE_KID_SEPARATOR = '.';
+
+/** Whether `kid` is purpose-bound rather than a service token's own kid. */
+function isPurposeKid(kid: string): boolean {
+  return kid.includes(PURPOSE_KID_SEPARATOR);
+}
+
 function parseBundle(raw: string, file: string): Map<string, { serviceName: string; key: KeyObject }> {
   let document: unknown;
   try {
@@ -289,15 +301,17 @@ function verificationKeys(): Map<string, { serviceName: string; key: KeyObject }
 }
 
 /**
- * The published verification key `kid` names, with the service it belongs to —
- * the lookup {@link verifyServiceJwt} starts from, shared with the Ask proposal
- * verifier so both read one bundle the same way. `undefined` when no service
- * publishes `kid`.
+ * The verification key behind a token signed by {@link signPurposeJwt} for
+ * `purpose`: the service key its kid derives from, with the service it belongs
+ * to. `undefined` when `kid` is not a `purpose` kid or names no published key.
  *
  * @throws {ServiceKeyError} no verification bundle could be read at all.
  */
-export function serviceVerificationKey(kid: string): { serviceName: string; key: KeyObject } | undefined {
-  return verificationKeys().get(kid);
+export function purposeVerificationKey(kid: string, purpose: string): { serviceName: string; key: KeyObject } | undefined {
+  const suffix = `${PURPOSE_KID_SEPARATOR}${purpose}`;
+  if (!kid.endsWith(suffix)) return undefined;
+  const base = kid.slice(0, -suffix.length);
+  return isPurposeKid(base) ? undefined : verificationKeys().get(base);
 }
 
 /**
@@ -310,6 +324,7 @@ export function serviceVerificationKey(kid: string): { serviceName: string; key:
  * service principal with a retryable 503 rather than a 401.
  */
 export function isServiceKid(kid: string): boolean {
+  if (isPurposeKid(kid)) return false;
   try {
     return verificationKeys().has(kid);
   } catch {
@@ -352,6 +367,9 @@ function requirePinsInProduction(op: 'sign' | 'verify', options: { issuer?: stri
   }
 }
 
+/** What {@link signServiceJwt} and {@link signPurposeJwt} sign with. */
+interface ServiceJwtSignOptions { serviceName: string; expiresInSeconds: number; issuer?: string; audience?: string }
+
 /**
  * Sign `claims` as this service's internal token: ES256, `kid` = the signer's
  * thumbprint, `sub` = `service:<serviceName>`. `iat`/`exp` and the optional
@@ -364,10 +382,36 @@ function requirePinsInProduction(op: 'sign' | 'verify', options: { issuer?: stri
  */
 export function signServiceJwt(
   claims: Record<string, unknown>,
-  options: { serviceName: string; expiresInSeconds: number; issuer?: string; audience?: string },
+  options: ServiceJwtSignOptions,
 ): string {
+  return signWithServiceKey(claims, options);
+}
+
+/**
+ * Sign `claims` with this service's key, exactly as {@link signServiceJwt}
+ * does, but under the PURPOSE-BOUND kid `<service kid>.<purpose>`.
+ *
+ * For a token that is evidence rather than a credential and that reaches
+ * browsers (the Ask proposal token). Its kid is no service kid, so every bearer
+ * chain routes it away from the service chain and refuses it, and a stale or
+ * forged copy never moves `service_token_verify_total`, which the critical
+ * cross-service-forgery alert reads. It is verified only through
+ * {@link purposeVerificationKey} with the same `purpose`.
+ */
+export function signPurposeJwt(
+  claims: Record<string, unknown>,
+  options: ServiceJwtSignOptions & { purpose: string },
+): string {
+  if (!options.purpose || options.purpose.includes(PURPOSE_KID_SEPARATOR)) {
+    throw new ServiceKeyError(`Invalid token purpose '${options.purpose}'`);
+  }
+  return signWithServiceKey(claims, options, options.purpose);
+}
+
+function signWithServiceKey(claims: Record<string, unknown>, options: ServiceJwtSignOptions, purpose?: string): string {
   requirePinsInProduction('sign', options);
   const key = signingKeyFor(options.serviceName);
+  const kid = purpose ? `${key.kid}${PURPOSE_KID_SEPARATOR}${purpose}` : key.kid;
   const now = Math.floor(Date.now() / 1000);
   const body = {
     ...claims,
@@ -377,7 +421,7 @@ export function signServiceJwt(
     ...(options.issuer ? { iss: options.issuer } : {}),
     ...(options.audience ? { aud: options.audience } : {}),
   };
-  const signingInput = encodeJwsSigningInput(key.kid, body);
+  const signingInput = encodeJwsSigningInput(kid, body);
   const signature = crypto.sign('sha256', Buffer.from(signingInput, 'utf-8'), {
     key: key.privateKey,
     dsaEncoding: 'ieee-p1363',
@@ -473,7 +517,11 @@ export function verifyServiceJwt<T = Record<string, unknown>>(
   options: ServiceJwtVerifyOptions,
 ): T {
   requirePinsInProduction('verify', options);
-  const entry = serviceVerificationKey(options.kid);
+  // A purpose-bound token is evidence signed with a service key, never a service
+  // token: refused before the lookup, and not counted, because anyone can put
+  // a stale one on the wire and the counter drives the cross-service-forgery alert.
+  if (isPurposeKid(options.kid)) throw new jwt.JsonWebTokenError('A purpose-bound token is not a service token');
+  const entry = verificationKeys().get(options.kid);
   // EVERY emission of this counter carries the same label KEYS: the Prometheus
   // counter is registered with the keys of its first emission, and an
   // increment with a different set throws (swallowed by `emitCounter`).

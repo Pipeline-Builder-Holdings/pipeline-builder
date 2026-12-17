@@ -17,16 +17,18 @@
  * `routes` is a list (`'PUT /pipelines/:id'`) because one org-settings Apply
  * writes up to three surfaces with one token; every other kind signs exactly one.
  *
- * THE KEY. ask-agent's own ES256 service key, through `signServiceJwt`, and the
- * public bundle every service already mounts. No new secret: the `kid` binds the
- * signer, and `sub` is forced to `service:ask-agent`, so the user is `uid`. The
- * token has no `principalType` and no `token_use`, so every bearer chain refuses
- * it (401): it is evidence about a draft, never a credential.
+ * THE KEY. ask-agent's own ES256 service key and the public bundle every
+ * service already mounts, so no new secret, but under the PURPOSE-BOUND kid
+ * `<ask-agent kid>.ask-proposal` (`signPurposeJwt`), never ask-agent's service
+ * kid. `sub` is forced to `service:ask-agent`, so the user is `uid`.
  *
- * WHY NOT `verifyServiceJwt`. That function counts every failure in
- * `service_token_verify_total`, which the critical `ServiceTokenVerifyFailing`
- * alert reads as cross-service forgery. A user applying an hour-old draft is not
- * that, so this verifier shares the key LOOKUP and nothing else, and counts only
+ * NOT A CREDENTIAL, AND NOT A SERVICE TOKEN. The token reaches the browser, so
+ * anyone can replay a stale one or hand-craft one. Its kid is no service kid, so
+ * every bearer chain sends it down the user chain, which refuses it (401), and
+ * it never reaches `verifyServiceJwt` or `service_token_verify_total`, the
+ * counter the critical `ServiceTokenVerifyFailing` alert reads as cross-service
+ * forgery. This verifier resolves only the purpose kid, refuses a proposal under
+ * ask-agent's real service kid, and counts only
  * `ask_provenance_refused_total{method,reason}` (at the `proposable` gate).
  *
  * REUSABLE within its lifetime: an org-settings Apply sends it up to three times,
@@ -35,7 +37,7 @@
  */
 
 import jwt from 'jsonwebtoken';
-import { SERVICE_SUBJECT_PREFIX, SERVICE_TOKEN_ALGORITHM, serviceVerificationKey, signServiceJwt } from './service-keys.js';
+import { SERVICE_SUBJECT_PREFIX, SERVICE_TOKEN_ALGORITHM, purposeVerificationKey, signPurposeJwt } from './service-keys.js';
 import { issuerAudienceOptions } from '../middleware/jwt-verify.js';
 import { AI_DRAFT_ID_TTL_MS } from '../types/ai-catalog.js';
 import {
@@ -51,6 +53,9 @@ export const ASK_PROPOSAL_TOKEN_TYPE = 'ask_proposal';
 
 /** The one service whose key may sign a proposal token. */
 export const ASK_PROPOSAL_SIGNER = 'ask-agent';
+
+/** The kid purpose a proposal token is signed under (`<ask-agent kid>.ask-proposal`). */
+const ASK_PROPOSAL_KID_PURPOSE = 'ask-proposal';
 
 /**
  * How long a proposal token lives: exactly as long as the draft id it carries,
@@ -81,7 +86,7 @@ export interface AskProposalGrant {
  * - `missing`          the proposer header without a token
  * - `malformed`        not a proposal token (bad shape or claims), or a token with no proposer header
  * - `expired`          a genuine token past its lifetime
- * - `bad_signature`    no published key verifies it
+ * - `bad_signature`    no published proposal key verifies it
  * - `wrong_signer`     verified, but by a key that is not ask-agent's
  * - `mismatch`         genuine, but for another user, org, route, kind or entity
  * - `keys_unavailable` the key bundle could not be read (answered 503, retryable)
@@ -117,7 +122,7 @@ export type AskProposalVerdict =
  * that does not hold ask-agent's key — only ask-agent can mint one.
  */
 export function signAskProposalToken(grant: AskProposalGrant): string {
-  return signServiceJwt(
+  return signPurposeJwt(
     {
       type: ASK_PROPOSAL_TOKEN_TYPE,
       kind: grant.kind,
@@ -127,7 +132,7 @@ export function signAskProposalToken(grant: AskProposalGrant): string {
       ...(grant.entityId !== undefined ? { entityId: grant.entityId } : {}),
       draftId: grant.draftId,
     },
-    { serviceName: ASK_PROPOSAL_SIGNER, expiresInSeconds: Math.floor(ASK_PROPOSAL_TTL_MS / 1000), ...issuerAudienceOptions() },
+    { serviceName: ASK_PROPOSAL_SIGNER, purpose: ASK_PROPOSAL_KID_PURPOSE, expiresInSeconds: Math.floor(ASK_PROPOSAL_TTL_MS / 1000), ...issuerAudienceOptions() },
   );
 }
 
@@ -147,7 +152,7 @@ function grantOf(payload: Record<string, unknown>): AskProposalGrant | undefined
  * Verify a proposal token against the request applying it. Synchronous, never
  * throws, and emits no metric: the caller (`proposable`) counts the refusal.
  *
- * Checks, in order: the header names a published key (`kid`), the signature and
+ * Checks, in order: the header names a published proposal key (`kid`), the signature and
  * `exp` (with the issuer/audience pins), that the key is ask-agent's and `sub`
  * agrees, that the claims are a proposal's, and then the bindings — the request's
  * `METHOD route` is one of the token's routes AND a row of its kind's commit
@@ -158,16 +163,18 @@ export function verifyAskProposalToken(token: string, request: AskProposalReques
   const header = decodeJwtHeader(token);
   if (header?.alg !== SERVICE_TOKEN_ALGORITHM || !nonEmpty(header.kid)) return { ok: false, reason: 'malformed' };
 
-  let entry: ReturnType<typeof serviceVerificationKey>;
+  let entry: ReturnType<typeof purposeVerificationKey>;
   let pins: ReturnType<typeof issuerAudienceOptions>;
   try {
     pins = issuerAudienceOptions();
-    entry = serviceVerificationKey(header.kid);
+    entry = purposeVerificationKey(header.kid, ASK_PROPOSAL_KID_PURPOSE);
   } catch {
     // No bundle to verify against, or a production process without its pins:
     // the token's validity is UNKNOWN, which is not the user's fault.
     return { ok: false, reason: 'keys_unavailable' };
   }
+  // No published PROPOSAL key: an unknown kid, or a service kid (ask-agent's own
+  // included: a proposal is never signed under it).
   if (!entry) return { ok: false, reason: 'bad_signature' };
 
   let payload: Record<string, unknown>;

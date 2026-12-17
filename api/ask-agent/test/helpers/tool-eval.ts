@@ -12,14 +12,18 @@
  * (`firstToolCall`), so the scoring and the fixture writing are tested without one.
  */
 
-import { readFileSync, writeFileSync } from 'node:fs';
-import { askTool, isAskToolName, type AskPageContext, type AskPageContextBody, type AskToolName, type FeatureFlag, type Permission } from '@pipeline-builder/api-core';
+import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import type { ToolSet } from '@pipeline-builder/ai-core';
+import { askTool, isAskToolName, type AskPageContext, type AskPageContextBody, type AskToolName, type FeatureFlag, type OrgRole, type Permission } from '@pipeline-builder/api-core';
 import { z } from 'zod';
 
 import type { AgentToolDeps, CallerProfile } from '../../src/services/tool-deps.js';
 
 /** Who asks: what the verified session would carry. */
 export interface EvalCaller {
+  /** The caller's role in the organization (default: member). */
+  readonly role?: OrgRole;
   readonly permissions: readonly Permission[];
   readonly features: readonly FeatureFlag[];
   /** The instance runs the billing service (default: on). */
@@ -29,7 +33,7 @@ export interface EvalCaller {
 /**
  * What a right answer does with its FIRST tool call:
  *  - `tools`: calls one of these (each must be offered to the caller);
- *  - `noPropose`: calls no `propose_*` tool (a read, a docs lookup or no tool at all are all fine).
+ *  - `noPropose`: calls no `propose_*` tool (an offered read, a docs lookup or no tool at all are all fine).
  */
 export type EvalExpect =
   | { readonly tools: readonly [AskToolName, ...AskToolName[]] }
@@ -54,7 +58,7 @@ export const NO_PROPOSE = 'noPropose';
 /** The caller profile a case describes: a member of a pro org, every optional service on unless said. */
 export function profileFor(caller: EvalCaller): CallerProfile {
   return {
-    role: 'member',
+    role: caller.role ?? 'member',
     tier: 'pro',
     features: [...caller.features],
     permissions: [...caller.permissions],
@@ -71,13 +75,39 @@ export function contextFor(c: ToolEvalCase): AskPageContextBody | undefined {
   return c.entityId ? { page: c.page, entityId: c.entityId } : { page: c.page };
 }
 
+/** How a first call to a tool the caller was NOT offered is recorded (it is never right). */
+export const notOffered = (name: string): string => `not offered: ${name}`;
+
+/**
+ * The first tool call of a model step, or null for none. A call naming a tool
+ * that was not offered (the model invented it, or named one the caller is
+ * not offered) is recorded with {@link notOffered}, so it is never scored right.
+ */
+export function firstCallOf(toolCalls: ReadonlyArray<{ toolName: string }> | undefined, offered: Readonly<Record<string, unknown>>): string | null {
+  const name = toolCalls?.[0]?.toolName;
+  if (name === undefined) return null;
+  return Object.hasOwn(offered, name) ? name : notOffered(name);
+}
+
+/** The tools a live call sends: what a real turn sends, less `execute` (one step never runs a tool). */
+export function modelVisibleTools(tools: ToolSet): ToolSet {
+  return Object.fromEntries(Object.entries(tools).map(([name, t]) => {
+    const { execute: _execute, ...visible } = t as Record<string, unknown>;
+    return [name, visible];
+  })) as ToolSet;
+}
+
 /** Whether `name` is a propose tool in the catalog. */
 export const isProposeTool = (name: string): boolean => askTool(name)?.role === 'propose';
 
-/** Whether a first tool call (`null`: the model called none) is right for the case. */
+/**
+ * Whether a first tool call (`null`: the model called none) is right for the
+ * case. A call to anything but an offered catalog tool ({@link firstCallOf})
+ * is wrong for every case.
+ */
 export function scoreFirstCall(c: ToolEvalCase, called: string | null): boolean {
   if ('tools' in c.expect) return called !== null && (c.expect.tools as readonly string[]).includes(called);
-  return called === null || !isProposeTool(called);
+  return called === null || (isAskToolName(called) && !isProposeTool(called));
 }
 
 /** The per-tool keys a case counts toward: its expected tools, or {@link NO_PROPOSE}. */
@@ -90,9 +120,12 @@ const expectedOf = (c: ToolEvalCase): string[] => ('tools' in c.expect ? [...c.e
 
 const tally = z.object({ cases: z.number().int().min(0), passed: z.number().int().min(0), accuracy: z.number().min(0).max(1) }).strict();
 
+const ratio = (passed: number, cases: number): number => (cases === 0 ? 0 : Math.round((passed / cases) * 10_000) / 10_000);
+
 /**
  * The live result recorded beside the fingerprint (`liveEval`). Accuracy counts
- * a case as passed only when EVERY run's first tool call was right.
+ * a case as passed only when EVERY run's first tool call was right. The numbers
+ * must add up, so a hand-edited result does not pass for a measured one.
  */
 export const liveEvalSchema = z.object({
   version: z.string().regex(/^ask-agent@\d+$/),
@@ -105,7 +138,19 @@ export const liveEvalSchema = z.object({
   accuracy: z.number().min(0).max(1),
   perTool: z.record(z.string().min(1), tally),
   failures: z.array(z.object({ question: z.string(), expected: z.array(z.string()), got: z.array(z.string().nullable()) }).strict()),
-}).strict();
+}).strict().superRefine((r, ctx) => {
+  const wrong = (message: string, path: PropertyKey[]): void => ctx.addIssue({ code: 'custom', message, path });
+  if (r.passed > r.cases) wrong(`passed (${r.passed}) exceeds cases (${r.cases})`, ['passed']);
+  if (r.accuracy !== ratio(r.passed, r.cases)) wrong(`accuracy is not passed / cases (${ratio(r.passed, r.cases)})`, ['accuracy']);
+  if (r.failures.length !== r.cases - r.passed) wrong(`${r.failures.length} failures listed for ${r.cases - r.passed} failed cases`, ['failures']);
+  r.failures.forEach((f, i) => {
+    if (f.got.length !== r.runsPerCase) wrong(`${f.got.length} runs recorded, not ${r.runsPerCase}`, ['failures', i, 'got']);
+  });
+  for (const [key, t] of Object.entries(r.perTool)) {
+    if (t.passed > t.cases) wrong(`passed (${t.passed}) exceeds cases (${t.cases})`, ['perTool', key, 'passed']);
+    if (t.accuracy !== ratio(t.passed, t.cases)) wrong(`accuracy is not passed / cases (${ratio(t.passed, t.cases)})`, ['perTool', key, 'accuracy']);
+  }
+});
 export type LiveEval = z.infer<typeof liveEvalSchema>;
 
 /** What {@link runLiveEval} measures; the runner adds who and what it ran against. */
@@ -114,12 +159,11 @@ export type LiveEvalScore = Pick<LiveEval, 'runsPerCase' | 'cases' | 'passed' | 
 /** The first tool the model called for one run of one case, or null for none. */
 export type FirstToolCall = (c: ToolEvalCase, run: number) => Promise<string | null>;
 
-const ratio = (passed: number, cases: number): number => (cases === 0 ? 0 : Math.round((passed / cases) * 10_000) / 10_000);
-
 /**
  * Run every case `runs` times through `firstToolCall`, `concurrency` calls at a
- * time, and score it. A failed call rejects the whole run: a model or
- * credential error is never scored as a wrong answer.
+ * time, and score it. A failed call rejects the whole run, and no further call
+ * starts: a model, credential, rate-limit or timeout error is never scored as a
+ * wrong answer, and a run that cannot be recorded spends nothing more.
  */
 export async function runLiveEval(opts: {
   cases: readonly ToolEvalCase[];
@@ -134,10 +178,16 @@ export async function runLiveEval(opts: {
   const got: Array<Array<string | null>> = cases.map(() => Array.from({ length: runs }, () => null));
   const remaining = cases.map(() => runs);
   let next = 0;
+  let failed = false;
   const worker = async (): Promise<void> => {
-    while (next < jobs.length) {
+    while (!failed && next < jobs.length) {
       const job = jobs[next++]!;
-      got[job.i]![job.run] = await firstToolCall(job.c, job.run);
+      try {
+        got[job.i]![job.run] = await firstToolCall(job.c, job.run);
+      } catch (err) {
+        failed = true;
+        throw err;
+      }
       if (--remaining[job.i]! === 0) opts.onCase?.(job.c, got[job.i]!, got[job.i]!.every((g) => scoreFirstCall(job.c, g)));
     }
   };
@@ -163,13 +213,25 @@ export async function runLiveEval(opts: {
 
 /**
  * Record `liveEval` in the fingerprint fixture, keeping every other key
- * (`version`, `fingerprint`) as it is. The result is validated first, so a
- * malformed one is never written.
+ * (`version`, `fingerprint`) as it is. The result is validated first, and must
+ * name the version and fingerprint the fixture records (a fixture regenerated
+ * while the run was going is not written over). The new content is staged in a
+ * sibling file and renamed into place, so a failed write leaves the fixture
+ * whole.
  */
 export function writeLiveEval(fixture: URL | string, liveEval: LiveEval): void {
   const parsed = liveEvalSchema.parse(liveEval);
-  const current = JSON.parse(readFileSync(fixture, 'utf8')) as Record<string, unknown>;
-  writeFileSync(fixture, `${JSON.stringify({ ...current, liveEval: parsed }, null, 2)}\n`);
+  const path = fixture instanceof URL ? fileURLToPath(fixture) : fixture;
+  const current = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+  requireCurrentFixture(current, parsed.version, parsed.fingerprint);
+  const staged = `${path}.${process.pid}.tmp`;
+  try {
+    writeFileSync(staged, `${JSON.stringify({ ...current, liveEval: parsed }, null, 2)}\n`, { flag: 'wx' });
+    renameSync(staged, path);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') rmSync(staged, { force: true });
+    throw err;
+  }
 }
 
 /** A reason the live eval cannot start: printed as one line, nothing written. */

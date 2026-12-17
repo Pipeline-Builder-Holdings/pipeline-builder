@@ -33,6 +33,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   AI_PROVIDER_NAMES,
+  ConcurrencyConflictError,
   ErrorCode,
   REPORT_SHARE_LINK_TTL_DAYS,
   REPORT_TEMPLATES,
@@ -357,8 +358,11 @@ export function createStakeholderReportRoutes(): Router {
 
   // The body is api-core's `reportDefinitionUpdateRequest`: the patch plus the
   // optimistic-concurrency token. `expectedUpdatedAt` (the `updatedAt` the editor read)
-  // is checked IN the store's single UPDATE, so a definition that changed since is a
-  // 412 PRECONDITION_FAILED that writes and audits nothing; without it, last write wins.
+  // is checked against the definition as read, and again IN the store's single UPDATE,
+  // so a definition that changed since is a 412 PRECONDITION_FAILED that writes and
+  // audits nothing. Without a token the UPDATE is pinned to the `updatedAt` this request
+  // read, so a change landing between the read and the write is a 412 too, never a
+  // write the permission checks did not see. Not there, or another org's, is a 404.
   // `proposable`: Ask's `propose_report_edit` card commits through this route in the
   // user's own session, and the audit event says so (below). Any `reports:write` member
   // may edit any of the org's definitions, the owner's or not, as before: a scheduled
@@ -369,6 +373,16 @@ export function createStakeholderReportRoutes(): Router {
     if (!validation.ok) return sendBadRequest(res, validation.error, ErrorCode.VALIDATION_ERROR);
     const { expectedUpdatedAt, ...body } = validation.value;
     const prior = await stakeholderReportStore.requireDefinition(orgId, id);
+    // A token the definition has already moved past is answered here, before the body
+    // is checked against state the editor never saw: a draft naming a recipient removed
+    // since is a "reload", not a 400 about that recipient. The store's in-UPDATE check
+    // still decides a race that lands after this read.
+    if (expectedUpdatedAt !== undefined && new Date(expectedUpdatedAt).getTime() !== prior.updatedAt.getTime()) {
+      throw new ConcurrencyConflictError(undefined, {
+        expectedUpdatedAt: new Date(expectedUpdatedAt).toISOString(),
+        currentUpdatedAt: prior.updatedAt.toISOString(),
+      });
+    }
     // Turning auto-send on, or choosing who an auto-sending report mails, is a
     // publish decision — the scheduler then publishes with no one clicking.
     const autoSendAfter = body.autoSend ?? prior.autoSend;
@@ -437,7 +451,12 @@ export function createStakeholderReportRoutes(): Router {
     // Kept out of `patch`, which is what the caller changed (and what the audit lists).
     const schedule = reschedule && edited.isActive ? { nextRunAt: nextRunFor(edited, new Date()) } : {};
 
-    const definition = await stakeholderReportStore.updateDefinition(orgId, id, { ...patch, ...schedule }, userId, { expectedUpdatedAt });
+    const definition = await stakeholderReportStore.updateDefinition(orgId, id, { ...patch, ...schedule }, userId, {
+      // ALWAYS pinned to the row read above, token or not: the permission checks
+      // (autoSend, rollup) and the schedule were decided against `prior`, so a
+      // concurrent change must not let this write land on a definition they never saw.
+      expectedUpdatedAt: expectedUpdatedAt ?? prior.updatedAt,
+    });
     ctx.log('COMPLETED', 'Updated report definition', { definitionId: id, fields: Object.keys(patch) });
     recordAudit({
       action: 'reporting.report.definition.update',

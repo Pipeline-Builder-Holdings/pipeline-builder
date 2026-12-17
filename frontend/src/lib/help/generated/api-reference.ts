@@ -1,6 +1,6 @@
 // GENERATED FROM docs/api-reference.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 7ad7f2661136db3cd86eb1580644add7ca3c6f8a00ad46594ec6834adf50334a
+// SOURCE-SHA256: 624f4d87a69a89ab76701d2a2ae1efe387d751263457bd68210db4e2aededc56
 // SPDX-License-Identifier: Apache-2.0
 import { Code } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -1266,7 +1266,7 @@ export const apiReferenceTopic: HelpTopic = {
               "'help-search-miss', rating?: 'up' \\",
               "'down' (required for an answer), reason?: 'wrong' \\",
               "'outdated' \\",
-              "'unanswered' (required for an answer-reason: the optional reason after a thumbs-down, its own record so the vote counts once), sources?: string[] (doc ids, ≤ 20) } → { recorded: true }. Carries no free text by construction. An answer rating and a reason are audited ask.feedback; a reason is counted in ask_feedback_reason_total{reason}`"
+              "'unanswered' (required for an answer-reason: the optional reason after a thumbs-down, its own record so the vote counts once), sources?: string[] (doc ids, ≤ 20) } → { recorded: true }. Carries no free text by construction. An answer rating and a reason are audited ask.feedback; a rating is counted in ask_feedback_total{rating,grounded,prompt_version} and a reason in ask_feedback_reason_total{reason,prompt_version}`"
             ],
             [
               "POST",

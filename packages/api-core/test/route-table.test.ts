@@ -30,8 +30,10 @@ import {
   tagRouteGate,
   type RouteTableEntry,
 } from '../src/index.js';
+import { proposable } from '../src/middleware/ask-provenance.js';
 import {
   findInternalRouteViolations,
+  findProposableRouteDrift,
   findQuotaCoverageViolations,
   findRouteCoverageViolations,
   type RouteCoverageException,
@@ -404,5 +406,43 @@ describe('gateWhen runtime', () => {
       mw({} as never, {} as never, (e?: unknown) => resolve(e));
     });
     expect((err as Error).message).toBe('sync boom');
+  });
+});
+
+describe('findProposableRouteDrift', () => {
+  /** The pipeline service's three commit rows, mounted as the service mounts them. */
+  function pipelineApp(opts: { skipTemplateUpdate?: boolean; extra?: boolean } = {}) {
+    const app = express();
+    const pipelines = Router();
+    pipelines.post('/', proposable, noop);
+    pipelines.put('/:id', proposable, noop);
+    // Not a commit route: the gate is absent, and nothing expects it.
+    pipelines.delete('/:id', noop);
+    if (opts.extra) pipelines.post('/:id/clone', proposable, noop);
+    app.use('/pipelines', pipelines);
+    const templates = Router();
+    templates.post('/', proposable, noop);
+    templates.put('/:id', ...(opts.skipTemplateUpdate ? [] : [proposable]), noop);
+    app.use('/pipeline-templates', templates);
+    return app;
+  }
+
+  it('agrees when every commit row of the service mounts the gate and nothing else does', () => {
+    expect(findProposableRouteDrift(pipelineApp(), 'pipeline')).toEqual({ unlisted: [], unmounted: [] });
+  });
+
+  it('names a commit row whose route does not mount the gate', () => {
+    expect(findProposableRouteDrift(pipelineApp({ skipTemplateUpdate: true }), 'pipeline'))
+      .toEqual({ unlisted: [], unmounted: ['PUT /pipeline-templates/:id'] });
+  });
+
+  it('names a gated route no proposal kind commits through', () => {
+    expect(findProposableRouteDrift(pipelineApp({ extra: true }), 'pipeline'))
+      .toEqual({ unlisted: ['POST /pipelines/:id/clone'], unmounted: [] });
+  });
+
+  it('reads only the named service\'s rows', () => {
+    expect(findProposableRouteDrift(pipelineApp(), 'compliance'))
+      .toEqual({ unlisted: ['POST /pipeline-templates', 'POST /pipelines', 'PUT /pipeline-templates/:id', 'PUT /pipelines/:id'], unmounted: ['POST /compliance/exemptions', 'PUT /compliance/notification-preferences'] });
   });
 });

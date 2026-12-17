@@ -37,7 +37,7 @@ import { aiCoreWithIdentityTool, harnessDeps, recordingClients } from './helpers
 
 jest.unstable_mockModule('@pipeline-builder/ai-core', aiCoreWithIdentityTool);
 
-const { buildAgentTools } = await import('../src/services/agent-tools.js');
+const { buildAgentTools, unmetRequirement } = await import('../src/services/agent-tools.js');
 const { AGENT_PROMPT_VERSION, AGENT_SYSTEM } = await import('../src/services/agent-prompt.js');
 const { callerProfileBlock } = await import('../src/services/caller-profile.js');
 
@@ -60,7 +60,7 @@ interface FingerprintFixture {
 /** Every tool the real builder offers EVERY_GRANT (see helpers/prompt-fingerprint). */
 const builtTools = buildAgentTools(harnessDeps(recordingClients([], () => async () => ({})), EVERY_GRANT) as never) as unknown as Record<string, unknown>;
 const tools = toolSurface(builtTools);
-const fingerprint = promptFingerprint({ system: AGENT_SYSTEM, callerProfileBlock, tools: builtTools });
+const fingerprint = promptFingerprint({ system: AGENT_SYSTEM, callerProfileBlock, unmetRequirement, tools: builtTools });
 
 /** The integer after `ask-agent@`. */
 const versionNumber = (v: string): number => Number(/^ask-agent@(\d+)$/.exec(v)?.[1] ?? NaN);

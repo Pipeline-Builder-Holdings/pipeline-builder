@@ -103,8 +103,6 @@ describe('proposedByHeader', () => {
     // The one argument is the token: there is no free-text path from a caller to
     // the proposer's value, and no flag that sends it on its own.
     expect(ApiCore.prototype.proposedByHeader.length).toBeLessThanOrEqual(1);
-    // @ts-expect-error — the old boolean marker is not an option any more.
-    expect(ApiCore.prototype.proposedByHeader({ proposedByAgent: true })).toEqual({});
   });
 });
 

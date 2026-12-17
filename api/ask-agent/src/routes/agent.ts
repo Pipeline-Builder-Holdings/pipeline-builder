@@ -1,6 +1,8 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { randomUUID } from 'node:crypto';
+
 import {
   AI_MAX_OUTPUT_TOKENS,
   aiCallSettings,
@@ -45,7 +47,7 @@ import { AskAgentBodySchema } from '../request-schema.js';
 import { askQuotaDetail, deniedCode, failureLogFields, metricLabelsOf, servedByOf, type AskQuotaDetail } from './ask.js';
 import { AGENT_PROMPT_VERSION, AGENT_SYSTEM } from '../services/agent-prompt.js';
 import { buildAgentTools, hiddenTools } from '../services/agent-tools.js';
-import { addTokens, NO_TOKENS, recordAi, recordAiTokens, recordRetrieval, recordToolCall, recordTtft, recordTurnIncomplete, toolResultOutcome, type TurnIncomplete } from '../services/ai-metrics.js';
+import { addTokens, NO_TOKENS, recordAi, recordAiTokens, recordRetrieval, recordToolCall, recordTtft, recordTurnIncomplete, toolResultOutcome, type ReadCacheService, type TurnIncomplete } from '../services/ai-metrics.js';
 import { askQuestionRateLimit } from '../services/ask-rate-limit.js';
 import { buildCallerProfile, callerProfileBlock, readServiceSwitches } from '../services/caller-profile.js';
 import { getDocsIndex } from '../services/docs-index.js';
@@ -127,7 +129,9 @@ function turnMessages(history: AskTurn[], query: string) {
  *   { type: 'tool-call', data: { toolName } }    — a tool started (UI can show a spinner)
  *   { type: 'proposal', data: {...}, draftId?, proposalToken? }  — a reviewable draft (propose_* tools), with the
  *     single-use id its outcome is reported under (POST /ask-agent/draft-outcome) and
- *     the signed token its Apply sends as X-PB-Proposal-Token (see proposal-token.ts)
+ *     the signed token its Apply sends as X-PB-Proposal-Token (see proposal-token.ts);
+ *     a declined draft carries neither, and a draft whose id could not be issued
+ *     carries the token alone
  *   { type: 'done', data: { servedBy?, usage, toolUsage, slotsCharged } } then [DONE]
  *     `usage` is the agent's own tokens, `toolUsage` the in-process tool
  *     generations', and `slotsCharged` the aiCalls units this turn drew as far
@@ -166,9 +170,10 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
     const proposalKinds: string[] = [];
     // Proposals a tool DECLINED (`error` set): no draft reached the user.
     const declinedKinds: string[] = [];
-    // The draft id of each proposal emitted: a commit's audit row records its
-    // draft id as `proposalId`, so this list joins the write to the turn that
-    // drafted it. Ids only, never the draft or its token.
+    // The draft id each emitted proposal's token names (the issued one, or a
+    // fresh one when the store could not issue): a commit's audit row records it
+    // as `proposalId`, so this list joins the write to the turn that drafted it.
+    // Ids only, never the draft or its token.
     const draftIds: string[] = [];
     // Field names a propose tool refused because they were off its allowlist
     // (the injection signal). On the audit event because a turn that produced them is
@@ -270,23 +275,25 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
       // Who is asking, from the VERIFIED token — decides which tools are
       // offered, and is told to the model as DATA (callerProfileBlock).
       const profile = buildCallerProfile(req.user, switches);
+      // Every forwarded client of the turn rides the caller's token and the turn's
+      // signal, and shares ONE read cache (built per turn, below the tools): a GET
+      // two tools make reaches the peer once.
       const readCache = new TurnReadCache();
+      const forwarded = (make: typeof pipelineClient, service: ReadCacheService) => cachedClient(make(userAuth, onBehalf, turnSignal), service, readCache);
       const deps: AgentToolDeps = {
         // Advisory only — see `withAppliability`. Read from the VERIFIED token,
         // never from anything the model can reach, and `isSuperAdmin` counts
         // because a superadmin holds every permission implicitly.
         holdsPermission: (permission) => hasPermission(req.user?.permissions, permission, req.user?.isSuperAdmin),
         index,
-        // Every forwarded client of the turn shares ONE read cache (built per
-        // turn, below the tools): a GET two tools make reaches the peer once.
-        pipeline: cachedClient(pipelineClient(userAuth, onBehalf, turnSignal), 'pipeline', readCache),
-        plugin: cachedClient(pluginClient(userAuth, onBehalf, turnSignal), 'plugin', readCache),
-        platform: cachedClient(platformClient(userAuth, onBehalf, turnSignal), 'platform', readCache),
-        opsCenter: cachedClient(opsCenterClient(userAuth, onBehalf, turnSignal), 'ops-center', readCache),
-        compliance: cachedClient(complianceClient(userAuth, onBehalf, turnSignal), 'compliance', readCache),
-        reporting: cachedClient(reportingClient(userAuth, onBehalf, turnSignal), 'reporting', readCache),
-        quota: cachedClient(quotaClient(userAuth, onBehalf, turnSignal), 'quota', readCache),
-        billing: cachedClient(billingClient(userAuth, onBehalf, turnSignal), 'billing', readCache),
+        pipeline: forwarded(pipelineClient, 'pipeline'),
+        plugin: forwarded(pluginClient, 'plugin'),
+        platform: forwarded(platformClient, 'platform'),
+        opsCenter: forwarded(opsCenterClient, 'ops-center'),
+        compliance: forwarded(complianceClient, 'compliance'),
+        reporting: forwarded(reportingClient, 'reporting'),
+        quota: forwarded(quotaClient, 'quota'),
+        billing: forwarded(billingClient, 'billing'),
         profile,
         // The ONE read that does not ride the caller's token: platform's
         // internal email-status route answers with a single instance-wide
@@ -463,7 +470,8 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
                 if (sources) sse.send({ type: 'sources', data: sources });
               } else if (spec?.role === 'propose') {
                 const output = part.output as { kind?: string; error?: unknown } | undefined;
-                (output?.error === undefined ? proposalKinds : declinedKinds).push(proposalKindLabel(output?.kind));
+                const kind = proposalKindLabel(output?.kind);
+                (output?.error === undefined ? proposalKinds : declinedKinds).push(kind);
                 // Every propose_* tool returns a reviewable draft (or a declined one).
                 // Its single-use draft id rides the EVENT, not the tool output, so
                 // the model never sees it; the console sends it back with the
@@ -473,16 +481,21 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
                 // be counted for a draft that never existed. The id is bound to the
                 // draft's kind and this prompt's version, so its outcome is counted
                 // under both (`ai_draft_outcomes_total`) without the client naming them.
-                const kind = proposalKindLabel(output?.kind);
-                const draftId = output?.error === undefined
-                  ? await issueAiDraftId({ orgId, userId, feature: 'agent', ...(kind === 'unknown' ? {} : { kind }), promptVersion: AGENT_PROMPT_VERSION })
-                  : undefined;
+                if (output?.error !== undefined) {
+                  sse.send({ type: 'proposal', data: part.output });
+                  break;
+                }
+                const draftId = await issueAiDraftId({ orgId, userId, feature: 'agent', ...(kind === 'unknown' ? {} : { kind }), promptVersion: AGENT_PROMPT_VERSION });
                 // The signed proposal token rides the same event, for the same
                 // reason: the browser sends it back on Apply (X-PB-Proposal-Token)
-                // and the route verifies it before recording `proposedBy`. It
-                // names the draft id, so it exists only beside one.
-                const proposalToken = draftId ? proposalTokenFor(part.output, { orgId, userId, draftId }) : undefined;
-                if (draftId) draftIds.push(draftId);
+                // and the route verifies it before recording `proposedBy`. When the
+                // draft store could not issue an id, the draft is still real and
+                // appliable: the token names a fresh id instead, which joins the
+                // write's audit row to this turn's but is never sent as `draftId`
+                // (no outcome can be reported for it).
+                const joinId = draftId ?? randomUUID();
+                const proposalToken = proposalTokenFor(part.output, { orgId, userId, draftId: joinId });
+                draftIds.push(joinId);
                 sse.send({ type: 'proposal', data: part.output, ...(draftId ? { draftId } : {}), ...(proposalToken ? { proposalToken } : {}) });
               }
               break;

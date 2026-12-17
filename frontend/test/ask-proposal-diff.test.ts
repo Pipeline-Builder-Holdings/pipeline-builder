@@ -167,6 +167,41 @@ describe('proposalDiff provenance (rule 6)', () => {
     expect(reason?.to).toContain('vendor image, fix pending');
     expect(reason?.to).toContain('ask-agent');
   });
+
+  // The routes refuse a note over 1000 characters and a reason over 2000, and the
+  // tools draft up to those bounds: the sentence must fit inside them.
+  it('a note at the route\'s limit folds to within it, ending with the sentence', () => {
+    const diff = proposalDiff({
+      kind: 'install-change-request',
+      id: 'i1',
+      current: { version: '1.0.0' },
+      proposed: { version: '1.4.2' },
+      changedFields: ['version'],
+      note: 'n'.repeat(1000),
+    });
+    const note = String(diff.rows.find((r) => r.field === 'note')?.to);
+    expect(note.length).toBeLessThanOrEqual(1000);
+    expect(note.endsWith(`\n\n${ASK_AGENT_PROVENANCE_NOTE}`)).toBe(true);
+    expect(note.startsWith('nnn')).toBe(true);
+  });
+
+  it('a reason at the route\'s limit folds to within it, ending with the sentence', () => {
+    const diff = proposalDiff({
+      kind: 'compliance-exemption-request',
+      request: { ruleId: 'r1', entityType: 'plugin', entityId: 'p1', reason: 'r'.repeat(2000) },
+    });
+    const reason = String(diff.rows.find((r) => r.field === 'reason')?.to);
+    expect(reason.length).toBeLessThanOrEqual(2000);
+    expect(reason.endsWith(`\n\n${ASK_AGENT_PROVENANCE_NOTE}`)).toBe(true);
+  });
+
+  it('a short note is filed whole', () => {
+    const diff = proposalDiff({
+      kind: 'install-change-request', id: 'i1', current: { version: '1.0.0' }, proposed: { version: '1.4.2' },
+      changedFields: ['version'], note: 'clears CVE-2026-1',
+    });
+    expect(diff.rows.find((r) => r.field === 'note')?.to).toBe(`clears CVE-2026-1\n\n${ASK_AGENT_PROVENANCE_NOTE}`);
+  });
 });
 
 describe('proposalReady', () => {

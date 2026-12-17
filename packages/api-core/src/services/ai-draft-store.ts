@@ -6,7 +6,7 @@ import crypto from 'crypto';
 import { createEnvRedisClient } from './env-redis.js';
 import { serviceIdentity } from './service-keys.js';
 import { AI_DRAFT_ID_PATTERN, AI_DRAFT_ID_TTL_MS, AI_DRAFT_PROMPT_FAMILIES, type AiDraftFeature } from '../types/ai-catalog.js';
-import { ASK_PROPOSAL_PERMISSION, type AskProposalKind } from '../types/ask-proposals.js';
+import { isAskProposalKind, type AskProposalKind } from '../types/ask-proposals.js';
 import { createLogger } from '../utils/logger.js';
 import { errorMessage } from '../utils/response.js';
 
@@ -115,6 +115,11 @@ function redeemable(draftId: string, ref: AiDraftOwner): boolean {
   return typeof draftId === 'string' && AI_DRAFT_ID_PATTERN.test(draftId) && !!ref.orgId && !!ref.userId;
 }
 
+/** `<family>@<n>` for each feature's own prompt family (the families are plain `[a-z-]` names). */
+const PROMPT_VERSION_PATTERNS = Object.fromEntries(
+  Object.entries(AI_DRAFT_PROMPT_FAMILIES).map(([feature, family]) => [feature, new RegExp(`^${family}@\\d{1,6}$`)]),
+) as Record<AiDraftFeature, RegExp>;
+
 /**
  * The labels a draft of `feature` may carry, bounded: an Ask proposal kind on
  * an agent draft only, and a prompt version of the feature's own family
@@ -123,9 +128,8 @@ function redeemable(draftId: string, ref: AiDraftOwner): boolean {
  */
 function boundedAiDraftLabels(feature: AiDraftFeature, labels: AiDraftLabels): AiDraftLabels {
   const out: AiDraftLabels = {};
-  if (feature === 'agent' && typeof labels.kind === 'string' && Object.hasOwn(ASK_PROPOSAL_PERMISSION, labels.kind)) out.kind = labels.kind;
-  const family = AI_DRAFT_PROMPT_FAMILIES[feature];
-  if (typeof labels.promptVersion === 'string' && new RegExp(`^${family}@\\d{1,6}$`).test(labels.promptVersion)) out.promptVersion = labels.promptVersion;
+  if (feature === 'agent' && isAskProposalKind(labels.kind)) out.kind = labels.kind;
+  if (typeof labels.promptVersion === 'string' && PROMPT_VERSION_PATTERNS[feature].test(labels.promptVersion)) out.promptVersion = labels.promptVersion;
   return out;
 }
 

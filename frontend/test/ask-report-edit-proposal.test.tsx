@@ -295,6 +295,9 @@ describe('applying a report edit', () => {
   it('a deleted report is refused, and nothing is sent', async () => {
     getReportDefinition.mockResolvedValue({ success: true, data: {} });
     await expect(commitProposal(RENAME, TEST_PROVENANCE)).rejects.toThrow(/no longer exists/i);
+    // The reporting service answers a deleted report's re-read with a 404.
+    getReportDefinition.mockRejectedValue(new ApiError('Report definition not found', 404, 'NOT_FOUND'));
+    await expect(commitProposal(RENAME, TEST_PROVENANCE)).rejects.toThrow('That report no longer exists, so nothing was applied.');
     expect(updateReportDefinition).not.toHaveBeenCalled();
   });
 

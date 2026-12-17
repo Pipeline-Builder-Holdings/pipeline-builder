@@ -40,6 +40,12 @@ describe('proposalTokenFor', () => {
     expect(claims(patch)).toMatchObject({ routes: ['PATCH /plugins/installs/:id'], entityId: 'i-1' });
   });
 
+  it('never falls back to a kind\'s whole table when it has more than one route: an install change naming no commit gets no token', () => {
+    // Signing both the queue POST and the direct PATCH would let a draft meant for the
+    // approval queue be applied directly under Ask provenance.
+    expect(proposalTokenFor({ kind: 'install-change-request', id: 'i-1' }, WHO)).toBeUndefined();
+  });
+
   it('covers every surface an org-settings draft writes, with one token', () => {
     const token = proposalTokenFor({
       kind: 'org-settings-edit',

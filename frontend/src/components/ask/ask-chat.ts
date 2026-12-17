@@ -17,8 +17,10 @@ export interface ProposalEntry {
   draftId?: string;
   /**
    * The signed proposal token ask-agent issued with it, sent back on every
-   * write that commits it (`X-PB-Proposal-Token`). Not a credential: no route
-   * accepts it as a bearer, so it is kept with the transcript like the draft.
+   * write that commits it (`X-PB-Proposal-Token`). Not a credential (no route
+   * accepts it as a bearer), but it lives only as long as its card: it is never
+   * written to storage ({@link persistable} drops every entry) nor sent back as
+   * history.
    */
   proposalToken?: string;
   /** Commit state. `stale` is its own state: the live entity moved after the

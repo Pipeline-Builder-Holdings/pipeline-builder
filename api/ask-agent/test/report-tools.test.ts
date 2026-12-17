@@ -634,6 +634,14 @@ describe('propose_report_edit', () => {
       expect((await edit({ cadence: 'weekly' })).error).toMatch(/already has those settings/);
     });
 
+    it('declines a report whose read carries no usable updatedAt: Apply could not be refused if it changed', async () => {
+      for (const updatedAt of [undefined, 'not-a-date']) {
+        const out = await edit({ cadence: 'monthly' }, { reporting: routes(editable({ updatedAt })) });
+        expect(out.error).toMatch(/Edit it on the Reports page/);
+        expect(out).not.toHaveProperty('proposed');
+      }
+    });
+
     it('never sets auto-send, the AI provider or the owner: neither side carries the provider or owner, and autoSend is as stored', async () => {
       const schema = setup().tools.propose_report_edit!.inputSchema;
       const parsed = schema.parse({ report: DEF_ID, changes: { autoSend: true, aiProvider: 'openai', ownerId: 'u2', name: 'x' } }) as { changes: Record<string, unknown> };
@@ -701,6 +709,11 @@ describe('propose_report_edit', () => {
       expect((await edit({ recipients: { add: ['Pat'] } }, { reporting })).error).toMatch(/"Pat" \(awaiting confirmation\)/);
       expect((await edit({ recipients: { add: ['Nobody'] } }, { reporting })).error).toMatch(/not one of your organization's report recipients/);
       expect((await edit({ recipients: { remove: ['Pat'] } }, { reporting })).error).toMatch(/"Pat" \(not a recipient of this report\)/);
+    });
+
+    it('refuses the same recipient added and removed under two names (a name and an id) once they resolve', async () => {
+      const out = await edit({ recipients: { add: ['Sam'], remove: ['rcp-2'] } }, { reporting: routes(editable({ recipients: ['rcp-1', 'rcp-2'] })) });
+      expect(out.error).toMatch(/both added and removed: "Sam"/);
     });
 
     it('refuses the same recipient both added and removed, before reading', async () => {
@@ -849,11 +862,18 @@ describe('explain_report_run', () => {
       },
     },
   });
-  /** Runs newest first, as the route lists them. */
+  /** Runs newest first, as the route lists them (period, then version, descending). */
   const RUNS_LIST = [
     reportRun(1, { id: RUN_A, status: 'ready_for_review', publishedAt: null, periodLabel: '2026-W49' }),
-    reportRun(2, { id: RUN_B, status: 'published', supersededBy: RUN_C, periodLabel: '2026-W48', version: 1 }),
-    reportRun(3, { id: RUN_C, status: 'published', periodLabel: '2026-W48', version: 2 }),
+    reportRun(2, { id: RUN_C, status: 'published', periodLabel: '2026-W48', version: 2 }),
+    reportRun(3, { id: RUN_B, status: 'published', supersededBy: RUN_C, periodLabel: '2026-W48', version: 1 }),
+  ];
+  /** A published week regenerated as a version still awaiting review, then an older published week. */
+  const RUN_D = 'run-d';
+  const REGENERATED = [
+    reportRun(1, { id: RUN_A, status: 'ready_for_review', publishedAt: null, periodLabel: '2026-W49', version: 2 }),
+    reportRun(2, { id: RUN_B, status: 'published', supersededBy: RUN_A, periodLabel: '2026-W49', version: 1 }),
+    reportRun(3, { id: RUN_D, status: 'published', periodLabel: '2026-W48' }),
   ];
   const routes = (runs: unknown[] = RUNS_LIST, digestReply: unknown = digest(RUN_C)): Routes => [
     [DEFINITIONS, defsReply([definition()])],
@@ -904,6 +924,22 @@ describe('explain_report_run', () => {
     const byPeriod = setup({ reporting: routes() });
     await byPeriod.run('explain_report_run', { report: DEF_ID, run: '2026-w48' });
     expect(byPeriod.clients.reporting.get.mock.calls.at(-1)?.[0]).toBe(`/reports/stakeholder/runs/${RUN_C}/digest`);
+  });
+
+  it('by default explains what was published: a version awaiting review does not displace it, and is named', async () => {
+    const { run, clients } = setup({ reporting: routes(REGENERATED, digest(RUN_B, { periodLabel: '2026-W49', supersededBy: RUN_A })) });
+    const out = await run('explain_report_run', { report: DEF_ID });
+    expect(clients.reporting.get.mock.calls.at(-1)?.[0]).toBe(`/reports/stakeholder/runs/${RUN_B}/digest`);
+    expect(out.run).toMatchObject({ id: RUN_B, superseded: true, newerVersion: LINK.reportRun(DEF_ID, RUN_A) });
+    const notices = (out.notices as string[]).join(' ');
+    expect(notices).toMatch(/newer version .* not published yet/i);
+    expect(notices).not.toMatch(/read that one/i);
+  });
+
+  it('a period label picks the version that was published over a newer one awaiting review', async () => {
+    const { run, clients } = setup({ reporting: routes(REGENERATED, digest(RUN_B, { periodLabel: '2026-W49', supersededBy: RUN_A })) });
+    await run('explain_report_run', { report: DEF_ID, run: '2026-W49' });
+    expect(clients.reporting.get.mock.calls.at(-1)?.[0]).toBe(`/reports/stakeholder/runs/${RUN_B}/digest`);
   });
 
   it('labels a superseded run, with the newer version\'s link, and an unpublished one as not yet published', async () => {
@@ -969,6 +1005,13 @@ describe('explain_report_run', () => {
       expect((sectionOf(out, 'dora').notes as string[]).join(' ')).toMatch(/not "zero deploys"/i);
       expect((out.reportNotes as string[]).join(' ')).toMatch(/lead time/i);
     });
+  });
+
+  it('a headline label outside the composer\'s own set is not shown: the section\'s catalog label is', async () => {
+    const sections = [{ id: 'execution_count', state: 'ok', headline: { label: PIPELINE_NAME, value: 5 }, sample: 'ok', notes: [] }];
+    const out = await setup({ reporting: routes(RUNS_LIST, digest(RUN_C, { sections })) }).run('explain_report_run', { report: DEF_ID });
+    expect(sectionOf(out, 'execution_count').reading).toMatch(/^Pipeline runs 5\./);
+    expect(JSON.stringify(out)).not.toContain(PIPELINE_NAME);
   });
 
   it('privacy canary: no pipeline name, address or failure text reaches the model, even when the reply carries them', async () => {

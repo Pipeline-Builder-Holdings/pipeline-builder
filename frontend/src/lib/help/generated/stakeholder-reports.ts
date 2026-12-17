@@ -1,6 +1,6 @@
 // GENERATED FROM docs/stakeholder-reports.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: a8df70d17ac8eff95053ae18e6f778431541f6f9a5920b677bd86c6323e64d46
+// SOURCE-SHA256: 6683c151d03e3c78f5335b273c0147e08e1a5843b3890a73c70014bb60c70df5
 // SPDX-License-Identifier: Apache-2.0
 import { FileText } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -910,7 +910,7 @@ export const stakeholderReportsTopic: HelpTopic = {
         {
           "type": "list",
           "items": [
-            "The default run is the newest published run that no newer version replaced. If the report has no published run yet, Ask says so and links the newest run instead.",
+            "The default run is the newest published run that no newer published version replaced. A version regenerated since and still awaiting review does not displace it; Ask names it and links it. If the report has no published run yet, Ask says so and links the newest run instead.",
             "A named run is given by its id (from list_reports) or its period label, such as 2026-W37. It must be one of that report's runs; a run of another report is refused.",
             "An unpublished or superseded run is labelled as such. A superseded run comes with a link to the newer version. A failed or still-composing run has no sections, and Ask says so without quoting the failure."
           ]

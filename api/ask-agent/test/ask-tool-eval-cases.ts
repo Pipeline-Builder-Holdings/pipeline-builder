@@ -38,6 +38,7 @@ const BUILDER: EvalCaller = {
 
 /** An administrator: org settings, compliance decisions and install management on top. */
 const ADMIN: EvalCaller = {
+  role: 'admin',
   permissions: [...BUILDER.permissions, 'org_settings:write', 'compliance:write', 'plugin_installs:manage', 'roles:manage', 'members:manage'],
   features: ['ai_generation', 'stakeholder_reports', 'compliance_standard'],
 };

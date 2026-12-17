@@ -11,6 +11,7 @@
 
 import { jest, describe, it, expect, beforeEach, afterEach } from '@jest/globals';
 import { ASK_PROVENANCE_REFUSED_COUNTER, markVerifiedProposal, proposable, withProposalProvenance } from '../src/middleware/ask-provenance.js';
+import { verifiedProposalHeaders } from '../src/testing/ask-proposals.js';
 import { ASK_AGENT_PROPOSER, ASK_PROPOSED_BY_HEADER } from '../src/types/ask-proposals.js';
 import { resetCounterEmitter, setCounterEmitter } from '../src/utils/metric-emitter.js';
 
@@ -95,5 +96,11 @@ describe('withProposalProvenance', () => {
     expect(out).toEqual({ fields: ['digestMode'], proposedBy: 'ask-agent', proposalId: 'd-7' });
     expect(out).not.toBe(handlerDetails);
     expect(handlerDetails).toEqual(before);
+  });
+
+  it('the testing stand-in for the gate leaves exactly what a verified apply leaves', () => {
+    const headers = verifiedProposalHeaders('d-9');
+    expect(headers).toEqual({ [ASK_PROPOSED_BY_HEADER]: ASK_AGENT_PROPOSER });
+    expect(withProposalProvenance(headers, { fields: ['name'] })).toEqual({ fields: ['name'], proposedBy: 'ask-agent', proposalId: 'd-9' });
   });
 });

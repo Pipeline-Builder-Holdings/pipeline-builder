@@ -108,6 +108,6 @@ describe('getReportDefinition', () => {
     const request = jest.fn<AnyFn>().mockResolvedValue({ success: true, data: { definition: definition() } });
     const api = stakeholderReportsApi({ request, proposedByHeader: () => ({}) } as unknown as ApiCore);
     await api.getReportDefinition('d 1');
-    expect(request).toHaveBeenCalledWith('/api/reports/stakeholder/definitions/d%201', { signal: undefined });
+    expect(request).toHaveBeenCalledWith('/api/reports/stakeholder/definitions/d%201');
   });
 });

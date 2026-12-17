@@ -238,8 +238,8 @@ export function stakeholderReportsApi(core: ApiCore) {
       }),
 
     /** One definition, as the list returns it. Ask's edit card re-reads the report with this before it applies. */
-    getReportDefinition: async (id: string, opts?: { signal?: AbortSignal }) =>
-      core.request<ApiResponse<{ definition: ReportDefinition }>>(`${BASE}/definitions/${encodeURIComponent(id)}`, { signal: opts?.signal }),
+    getReportDefinition: async (id: string) =>
+      core.request<ApiResponse<{ definition: ReportDefinition }>>(`${BASE}/definitions/${encodeURIComponent(id)}`),
 
     /**
      * Takes `opts` so an Ask report-edit proposal can declare itself: the route is

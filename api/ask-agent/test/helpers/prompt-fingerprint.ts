@@ -16,8 +16,9 @@ import { createHash } from 'node:crypto';
 import { ALL_FEATURE_FLAGS, ALL_PERMISSIONS, ASK_PAGE_CONTEXTS } from '@pipeline-builder/api-core';
 import { z } from 'zod';
 
+import type { unmetRequirement as UnmetRequirement } from '../../src/services/agent-tools.js';
 import type { callerProfileBlock as CallerProfileBlock } from '../../src/services/caller-profile.js';
-import type { CallerProfile } from '../../src/services/tool-deps.js';
+import type { CallerProfile, ToolMeta } from '../../src/services/tool-deps.js';
 
 /** The committed fixture the pin and the live eval share. */
 export const FINGERPRINT_FIXTURE = new URL('../fixtures/agent-prompt-fingerprint.json', import.meta.url);
@@ -36,14 +37,30 @@ export const EVERY_GRANT: CallerProfile = {
 
 const ENTITY_ID = '0b6f8e2a-4c1d-4e7a-9b3f-2d5c8a1e6f40';
 
+/** The modules the prompt's wording comes from, handed in by the caller (the suite loads them after its mocks). */
+export interface PromptSources {
+  /** The static instructions (agent-prompt `AGENT_SYSTEM`). */
+  system: string;
+  /** caller-profile `callerProfileBlock` (which renders `pageContextLine`). */
+  callerProfileBlock: typeof CallerProfileBlock;
+  /** agent-tools `unmetRequirement`: the "needs ..." wording of a tool the caller is not offered. */
+  unmetRequirement: typeof UnmetRequirement;
+  /** The built tools offered {@link EVERY_GRANT}. */
+  tools: Readonly<Record<string, unknown>>;
+}
+
 /**
  * The caller-profile block for fixed profiles: every branch of its wording
  * (parent org or not, features and permissions or none, superadmin, billing
  * on / off / unknown, hidden tools) and every page's context line, with and
- * without an entity. The inputs are literals, so only WORDING moves the hash
- * (a new feature flag or permission does not).
+ * without an entity. The hidden-tools line carries what `unmetRequirement`
+ * says for each kind of requirement (a permission, a plan feature, an instance
+ * service), so its wording is pinned too. The inputs are literals, so only
+ * WORDING moves the hash (a new feature flag, permission or tool requirement
+ * does not).
  */
-export function profileBlocks(block: typeof CallerProfileBlock): string[] {
+function profileBlocks(src: Pick<PromptSources, 'callerProfileBlock' | 'unmetRequirement'>): string[] {
+  const block = src.callerProfileBlock;
   const member: CallerProfile = {
     role: 'member',
     tier: 'pro',
@@ -66,8 +83,18 @@ export function profileBlocks(block: typeof CallerProfileBlock): string[] {
     emailEnabled: false,
   };
   const superadmin: CallerProfile = { ...bare, role: 'owner', isSuperAdmin: true, servicesKnown: false, billingEnabled: true, emailEnabled: null };
+  const needs = (requires: NonNullable<ToolMeta['requires']>): string => {
+    const said = src.unmetRequirement({ requires, scope: 'own-org' }, bare);
+    if (said === undefined) throw new Error(`unmetRequirement says nothing for ${JSON.stringify(requires)} on a caller with no grants and billing off`);
+    return said;
+  };
+  const hidden = [
+    { name: 'recent_changes', needs: needs({ permission: 'audit:read' }) },
+    { name: 'propose_report', needs: needs({ feature: 'stakeholder_reports' }) },
+    { name: 'usage_spend', needs: needs({ service: 'billing' }) },
+  ];
   return [
-    block(member, { hidden: [{ name: 'recent_changes', needs: 'permission audit:read' }, { name: 'usage_spend', needs: 'plan feature billing' }] }),
+    block(member, { hidden }),
     block(bare),
     block(superadmin),
     ...ASK_PAGE_CONTEXTS.flatMap((page) => [
@@ -94,8 +121,8 @@ export function toolSurface(tools: Readonly<Record<string, unknown>>): Array<[st
  * The fingerprint: sha256 over the static system prompt, the fixed profile
  * blocks and the tool surface offered {@link EVERY_GRANT}.
  */
-export function promptFingerprint(opts: { system: string; callerProfileBlock: typeof CallerProfileBlock; tools: Readonly<Record<string, unknown>> }): string {
+export function promptFingerprint(src: PromptSources): string {
   return createHash('sha256')
-    .update(JSON.stringify({ system: opts.system, profiles: profileBlocks(opts.callerProfileBlock), tools: toolSurface(opts.tools) }))
+    .update(JSON.stringify({ system: src.system, profiles: profileBlocks(src), tools: toolSurface(src.tools) }))
     .digest('hex');
 }
