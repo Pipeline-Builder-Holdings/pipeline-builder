@@ -1,6 +1,6 @@
 // GENERATED FROM docs/api-reference.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 9283bd0a02343db0b3379b51f5adab0f53aa67fa5de4c150e1a30c64b8b16002
+// SOURCE-SHA256: eb4d359512ae80ede253c8d6bcd6639f815027d4c5e468a66964d5af564b6e6a
 // SPDX-License-Identifier: Apache-2.0
 import { Code } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -536,8 +536,8 @@ export const apiReferenceTopic: HelpTopic = {
             ],
             [
               "GET",
-              "/plugins/plugin-usage",
-              "Counts pipelines (in caller's org) referencing each plugin: keyed by name for unqualified references and publisher/name for qualified ones"
+              "/plugins/plugin-usage[?name=&publisher=]",
+              "Counts pipelines (in caller's org) referencing each plugin (counts: keyed by name for unqualified references and publisher/name for qualified ones) and, per resolved version and image, how many declare and run it (versions). With name (and optional publisher: the resolved identity, none = the org's own plugin) it adds pipelines: [{ id, name, version, stepKeys }] — one entry per live pipeline and the version its config resolves to today, at most 50 — and truncated. A repeated, empty or over-long value, or publisher without name, is 400"
             ],
             [
               "GET",
@@ -1207,7 +1207,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/ask-agent",
-              "One JSON answer: { text, sources: [{ id, title?, url? }], incomplete? } (the docs it cited; incomplete: 'length' when the answer was cut at the output cap). Refusals as above. Audited ask.query"
+              "Body { query, history? } only (the how-to routes take no repoToken or context). One JSON answer: { text, sources: [{ id, title?, url? }], incomplete? } (the docs it cited; incomplete: 'length' when the answer was cut at the output cap). Refusals as above. Audited ask.query"
             ],
             [
               "POST",
@@ -1217,7 +1217,20 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/ask-agent/agent/stream",
-              "One agent turn as SSE: token, tool-call ({ toolName }), tool-error ({ toolName }: the tool threw; the turn goes on, the model is told only that the step failed and its bounded code — never the error's text — and the audit row's toolErrors names the tool and that code), sources (one event per docs lookup), proposal (one event per draft — a turn can draft several, and a declined one carries error; a draft pipeline, plugin or template, or a change, for the user to review, with its draftId — the agent writes nothing; the client applies a draft through the owning service; a pipeline change carries validation, the update Check POST /pipelines/validate?id= runs on exactly what Apply sends, and a pipeline drafted from a template carries the instantiate route's pluginWarnings), then done (with `incomplete: 'length'",
+              "Body { query, history?, repoToken?, context? }; `context: { page: 'pipeline' \\",
+              "'pipeline-run' \\",
+              "'plugin' \\",
+              "'template' \\",
+              "'installs' \\",
+              "'compliance' \\",
+              "'settings' \\",
+              "'billing', entityId?: UUID } is the page the panel is on: told to the model as one line and never trusted for access (an unknown field in it is a 400). Each turn also gives the model the caller's role, plan, features and permissions from the verified token, and the instance's billing and compliance switches (never an email, name or id), and offers only the tools the caller can use. A tool that cannot read answers unavailable: { kind: 'forbidden' \\",
+              "'not_found' \\",
+              "'plan' \\",
+              "'disabled' \\",
+              "'rate_limited' \\",
+              "'unreachable' \\",
+              "'error', permission?, feature?, retryAfterSec? }. One agent turn as SSE: token, tool-call ({ toolName }), tool-error ({ toolName }: the tool threw; the turn goes on, the model is told only that the step failed and its bounded code — never the error's text — and the audit row's toolErrors names the tool and that code), sources (one event per docs lookup, explain_capability or explain_error call), proposal (one event per draft — a turn can draft several, and a declined one carries error; a draft pipeline, plugin or template, or a change, for the user to review, with its draftId — the agent writes nothing; the client applies a draft through the owning service; a pipeline change carries validation, the update Check POST /pipelines/validate?id= runs on exactly what Apply sends, and a pipeline drafted from a template carries the instantiate route's pluginWarnings), then done (with incomplete: 'length'",
               "'step-limit' when the answer was cut at the output cap or the turn ran out of steps while still calling tools) and [DONE]. list_pipelines and list_templates take optional name, project (pipelines) and keyword filters (≤ 128 characters), so a named item beyond the first page is found. A generating tool declines, before it claims or charges anything, when the turn has too little time left to finish a draft; a delegated draft's timeout is bounded by what is left of the turn, and a template draft gets the pipeline output cap (AI_MAX_OUTPUT_TOKENS). Tools run as the caller, with the caller's own token and permissions; what the model reads of one tool result is redacted and capped at 32,000 characters (marked truncated, with a prompt to narrow the query), and text other members wrote (a pipeline's description and keywords) is quoted as data. Each generating tool reserves its own aiCalls slot on top of the turn's, and a delegated draft is generated on the Platform model too (the turn names it; no key is ever forwarded). Refusals as above. Audited ask.agent.turn`"
             ],
             [

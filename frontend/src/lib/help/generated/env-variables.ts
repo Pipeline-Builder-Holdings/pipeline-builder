@@ -1,6 +1,6 @@
 // GENERATED FROM docs/environment-variables.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 12d45cf3184eb0629c95e737e0d777ac3c82c0e83acadcc82aedf5182dbcc096
+// SOURCE-SHA256: ce66bf93b4531f3f764beb2b7d054448f31e67542f4457881265a2a2571a814e
 // SPDX-License-Identifier: Apache-2.0
 import { FileCode } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -3579,7 +3579,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "BILLING_SERVICE_HOST",
               "billing",
-              "Billing service hostname"
+              "Billing service hostname (platform, message; ask-agent: the usage_spend read of the caller's own usage and spend, forwarded on the caller's token)"
             ],
             [
               "BILLING_SERVICE_PORT",
@@ -3609,7 +3609,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "REPORTING_SERVICE_HOST",
               "reporting",
-              "Reporting service hostname"
+              "Reporting service hostname (ask-agent: the run, DORA and incident-settings reads, forwarded on the caller's token)"
             ],
             [
               "REPORTING_SERVICE_PORT",
@@ -5885,7 +5885,7 @@ export const envVariablesTopic: HelpTopic = {
             "ai_generation_duration_seconds{route,provider,model};",
             "ai_ttft_seconds (time to the first streamed token);",
             "ask_retrieval_hits / ask_retrieval_empty_total (docs chunks retrieved per question, and questions that retrieved none);",
-            "ask_tool_calls_total{tool,outcome} (ok, declined or error: the tool threw) and ask_tool_duration_seconds{tool,outcome} (agent turns);",
+            "ask_tool_calls_total{tool,outcome,kind} (ok, declined, unavailable — the tool's read, or one of its legs, was refused or failed and the result says why — or error: the tool threw; kind is none unless the outcome is unavailable, else one of forbidden, plan, disabled, not_found, rate_limited, unreachable, error) and ask_tool_duration_seconds{tool,outcome} (agent turns);",
             "ask_turn_incomplete_total{route,reason}: an answer cut at the output cap (length) or an agent turn that ran out of steps while still calling tools (step-limit);",
             "the ask_docs_index_chunks gauge."
           ]

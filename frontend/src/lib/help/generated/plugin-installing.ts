@@ -1,6 +1,6 @@
 // GENERATED FROM docs/plugin-installing.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 38dccdf2418da5d90f4e68203e590c179f20cbb89d0b7c619eb5ab8e955a8d3a
+// SOURCE-SHA256: afb3f1b5409937d450248496de1094e3b487fc46a2e7089d6fc6bb738040b526
 // SPDX-License-Identifier: Apache-2.0
 import { PackagePlus } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -303,6 +303,14 @@ export const pluginInstallingTopic: HelpTopic = {
         },
         {
           "type": "text",
+          "content": "What an install has resolved to"
+        },
+        {
+          "type": "text",
+          "content": "An explicit install records the version it last resolved to (resolvedVersion on the install). New-version notifications and the Installs view read it. Only a synth moves it: a POST /plugins/lookup that carries a step context for a pipeline your organization owns, with no version on the reference. Reads never move it: GET /plugins/find, a lookup without a context (the editor's preview), a lookup whose context names another organization's pipeline, and a reference that carries a version (a pin or a range). A team's lookup never moves its root organization's install."
+        },
+        {
+          "type": "text",
           "content": "Which versions never resolve"
         },
         {
@@ -548,6 +556,7 @@ export const pluginInstallingTopic: HelpTopic = {
       "subAnchors": [
         "version-policies",
         "upgrading",
+        "what-an-install-has-resolved-to",
         "which-versions-never-resolve",
         "vulnerability-scans-and-rescans",
         "remediation-upgrades"
@@ -1349,7 +1358,7 @@ export const pluginInstallingTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "GET /plugins/plugin-usage counts unqualified references by name and qualified ones by publisher/name."
+          "content": "GET /plugins/plugin-usage counts unqualified references by name and qualified ones by publisher/name. With ?name= (and publisher for a listing) it also lists the pipelines on that plugin, with the version each resolves to and the steps on it (see the API reference)."
         }
       ],
       "anchor": "api"

@@ -1,6 +1,6 @@
 // GENERATED FROM docs/ai-generation.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 718f4175a8f498bc3a12ae3a3a82949aa9f1c8286fd229ec9098cf315b841833
+// SOURCE-SHA256: 1373185f08c66725cd03d03c1b375b69e2827e6817acd6c07168780a36c6fb84
 // SPDX-License-Identifier: Apache-2.0
 import { Sparkles } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -189,6 +189,31 @@ export const aiGenerationTopic: HelpTopic = {
         },
         {
           "type": "text",
+          "content": "What Ask can read and explain"
+        },
+        {
+          "type": "text",
+          "content": "Ask's tools only read; anything it would change comes back as a draft you review and apply yourself. Every read is made with your own session, so Ask sees exactly what you can see in the dashboard, and nothing from another organization."
+        },
+        {
+          "type": "list",
+          "items": [
+            "Plugins. list_plugins finds the plugins your organization can use (its own, its parent's, the platform's, and matching catalog listings), with each version's lifecycle. inspect_plugin shows what one plugin runs and needs: install and build commands, Dockerfile, smoke test, env defaults, secret names (never values), required metadata and variables, timeout, network egress, changelog, and which of your pipelines use it. A catalog plugin you have not installed shows its configuration only; its commands are readable once installed. compare_plugin_versions shows what changed between two versions, field by field, and how many pipelines are on each. Scan and vulnerability state stays with inspect_plugin_build.",
+            "Pipeline steps. inspect_pipeline_step shows what one step really runs: its commands in the order the build runs them, and where each environment variable comes from (the plugin, metadata, or the step). Values set by your pipeline and values with secret names are withheld, and {{ … }} placeholders are shown as written, since they resolve at build time.",
+            "Platform knowledge. explain_capability answers which plan includes a feature, whether your organization has it, the limit on your plan, and who may use it, from the platform's own catalogs. explain_error explains an error code or a pasted error message: its HTTP status, its entry in Error handling, and any runbook that covers it. Doc answers search with up to three phrasings and know common synonyms (a waiver is an exemption, a run is an execution).",
+            "Your organization. list_compliance_rules (the rules that apply, including inherited and subscribed ones), my_requests (exemption, install and publish requests with their status and decision notes), toolchain_releases (which toolchain release your pipelines run and which you may choose), recent_changes (the audit trail, without emails, IP addresses or user ids; people are named by role) and usage_spend (this period's usage against your plan's limits)."
+          ]
+        },
+        {
+          "type": "text",
+          "content": "Ask knows who is asking. Each question carries your role, your organization's plan and features, and your permissions, taken from your verified session; never your email or name. Ask offers only the tools you can use, says when your plan lacks a feature or you lack a permission, and names what is missing. A tool that cannot answer says why: a missing permission, a plan without the feature, a service switched off, or a rate limit."
+        },
+        {
+          "type": "text",
+          "content": "Ask knows where you are. The panel tells Ask which page you are on (a pipeline, a run, a plugin, installs, compliance, settings or billing) and, on a pipeline's page, its id, so \"why did this fail?\" needs no id. The page is a hint only: every read still goes through your own session."
+        },
+        {
+          "type": "text",
           "content": "Background features"
         },
         {
@@ -199,6 +224,7 @@ export const aiGenerationTopic: HelpTopic = {
       "anchor": "which-model-answers",
       "subAnchors": [
         "ask-answers-only-with-the-platform-model",
+        "what-ask-can-read-and-explain",
         "background-features"
       ]
     },

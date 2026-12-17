@@ -1,6 +1,6 @@
 // GENERATED FROM docs/error-handling.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: acdddea5bb8f2badc08f08ca17ef132a2ef57b0be4d1b5400a1bc740eaeb5e1b
+// SOURCE-SHA256: 9acf6f11d35e4cccb7dcbebe368b8dc57524819534cfe146a1ab4f0c26df108b
 // SPDX-License-Identifier: Apache-2.0
 import { TriangleAlert } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -325,6 +325,11 @@ export const errorHandlingTopic: HelpTopic = {
             "When"
           ],
           "rows": [
+            [
+              "AI_DISABLED",
+              "403",
+              "The organization switched AI features off (\"AI features are turned off for this organization.\"). An organization administrator turns them back on in Settings"
+            ],
             [
               "AI_PROVIDER_REQUIRED",
               "409",
@@ -988,6 +993,36 @@ export const errorHandlingTopic: HelpTopic = {
           ],
           "rows": [
             [
+              "VALIDATION_ERROR",
+              "400",
+              "The request body, query or path failed validation; the message names the field. Also a path value that cannot be cast (a malformed UUID: \"Invalid identifier or value format\")"
+            ],
+            [
+              "INSUFFICIENT_PERMISSIONS",
+              "403",
+              "The caller lacks what the route requires. \"Missing required permission: <permission>\" names the permission (several joined by or / and) — ask an admin for a Role that carries it. \"This feature requires a higher plan (<feature>)\" means the organization's plan does not include that feature — an upgrade or add-on bundle unlocks it. Also an internal-only route called from outside"
+            ],
+            [
+              "NOT_FOUND",
+              "404",
+              "The resource does not exist, or is not visible to your organization (a foreign id answers the same way, so its existence is not disclosed)"
+            ],
+            [
+              "CONFLICT",
+              "409",
+              "The write conflicts with the resource's current state; a narrower 409 code below is used where one exists, with the specifics in details"
+            ],
+            [
+              "PRECONDITION_FAILED",
+              "412",
+              "An optimistic-concurrency write lost: the record changed since you read it (details.expectedUpdatedAt / details.currentUpdatedAt). Read it again and retry"
+            ],
+            [
+              "INTERNAL_ERROR",
+              "500",
+              "An unexpected failure. The message is always \"Internal server error\" with details.requestId for support; the underlying error is never echoed"
+            ],
+            [
               "MISSING_REQUIRED_FIELD",
               "400",
               "A required field is absent from the request body"
@@ -1073,7 +1108,61 @@ export const errorHandlingTopic: HelpTopic = {
       "blocks": [
         {
           "type": "text",
-          "content": "Synth-time template errors, raised when a pipeline config or plugin spec with {{ … }} templates is uploaded or synthesized: TEMPLATE_PARSE_ERROR, TEMPLATE_UNKNOWN_PATH, TEMPLATE_CYCLE, TEMPLATE_TYPE_MISMATCH, TEMPLATE_SECRETS_RESERVED, TEMPLATE_CONTRACT_VIOLATION, TEMPLATE_SIZE_EXCEEDED and TEMPLATE_VALIDATION_FAILED, all 400. Each is explained in Template Syntax → Error catalog."
+          "content": "Synth-time template errors, raised when a pipeline config or plugin spec with {{ … }} templates is uploaded or synthesized. Where each one surfaces, and the template grammar behind it, is in Template Syntax → Error catalog."
+        },
+        {
+          "type": "table",
+          "headers": [
+            "code",
+            "Status",
+            "When"
+          ],
+          "rows": [
+            [
+              "TEMPLATE_PARSE_ERROR",
+              "400",
+              "Malformed {{ … }}: bad syntax, a missing }}, an unknown filter or a stray }}"
+            ],
+            [
+              "TEMPLATE_SIZE_EXCEEDED",
+              "400",
+              "A templated field over 4 KiB, a path deeper than 5 segments, or an identifier longer than 64 characters"
+            ],
+            [
+              "TEMPLATE_UNKNOWN_PATH",
+              "400",
+              "A path names an unknown scope root ({{ foo.bar }}), or at resolution a path that is missing or empty and has no `\\",
+              "default:`"
+            ],
+            [
+              "TEMPLATE_CYCLE",
+              "400",
+              "A self-referencing pipeline's metadata / vars fields refer to each other in a cycle"
+            ],
+            [
+              "TEMPLATE_TYPE_MISMATCH",
+              "400",
+              "A path resolved to an object or array where a scalar was expected, or a `\\",
+              "number / \\",
+              "bool / \\",
+              "json` filter could not coerce the value"
+            ],
+            [
+              "TEMPLATE_SECRETS_RESERVED",
+              "400",
+              "A template used the reserved secrets.* path — declare the secret in the plugin's secrets: field instead"
+            ],
+            [
+              "TEMPLATE_CONTRACT_VIOLATION",
+              "400",
+              "Pipeline create or update: a plugin step's required metadata / vars key is missing, or a value does not match metadataTypes / varsTypes. details.steps lists each failing step's missing[] and invalid[]"
+            ],
+            [
+              "TEMPLATE_VALIDATION_FAILED",
+              "400",
+              "One or more of the above in a single document; the message lists each problem as [field:line:col] message"
+            ]
+          ]
         }
       ],
       "anchor": "template-codes"
