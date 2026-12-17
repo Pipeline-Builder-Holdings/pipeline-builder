@@ -53,6 +53,7 @@ import { DownstreamError } from '../services/downstream-error.js';
 import { billingClient, complianceClient, GENERATION_TIMEOUT_MS, opsCenterClient, pipelineClient, platformClient, pluginClient, quotaClient, readInstanceEmailStatus, reportingClient } from '../services/internal-http.js';
 import { failureOutcome, resolveAskModel } from '../services/model-window.js';
 import { ASK_MAX_AGENT_STEPS, ASK_MAX_OUTPUT_TOKENS, ASK_MAX_TURN_GENERATIONS, ASK_TEMPERATURE } from '../services/model.js';
+import { proposalTokenFor } from '../services/proposal-token.js';
 import type { AgentToolDeps, DelegatedSettlement } from '../services/tool-deps.js';
 
 const logger = createLogger('ask-agent');
@@ -123,8 +124,9 @@ function turnMessages(history: AskTurn[], query: string) {
  * SSE events:
  *   { type: 'token', data: string }             — assistant text delta
  *   { type: 'tool-call', data: { toolName } }    — a tool started (UI can show a spinner)
- *   { type: 'proposal', data: {...}, draftId? }  — a reviewable draft (propose_* tools), with the
- *     single-use id its outcome is reported under (POST /ask-agent/draft-outcome)
+ *   { type: 'proposal', data: {...}, draftId?, proposalToken? }  — a reviewable draft (propose_* tools), with the
+ *     single-use id its outcome is reported under (POST /ask-agent/draft-outcome) and
+ *     the signed token its Apply sends as X-PB-Proposal-Token (see proposal-token.ts)
  *   { type: 'done', data: { servedBy?, usage, toolUsage, slotsCharged } } then [DONE]
  *     `usage` is the agent's own tokens, `toolUsage` the in-process tool
  *     generations', and `slotsCharged` the aiCalls units this turn drew as far
@@ -163,6 +165,10 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
     const proposalKinds: string[] = [];
     // Proposals a tool DECLINED (`error` set): no draft reached the user.
     const declinedKinds: string[] = [];
+    // The draft id of each proposal emitted: a commit's audit row records its
+    // draft id as `proposalId`, so this list joins the write to the turn that
+    // drafted it. Ids only, never the draft or its token.
+    const draftIds: string[] = [];
     // Field names a propose tool refused because they were off its allowlist
     // (the injection signal). On the audit event because a turn that produced them is
     // the one worth reconstructing later.
@@ -219,6 +225,7 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
           toolsCalled: Array.from(new Set(toolsCalled)),
           proposals: proposalKinds,
           ...(declinedKinds.length ? { declinedProposals: declinedKinds } : {}),
+          ...(draftIds.length ? { draftIds } : {}),
           ...(delegatedGenerations.length ? { delegatedGenerations } : {}),
           ...(toolGenerations.length ? { toolGenerations } : {}),
           ...(refusedFields.length ? { refusedFields: Array.from(new Set(refusedFields)) } : {}),
@@ -466,7 +473,13 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
                 const draftId = output?.error === undefined
                   ? await issueAiDraftId({ orgId, userId, feature: 'agent', ...(kind === 'unknown' ? {} : { kind }), promptVersion: AGENT_PROMPT_VERSION })
                   : undefined;
-                sse.send({ type: 'proposal', data: part.output, ...(draftId ? { draftId } : {}) });
+                // The signed proposal token rides the same event, for the same
+                // reason: the browser sends it back on Apply (X-PB-Proposal-Token)
+                // and the route verifies it before recording `proposedBy`. It
+                // names the draft id, so it exists only beside one.
+                const proposalToken = draftId ? proposalTokenFor(part.output, { orgId, userId, draftId }) : undefined;
+                if (draftId) draftIds.push(draftId);
+                sse.send({ type: 'proposal', data: part.output, ...(draftId ? { draftId } : {}), ...(proposalToken ? { proposalToken } : {}) });
               }
               break;
             }

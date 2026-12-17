@@ -306,7 +306,10 @@ both halves.
    ```
    docker: `docker compose up -d --force-recreate billing`.
 4. Wait 5 minutes (the service-token TTL) so no token signed with the old key is
-   still in flight.
+   still in flight. **For `ask-agent`, wait 60 minutes instead:** its key also
+   signs the proposal token on each Ask draft, which lives an hour (the draft's
+   lifetime), and a draft shown before the rotation could not be applied once the
+   retiring key is gone (400 `PROPOSAL_UNVERIFIED`).
 5. Finish — drop the retiring key from disk and from the bundle, then re-push the
    bundle as in step 2:
    ```bash

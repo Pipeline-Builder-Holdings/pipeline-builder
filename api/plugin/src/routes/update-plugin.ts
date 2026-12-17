@@ -241,8 +241,8 @@ export function createUpdatePluginRoutes(): Router {
       orgId,
       targetType: 'plugin',
       targetId: id,
-      // The handler's details stay authoritative; `proposedBy: 'ask-agent'` is
-      // added only when the request carried the Ask panel's provenance header.
+      // The handler's details stay authoritative; `proposedBy: 'ask-agent'` and
+      // `proposalId` are added only when `proposable` verified the Ask draft's token.
       details: withProposalProvenance(req.headers, {
         pluginName: updated.name,
         version: updated.version,

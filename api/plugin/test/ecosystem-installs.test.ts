@@ -13,6 +13,7 @@
  */
 
 import { describe, it, expect, beforeEach, jest } from '@jest/globals';
+import { verifiedProposalHeaders } from '@pipeline-builder/api-core/testing';
 
 import {
   DIGEST_A, DIGEST_B, SYSTEM_ORG, moderator, seedPublishers, setupEcosystemHarness, tenant, wireEcosystemHarness,
@@ -189,15 +190,15 @@ describe('updateInstall / removeInstall', () => {
     expect((await installs.updateInstall(MEMBER(), row.id, { versionPolicy: 'patch' })).install).toMatchObject({ versionPolicy: 'patch', pinnedVersion: '2.0.0' });
   });
 
-  it('records the Ask proposer on a directly-applied change, and only when the request carries it', async () => {
+  it('records the Ask proposer on a directly-applied change, and only when the route verified the draft', async () => {
     const { row } = await installed();
-    await installs.updateInstall(MEMBER(), row.id, { version: '1.1.0' }, { 'x-pb-proposed-by': 'ask-agent' });
+    await installs.updateInstall(MEMBER(), row.id, { version: '1.1.0' }, verifiedProposalHeaders('d-4'));
     expect(h.audit).toHaveBeenLastCalledWith(expect.objectContaining({
       action: 'plugin.install.upgrade',
-      details: { listing: 'acme/lint', from: { versionPolicy: 'minor', version: '1.0.0' }, to: { versionPolicy: 'minor', version: '1.1.0' }, proposedBy: 'ask-agent' },
+      details: { listing: 'acme/lint', from: { versionPolicy: 'minor', version: '1.0.0' }, to: { versionPolicy: 'minor', version: '1.1.0' }, proposedBy: 'ask-agent', proposalId: 'd-4' },
     }));
-    // A hand-made change (no header, or a forged one) records no proposer at all.
-    await installs.updateInstall(MEMBER(), row.id, { version: '2.0.0' }, { 'x-pb-proposed-by': 'someone-else' });
+    // A hand-made change (the bare header included: only the gate's verdict counts) records no proposer at all.
+    await installs.updateInstall(MEMBER(), row.id, { version: '2.0.0' }, { 'x-pb-proposed-by': 'ask-agent' });
     expect(h.audit).toHaveBeenLastCalledWith(expect.objectContaining({
       details: { listing: 'acme/lint', from: { versionPolicy: 'minor', version: '1.1.0' }, to: { versionPolicy: 'minor', version: '2.0.0' } },
     }));

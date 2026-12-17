@@ -15,10 +15,18 @@ export interface ProposalEntry {
   proposal: Proposal;
   /** The single-use id the generator issued with it, for its draft outcome. */
   draftId?: string;
+  /**
+   * The signed proposal token ask-agent issued with it, sent back on every
+   * write that commits it (`X-PB-Proposal-Token`). Not a credential: no route
+   * accepts it as a bearer, so it is kept with the transcript like the draft.
+   */
+  proposalToken?: string;
   /** Commit state. `stale` is its own state: the live entity moved after the
    *  draft was reviewed, so NOTHING was written — that must not read as a
-   *  failed write. */
-  status?: 'creating' | 'created' | 'error' | 'stale';
+   *  failed write. `expired` and `unverified` are the server's refusals of the
+   *  draft's provenance: neither is fixed by applying again, so Apply stays
+   *  disabled. */
+  status?: 'creating' | 'created' | 'error' | 'stale' | 'expired' | 'unverified';
   error?: string;
   /**
    * Org-settings surfaces that already landed in an earlier, PARTIAL apply of

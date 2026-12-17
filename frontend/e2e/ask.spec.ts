@@ -11,14 +11,18 @@
  *    the help topics only: Ask answers only with the Platform model, so no
  *    provider or key — not even the organization's saved one — opens it;
  *  - a drafted report renders as its card (no email address on it), and
- *    Create sends exactly the catalog-built body with the provenance header,
+ *    Create sends exactly the catalog-built body with the provenance headers,
  *    then offers no second Create and links to the new report;
  *  - a drafted install change commits to the route the draft names: a gated
  *    one files a change request, an ungated one PATCHes the install;
  *  - a drafted report change renders as a catalog-labelled diff (no email
  *    address, no ids), and Apply re-reads the report, then sends only the
  *    changed fields with the draft's `expectedUpdatedAt` and the provenance
- *    header, and links to the report; a report changed since is refused.
+ *    headers, and links to the report; a report changed since is refused, and
+ *    a draft past its signed lifetime says it expired and turns Apply off.
+ *
+ * "The provenance headers" are always the pair: `X-PB-Proposed-By: ask-agent`
+ * and `X-PB-Proposal-Token`, the token ask-agent signed beside the draft.
  *
  * The stream is answered by a dedicated route (registered after the stub, so
  * it wins): the shared stub answers JSON only, and the turn is Server-Sent Events.
@@ -27,6 +31,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { OWNER, ok, signedInPage, type Backend } from './support/backend';
 import { CREATED_REPORT_ID, RECIPIENT_EMAIL_CANARY, REPORT_REQUEST, askForReport } from './support/fixtures/ask-report';
+import { E2E_PROPOSAL_TOKEN } from './support/fixtures/ask-proposal-token';
 import {
   EDITED_REPORT_ID, EDITED_REPORT_ROUTE, EDIT_RECIPIENT_CANARY, REPORT_EDIT_REQUEST, askForReportEdit,
 } from './support/fixtures/ask-report-edit';
@@ -41,6 +46,12 @@ const ANSWER = [
   { type: 'token', data: 'Authentication, and add your identity provider.' },
   { type: 'done', data: { servedBy: { provider: 'platform-bedrock', model: 'us.anthropic.claude-haiku-5-5' }, slotsCharged: 1 } },
 ];
+
+/** The proposer and its signed token: every commit of an Ask draft carries both. */
+function expectProvenance(headers: Record<string, string>): void {
+  expect(headers['x-pb-proposed-by']).toBe('ask-agent');
+  expect(headers['x-pb-proposal-token']).toBe(E2E_PROPOSAL_TOKEN);
+}
 
 const OFF_MESSAGE = 'The platform model runs 07:45-17:00 EST, Monday to Friday and is switched off right now. It will be available again at 07:45 EST.';
 const RESUMES_AT = '2099-01-02T12:45:00.000Z';
@@ -123,7 +134,7 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 800 }, { name: '
 }
 
 test.describe('Ask drafts a report', () => {
-  test('the report card renders, and Create sends the header and disables itself', async ({ page }) => {
+  test('the report card renders, and Create sends the provenance headers and disables itself', async ({ page }) => {
     const api = await signedInPage(page, { ...OWNER, features: ['ai_generation', 'stakeholder_reports'] });
     const card = await askForReport(page, api);
 
@@ -149,7 +160,7 @@ test.describe('Ask drafts a report', () => {
 
     const calls = api.calls('POST /api/reports/stakeholder/definitions');
     expect(calls).toHaveLength(1);
-    expect(calls[0]!.headers['x-pb-proposed-by']).toBe('ask-agent');
+    expectProvenance(calls[0]!.headers);
     expect(calls[0]!.json).toEqual(REPORT_REQUEST);
     expect(api.pageErrors).toEqual([]);
   });
@@ -176,7 +187,7 @@ function installChange(gated: boolean) {
 
 test.describe('Ask drafts an install change', () => {
   for (const gated of [true, false]) {
-    test(`${gated ? 'a gated change files a request' : 'an ungated change is applied directly'}, with the provenance header`, async ({ page }) => {
+    test(`${gated ? 'a gated change files a request' : 'an ungated change is applied directly'}, with the provenance headers`, async ({ page }) => {
       const api = await signedInPage(page, { ...OWNER, features: ['ai_generation'] });
       api.on('GET /api/organization/ai-config', ok({ aiEnabled: true, providers: {} }));
       api.on('GET /api/ask-agent/availability', ok({ available: true }));
@@ -190,7 +201,7 @@ test.describe('Ask drafts an install change', () => {
         status: 200,
         contentType: 'text/event-stream',
         body: [
-          { type: 'proposal', data: installChange(gated), draftId: 'draft-install-1' },
+          { type: 'proposal', data: installChange(gated), draftId: 'draft-install-1', proposalToken: E2E_PROPOSAL_TOKEN },
           { type: 'done', data: { servedBy: { provider: 'platform-bedrock', model: 'us.anthropic.claude-haiku-5-5' }, slotsCharged: 1 } },
         ].map((e) => `data: ${JSON.stringify(e)}\n\n`).join('') + 'data: [DONE]\n\n',
       }));
@@ -211,7 +222,7 @@ test.describe('Ask drafts an install change', () => {
       const [sent] = gated ? requests : patches;
       expect(gated ? patches : requests).toHaveLength(0);
       expect(gated ? requests : patches).toHaveLength(1);
-      expect(sent!.headers['x-pb-proposed-by']).toBe('ask-agent');
+      expectProvenance(sent!.headers);
       // A request carries the approver's note; a direct apply is the reviewed change alone.
       if (gated) expect(sent!.json).toMatchObject({ version: '1.4.2', note: expect.stringContaining('ask-agent') });
       else expect(sent!.json).toEqual({ version: '1.4.2' });
@@ -221,7 +232,7 @@ test.describe('Ask drafts an install change', () => {
 });
 
 test.describe('Ask drafts a report change', () => {
-  test('the diff card renders, and Apply sends only the changed fields with the token and the header', async ({ page }) => {
+  test('the diff card renders, and Apply sends only the changed fields with the token and the provenance headers', async ({ page }) => {
     const api = await signedInPage(page, { ...OWNER, features: ['ai_generation', 'stakeholder_reports'] });
     const card = await askForReportEdit(page, api);
 
@@ -247,7 +258,7 @@ test.describe('Ask drafts a report change', () => {
     expect(api.calls(`GET ${EDITED_REPORT_ROUTE}`)).toHaveLength(1);
     const puts = api.calls(`PUT ${EDITED_REPORT_ROUTE}`);
     expect(puts).toHaveLength(1);
-    expect(puts[0]!.headers['x-pb-proposed-by']).toBe('ask-agent');
+    expectProvenance(puts[0]!.headers);
     expect(puts[0]!.json).toEqual(REPORT_EDIT_REQUEST);
     expect(Object.keys(puts[0]!.json as object).sort()).toEqual(['cadence', 'expectedUpdatedAt', 'recipients']);
     expect(api.pageErrors).toEqual([]);
@@ -261,6 +272,22 @@ test.describe('Ask drafts a report change', () => {
     await expect(card.getByTestId('ask-stale')).toContainText('changed since the proposal was drafted, so nothing was applied');
     await expect(card.getByRole('link', { name: /open the report/i })).toHaveCount(0);
     expect(api.calls(`PUT ${EDITED_REPORT_ROUTE}`)).toHaveLength(1);
+    expect(api.pageErrors).toEqual([]);
+  });
+
+  test('a draft past its signed lifetime says it expired, and Apply stays off', async ({ page }) => {
+    const api = await signedInPage(page, { ...OWNER, features: ['ai_generation', 'stakeholder_reports'] });
+    const card = await askForReportEdit(page, api, { expired: true });
+
+    await card.getByRole('button', { name: 'Apply change' }).click();
+    await expect(card.getByTestId('ask-expired')).toHaveText('This draft expired; ask again.');
+    await expect(card.getByRole('button', { name: 'Apply change' })).toBeDisabled();
+    await expect(card.getByRole('button', { name: 'Dismiss' })).toBeEnabled();
+    await expect(card.getByRole('link', { name: /open the report/i })).toHaveCount(0);
+    // The one attempt carried the token the server refused; nothing was retried.
+    const puts = api.calls(`PUT ${EDITED_REPORT_ROUTE}`);
+    expect(puts).toHaveLength(1);
+    expectProvenance(puts[0]!.headers);
     expect(api.pageErrors).toEqual([]);
   });
 });

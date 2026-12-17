@@ -32,6 +32,8 @@ export interface StreamEvent {
   details?: unknown;
   /** On an agent `proposal` event: the single-use id the draft's outcome is reported under. */
   draftId?: string;
+  /** On an agent `proposal` event: the signed token every commit of the draft sends back (never in `data`). */
+  proposalToken?: string;
 }
 
 /** The code of the error a stream that went quiet ends with (see {@link StreamingClient.streamRequest}). */

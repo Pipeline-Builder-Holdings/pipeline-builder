@@ -333,3 +333,19 @@ describe('the ask-agent service address is configurable, not hard-coded', () => 
     }
   });
 });
+
+/**
+ * ask-agent's service key also signs the proposal token on every Ask draft, which
+ * lives as long as the draft (an hour, api-core `ASK_PROPOSAL_TTL_MS`). Finishing
+ * its rotation after the usual five minutes would make every draft shown before
+ * the cutover unappliable, so both the runbook and the script's own header say so.
+ */
+describe('ask-agent key rotation waits out the proposal lifetime', () => {
+  it.each([
+    ['the runbook', 'docs/runbooks/secret-rotation.md'],
+    ['the rotation script', 'deploy/bin/service-signing-keys.sh'],
+  ])('%s tells the operator to wait 60 minutes before finishing ask-agent', (_what, file) => {
+    const text = read(file).replace(/\s*#\s*/g, ' ').replace(/\s+/g, ' ');
+    expect(text).toMatch(/ask-agent`?,? wait 60 minutes/);
+  });
+});

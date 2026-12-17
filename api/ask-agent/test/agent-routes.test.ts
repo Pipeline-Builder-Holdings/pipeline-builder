@@ -275,6 +275,38 @@ describe('POST /ask-agent/agent/stream', () => {
     else process.env.SERVICE_NAME = savedName;
   });
 
+  it('signs a proposal token beside the draft id, on the EVENT only: the model never sees it, and the turn audit lists the draft id', async () => {
+    const { _setAiDraftStoreForTests, createMemoryAiDraftStore } = await import('@pipeline-builder/api-core');
+    const { verifyAskProposalToken } = jest.requireActual('@pipeline-builder/api-core') as typeof import('@pipeline-builder/api-core');
+    _setAiDraftStoreForTests(createMemoryAiDraftStore());
+    const savedName = process.env.SERVICE_NAME;
+    process.env.SERVICE_NAME = 'ask-agent';
+    const output = { kind: 'pipeline-edit', id: 'p-1', commit: { service: 'pipeline', method: 'PUT', path: '/pipelines/:id', permission: 'pipelines:write' } };
+    streamParts = turn(
+      { type: 'tool-call', toolCallId: 'c1', toolName: 'propose_pipeline_edit', input: {} },
+      { type: 'tool-result', toolCallId: 'c1', toolName: 'propose_pipeline_edit', input: {}, output },
+      ...text('Here is the edit.'),
+    );
+    const res = mockRes();
+    await handler(mockReq({ query: 'rename it' }), res);
+
+    const frame = res.write.mock.calls.map((c: unknown[]) => String(c[0])).find((f: string) => f.includes('"type":"proposal"'))!;
+    const event = JSON.parse(frame.replace(/^data: /, '').trim());
+    expect(typeof event.proposalToken).toBe('string');
+    const verdict = verifyAskProposalToken(event.proposalToken, { method: 'PUT', route: '/pipelines/:id', org: 'org-1', uid: 'u9', params: { id: 'p-1' } });
+    expect(verdict).toEqual({ ok: true, grant: expect.objectContaining({ kind: 'pipeline-edit', entityId: 'p-1', draftId: event.draftId }) });
+    // Not in the draft the model returned (and saw), and the tool output itself is untouched.
+    expect(JSON.stringify(event.data)).not.toContain(event.proposalToken);
+    expect(output).not.toHaveProperty('proposalToken');
+    // The write's audit row names the draft id; the turn's row lists it, so the two join.
+    const turnAudit = auditRecord.mock.calls.map((c: unknown[]) => c[0] as { action: string; details: Record<string, unknown> }).find((e) => e.action === 'ask.agent.turn')!;
+    expect(turnAudit.details.draftIds).toEqual([event.draftId]);
+    expect(JSON.stringify(turnAudit)).not.toContain(event.proposalToken);
+    _setAiDraftStoreForTests();
+    if (savedName === undefined) delete process.env.SERVICE_NAME;
+    else process.env.SERVICE_NAME = savedName;
+  });
+
   it('issues NO draft id for a declined proposal — there is no draft whose outcome could be reported', async () => {
     const { _setAiDraftStoreForTests, createMemoryAiDraftStore } = await import('@pipeline-builder/api-core');
     _setAiDraftStoreForTests(createMemoryAiDraftStore());
@@ -292,6 +324,7 @@ describe('POST /ask-agent/agent/stream', () => {
     const event = JSON.parse(frame.replace(/^data: /, '').trim());
     expect(event.data).toMatchObject({ kind: 'pipeline', error: 'quota' });
     expect(event).not.toHaveProperty('draftId');
+    expect(event).not.toHaveProperty('proposalToken');
     _setAiDraftStoreForTests();
     if (savedName === undefined) delete process.env.SERVICE_NAME;
     else process.env.SERVICE_NAME = savedName;

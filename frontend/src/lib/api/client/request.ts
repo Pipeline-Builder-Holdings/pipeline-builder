@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { ASK_AGENT_PROPOSER } from '@pipeline-builder/api-core/ask-proposals';
+import { ASK_AGENT_PROPOSER, ASK_PROPOSAL_TOKEN_HEADER, ASK_PROPOSED_BY_HEADER } from '@pipeline-builder/api-core/ask-proposals';
 import { config } from '../../config';
 import { ApiError, MfaRequiredError, QuotaExceededError, StepUpRequiredError } from '../errors';
 import { API_URL, decodeTokenClaims, isAccessTokenRefusal, isMfaErrorCode, isStepUpErrorCode, parseRetryAfterSeconds, type ProposedByOptions } from '../util';
@@ -390,16 +390,20 @@ export class RequestClient extends ImpersonatingClient {
   }
 
   /**
-   * Build the header that marks a write as an Ask-agent draft the user
-   * reviewed and applied (design rule 6). Spread it unconditionally: without
-   * `proposedByAgent` it is empty, and the write records no proposer.
+   * Build the headers that mark a write as an Ask-agent draft the user
+   * reviewed and applied (design rule 6): the proposer AND the draft's signed
+   * proposal token, always together. Spread it unconditionally: without a
+   * token it is empty, and the write records no proposer. There is no way to
+   * send the proposer on its own — the server would refuse it as unverified.
    *
-   * The value is the SHARED constant, never a caller-supplied string — the
-   * receiving routes accept exactly that one word and 400 on anything else
+   * The proposer value is the SHARED constant, never a caller-supplied string —
+   * the receiving routes accept exactly that one word and 400 on anything else
    * (`proposable`), so there is no free text to get wrong or to abuse.
    */
   proposedByHeader(opts?: ProposedByOptions): Record<string, string> {
-    return opts?.proposedByAgent ? { 'X-PB-Proposed-By': ASK_AGENT_PROPOSER } : {};
+    const token = opts?.proposalToken;
+    if (typeof token !== 'string' || token.length === 0) return {};
+    return { [ASK_PROPOSED_BY_HEADER]: ASK_AGENT_PROPOSER, [ASK_PROPOSAL_TOKEN_HEADER]: token };
   }
 
   /**

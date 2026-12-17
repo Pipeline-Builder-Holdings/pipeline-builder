@@ -392,11 +392,11 @@ export async function getSecurityPrefs(orgId: string, canEdit: boolean): Promise
  * `PUT /plugins/security-notifications` — validated, stored, audited; a new/changed
  * address gets a confirmation link.
  *
- * `headers` is the request's header bag, and is read for ONE thing: the Ask
- * panel's provenance marker, which the audit event records as
- * `proposedBy: 'ask-agent'`. The route gates it with `proposable`, so a header
- * claiming any other proposer never reaches here; omitting it (as the service's
- * own tests do) simply records no provenance.
+ * `headers` is the request's header bag, used for ONE thing: whether the route's
+ * `proposable` gate verified an Ask draft's token for this request, which the
+ * audit event then records as `proposedBy: 'ask-agent'` and `proposalId`. A
+ * request without a verified proposal (as the service's own tests send) simply
+ * records no provenance.
  */
 export async function putSecurityPrefs(orgId: string, userId: string, body: unknown, headers?: unknown): Promise<ApiSecurityPrefs> {
   const update = parsePrefsUpdate(body);

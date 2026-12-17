@@ -24,10 +24,10 @@
  */
 
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
-import { ASK_AGENT_PROPOSER, ASK_PROPOSED_BY_HEADER } from '@pipeline-builder/api-core/ask-proposals';
+import { ASK_AGENT_PROPOSER, ASK_PROPOSAL_TOKEN_HEADER, ASK_PROPOSED_BY_HEADER } from '@pipeline-builder/api-core/ask-proposals';
 import { REPORT_TEMPLATES } from '@pipeline-builder/api-core/report-catalog';
 import type { AnyFn } from '@pipeline-builder/api-core/testing';
-import { stubModule } from '@pipeline-builder/api-core/testing';
+import { stubModule, verifiedProposalHeaders } from '@pipeline-builder/api-core/testing';
 import { apiCoreMock } from './helpers/mock-api-core.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -178,6 +178,9 @@ jest.unstable_mockModule('../src/services/report-identity.js', () => ({
 
 const { createStakeholderReportRoutes } = await import('../src/routes/stakeholder-reports.js');
 const { nextRunFor } = await import('../src/services/report-schedule.js');
+/** The api-core copy the mocked barrel spreads: its `proposable` verifies what its signer minted. */
+const { signAskProposalToken } = jest.requireActual('@pipeline-builder/api-core') as typeof import('@pipeline-builder/api-core');
+type AskProposalGrant = import('@pipeline-builder/api-core').AskProposalGrant;
 
 const definition = (over: Record<string, unknown> = {}) => ({
   id: 'def-1',
@@ -366,21 +369,40 @@ describe('stakeholder report routes', () => {
         expect(names.indexOf('proposable')).toBeLessThan(names.length - 1);
       });
 
-      it('refuses a forged proposer with a 400 before the handler runs', () => {
+      it('refuses a forged or unverified proposer with a 400 before the handler runs, and admits a verified draft', () => {
         const gate = layers('/definitions', 'post').find((l: any) => l.handle.name === 'proposable').handle;
         const next = jest.fn();
-        const response = res();
-        gate({ method: 'POST', headers: { [ASK_PROPOSED_BY_HEADER]: 'the-lead' } }, response, next);
-        expect(next).not.toHaveBeenCalled();
-        expect(response.status).toHaveBeenCalledWith(400);
-        gate({ method: 'POST', headers: { [ASK_PROPOSED_BY_HEADER]: ASK_AGENT_PROPOSER } }, res(), next);
+        const at = (bag: Record<string, string>) => ({
+          method: 'POST',
+          headers: bag,
+          baseUrl: '/reports/stakeholder',
+          route: { path: '/definitions' },
+          params: {},
+          user: { sub: 'u-1', organizationId: 'Org-1', principalType: 'user' },
+        });
+        const token = (grant: Record<string, unknown> = {}) => signAskProposalToken({
+          kind: 'report', org: 'org-1', uid: 'u-1', routes: ['POST /reports/stakeholder/definitions'], draftId: 'd-1', ...grant,
+        } as AskProposalGrant);
+        for (const refused of [
+          { [ASK_PROPOSED_BY_HEADER]: 'the-lead' },
+          { [ASK_PROPOSED_BY_HEADER]: ASK_AGENT_PROPOSER },
+          { [ASK_PROPOSED_BY_HEADER]: ASK_AGENT_PROPOSER, [ASK_PROPOSAL_TOKEN_HEADER]: token({ uid: 'u-2' }) },
+          { [ASK_PROPOSED_BY_HEADER]: ASK_AGENT_PROPOSER, [ASK_PROPOSAL_TOKEN_HEADER]: token({ org: 'org-2' }) },
+          { [ASK_PROPOSED_BY_HEADER]: ASK_AGENT_PROPOSER, [ASK_PROPOSAL_TOKEN_HEADER]: token({ kind: 'pipeline', routes: ['POST /pipelines'] }) },
+        ] as Array<Record<string, string>>) {
+          const response = res();
+          gate(at(refused), response, next);
+          expect(next).not.toHaveBeenCalled();
+          expect(response.status).toHaveBeenCalledWith(400);
+        }
+        gate(at({ [ASK_PROPOSED_BY_HEADER]: ASK_AGENT_PROPOSER, [ASK_PROPOSAL_TOKEN_HEADER]: token() }), res(), next);
         expect(next).toHaveBeenCalledTimes(1);
       });
 
-      it('records proposedBy when the request carries the marker', async () => {
+      it('records proposedBy and the proposal id when the gate verified the draft', async () => {
         store.createDefinition.mockResolvedValue(definition());
-        await call('/definitions', 'post', { body, headers: { [ASK_PROPOSED_BY_HEADER]: ASK_AGENT_PROPOSER } });
-        expect(created()).toMatchObject({ name: 'Weekly delivery', template: 'weekly_delivery', proposedBy: ASK_AGENT_PROPOSER });
+        await call('/definitions', 'post', { body, headers: verifiedProposalHeaders('d-2') });
+        expect(created()).toMatchObject({ name: 'Weekly delivery', template: 'weekly_delivery', proposedBy: ASK_AGENT_PROPOSER, proposalId: 'd-2' });
       });
 
       it('records no proposer for an ordinary create, nor for a forged one', async () => {
@@ -749,23 +771,42 @@ describe('stakeholder report routes', () => {
         expect(names.indexOf('proposable')).toBe(names.length - 2);
       });
 
-      it('refuses a forged proposer with a 400 before the handler runs', () => {
+      it('refuses a forged or unverified proposer with a 400 before the handler runs, and admits a verified draft', () => {
         const gate = layers('/definitions/:id', 'put').find((l: any) => l.handle.name === 'proposable').handle;
         const next = jest.fn();
-        const response = res();
-        gate({ method: 'PUT', headers: { [ASK_PROPOSED_BY_HEADER]: 'the-lead' } }, response, next);
-        expect(next).not.toHaveBeenCalled();
-        expect(response.status).toHaveBeenCalledWith(400);
-        gate({ method: 'PUT', headers: { [ASK_PROPOSED_BY_HEADER]: ASK_AGENT_PROPOSER } }, res(), next);
+        const at = (bag: Record<string, string>) => ({
+          method: 'PUT',
+          headers: bag,
+          baseUrl: '/reports/stakeholder',
+          route: { path: '/definitions/:id' },
+          params: { id: 'def-1' },
+          user: { sub: 'u-1', organizationId: 'Org-1', principalType: 'user' },
+        });
+        const token = (grant: Record<string, unknown> = {}) => signAskProposalToken({
+          kind: 'report-edit', org: 'org-1', uid: 'u-1', routes: ['PUT /reports/stakeholder/definitions/:id'], entityId: 'def-1', draftId: 'd-1', ...grant,
+        } as AskProposalGrant);
+        for (const refused of [
+          { [ASK_PROPOSED_BY_HEADER]: 'the-lead' },
+          { [ASK_PROPOSED_BY_HEADER]: ASK_AGENT_PROPOSER },
+          { [ASK_PROPOSED_BY_HEADER]: ASK_AGENT_PROPOSER, [ASK_PROPOSAL_TOKEN_HEADER]: token({ uid: 'u-2' }) },
+          { [ASK_PROPOSED_BY_HEADER]: ASK_AGENT_PROPOSER, [ASK_PROPOSAL_TOKEN_HEADER]: token({ org: 'org-2' }) },
+          { [ASK_PROPOSED_BY_HEADER]: ASK_AGENT_PROPOSER, [ASK_PROPOSAL_TOKEN_HEADER]: token({ kind: 'pipeline', routes: ['POST /pipelines'] }) },
+        ] as Array<Record<string, string>>) {
+          const response = res();
+          gate(at(refused), response, next);
+          expect(next).not.toHaveBeenCalled();
+          expect(response.status).toHaveBeenCalledWith(400);
+        }
+        gate(at({ [ASK_PROPOSED_BY_HEADER]: ASK_AGENT_PROPOSER, [ASK_PROPOSAL_TOKEN_HEADER]: token() }), res(), next);
         expect(next).toHaveBeenCalledTimes(1);
       });
 
-      it('records proposedBy next to what changed when the request carries the marker', async () => {
+      it('records proposedBy and the proposal id next to what changed when the gate verified the draft', async () => {
         store.requireDefinition.mockResolvedValue(definition());
         store.updateDefinition.mockResolvedValue(definition({ name: 'Renamed' }));
-        await call('/definitions/:id', 'put', { params: { id: 'def-1' }, body: { name: 'Renamed' }, headers: { [ASK_PROPOSED_BY_HEADER]: ASK_AGENT_PROPOSER } });
+        await call('/definitions/:id', 'put', { params: { id: 'def-1' }, body: { name: 'Renamed' }, headers: verifiedProposalHeaders('d-3') });
         expect(updated()).toMatchObject({
-          fields: ['name'], name: 'Renamed', before: { name: 'Weekly delivery' }, after: { name: 'Renamed' }, proposedBy: ASK_AGENT_PROPOSER,
+          fields: ['name'], name: 'Renamed', before: { name: 'Weekly delivery' }, after: { name: 'Renamed' }, proposedBy: ASK_AGENT_PROPOSER, proposalId: 'd-3',
         });
       });
 

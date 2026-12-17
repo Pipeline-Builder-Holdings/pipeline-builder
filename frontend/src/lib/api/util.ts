@@ -105,15 +105,19 @@ export function isMfaErrorCode(code?: string): boolean {
  *
  * Design rule 6: a change an AI drafted and an admin clicked Apply on must be
  * distinguishable in the hash-chained audit trail from a change the admin made
- * themselves. It travels as a HEADER rather than a body field so it cannot
- * collide with a domain field, cannot be persisted as one, and never reaches
- * the route's Zod schema at all — see `ASK_PROPOSED_BY_HEADER` in
- * `@pipeline-builder/api-core/ask-proposals`.
+ * themselves. It travels as a pair of HEADERS rather than a body field so it
+ * cannot collide with a domain field, cannot be persisted as one, and never
+ * reaches the route's Zod schema at all — see `ASK_PROPOSED_BY_HEADER` and
+ * `ASK_PROPOSAL_TOKEN_HEADER` in `@pipeline-builder/api-core/ask-proposals`.
+ *
+ * The one field is the signed proposal token ask-agent issued with the draft:
+ * the proposer header is sent exactly when a token is, so no caller can claim an
+ * Ask draft without the server-verifiable proof that it is one.
  *
  * Only the Ask panel's confirm path sets it (`proposal-commit.ts`); every other
  * caller omits it and its write records no proposer, which is the distinction.
  */
 export interface ProposedByOptions {
-  /** True iff this write is an Ask-agent draft the user reviewed and applied. */
-  proposedByAgent?: boolean;
+  /** The draft's signed proposal token (the `proposal` event's `proposalToken`). */
+  proposalToken: string;
 }

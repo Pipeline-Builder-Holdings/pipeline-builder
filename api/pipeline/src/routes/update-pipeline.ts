@@ -148,8 +148,8 @@ export function createUpdatePipelineRoutes(): Router {
       orgId,
       targetType: 'pipeline',
       targetId: updated.id,
-      // The handler's details stay authoritative; `proposedBy: 'ask-agent'` is
-      // added only when the request carried the Ask panel's provenance header.
+      // The handler's details stay authoritative; `proposedBy: 'ask-agent'` and
+      // `proposalId` are added only when `proposable` verified the Ask draft's token.
       details: withProposalProvenance(req.headers, {
         pipelineName: updated.pipelineName,
         fields: Object.keys(updateData),

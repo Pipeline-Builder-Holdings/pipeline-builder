@@ -63,7 +63,7 @@ import { errorMessage } from '../utils/response.js';
 const logger = createLogger('service-keys');
 
 /** The ONLY algorithm an internal service token may be signed with. */
-const SERVICE_TOKEN_ALGORITHM = 'ES256';
+export const SERVICE_TOKEN_ALGORITHM = 'ES256';
 
 /** Subject prefix naming the calling service on a service token (`service:<name>`). */
 export const SERVICE_SUBJECT_PREFIX = 'service:';
@@ -289,6 +289,18 @@ function verificationKeys(): Map<string, { serviceName: string; key: KeyObject }
 }
 
 /**
+ * The published verification key `kid` names, with the service it belongs to —
+ * the lookup {@link verifyServiceJwt} starts from, shared with the Ask proposal
+ * verifier so both read one bundle the same way. `undefined` when no service
+ * publishes `kid`.
+ *
+ * @throws {ServiceKeyError} no verification bundle could be read at all.
+ */
+export function serviceVerificationKey(kid: string): { serviceName: string; key: KeyObject } | undefined {
+  return verificationKeys().get(kid);
+}
+
+/**
  * Whether `kid` belongs to an internal SERVICE key. This is how a bearer token
  * is routed between the two ES256 chains: both user and service tokens are
  * ES256 with a `kid`, and `kid` is an RFC 7638 thumbprint, so ownership of the
@@ -461,7 +473,7 @@ export function verifyServiceJwt<T = Record<string, unknown>>(
   options: ServiceJwtVerifyOptions,
 ): T {
   requirePinsInProduction('verify', options);
-  const entry = verificationKeys().get(options.kid);
+  const entry = serviceVerificationKey(options.kid);
   // EVERY emission of this counter carries the same label KEYS: the Prometheus
   // counter is registered with the keys of its first emission, and an
   // increment with a different set throws (swallowed by `emitCounter`).

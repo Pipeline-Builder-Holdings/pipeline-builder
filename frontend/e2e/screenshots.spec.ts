@@ -119,6 +119,14 @@ for (const scheme of ['light', 'dark'] as const) {
       const card = await askForReportEdit(page, api);
       await expect(card).toHaveScreenshot(`ask-report-edit-card-${scheme}.png`, { mask: [page.locator('time')] });
     });
+    // The same card after Apply, when the server found the draft past its signed lifetime.
+    test('ask-expired-card', async ({ page }) => {
+      const api = await frozen(page, { ...OWNER, features: ['ai_generation', 'stakeholder_reports'] });
+      const card = await askForReportEdit(page, api, { expired: true });
+      await card.getByRole('button', { name: 'Apply change' }).click();
+      await expect(card.getByTestId('ask-expired')).toBeVisible();
+      await expect(card).toHaveScreenshot(`ask-expired-card-${scheme}.png`, { mask: [page.locator('time')] });
+    });
     test.describe('mobile', () => {
       test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
       for (const shot of PAGES.filter((s) => MOBILE.has(s.name))) {

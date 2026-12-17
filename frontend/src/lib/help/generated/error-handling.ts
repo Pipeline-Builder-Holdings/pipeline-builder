@@ -1,6 +1,6 @@
 // GENERATED FROM docs/error-handling.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 21af9c2d834e5c6959d0eae14000190f4f96ca39f71008b3b58936dbeb408c34
+// SOURCE-SHA256: cc30d261444ae5002a5af1e15011e85774b1511494ef5c80c1c948ed82575d50
 // SPDX-License-Identifier: Apache-2.0
 import { TriangleAlert } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -374,6 +374,16 @@ export const errorHandlingTopic: HelpTopic = {
               "ASK_SCHEDULED_OFF",
               "503",
               "Ask only (POST /ask-agent, /ask-agent/stream, /ask-agent/agent/stream): the question arrived outside Ask's own schedule window (ASK_AGENT_SCHEDULE_), for example \"Ask runs 08:00-17:00 EST on Wednesday and Friday, and is off right now; back Wednesday at 08:00\", or outside the Platform model's (PLATFORM_MODEL_SCHEDULE_), with details.resumesAt for whichever reopens. Refused before anything is reserved or charged. Help topics stay available. Ask's own window never affects pipeline and plugin generation"
+            ],
+            [
+              "PROPOSAL_UNVERIFIED",
+              "400",
+              "Applying an Ask draft: the request said X-PB-Proposed-By: ask-agent but its X-PB-Proposal-Token is missing, is not a token Ask signed, or was signed for another user, organization, route or record (or the token came without the header). Refused before anything is written. Ask again for a fresh draft"
+            ],
+            [
+              "PROPOSAL_EXPIRED",
+              "400",
+              "Applying an Ask draft whose proposal token has expired (\"This draft expired; ask again.\"). Drafts live an hour. Refused before anything is written"
             ],
             [
               "INTERNAL_ERROR (provider 401/403)",

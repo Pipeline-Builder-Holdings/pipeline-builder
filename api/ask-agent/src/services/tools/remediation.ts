@@ -37,23 +37,17 @@ import { DEFAULT_INSTALL_VERSION_POLICY, INSTALL_CHANGE_NOTE_MAX, INSTALL_VERSIO
 import { z } from 'zod';
 
 import type { CommitTarget, DeclinedProposal, ExemptionRequestProposal, InstallChangeProposal } from '../proposals.js';
-import { ASK_PROVENANCE, declined } from '../proposals.js';
+import { ASK_PROVENANCE, commitTargetFor, declined } from '../proposals.js';
 import type { AgentToolDeps, ToolMeta } from '../tool-deps.js';
 import { ResourceId } from '../tool-deps.js';
 import { asArray, asRecord, asUntrusted, changedPaths, settleRead, unwrap } from '../tool-helpers.js';
 import { CAP, listingRef, MAX_ROWS, OUT_OF_SCOPE, ownerOf, unavailableText } from './shapes.js';
 
 /** Approval-gated: the change goes into the org's queue for someone else to decide. */
-const INSTALL_CHANGE_REQUEST: CommitTarget = {
-  service: 'plugin', method: 'POST', path: '/plugins/installs/:id/change-requests', permission: 'plugins:install',
-};
+const INSTALL_CHANGE_REQUEST: CommitTarget = commitTargetFor('install-change-request', 'POST', 'plugins:install');
 /** Not gated for this caller: the same change applies directly, with the same permission. */
-const INSTALL_DIRECT: CommitTarget = {
-  service: 'plugin', method: 'PATCH', path: '/plugins/installs/:id', permission: 'plugins:install',
-};
-const EXEMPTION_REQUEST: CommitTarget = {
-  service: 'compliance', method: 'POST', path: '/compliance/exemptions', permission: 'compliance:read',
-};
+const INSTALL_DIRECT: CommitTarget = commitTargetFor('install-change-request', 'PATCH', 'plugins:install');
+const EXEMPTION_REQUEST: CommitTarget = commitTargetFor('compliance-exemption-request', 'POST', 'compliance:read');
 
 /** A version string the model supplies. Semver-ish; never lands in a URL path. */
 const VersionString = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/, 'must be a version string');

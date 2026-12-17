@@ -227,7 +227,8 @@ export function stakeholderReportsApi(core: ApiCore) {
 
     /**
      * Takes `opts` so an Ask report proposal can declare itself: the route is
-     * `proposable` and records `proposedBy` on its audit event from the header.
+     * `proposable` and, once it verifies the signed proposal token, records
+     * `proposedBy` and the draft id on its audit event.
      */
     createReportDefinition: async (body: ReportDefinitionInput, opts?: ProposedByOptions) =>
       core.request<ApiResponse<{ definition: ReportDefinition }>>(`${BASE}/definitions`, {
@@ -242,7 +243,8 @@ export function stakeholderReportsApi(core: ApiCore) {
 
     /**
      * Takes `opts` so an Ask report-edit proposal can declare itself: the route is
-     * `proposable` and records `proposedBy` on its audit event from the header.
+     * `proposable` and, once it verifies the signed proposal token, records
+     * `proposedBy` and the draft id on its audit event.
      */
     updateReportDefinition: async (id: string, body: ReportDefinitionPatch, opts?: ProposedByOptions) =>
       core.request<ApiResponse<{ definition: ReportDefinition }>>(`${BASE}/definitions/${encodeURIComponent(id)}`, {

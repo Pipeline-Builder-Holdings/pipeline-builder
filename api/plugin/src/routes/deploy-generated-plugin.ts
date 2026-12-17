@@ -379,8 +379,8 @@ export function createDeployGeneratedPluginRoutes( quotaService: QuotaService,
                 orgId,
                 targetType: 'plugin',
                 // The handler's details stay authoritative; `proposedBy: 'ask-agent'`
-                // is added only when the request carried the provenance header — this
-                // is the plugin the Ask panel's generate/confirm path deploys.
+                // and `proposalId` are added only when `proposable` verified the Ask
+                // draft's token — this is the plugin the Ask panel's confirm path deploys.
                 details: withProposalProvenance(req.headers, {
                   pluginName: name,
                   version,

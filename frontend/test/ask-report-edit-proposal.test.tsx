@@ -23,6 +23,7 @@ import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import { render, screen, within } from '@testing-library/react';
 import { REPORT_SECTIONS, REPORT_TEMPLATES, type ReportEditState } from '@pipeline-builder/api-core/report-catalog';
 import type { AnyFn } from './helpers/mock-fn';
+import { TEST_PROPOSAL_TOKEN, TEST_PROVENANCE } from './helpers/proposal-token';
 import type { Proposal } from '../src/components/ask/proposal';
 import { ApiError } from '../src/lib/api/errors';
 
@@ -241,37 +242,37 @@ describe('the report-edit card', () => {
 
 describe('applying a report edit', () => {
   it('a rename sends the name and the token only, with the provenance header', async () => {
-    const outcome = await commitProposal(RENAME);
+    const outcome = await commitProposal(RENAME, TEST_PROVENANCE);
     expect(getReportDefinition).toHaveBeenCalledWith(DEF_ID);
     expect(updateReportDefinition).toHaveBeenCalledTimes(1);
     expect(updateReportDefinition).toHaveBeenCalledWith(
       DEF_ID,
       { name: 'Platform weekly digest', expectedUpdatedAt: BASE },
-      { proposedByAgent: true },
+      TEST_PROVENANCE,
     );
     expect(invalidateReports).toHaveBeenCalledTimes(1);
     expect(outcome).toEqual({ href: `/dashboard/reports?tab=stakeholder&definition=${DEF_ID}` });
   });
 
   it('a template change sends the sections with it', async () => {
-    await commitProposal(edit({ template: 'monthly_health', sections: [...REPORT_TEMPLATES.monthly_health.sections] }, ['template', 'sections']));
+    await commitProposal(edit({ template: 'monthly_health', sections: [...REPORT_TEMPLATES.monthly_health.sections] }, ['template', 'sections']), TEST_PROVENANCE);
     expect(updateReportDefinition).toHaveBeenCalledWith(
       DEF_ID,
       { template: 'monthly_health', sections: [...REPORT_TEMPLATES.monthly_health.sections], expectedUpdatedAt: BASE },
-      { proposedByAgent: true },
+      TEST_PROVENANCE,
     );
   });
 
   it('a pause sends isActive only; a recipient change sends the list, never auto-send', async () => {
-    await commitProposal(edit({ isActive: false }, ['isActive']));
-    expect(updateReportDefinition).toHaveBeenLastCalledWith(DEF_ID, { isActive: false, expectedUpdatedAt: BASE }, { proposedByAgent: true });
-    await commitProposal(edit({ recipients: ['rcp-1'], autoSend: true }, ['recipients']));
-    expect(updateReportDefinition).toHaveBeenLastCalledWith(DEF_ID, { recipients: ['rcp-1'], expectedUpdatedAt: BASE }, { proposedByAgent: true });
+    await commitProposal(edit({ isActive: false }, ['isActive']), TEST_PROVENANCE);
+    expect(updateReportDefinition).toHaveBeenLastCalledWith(DEF_ID, { isActive: false, expectedUpdatedAt: BASE }, TEST_PROVENANCE);
+    await commitProposal(edit({ recipients: ['rcp-1'], autoSend: true }, ['recipients']), TEST_PROVENANCE);
+    expect(updateReportDefinition).toHaveBeenLastCalledWith(DEF_ID, { recipients: ['rcp-1'], expectedUpdatedAt: BASE }, TEST_PROVENANCE);
   });
 
   it('a 412 is the "changed since drafted" refusal, and the list is not refreshed', async () => {
     updateReportDefinition.mockRejectedValue(new ApiError('Precondition failed', 412, 'PRECONDITION_FAILED'));
-    const err = await commitProposal(RENAME).catch((e: unknown) => e);
+    const err = await commitProposal(RENAME, TEST_PROVENANCE).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(StaleDraftError);
     expect((err as Error).message).toMatch(/changed since the proposal was drafted, so nothing was applied/);
     expect(invalidateReports).not.toHaveBeenCalled();
@@ -279,7 +280,7 @@ describe('applying a report edit', () => {
 
   it('a reviewed field that moved since the draft is refused by name before anything is sent', async () => {
     getReportDefinition.mockResolvedValue({ success: true, data: { definition: stored({ name: 'Someone else renamed it' }) } });
-    const err = await commitProposal(RENAME).catch((e: unknown) => e);
+    const err = await commitProposal(RENAME, TEST_PROVENANCE).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(StaleDraftError);
     expect((err as StaleDraftError).fields).toEqual(['Name']);
     expect(updateReportDefinition).not.toHaveBeenCalled();
@@ -287,33 +288,33 @@ describe('applying a report edit', () => {
 
   it('a field outside the change moving is left to the server\'s token', async () => {
     getReportDefinition.mockResolvedValue({ success: true, data: { definition: stored({ cadence: 'monthly' }) } });
-    await commitProposal(RENAME);
+    await commitProposal(RENAME, TEST_PROVENANCE);
     expect(updateReportDefinition).toHaveBeenCalledTimes(1);
   });
 
   it('a deleted report is refused, and nothing is sent', async () => {
     getReportDefinition.mockResolvedValue({ success: true, data: {} });
-    await expect(commitProposal(RENAME)).rejects.toThrow(/no longer exists/i);
+    await expect(commitProposal(RENAME, TEST_PROVENANCE)).rejects.toThrow(/no longer exists/i);
     expect(updateReportDefinition).not.toHaveBeenCalled();
   });
 
   it('refuses a draft the catalog refuses, or one with an undeclared change, and reads nothing', async () => {
-    await expect(commitProposal(edit({ cadence: 'daily' as never }, ['cadence']))).rejects.toThrow(/incomplete/i);
-    await expect(commitProposal(edit({ name: 'Renamed', recipients: ['rcp-9'] }, ['name']))).rejects.toThrow(/incomplete/i);
-    await expect(commitProposal(edit({}, ['name']))).rejects.toThrow(/incomplete/i);
+    await expect(commitProposal(edit({ cadence: 'daily' as never }, ['cadence']), TEST_PROVENANCE)).rejects.toThrow(/incomplete/i);
+    await expect(commitProposal(edit({ name: 'Renamed', recipients: ['rcp-9'] }, ['name']), TEST_PROVENANCE)).rejects.toThrow(/incomplete/i);
+    await expect(commitProposal(edit({}, ['name']), TEST_PROVENANCE)).rejects.toThrow(/incomplete/i);
     expect(getReportDefinition).not.toHaveBeenCalled();
     expect(updateReportDefinition).not.toHaveBeenCalled();
   });
 
   it('a refused write is a failure, not an applied change', async () => {
     updateReportDefinition.mockResolvedValue({ success: false });
-    await expect(commitProposal(RENAME)).rejects.toThrow(/could not apply/i);
+    await expect(commitProposal(RENAME, TEST_PROVENANCE)).rejects.toThrow(/could not apply/i);
     expect(invalidateReports).not.toHaveBeenCalled();
   });
 
   it('links the report list, not a crafted URL, when the id is not a UUID', async () => {
     const odd = { ...RENAME, id: 'x&tab=settings' };
     getReportDefinition.mockResolvedValue({ success: true, data: { definition: { ...stored(), id: 'x&tab=settings' } } });
-    await expect(commitProposal(odd)).resolves.toEqual({ href: '/dashboard/reports?tab=stakeholder' });
+    await expect(commitProposal(odd, TEST_PROVENANCE)).resolves.toEqual({ href: '/dashboard/reports?tab=stakeholder' });
   });
 });

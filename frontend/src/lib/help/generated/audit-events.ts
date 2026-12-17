@@ -1,6 +1,6 @@
 // GENERATED FROM docs/audit-events.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 183ffc847a7f6e32253300c8fc209f124d6d970323d6748323a71a104929dd35
+// SOURCE-SHA256: 3151613c9be556d85bd6831961f50a452faf56012064b0dcf284bb99493a8562
 // SPDX-License-Identifier: Apache-2.0
 import { ScrollText } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -643,7 +643,15 @@ export const auditEventsTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "The browser asserts it with the X-PB-Proposed-By request header, and the routes that accept it (pipeline.create/.update, plugin.deploy/.update, pipeline_template.create/.update, reporting.settings.update, reporting.report.definition.create/.update, compliance.notification-preference.update, plugin.security_notifications.update, plugin.install.upgrade (an install change that needs no approver), and the two that file into an approval queue, compliance.exemption.request and plugin.install.change-request) carry the proposable gate; a refused header is counted in ask_provenance_refused_total. The header's whole vocabulary is one word: a request naming any other proposer is refused with a 400 before the write, and the handler's own details stay authoritative — provenance can add proposedBy and nothing else. A change made by hand records no proposedBy at all, which is what makes the key's presence mean something. The two queue routes matter most: the row they file is decided by a DIFFERENT person (compliance:write / plugin_installs:manage), and that approver is the one reader who could not otherwise tell the request was drafted by the agent."
+          "content": "The browser asserts it with the X-PB-Proposed-By: ask-agent request header, and the claim is signed, not taken on the browser's word: the header must come with X-PB-Proposal-Token, a token ask-agent signed with its own service key when it showed the draft. The routes that accept it (pipeline.create/.update, plugin.deploy/.update, pipeline_template.create/.update, reporting.settings.update, reporting.report.definition.create/.update, compliance.notification-preference.update, plugin.security_notifications.update, plugin.install.upgrade (an install change that needs no approver), and the two that file into an approval queue, compliance.exemption.request and plugin.install.change-request) carry the proposable gate, which verifies the token before the write. A verified apply records two keys: proposedBy: 'ask-agent' and proposalId, the draft's id. The ask.agent.turn row of the turn that drafted it lists the same id in details.draftIds, so an incident review can join the write to the turn — by id only, never the draft's content."
+        },
+        {
+          "type": "text",
+          "content": "What proposedBy proves: this user, in this organization, applied an Ask draft of this kind, through this route (and to this record), within the hour the draft was valid. What it does not prove: that the request body equals what Ask drafted. The body is assembled in the browser at Apply time (org settings from a fresh read), and it is the user's own request under the user's own permissions — someone editing it gains nothing they could not do by hand, but the row does not say the change is word for word the draft."
+        },
+        {
+          "type": "text",
+          "content": "A request whose provenance does not hold is refused, never recorded as \"unverified\": the proposer header without a valid token is 400 PROPOSAL_UNVERIFIED, an expired draft is 400 PROPOSAL_EXPIRED, and a header naming any other proposer is 400 VALIDATION_ERROR. Each refusal is counted in ask_provenance_refused_total{method,reason} (reason is one of missing, malformed, expired, bad_signature, wrong_signer, mismatch, keys_unavailable, foreign_proposer). The handler's own details stay authoritative: provenance adds proposedBy and proposalId and nothing else. A change made by hand records neither, which is what makes their presence mean something. POST /pipelines/bulk/create has no gate (no Ask draft commits there), so a bulk create never records a proposer. The two queue routes matter most: the row they file is decided by a DIFFERENT person (compliance:write / plugin_installs:manage), and that approver is the one reader who could not otherwise tell the request was drafted by the agent."
         },
         {
           "type": "text",

@@ -62,6 +62,8 @@ export function ProposalCard({ proposal, status, error, commitAllowed, isReadOnl
   // the operator may well hold the permission — naming it would
   // send them to look for a grant they already have.
   const blockedReason = isReadOnly ? READ_ONLY_REASON : `Requires the ${needed} permission`;
+  // The server refused the draft's provenance: no click of Apply can fix that.
+  const refused = status === 'expired' || status === 'unverified';
   return (
     <div className="mt-2 rounded-xl border border-default p-3 bg-surface" data-testid="ask-proposal-card" data-kind={proposal.kind}>
       <div className="flex items-center gap-2 text-sm font-medium text-fg">
@@ -142,7 +144,7 @@ export function ProposalCard({ proposal, status, error, commitAllowed, isReadOnl
           <button
             type="button"
             onClick={() => onCommit()}
-            disabled={status === 'creating' || !ready || !allowed}
+            disabled={status === 'creating' || refused || !ready || !allowed}
             title={allowed ? undefined : blockedReason}
             className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-white text-xs disabled:opacity-50"
             style={{ background: 'var(--pb-brand-solid)' }}
@@ -160,15 +162,24 @@ export function ProposalCard({ proposal, status, error, commitAllowed, isReadOnl
             Dismiss
           </button>
           <span className="text-2xs text-fg-muted">
-            {!allowed ? blockedReason
-              : ready ? meta.reviewHint
-                : proposal.validation?.valid === false ? 'Creating it as drafted would be refused (see above).'
-                  : 'Draft incomplete'}
+            {refused ? null
+              : !allowed ? blockedReason
+                : ready ? meta.reviewHint
+                  : proposal.validation?.valid === false ? 'Creating it as drafted would be refused (see above).'
+                    : 'Draft incomplete'}
           </span>
         </div>
       )}
-      {status === 'error' && (
-        <p role="alert" className="mt-1 text-xs text-danger">{error}</p>
+      {(status === 'error' || status === 'unverified') && (
+        <p role="alert" className="mt-1 text-xs text-danger" {...(status === 'unverified' ? { 'data-testid': 'ask-unverified' } : {})}>{error}</p>
+      )}
+      {/* The draft outlived its signed lifetime: nothing was written, and the
+          fix is a fresh draft, so Apply is off and the card says so. */}
+      {status === 'expired' && (
+        <p role="status" className="mt-1 flex items-start gap-1 text-xs text-warning-strong" data-testid="ask-expired">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>{error}</span>
+        </p>
       )}
       {/* Refused, not failed: the live state moved after the draft was
           reviewed, so the approved diff is no longer the diff that

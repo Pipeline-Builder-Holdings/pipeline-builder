@@ -34,7 +34,7 @@
  * tell "the admin changed this" from "an AI drafted it and the admin applied it".
  */
 
-import { ASK_AGENT_PROPOSER } from '@pipeline-builder/api-core';
+import { ASK_AGENT_PROPOSER, ASK_PROPOSAL_COMMIT_ROUTES } from '@pipeline-builder/api-core';
 import type {
   AskProposalKind, AskProposalProvenance, ComplianceExemptionRequest, OrgSettingRequest, OrgSettingValue, ReportDefinitionDraft, ReportEditField,
   ReportEditState, ReportSectionId,
@@ -60,6 +60,18 @@ export interface CommitTarget {
   path: string;
   /** The capability the USER must hold — the UI hides/disables Apply without it. */
   permission: string;
+}
+
+/**
+ * The commit target for `kind` through its `method` route, read from api-core's
+ * `ASK_PROPOSAL_COMMIT_ROUTES` — the table the proposal token is signed from and
+ * every proposable route verifies against — so a draft cannot name a route the
+ * verifier does not know. Throws at module load for a pair the table lacks.
+ */
+export function commitTargetFor(kind: AskProposalKind, method: CommitTarget['method'], permission: string): CommitTarget {
+  const row = ASK_PROPOSAL_COMMIT_ROUTES[kind].find((r) => r.method === method);
+  if (!row) throw new Error(`No ${method} commit route for proposal kind ${kind}`);
+  return { service: row.service, method: row.method, path: row.route, permission };
 }
 
 /** One rule the org's policy engine raised against a draft. */

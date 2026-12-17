@@ -21,6 +21,7 @@ import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import { act, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
 import { buildReportDefinitionRequest, type ReportDefinitionDraft } from '@pipeline-builder/api-core/report-catalog';
 import type { AnyFn } from './helpers/mock-fn';
+import { TEST_PROPOSAL_TOKEN, TEST_PROVENANCE } from './helpers/proposal-token';
 import type { ChatMessage } from '../src/components/ask/ask-chat';
 import type { Proposal } from '../src/components/ask/proposal';
 
@@ -284,9 +285,9 @@ describe('the report card', () => {
 
 describe('committing a report', () => {
   it('sends exactly the built request, with the provenance header, and refreshes the Reports list', async () => {
-    const outcome = await commitProposal(REPORT);
+    const outcome = await commitProposal(REPORT, TEST_PROVENANCE);
     expect(createReportDefinition).toHaveBeenCalledTimes(1);
-    expect(createReportDefinition).toHaveBeenCalledWith(buildReportDefinitionRequest(DRAFT), { proposedByAgent: true });
+    expect(createReportDefinition).toHaveBeenCalledWith(buildReportDefinitionRequest(DRAFT), TEST_PROVENANCE);
     const [body] = createReportDefinition.mock.calls[0] as [Record<string, unknown>];
     expect(body.autoSend).toBe(false);
     expect(body.aiProvider).toBeNull();
@@ -296,18 +297,18 @@ describe('committing a report', () => {
   });
 
   it('refuses a draft the catalog refuses, and writes nothing', async () => {
-    await expect(commitProposal({ ...REPORT, draft: { ...DRAFT, cadence: 'daily' } })).rejects.toThrow(/incomplete/i);
+    await expect(commitProposal({ ...REPORT, draft: { ...DRAFT, cadence: 'daily' } }, TEST_PROVENANCE)).rejects.toThrow(/incomplete/i);
     expect(createReportDefinition).not.toHaveBeenCalled();
   });
 
   it('a refused create is a failure, not a created report', async () => {
     createReportDefinition.mockResolvedValue({ success: false });
-    await expect(commitProposal(REPORT)).rejects.toThrow(/could not create/i);
+    await expect(commitProposal(REPORT, TEST_PROVENANCE)).rejects.toThrow(/could not create/i);
     expect(invalidateReports).not.toHaveBeenCalled();
   });
 
   it('Apply records the link to the new definition on the entry, so the card can show it', async () => {
-    let messages: ChatMessage[] = [{ role: 'assistant', content: '', proposals: [{ proposal: REPORT }] }];
+    let messages: ChatMessage[] = [{ role: 'assistant', content: '', proposals: [{ proposal: REPORT, proposalToken: TEST_PROPOSAL_TOKEN }] }];
     const setMessages = jest.fn((u: unknown) => { messages = typeof u === 'function' ? (u as (m: ChatMessage[]) => ChatMessage[])(messages) : u as ChatMessage[]; });
     const { result } = renderHook(() => useProposalActions({
       messages,
@@ -324,7 +325,7 @@ describe('committing a report', () => {
   });
 
   it('a second Apply after the report was created writes nothing', async () => {
-    const messages: ChatMessage[] = [{ role: 'assistant', content: '', proposals: [{ proposal: REPORT }] }];
+    const messages: ChatMessage[] = [{ role: 'assistant', content: '', proposals: [{ proposal: REPORT, proposalToken: TEST_PROPOSAL_TOKEN }] }];
     const { result } = renderHook(() => useProposalActions({
       messages,
       setMessages: jest.fn() as never,
@@ -340,7 +341,7 @@ describe('committing a report', () => {
 
   it('links only to a created id that is a UUID', async () => {
     createReportDefinition.mockResolvedValue({ success: true, data: { definition: { id: 'x&tab=settings' } } });
-    await expect(commitProposal(REPORT)).resolves.toEqual({ href: '/dashboard/reports?tab=stakeholder' });
+    await expect(commitProposal(REPORT, TEST_PROVENANCE)).resolves.toEqual({ href: '/dashboard/reports?tab=stakeholder' });
   });
 
   it('the card button commits', () => {

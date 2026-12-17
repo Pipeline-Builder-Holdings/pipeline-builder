@@ -8,7 +8,7 @@
  */
 
 import { describe, it, expect, jest } from '@jest/globals';
-import { stubModule } from '@pipeline-builder/api-core/testing';
+import { stubModule, verifiedProposalHeaders } from '@pipeline-builder/api-core/testing';
 import { apiCoreMock } from './helpers/mock-api-core.js';
 
 const mockRecordAudit = jest.fn<(event: any) => void>();
@@ -112,9 +112,13 @@ describe('PUT / — ask-agent provenance', () => {
     expect(names.indexOf('proposable')).toBeLessThan(names.length - 1);
   });
 
-  it('records proposedBy when the request carries the marker', async () => {
-    expect(await put({ 'x-pb-proposed-by': 'ask-agent' }))
-      .toEqual({ fields: ['emailEnabled'], webhookHost: null, webhookSecretSet: false, proposedBy: 'ask-agent' });
+  it('records proposedBy and the proposal id when the gate verified the draft', async () => {
+    expect(await put(verifiedProposalHeaders('d-6')))
+      .toEqual({ fields: ['emailEnabled'], webhookHost: null, webhookSecretSet: false, proposedBy: 'ask-agent', proposalId: 'd-6' });
+  });
+
+  it('records NO proposer for the bare marker header: only the gate\'s verdict counts', async () => {
+    expect(await put({ 'x-pb-proposed-by': 'ask-agent' })).not.toHaveProperty('proposedBy');
   });
 
   it('records NO proposer for an ordinary admin save', async () => {

@@ -9,6 +9,7 @@ import type { ChatMessage, ProposalEntry } from './ask-chat';
 import type { Proposal } from './proposal';
 import { requiredPermissions } from './proposal';
 import { PartialApplyError, StaleDraftError, commitProposal as runCommit } from './proposal-commit';
+import { provenanceRefusal } from './proposal-provenance';
 
 interface ProposalActionsArgs {
   messages: ChatMessage[];
@@ -64,7 +65,8 @@ export function useProposalActions({ messages, setMessages, can, isReadOnly, dra
   // that is state, so a double click lands both calls before the button
   // disables, and a create kind committed twice is two pipelines. A committed
   // proposal stays in the set, so a click before the card re-renders without
-  // its button writes nothing either; a failed one leaves it, to be retried.
+  // its button writes nothing either; a failed one leaves it, to be retried —
+  // unless its provenance was refused, which no retry can fix.
   const committing = useRef(new WeakSet<Proposal>());
 
   // The transcript as of the last render, read through a ref so `commitProposal`
@@ -87,21 +89,25 @@ export function useProposalActions({ messages, setMessages, can, isReadOnly, dra
     committing.current.add(p);
     patch({ status: 'creating', error: undefined });
     try {
-      const outcome = await runCommit(p, { skipSurfaces: alreadyApplied });
+      const outcome = await runCommit(p, { proposalToken: entry.proposalToken, skipSurfaces: alreadyApplied });
       patch({ status: 'created', ...(outcome.href ? { createdHref: outcome.href } : {}) });
       // Credited only while the draft is still on screen: a conversation
       // cleared under the write already reported it discarded.
       if (messagesRef.current[index]?.proposals?.some((e) => e.proposal === p)) draftOutcomes.accepted(entry.draftId);
     } catch (e) {
-      // A stale draft is not a failed write — nothing was applied, and saying so
-      // is the whole point of the re-read.
+      // An expired or unverifiable draft: its own state, and Apply stays off.
+      const refused = provenanceRefusal(e);
+      // What an apply wrote before it failed (org settings only).
+      const landed = e instanceof PartialApplyError ? e.applied : refused?.applied ?? [];
       patch({
-        status: e instanceof StaleDraftError ? 'stale' : 'error',
-        error: formatError(e, 'Failed to apply.'),
+        // A stale draft is not a failed write — nothing was applied, and saying
+        // so is the whole point of the re-read.
+        status: refused ? refused.reason : e instanceof StaleDraftError ? 'stale' : 'error',
+        error: refused ? refused.message : formatError(e, 'Failed to apply.'),
         // A partial apply: remember what landed so the retry skips it.
-        ...(e instanceof PartialApplyError ? { applied: [...new Set([...alreadyApplied, ...e.applied])] } : {}),
+        ...(landed.length > 0 ? { applied: [...new Set([...alreadyApplied, ...landed])] } : {}),
       });
-      committing.current.delete(p);
+      if (!refused) committing.current.delete(p);
     }
   }, [setMessages, commitAllowed, draftOutcomes]);
 

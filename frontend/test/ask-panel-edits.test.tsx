@@ -22,6 +22,7 @@
 
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import type { AnyFn } from './helpers/mock-fn';
+import { TEST_PROPOSAL_TOKEN, TEST_PROVENANCE } from './helpers/proposal-token';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { mockAuthGuard } from './helpers/pageMocks';
 import { AskPanel } from '../src/components/ask/AskPanel';
@@ -69,7 +70,7 @@ jest.mock('@/lib/api', () => ({
   },
 }));
 
-async function* gen(events: Array<{ type: string; data?: unknown; message?: string }>) {
+async function* gen(events: Array<{ type: string; data?: unknown; message?: string; proposalToken?: string }>) {
   for (const e of events) yield e;
 }
 
@@ -80,7 +81,9 @@ function ask(question: string) {
 
 /** Stream one proposal and settle. */
 function propose(data: unknown) {
-  askAgentStream.mockReturnValue(gen([{ type: 'proposal', data }, { type: 'done' }]));
+  // Signed by ask-agent beside the draft: the panel keeps it and every write of
+  // the draft sends it back (the `TEST_PROVENANCE` the assertions expect).
+  askAgentStream.mockReturnValue(gen([{ type: 'proposal', data, proposalToken: TEST_PROPOSAL_TOKEN }, { type: 'done' }]));
 }
 
 /** A pipeline edit: the name changes, the description does not. */
@@ -150,7 +153,7 @@ describe('AskPanel edit proposals', () => {
     await waitFor(() => expect(updatePipeline).toHaveBeenCalled());
     // Second argument: rule 6's provenance marker, which rides the
     // `X-PB-Proposed-By` header rather than the reviewed body.
-    expect(updatePipeline).toHaveBeenCalledWith('p1', { pipelineName: 'web-ci-v2' }, { proposedByAgent: true });
+    expect(updatePipeline).toHaveBeenCalledWith('p1', { pipelineName: 'web-ci-v2' }, TEST_PROVENANCE);
     await screen.findByText('Applied — open pipelines');
   });
 
@@ -174,6 +177,39 @@ describe('AskPanel edit proposals', () => {
     expect(updatePipeline).not.toHaveBeenCalled();
   });
 
+  it('a draft the server finds expired shows "This draft expired; ask again" and turns Apply off', async () => {
+    propose(PIPELINE_EDIT);
+    getPipelineById.mockResolvedValue({ success: true, data: { pipeline: { pipelineName: 'web-ci', description: 'builds the web app' } } });
+    updatePipeline.mockRejectedValue(new ApiError('This draft expired; ask again.', 400, 'PROPOSAL_EXPIRED'));
+
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    ask('rename web-ci');
+
+    await waitFor(() => expect(screen.getByRole('button', { name: /Apply change/i })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: /Apply change/i }));
+
+    expect(await screen.findByTestId('ask-expired')).toHaveTextContent('This draft expired; ask again.');
+    expect(screen.getByRole('button', { name: /Apply change/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeEnabled();
+    expect(updatePipeline).toHaveBeenCalledTimes(1);
+  });
+
+  it('a draft that arrived without its proposal token is refused on Apply, with nothing read or written', async () => {
+    // ask-agent could not sign it: the event carries the draft but no token.
+    askAgentStream.mockReturnValue(gen([{ type: 'proposal', data: PIPELINE_EDIT }, { type: 'done' }]));
+
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    ask('rename web-ci');
+
+    await waitFor(() => expect(screen.getByRole('button', { name: /Apply change/i })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: /Apply change/i }));
+
+    expect(await screen.findByTestId('ask-unverified')).toHaveTextContent(/could not be verified as the Ask draft/i);
+    expect(screen.getByRole('button', { name: /Apply change/i })).toBeDisabled();
+    expect(getPipelineById).not.toHaveBeenCalled();
+    expect(updatePipeline).not.toHaveBeenCalled();
+  });
+
   it('sends the draft\'s baseUpdatedAt as expectedUpdatedAt, outside the reviewed fields', async () => {
     propose({ ...PIPELINE_EDIT, baseUpdatedAt: '2026-11-01T10:00:00.123Z' });
     getPipelineById.mockResolvedValue({ success: true, data: { pipeline: { pipelineName: 'web-ci', description: 'builds the web app' } } });
@@ -188,7 +224,7 @@ describe('AskPanel edit proposals', () => {
     expect(updatePipeline).toHaveBeenCalledWith(
       'p1',
       { pipelineName: 'web-ci-v2', expectedUpdatedAt: '2026-11-01T10:00:00.123Z' },
-      { proposedByAgent: true },
+      TEST_PROVENANCE,
     );
     // Not a diff row: the token is never something the reviewer approves.
     expect(screen.queryByTestId('ask-diff-expectedUpdatedAt')).not.toBeInTheDocument();
@@ -326,8 +362,8 @@ describe('AskPanel org-settings proposals', () => {
 
     await waitFor(() => expect(updatePluginSecurityNotifications).toHaveBeenCalled());
     // `spec.field` is what each API's body calls it; the surface key never leaks.
-    expect(updatePluginSecurityNotifications).toHaveBeenCalledWith({ notifyRescan: false, digestMode: 'daily' }, { proposedByAgent: true });
-    await waitFor(() => expect(updateComplianceNotificationPreference).toHaveBeenCalledWith({ emailEnabled: true }, { proposedByAgent: true }));
+    expect(updatePluginSecurityNotifications).toHaveBeenCalledWith({ notifyRescan: false, digestMode: 'daily' }, TEST_PROVENANCE);
+    await waitFor(() => expect(updateComplianceNotificationPreference).toHaveBeenCalledWith({ emailEnabled: true }, TEST_PROVENANCE));
     // The unchanged reporting field means that surface is never written at all.
     expect(putReportingSettings).not.toHaveBeenCalled();
   });
@@ -609,7 +645,7 @@ describe('AskPanel remediation proposals', () => {
     // Exactly the reviewed change — the route's body is strict, and there is no
     // approver to read a note, so provenance rides the header instead.
     expect(body).toEqual({ version: '1.4.2' });
-    expect(opts).toEqual({ proposedByAgent: true });
+    expect(opts).toEqual(TEST_PROVENANCE);
     expect(requestInstallChange).not.toHaveBeenCalled();
     await screen.findByText('Applied — open installs');
   });

@@ -12,6 +12,7 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { REPORT_TEMPLATES, buildReportDefinitionPatch, type ReportEditState } from '@pipeline-builder/api-core/report-catalog';
 import { ok, type Backend } from '../backend';
+import { E2E_PROPOSAL_TOKEN, PROPOSAL_EXPIRED_RESPONSE } from './ask-proposal-token';
 
 /** The definition being changed: the card's link and the PUT name it. */
 export const EDITED_REPORT_ID = '3e8b5d71-2c4a-4f9e-8d6b-0a1c2e3f4b5d';
@@ -74,7 +75,7 @@ function stored(state: ReportEditState, updatedAt: string) {
 
 const TURN = [
   { type: 'tool-call', data: { toolName: 'propose_report_edit' } },
-  { type: 'proposal', data: REPORT_EDIT_PROPOSAL, draftId: 'draft-report-edit-1' },
+  { type: 'proposal', data: REPORT_EDIT_PROPOSAL, draftId: 'draft-report-edit-1', proposalToken: E2E_PROPOSAL_TOKEN },
   { type: 'token', data: 'Here is the change. Review it, then apply it.' },
   { type: 'done', data: { servedBy: { provider: 'platform-bedrock', model: 'us.anthropic.claude-haiku-5-5' }, slotsCharged: 1 } },
 ];
@@ -85,15 +86,17 @@ export const EDITED_REPORT_ROUTE = `/api/reports/stakeholder/definitions/${EDITE
 /**
  * Open Ask on the dashboard, ask for the change, and return its card. The
  * re-read answers the draft's own baseline; the update answers 200 with the
- * proposed state, or the server's 412 when `stale` (the report changed since).
+ * proposed state, the server's 412 when `stale` (the report changed since), or
+ * its 400 `PROPOSAL_EXPIRED` when `expired` (the draft outlived its token).
  */
-export async function askForReportEdit(page: Page, api: Backend, opts: { stale?: boolean } = {}): Promise<Locator> {
+export async function askForReportEdit(page: Page, api: Backend, opts: { stale?: boolean; expired?: boolean } = {}): Promise<Locator> {
   api.on('GET /api/organization/ai-config', ok({ aiEnabled: true, providers: {} }));
   api.on('GET /api/ask-agent/availability', ok({ available: true }));
   api.on(`GET ${EDITED_REPORT_ROUTE}`, ok({ definition: stored(CURRENT, EDIT_BASE_UPDATED_AT) }));
-  api.on(`PUT ${EDITED_REPORT_ROUTE}`, opts.stale
-    ? { status: 412, json: { success: false, statusCode: 412, code: 'PRECONDITION_FAILED', message: 'The report changed since it was read.' } }
-    : ok({ definition: stored(PROPOSED, '2026-11-20T09:20:00.000Z') }));
+  api.on(`PUT ${EDITED_REPORT_ROUTE}`, opts.expired ? PROPOSAL_EXPIRED_RESPONSE
+    : opts.stale
+      ? { status: 412, json: { success: false, statusCode: 412, code: 'PRECONDITION_FAILED', message: 'The report changed since it was read.' } }
+      : ok({ definition: stored(PROPOSED, '2026-11-20T09:20:00.000Z') }));
   await page.route('**/api/ask-agent/agent/stream', (route) => route.fulfill({
     status: 200,
     contentType: 'text/event-stream',

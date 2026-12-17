@@ -69,7 +69,7 @@ import type { AskToolName } from '@pipeline-builder/api-core/ai-catalog';
 import { z } from 'zod';
 
 import type { CommitTarget, DeclinedProposal, ProposalKind, ReportEditProposal, ReportProposal } from '../proposals.js';
-import { ASK_PROVENANCE, declined } from '../proposals.js';
+import { ASK_PROVENANCE, commitTargetFor, declined } from '../proposals.js';
 import type { AgentToolDeps, ToolMeta } from '../tool-deps.js';
 import { asArray, asRecord, asUntrusted, listPage, schemaProblems, settleRead, unwrap } from '../tool-helpers.js';
 import type { Unavailable } from '../tool-helpers.js';
@@ -87,9 +87,7 @@ const MAX_RUNS = 12;
 const PIPELINE_READ = 500;
 
 /** The create route; a rollup draft adds `reports:rollup` to the kind's `reports:write`. */
-const commitFor = (rollup: boolean): CommitTarget => ({
-  service: 'reporting', method: 'POST', path: DEFINITIONS, permission: rollup ? 'reports:rollup' : 'reports:write',
-});
+const commitFor = (rollup: boolean): CommitTarget => commitTargetFor('report', 'POST', rollup ? 'reports:rollup' : 'reports:write');
 
 /**
  * The update route. Its one `permission` is the floor; what a given edit needs on
@@ -97,7 +95,7 @@ const commitFor = (rollup: boolean): CommitTarget => ({
  * `reportEditPermissions` of the draft's own sides, which the appliability check
  * and the dashboard both read.
  */
-const EDIT_COMMIT: CommitTarget = { service: 'reporting', method: 'PUT', path: `${DEFINITIONS}/:id`, permission: 'reports:write' };
+const EDIT_COMMIT: CommitTarget = commitTargetFor('report-edit', 'PUT', 'reports:write');
 
 /** What the edit card says it leaves alone, and how Apply guards the write. */
 const EDIT_DESCRIPTION = 'Only the changed fields are sent, and Apply is refused if the report changed since this draft. '

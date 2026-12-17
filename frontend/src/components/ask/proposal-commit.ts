@@ -45,14 +45,15 @@
  * such field, so it has the header alone.
  *
  * Every kind — the creates, the edits, org settings and the queue kinds — sends
- * the `X-PB-Proposed-By` HEADER, as `{ proposedByAgent: true }` on the api call.
- * The receiving route accepts exactly one value (the shared
- * `ASK_AGENT_PROPOSER` constant, refusing any other with a 400 before it
- * writes) and folds it into its OWN audit details with
- * `withProposalProvenance`, which can write only the `proposedBy` key and
- * applies it last. So the audit event stays the handler's, and the one thing
- * this browser can add to it is the one thing rule 6 asks for:
- * `details: { proposedBy: 'ask-agent' }`.
+ * the `X-PB-Proposed-By` HEADER together with `X-PB-Proposal-Token`, the token
+ * ask-agent signed beside the draft, as `{ proposalToken }` on the api call.
+ * The receiving route verifies the token (this user, this org, this kind's
+ * route and entity, within the draft's lifetime) and only then folds
+ * `proposedBy` and the draft's id into its OWN audit details. So the audit event
+ * stays the handler's, and what this browser adds to it is proven, not claimed.
+ * A draft without a token is refused here before anything is read
+ * (`proposalProvenance`); one the server refuses is a
+ * {@link ProposalProvenanceError}, which no retry fixes.
  *
  * A HEADER, not a body field, for the reason the earlier gap existed at all: a
  * `proposedBy` in the body would be a new key on six domain schemas, several of
@@ -66,6 +67,7 @@ import { orgSettingRequests, type OrgSettingSurface } from '@pipeline-builder/ap
 import { buildReportDefinitionPatch, buildReportDefinitionRequest, readReportEditState } from '@pipeline-builder/api-core/report-catalog';
 import api from '@/lib/api';
 import { isConcurrencyConflict } from '@/lib/api/concurrency';
+import type { ProposedByOptions } from '@/lib/api/util';
 import { invalidate } from '@/lib/api-cache';
 import { REPORTS_STAKEHOLDER_HREF, reportDefinitionHref, reportIdParam } from '@/lib/report-links';
 import type { BuilderProps } from '@/types';
@@ -74,7 +76,8 @@ import type { Proposal } from './proposal';
 import {
   appliableOrgSettingChanges, installCommitMode, orgSettingsReview, proposalDiff, proposalSides, reportDraft, reportEditSides,
 } from './proposal';
-import { applyOrgSettingRequests, PROPOSED_BY_AGENT, readOrgSettings } from './org-settings-client';
+import { applyOrgSettingRequests, readOrgSettings } from './org-settings-client';
+import { proposalProvenance } from './proposal-provenance';
 
 /**
  * The live state moved after the draft was rendered, so the diff the user
@@ -111,6 +114,12 @@ export interface CommitOutcome {
 
 /** Options for {@link commitProposal}. */
 export interface CommitOptions {
+  /**
+   * The signed token ask-agent issued with the draft. Required in the type so
+   * no caller forgets it; a draft that arrived without one is passed as
+   * `undefined` and refused, unverified, before anything is read or written.
+   */
+  proposalToken: string | undefined;
   /** Org-settings surfaces an earlier partial apply already wrote: not re-checked, not re-sent. */
   skipSurfaces?: readonly string[];
 }
@@ -133,11 +142,10 @@ function incomplete(what: string): Error {
   return new Error(`Draft is incomplete (${what}).`);
 }
 
-// Rule 6's marker, PROPOSED_BY_AGENT, is on every write this module makes. It
-// is a constant, not a parameter: there is no path through `commitProposal`
-// that is not an agent draft the user reviewed and applied. The two QUEUE kinds
-// also put a sentence in the `note` / `reason` the approver reads (see the
-// module note above).
+// Rule 6's provenance (`by`, the draft's signed token) is on every write this
+// module makes: there is no path through `commitProposal` that is not an agent
+// draft the user reviewed and applied. The two QUEUE kinds also put a sentence
+// in the `note` / `reason` the approver reads (see the module note above).
 
 type Row = Record<string, unknown>;
 
@@ -192,7 +200,7 @@ async function readLiveState(p: Proposal, id: string): Promise<Row | null> {
  * partial apply is reported as a partial apply ({@link PartialApplyError}),
  * never as success. `skip` is what an earlier partial apply already wrote.
  */
-async function commitOrgSettings(p: Proposal, skip: readonly string[] = []): Promise<void> {
+async function commitOrgSettings(p: Proposal, by: ProposedByOptions, skip: readonly string[] = []): Promise<void> {
   const skipped = new Set(skip);
   const changes = appliableOrgSettingChanges(orgSettingsReview(p).changes).filter((c) => !skipped.has(c.spec.surface));
   if (changes.length === 0) throw incomplete('nothing in this draft can be applied');
@@ -201,8 +209,14 @@ async function commitOrgSettings(p: Proposal, skip: readonly string[] = []): Pro
   const moved = changes.filter((c) => live[c.spec.key] !== c.from).map((c) => c.spec.label);
   if (moved.length > 0) throw new StaleDraftError(moved);
 
-  const { applied, failed } = await applyOrgSettingRequests(orgSettingRequests(changes));
-  invalidate.organizations();
+  let result: Awaited<ReturnType<typeof applyOrgSettingRequests>>;
+  try {
+    result = await applyOrgSettingRequests(orgSettingRequests(changes), by);
+  } finally {
+    // Some surface may have landed before a refusal ended the apply.
+    invalidate.organizations();
+  }
+  const { applied, failed } = result;
   if (failed.length > 0) {
     const message = `${applied.length > 0 ? `Applied ${applied.length} of ${applied.length + failed.length} settings groups. ` : ''}`
       + `Not applied: ${failed.map((f) => `${f.label} (${f.message})`).join('; ')}.`;
@@ -211,21 +225,21 @@ async function commitOrgSettings(p: Proposal, skip: readonly string[] = []): Pro
 }
 
 /** Apply (or file) the reviewed payload for a non-org-settings kind. */
-async function applyPayload(p: Proposal, id: string, payload: Row): Promise<void> {
+async function applyPayload(p: Proposal, id: string, payload: Row, by: ProposedByOptions): Promise<void> {
   // The payload's keys are constrained by the proposal allowlist and by the
   // rendered rows, not by these signatures, so each call site is where a
   // dynamic object meets a per-route body type.
   switch (p.kind) {
     case 'pipeline-edit':
-      await api.updatePipeline(id, body<Parameters<typeof api.updatePipeline>[1]>(withBaseToken(p, payload)), PROPOSED_BY_AGENT);
+      await api.updatePipeline(id, body<Parameters<typeof api.updatePipeline>[1]>(withBaseToken(p, payload)), by);
       invalidate.pipelines();
       return;
     case 'plugin-edit':
-      await api.updatePlugin(id, body<Parameters<typeof api.updatePlugin>[1]>(withBaseToken(p, payload)), PROPOSED_BY_AGENT);
+      await api.updatePlugin(id, body<Parameters<typeof api.updatePlugin>[1]>(withBaseToken(p, payload)), by);
       invalidate.plugins();
       return;
     case 'template-edit':
-      await api.updatePipelineTemplate(id, body<Parameters<typeof api.updatePipelineTemplate>[1]>(withBaseToken(p, payload)), PROPOSED_BY_AGENT);
+      await api.updatePipelineTemplate(id, body<Parameters<typeof api.updatePipelineTemplate>[1]>(withBaseToken(p, payload)), by);
       return;
     // These two FILE A REQUEST that a different person decides, under a
     // different permission (`plugin_installs:manage`, `compliance:write`). They
@@ -238,9 +252,9 @@ async function applyPayload(p: Proposal, id: string, payload: Row): Promise<void
     case 'install-change-request': {
       const mode = installCommitMode(p);
       if (mode === 'apply') {
-        await api.updatePluginInstall(id, body<Parameters<typeof api.updatePluginInstall>[1]>(payload), PROPOSED_BY_AGENT);
+        await api.updatePluginInstall(id, body<Parameters<typeof api.updatePluginInstall>[1]>(payload), by);
       } else if (mode === 'request') {
-        await api.requestInstallChange(id, body<Parameters<typeof api.requestInstallChange>[1]>(payload), PROPOSED_BY_AGENT);
+        await api.requestInstallChange(id, body<Parameters<typeof api.requestInstallChange>[1]>(payload), by);
       } else {
         throw incomplete('unknown commit target');
       }
@@ -248,7 +262,7 @@ async function applyPayload(p: Proposal, id: string, payload: Row): Promise<void
       return;
     }
     case 'compliance-exemption-request':
-      await api.createExemption(body<Parameters<typeof api.createExemption>[0]>(payload), PROPOSED_BY_AGENT);
+      await api.createExemption(body<Parameters<typeof api.createExemption>[0]>(payload), by);
       return;
     default:
       throw incomplete('unknown proposal kind');
@@ -268,7 +282,7 @@ async function applyPayload(p: Proposal, id: string, payload: Row): Promise<void
  * The report is re-read first and compared field by field, in the catalog's own
  * terms, so a moved REVIEWED field is named before anything is sent.
  */
-async function commitReportEdit(p: Proposal): Promise<CommitOutcome> {
+async function commitReportEdit(p: Proposal, by: ProposedByOptions): Promise<CommitOutcome> {
   const sides = reportEditSides(p);
   if (!sides) throw incomplete('the draft does not match the report catalog');
   const diff = proposalDiff(p);
@@ -286,7 +300,7 @@ async function commitReportEdit(p: Proposal): Promise<CommitOutcome> {
   const token = typeof p.baseUpdatedAt === 'string' ? { expectedUpdatedAt: p.baseUpdatedAt } : {};
   let res: Awaited<ReturnType<typeof api.updateReportDefinition>>;
   try {
-    res = await api.updateReportDefinition(id, { ...sides.patch, ...token }, PROPOSED_BY_AGENT);
+    res = await api.updateReportDefinition(id, { ...sides.patch, ...token }, by);
   } catch (err) {
     if (isConcurrencyConflict(err)) throw new StaleDraftError([], CHANGED_SINCE_DRAFTED_MESSAGE);
     throw err;
@@ -299,7 +313,7 @@ async function commitReportEdit(p: Proposal): Promise<CommitOutcome> {
 }
 
 /** Create kinds: the drafted document, committed through the normal create route. Null when `p` is not one. */
-async function commitCreate(p: Proposal): Promise<CommitOutcome | null> {
+async function commitCreate(p: Proposal, by: ProposedByOptions): Promise<CommitOutcome | null> {
   if (p.kind === 'pipeline') {
     // The drafted `props` is a full BuilderProps; wrap it in the create envelope
     // exactly like the normal create flow. Its organization (when the draft has
@@ -313,7 +327,7 @@ async function commitCreate(p: Proposal): Promise<CommitOutcome | null> {
       description: p.description,
       props: bp,
       visibility: 'private',
-    }, PROPOSED_BY_AGENT);
+    }, by);
     // Every cached pipeline list (the Pipelines page, palette, home) is stale now.
     invalidate.pipelines();
     return {};
@@ -325,14 +339,14 @@ async function commitCreate(p: Proposal): Promise<CommitOutcome | null> {
       ...(p.config as Parameters<typeof api.deployGeneratedPlugin>[0]),
       dockerfile: p.dockerfile,
       visibility: 'private',
-    }, PROPOSED_BY_AGENT);
+    }, by);
     return {};
   }
 
   if (p.kind === 'template') {
     const tmpl = p.template as Parameters<typeof api.createPipelineTemplate>[0] | undefined;
     if (!tmpl?.name || !tmpl.props) throw incomplete('missing name/props');
-    await api.createPipelineTemplate(tmpl, PROPOSED_BY_AGENT);
+    await api.createPipelineTemplate(tmpl, by);
     return {};
   }
 
@@ -342,7 +356,7 @@ async function commitCreate(p: Proposal): Promise<CommitOutcome | null> {
     // body from the stream is ever forwarded.
     const draft = reportDraft(p);
     if (!draft) throw incomplete('the draft does not match the report catalog');
-    const res = await api.createReportDefinition(buildReportDefinitionRequest(draft), PROPOSED_BY_AGENT);
+    const res = await api.createReportDefinition(buildReportDefinitionRequest(draft), by);
     if (!res.success) throw new Error('Could not create the report.');
     invalidate.reportDefinitions();
     // The link is built only from the id the server returned, and only from a UUID.
@@ -357,16 +371,18 @@ async function commitCreate(p: Proposal): Promise<CommitOutcome | null> {
  * Commit a proposal. The caller has already re-checked the kind's permissions —
  * a refused proposal must never look like a failed draft.
  */
-export async function commitProposal(p: Proposal, opts: CommitOptions = {}): Promise<CommitOutcome> {
-  const created = await commitCreate(p);
+export async function commitProposal(p: Proposal, opts: CommitOptions): Promise<CommitOutcome> {
+  // First, before any read: a draft that cannot prove it is one is not sent.
+  const by = proposalProvenance(opts.proposalToken);
+  const created = await commitCreate(p, by);
   if (created) return created;
 
   if (p.kind === 'org-settings-edit') {
-    await commitOrgSettings(p, opts.skipSurfaces);
+    await commitOrgSettings(p, by, opts.skipSurfaces);
     return {};
   }
 
-  if (p.kind === 'report-edit') return commitReportEdit(p);
+  if (p.kind === 'report-edit') return commitReportEdit(p, by);
 
   const diff = proposalDiff(p);
   const payload = commitPayload(proposalSides(p).proposed, diff.rows);
@@ -382,7 +398,7 @@ export async function commitProposal(p: Proposal, opts: CommitOptions = {}): Pro
   }
 
   try {
-    await applyPayload(p, id, payload);
+    await applyPayload(p, id, payload, by);
   } catch (err) {
     // The server's half of rule 7: the entity moved after the draft (even in a
     // field the diff does not show), so the write was refused and nothing landed.

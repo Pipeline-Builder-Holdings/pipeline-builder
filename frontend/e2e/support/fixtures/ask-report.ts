@@ -11,6 +11,7 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { buildReportDefinitionRequest, type ReportDefinitionDraft } from '@pipeline-builder/api-core/report-catalog';
 import { ok, type Backend } from '../backend';
+import { E2E_PROPOSAL_TOKEN } from './ask-proposal-token';
 
 /** The id the stubbed create returns: the card's link must point at it. */
 export const CREATED_REPORT_ID = '7d3c9a52-1f7e-4c1b-9a43-2f0e8b6d5c11';
@@ -44,7 +45,7 @@ const REPORT_PROPOSAL = {
 
 const TURN = [
   { type: 'tool-call', data: { toolName: 'propose_report' } },
-  { type: 'proposal', data: REPORT_PROPOSAL, draftId: 'draft-report-1' },
+  { type: 'proposal', data: REPORT_PROPOSAL, draftId: 'draft-report-1', proposalToken: E2E_PROPOSAL_TOKEN },
   { type: 'token', data: 'Here is a draft. Review it, then create it.' },
   { type: 'done', data: { servedBy: { provider: 'platform-bedrock', model: 'us.anthropic.claude-haiku-5-5' }, slotsCharged: 1 } },
 ];

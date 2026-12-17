@@ -62,6 +62,7 @@ export {
 } from './mongo-sanitize.js';
 export {
   proposable,
+  withProposalProvenance,
   ASK_PROVENANCE_REFUSED_COUNTER,
 } from './ask-provenance.js';
 export {

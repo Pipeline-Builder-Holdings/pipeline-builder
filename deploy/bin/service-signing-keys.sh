@@ -41,6 +41,8 @@
 #      it), then restart the rotated service so it signs with the new key.
 #   3. `--finish <service>` once every token signed with the old key has expired
 #      (5 minutes): deletes <service>-previous.key and drops it from the bundle.
+#      For ask-agent, wait 60 minutes: its key also signs the proposal token on
+#      each Ask draft, which lives as long as the draft (an hour).
 # `secret_rotation_previous_set{secret="SERVICE_SIGNING_KEY"}` is 1 on a service
 # while its overlap is open. See docs/runbooks/secret-rotation.md.
 

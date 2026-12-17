@@ -18,6 +18,7 @@
 
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import type { AnyFn } from './helpers/mock-fn';
+import { TEST_PROPOSAL_TOKEN } from './helpers/proposal-token';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { mockAuthGuard } from './helpers/pageMocks';
 import { AskPanel } from '../src/components/ask/AskPanel';
@@ -40,7 +41,7 @@ jest.mock('@/lib/api', () => ({
   },
 }));
 
-async function* gen(events: Array<{ type: string; data?: unknown; draftId?: string; code?: string; status?: number; message?: string }>) {
+async function* gen(events: Array<{ type: string; data?: unknown; draftId?: string; proposalToken?: string; code?: string; status?: number; message?: string }>) {
   for (const e of events) yield e;
 }
 
@@ -77,7 +78,7 @@ beforeEach(() => {
 describe('every draft of a turn is kept', () => {
   it('a declined draft after a paid one: both cards render, and the paid one is not reported discarded', async () => {
     askAgentStream.mockReturnValue(gen([
-      { type: 'proposal', data: PLUGIN, draftId: DRAFT_1 },
+      { type: 'proposal', data: PLUGIN, draftId: DRAFT_1, proposalToken: TEST_PROPOSAL_TOKEN },
       { type: 'proposal', data: { kind: 'pipeline', error: 'This reply has used its 2 generations. Finish with the drafts you have.' } },
       { type: 'token', data: 'Here are the drafts.' },
       { type: 'done' },
@@ -91,8 +92,8 @@ describe('every draft of a turn is kept', () => {
 
   it('two paid drafts in one turn: both appliable, and each outcome is reported under its own draft id', async () => {
     askAgentStream.mockReturnValue(gen([
-      { type: 'proposal', data: PLUGIN, draftId: DRAFT_1 },
-      { type: 'proposal', data: PIPELINE, draftId: DRAFT_2 },
+      { type: 'proposal', data: PLUGIN, draftId: DRAFT_1, proposalToken: TEST_PROPOSAL_TOKEN },
+      { type: 'proposal', data: PIPELINE, draftId: DRAFT_2, proposalToken: TEST_PROPOSAL_TOKEN },
       { type: 'done' },
     ]));
     deployGeneratedPlugin.mockResolvedValue({ success: true, data: { plugin: { id: 'pl1' } } });
@@ -112,8 +113,8 @@ describe('every draft of a turn is kept', () => {
 
   it('dismissing one draft leaves the other, and reports only the dismissed one', async () => {
     askAgentStream.mockReturnValue(gen([
-      { type: 'proposal', data: PLUGIN, draftId: DRAFT_1 },
-      { type: 'proposal', data: PIPELINE, draftId: DRAFT_2 },
+      { type: 'proposal', data: PLUGIN, draftId: DRAFT_1, proposalToken: TEST_PROPOSAL_TOKEN },
+      { type: 'proposal', data: PIPELINE, draftId: DRAFT_2, proposalToken: TEST_PROPOSAL_TOKEN },
       { type: 'done' },
     ]));
     await renderReady();
@@ -129,7 +130,7 @@ describe('every draft of a turn is kept', () => {
 describe('what the next turn sends back', () => {
   it('a turn that failed after its draft arrived leaves no empty turn in the next history', async () => {
     askAgentStream.mockReturnValueOnce(gen([
-      { type: 'proposal', data: PLUGIN, draftId: DRAFT_1 },
+      { type: 'proposal', data: PLUGIN, draftId: DRAFT_1, proposalToken: TEST_PROPOSAL_TOKEN },
       { type: 'error', code: 'INTERNAL_ERROR', status: 500, message: 'boom' },
     ]));
     await renderReady();
@@ -144,7 +145,7 @@ describe('what the next turn sends back', () => {
   });
 
   it('a proposal-only turn is sent back as a summary line of its drafts, with no field value', async () => {
-    askAgentStream.mockReturnValueOnce(gen([{ type: 'proposal', data: PIPELINE, draftId: DRAFT_1 }, { type: 'done' }]));
+    askAgentStream.mockReturnValueOnce(gen([{ type: 'proposal', data: PIPELINE, draftId: DRAFT_1, proposalToken: TEST_PROPOSAL_TOKEN }, { type: 'done' }]));
     await renderReady();
     ask('a pipeline for shop');
     await screen.findByRole('button', { name: /Create pipeline/i });

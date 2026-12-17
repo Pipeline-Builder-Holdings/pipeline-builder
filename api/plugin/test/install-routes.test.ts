@@ -44,6 +44,9 @@ const svc = Object.fromEntries(names.map((n) => [n, jest.fn(async () => ({ ok: n
 jest.unstable_mockModule('../src/services/ecosystem/installs.js', () => svc);
 
 const { createInstallRoutes } = await import('../src/routes/installs.js');
+/** The api-core copy the mocked barrel spreads: its `proposable` verifies what its signer minted. */
+const actualApiCore = jest.requireActual('@pipeline-builder/api-core') as typeof import('@pipeline-builder/api-core');
+type AskProposalGrant = import('@pipeline-builder/api-core').AskProposalGrant;
 const { EcosystemError } = await import('../src/services/ecosystem/context.js');
 
 type Layer = { route?: { path: string; methods: Record<string, boolean>; stack: Array<{ handle: (...a: any[]) => any }> } };
@@ -140,16 +143,33 @@ describe('install routes', () => {
   it.each([
     ['patch', '/installs/:id', svc.updateInstall],
     ['post', '/installs/:id/change-requests', svc.requestInstallChange],
-  ])('%s %s hands the Ask proposer header to the service, and refuses any other proposer', async (method, path, fn) => {
-    const marked = { 'x-pb-proposed-by': 'ask-agent' };
-    const ok = await callChain(method, path, { params: { id: 'i-1' }, body: { version: '2.0.0' }, headers: marked });
+  ])('%s %s hands a VERIFIED Ask proposal to the service, and refuses an unverified one or another proposer', async (method, path, fn) => {
+    const route = `${method.toUpperCase()} /plugins${path}`;
+    const token = (grant: Partial<AskProposalGrant> = {}) => actualApiCore.signAskProposalToken({
+      kind: 'install-change-request', org: 'org-b', uid: 'u-b', routes: [route], entityId: 'i-1', draftId: 'd-1', ...grant,
+    });
+    const send = (headers: Record<string, string>) => callChain(method, path, {
+      params: { id: 'i-1' }, body: { version: '2.0.0' }, headers, baseUrl: '/plugins', route: { path },
+    });
+
+    const marked = { 'x-pb-proposed-by': 'ask-agent', 'x-pb-proposal-token': token() };
+    const ok = await send(marked);
     expect(ok.statusCode).toBe(method === 'patch' ? 200 : 201);
     expect(fn).toHaveBeenCalledWith(caller, 'i-1', { version: '2.0.0' }, marked);
+    expect(actualApiCore.withProposalProvenance(marked)).toEqual({ proposedBy: 'ask-agent', proposalId: 'd-1' });
 
-    fn.mockClear();
-    const forged = await callChain(method, path, { params: { id: 'i-1' }, body: { version: '2.0.0' }, headers: { 'x-pb-proposed-by': 'someone-else' } });
-    expect(forged.statusCode).toBe(400);
-    expect(fn).not.toHaveBeenCalled();
+    for (const refused of [
+      { 'x-pb-proposed-by': 'someone-else' },
+      { 'x-pb-proposed-by': 'ask-agent' },
+      { 'x-pb-proposed-by': 'ask-agent', 'x-pb-proposal-token': token({ entityId: 'i-2' }) },
+      { 'x-pb-proposed-by': 'ask-agent', 'x-pb-proposal-token': token({ uid: 'u-c' }) },
+      { 'x-pb-proposed-by': 'ask-agent', 'x-pb-proposal-token': token({ org: 'org-c' }) },
+      { 'x-pb-proposed-by': 'ask-agent', 'x-pb-proposal-token': token({ kind: 'plugin-edit', routes: ['PUT /plugins/:id'] }) },
+    ] as Array<Record<string, string>>) {
+      fn.mockClear();
+      expect((await send(refused)).statusCode).toBe(400);
+      expect(fn).not.toHaveBeenCalled();
+    }
   });
 
   // The note an Ask install draft carries is held to the same bound (api-core).

@@ -10,6 +10,7 @@
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import { at } from './helpers/at';
 import type { AnyFn } from './helpers/mock-fn';
+import { TEST_PROPOSAL_TOKEN, TEST_PROVENANCE } from './helpers/proposal-token';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { mockAuthGuard } from './helpers/pageMocks';
 import { AskPanel } from '../src/components/ask/AskPanel';
@@ -43,8 +44,12 @@ jest.mock('@/lib/api', () => ({
 }));
 
 /** Build an async generator over the given stream events. */
+/**
+ * The stream, as ask-agent sends it: every draft it issues comes with its signed
+ * proposal token beside the draft id (the commit sends it back).
+ */
 async function* gen(events: Array<{ type: string; data?: unknown; message?: string; draftId?: string }>) {
-  for (const e of events) yield e;
+  for (const e of events) yield e.type === 'proposal' ? { proposalToken: TEST_PROPOSAL_TOKEN, ...e } : e;
 }
 
 /** The plugin draft used by the commit / permission tests. */
@@ -210,7 +215,7 @@ describe('AskPanel', () => {
     // the route turns into `details: { proposedBy: 'ask-agent' }` on its audit event.
     await waitFor(() => expect(createPipeline).toHaveBeenCalledWith(expect.objectContaining({
       project: 'proj', organization: 'org', pipelineName: 'lint-deploy', props, visibility: 'private',
-    }), { proposedByAgent: true }));
+    }), TEST_PROVENANCE));
     await waitFor(() => expect(screen.getByText(/Created/i)).toBeInTheDocument());
     // Every cached pipeline list must re-read so the new pipeline shows up.
     expect(invalidatePipelines).toHaveBeenCalledTimes(1);
@@ -279,7 +284,7 @@ describe('AskPanel', () => {
 
     await waitFor(() => expect(deployGeneratedPlugin).toHaveBeenCalledWith(expect.objectContaining({
       name: 'trivy-scan', dockerfile: 'FROM aquasec/trivy:0.58.0', visibility: 'private',
-    }), { proposedByAgent: true }));
+    }), TEST_PROVENANCE));
   });
 
   it('refuses the plugin commit without `plugins:write` — the route\'s own gate', async () => {
