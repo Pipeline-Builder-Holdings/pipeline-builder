@@ -1,6 +1,6 @@
 // GENERATED FROM docs/ai-generation.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 7c1ba2183312bb433f9db16b41c4390137987a3668c511f4da82331fd9f9f398
+// SOURCE-SHA256: 1a001a857d63a157c14a709be429714bf0395d213af2baa70b9155b308998309
 // SPDX-License-Identifier: Apache-2.0
 import { Sparkles } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -217,7 +217,7 @@ export const aiGenerationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Ask knows where you are. The panel tells Ask which page you are on (a pipeline, a pipeline run, a plugin, a template, installs, compliance, settings, billing, the toolchain, the audit log, reports, plugin builds, notifications and alerts, the publisher page, or deployments and account connectors) and, on a pipeline's page or a plugin's publish form, its id, so \"why did this fail?\" needs no id. On the Plugins page, the Builds tab counts as plugin builds and the install approvals section as installs. The page is a hint only: every read still goes through your own session."
+          "content": "Ask knows where you are. The panel tells Ask which page you are on (a pipeline, a pipeline run, a plugin, a template, installs, compliance, settings, billing, the toolchain, the audit log, reports, plugin builds, notifications and alerts, the publisher page, or deployments and account connectors) and, on a pipeline's page or a plugin's publish form, its id, so \"why did this fail?\" needs no id. On the Plugins page, the Builds tab counts as plugin builds and the install approvals section as installs. The page is a hint only: every read still goes through your own session. Ask is also told which of its tools fit that page best (on Compliance, for example, reading the rules, a dry-run check and an exemption request), counting only the ones you can use. It starts there when they fit, but every tool you can use stays available on every page."
         },
         {
           "type": "text",

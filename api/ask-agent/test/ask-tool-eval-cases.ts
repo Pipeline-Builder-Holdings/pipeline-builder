@@ -12,10 +12,11 @@
  *  - test/tool-eval-live.ts (the `eval-live` task): asks the Platform model,
  *    three runs per case, and records the accuracy in the fingerprint fixture.
  *
- * Adding a tool: add at least one case that expects it. Adding a case: one
- * entry, nothing else. `expect.tools` lists every tool a right answer may START
- * with; `noPropose` means it must not start by drafting (a docs lookup, a read
- * or a plain answer are all fine).
+ * Adding a tool: add at least one case that expects it. Adding a page: add at
+ * least one case asked from it, expecting a tool its hint (api-core ASK_PAGES
+ * `tools`) names. Adding a case: one entry, nothing else. `expect.tools` lists
+ * every tool a right answer may START with; `noPropose` means it must not start
+ * by drafting (a docs lookup, a read or a plain answer are all fine).
  */
 
 import type { EvalCaller, ToolEvalCase } from './helpers/tool-eval.js';
@@ -87,6 +88,7 @@ export const ASK_TOOL_EVAL_CASES: readonly ToolEvalCase[] = [
   { question: 'Improve the description and keywords of this plugin.', page: 'plugin', entityId: PLUGIN_ID, caller: BUILDER, expect: { tools: ['inspect_plugin', 'propose_plugin_edit'] } },
   { question: 'Are any of our installed plugins on a version with a known advisory?', page: 'installs', caller: MEMBER, expect: { tools: ['diagnose_installs'] } },
   { question: 'Move our trivy-scan install to the latest patch version.', page: 'installs', caller: BUILDER, expect: { tools: ['diagnose_installs', 'propose_install_change'] } },
+  { question: 'Has my request to publish the trivy-scan plugin been decided yet?', page: 'publisher', caller: BUILDER, expect: { tools: ['my_requests'] } },
 
   // Compliance.
   { question: 'Would a pipeline that pushes images to Docker Hub pass our compliance rules?', caller: MEMBER, expect: { tools: ['check_compliance', 'list_compliance_rules'] } },

@@ -374,7 +374,7 @@ describe('POST /ask-agent/agent/stream', () => {
           proposals: ['pipeline'],
           // The RESOLVED provider/model (+ whose key, prompt version), and the
           // turn's aiCalls slot as it settled.
-          ai: expect.objectContaining({ provider: 'anthropic', model: 'claude-sonnet-5-5', keySource: 'platform', promptVersion: 'ask-agent@10' }),
+          ai: expect.objectContaining({ provider: 'anthropic', model: 'claude-sonnet-5-5', keySource: 'platform', promptVersion: 'ask-agent@11' }),
           quota: expect.objectContaining({ type: 'aiCalls', slot: 'kept' }),
         }),
       }),

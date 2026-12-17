@@ -7,6 +7,8 @@
  *  - every tool in api-core ASK_TOOLS is expected by at least one case in
  *    test/ask-tool-eval-cases.ts (a tool added later fails here, by name, until
  *    it has one);
+ *  - every page in api-core ASK_PAGES is asked from by at least one case, and a
+ *    case asked from a page expects a tool that page's hint names for its caller;
  *  - for each case, the REAL tool builder offers that caller every tool the case
  *    expects, withholds every tool it names as hidden (and the caller profile
  *    names it), and offers propose tools by the caller's requirements only;
@@ -21,7 +23,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { jest, describe, it, expect } from '@jest/globals';
-import { ASK_TOOLS, askTool } from '@pipeline-builder/api-core';
+import { ASK_PAGE_CONTEXTS, ASK_TOOLS, askTool } from '@pipeline-builder/api-core';
 
 import { ASK_TOOL_EVAL_CASES } from './ask-tool-eval-cases.js';
 import { EVERY_GRANT, FINGERPRINT_FIXTURE, promptFingerprint } from './helpers/prompt-fingerprint.js';
@@ -35,7 +37,7 @@ jest.unstable_mockModule('@pipeline-builder/ai-core', aiCoreWithIdentityTool);
 
 const { buildAgentTools, hiddenTools, TOOL_META, unmetRequirement } = await import('../src/services/agent-tools.js');
 const { AGENT_SYSTEM } = await import('../src/services/agent-prompt.js');
-const { callerProfileBlock } = await import('../src/services/caller-profile.js');
+const { callerProfileBlock, pageContextLine } = await import('../src/services/caller-profile.js');
 
 const CATALOG = Object.keys(ASK_TOOLS);
 const PROPOSE_TOOLS = CATALOG.filter((t) => askTool(t)?.role === 'propose');
@@ -62,6 +64,22 @@ describe('the tool-choice eval cases', () => {
     const questions = ASK_TOOL_EVAL_CASES.map((c) => c.question);
     expect(questions.filter((q, i) => questions.indexOf(q) !== i)).toEqual([]);
     expect(ASK_TOOL_EVAL_CASES.filter((c) => c.entityId && !c.page).map(label)).toEqual([]);
+  });
+
+  it('ask at least one question from every page Ask knows', () => {
+    const asked = new Set(ASK_TOOL_EVAL_CASES.map((c) => c.page));
+    expect(ASK_PAGE_CONTEXTS.filter((p) => !asked.has(p))).toEqual([]);
+  });
+
+  it('asked from a page, a tools case expects a tool that page\'s hint names for its caller', () => {
+    const misses = ASK_TOOL_EVAL_CASES.flatMap((c) => {
+      const context = contextFor(c);
+      if (!context || !('tools' in c.expect)) return [];
+      const line = pageContextLine(context, hiddenTools({ profile: profileFor(c.caller) }));
+      const named = /Most relevant on this page: (.+)\.$/.exec(line)?.[1]?.split(', ') ?? [];
+      return c.expect.tools.some((t) => named.includes(t)) ? [] : [`${label(c)}: the hint names ${named.join(', ') || 'nothing'}`];
+    });
+    expect(misses).toEqual([]);
   });
 
   it('are about fifty, and include questions no tool can do', () => {

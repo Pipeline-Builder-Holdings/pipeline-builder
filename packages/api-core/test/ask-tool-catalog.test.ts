@@ -54,4 +54,26 @@ describe('ASK_PAGES', () => {
     expect(ASK_PAGE_CONTEXTS).toEqual(Object.keys(ASK_PAGES));
     expect(ASK_PAGES['pipeline-run'].noun).toBe('pipeline run');
   });
+
+  /** Tools that fit a question on any page, so no page lists them as its own. */
+  const ANY_PAGE = ['answer_how_to', 'explain_capability', 'explain_error'];
+  const pageTools = (page: keyof typeof ASK_PAGES): readonly string[] => ASK_PAGES[page].tools;
+
+  it('every page lists at least one tool, each one a catalog tool, none twice', () => {
+    const wrong = ASK_PAGE_CONTEXTS.flatMap((page) => {
+      const tools = pageTools(page);
+      return [
+        ...(tools.length ? [] : [`${page} lists no tool`]),
+        ...tools.filter((t) => !isAskToolName(t)).map((t) => `${page}: ${t} is not in ASK_TOOLS`),
+        ...tools.filter((t, i) => tools.indexOf(t) !== i).map((t) => `${page}: ${t} twice`),
+        ...tools.filter((t) => ANY_PAGE.includes(t)).map((t) => `${page}: ${t} fits every page`),
+      ];
+    });
+    expect(wrong).toEqual([]);
+  });
+
+  it('every catalog tool is most relevant on some page, or fits every page', () => {
+    const listed = new Set(ASK_PAGE_CONTEXTS.flatMap(pageTools));
+    expect(Object.keys(ASK_TOOLS).filter((t) => !listed.has(t) && !ANY_PAGE.includes(t))).toEqual([]);
+  });
 });

@@ -375,28 +375,45 @@ export type AskFeedbackReason = (typeof ASK_FEEDBACK_REASONS)[number];
 /**
  * The console page an Ask question was asked from (`POST /ask-agent/agent/stream`
  * body `context.page`), keyed, with the noun the agent is told ("the user is
- * viewing pipeline run …"). The ONE shared copy: the service validates against
- * it and the panel derives it from the current route. It only tells the agent what
- * "this pipeline" means — it is never trusted for access (every tool read rides
- * the caller's own token, so a foreign id just reads as not found).
+ * viewing pipeline run …") and the tools most relevant there. The ONE shared
+ * copy: the service validates against it and the panel derives it from the
+ * current route. It only tells the agent what "this pipeline" means — it is
+ * never trusted for access (every tool read rides the caller's own token, so a
+ * foreign id just reads as not found).
+ *
+ * `tools` is a HINT, most relevant first: the agent is told the ones its caller
+ * is offered ("Most relevant on this page: …"). It never changes which tools
+ * are offered — every usable tool stays offered on every page, so the cached
+ * prompt prefix (tool definitions, then the static prompt) is one per
+ * permission set, not one per page. answer_how_to, explain_capability and
+ * explain_error fit a question on any page, so no page lists them.
  */
 export const ASK_PAGES = {
-  'pipeline': { noun: 'pipeline' },
-  'pipeline-run': { noun: 'pipeline run' },
-  'plugin': { noun: 'plugin' },
-  'template': { noun: 'template' },
-  'installs': { noun: 'installs' },
-  'compliance': { noun: 'compliance' },
-  'settings': { noun: 'settings' },
-  'billing': { noun: 'billing' },
-  'toolchain': { noun: 'toolchain' },
-  'audit': { noun: 'audit log' },
-  'reports': { noun: 'reports' },
-  'plugin-build': { noun: 'plugin builds' },
-  'notifications': { noun: 'notifications and alerts' },
-  'publisher': { noun: 'publisher' },
-  'deployments': { noun: 'deployments and account connectors' },
-} as const satisfies Record<string, { readonly noun: string }>;
+  'pipeline': {
+    noun: 'pipeline',
+    tools: [
+      'inspect_pipeline', 'inspect_pipeline_run', 'inspect_pipeline_step', 'inspect_pipeline_security', 'inspect_pipeline_deploy',
+      'propose_pipeline_edit', 'list_pipelines', 'propose_pipeline', 'propose_pipeline_from_repo',
+    ],
+  },
+  'pipeline-run': { noun: 'pipeline run', tools: ['inspect_pipeline_run', 'inspect_pipeline_step', 'recent_changes', 'inspect_dora_drivers', 'inspect_pipeline'] },
+  'plugin': {
+    noun: 'plugin',
+    tools: ['inspect_plugin', 'list_plugins', 'compare_plugin_versions', 'propose_plugin_edit', 'propose_plugin', 'propose_plugin_from_repo', 'diagnose_installs'],
+  },
+  'template': { noun: 'template', tools: ['list_templates', 'propose_template_edit', 'propose_template', 'propose_pipeline_from_template'] },
+  'installs': { noun: 'installs', tools: ['diagnose_installs', 'propose_install_change', 'compare_plugin_versions', 'my_requests'] },
+  'compliance': { noun: 'compliance', tools: ['list_compliance_rules', 'check_compliance', 'propose_compliance_exemption', 'my_requests'] },
+  'settings': { noun: 'settings', tools: ['propose_org_settings', 'roles_with_permission', 'check_quota_headroom'] },
+  'billing': { noun: 'billing', tools: ['usage_spend', 'check_quota_headroom'] },
+  'toolchain': { noun: 'toolchain', tools: ['toolchain_releases'] },
+  'audit': { noun: 'audit log', tools: ['recent_changes'] },
+  'reports': { noun: 'reports', tools: ['list_reports', 'explain_report_run', 'propose_report', 'propose_report_edit', 'inspect_dora_drivers'] },
+  'plugin-build': { noun: 'plugin builds', tools: ['inspect_plugin_build', 'list_plugins'] },
+  'notifications': { noun: 'notifications and alerts', tools: ['diagnose_notifications', 'list_org_alerts'] },
+  'publisher': { noun: 'publisher', tools: ['inspect_plugin', 'propose_plugin_edit', 'inspect_plugin_build', 'my_requests'] },
+  'deployments': { noun: 'deployments and account connectors', tools: ['inspect_pipeline_deploy'] },
+} as const satisfies Record<string, { readonly noun: string; readonly tools: readonly AskToolName[] }>;
 export type AskPageContext = keyof typeof ASK_PAGES;
 /** Every {@link AskPageContext}, for a validator's enum. */
 export const ASK_PAGE_CONTEXTS = Object.keys(ASK_PAGES) as [AskPageContext, ...AskPageContext[]];
