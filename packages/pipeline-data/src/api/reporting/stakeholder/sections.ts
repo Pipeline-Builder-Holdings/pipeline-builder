@@ -174,7 +174,7 @@ function securityBucketOf(c: SectionContext): { interval: string; tz: string; we
  * (api-core `REPORT_SECTIONS`), so the report, the Reports page and Ask name and
  * gate a section the same way.
  */
-export type SectionCompute = Pick<SectionSpec, 'comparable' | 'run' | 'headline'>;
+type SectionCompute = Pick<SectionSpec, 'comparable' | 'run' | 'headline'>;
 
 const REGISTRY = new Map<string, SectionSpec>();
 
@@ -283,8 +283,8 @@ const SECTION_COMPUTE = {
   },
 
   // ── Deploy / DORA (paid) ────────────────────────────────────────────────────
-  // These need `advanced_reporting`. Without it the composer renders a locked
-  // section and the rest of the report still delivers.
+  // The catalog gates these on `advanced_reporting`. Without it the composer
+  // renders a locked section and the rest of the report still delivers.
 
   dora: {
     comparable: true,
@@ -297,8 +297,8 @@ const SECTION_COMPUTE = {
   },
 
   environments: {
-    // Same gate as the dashboard's `/execution/environments` route: a report must
-    // not hand an org the data the dashboard withholds.
+    // Gated in the catalog like the dashboard's `/execution/environments` route: a
+    // report must not hand an org the data the dashboard withholds.
     comparable: false,
     run: (s, c) => s.getReportEnvironments(c.orgId, c.from, closedTo(c), c.orgIds),
   },
@@ -344,8 +344,7 @@ const SECTION_COMPUTE = {
   },
 
   promotion: {
-    // The promotion view is served by the insights route, which is gated on
-    // `advanced_reporting`; the section follows it (as the DORA sections do).
+    // Gated in the catalog like the insights route that serves the promotion view.
     comparable: false,
     run: (s, c) => s.getPromotionView(scopeOf(c)),
   },
@@ -387,11 +386,9 @@ const SECTION_COMPUTE = {
   },
 
   // ── Advanced security (paid) ────────────────────────────────────────────────
-  // `advanced_reporting`, like the DORA sections: locked without it, and the rest
-  // of the report still delivers. Selectable in a definition's section list; the
-  // templates are a fixed code list and are left as they are. Each section calls the
-  // exact function its dashboard panel's route calls, bucketed by the report's own
-  // timezone and week start, so the report and the dashboard agree.
+  // Gated in the catalog like the DORA sections, and in no template: a definition
+  // selects them. Each calls the exact function its dashboard panel's route calls,
+  // bucketed by the report's own timezone and week start, so the two agree.
 
   vulnerability_exposure: {
     comparable: false,

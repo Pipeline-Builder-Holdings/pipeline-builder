@@ -1,6 +1,6 @@
 // GENERATED FROM docs/api-reference.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: c45464b77529acb7a313bd0b36e47c6a512f782e912953a0f3dd7a3eb730a8eb
+// SOURCE-SHA256: 32b5003c41858086cf908b83818064b5492487fe1699ea4e242edf8a85b6ff20
 // SPDX-License-Identifier: Apache-2.0
 import { Code } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -8926,14 +8926,14 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/reports/stakeholder/definitions",
-              "Create a stakeholder report definition. Body { name, template, cadence, scope, sections?, timezone?, weekStart?, recipients?, autoSend?, aiProvider? }, validated by api-core's reportDefinitionBody (the schema Ask's propose_report drafts against): template one of weekly_delivery \\",
+              "Create a stakeholder report definition; the caller owns it. Body { name, template, cadence, scope, sections?, timezone?, weekStart?, recipients?, autoSend?, aiProvider? }, validated by api-core's reportDefinitionBody (the schema Ask's propose_report drafts against): template weekly_delivery \\",
               "monthly_health \\",
               "quarterly_review; cadence weekly \\",
               "monthly \\",
               "quarterly; scope `{ kind: 'org' \\",
               "'projects' \\",
-              "'rollup', projects? } (a projects scope names 1-50 projects); sections 1-24 ids from the report catalog (REPORT_SECTION_IDS; omitted → the template's own); timezone a valid IANA name (omitted → the org policy's default, then UTC); weekStart monday` \\",
-              "sunday; recipients up to 50 recipient ids from the org's distribution list; autoSend (true needs reports:publish); aiProvider a saved org-key provider or null. Unknown keys, ownerId included, are refused with 400. Accepts X-PB-Proposed-By: ask-agent, which adds proposedBy to the audit row. reports:write (+ reports:rollup for a rollup) + feature stakeholder_reports"
+              "'rollup', projects? } (a projects scope names 1-50 projects); sections 1-24 report-catalog section ids (omitted → the template's own); timezone a valid IANA name (omitted → the org policy's default, then UTC); weekStart monday` \\",
+              "sunday (omitted → the org policy's default, then monday); recipients up to 50 ids from the org's distribution list (an unknown id → 400); autoSend (true needs reports:publish); aiProvider a provider the org saved a key for, or null (another → 400). Unknown keys, ownerId included, are refused with 400. X-PB-Proposed-By: ask-agent adds proposedBy to the audit row; any other value → 400. reports:write (+ reports:rollup for a rollup) + feature stakeholder_reports"
             ],
             [
               "GET",

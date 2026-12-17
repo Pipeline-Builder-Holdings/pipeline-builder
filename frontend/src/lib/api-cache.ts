@@ -245,7 +245,8 @@ export const invalidate = {
   plugins: () => invalidateQueries(PREFIX.plugins),
   /** Compliance rule readers (the rule list, the overview's rule count). */
   complianceRules: () => invalidateQueries(PREFIX.complianceRules),
-  /** The Reports page's definition list — after a report is created outside it (an Ask card). */
+  /** The Reports page's definition list — after any definition write (create, edit,
+   *  pause, transfer, delete), the Reports page's own and the Ask card's. */
   reportDefinitions: () => invalidateQueries(PREFIX.reportDefinitions),
 };
 

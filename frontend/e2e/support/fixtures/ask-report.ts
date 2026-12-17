@@ -9,6 +9,7 @@
  */
 
 import { expect, type Locator, type Page } from '@playwright/test';
+import { buildReportDefinitionRequest, type ReportDefinitionDraft } from '@pipeline-builder/api-core/report-catalog';
 import { ok, type Backend } from '../backend';
 
 /** The id the stubbed create returns: the card's link must point at it. */
@@ -17,8 +18,8 @@ export const CREATED_REPORT_ID = '7d3c9a52-1f7e-4c1b-9a43-2f0e8b6d5c11';
 /** A recipient whose "name" is an address: the card must never print it. */
 export const RECIPIENT_EMAIL_CANARY = 'lead.canary@example.test';
 
-/** The drafted definition (api-core `ReportDefinitionDraft`). */
-const REPORT_DRAFT = {
+/** The drafted definition. */
+const REPORT_DRAFT: ReportDefinitionDraft = {
   name: 'Checkout monthly health',
   template: 'monthly_health',
   cadence: 'monthly',
@@ -27,17 +28,8 @@ const REPORT_DRAFT = {
   recipientIds: ['rcp-1', 'rcp-2'],
 };
 
-/** Exactly what `buildReportDefinitionRequest(REPORT_DRAFT)` sends. */
-export const REPORT_REQUEST = {
-  name: 'Checkout monthly health',
-  template: 'monthly_health',
-  cadence: 'monthly',
-  sections: ['needs_attention', 'dora', 'success_rate', 'failure_analysis'],
-  scope: { kind: 'projects', projects: ['checkout', 'payments'] },
-  recipients: ['rcp-1', 'rcp-2'],
-  autoSend: false,
-  aiProvider: null,
-};
+/** The body Create must send: the catalog's own request for the draft, nothing else. */
+export const REPORT_REQUEST = buildReportDefinitionRequest(REPORT_DRAFT);
 
 const REPORT_PROPOSAL = {
   kind: 'report',

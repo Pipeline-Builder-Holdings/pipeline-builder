@@ -35,6 +35,7 @@ import type {
   ReportPauseReason,
   ReportRunStatus,
   ReportScopeKind,
+  ReportSectionId,
   ReportTemplateId,
   WeekStart,
 } from '@pipeline-builder/api-core';
@@ -67,7 +68,7 @@ export const reportDefinition = pgTable('report_definitions', {
   name: varchar('name', { length: 200 }).notNull(),
   template: varchar('template', { length: 40 }).$type<ReportTemplateId>().notNull(),
   /** Section ids, resolved through the section registry at run time. */
-  sections: jsonb('sections').$type<string[]>().default([]).notNull(),
+  sections: jsonb('sections').$type<ReportSectionId[]>().default([]).notNull(),
   cadence: varchar('cadence', { length: 20 }).$type<ReportCadence>().notNull(),
   /** IANA name. Periods are cut in THIS zone, not the database session's. */
   timezone: varchar('timezone', { length: 64 }).default('UTC').notNull(),

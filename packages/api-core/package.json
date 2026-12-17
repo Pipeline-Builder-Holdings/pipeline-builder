@@ -467,6 +467,9 @@
           "^default",
           "sharedGlobals",
           "{workspaceRoot}/docs/environment-variables.md",
+          "{workspaceRoot}/docs/stakeholder-reports.md",
+          "{workspaceRoot}/docs/api-reference.md",
+          "{workspaceRoot}/docs/pipeline-manager.md",
           "!{projectRoot}/lib/**/*",
           "!{projectRoot}/dist/**/*"
         ]
@@ -477,6 +480,9 @@
           "^default",
           "sharedGlobals",
           "{workspaceRoot}/docs/environment-variables.md",
+          "{workspaceRoot}/docs/stakeholder-reports.md",
+          "{workspaceRoot}/docs/api-reference.md",
+          "{workspaceRoot}/docs/pipeline-manager.md",
           "!{projectRoot}/lib/**/*",
           "!{projectRoot}/dist/**/*"
         ]

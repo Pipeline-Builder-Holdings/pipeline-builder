@@ -9,7 +9,7 @@
  */
 
 import { jest, describe, it, expect } from '@jest/globals';
-import { buildReportDefinitionRequest, reportDefinitionBody } from '@pipeline-builder/api-core';
+import { buildReportDefinitionRequest, reportDefinitionBody, SYSTEM_ORG_ID } from '@pipeline-builder/api-core';
 import type { AnyFn } from '@pipeline-builder/api-core/testing';
 
 import { aiCoreWithIdentityTool, FULL_PROFILE, harnessDeps, type ToolEntry } from './helpers/tool-harness.js';
@@ -137,6 +137,7 @@ const PIPELINE_ROWS = {
       { id: 'p2', orgId: 'org-1', pipelineName: 'checkout-web', project: 'checkout' },
       { id: 'p3', orgId: 'org-1', pipelineName: 'payments-svc', project: 'payments' },
       { id: 'p4', orgId: 'org-parent', pipelineName: 'parent-pipe', project: 'parent-project' },
+      { id: 'p5', orgId: SYSTEM_ORG_ID, pipelineName: 'sample-pipe', project: 'sample-project' },
     ],
     pagination: { hasMore: false },
   },
@@ -194,6 +195,14 @@ describe('propose_report — the draft', () => {
     expect(clients.reporting.get).not.toHaveBeenCalled();
   });
 
+  it('refuses a blank report name, scope name or recipient in the schema, as the create route does', () => {
+    const schema = setup().tools.propose_report!.inputSchema;
+    const base = { name: 'X', template: 'weekly_delivery', scope: { kind: 'org' } };
+    expect(schema.safeParse({ ...base, name: '   ' }).success).toBe(false);
+    expect(schema.safeParse({ ...base, scope: { kind: 'projects', names: ['  '] } }).success).toBe(false);
+    expect(schema.safeParse({ ...base, recipients: ['\t'] }).success).toBe(false);
+  });
+
   it('refuses an unknown section in the schema', () => {
     const { tools } = setup();
     expect(tools.propose_report!.inputSchema.safeParse({ name: 'X', template: 'weekly_delivery', scope: { kind: 'org' }, sections: ['nope'] }).success).toBe(false);
@@ -209,6 +218,12 @@ describe('propose_report — the draft', () => {
     expect(out.lockedSections).toEqual(['dora']);
     expect(out.draft).toMatchObject({ sections: ['dora'] });
     expect((out.notices as string[]).join(' ')).toMatch(/locked/);
+  });
+
+  it('a superadmin\'s draft is locked by the ORG\'s features, as the report renders it, not by the caller\'s bypass', async () => {
+    const profile = { ...FULL_PROFILE, isSuperAdmin: true, features: [] };
+    const out = await setup({ reporting: BASE, profile }).run('propose_report', { name: 'X', template: 'weekly_delivery', scope: { kind: 'org' }, sections: ['dora'] });
+    expect(out.lockedSections).toEqual(['dora']);
   });
 
   it('an org with the add-on (as every caller offered the tool has) sees no section locked, and no locked notice', async () => {
@@ -230,11 +245,12 @@ describe('propose_report — recipients', () => {
     expect(clients.reporting.get.mock.calls.map((c) => c[0])).toEqual(expect.arrayContaining(['/reports/stakeholder/recipients', '/reports/stakeholder/definitions']));
   });
 
-  it('refuses an unknown recipient (refusedFields), with no address in the result', async () => {
+  it('declines an unknown recipient, naming it in the error only (the whole draft is declined, so nothing is "left out"), with no address', async () => {
     const { run } = setup({ reporting: BASE });
     const out = await run('propose_report', { name: 'X', template: 'weekly_delivery', scope: { kind: 'org' }, recipients: ['nobody@example.com'] });
     expect(out).toMatchObject({ kind: 'report', error: expect.stringContaining('recipient') });
-    expect(out.refusedFields).toEqual([expect.stringContaining('not one of your organization')]);
+    expect(out.error).toContain('not one of your organization');
+    expect(out.refusedFields).toEqual([]);
     expect(JSON.stringify(out)).not.toMatch(/@example\.com/);
   });
 
@@ -242,8 +258,28 @@ describe('propose_report — recipients', () => {
     const { run } = setup({ reporting: [[DEFINITIONS, defsReply([])], [RECIPIENTS, { data: { recipients: [recipient({ verified: false, deliverable: false, blockedReason: 'pending_verification' })] } }]] });
     const out = await run('propose_report', { name: 'X', template: 'weekly_delivery', scope: { kind: 'org' }, recipients: ['Dana Lead'] });
     expect(out.error).toBeDefined();
-    expect(out.refusedFields).toEqual([expect.stringContaining('awaiting confirmation')]);
+    expect(out.error).toContain('awaiting confirmation');
+    expect(out.refusedFields).toEqual([]);
     expect(JSON.stringify(out)).not.toContain(EMAIL);
+  });
+
+  it('refuses a recipient awaiting admin approval, or one the route does not call deliverable (fails closed)', async () => {
+    const recipients = [
+      recipient({ id: 'rcp-a', displayName: 'Ann', deliverable: false, blockedReason: 'pending_approval', approvedBy: null }),
+      recipient({ id: 'rcp-b', displayName: 'Bo', deliverable: undefined }),
+    ];
+    const out = await setup({ reporting: [[DEFINITIONS, defsReply([])], [RECIPIENTS, { data: { recipients } }]] })
+      .run('propose_report', { name: 'X', template: 'weekly_delivery', scope: { kind: 'org' }, recipients: ['Ann', 'Bo'] });
+    expect(out.error).toMatch(/"Ann" \(awaiting admin approval\); recipients: "Bo" \(not deliverable\)/);
+    expect(out.refusedFields).toEqual([]);
+  });
+
+  it('an unsubscribed recipient who never confirmed reads as unsubscribed: the route\'s verdict, not a re-derivation', async () => {
+    const r = recipient({ verified: false, unsubscribed: true, deliverable: false, blockedReason: 'unsubscribed' });
+    const out = await setup({ reporting: [[DEFINITIONS, defsReply([])], [RECIPIENTS, { data: { recipients: [r] } }]] })
+      .run('propose_report', { name: 'X', template: 'weekly_delivery', scope: { kind: 'org' }, recipients: ['Dana Lead'] });
+    expect(out.error).toContain('"Dana Lead" (unsubscribed)');
+    expect(out.error).not.toContain('awaiting confirmation');
   });
 
   it('never names a recipient whose display name is an address', async () => {
@@ -267,7 +303,52 @@ describe('propose_report — scope', () => {
     const { run } = setup({ reporting: BASE, pipeline: [[PIPELINES, PIPELINE_ROWS]] });
     const out = await run('propose_report', { name: 'X', template: 'weekly_delivery', scope: { kind: 'projects', names: ['checkout', 'parent-pipe'] } });
     expect(out.error).toBeDefined();
-    expect(out.refusedFields).toEqual([expect.stringContaining('parent-pipe')]);
+    expect(out.error).toContain('"parent-pipe" (no pipeline or project');
+    expect(out.error).not.toContain('"checkout" (');
+    expect(out.refusedFields).toEqual([]);
+  });
+
+  it('drops the platform\'s sample pipelines too', async () => {
+    const out = await setup({ reporting: BASE, pipeline: [[PIPELINES, PIPELINE_ROWS]] })
+      .run('propose_report', { name: 'X', template: 'weekly_delivery', scope: { kind: 'projects', names: ['sample-pipe', 'sample-project'] } });
+    expect(out.error).toContain('"sample-pipe" (no pipeline or project');
+    expect(out.error).toContain('"sample-project" (no pipeline or project');
+  });
+
+  it('refuses a name that resolves to more than one project rather than picking one', async () => {
+    const pipelines = [
+      { orgId: 'org-1', pipelineName: 'api', project: 'checkout' },
+      { orgId: 'org-1', pipelineName: 'api', project: 'payments' },
+      { orgId: 'org-1', pipelineName: 'checkout', project: 'storefront' },
+    ];
+    const rows = { data: { pipelines, pagination: { hasMore: false } } };
+    const out = await setup({ reporting: BASE, pipeline: [[PIPELINES, rows]] })
+      .run('propose_report', { name: 'X', template: 'weekly_delivery', scope: { kind: 'projects', names: ['api', 'checkout'] } });
+    expect(out.error).toContain('"api" (matches pipelines in more than one project');
+    expect(out.error).toContain('"checkout" (matches pipelines in more than one project');
+  });
+
+  it('says the pipeline list was cut when a name is missing from a partial read', async () => {
+    const rows = { data: { pipelines: PIPELINE_ROWS.data.pipelines, pagination: { hasMore: true } } };
+    const out = await setup({ reporting: BASE, pipeline: [[PIPELINES, rows]] })
+      .run('propose_report', { name: 'X', template: 'weekly_delivery', scope: { kind: 'projects', names: ['elsewhere'] } });
+    expect(out.error).toMatch(/"elsewhere" \(no pipeline or project of your organization by that name in the first \d+ pipelines read\)/);
+  });
+
+  it('a refusal of both recipients and scope names says why for each', async () => {
+    const out = await setup({ reporting: BASE, pipeline: [[PIPELINES, PIPELINE_ROWS]] })
+      .run('propose_report', { name: 'X', template: 'weekly_delivery', scope: { kind: 'projects', names: ['nowhere'] }, recipients: ['Nobody'] });
+    expect(out.error).toMatch(/recipients cannot receive/);
+    expect(out.error).toMatch(/scope names/);
+  });
+
+  it('declines scope names for an org or rollup report, before reading anything', async () => {
+    for (const kind of ['org', 'rollup']) {
+      const { run, clients } = setup({ reporting: BASE });
+      const out = await run('propose_report', { name: 'X', template: 'weekly_delivery', scope: { kind, names: ['checkout'] } });
+      expect(out.error).toMatch(/only used for a projects scope/);
+      expect(clients.reporting.get).not.toHaveBeenCalled();
+    }
   });
 
   it('a projects scope needs names', async () => {
@@ -296,6 +377,15 @@ describe('propose_report — duplicates', () => {
     const out = await run('propose_report', { name: 'Weekly delivery', template: 'weekly_delivery', scope: { kind: 'org' } });
     expect(out).toMatchObject({ kind: 'report', error: expect.stringContaining('already') });
     expect(JSON.stringify(out)).not.toContain('Secret Board Pack');
+  });
+
+  it('folds Unicode width, case (ß as ss) and runs of spaces before comparing', async () => {
+    const stored = [definition({ name: 'Ｗｅｅｋｌｙ  Delivery' }), definition({ id: 'd2', name: 'Strasse report' })];
+    const { run } = setup({ reporting: [[DEFINITIONS, defsReply(stored)]] });
+    for (const name of ['weekly delivery', 'STRAßE Report']) {
+      const out = await run('propose_report', { name, template: 'weekly_delivery', scope: { kind: 'org' } });
+      expect([name, out.error]).toEqual([name, expect.stringContaining('already')]);
+    }
   });
 
   it('a deleted definition does not count', async () => {

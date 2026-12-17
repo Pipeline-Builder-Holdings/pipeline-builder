@@ -5,9 +5,10 @@
  * The stakeholder-report definition body, built from the report catalog.
  *
  * The reporting service's `POST /reports/stakeholder/definitions` parses with
- * this, and its `PUT /definitions/:id` with the partial of it, so a drafting tool
- * (Ask's `propose_report`) and the route agree on one schema: the request a draft
- * becomes (`buildReportDefinitionRequest`) is held to this by api-core's tests.
+ * `reportDefinitionBody`, and its `PUT /definitions/:id` with `reportDefinitionPatch`,
+ * so a drafting tool (Ask's `propose_report`) and the route agree on one schema: the
+ * request a draft becomes (`buildReportDefinitionRequest`) is held to this by
+ * api-core's tests.
  */
 
 import { z } from 'zod';
@@ -24,9 +25,9 @@ import {
 const L = REPORT_DEFINITION_LIMITS;
 
 /** Which pipelines a definition covers. A `projects` scope names at least one. */
-export const reportScopeSchema = z.object({
+const reportScopeSchema = z.object({
   kind: z.enum(REPORT_SCOPE_KINDS),
-  projects: z.array(z.string().min(1).max(L.projectName)).max(L.projects).optional(),
+  projects: z.array(z.string().trim().min(1).max(L.projectName)).max(L.projects).optional(),
 }).strict().superRefine((scope, ctx) => {
   if (scope.kind === 'projects' && (!scope.projects || scope.projects.length === 0)) {
     ctx.addIssue({ code: 'custom', message: 'scope.kind "projects" needs at least one project' });
@@ -48,7 +49,7 @@ export const reportDefinitionBody = z.object({
   weekStart: z.enum(WEEK_STARTS).optional(),
   scope: reportScopeSchema,
   /** Recipient ids from the org's distribution list, not raw addresses. */
-  recipients: z.array(z.string().min(1).max(L.recipientId)).max(L.recipients).optional(),
+  recipients: z.array(z.string().trim().min(1).max(L.recipientId)).max(L.recipients).optional(),
   autoSend: z.boolean().optional(),
   /**
    * The saved org-key provider a scheduled run's AI draft uses; null or omitted →
@@ -57,4 +58,13 @@ export const reportDefinitionBody = z.object({
   aiProvider: z.string().trim().min(1).max(64).nullable().optional(),
 }).strict();
 
-export type ReportDefinitionBody = z.output<typeof reportDefinitionBody>;
+/**
+ * An update: any part of a definition, plus pausing and resuming. Strict like the
+ * create body, so an `ownerId` is refused here too (ownership moves only through
+ * the transfer route). Built with `.partial()`, which zod refuses on an object
+ * with object-level refinements: keep cross-field rules on the fields themselves
+ * (as the scope's is), or this throws when the module loads.
+ */
+export const reportDefinitionPatch = reportDefinitionBody.partial().extend({
+  isActive: z.boolean().optional(),
+}).strict();

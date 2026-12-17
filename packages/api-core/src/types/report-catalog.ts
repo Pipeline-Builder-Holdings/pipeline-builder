@@ -88,6 +88,22 @@ export const REPORT_RUN_STATUS_LABELS = {
   failed: 'Failed',
 } as const satisfies Record<ReportRunStatus, string>;
 
+/**
+ * Why a recipient on the org's list cannot be sent a report right now: the
+ * reasons pipeline-data's `deliverability` returns, and the recipients route
+ * reports as `blockedReason`.
+ */
+export const REPORT_RECIPIENT_BLOCK_REASONS = ['pending_verification', 'pending_approval', 'unsubscribed', 'bouncing', 'removed'] as const;
+export type ReportRecipientBlockReason = (typeof REPORT_RECIPIENT_BLOCK_REASONS)[number];
+
+export const REPORT_RECIPIENT_BLOCK_LABELS = {
+  pending_verification: 'awaiting confirmation',
+  pending_approval: 'awaiting admin approval',
+  unsubscribed: 'unsubscribed',
+  bouncing: 'bouncing',
+  removed: 'removed',
+} as const satisfies Record<ReportRecipientBlockReason, string>;
+
 // -----------------------------------------------------------------------------
 // Sections
 // -----------------------------------------------------------------------------
@@ -340,6 +356,9 @@ export const REPORT_DEFINITION_LIMITS = {
   timezone: 64,
 } as const;
 
+/** Days a share link to a published run lives: the default, and the most a lead may set. */
+export const REPORT_SHARE_LINK_TTL_DAYS = { default: 30, max: 180 } as const;
+
 // -----------------------------------------------------------------------------
 // Timezone and week start
 // -----------------------------------------------------------------------------
@@ -435,9 +454,73 @@ export interface ReportDefinitionRequest {
   aiProvider: null;
 }
 
+const isString = (v: unknown): v is string => typeof v === 'string';
+const oneOf = <T extends string>(list: readonly T[], v: unknown): v is T => isString(v) && (list as readonly string[]).includes(v);
+const record = (v: unknown): Record<string, unknown> | null =>
+  v !== null && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null;
+/** A name list as it is sent: each entry trimmed, each listed once. */
+const sentNames = (list: readonly string[]): string[] => [...new Set(list.map((n) => n.trim()))];
+/** Every entry a string that is non-blank, and no longer than `max`, once trimmed. */
+const namesWithin = (list: unknown[], max: number): list is string[] =>
+  list.every((n) => isString(n) && n.trim().length > 0 && n.trim().length <= max);
+
+/**
+ * `value` read as a draft, or null when any part of it is outside what the create
+ * route accepts.
+ *
+ * For a draft that crossed the wire (the Ask stream) and is about to be committed
+ * from the browser: every id must be a catalog id, the timezone must pass
+ * {@link isValidTimezone}, and the limits are {@link REPORT_DEFINITION_LIMITS},
+ * counted on the lists as they are sent (trimmed, each item once).
+ * Keys the draft type does not define (an `autoSend`, an `aiProvider`) are
+ * dropped, so they have no way into the request. Whatever this returns,
+ * {@link buildReportDefinitionRequest} turns into a body `reportDefinitionBody`
+ * parses.
+ */
+export function readReportDefinitionDraft(value: unknown): ReportDefinitionDraft | null {
+  const L = REPORT_DEFINITION_LIMITS;
+  const d = record(value);
+  if (!d) return null;
+  const name = isString(d.name) ? d.name.trim() : '';
+  if (!name || name.length > L.name) return null;
+  if (!oneOf(REPORT_TEMPLATE_IDS, d.template) || !oneOf(REPORT_CADENCES, d.cadence)) return null;
+
+  const sections = d.sections;
+  if (!Array.isArray(sections) || !sections.every((s) => oneOf(REPORT_SECTION_IDS, s)) || new Set(sections).size > L.sections) return null;
+
+  const scope = record(d.scope);
+  if (!scope || !oneOf(REPORT_SCOPE_KINDS, scope.kind)) return null;
+  let projects: string[] | undefined;
+  if (scope.kind === 'projects') {
+    const list = scope.projects;
+    if (!Array.isArray(list) || list.length === 0 || !namesWithin(list, L.projectName)) return null;
+    if (sentNames(list).length > L.projects) return null;
+    projects = list;
+  }
+
+  const recipientIds = d.recipientIds;
+  if (!Array.isArray(recipientIds) || !namesWithin(recipientIds, L.recipientId)) return null;
+  if (sentNames(recipientIds).length > L.recipients) return null;
+
+  if (d.timezone !== undefined && !(isString(d.timezone) && isValidTimezone(d.timezone))) return null;
+  if (d.weekStart !== undefined && !oneOf(WEEK_STARTS, d.weekStart)) return null;
+
+  return {
+    name,
+    template: d.template,
+    cadence: d.cadence,
+    sections: sections as ReportSectionId[],
+    scope: projects ? { kind: 'projects', projects } : { kind: scope.kind },
+    recipientIds,
+    ...(d.timezone !== undefined ? { timezone: d.timezone as string } : {}),
+    ...(d.weekStart !== undefined ? { weekStart: d.weekStart } : {}),
+  };
+}
+
 /**
  * The exact create body for `draft`. The Ask card commits this object and nothing
- * else, so what the user reviewed is what is sent.
+ * else, so what the user reviewed is what is sent. Each list names an item once,
+ * and project names and recipient ids are trimmed, as the create schema reads them.
  */
 export function buildReportDefinitionRequest(draft: ReportDefinitionDraft): ReportDefinitionRequest {
   const sections = draft.sections.length > 0 ? draft.sections : REPORT_TEMPLATES[draft.template].sections;
@@ -445,11 +528,11 @@ export function buildReportDefinitionRequest(draft: ReportDefinitionDraft): Repo
     name: draft.name.trim(),
     template: draft.template,
     cadence: draft.cadence,
-    sections: [...sections],
+    sections: [...new Set(sections)],
     scope: draft.scope.kind === 'projects'
-      ? { kind: 'projects', projects: [...new Set(draft.scope.projects ?? [])] }
+      ? { kind: 'projects', projects: sentNames(draft.scope.projects ?? []) }
       : { kind: draft.scope.kind },
-    recipients: [...draft.recipientIds],
+    recipients: sentNames(draft.recipientIds),
     ...(draft.timezone !== undefined ? { timezone: draft.timezone } : {}),
     ...(draft.weekStart !== undefined ? { weekStart: draft.weekStart } : {}),
     autoSend: false,

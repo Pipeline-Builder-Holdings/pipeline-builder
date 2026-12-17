@@ -65,7 +65,7 @@ import { buildReportDefinitionRequest } from '@pipeline-builder/api-core/report-
 import api from '@/lib/api';
 import { isConcurrencyConflict } from '@/lib/api/concurrency';
 import { invalidate } from '@/lib/api-cache';
-import { REPORTS_STAKEHOLDER_HREF, reportDefinitionHref } from '@/lib/report-links';
+import { REPORTS_STAKEHOLDER_HREF, reportDefinitionHref, reportIdParam } from '@/lib/report-links';
 import type { BuilderProps } from '@/types';
 import { commitPayload, staleFields } from './proposal-diff';
 import type { Proposal } from './proposal';
@@ -289,7 +289,8 @@ async function commitCreate(p: Proposal): Promise<CommitOutcome | null> {
     const res = await api.createReportDefinition(buildReportDefinitionRequest(draft), PROPOSED_BY_AGENT);
     if (!res.success) throw new Error('Could not create the report.');
     invalidate.reportDefinitions();
-    const id = res.data?.definition?.id;
+    // The link is built only from the id the server returned, and only from a UUID.
+    const id = reportIdParam(res.data?.definition?.id);
     return { href: id ? reportDefinitionHref(id) : REPORTS_STAKEHOLDER_HREF };
   }
 

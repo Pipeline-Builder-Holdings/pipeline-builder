@@ -20,6 +20,7 @@
 import { z } from 'zod';
 import { CASCADE_LEG_AUTH, CascadeOrgParams, OrgPurgeResponse } from './cascade.js';
 import { defineInternalEndpoint } from './define.js';
+import type { ReportPauseReason } from '../types/report-catalog.js';
 import { normalizeRetentionDays, RETENTION_MAX_DAYS } from '../utils/retention.js';
 
 const BILLING_SYNC_AUTH = "billing's own service token (no user token, however privileged). "
@@ -56,12 +57,11 @@ const retentionOccurredAt = z.unknown().optional().transform((v): string | undef
 ));
 
 /**
- * The pause reasons platform may give for a departing owner: the stored pause
- * vocabulary minus `entitlement`, which is billing's to declare (the
- * stakeholder-sync leg). Mirrors pipeline-data's `REPORT_PAUSE_REASONS`
- * (reporting's contract test pins the two together).
+ * The pause reasons platform may give for a departing owner: the report catalog's
+ * `REPORT_PAUSE_REASONS` minus `entitlement`, which is billing's to declare (the
+ * stakeholder-sync leg). `satisfies` keeps each one a catalog reason.
  */
-export const OWNER_LEFT_PAUSE_REASONS = ['owner_inactive', 'permission_lost'] as const;
+export const OWNER_LEFT_PAUSE_REASONS = ['owner_inactive', 'permission_lost'] as const satisfies readonly ReportPauseReason[];
 
 /** A paused definition as platform names it to the org's admins; malformed entries are dropped. */
 const pausedReports = z.unknown().optional().transform((v): Array<{ id: string; name: string; cadence: string }> => {

@@ -125,7 +125,7 @@ describe('ReportDefinitionForm: AI provider for scheduled drafts', () => {
     ownerId: 'u1', nextRunAt: null, lastRunAt: null, createdAt: '', updatedAt: '', aiProvider: 'openai',
   } as never;
   const renderForm = (def?: unknown) => render(
-    <ReportDefinitionForm {...(def ? { definition: def as never } : {})} recipients={[]} canRollup onSaved={jest.fn<AnyFn>()} onCancel={jest.fn<AnyFn>()} />,
+    <ReportDefinitionForm {...(def ? { definition: def as never } : {})} recipients={[]} canRollup canPublish onSaved={jest.fn<AnyFn>()} onCancel={jest.fn<AnyFn>()} />,
   );
 
   it('offers "None (no AI draft)" and the saved-key providers, and sends `aiProvider` on create', async () => {

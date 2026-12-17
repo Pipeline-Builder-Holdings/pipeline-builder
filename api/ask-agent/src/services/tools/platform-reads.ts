@@ -40,7 +40,7 @@ import { z } from 'zod';
 import type { AgentToolDeps, ToolMeta } from '../tool-deps.js';
 import { ResourceId } from '../tool-deps.js';
 import { asArray, asRecord, asUntrusted, ListFilter, listPage, listQuery, pickFields, settleRead, unwrap } from '../tool-helpers.js';
-import { CAP, LINK, listingRef, MAX_ROWS, ownerOf, quotaHeadroom } from './shapes.js';
+import { CAP, LINK, listingRef, MAX_ROWS, noAddress, ownerOf, quotaHeadroom } from './shapes.js';
 
 /** When a NAMED entity's compliance checks are looked for, how far back (the route has no entity filter). */
 const NAMED_ENTITY_WINDOW = 100;
@@ -94,7 +94,6 @@ function personalKey(key: string): boolean {
   return (last === 'id' || last === 'ids') && words.length > 1 && PERSON_NOUNS.has(words.at(-2)!);
 }
 
-const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 const IPV4 = /\b\d{1,3}(?:\.\d{1,3}){3}\b/g;
 /** An IPv6 address: eight groups, or a `::`-compressed form with at least one group, with an optional zone. */
 const H16 = '[0-9A-Fa-f]{1,4}';
@@ -118,7 +117,7 @@ function scrubDetails(details: unknown): string | null {
   if (details === undefined || details === null) return null;
   const rec = asRecord(details);
   if (Object.keys(rec).length === 0) return null;
-  return JSON.stringify(strip(rec, 0)).replace(EMAIL, '[email]').replace(IPV4, '[ip]').replace(IPV6, '[ip]');
+  return noAddress(JSON.stringify(strip(rec, 0))).replace(IPV4, '[ip]').replace(IPV6, '[ip]');
 }
 
 /** A rule's check in one line: `field op value` per condition, joined by the rule's mode. */

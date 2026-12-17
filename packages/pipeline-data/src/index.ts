@@ -399,22 +399,20 @@ export {
 } from './api/reporting/toolchain-runs.js';
 
 // The stakeholder-report engine: period resolution, the section registry (keyed by
-// api-core's report catalog, which also holds the templates) and the composer that freezes a period into a snapshot.
+// api-core's report catalog, which also holds the templates) and the composer that
+// freezes a period into a snapshot.
 export {
   resolvePeriod,
   resolvePeriodByLabel,
   rejectUnreportablePeriod,
   nextPeriodBoundary,
   completePeriodsSince,
-  getReportSection,
   composeSnapshot,
   renderReportHtml,
   reportFileName,
   type ReportHtmlInput,
   type ResolvedPeriod,
   type PeriodRejection,
-  type SectionSpec,
-  type SectionContext,
   type SectionDataSource,
   type ReportSnapshot,
   type ComposedSection,
@@ -423,8 +421,6 @@ export {
   type TrendDirection,
   StakeholderReportStore,
   stakeholderReportStore,
-  DEFAULT_SHARE_LINK_TTL_DAYS,
-  MAX_SHARE_LINK_TTL_DAYS,
   MAX_REPORT_BOUNCES,
   type CreateDefinitionInput,
   type UpdateDefinitionInput,

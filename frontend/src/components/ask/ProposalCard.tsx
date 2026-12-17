@@ -47,9 +47,12 @@ export function ProposalCard({ proposal, status, error, commitAllowed, isReadOnl
   const Icon = meta.icon;
   const ready = proposalReady(proposal);
   const diffKind = isDiffProposal(proposal);
+  const report = proposal.kind === 'report';
   // A report draft is short and every line of it is a decision (who receives it,
-  // what never turns on), so it is open like a diff rather than folded away.
-  const openReview = diffKind || proposal.kind === 'report';
+  // what never turns on), so it is open like a diff rather than folded away. A
+  // declined one has no draft to review, only its reason.
+  const openReview = diffKind || report;
+  const showReview = !(report && proposal.error);
   const notices = (proposal.notices ?? []).filter((n): n is string => typeof n === 'string' && n.trim().length > 0).slice(0, 5);
   // The write route's own permission — without it the action stays
   // visible (the draft is still worth reading) but inert, saying why.
@@ -65,14 +68,15 @@ export function ProposalCard({ proposal, status, error, commitAllowed, isReadOnl
         <Icon className="w-4 h-4" style={{ color: 'var(--pb-brand)' }} /> {meta.label}
         {proposal.target && <span className="font-normal text-fg-muted">{proposal.target}</span>}
       </div>
-      {proposal.description && (
+      {/* A report's review prints what it never turns on; its description says the same for the model. */}
+      {proposal.description && !report && (
         <p className="mt-1 text-xs text-fg-muted">{proposal.description}</p>
       )}
       {proposal.error && (
         <p className="mt-1 text-xs text-warning-strong">{proposal.error}</p>
       )}
       <RepositoryReadNote p={proposal} />
-      {/* What the tool could not check, in its own plain sentences. */}
+      {/* The tool's own notes on the draft (what it could not check), as plain text. */}
       {notices.length > 0 && (
         <ul className="mt-1 space-y-0.5 text-2xs text-warning-strong" data-testid="ask-notices">
           {notices.map((n, i) => <li key={`${i}:${n}`}>{n}</li>)}
@@ -118,14 +122,16 @@ export function ProposalCard({ proposal, status, error, commitAllowed, isReadOnl
       {/* The diff / drafted spec — review before committing (nothing
           is committed sight-unseen), and for an edit the reviewed
           diff is exactly what gets sent. */}
-      <details className="mt-2 text-xs" open={openReview}>
-        <summary className="cursor-pointer select-none text-fg-muted hover:text-brand">
-          {diffKind ? 'Review the change' : proposal.kind === 'report' ? 'Review the report' : 'Review full spec'}
-        </summary>
-        <div className="mt-2">
-          <ProposalDetails p={proposal} />
-        </div>
-      </details>
+      {showReview && (
+        <details className="mt-2 text-xs" open={openReview}>
+          <summary className="cursor-pointer select-none text-fg-muted hover:text-brand">
+            {diffKind ? 'Review the change' : report ? 'Review the report' : 'Review full spec'}
+          </summary>
+          <div className="mt-2">
+            <ProposalDetails p={proposal} />
+          </div>
+        </details>
+      )}
       {status === 'created' ? (
         <div className="mt-2 inline-flex items-center gap-1 text-xs text-success">
           <Check className="w-3.5 h-3.5" />{' '}

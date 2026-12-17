@@ -64,7 +64,7 @@ jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipelin
   asPromptDataBlock: (label: string, value: unknown) => `<<<DATA ${label}>>>\n${JSON.stringify(value)}\n<<<END ${label}>>>`,
 }));
 
-const { buildAgentTools, hiddenTools, unmetRequirement } = await import('../src/services/agent-tools.js');
+const { buildAgentTools, commitPermissions, hiddenTools, unmetRequirement } = await import('../src/services/agent-tools.js');
 const { buildCallerProfile, callerProfileBlock, readServiceSwitches, resetServiceSwitches } = await import('../src/services/caller-profile.js');
 const { DownstreamError } = await import('../src/services/downstream-error.js');
 /** The options a DELEGATED generation is posted with (the generation timeout). */
@@ -1896,6 +1896,20 @@ describe('appliable — what the CALLER can commit', () => {
   it('leaves NON-propose tools untouched', async () => {
     const out = await call('answer_how_to', { queries: ['how do I deploy'] }) as Record<string, unknown>;
     expect(out.appliable).toBeUndefined();
+  });
+
+  it('a draft\'s own commit permission is ADDED to its kind\'s, never put in its place, and only when it is a real permission', () => {
+    const report = (permission: unknown) => commitPermissions({ kind: 'report', commit: { permission } });
+    expect(report('reports:rollup')).toEqual(['reports:write', 'reports:rollup']);
+    expect(report('reports:write')).toEqual(['reports:write']);
+    expect(report('reports:everything')).toEqual(['reports:write']);
+    expect(report(42)).toEqual(['reports:write']);
+    expect(commitPermissions({ kind: 'report' })).toEqual(['reports:write']);
+    // org-settings-edit is derived from the fields it touches; a commit permission cannot replace or widen that.
+    expect(commitPermissions({ kind: 'org-settings-edit', changedFields: ['reporting.incidentWindowHours'], commit: { permission: 'audit:read' } }))
+      .toEqual(['org_settings:write']);
+    // A kind outside the table (or an inherited key) needs nothing it could name.
+    for (const kind of ['made-up', '__proto__', 'constructor', undefined]) expect(commitPermissions({ kind, commit: { permission: 'reports:rollup' } })).toEqual([]);
   });
 });
 

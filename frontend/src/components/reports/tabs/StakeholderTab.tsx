@@ -1,6 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { REPORT_CADENCE_LABELS, WEEK_START_LABELS } from '@pipeline-builder/api-core/report-catalog';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/router';
 import { CalendarClock, FileText, Pause, Play, RefreshCw, Trash2, UserCog } from 'lucide-react';
@@ -16,7 +17,7 @@ import { useFetch } from '@/hooks/useFetch';
 import { useFormState } from '@/hooks/useFormState';
 import { useUrlTab } from '@/hooks/useUrlTab';
 import api from '@/lib/api';
-import { queryTags } from '@/lib/api-cache';
+import { invalidate, queryTags } from '@/lib/api-cache';
 import { ApiError } from '@/lib/api/errors';
 import { REPORT_DEFINITION_PARAM, REPORT_RUN_PARAM, reportIdParam } from '@/lib/report-links';
 import type {
@@ -131,7 +132,7 @@ export function StakeholderTab({
       throw new Error('Could not load your reports');
     },
     [enabled],
-    // Re-read when a report is created elsewhere (the Ask card's Create).
+    // Re-read on every definition write: this tab's own and the Ask card's Create.
     { enabled, tags: [queryTags.reportDefinitions] },
   );
   const recipients = useFetch<ReportRecipient[]>(
@@ -206,6 +207,8 @@ export function StakeholderTab({
     { enabled: enabled && !!openDefinitionId },
   );
 
+  // Read only once its report is in the list: a run linked under a missing report
+  // is never fetched.
   const run = useFetch<ReportRun | null>(
     async (signal) => {
       if (!selectedRunId) return null;
@@ -214,13 +217,13 @@ export function StakeholderTab({
       throw new Error('Could not load the report');
     },
     [selectedRunId, enabled],
-    { enabled: enabled && !!selectedRunId && !definitionMissing },
+    { enabled: enabled && !!selectedRunId && !!openDefinitionId },
   );
   // A run that does not exist for this org (404), or that belongs to a different
   // report than the one open, is "not found" — the same notice, not an error.
-  const runNotFound = !!selectedRunId && !definitionMissing && (
+  const runNotFound = !!selectedRunId && !!openDefinitionId && (
     (run.error instanceof ApiError && run.error.statusCode === 404)
-    || (!!run.data && !!selectedId && run.data.definitionId !== selectedId)
+    || (!!run.data && run.data.definitionId !== openDefinitionId)
   );
   const shownRun = runNotFound ? null : run.data;
 
@@ -244,7 +247,7 @@ export function StakeholderTab({
   const setActive = async (definition: ReportDefinition, isActive: boolean) => {
     await action.run(
       async () => { await api.updateReportDefinition(definition.id, { isActive }); },
-      { onSuccess: () => { void definitions.refetch(); } },
+      { onSuccess: () => { invalidate.reportDefinitions(); } },
     );
   };
 
@@ -259,7 +262,7 @@ export function StakeholderTab({
           if (selectedId === definition.id) setSelectedId(null);
           // Its edit form, if open, would now save onto a report that no longer exists.
           setEditing((cur) => (cur?.id === definition.id ? null : cur));
-          void definitions.refetch();
+          invalidate.reportDefinitions();
         },
       },
     );
@@ -325,13 +328,14 @@ export function StakeholderTab({
                 recipients={recipients.data ?? []}
                 orgDefaults={{ timezone: policy.data?.defaultTimezone, weekStart: policy.data?.defaultWeekStart }}
                 canRollup={canRollup}
+                canPublish={canShare}
                 emailAvailable={delivery.data ?? true}
                 readOnly={readOnly}
                 onSaved={(saved) => {
                   setDraftingNew(false);
                   setEditing(null);
                   setSelectedId(saved.id);
-                  void definitions.refetch();
+                  invalidate.reportDefinitions();
                 }}
                 onCancel={() => { setDraftingNew(false); setEditing(null); }}
               />
@@ -359,8 +363,8 @@ export function StakeholderTab({
                       {definition.name}
                     </button>
                     <p className="text-xs text-fg-muted">
-                      {definition.cadence} · {definition.timezone}
-                      {definition.cadence === 'weekly' && ` · weeks start ${definition.weekStart}`}
+                      {REPORT_CADENCE_LABELS[definition.cadence]} · {definition.timezone}
+                      {definition.cadence === 'weekly' && ` · weeks start ${WEEK_START_LABELS[definition.weekStart]}`}
                       {' · '}
                       {definition.recipients.length} {definition.recipients.length === 1 ? 'recipient' : 'recipients'}
                       {definition.autoSend && ' · publishes automatically'}
@@ -510,7 +514,7 @@ export function StakeholderTab({
           orgId={orgId}
           readOnly={readOnly}
           onClose={() => setTransferring(null)}
-          onTransferred={() => { void definitions.refetch(); }}
+          onTransferred={() => { invalidate.reportDefinitions(); }}
         />
       )}
 

@@ -14,6 +14,7 @@
  * instead of masquerading as an empty ("No data yet") state.
  */
 
+import { WEEK_STARTS, type WeekStart } from '@pipeline-builder/api-core/report-catalog';
 import { useCallback, useMemo } from 'react';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
@@ -94,7 +95,7 @@ export function useIngestHealth(): IngestHealthState {
 export interface ReportBucketing {
   tz: string;
   /** Sent only when the org set one; absent ⇒ the backend's Monday default. */
-  weekStart?: 'monday' | 'sunday';
+  weekStart?: WeekStart;
 }
 
 /** The viewer's own IANA zone, or UTC when the runtime cannot name one. */
@@ -116,7 +117,8 @@ function resolveBucketing(
 ): ReportBucketing {
   const tz = policy?.defaultTimezone?.trim() || browserTz;
   const ws = policy?.defaultWeekStart;
-  return ws === 'monday' || ws === 'sunday' ? { tz, weekStart: ws } : { tz };
+  const weekStart = WEEK_STARTS.find((w) => w === ws);
+  return weekStart ? { tz, weekStart } : { tz };
 }
 
 /**
@@ -166,7 +168,7 @@ interface BucketedParams {
   includeDescendants?: boolean;
   interval?: SharedFilters['interval'];
   tz: string;
-  weekStart?: 'monday' | 'sunday';
+  weekStart?: WeekStart;
 }
 
 /**

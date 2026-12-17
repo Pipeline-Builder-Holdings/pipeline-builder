@@ -59,3 +59,21 @@ describe('ReportReview period range', () => {
     expect(screen.getByText(/9\/14\/2026 – 9\/20\/2026/)).toBeInTheDocument();
   });
 });
+
+describe('ReportReview status badge', () => {
+  // The run's lifecycle label comes from the report catalog: a run still being
+  // computed (`drafting`) is not "Ready for review".
+  it.each([
+    ['drafting', 'Drafting'],
+    ['ready_for_review', 'Ready for review'],
+    ['published', 'Published'],
+    ['failed', 'Failed'],
+  ])('a %s run reads "%s"', (status, label) => {
+    render(<ReportReview
+      run={run({ status, periodLabel: '2026-W38', periodStart: '2026-09-14T05:00:00.000Z', periodEnd: '2026-09-21T05:00:00.000Z', snapshot: null })}
+      canAuthor={false} canShare={false} externalSharing={false} onChanged={jest.fn<AnyFn>()}
+    />);
+    expect(screen.getByText(label, { selector: '.badge, span' })).toBeInTheDocument();
+    if (status === 'drafting') expect(screen.queryByText('Ready for review')).toBeNull();
+  });
+});

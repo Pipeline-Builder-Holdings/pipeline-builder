@@ -8,18 +8,23 @@
  * starts, and the timezone rule.
  */
 
-import { describe, it, expect, jest } from '@jest/globals';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { beforeEach, describe, it, expect, jest } from '@jest/globals';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import {
   REPORT_CADENCES, REPORT_CADENCE_LABELS, REPORT_SCOPE_KINDS, REPORT_SCOPE_KIND_LABELS, REPORT_SECTIONS, REPORT_TEMPLATES, REPORT_TEMPLATE_IDS, WEEK_STARTS, WEEK_START_LABELS,
 } from '@pipeline-builder/api-core/report-catalog';
+import { permissionLabel } from '@pipeline-builder/api-core/permissions';
 import type { AnyFn } from './helpers/mock-fn';
+
+const createReportDefinition = jest.fn<AnyFn>();
+const updateReportDefinition = jest.fn<AnyFn>();
 
 jest.mock('@/lib/api', () => ({
   __esModule: true,
   default: {
     getOrgAIConfig: () => Promise.resolve({ success: true, data: { providers: {}, aiEnabled: true } }),
-    createReportDefinition: jest.fn(),
+    createReportDefinition: (...a: unknown[]) => createReportDefinition(...a),
+    updateReportDefinition: (...a: unknown[]) => updateReportDefinition(...a),
   },
 }));
 
@@ -29,6 +34,7 @@ const renderForm = (orgDefaults?: { timezone?: string | null; weekStart?: string
   <ReportDefinitionForm
     recipients={[]}
     canRollup
+    canPublish
     {...(orgDefaults ? { orgDefaults } : {})}
     onSaved={jest.fn<AnyFn>()}
     onCancel={jest.fn<AnyFn>()}
@@ -89,5 +95,91 @@ describe('the Reports form reads the catalog', () => {
   it('keeps a valid org default that is outside the short list', () => {
     renderForm({ timezone: 'America/Phoenix' });
     expect(select(/Timezone/).value).toBe('America/Phoenix');
+  });
+});
+
+/** A saved report as the list returns it. */
+const saved = (over: Record<string, unknown> = {}) => ({
+  id: 'def-1', name: 'Weekly', template: 'weekly_delivery', sections: ['success_rate', 'dora'],
+  cadence: 'weekly', timezone: 'UTC', weekStart: 'monday', scope: { kind: 'org' }, recipients: ['r1'],
+  autoSend: false, aiProvider: null, isActive: true, pausedReason: null, ownerId: 'u1',
+  nextRunAt: null, lastRunAt: null, createdAt: '', updatedAt: '', ...over,
+}) as never;
+
+const renderEdit = (definition: unknown, perms: { canRollup?: boolean; canPublish?: boolean } = {}) => render(
+  <ReportDefinitionForm
+    definition={definition as never}
+    recipients={[{ id: 'r1', email: 'lead@example.com', deliverable: true } as never]}
+    canRollup={perms.canRollup ?? true}
+    canPublish={perms.canPublish ?? true}
+    onSaved={jest.fn<AnyFn>()}
+    onCancel={jest.fn<AnyFn>()}
+  />,
+);
+
+const saveAndReadBody = async (): Promise<Record<string, unknown>> => {
+  updateReportDefinition.mockResolvedValue({ success: true, data: { definition: saved() } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+  await waitFor(() => expect(updateReportDefinition).toHaveBeenCalled());
+  return updateReportDefinition.mock.calls[0]![1] as Record<string, unknown>;
+};
+
+describe('the Reports form keeps a report\'s own sections', () => {
+  beforeEach(() => { updateReportDefinition.mockReset(); createReportDefinition.mockReset(); });
+
+  // The form always sends `template`, and a PUT that names a template resets the
+  // sections to that template's unless it names them too: a rename must not wipe
+  // a report's chosen sections (Ask and the CLI both save custom lists).
+  it('shows a saved report\'s sections and sends them back on an edit', async () => {
+    renderEdit(saved());
+    const items = within(screen.getByTestId('report-template-sections')).getAllByRole('listitem').map((li) => li.textContent);
+    expect(items).toEqual([REPORT_SECTIONS.success_rate.label, REPORT_SECTIONS.dora.label]);
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'Renamed' } });
+    expect(await saveAndReadBody()).toMatchObject({ name: 'Renamed', sections: ['success_rate', 'dora'] });
+  });
+
+  it('picking another template moves the sections to that template\'s', async () => {
+    renderEdit(saved());
+    fireEvent.change(select(/Template/), { target: { value: 'monthly_health' } });
+    const items = within(screen.getByTestId('report-template-sections')).getAllByRole('listitem');
+    expect(items).toHaveLength(REPORT_TEMPLATES.monthly_health.sections.length);
+    expect(await saveAndReadBody()).toMatchObject({ template: 'monthly_health', sections: [...REPORT_TEMPLATES.monthly_health.sections] });
+  });
+});
+
+describe('the Reports form sends permission-gated fields only when they change', () => {
+  beforeEach(() => { updateReportDefinition.mockReset(); });
+
+  // The route refuses an edit that re-sends `autoSend: true` or the recipients of
+  // an auto-sending report without `reports:publish`, and one that re-sends a
+  // rollup scope without `reports:rollup` — so an unchanged value must stay out
+  // of the body, or an author without those permissions cannot even rename it.
+  it('a rename of an auto-sending rollup report carries no autoSend, recipients or scope', async () => {
+    renderEdit(saved({ autoSend: true, scope: { kind: 'rollup' } }), { canRollup: false, canPublish: false });
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'Renamed' } });
+    const body = await saveAndReadBody();
+    expect(body).toMatchObject({ name: 'Renamed' });
+    expect(body).not.toHaveProperty('autoSend');
+    expect(body).not.toHaveProperty('recipients');
+    expect(body).not.toHaveProperty('scope');
+  });
+
+  it('a changed field is sent', async () => {
+    renderEdit(saved());
+    fireEvent.click(screen.getByRole('checkbox', { name: /Publish automatically/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /lead@example.com/ }));
+    fireEvent.change(select(/Covers/), { target: { value: 'rollup' } });
+    expect(await saveAndReadBody()).toMatchObject({ autoSend: true, recipients: [], scope: { kind: 'rollup' } });
+  });
+
+  it('auto-send cannot be turned on without the publish permission', () => {
+    renderEdit(saved(), { canPublish: false });
+    expect(screen.getByRole('checkbox', { name: /Publish automatically/ })).toBeDisabled();
+    expect(screen.getByText(new RegExp(`needs the .${permissionLabel('reports:publish')}. permission`))).toBeInTheDocument();
+  });
+
+  it('an auto-send report can still be turned off without it', () => {
+    renderEdit(saved({ autoSend: true }), { canPublish: false });
+    expect(screen.getByRole('checkbox', { name: /Publish automatically/ })).toBeEnabled();
   });
 });

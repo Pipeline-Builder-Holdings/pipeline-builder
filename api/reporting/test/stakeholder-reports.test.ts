@@ -149,8 +149,6 @@ jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@p
   // The SCHEDULE, not the period a report covers: the create and update routes derive
   // `next_run_at` from it, and a definition with none never becomes due.
   nextPeriodBoundary: () => new Date('2026-09-28T05:00:00.000Z'),
-  MAX_SHARE_LINK_TTL_DAYS: 180,
-  DEFAULT_SHARE_LINK_TTL_DAYS: 30,
 }));
 
 jest.unstable_mockModule('../src/helpers/retention-cap.js', () => ({
@@ -368,6 +366,17 @@ describe('stakeholder report routes', () => {
         expect(names.indexOf('proposable')).toBeLessThan(names.length - 1);
       });
 
+      it('refuses a forged proposer with a 400 before the handler runs', () => {
+        const gate = layers('/definitions', 'post').find((l: any) => l.handle.name === 'proposable').handle;
+        const next = jest.fn();
+        const response = res();
+        gate({ method: 'POST', headers: { [ASK_PROPOSED_BY_HEADER]: 'the-lead' } }, response, next);
+        expect(next).not.toHaveBeenCalled();
+        expect(response.status).toHaveBeenCalledWith(400);
+        gate({ method: 'POST', headers: { [ASK_PROPOSED_BY_HEADER]: ASK_AGENT_PROPOSER } }, res(), next);
+        expect(next).toHaveBeenCalledTimes(1);
+      });
+
       it('records proposedBy when the request carries the marker', async () => {
         store.createDefinition.mockResolvedValue(definition());
         await call('/definitions', 'post', { body, headers: { [ASK_PROPOSED_BY_HEADER]: ASK_AGENT_PROPOSER } });
@@ -498,6 +507,21 @@ describe('stakeholder report routes', () => {
       expect(store.updateDefinition.mock.calls[0][2]).toMatchObject({ sections: [...REPORT_TEMPLATES.weekly_delivery.sections] });
     });
 
+    /**
+     * A repeated id would compose, query and render the same panel twice in every run,
+     * and the list is stored forever. A section is in a definition or it is not.
+     */
+    it('stores each section once, on create and on update', async () => {
+      store.createDefinition.mockResolvedValue(definition());
+      await call('/definitions', 'post', { body: { ...body, sections: ['dora', 'success_rate', 'dora'] } });
+      expect(store.createDefinition.mock.calls[0][0].sections).toEqual(['dora', 'success_rate']);
+
+      store.requireDefinition.mockResolvedValue(definition());
+      store.updateDefinition.mockResolvedValue(definition());
+      await call('/definitions/:id', 'put', { params: { id: 'def-1' }, body: { sections: ['success_rate', 'success_rate'] } });
+      expect(store.updateDefinition.mock.calls[0][2]).toMatchObject({ sections: ['success_rate'] });
+    });
+
     it('an explicit section list survives a template change', async () => {
       store.requireDefinition.mockResolvedValue(definition());
       store.updateDefinition.mockResolvedValue(definition());
@@ -506,6 +530,17 @@ describe('stakeholder report routes', () => {
         body: { template: 'weekly_delivery', sections: ['dora'] },
       });
       expect(store.updateDefinition.mock.calls[0][2]).toMatchObject({ sections: ['dora'] });
+    });
+
+    // A new owner goes through `/transfer`, which checks they could run it; an update
+    // must not be a way round that check.
+    it('refuses an ownerId, or any unknown field, in an update', async () => {
+      store.requireDefinition.mockResolvedValue(definition());
+      for (const extra of [{ ownerId: 'someone-else' }, { createdBy: 'someone-else' }]) {
+        await call('/definitions/:id', 'put', { params: { id: 'def-1' }, body: { name: 'Renamed', ...extra } });
+      }
+      expect(mockSendBadRequest).toHaveBeenCalledTimes(2);
+      expect(store.updateDefinition).not.toHaveBeenCalled();
     });
 
     it('resuming a definition clears its pause reason', async () => {

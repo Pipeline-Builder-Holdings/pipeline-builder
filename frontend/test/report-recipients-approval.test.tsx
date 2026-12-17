@@ -27,6 +27,7 @@ jest.mock('@/lib/api', () => ({
   },
 }));
 
+import { REPORT_RECIPIENT_BLOCK_LABELS } from '@pipeline-builder/api-core/report-catalog';
 import { blockedLabel } from '@/components/reports/stakeholder/ReportDefinitionForm';
 import { ReportRecipients } from '@/components/reports/stakeholder/ReportRecipients';
 
@@ -39,7 +40,7 @@ const pending = {
   bounceCount: 0,
   approvedBy: null,
   deliverable: false,
-  blockedReason: 'pending_approval',
+  blockedReason: 'pending_approval' as const,
   createdAt: '2026-12-01T00:00:00.000Z',
 };
 
@@ -69,5 +70,15 @@ describe('a recipient awaiting admin approval', () => {
   it('does not offer Approve to an author without org_settings:write', () => {
     render(<ReportRecipients recipients={[pending]} policy={policy} canAuthor onChanged={() => {}} />);
     expect(screen.queryByRole('button', { name: /approve/i })).toBeNull();
+  });
+});
+
+describe('recipient block labels', () => {
+  it('come from the report catalog, with an unknown reason read as "not deliverable"', () => {
+    for (const [reason, label] of Object.entries(REPORT_RECIPIENT_BLOCK_LABELS)) expect(blockedLabel(reason)).toBe(label);
+    expect(blockedLabel('pending_verification')).toBe('awaiting confirmation');
+    expect(blockedLabel('something_new')).toBe('not deliverable');
+    expect(blockedLabel('toString')).toBe('not deliverable');
+    expect(blockedLabel(undefined)).toBe('not deliverable');
   });
 });

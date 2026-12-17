@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
-  REPORT_CADENCES, REPORT_CADENCE_LABELS, REPORT_SCOPE_KINDS, REPORT_SCOPE_KIND_LABELS, REPORT_SECTIONS, REPORT_TEMPLATES, REPORT_TEMPLATE_IDS, WEEK_STARTS, WEEK_START_LABELS,
-  isValidTimezone, type ReportCadence, type ReportScopeKind, type ReportTemplateId, type WeekStart,
+  REPORT_CADENCES, REPORT_CADENCE_LABELS, REPORT_DEFINITION_LIMITS, REPORT_RECIPIENT_BLOCK_LABELS, REPORT_SCOPE_KINDS, REPORT_SCOPE_KIND_LABELS, REPORT_SECTIONS, REPORT_TEMPLATES, REPORT_TEMPLATE_IDS, WEEK_STARTS, WEEK_START_LABELS,
+  isValidTimezone, type ReportCadence, type ReportScopeKind, type ReportSectionId, type ReportTemplateId, type WeekStart,
 } from '@pipeline-builder/api-core/report-catalog';
+import { permissionLabel } from '@pipeline-builder/api-core/permissions';
 import { useState } from 'react';
 import Link from 'next/link';
 import { Button } from '@/components/ui/Button';
@@ -50,18 +51,24 @@ function timezoneOptions(...lead: (string | undefined)[]): string[] {
   return [...new Set([...lead, local, ...common].filter((z): z is string => !!z && isValidTimezone(z)))];
 }
 
-/** Why an address would be skipped, in words a lead can act on, per stored `blockedReason`. */
-const BLOCKED_LABELS: Readonly<Record<string, string>> = {
-  pending_verification: 'not confirmed yet',
-  pending_approval: 'awaiting admin approval',
-  unsubscribed: 'unsubscribed',
-  bouncing: 'bouncing',
-  removed: 'removed',
-};
+/** The same members, in any order. */
+function sameSet(a: readonly string[], b: readonly string[] = []): boolean {
+  const set = new Set(b);
+  return a.length === b.length && a.every((x) => set.has(x));
+}
 
-/** Why an address would be skipped; a reason this build does not know reads as "not deliverable". */
+function sameScope(a: ReportDefinitionInput['scope'], b: ReportDefinitionInput['scope']): boolean {
+  return a.kind === b.kind && (a.kind !== 'projects' || sameSet(a.projects ?? [], b.projects));
+}
+
+/**
+ * Why an address would be skipped, in the catalog's words; a reason this build does
+ * not know reads as "not deliverable".
+ */
 export function blockedLabel(reason?: string): string {
-  return reason && Object.hasOwn(BLOCKED_LABELS, reason) ? BLOCKED_LABELS[reason]! : 'not deliverable';
+  return reason && Object.hasOwn(REPORT_RECIPIENT_BLOCK_LABELS, reason)
+    ? REPORT_RECIPIENT_BLOCK_LABELS[reason as keyof typeof REPORT_RECIPIENT_BLOCK_LABELS]
+    : 'not deliverable';
 }
 
 interface ReportDefinitionFormProps {
@@ -77,6 +84,8 @@ interface ReportDefinitionFormProps {
   orgDefaults?: { timezone?: string | null; weekStart?: string | null };
   /** `reports:rollup` — a rollup scope is refused at save without it. */
   canRollup: boolean;
+  /** `reports:publish` — turning auto-send on is refused at save without it. */
+  canPublish: boolean;
   /**
    * Whether this instance can send email at all. `false` ⇒ delivery is IN-APP ONLY, and the
    * form says so before the lead picks a distribution list — platform's mailer reports a
@@ -99,11 +108,16 @@ interface ReportDefinitionFormProps {
  * saying they never got it.
  */
 export function ReportDefinitionForm({
-  definition, recipients, orgDefaults, canRollup, emailAvailable = true, readOnly = false, onSaved, onCancel,
+  definition, recipients, orgDefaults, canRollup, canPublish, emailAvailable = true, readOnly = false, onSaved, onCancel,
 }: ReportDefinitionFormProps) {
   const form = useFormState();
   const [name, setName] = useState(definition?.name ?? '');
   const [template, setTemplate] = useState<ReportTemplateId>(definition?.template ?? REPORT_TEMPLATE_IDS[0]);
+  // The report's own list (Ask and the CLI save custom ones), else the template's.
+  // Always sent: a PUT naming a template resets the sections unless it names them too.
+  const [sections, setSections] = useState<readonly ReportSectionId[]>(
+    definition?.sections.length ? definition.sections : REPORT_TEMPLATES[template].sections,
+  );
   const [cadence, setCadence] = useState<ReportCadence>(definition?.cadence ?? 'weekly');
   const orgWeekStart = WEEK_STARTS.find((w) => w === orgDefaults?.weekStart);
   const orgZone = orgDefaults?.timezone?.trim();
@@ -129,10 +143,11 @@ export function ReportDefinitionForm({
   // report saved in, or an org default of, `America/Phoenix`).
   const [zones] = useState(() => timezoneOptions(timezone));
 
-  /** Picking a template moves the cadence with it — that is what the template means. */
+  /** Picking a template moves the cadence and sections with it — that is what the template means. */
   const pickTemplate = (id: ReportTemplateId) => {
     setTemplate(id);
     setCadence(REPORT_TEMPLATES[id].cadence);
+    setSections(REPORT_TEMPLATES[id].sections);
   };
 
   const toggleRecipient = (id: string) => {
@@ -143,26 +158,25 @@ export function ReportDefinitionForm({
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
-    const body: ReportDefinitionInput = {
-      name: name.trim(),
-      template,
-      cadence,
-      timezone,
-      weekStart,
-      scope: scopeKind === 'projects'
-        ? { kind: 'projects', projects: projects.split(',').map((p) => p.trim()).filter(Boolean) }
-        : { kind: scopeKind },
-      recipients: selected,
-      autoSend,
-      // An edit sends it only when changed: an unchanged provider whose org key
-      // has gone would make the server refuse the whole save.
-      ...(!definition || aiProvider !== (definition.aiProvider ?? null) ? { aiProvider } : {}),
-    };
+    const scope: ReportDefinitionInput['scope'] = scopeKind === 'projects'
+      ? { kind: 'projects', projects: projects.split(',').map((p) => p.trim()).filter(Boolean) }
+      : { kind: scopeKind };
+    const fields = { name: name.trim(), template, sections: [...sections], cadence, timezone, weekStart };
     await form.run(
       async () => {
         const res = definition
-          ? await api.updateReportDefinition(definition.id, body)
-          : await api.createReportDefinition(body);
+          ? await api.updateReportDefinition(definition.id, {
+            ...fields,
+            // Sent only when changed: the server checks each against a permission
+            // (`reports:rollup` for a rollup scope; `reports:publish` for auto-send and
+            // an auto-sending report's recipients) or the org's saved keys, so
+            // re-sending an unchanged one would refuse a plain rename.
+            ...(sameScope(scope, definition.scope) ? {} : { scope }),
+            ...(sameSet(selected, definition.recipients) ? {} : { recipients: selected }),
+            ...(autoSend === definition.autoSend ? {} : { autoSend }),
+            ...(aiProvider === (definition.aiProvider ?? null) ? {} : { aiProvider }),
+          })
+          : await api.createReportDefinition({ ...fields, scope, recipients: selected, autoSend, aiProvider });
         if (!res.success || !res.data) throw new Error('Could not save the report');
         return res.data.definition;
       },
@@ -177,7 +191,7 @@ export function ReportDefinitionForm({
         <ErrorAlert message={form.error} onDismiss={form.reset} />
 
         <FormField label="Name" required hint="What a manager will see at the top of the report.">
-          <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={200} required placeholder="Platform team — weekly delivery" />
+          <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={REPORT_DEFINITION_LIMITS.name} required placeholder="Platform team — weekly delivery" />
         </FormField>
 
         <FormField label="Template" hint={REPORT_TEMPLATES[template].description}>
@@ -185,14 +199,14 @@ export function ReportDefinitionForm({
             {REPORT_TEMPLATE_IDS.map((id) => <option key={id} value={id}>{REPORT_TEMPLATES[id].label}</option>)}
           </Select>
         </FormField>
-        {/* What the template puts in front of a manager, in reading order. None is
+        {/* What the report puts in front of a manager, in reading order. None is
             marked locked: this form is only reachable with the Stakeholder Reports
             add-on, which covers the gated sections inside a report (the catalog's
             REPORT_FEATURE_SUBSTITUTES). */}
         <div className="text-xs text-fg-muted">
-          <p>Sections in this template:</p>
+          <p>Sections in this report:</p>
           <ul className="mt-0.5 list-disc pl-5" data-testid="report-template-sections">
-            {REPORT_TEMPLATES[template].sections.map((id) => <li key={id}>{REPORT_SECTIONS[id].label}</li>)}
+            {sections.map((id) => <li key={id}>{REPORT_SECTIONS[id].label}</li>)}
           </ul>
         </div>
 
@@ -223,7 +237,7 @@ export function ReportDefinitionForm({
         <FormField
           label="Covers"
           hint={scopeKind === 'rollup' && !canRollup
-            ? 'Rolling up your descendant teams needs the "Roll up team reports" permission.'
+            ? `Rolling up your descendant teams needs the “${permissionLabel('reports:rollup')}” permission.`
             : undefined}
         >
           <Select value={scopeKind} onChange={(e) => setScopeKind(e.target.value as typeof scopeKind)}>
@@ -307,13 +321,19 @@ export function ReportDefinitionForm({
           </p>
         )}
 
+        {/* Turning it on is a publish decision; turning a saved one off is not. */}
         <label className="flex items-center gap-2 text-sm">
-          <Checkbox checked={autoSend} onChange={(e) => setAutoSend(e.target.checked)} />
+          <Checkbox
+            checked={autoSend}
+            disabled={!canPublish && !definition?.autoSend}
+            onChange={(e) => setAutoSend(e.target.checked)}
+          />
           <span>Publish automatically, without my review</span>
         </label>
         <p className="text-xs text-fg-muted">
           Off by default. The review step is where you add the context the numbers cannot:
           &ldquo;we paused deploys Tuesday for the migration&rdquo;.
+          {!canPublish && ` Turning it on needs the “${permissionLabel('reports:publish')}” permission.`}
         </p>
 
         <div className="flex gap-2">

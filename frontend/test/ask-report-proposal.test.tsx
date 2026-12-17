@@ -24,6 +24,16 @@ import type { AnyFn } from './helpers/mock-fn';
 import type { ChatMessage } from '../src/components/ask/ask-chat';
 import type { Proposal } from '../src/components/ask/proposal';
 
+// The create route's own body schema is the reference for the card's re-read,
+// loaded from its SOURCE, untyped: an `import` would pull it into the
+// frontend's typecheck (outside its rootDir). Its `.js`-suffixed catalog import
+// is pointed at the same catalog module the card uses.
+jest.mock('../../packages/api-core/src/types/report-catalog.js', () => jest.requireActual('@pipeline-builder/api-core/report-catalog'), { virtual: true });
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { reportDefinitionBody } = require('../../packages/api-core/src/validation/report-definition-schemas.ts') as {
+  reportDefinitionBody: { safeParse: (v: unknown) => { success: boolean } };
+};
+
 const createReportDefinition = jest.fn<AnyFn>();
 const invalidateReports = jest.fn();
 
@@ -103,6 +113,9 @@ describe('the report kind', () => {
     // A rollup draft's stricter commit permission is ADDED, never substituted.
     expect(requiredPermissions({ ...REPORT, commit: { ...REPORT.commit, permission: 'reports:rollup' } }).sort())
       .toEqual(['reports:rollup', 'reports:write']);
+    // A rollup draft needs it whatever the stream's commit target says.
+    expect(requiredPermissions({ ...REPORT, draft: { ...DRAFT, scope: { kind: 'rollup' } } }).sort())
+      .toEqual(['reports:rollup', 'reports:write']);
   });
 
   it('is ready only for a draft the shared catalog accepts', () => {
@@ -119,6 +132,58 @@ describe('the report kind', () => {
     expect(proposalReady({ ...REPORT, draft: { ...DRAFT, weekStart: 'friday' } })).toBe(false);
     expect(proposalReady({ ...REPORT, draft: { ...DRAFT, recipientIds: [42] } })).toBe(false);
     expect(proposalReady({ ...REPORT, draft: { ...DRAFT, timezone: 'Europe/Berlin', weekStart: 'sunday' } })).toBe(true);
+  });
+
+  it('accepts exactly the drafts whose request the create route accepts', () => {
+    const serverAccepts = (raw: Record<string, unknown>) => {
+      try {
+        return reportDefinitionBody.safeParse(buildReportDefinitionRequest(raw as unknown as ReportDefinitionDraft)).success;
+      } catch {
+        return false;
+      }
+    };
+    const fifty = Array.from({ length: 50 }, (_, i) => `p${i}`);
+    const cases: Array<[string, Record<string, unknown>]> = [
+      ['the draft as drafted', { ...DRAFT }],
+      ['a blank name', { ...DRAFT, name: '   ' }],
+      ['the longest name, padded', { ...DRAFT, name: ` ${'n'.repeat(200)} ` }],
+      ['a name one over', { ...DRAFT, name: 'n'.repeat(201) }],
+      ['an unknown template', { ...DRAFT, template: 'weekly_chaos' }],
+      ['an unknown cadence', { ...DRAFT, cadence: 'daily' }],
+      ['no sections (the template\'s own)', { ...DRAFT, sections: [] }],
+      ['an unknown section', { ...DRAFT, sections: ['dora', 'mind_reading'] }],
+      ['too many sections', { ...DRAFT, sections: Array.from({ length: 25 }, () => 'dora') }],
+      ['no scope', { ...DRAFT, scope: undefined }],
+      ['an unknown scope', { ...DRAFT, scope: { kind: 'everything' } }],
+      ['an org scope with stray projects', { ...DRAFT, scope: { kind: 'org', projects: ['x'] } }],
+      ['a projects scope naming none', { ...DRAFT, scope: { kind: 'projects', projects: [] } }],
+      ['a whitespace-only project name (both refuse)', { ...DRAFT, scope: { kind: 'projects', projects: [' '] } }],
+      ['an empty project name', { ...DRAFT, scope: { kind: 'projects', projects: [''] } }],
+      ['a project name one over', { ...DRAFT, scope: { kind: 'projects', projects: ['p'.repeat(201)] } }],
+      ['50 projects plus a repeat', { ...DRAFT, scope: { kind: 'projects', projects: [...fifty, 'p0'] } }],
+      ['51 projects', { ...DRAFT, scope: { kind: 'projects', projects: [...fifty, 'p50'] } }],
+      ['no recipients', { ...DRAFT, recipientIds: [] }],
+      ['a non-string recipient', { ...DRAFT, recipientIds: [42] }],
+      ['an empty recipient id', { ...DRAFT, recipientIds: [''] }],
+      ['a recipient id one over', { ...DRAFT, recipientIds: ['r'.repeat(256)] }],
+      ['50 recipients plus a repeat', { ...DRAFT, recipientIds: [...Array.from({ length: 50 }, (_, i) => `r${i}`), 'r0'] }],
+      ['51 recipients', { ...DRAFT, recipientIds: Array.from({ length: 51 }, (_, i) => `r${i}`) }],
+      ['a named timezone', { ...DRAFT, timezone: 'Europe/Berlin' }],
+      ['an empty timezone', { ...DRAFT, timezone: '' }],
+      ['a null timezone', { ...DRAFT, timezone: null }],
+      ['an offset for a timezone', { ...DRAFT, timezone: '+05:00' }],
+      ['an unknown timezone', { ...DRAFT, timezone: 'Mars/Olympus_Mons' }],
+      ['a week start', { ...DRAFT, weekStart: 'sunday' }],
+      ['an unknown week start', { ...DRAFT, weekStart: 'friday' }],
+      ['auto-send and a provider asked for', { ...DRAFT, autoSend: true, aiProvider: 'anthropic' }],
+    ];
+    const disagree = cases.filter(([, raw]) => {
+      const read = reportDraft({ ...REPORT, draft: raw });
+      // What the card would send must itself be a body the route accepts.
+      const sendable = read === null || reportDefinitionBody.safeParse(buildReportDefinitionRequest(read)).success;
+      return !sendable || (read !== null) !== serverAccepts(raw);
+    }).map(([label]) => label);
+    expect(disagree).toEqual([]);
   });
 
   it('reads the draft into the catalog types, dropping keys the catalog does not define', () => {
@@ -146,6 +211,24 @@ describe('the report card', () => {
     expect(screen.getByRole('button', { name: 'Create report' })).toHaveProperty('disabled', false);
   });
 
+  it('shows each section once, as the request sends it', () => {
+    card({ ...REPORT, draft: { ...DRAFT, sections: ['dora', 'dora', 'success_rate'] } });
+    expect(within(screen.getByRole('list', { name: 'Sections' })).getAllByRole('listitem')).toHaveLength(2);
+  });
+
+  it('prints what it never turns on once, from its own review, not again from the tool\'s description', () => {
+    const { container } = card({ ...REPORT, description: 'Auto-send is off: the report lead reviews each run.' });
+    expect(container.textContent).not.toContain('Auto-send is off');
+    expect(screen.getAllByText(/Auto-send off/)).toHaveLength(1);
+  });
+
+  it('a declined draft shows why, and no review of a draft it does not have', () => {
+    const { container } = card({ kind: 'report', error: 'Your organization already has a report with this name.', provenance: { proposedBy: 'ask-agent' } });
+    expect(screen.getByText(/already has a report with this name/)).toBeTruthy();
+    expect(screen.queryByTestId('ask-report-invalid')).toBeNull();
+    expect(container.querySelector('details')).toBeNull();
+  });
+
   it('shows a named timezone and week start as drafted', () => {
     card({ ...REPORT, draft: { ...DRAFT, timezone: 'Europe/Berlin', weekStart: 'sunday' } });
     const body = screen.getByTestId('ask-report-draft');
@@ -159,6 +242,7 @@ describe('the report card', () => {
     expect(locked.textContent).toMatch(/Delivery metrics \(DORA\).*locked on your plan/);
     expect(locked.textContent).not.toMatch(/Advanced Reporting/);
     expect(screen.getByTestId('ask-report-section-success_rate').textContent).not.toMatch(/locked/);
+    expect(within(screen.getByRole('list', { name: 'Sections' })).getAllByRole('listitem')).toHaveLength(3);
   });
 
   it('names recipients by display name and never prints an email address', () => {
@@ -166,6 +250,22 @@ describe('the report card', () => {
     expect(screen.getByText(/Dana Lead/)).toBeTruthy();
     expect(container.textContent).not.toContain(CANARY);
     expect(container.textContent).not.toMatch(/@/);
+  });
+
+  it('shows the tool\'s notes as text, never markup', () => {
+    const { container } = card({ ...REPORT, notices: ['<img src=x onerror=alert(1)> could not check'] });
+    expect(container.querySelector('img')).toBeNull();
+    expect(screen.getByTestId('ask-notices').textContent).toBe('<img src=x onerror=alert(1)> could not check');
+  });
+
+  it('opens its review by default, where a drafted create of another kind stays folded', () => {
+    const { container, unmount } = card(REPORT);
+    expect(container.querySelector('details')?.open).toBe(true);
+    expect(screen.getByText('Review the report')).toBeTruthy();
+    unmount();
+    const other = card({ kind: 'template', template: { name: 't', props: {} }, provenance: { proposedBy: 'ask-agent' } });
+    expect(other.container.querySelector('details')?.open).toBe(false);
+    expect(screen.getByText('Review full spec')).toBeTruthy();
   });
 
   it('a draft the catalog refuses says so and offers no Create', () => {
@@ -221,6 +321,26 @@ describe('committing a report', () => {
       status: 'created',
       createdHref: `/dashboard/reports?tab=stakeholder&definition=${DEF_ID}`,
     });
+  });
+
+  it('a second Apply after the report was created writes nothing', async () => {
+    const messages: ChatMessage[] = [{ role: 'assistant', content: '', proposals: [{ proposal: REPORT }] }];
+    const { result } = renderHook(() => useProposalActions({
+      messages,
+      setMessages: jest.fn() as never,
+      can: () => true,
+      isReadOnly: false,
+      draftOutcomes: { accepted: jest.fn(), discarded: jest.fn() } as never,
+    }));
+    // The second click lands before the card re-renders without its button.
+    await act(async () => { await result.current.commitProposal(0, 0); });
+    await act(async () => { await result.current.commitProposal(0, 0); });
+    expect(createReportDefinition).toHaveBeenCalledTimes(1);
+  });
+
+  it('links only to a created id that is a UUID', async () => {
+    createReportDefinition.mockResolvedValue({ success: true, data: { definition: { id: 'x&tab=settings' } } });
+    await expect(commitProposal(REPORT)).resolves.toEqual({ href: '/dashboard/reports?tab=stakeholder' });
   });
 
   it('the card button commits', () => {

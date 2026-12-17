@@ -21,6 +21,7 @@
  */
 
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
+import { REPORT_RECIPIENT_BLOCK_REASONS, REPORT_SHARE_LINK_TTL_DAYS } from '@pipeline-builder/api-core/report-catalog';
 import { fakeTx, type FakeTx } from './helpers/fake-tx.js';
 import { apiCoreMock } from './helpers/mock-api-core.js';
 
@@ -49,8 +50,6 @@ const {
   hashReportToken,
   mintReportToken,
   MAX_REPORT_BOUNCES,
-  MAX_SHARE_LINK_TTL_DAYS,
-  DEFAULT_SHARE_LINK_TTL_DAYS,
 } = await import('../src/api/reporting/stakeholder/store.js');
 
 type Store = InstanceType<typeof StakeholderReportStore>;
@@ -583,13 +582,13 @@ describe('StakeholderReportStore', () => {
       await store.createShareLink({ orgId: ORG, runId: 'run-1', createdBy: 'lead', now: NOW });
       const day = 24 * 60 * 60 * 1000;
       const defaulted = tx.of('insert')[0].arg('values') as { expiresAt: Date };
-      expect(defaulted.expiresAt.getTime() - NOW.getTime()).toBe(DEFAULT_SHARE_LINK_TTL_DAYS * day);
+      expect(defaulted.expiresAt.getTime() - NOW.getTime()).toBe(REPORT_SHARE_LINK_TTL_DAYS.default * day);
 
       tx.reset();
       tx.queue([run({ status: 'published' })], [link()]);
       await store.createShareLink({ orgId: ORG, runId: 'run-1', createdBy: 'lead', ttlDays: 9999, now: NOW });
       const capped = tx.of('insert')[0].arg('values') as { expiresAt: Date };
-      expect(capped.expiresAt.getTime() - NOW.getTime()).toBe(MAX_SHARE_LINK_TTL_DAYS * day);
+      expect(capped.expiresAt.getTime() - NOW.getTime()).toBe(REPORT_SHARE_LINK_TTL_DAYS.max * day);
     });
 
     /** A link to a draft would show numbers the lead has not reviewed. */
@@ -841,7 +840,7 @@ describe('StakeholderReportStore', () => {
     });
 
     /** One place decides deliverability, so the scheduler and the UI agree. */
-    it.each([
+    const DELIVERABILITY_CASES = [
       ['a verified address', recipient(), true, undefined],
       ['a removed address', recipient({ deletedAt: NOW }), false, 'removed'],
       ['an unsubscribed address', recipient({ unsubscribedAt: NOW }), false, 'unsubscribed'],
@@ -850,9 +849,16 @@ describe('StakeholderReportStore', () => {
       // Stored unapproved because the org requires an admin's approval for external
       // addresses: confirming the address by email must not be enough to receive reports.
       ['a verified address still awaiting admin approval', recipient({ approvedBy: null }), false, 'pending_approval'],
-    ])('deliverability of %s', (_case, row, deliverable, reason) => {
+    ] as const;
+    it.each(DELIVERABILITY_CASES)('deliverability of %s', (_case, row, deliverable, reason) => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       expect(store.deliverability(row as any)).toEqual(reason ? { deliverable, reason } : { deliverable });
+    });
+
+    // Each reason has a label the Reports page and Ask show, so none may be missing.
+    it('blocks for exactly the catalog\'s reasons', () => {
+      const reasons = DELIVERABILITY_CASES.map((c) => c[3]).filter((r) => r !== undefined);
+      expect([...reasons].sort()).toEqual([...REPORT_RECIPIENT_BLOCK_REASONS].sort());
     });
 
     it('treats one bounce below the limit as still deliverable', () => {

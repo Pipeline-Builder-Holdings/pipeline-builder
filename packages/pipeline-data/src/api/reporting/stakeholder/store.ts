@@ -33,9 +33,12 @@ import {
   ConflictError,
   ErrorCode,
   hashToken,
+  REPORT_SHARE_LINK_TTL_DAYS,
   type ReportCadence,
   type ReportPauseReason,
+  type ReportRecipientBlockReason,
   type ReportRunStatus,
+  type ReportSectionId,
   type ReportTemplateId,
   type WeekStart,
 } from '@pipeline-builder/api-core';
@@ -78,9 +81,6 @@ export interface UnsubscribeResult {
   newlyUnsubscribed?: boolean;
 }
 
-export const DEFAULT_SHARE_LINK_TTL_DAYS = 30;
-/** The longest a share link may live. Beyond this it is a permanent URL. */
-export const MAX_SHARE_LINK_TTL_DAYS = 180;
 /**
  * How long a recipient's verification link is accepted: 7 days, measured from
  * when that link's token was minted (`verification_issued_at`) — a resend starts
@@ -116,7 +116,7 @@ export interface CreateDefinitionInput {
   orgId: string;
   name: string;
   template: ReportTemplateId;
-  sections: string[];
+  sections: ReportSectionId[];
   cadence: ReportCadence;
   timezone: string;
   weekStart: WeekStart;
@@ -134,7 +134,7 @@ export interface CreateDefinitionInput {
 export interface UpdateDefinitionInput {
   name?: string;
   template?: ReportTemplateId;
-  sections?: string[];
+  sections?: ReportSectionId[];
   cadence?: ReportCadence;
   timezone?: string;
   weekStart?: WeekStart;
@@ -668,7 +668,7 @@ export class StakeholderReportStore {
     // A corrected report's earlier version: a fresh link would hand out numbers
     // the lead has since fixed.
     if (run.supersededBy) throw supersededRunConflict(input.runId, run);
-    const days = Math.min(input.ttlDays ?? DEFAULT_SHARE_LINK_TTL_DAYS, MAX_SHARE_LINK_TTL_DAYS);
+    const days = Math.min(input.ttlDays ?? REPORT_SHARE_LINK_TTL_DAYS.default, REPORT_SHARE_LINK_TTL_DAYS.max);
     const now = input.now ?? new Date();
     const { token, tokenHash } = mintReportToken();
     const rows = await withTenantTx((tx) => tx.insert(schema.reportShareLink).values({
@@ -1034,7 +1034,7 @@ export class StakeholderReportStore {
    * live, so the scheduler and the UI agree about why a recipient is being
    * skipped.
    */
-  deliverability(recipient: ReportRecipient): { deliverable: boolean; reason?: string } {
+  deliverability(recipient: ReportRecipient): { deliverable: boolean; reason?: ReportRecipientBlockReason } {
     if (recipient.deletedAt) return { deliverable: false, reason: 'removed' };
     if (recipient.unsubscribedAt) return { deliverable: false, reason: 'unsubscribed' };
     if (!recipient.verifiedAt) return { deliverable: false, reason: 'pending_verification' };

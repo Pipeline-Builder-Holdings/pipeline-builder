@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { DoraLevel } from '@pipeline-builder/api-core/wire-vocabulary';
+import type { WeekStart } from '@pipeline-builder/api-core/report-catalog';
 import type { ApiCore } from '../core';
 import { buildQuery, type ProposedByOptions } from '../util';
 import type { ApiResponse } from '@/types';
@@ -112,7 +113,7 @@ export interface DoraMetrics {
 // buildQuery's Record<string, unknown> (interfaces carry no index signature).
 export type ReportBucketParams = {
   tz?: string;
-  weekStart?: 'monday' | 'sunday';
+  weekStart?: WeekStart;
 };
 
 /** One deploy execution row for the DORA deploy list (mark failed/restored). */

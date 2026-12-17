@@ -60,10 +60,12 @@ export function useProposalActions({ messages, setMessages, can, isReadOnly, dra
     [can, isReadOnly],
   );
 
-  // Proposals with a commit in flight. A ref, not the `creating` status: that
-  // is state, so a double click lands both calls before the button disables,
-  // and a create kind committed twice is two pipelines.
-  const committing = useRef(new Set<Proposal>());
+  // Proposals with a commit in flight or done. A ref, not the `creating` status:
+  // that is state, so a double click lands both calls before the button
+  // disables, and a create kind committed twice is two pipelines. A committed
+  // proposal stays in the set, so a click before the card re-renders without
+  // its button writes nothing either; a failed one leaves it, to be retried.
+  const committing = useRef(new WeakSet<Proposal>());
 
   // The transcript as of the last render, read through a ref so `commitProposal`
   // keeps one identity while answers stream: it is a prop of every memoized
@@ -99,7 +101,6 @@ export function useProposalActions({ messages, setMessages, can, isReadOnly, dra
         // A partial apply: remember what landed so the retry skips it.
         ...(e instanceof PartialApplyError ? { applied: [...new Set([...alreadyApplied, ...e.applied])] } : {}),
       });
-    } finally {
       committing.current.delete(p);
     }
   }, [setMessages, commitAllowed, draftOutcomes]);

@@ -15,7 +15,7 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { REPORT_CADENCES, REPORT_SCOPE_KINDS, REPORT_TEMPLATE_IDS, REPORT_TEMPLATES } from '@pipeline-builder/api-core';
+import { REPORT_CADENCES, REPORT_DEFINITION_LIMITS, REPORT_SCOPE_KINDS, REPORT_SECTION_IDS, REPORT_SHARE_LINK_TTL_DAYS, REPORT_TEMPLATE_IDS, REPORT_TEMPLATES } from '@pipeline-builder/api-core';
 import { useTempHome } from './helpers/temp-home.js';
 
 const HOME = useTempHome('pm-report-');
@@ -146,19 +146,38 @@ describe('create', () => {
     }
     expect(seen).toHaveLength(0);
   });
+
+  it('sends --sections as catalog ids, and omits them for the template\'s own', async () => {
+    handler = (_req, _body, res) => json(res, 201, ok({ definition }));
+    await cli('create', '-n', 'S', '--sections', 'dora, needs_attention', '--json');
+    expect(JSON.parse(seen[0]!.body)).toMatchObject({ sections: ['dora', 'needs_attention'] });
+    seen.length = 0;
+    await cli('create', '-n', 'S', '--json');
+    expect(JSON.parse(seen[0]!.body)).not.toHaveProperty('sections');
+  });
+
+  it.each([
+    [['--sections', 'dora,not_a_section'], 'Unknown section "not_a_section"'],
+    [['--sections', REPORT_SECTION_IDS.slice(0, REPORT_DEFINITION_LIMITS.sections + 1).join(',')], `at most ${REPORT_DEFINITION_LIMITS.sections}`],
+    [['--projects', 'a'], '--projects is only used with --scope projects'],
+  ])('refuses %s before calling the API', async (args, message) => {
+    expect(await cli('create', '-n', 'Q', ...args)).toBeInstanceOf(ExitError);
+    expect(all()).toContain(message);
+    expect(seen).toHaveLength(0);
+  });
 });
 
-describe('link --expires-days bounds (1..180)', () => {
-  it.each(['0', '181', '1.5', 'x'])('refuses %s without calling the API', async (days) => {
+describe('link --expires-days bounds (1..the catalog maximum)', () => {
+  it.each(['0', String(REPORT_SHARE_LINK_TTL_DAYS.max + 1), '1.5', 'x'])('refuses %s without calling the API', async (days) => {
     expect(await cli('link', '-r', 'run-1', '--expires-days', days)).toBeInstanceOf(ExitError);
-    expect(all()).toContain('--expires-days must be a whole number of days from 1 to 180');
+    expect(all()).toContain(`--expires-days must be a whole number of days from 1 to ${REPORT_SHARE_LINK_TTL_DAYS.max}`);
     expect(seen).toHaveLength(0);
   });
 
-  it('sends 180', async () => {
+  it('sends the catalog maximum under the route\'s own keys (its schema is strict)', async () => {
     handler = (_req, _body, res) => json(res, 201, ok({ url: 'u', expiresAt: 'e' }));
-    await cli('link', '-r', 'run-1', '--expires-days', '180', '--json');
-    expect(JSON.parse(seen[0]!.body)).toEqual({ expiresInDays: 180 });
+    await cli('link', '-r', 'run-1', '--expires-days', String(REPORT_SHARE_LINK_TTL_DAYS.max), '--redact-names', '--json');
+    expect(JSON.parse(seen[0]!.body)).toEqual({ ttlDays: REPORT_SHARE_LINK_TTL_DAYS.max, redactNames: true });
   });
 });
 
@@ -248,5 +267,12 @@ describe('the CLI\'s choices are the report catalog the reporting service valida
         expect(JSON.parse(seen[0]!.body)).toMatchObject({ cadence, scope: { kind: scope } });
       }
     }
+  });
+
+  it('states --expires-days\' bound and default from the report catalog', () => {
+    const program = new Command();
+    report(program);
+    const link = program.commands.find((c) => c.name() === 'report')!.commands.find((c) => c.name() === 'link')!;
+    expect(link.helpInformation()).toContain(`1-${REPORT_SHARE_LINK_TTL_DAYS.max} (server default ${REPORT_SHARE_LINK_TTL_DAYS.default})`);
   });
 });

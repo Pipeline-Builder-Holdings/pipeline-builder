@@ -45,7 +45,7 @@ export interface ComposedSection {
   /** `locked` when the org lacks the feature; `failed` when the query threw. */
   state: 'ok' | 'locked' | 'failed';
   /** The feature needed, when locked — drives the upsell copy. */
-  requiresFeature?: string;
+  requiresFeature?: FeatureFlag;
   /** This period's raw result, exactly as the dashboard would show it. */
   current?: unknown;
   /** The previous period's result, for comparable sections. */

@@ -52,7 +52,7 @@ export type { AgentToolDeps } from './tool-deps.js';
  * its place — the dashboard's rule — so a draft can only be stricter: a rollup
  * report needs `reports:rollup` on top of `reports:write`.
  */
-function commitPermissions(output: Record<string, unknown>): Permission[] {
+export function commitPermissions(output: Record<string, unknown>): Permission[] {
   const kind = output.kind as AskProposalKind | undefined;
   if (!kind || !Object.hasOwn(ASK_PROPOSAL_PERMISSION, kind)) return [];
   const base = ASK_PROPOSAL_PERMISSION[kind];

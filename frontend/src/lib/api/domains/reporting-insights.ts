@@ -11,6 +11,7 @@
  */
 
 import type { ApiCore } from '../core';
+import type { WeekStart } from '@pipeline-builder/api-core/report-catalog';
 import { buildQuery } from '../util';
 import type { ReportBucketParams } from './reporting';
 import type { ApiResponse } from '@/types';
@@ -111,7 +112,7 @@ interface InsightSection<K extends InsightSectionId = InsightSectionId> {
 }
 
 export interface InsightsResult {
-  window: { from: string; to: string; tz: string; weekStart: 'monday' | 'sunday'; previous: { from: string; to: string } };
+  window: { from: string; to: string; tz: string; weekStart: WeekStart; previous: { from: string; to: string } };
   sections: InsightSection[];
 }
 

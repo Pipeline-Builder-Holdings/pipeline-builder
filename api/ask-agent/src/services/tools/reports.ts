@@ -40,6 +40,7 @@ import {
   REPORT_CADENCES,
   REPORT_DEFINITION_LIMITS,
   REPORT_PAUSE_REASON_LABELS,
+  REPORT_RECIPIENT_BLOCK_LABELS,
   REPORT_RUN_STATUS_LABELS,
   REPORT_SCOPE_KIND_LABELS,
   REPORT_SCOPE_KINDS,
@@ -57,7 +58,7 @@ import { ASK_PROVENANCE, declined } from '../proposals.js';
 import type { AgentToolDeps, ToolMeta } from '../tool-deps.js';
 import { asArray, asRecord, asUntrusted, listPage, settleRead, unwrap } from '../tool-helpers.js';
 import type { Unavailable } from '../tool-helpers.js';
-import { CAP, LINK, MAX_ROWS, ownerOf, unavailableText } from './shapes.js';
+import { CAP, LINK, MAX_ROWS, noAddress, ownerOf, unavailableText } from './shapes.js';
 
 const DEFINITIONS = '/reports/stakeholder/definitions';
 const RECIPIENTS = '/reports/stakeholder/recipients';
@@ -70,12 +71,12 @@ const MAX_RUNS = 12;
 /** How many pipelines are read to resolve a projects scope (the route's page cap is higher). */
 const PIPELINE_READ = 500;
 
-const COMMIT_PATH = '/reports/stakeholder/definitions';
+/** The create route; a rollup draft adds `reports:rollup` to the kind's `reports:write`. */
 const commitFor = (rollup: boolean): CommitTarget => ({
-  service: 'reporting', method: 'POST', path: COMMIT_PATH, permission: rollup ? 'reports:rollup' : 'reports:write',
+  service: 'reporting', method: 'POST', path: DEFINITIONS, permission: rollup ? 'reports:rollup' : 'reports:write',
 });
 
-/** What the card says about delivery, and what the draft never turns on (decisions 2, 4, 16). */
+/** What the card says about delivery, and what the draft never turns on. */
 const DRAFT_DESCRIPTION = 'Auto-send is off: the report lead reviews each run before it is sent. '
   + 'The AI summary is off; it can be turned on later on the Reports page, where it uses your organization\'s own saved key. '
   + 'When published: emailed to the recipients, shown in-app to report readers, and posted to your organization\'s enabled Slack/Teams alert destinations.';
@@ -84,32 +85,24 @@ const DRAFT_DESCRIPTION = 'Auto-send is off: the report lead reviews each run be
 const PDF_HINT = 'To get a PDF: open the run (its link) and choose PDF. A copy for someone outside the organization is made from that same screen with '
   + 'Share link, and only when the organization allows external sharing. Ask does not make PDFs or share links.';
 
-const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
-/** Text with any address in it replaced (rule R3). */
-const noAddress = (text: string): string => text.replace(EMAIL, '[email]');
-
 /** A label from a closed table, or null for a value outside it. */
 function labelOf<T extends string>(table: Readonly<Record<T, string>>, value: unknown): string | null {
   return typeof value === 'string' && Object.hasOwn(table, value) ? table[value as T] : null;
 }
 
-const fold = (s: unknown): string => (typeof s === 'string' ? s.trim().toLowerCase() : '');
+const TEMPLATE_LABELS = Object.fromEntries(REPORT_TEMPLATE_IDS.map((t) => [t, REPORT_TEMPLATES[t].label])) as Record<string, string>;
+
+/**
+ * The key two names are compared by (a duplicate, a name the user typed): Unicode
+ * compatibility forms folded (full-width letters), whitespace runs collapsed, and
+ * case folded in full (upper then lower, so "ß" and "ss" meet).
+ */
+const fold = (s: unknown): string => (typeof s === 'string' ? s.normalize('NFKC').trim().replace(/\s+/g, ' ').toUpperCase().toLowerCase() : '');
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 
-/** Why a recipient cannot receive a report, from the recipients route's own fields, or null when it can. */
-const RECIPIENT_BLOCKS: Readonly<Record<string, string>> = {
-  pending_verification: 'awaiting confirmation of their address',
-  pending_approval: 'awaiting an admin\'s approval',
-  unsubscribed: 'unsubscribed',
-  bouncing: 'their address is bouncing',
-  removed: 'removed',
-};
-function recipientBlock(r: Record<string, unknown>): string | null {
-  if (r.verified !== true) return RECIPIENT_BLOCKS.pending_verification!;
-  if (r.unsubscribed === true) return RECIPIENT_BLOCKS.unsubscribed!;
-  if (r.deliverable !== false) return null;
-  return typeof r.blockedReason === 'string' && Object.hasOwn(RECIPIENT_BLOCKS, r.blockedReason) ? RECIPIENT_BLOCKS[r.blockedReason]! : 'not deliverable';
-}
+/** Why a recipient cannot receive a report, or null when the route calls it deliverable (anything else is refused). */
+const recipientBlock = (r: Record<string, unknown>): string | null =>
+  (r.deliverable === true ? null : labelOf(REPORT_RECIPIENT_BLOCK_LABELS, r.blockedReason) ?? 'not deliverable');
 
 /** One definition as `list_reports` returns it (no recipients, sections, provider or owner id). */
 function reportRow(d: Record<string, unknown>, userId: string) {
@@ -118,7 +111,7 @@ function reportRow(d: Record<string, unknown>, userId: string) {
   return {
     id,
     name: asUntrusted(d.name, CAP.name),
-    template: labelOf(Object.fromEntries(REPORT_TEMPLATE_IDS.map((t) => [t, REPORT_TEMPLATES[t].label])) as Record<string, string>, d.template),
+    template: labelOf(TEMPLATE_LABELS, d.template),
     cadence: labelOf(REPORT_CADENCE_LABELS, d.cadence),
     scope: labelOf(REPORT_SCOPE_KIND_LABELS, scope.kind),
     projects: asArray(scope.projects).length,
@@ -165,7 +158,8 @@ export function reportTools(deps: AgentToolDeps): ToolSet {
   const { reporting, pipeline, profile, userId } = deps;
   /** A row with no org of its own (the route pinned it) is kept; one naming another org is not. */
   const notForeign = (r: Record<string, unknown>) => ownerOf(r.orgId, deps, { parent: false }) !== null;
-  const hasFeature = (f: string) => profile.isSuperAdmin || (profile.features as readonly string[]).includes(f);
+  // The ORG's features, as the report renders them: a superadmin caller does not unlock a section.
+  const hasFeature = (f: string) => (profile.features as readonly string[]).includes(f);
 
   /** The org's live definitions, own rows only. */
   const readDefinitions = () => settleRead(async () => asArray(asRecord(unwrap(await reporting.get(DEFINITIONS))).definitions)
@@ -180,7 +174,7 @@ export function reportTools(deps: AgentToolDeps): ToolSet {
         + 'Never adds addresses, runs, publishes or shares a report.',
       inputSchema: z.object({
         name: z.string().trim().min(1).max(REPORT_DEFINITION_LIMITS.name).describe('The report\'s name'),
-        template: z.enum(REPORT_TEMPLATE_IDS).describe('weekly_delivery, monthly_health or quarterly_review'),
+        template: z.enum(REPORT_TEMPLATE_IDS),
         cadence: z.enum(REPORT_CADENCES).optional().describe('Omit for the template\'s own cadence'),
         sections: z.array(z.enum(REPORT_SECTION_IDS)).min(1).max(REPORT_DEFINITION_LIMITS.sections).optional()
           .describe('Omit for the template\'s sections'),
@@ -196,7 +190,7 @@ export function reportTools(deps: AgentToolDeps): ToolSet {
       }),
       execute: async ({ name, template, cadence, sections, scope, recipients, timezone, weekStart }): Promise<ReportProposal | DeclinedProposal> => {
         if (timezone !== undefined && !isValidTimezone(timezone)) {
-          return declined('report', `"${noAddress(timezone).slice(0, 64)}" is not a timezone the report accepts. Use an IANA name such as Europe/Berlin, or omit it for the organization's default.`);
+          return declined('report', `"${noAddress(timezone)}" is not a timezone the report accepts. Use an IANA name such as Europe/Berlin, or omit it for the organization's default.`);
         }
         const names = scope.names ?? [];
         if (scope.kind === 'projects' && names.length === 0) {
@@ -223,7 +217,7 @@ export function reportTools(deps: AgentToolDeps): ToolSet {
           return declined('report', `Could not read the organization's pipelines, so the named projects could not be checked: ${unavailableText(pipelineRead.unavailable)}`);
         }
 
-        const refusedFields: string[] = [];
+        const refused: string[] = [];
 
         // Recipients: the org's existing, confirmed ones, by id, display name or address.
         const chosen: Array<{ id: string; name: string }> = [];
@@ -233,11 +227,11 @@ export function reportTools(deps: AgentToolDeps): ToolSet {
             const byId = recipientRead.value.filter((r) => r.id === asked);
             const byName = byId.length ? byId : recipientRead.value.filter((r) => fold(r.displayName) === key || fold(r.email) === key);
             const shown = `recipients: "${noAddress(asked).slice(0, CAP.name)}"`;
-            if (byName.length === 0) { refusedFields.push(`${shown} (not one of your organization's report recipients)`); continue; }
-            if (byName.length > 1) { refusedFields.push(`${shown} (matches more than one recipient)`); continue; }
+            if (byName.length === 0) { refused.push(`${shown} (not one of your organization's report recipients)`); continue; }
+            if (byName.length > 1) { refused.push(`${shown} (matches more than one recipient)`); continue; }
             const r = byName[0]!;
             const block = recipientBlock(r);
-            if (block) { refusedFields.push(`${shown} (${block})`); continue; }
+            if (block) { refused.push(`${shown} (${block})`); continue; }
             const id = String(r.id);
             if (chosen.some((c) => c.id === id)) continue;
             const display = typeof r.displayName === 'string' && r.displayName.trim() ? asUntrusted(noAddress(r.displayName.trim()), CAP.name)! : 'Unnamed recipient';
@@ -253,20 +247,32 @@ export function reportTools(deps: AgentToolDeps): ToolSet {
           const own = pipelineRead.value.rows.filter(notForeign);
           for (const asked of names) {
             const key = fold(asked);
-            const byPipeline = own.find((p) => fold(p.pipelineName) === key && typeof p.project === 'string' && p.project);
-            const byProject = own.find((p) => fold(p.project) === key);
-            const project = byPipeline ? String(byPipeline.project) : byProject ? String(byProject.project) : null;
-            if (!project) { refusedFields.push(`scope: "${noAddress(asked).slice(0, CAP.name)}" (no pipeline or project of your organization by that name)`); continue; }
-            if (!projects.includes(project)) projects.push(project);
+            const found = new Set(own
+              .filter((p) => typeof p.project === 'string' && p.project && (fold(p.pipelineName) === key || fold(p.project) === key))
+              .map((p) => String(p.project)));
+            const shown = `scope: "${noAddress(asked).slice(0, CAP.name)}"`;
+            if (found.size === 0) {
+              const where = pipelineRead.value.hasMore ? ` in the first ${PIPELINE_READ} pipelines read` : '';
+              refused.push(`${shown} (no pipeline or project of your organization by that name${where})`);
+            } else if (found.size > 1) {
+              refused.push(`${shown} (matches pipelines in more than one project; name the project)`);
+            } else {
+              const project = [...found][0]!;
+              if (!projects.includes(project)) projects.push(project);
+            }
           }
         }
 
-        if (refusedFields.length > 0) {
-          const why = refusedFields.some((f) => f.startsWith('recipients:'))
-            ? 'Some named recipients cannot receive this report. Recipients must already be on the organization\'s list and confirmed; '
-              + `add or confirm them on the Reports page (${LINK.reports}), then ask again.`
-            : 'Some scope names match no pipeline or project of your organization.';
-          return { ...declined('report', `${why} Refused: ${refusedFields.join('; ')}.`), refusedFields };
+        if (refused.length > 0) {
+          const why: string[] = [];
+          if (refused.some((f) => f.startsWith('recipients:'))) {
+            why.push('Some named recipients cannot receive this report. Recipients must already be on the organization\'s list and confirmed; '
+              + `add or confirm them on the Reports page (${LINK.reports}), then ask again.`);
+          }
+          if (refused.some((f) => f.startsWith('scope:'))) why.push('Some scope names do not resolve to one project of your organization.');
+          // The whole draft is declined: the refused names are in the error, not in
+          // `refusedFields`, which a card reads as fields left out of a draft it shows.
+          return declined('report', `${why.join(' ')} Refused: ${refused.join('; ')}.`);
         }
 
         // Duplicates: a yes/no only; no stored name is returned.

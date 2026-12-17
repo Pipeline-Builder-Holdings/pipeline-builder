@@ -152,6 +152,14 @@ describe('report deep links', () => {
     expect(listReportRuns).not.toHaveBeenCalled();
   });
 
+  it('a run under a report that is not in the list is never fetched', async () => {
+    mockRouter({ pathname: '/dashboard/reports', query: { tab: 'stakeholder', definition: UNKNOWN, run: RUN_ONE } });
+    render(tab());
+    expect(await screen.findByTestId('report-not-found')).toHaveTextContent(/report wasn.t found/i);
+    expect(getReportRun).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('review')).not.toBeInTheDocument();
+  });
+
   it('an unknown or foreign run id shows a notice, not an error', async () => {
     mockRouter({ pathname: '/dashboard/reports', query: { tab: 'stakeholder', definition: DEF_ONE, run: UNKNOWN } });
     render(tab());
@@ -179,6 +187,11 @@ describe('report deep links', () => {
 
   it('the Reports page drops both keys when the top tab changes', () => {
     expect(REPORTS_CLEAR_ON_SELECT).toEqual(expect.arrayContaining(['sub', 'panel', REPORT_DEFINITION_PARAM, REPORT_RUN_PARAM]));
+  });
+
+  it('a row names its cadence and week start by the catalog labels', async () => {
+    render(tab());
+    expect(await screen.findAllByText(/^Weekly · UTC · weeks start Monday/)).toHaveLength(2);
   });
 
   it('a report created elsewhere (the Ask card) refreshes the list', async () => {

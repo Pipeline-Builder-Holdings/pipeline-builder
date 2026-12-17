@@ -444,13 +444,14 @@ Run `pipeline-manager <command> --help` for the full flag reference on any comma
 
 ### Stakeholder reports
 
-The add-on's seven verbs. Two jobs the dashboard is the wrong shape for: **backfilling**
+The add-on's verbs. Two jobs the dashboard is the wrong shape for: **backfilling**
 a run of past periods (a loop in a shell versus five careful clicks), and **unattended
 operation** — a team producing its report from its own scheduler, or gating a publish
 on a release finishing, needs a command with an exit code.
 
 Every gate is the server's. The CLI checks only the shape of what it sends (the
-`--template`, `--cadence`, `--scope` and `--week-start` choices, `--expires-days` 1-180)
+`--template`, `--cadence`, `--scope`, `--week-start` and `--sections` values, all from
+api-core's report catalog, and `--expires-days` 1-180)
 and prints a refusal as the server worded it; `reports:write` covers `create`, `update`,
 `delete` and `run`, `reports:publish` covers `publish`, `redeliver`, `link` and
 `link-revoke`, and the whole surface needs the `stakeholder_reports` feature. `list`,
@@ -461,7 +462,7 @@ nothing else on stdout.
 | Command | Purpose |
 | --- | --- |
 | `report list` | This org's saved reports, their schedule, and the **pause reason** if any. |
-| `report create` | Save a new scheduled report (`--template`, `--cadence`, defaulting to the template's own, `--scope`, `--projects`, `--recipients <ids>` from `report recipients`). The **creator owns it** — a scheduled run is authorized as the owner, so the API refuses an `ownerId` here. Timezone and week start fall back to the org's report defaults. |
+| `report create` | Save a new scheduled report (`--template`; `--cadence` and `--sections`, each defaulting to the template's own; `--scope`; `--projects`, only with `--scope projects`; `--recipients <ids>` from `report recipients`). The **creator owns it** — a scheduled run is authorized as the owner, so the API refuses an `ownerId` here. Timezone and week start fall back to the org's report defaults. |
 | `report update` | Rename a report (`--name`), replace its recipients (`--recipients`) or pause / resume it (`--paused`, `--active`). |
 | `report delete` | Delete a report and stop its schedule (`--id`, `--yes`). |
 | `report runs` | A report's runs (`--id`): the run IDs `publish`, `redeliver`, `link` and `pdf` take. |

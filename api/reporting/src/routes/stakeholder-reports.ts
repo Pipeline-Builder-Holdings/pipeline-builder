@@ -33,6 +33,7 @@
 import {
   AI_PROVIDER_NAMES,
   ErrorCode,
+  REPORT_SHARE_LINK_TTL_DAYS,
   REPORT_TEMPLATES,
   WEEK_STARTS,
   actorId,
@@ -52,15 +53,15 @@ import {
   parseWeekStart,
   proposable,
   reportDefinitionBody,
+  reportDefinitionPatch,
   userHasPermission,
   withProposalProvenance,
   type Permission,
+  type ReportSectionId,
 } from '@pipeline-builder/api-core';
 import { rateLimitByOrg, withRoute } from '@pipeline-builder/api-server';
 import {
   stakeholderReportStore,
-  MAX_SHARE_LINK_TTL_DAYS,
-  DEFAULT_SHARE_LINK_TTL_DAYS,
   renderReportHtml,
   reportFileName,
   type ReportDefinition,
@@ -103,15 +104,6 @@ const summaryBody = z.object({
   provider: z.string().trim().min(1).max(64),
 }).strict();
 
-/**
- * The create body is api-core's `reportDefinitionBody` (built from the report
- * catalog), so what Ask drafts and what this route accepts are one schema. An update
- * is the partial of it, plus pausing and resuming.
- */
-const definitionPatch = reportDefinitionBody.partial().extend({
-  isActive: z.boolean().optional(),
-}).strict();
-
 const transferBody = z.object({
   ownerId: z.string().min(1).max(64),
 }).strict();
@@ -133,7 +125,7 @@ const runBody = z.object({
 }).strict();
 
 const linkBody = z.object({
-  ttlDays: z.number().int().min(1).max(MAX_SHARE_LINK_TTL_DAYS).optional(),
+  ttlDays: z.number().int().min(1).max(REPORT_SHARE_LINK_TTL_DAYS.max).optional(),
   redactNames: z.boolean().optional(),
 }).strict();
 
@@ -170,6 +162,14 @@ function savedKeyProblem(saved: readonly string[], provider: string): string | n
   return saved.length === 0
     ? `Your organization has no saved AI provider key, so "${name}" cannot draft its report summaries. Save one in Settings > AI Providers.`
     : `Your organization has no saved ${name} key. Choose one of its saved keys (${saved.map((p) => AI_PROVIDER_NAMES[p] ?? p).join(', ')}), or save one in Settings > AI Providers.`;
+}
+
+/**
+ * A definition's section list with each id once, first mention kept. A repeat would
+ * compose, query and render the same panel twice in every run.
+ */
+function uniqueSections(sections: readonly ReportSectionId[]): ReportSectionId[] {
+  return [...new Set(sections)];
 }
 
 /** The public half of a definition. No internal ids a manager cannot use. */
@@ -267,6 +267,9 @@ export function createStakeholderReportRoutes(): Router {
     return sendSuccess(res, 200, { definitions: definitions.map(definitionView) });
   }));
 
+  // The create body is api-core's `reportDefinitionBody` and an update's is its
+  // `reportDefinitionPatch` (the partial plus pausing), both built from the report
+  // catalog, so what Ask drafts and what this route accepts are one schema.
   // `proposable`: Ask's `propose_report` card commits through this route in the user's
   // own session, and the audit event says so (below).
   router.post('/definitions', requirePermission('reports:write'), audited('reporting.report.definition.create'), proposable, withRoute(async ({ req, res, ctx, orgId, userId }) => {
@@ -288,7 +291,7 @@ export function createStakeholderReportRoutes(): Router {
     const weekStart = parseWeekStart({ weekStart: body.weekStart ?? policy.defaultWeekStart ?? undefined });
     if (typeof weekStart !== 'string') return sendBadRequest(res, weekStart.error, ErrorCode.VALIDATION_ERROR);
 
-    const sections = body.sections ?? REPORT_TEMPLATES[body.template].sections;
+    const sections = uniqueSections(body.sections ?? REPORT_TEMPLATES[body.template].sections);
     const rollupRefused = refuseUnauthorizedRollup(req, body.scope.kind);
     if (rollupRefused) return sendPermissionRefusal(res, rollupRefused);
     const autoSendRefused = refuseUnauthorizedAutoSend(req, body.autoSend === true);
@@ -304,7 +307,7 @@ export function createStakeholderReportRoutes(): Router {
       orgId,
       name: body.name,
       template: body.template,
-      sections: [...sections],
+      sections,
       cadence: body.cadence,
       timezone: tz,
       weekStart,
@@ -349,7 +352,7 @@ export function createStakeholderReportRoutes(): Router {
 
   router.put('/definitions/:id', requirePermission('reports:write'), audited('reporting.report.definition.update'), withRoute(async ({ req, res, ctx, orgId, userId }) => {
     const id = getParam(req.params, 'id') ?? '';
-    const validation = validateBody(req, definitionPatch);
+    const validation = validateBody(req, reportDefinitionPatch);
     if (!validation.ok) return sendBadRequest(res, validation.error, ErrorCode.VALIDATION_ERROR);
     const body = validation.value;
     const prior = await stakeholderReportStore.requireDefinition(orgId, id);
@@ -395,9 +398,9 @@ export function createStakeholderReportRoutes(): Router {
       // Changing the template resets the section list unless the caller named one
       // — otherwise a "monthly health" report would keep the weekly sections and
       // the template name would be a lie.
-      patch.sections = [...(body.sections ?? REPORT_TEMPLATES[body.template].sections)];
+      patch.sections = uniqueSections(body.sections ?? REPORT_TEMPLATES[body.template].sections);
     } else if (body.sections !== undefined) {
-      patch.sections = [...body.sections];
+      patch.sections = uniqueSections(body.sections);
     }
     if (body.isActive !== undefined) {
       patch.isActive = body.isActive;
@@ -929,7 +932,7 @@ export function createStakeholderReportRoutes(): Router {
       ...(validation.value.ttlDays !== undefined ? { ttlDays: validation.value.ttlDays } : {}),
       ...(validation.value.redactNames !== undefined ? { redactNames: validation.value.redactNames } : {}),
     });
-    ctx.log('COMPLETED', 'Created report share link', { runId: id, linkId: link.id, ttlDays: validation.value.ttlDays ?? DEFAULT_SHARE_LINK_TTL_DAYS });
+    ctx.log('COMPLETED', 'Created report share link', { runId: id, linkId: link.id, ttlDays: validation.value.ttlDays ?? REPORT_SHARE_LINK_TTL_DAYS.default });
     recordAudit({
       action: 'reporting.report.link.created',
       actorId: actorId({ userId }),

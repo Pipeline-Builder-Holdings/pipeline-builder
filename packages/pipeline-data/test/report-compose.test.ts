@@ -20,7 +20,7 @@ import { describe, it, expect, jest } from '@jest/globals';
 import { REPORT_SECTION_IDS, REPORT_SECTIONS, REPORT_TEMPLATE_IDS, REPORT_TEMPLATES } from '@pipeline-builder/api-core';
 import { composeSnapshot, LOW_SAMPLE_THRESHOLD } from '../src/api/reporting/stakeholder/compose.js';
 import { resolvePeriod } from '../src/api/reporting/stakeholder/period.js';
-import { allSections, getReportSection, registerReportSection, sectionIds } from '../src/api/reporting/stakeholder/sections.js';
+import { getReportSection, registerReportSection, sectionIds } from '../src/api/reporting/stakeholder/sections.js';
 import type { SectionDataSource } from '../src/api/reporting/stakeholder/sections.js';
 
 const PERIOD = resolvePeriod('weekly', 'UTC', 'monday', new Date('2026-09-23T12:00:00Z'));
@@ -77,13 +77,6 @@ describe('section registry', () => {
     }
   });
 
-  it('registers a section per ReportingService read method that a report can use', () => {
-    // Every id is addressable, which is what lets a definition name one.
-    expect(sectionIds().length).toBeGreaterThanOrEqual(15);
-    expect(getReportSection('success_rate')).toBeDefined();
-    expect(getReportSection('dora')).toBeDefined();
-  });
-
   it('gates DORA sections on advanced_reporting, and leaves the rest free', () => {
     expect(getReportSection('dora')!.requiresFeature).toBe('advanced_reporting');
     expect(getReportSection('dora_trend')!.requiresFeature).toBe('advanced_reporting');
@@ -98,14 +91,6 @@ describe('section registry', () => {
     expect(getReportSection('stage_failures')!.comparable).toBe(false);
     expect(getReportSection('errors')!.comparable).toBe(false);
     expect(getReportSection('success_rate')!.comparable).toBe(true);
-  });
-
-  it('gives every section a manager-facing title, not a metric name', () => {
-    for (const s of allSections()) {
-      expect([s.id, s.title.length > 0]).toEqual([s.id, true]);
-      // No snake_case metric identifiers leaking into the report.
-      expect([s.id, /_/.test(s.title)]).toEqual([s.id, false]);
-    }
   });
 
   it('REFUSES a per-person section at registration', () => {

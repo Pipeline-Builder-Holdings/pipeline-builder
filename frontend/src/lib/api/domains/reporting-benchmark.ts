@@ -12,6 +12,7 @@
  */
 
 import type { ApiCore } from '../core';
+import type { WeekStart } from '@pipeline-builder/api-core/report-catalog';
 import { buildQuery } from '../util';
 import type { DoraLevel, DoraMetrics, ReportBucketParams } from './reporting';
 import type { ApiResponse } from '@/types';
@@ -57,7 +58,7 @@ export interface TeamBenchmarkResult {
     dora: { from: string; to: string };
     events: { from: string; to: string };
     tz: string;
-    weekStart: 'monday' | 'sunday';
+    weekStart: WeekStart;
   };
   rows: TeamBenchmarkRow[];
 }

@@ -21,6 +21,7 @@
  */
 
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
+import { REPORT_PAUSE_REASONS, REPORT_PAUSE_REASON_LABELS } from '@pipeline-builder/api-core/report-catalog';
 import type { AnyFn } from '@pipeline-builder/api-core/testing';
 import { stubModule } from '@pipeline-builder/api-core/testing';
 import { apiCoreMock } from './helpers/mock-api-core.js';
@@ -636,14 +637,12 @@ describe('notifyRunFailed', () => {
 });
 
 describe('notifyPaused', () => {
-  it.each([
-    ['entitlement', 'add-on is no longer active'],
-    ['owner_inactive', 'no longer an active member'],
-    ['permission_lost', 'no longer holds the permission'],
-  ] as const)('names the cause for %s', async (reason, phrase) => {
+  // The cause in the catalog's words, the same ones the Reports page and Ask show.
+  it.each(REPORT_PAUSE_REASONS)('names the cause for %s', async (reason) => {
     await delivery.notifyPaused(definition(), reason);
     const n = mockSystemNotification.mock.calls[0]?.[0] as Record<string, unknown>;
-    expect(String(n.content)).toContain(phrase);
+    const label = REPORT_PAUSE_REASON_LABELS[reason];
+    expect(String(n.content)).toContain(`has stopped running because ${label[0]!.toLowerCase()}${label.slice(1)}.`);
     // To the ORG inbox, not just the owner: two of the three causes are things the owner
     // cannot fix, and one of them is that the owner is gone.
     expect(n.recipientUserId).toBeUndefined();
@@ -705,11 +704,3 @@ describe('sendRecipientConfirmation', () => {
   });
 });
 
-describe('notifyPaused', () => {
-  it.each(['entitlement', 'owner_inactive', 'permission_lost'] as const)('names the %s reason in words', async (reason) => {
-    await delivery.notifyPaused(definition(), reason);
-    const content = (mockSystemNotification.mock.calls[0]?.[0] as { content: string }).content;
-    expect(content).toMatch(/has stopped running because the /);
-    expect(content).not.toContain('undefined');
-  });
-});

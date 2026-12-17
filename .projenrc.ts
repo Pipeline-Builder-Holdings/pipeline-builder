@@ -2105,7 +2105,9 @@ const REPO_FIXTURE_INPUTS: Record<string, string[]> = {
   'frontend': ['{workspaceRoot}/docs/**/*', '{workspaceRoot}/deploy/plugins/_icons/*',
     '{workspaceRoot}/deploy/plugins/*/*/plugin-spec.yaml', '{workspaceRoot}/deploy/toolchain/*/plugin-spec.yaml'],
   // env-documented.test.ts: every env var the shared readers read is documented.
-  '@pipeline-builder/api-core': ['{workspaceRoot}/docs/environment-variables.md'],
+  // report-catalog-docs.test.ts: the docs that restate the report catalog.
+  '@pipeline-builder/api-core': ['{workspaceRoot}/docs/environment-variables.md',
+    '{workspaceRoot}/docs/stakeholder-reports.md', '{workspaceRoot}/docs/api-reference.md', '{workspaceRoot}/docs/pipeline-manager.md'],
 };
 for (const project of root.subprojects) {
   const extra = REPO_FIXTURE_INPUTS[project.name];

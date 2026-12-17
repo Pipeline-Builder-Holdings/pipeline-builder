@@ -24,7 +24,7 @@ jest.mock('@/lib/api', () => ({
 import { ReportDefinitionForm } from '../src/components/reports/stakeholder/ReportDefinitionForm';
 
 const renderForm = () => render(
-  <ReportDefinitionForm recipients={[]} canRollup onSaved={jest.fn<AnyFn>()} onCancel={jest.fn<AnyFn>()} />,
+  <ReportDefinitionForm recipients={[]} canRollup canPublish onSaved={jest.fn<AnyFn>()} onCancel={jest.fn<AnyFn>()} />,
 );
 
 beforeEach(() => { jest.clearAllMocks(); });

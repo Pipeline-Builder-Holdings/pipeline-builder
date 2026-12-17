@@ -12,8 +12,10 @@
  */
 
 import type {
-  ReportCadence, ReportPauseReason, ReportRunStatus, ReportScopeKind, ReportSectionId, ReportTemplateId, WeekStart,
+  ReportCadence, ReportPauseReason, ReportRecipientBlockReason, ReportRunStatus, ReportScopeKind, ReportSectionId, ReportTemplateId, WeekStart,
 } from '@pipeline-builder/api-core/report-catalog';
+import type { reportDefinitionBody, reportDefinitionPatch } from '@pipeline-builder/api-core';
+import type { FeatureFlag } from '@pipeline-builder/api-core/feature-flags';
 import type { ReportSummaryRefusal } from '@pipeline-builder/api-core/wire-vocabulary';
 import type { ApiCore } from '../core';
 import type { ProposedByOptions } from '../util';
@@ -118,7 +120,7 @@ export interface ComposedSection {
   title: string;
   /** `locked` when the org lacks the section's feature; `failed` when it threw. */
   state: 'ok' | 'locked' | 'failed';
-  requiresFeature?: string;
+  requiresFeature?: FeatureFlag;
   current?: unknown;
   previous?: unknown;
   headline?: { label: string; value: number; unit?: string };
@@ -176,7 +178,7 @@ export interface ReportRecipient {
    * Why not, when it would not: `pending_verification`, `pending_approval` (an external
    * address the org requires an administrator to approve), `unsubscribed`, `bouncing`, `removed`.
    */
-  blockedReason?: string;
+  blockedReason?: ReportRecipientBlockReason;
   createdAt: string;
 }
 
@@ -196,21 +198,13 @@ export interface ReportPolicy {
   defaultWeekStart: string | null;
 }
 
-/** The body of a create; a PUT takes the same fields, all optional. */
-export interface ReportDefinitionInput {
-  name: string;
-  template: ReportTemplateId;
-  cadence: ReportCadence;
-  scope: ReportScope;
-  sections?: ReportSectionId[];
-  timezone?: string;
-  weekStart?: WeekStart;
-  recipients?: string[];
-  autoSend?: boolean;
-  /** The org-key provider for scheduled drafts; null for none. */
-  aiProvider?: string | null;
-}
-
+/**
+ * The bodies of a create and an edit: what api-core's `reportDefinitionBody` and
+ * `reportDefinitionPatch` parse — the route's own schemas, strict, so an unknown key
+ * (an `ownerId`, say: the creator owns it) is refused.
+ */
+export type ReportDefinitionInput = ReturnType<typeof reportDefinitionBody.parse>;
+type ReportDefinitionPatch = ReturnType<typeof reportDefinitionPatch.parse>;
 
 const BASE = '/api/reports/stakeholder';
 /**
@@ -240,7 +234,7 @@ export function stakeholderReportsApi(core: ApiCore) {
         headers: core.proposedByHeader(opts),
       }),
 
-    updateReportDefinition: async (id: string, body: Partial<ReportDefinitionInput> & { isActive?: boolean }) =>
+    updateReportDefinition: async (id: string, body: ReportDefinitionPatch) =>
       core.request<ApiResponse<{ definition: ReportDefinition }>>(`${BASE}/definitions/${encodeURIComponent(id)}`, {
         method: 'PUT',
         body: JSON.stringify(body),

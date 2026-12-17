@@ -37,10 +37,7 @@ import {
   ASK_AGENT_PROPOSER, ASK_PROPOSAL_PERMISSION, diffOrgSettings, pickAllowed,
   type OrgSettingChange, type OrgSettingKey, type OrgSettingPatch,
 } from '@pipeline-builder/api-core/ask-proposals';
-import {
-  REPORT_CADENCES, REPORT_DEFINITION_LIMITS, REPORT_SCOPE_KINDS, REPORT_SECTION_IDS, REPORT_TEMPLATE_IDS, WEEK_STARTS,
-  isValidTimezone, type ReportDefinitionDraft, type ReportSectionId,
-} from '@pipeline-builder/api-core/report-catalog';
+import { readReportDefinitionDraft, type ReportDefinitionDraft } from '@pipeline-builder/api-core/report-catalog';
 import { FileText, GitBranch, LayoutTemplate, Package, PackageCheck, Settings, ShieldCheck } from 'lucide-react';
 import type { Permission } from '@pipeline-builder/api-core/permissions';
 import type { LucideIcon } from 'lucide-react';
@@ -437,6 +434,9 @@ export function requiredPermissions(p: Proposal): Permission[] {
   }
 
   if (p.commit?.permission) out.add(p.commit.permission);
+  // Read off the draft itself, not only the stream's commit target: the route
+  // refuses a rollup report to anyone without it.
+  if (reportDraft(p)?.scope.kind === 'rollup') out.add('reports:rollup');
   return [...out];
 }
 
@@ -482,56 +482,16 @@ export function proposalReady(p: Proposal): boolean {
 // -----------------------------------------------------------------------------
 
 const isString = (v: unknown): v is string => typeof v === 'string';
-const oneOf = <T extends string>(list: readonly T[], v: unknown): v is T => isString(v) && (list as readonly string[]).includes(v);
 
 /**
- * A report proposal's draft, re-read against the shared report catalog — or
- * null when any part of it is outside what the create route accepts.
- *
- * The browser issues the write, so it checks the draft itself rather than
- * trusting the stream: every id must be a catalog id, the timezone must pass
- * the same parser the server uses, and the limits are the catalog's. Keys the
- * draft type does not define (an `autoSend`, an `aiProvider`) are dropped here,
- * so they have no way into the request.
+ * A report proposal's draft, re-read by the shared report catalog — or null
+ * when the request it builds is one the create route would refuse. The browser
+ * issues the write, so it checks the draft itself rather than trusting the
+ * stream; keys the draft type does not define (an `autoSend`, an `aiProvider`)
+ * are dropped, so they have no way into the request.
  */
 export function reportDraft(p: Proposal): ReportDefinitionDraft | null {
-  if (p.kind !== 'report' || !p.draft || typeof p.draft !== 'object') return null;
-  const d = p.draft;
-  const L = REPORT_DEFINITION_LIMITS;
-  const name = isString(d.name) ? d.name.trim() : '';
-  if (!name || name.length > L.name) return null;
-  if (!oneOf(REPORT_TEMPLATE_IDS, d.template) || !oneOf(REPORT_CADENCES, d.cadence)) return null;
-
-  const sections = Array.isArray(d.sections) ? d.sections : null;
-  if (!sections || sections.length > L.sections || !sections.every((s) => oneOf(REPORT_SECTION_IDS, s))) return null;
-
-  const scope = d.scope && typeof d.scope === 'object' ? d.scope as Record<string, unknown> : null;
-  if (!scope || !oneOf(REPORT_SCOPE_KINDS, scope.kind)) return null;
-  let projects: string[] | undefined;
-  if (scope.kind === 'projects') {
-    const list = Array.isArray(scope.projects) ? scope.projects : [];
-    if (list.length === 0 || list.length > L.projects) return null;
-    if (!list.every((x) => isString(x) && x.trim().length > 0 && x.length <= L.projectName)) return null;
-    projects = list as string[];
-  }
-
-  const recipientIds = Array.isArray(d.recipientIds) ? d.recipientIds : null;
-  if (!recipientIds || recipientIds.length > L.recipients) return null;
-  if (!recipientIds.every((x) => isString(x) && x.length > 0 && x.length <= L.recipientId)) return null;
-
-  if (d.timezone !== undefined && !(isString(d.timezone) && isValidTimezone(d.timezone))) return null;
-  if (d.weekStart !== undefined && !oneOf(WEEK_STARTS, d.weekStart)) return null;
-
-  return {
-    name,
-    template: d.template,
-    cadence: d.cadence,
-    sections: sections as ReportSectionId[],
-    scope: projects ? { kind: scope.kind, projects } : { kind: scope.kind },
-    recipientIds: recipientIds as string[],
-    ...(d.timezone !== undefined ? { timezone: d.timezone as string } : {}),
-    ...(d.weekStart !== undefined ? { weekStart: d.weekStart } : {}),
-  };
+  return p.kind === 'report' ? readReportDefinitionDraft(p.draft) : null;
 }
 
 /** Shown in place of a recipient whose name is missing or looks like an address. */
