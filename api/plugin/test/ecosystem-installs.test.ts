@@ -493,29 +493,35 @@ describe('catalog, install state, installs list and shadowing', () => {
 });
 
 describe('lookup resolution and the signed tier annotation', () => {
+  const READ = { recordResolution: false } as const;
+  const RECORD = { recordResolution: true } as const;
   it('resolves the implicit Official install and refuses what the org can\'t use', async () => {
     const { official, acme } = seedPublishers(db, { tenantTier: 'verified' });
     listing(official, 'trivy', ['1.0.0', '1.1.0']);
     listing(acme, 'lint', ['1.0.0']);
-    const res = await lookup.resolveListedLookup({ orgId: 'org-b' }, { name: 'trivy' });
+    const res = await lookup.resolveListedLookup({ orgId: 'org-b' }, { name: 'trivy' }, READ);
     expect(res && 'record' in res && res.record).toMatchObject({ name: 'trivy', version: '1.1.0', publisher: 'pipeline-builder', imageRepository: 'public/pipeline-builder/trivy', install: 'implicit' });
-    expect(await lookup.resolveListedLookup({ orgId: 'org-b' }, { name: 'missing' })).toBeNull();
-    expect(await lookup.resolveListedLookup({ orgId: 'org-b' }, { publisher: 'acme', name: 'lint' })).toEqual({
+    expect(await lookup.resolveListedLookup({ orgId: 'org-b' }, { name: 'missing' }, READ)).toBeNull();
+    expect(await lookup.resolveListedLookup({ orgId: 'org-b' }, { publisher: 'acme', name: 'lint' }, READ)).toEqual({
       refused: { status: 403, code: 'PLUGIN_NOT_INSTALLED', message: expect.stringMatching(/not installed/), details: { reason: 'not_installed' } },
     });
   });
 
-  it('records what an own explicit install resolved to (only for an unversioned reference)', async () => {
+  it('records what an own explicit install resolved to (only for an unversioned reference a recording caller makes)', async () => {
     const { acme } = seedPublishers(db, { tenantTier: 'verified' });
     const { listing: l } = listing(acme, 'lint', ['1.0.0', '1.2.0']);
     const row = db.seed('plugin_installs', { orgId: 'org-b', listingId: l.id, status: 'active', installedBy: 'u', pinnedVersion: '1.0.0' });
-    await lookup.resolveListedLookup({ orgId: 'org-b' }, { publisher: 'acme', name: 'lint', version: '1.0.0' });
+    await lookup.resolveListedLookup({ orgId: 'org-b' }, { publisher: 'acme', name: 'lint', version: '1.0.0' }, RECORD);
     expect(row.resolvedVersion).toBeNull();
-    await lookup.resolveListedLookup({ orgId: 'org-b' }, { publisher: 'acme', name: 'lint' });
+    // A read (a preview, /find) resolves without moving the install.
+    const read = await lookup.resolveListedLookup({ orgId: 'org-b' }, { publisher: 'acme', name: 'lint' }, READ);
+    expect(read && 'record' in read && read.record).toMatchObject({ version: '1.2.0' });
+    expect(row.resolvedVersion).toBeNull();
+    await lookup.resolveListedLookup({ orgId: 'org-b' }, { publisher: 'acme', name: 'lint' }, RECORD);
     expect(row.resolvedVersion).toBe('1.2.0');
     // A team's lookup never rewrites its root's row.
     row.resolvedVersion = null;
-    await lookup.resolveListedLookup({ orgId: 'team-b', rootOrgId: 'org-b' }, { publisher: 'acme', name: 'lint' });
+    await lookup.resolveListedLookup({ orgId: 'team-b', rootOrgId: 'org-b' }, { publisher: 'acme', name: 'lint' }, RECORD);
     expect(row.resolvedVersion).toBeNull();
   });
 

@@ -9,7 +9,8 @@
  * asking, and every response is safe for a shared CDN cache. Reads go through
  * the view-only `ecosystem_public_reader` pool (pipeline-data public-reader.ts),
  * which can see the `public_*` views and nothing else; the only app-db write is
- * the anonymous zero-result search log.
+ * the anonymous zero-result search log (skipped for the ask agent's verified
+ * on-behalf reads, so a tool read never writes).
  *
  * Off (`PUBLIC_DIRECTORY_ENABLED=false`, or no reader password) → every route
  * answers 404, which the frontend renders as "directory not available".
@@ -20,7 +21,10 @@
  * that traffic.
  */
 
-import { attachmentDisposition, DIRECTORY_SORTS, ErrorCode, PUBLISHER_TIERS, REVIEW_SORTS, sendBadRequest, sendError, sendSuccess } from '@pipeline-builder/api-core';
+import {
+  attachmentDisposition, DIRECTORY_SORTS, ErrorCode, hasValidIdentityClaims, ON_BEHALF_HEADER, onBehalfCaller, PUBLISHER_TIERS, REVIEW_SORTS,
+  sendBadRequest, sendError, sendSuccess, verifyBearerToken,
+} from '@pipeline-builder/api-core';
 import { rateLimitByOrg, withRoute } from '@pipeline-builder/api-server';
 import { Config } from '@pipeline-builder/pipeline-core';
 import {
@@ -104,6 +108,28 @@ function logSearchMiss(q: string, category: string | undefined): void {
     .catch(() => { /* analytics only */ });
 }
 
+/**
+ * Whether this search is the ask agent reading the catalog AS a signed-in user:
+ * the user's bearer verifies (as requireAuth verifies it) AND ask-agent's signed
+ * on-behalf marker vouches for that same user and org (the check peers use to
+ * skip the apiCalls meter). Such a search is a tool read, not "what people look
+ * for", so its miss is not logged. Anything less — no marker, a forged or
+ * foreign one, no or a bad bearer — is an ordinary search and is logged.
+ * The route stays anonymous: nothing here is attached to the request.
+ */
+async function isAskForwarded(req: Request): Promise<boolean> {
+  if (!req.headers[ON_BEHALF_HEADER]) return false;
+  const [scheme, bearer, ...rest] = (req.headers.authorization ?? '').split(' ');
+  if (scheme !== 'Bearer' || !bearer || rest.length > 0) return false;
+  try {
+    const user = await verifyBearerToken(bearer);
+    if (user.type !== 'access' || user.principalType === 'service' || !user.sub || !user.organizationId || !hasValidIdentityClaims(user)) return false;
+    return onBehalfCaller({ headers: req.headers, user } as unknown as Request) === 'ask-agent';
+  } catch {
+    return false;
+  }
+}
+
 function notFound(res: Response): void {
   sendError(res, 404, 'Not found', ErrorCode.NOT_FOUND);
 }
@@ -155,7 +181,7 @@ export function createPublicDirectoryRoutes(): Router {
     const result = await searchPublicListings(params);
 
     const q = normalizeQuery(v.q);
-    if (result.total === 0 && q && !v.cursor) logSearchMiss(q, v.category);
+    if (result.total === 0 && q && !v.cursor && !(await isAskForwarded(req))) logSearchMiss(q, v.category);
 
     ctx.log('COMPLETED', 'Public directory search', { total: result.total, hasQuery: q !== '' });
     res.setHeader('Cache-Control', SEARCH_CACHE);

@@ -11,7 +11,7 @@
 
 import type { AddressInfo } from 'node:net';
 import { jest, describe, it, expect, beforeAll, afterAll, beforeEach } from '@jest/globals';
-import { stubModule } from '@pipeline-builder/api-core/testing';
+import { installTestJwks, installTestServiceKeys, signTestUserToken, stubModule, testUserIdentityClaims } from '@pipeline-builder/api-core/testing';
 import express from 'express';
 
 const mockSearch = jest.fn<(p: Record<string, unknown>) => Promise<unknown>>();
@@ -65,6 +65,21 @@ jest.unstable_mockModule('../src/helpers/supply-chain.js', () => ({
 }));
 
 const { createPublicDirectoryRoutes } = await import('../src/routes/public-directory.js');
+const { ON_BEHALF_HEADER, onBehalfHeaders } = await import('@pipeline-builder/api-core');
+
+// Real user-token and service-key verification: Ask's forwarded search carries
+// the user's bearer AND ask-agent's signed on-behalf marker for that user.
+const jwks = installTestJwks();
+const serviceKeys = installTestServiceKeys(['ask-agent', 'pipeline', 'plugin']);
+afterAll(() => serviceKeys.uninstall());
+const userBearer = () => signTestUserToken({
+  ...testUserIdentityClaims(), sub: 'user-1', role: 'member', organizationId: 'org-1', permissions: ['plugins:read'],
+}, { key: jwks.primary });
+/** A marker minted as `service` would mint it, then this process is the plugin service again. */
+function markerFrom(service: string, subject = { sub: 'user-1', organizationId: 'org-1' }): string {
+  serviceKeys.becomeService(service);
+  try { return onBehalfHeaders(subject)[ON_BEHALF_HEADER]!; } finally { serviceKeys.becomeService('plugin'); }
+}
 
 let base = '';
 let server: ReturnType<express.Express['listen']>;
@@ -145,6 +160,29 @@ describe('GET /public/plugins', () => {
     await fetch(`${base}/plugins`);
     await fetch(`${base}/plugins?q=x&cursor=eyJvIjoyNH0`);
     expect(mockInsertValues).not.toHaveBeenCalled();
+  });
+
+  // Ask reads the catalog as the user: its forwarded searches are not "what people look for".
+  describe('the miss log skips Ask\'s forwarded searches (verified on-behalf marker only)', () => {
+    const search = (headers: Record<string, string>) => fetch(`${base}/plugins?q=nothing`, { headers });
+
+    it('Ask\'s forwarded empty search (user bearer + ask-agent marker for that user) writes nothing', async () => {
+      expect((await search({ authorization: `Bearer ${userBearer()}`, [ON_BEHALF_HEADER]: markerFrom('ask-agent') })).status).toBe(200);
+      expect(mockInsertValues).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['an anonymous search', () => ({})],
+      ['a signed-in dashboard search (bearer, no marker)', () => ({ authorization: `Bearer ${userBearer()}` })],
+      ['a forged marker', () => ({ authorization: `Bearer ${userBearer()}`, [ON_BEHALF_HEADER]: 'forged' })],
+      ['a real marker without the user\'s bearer', () => ({ [ON_BEHALF_HEADER]: markerFrom('ask-agent') })],
+      ['a marker minted for another user', () => ({ authorization: `Bearer ${userBearer()}`, [ON_BEHALF_HEADER]: markerFrom('ask-agent', { sub: 'user-2', organizationId: 'org-1' }) })],
+      ['a marker another service signed', () => ({ authorization: `Bearer ${userBearer()}`, [ON_BEHALF_HEADER]: markerFrom('pipeline') })],
+      ['a marker beside an invalid bearer', () => ({ authorization: 'Bearer not-a-token', [ON_BEHALF_HEADER]: markerFrom('ask-agent') })],
+    ])('%s is still logged', async (_label, headers) => {
+      expect((await search(headers())).status).toBe(200);
+      expect(mockInsertValues).toHaveBeenCalledWith({ query: 'nothing', category: null });
+    });
   });
 
   it('still answers when the miss log fails', async () => {

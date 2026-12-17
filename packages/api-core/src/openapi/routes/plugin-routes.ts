@@ -95,7 +95,8 @@ export function registerPluginRoutes(): void {
       + 'the image\'s cosign signature is verified first; `imageDigest` in the response is the verified digest '
       + 'pipelines pin CodeBuild to. `name` matches exactly. A yanked version resolves only when pinned exactly '
       + '(by `id` or an exact `version`). The answer is `{ plugin, warnings }`: `warnings` lists '
-      + '`PLUGIN_DEPRECATED` / `PLUGIN_YANKED` notices ({ code, message }) for the resolved version.',
+      + '`PLUGIN_DEPRECATED` / `PLUGIN_YANKED` notices ({ code, message }) for the resolved version. A read: '
+      + 'it never moves an install\'s `resolvedVersion`.',
     tags,
     security: auth,
     responses: {
@@ -111,7 +112,9 @@ export function registerPluginRoutes(): void {
     summary: 'Resolve a single plugin (synth)',
     description: 'Same as `GET /plugins/find` with the filter in the body — the endpoint pipeline synth resolves '
       + 'plugins through. Verifies the plugin image signature before returning it. Synth prints the answer\'s '
-      + '`warnings` (deprecated / yanked-but-pinned versions).',
+      + '`warnings` (deprecated / yanked-but-pinned versions). Only a lookup carrying a step `context` for a '
+      + 'pipeline the org owns (what synth sends), with no version on the reference, records what an explicit '
+      + 'install resolved to (`resolvedVersion`); without a context (a preview) it is a read and records nothing.',
     tags,
     security: auth,
     responses: {
@@ -119,6 +122,24 @@ export function registerPluginRoutes(): void {
       400: { description: 'Missing or invalid filter' },
       404: { description: 'Not found' },
       409: { description: 'IMAGE_VERIFICATION_FAILED — the plugin image has no signed digest, or its signature did not verify' },
+    },
+  });
+
+  registry.registerPath({
+    method: 'get',
+    path: '/plugins/plugin-usage',
+    summary: 'Plugin usage across the org\'s pipelines',
+    description: '`counts`: live pipelines referencing each plugin, keyed by the reference (`name` unqualified, '
+      + '`publisher/name` qualified). `versions`: per resolved plugin, version and image digest, how many pipelines '
+      + 'declare it and how many run it. With `name` (and optional `publisher`, the resolved identity: none = the '
+      + 'org\'s own plugin, else that publisher\'s listing) the answer adds `pipelines` — `[{ id, name, version, '
+      + 'stepKeys }]`, one entry per pipeline and the version its config resolves to today, at most 50 — and '
+      + '`truncated` (more than 50). Without `name` the answer is `{ counts, versions }`.',
+    tags,
+    security: auth,
+    responses: {
+      200: { description: '`{ counts, versions }`, plus `{ pipelines, truncated }` with `name`' },
+      400: { description: 'A repeated, empty or over-long `name` / `publisher`, or a `publisher` without a `name`' },
     },
   });
 

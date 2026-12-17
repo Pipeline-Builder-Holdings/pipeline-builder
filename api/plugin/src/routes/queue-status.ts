@@ -83,7 +83,8 @@ const requireQueueAccess = tagRouteGate(
       return;
     }
     recordAuthzDenial(req, 'plugins:write or system-org plugin_queue:manage');
-    sendError(res, 403, 'Missing required permission: plugins:write', ErrorCode.INSUFFICIENT_PERMISSIONS);
+    sendError(res, 403, 'Missing required permission: plugins:write', ErrorCode.INSUFFICIENT_PERMISSIONS,
+      { permission: 'plugins:write', permissions: ['plugins:write'] });
   },
   {
     kind: 'dynamicAuthz',

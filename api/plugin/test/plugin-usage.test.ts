@@ -26,6 +26,7 @@ const mockExecute = jest.fn<AnyFn>();
 // The listing half of lookup — unit-tested in ecosystem-installs.test.ts.
 // The real raw-result reader (a pure function), loaded before the module mock.
 const realPgResult = await import('@pipeline-builder/pipeline-data/lib/database/pg-result.js');
+const realStepResolution = await import('@pipeline-builder/pipeline-data/lib/api/pipeline-step-resolution.js');
 jest.unstable_mockModule('../src/services/ecosystem/lookup.js', () => ({
   resolveListedLookup: jest.fn(async () => null),
   shadowedListing: jest.fn(async () => null),
@@ -82,6 +83,7 @@ jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@p
   effectiveConsumptionPolicy: () => ({ blockOnFlagged: false, maxFixableHigh: null }),
   scopeOrgIds: (s: { orgId: string }) => [s.orgId],
   executeRows: realPgResult.executeRows,
+  stepLabelOf: realStepResolution.stepLabelOf,
   // Exact `x.y.z[-pre][+build]` is a pin; anything else is a range (mirrors pipeline-data).
   isVersionRange: (spec: string) => !/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/.test(spec),
   // The route was migrated from direct `db.execute(...)` to
@@ -125,6 +127,21 @@ function collectStrings(root: unknown): string[] {
   while (stack.length) {
     const c = stack.pop();
     if (typeof c === 'string') { out.push(c); continue; }
+    if (c == null || typeof c !== 'object' || seen.has(c)) continue;
+    seen.add(c);
+    for (const v of Array.isArray(c) ? c : Object.values(c)) stack.push(v);
+  }
+  return out;
+}
+
+/** Every number bound into a drizzle `SQL` object (its LIMIT, for one). */
+function collectNumbers(root: unknown): number[] {
+  const out: number[] = [];
+  const seen = new Set<object>();
+  const stack: unknown[] = [root];
+  while (stack.length) {
+    const c = stack.pop();
+    if (typeof c === 'number') { out.push(c); continue; }
     if (c == null || typeof c !== 'object' || seen.has(c)) continue;
     seen.add(c);
     for (const v of Array.isArray(c) ? c : Object.values(c)) stack.push(v);
@@ -277,5 +294,80 @@ describe('GET /plugins/plugin-usage', () => {
     const res = mockRes();
     await handler({ __orgId: 'org-a', query: {} } as any, res);
     expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'private, max-age=30');
+  });
+
+  /** Ask's "who does an upgrade affect": the pipelines on one plugin, with their steps. */
+  describe('?name= — the pipelines using one plugin', () => {
+    const PID = (n: number) => `00000000-0000-0000-0000-${String(n).padStart(12, '0')}`;
+
+    it('lists each pipeline on each version with its step keys, scoped to the org and the plugin identity', async () => {
+      mockExecute
+        .mockResolvedValueOnce({ rows: [{ ref_key: 'trivy', cnt: '2' }] })
+        .mockResolvedValueOnce({ rows: [] })
+        .mockResolvedValueOnce({
+          rows: [
+            { pipeline_id: PID(1), pipeline_name: 'api', version: '1.2.0', steps: [['Build', 'scan'], ['synth', 'synth']] },
+            { pipeline_id: PID(2), pipeline_name: null, version: null, steps: [['Test', 'scan']] },
+          ],
+        });
+      const res = mockRes();
+      await handler({ __orgId: 'org-a', query: { name: 'trivy', publisher: 'pipeline-builder' } } as any, res);
+      const data = res.json.mock.calls[0][0].data;
+      expect(data.counts).toEqual({ trivy: 2 });
+      expect(data.versions).toEqual([]);
+      expect(data.pipelines).toEqual([
+        { id: PID(1), name: 'api', version: '1.2.0', stepKeys: ['Build/scan', 'synth'] },
+        { id: PID(2), name: null, version: null, stepKeys: ['Test/scan'] },
+      ]);
+      expect(data.truncated).toBe(false);
+      expect(mockExecute).toHaveBeenCalledTimes(3);
+      const strings = collectStrings(mockExecute.mock.calls[2][0]);
+      expect(strings.join(' ')).toContain('pipeline_plugin_resolution');
+      expect(strings).toContain('org-a');
+      expect(strings).toContain('trivy');
+      expect(strings).toContain('pipeline-builder');
+    });
+
+    it('without publisher, matches the org\'s own plugin (no publisher) only', async () => {
+      mockExecute.mockResolvedValue({ rows: [] });
+      const res = mockRes();
+      await handler({ __orgId: 'org-a', query: { name: 'lint' } } as any, res);
+      expect(res.json.mock.calls[0][0].data).toMatchObject({ pipelines: [], truncated: false });
+      const text = collectStrings(mockExecute.mock.calls[2][0]).join(' ');
+      expect(text).toContain('plugin_publisher IS NULL');
+    });
+
+    it('caps the list at 50 and says it was cut', async () => {
+      const rows = Array.from({ length: 51 }, (_, i) => ({ pipeline_id: PID(i), pipeline_name: `p${i}`, version: '1.0.0', steps: [['Build', 'x']] }));
+      mockExecute.mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows });
+      const res = mockRes();
+      await handler({ __orgId: 'org-a', query: { name: 'lint' } } as any, res);
+      const data = res.json.mock.calls[0][0].data;
+      expect(data.pipelines).toHaveLength(50);
+      expect(data.truncated).toBe(true);
+      // One row past the cap is read to know there are more.
+      expect(collectNumbers(mockExecute.mock.calls[2][0])).toContain(51);
+    });
+
+    it('without name, the answer is unchanged (no pipelines, no third read)', async () => {
+      mockExecute.mockResolvedValue({ rows: [] });
+      const res = mockRes();
+      await handler({ __orgId: 'org-a', query: {} } as any, res);
+      expect(res.json.mock.calls[0][0].data).toEqual({ counts: {}, versions: [] });
+      expect(mockExecute).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+      ['a repeated name', { name: ['a', 'b'] }],
+      ['an empty name', { name: '' }],
+      ['an over-long name', { name: 'n'.repeat(256) }],
+      ['an over-long publisher', { name: 'lint', publisher: 'p'.repeat(40) }],
+      ['a publisher without a name', { publisher: 'acme' }],
+    ])('refuses %s with 400', async (_label, query) => {
+      const res = mockRes();
+      await handler({ __orgId: 'org-a', query } as any, res);
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(mockExecute).not.toHaveBeenCalled();
+    });
   });
 });

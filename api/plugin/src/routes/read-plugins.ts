@@ -29,6 +29,7 @@ import { resolveListedLookup, shadowedListing, verifyListedImage } from '../serv
 import { pluginRowState, type PluginRowState } from '../services/plugin-row-state.js';
 import { notifyPipelineVulnerable } from '../services/plugin-security-notifications.js';
 import { pluginService } from '../services/plugin-service.js';
+import { pipelinesUsing } from '../services/plugin-usage.js';
 import { recordPluginUse } from '../services/tidy/usage.js';
 
 /**
@@ -402,7 +403,8 @@ const respondWithSinglePlugin = async (
         + 'Restore it, or reference a listing explicitly with publisher.', ErrorCode.PLUGIN_DELETED, { reason: 'deleted', state, name: rowFilter.name });
     }
   }
-  const listed = await resolveListedLookup(scope, { ...(publisher ? { publisher } : {}), name: rowFilter.name, ...(rowFilter.version ? { version: rowFilter.version } : {}) });
+  // Only synth's lookup for an owned pipeline moves the install's resolvedVersion; a read never does.
+  const listed = await resolveListedLookup(scope, { ...(publisher ? { publisher } : {}), name: rowFilter.name, ...(rowFilter.version ? { version: rowFilter.version } : {}) }, { recordResolution: context !== null });
   if (listed && 'refused' in listed) {
     const { status, code, message, details } = listed.refused;
     recordLookupRefusal(typeof details.reason === 'string' ? details.reason : String(code));
@@ -430,6 +432,20 @@ const respondWithSinglePlugin = async (
   const resolutionWarnings = listed.resolution.warnings.filter((w) => w.code !== 'VULN_FLAGGED').map(graded);
   return done(listedRecord, [...resolutionWarnings, ...assessment.warnings], listed.resolution.suggestedVersion);
 };
+
+/**
+ * The one plugin `GET /plugins/plugin-usage` is asked about: null without
+ * `name`, else `{ name, publisher? }`, or the refusal message (a repeated,
+ * empty or over-long value, or a publisher without a name).
+ */
+function pluginUsageTarget(query: Record<string, unknown>): { name: string; publisher: string | null } | null | string {
+  const { name, publisher } = query;
+  if (name === undefined) return publisher === undefined ? null : 'publisher needs a name.';
+  if (typeof name !== 'string' || name.length === 0 || name.length > 255) return 'name must be given once, 1-255 characters.';
+  if (publisher === undefined) return { name, publisher: null };
+  if (typeof publisher !== 'string' || publisher.length === 0 || publisher.length > 39) return 'publisher must be given once, 1-39 characters.';
+  return { name, publisher };
+}
 
 /**
  * `POST /plugins/lookup`'s body (filter, optional context and releasePin),
@@ -478,7 +494,16 @@ export function createReadPluginRoutes(): Router {
   // each version/image (their config resolves to it — `pipeline_plugin_resolution`)
   // and how many RUN it (their last deploy's step manifest). "Used by 12" says
   // nothing about whether any of the 12 is on the vulnerable image; this does.
-  router.get('/plugin-usage', requirePermission('plugins:read'), withRoute(async ({ res, ctx, orgId }) => {
+  //
+  // `?name=<n>[&publisher=<p>]` adds `pipelines` for ONE plugin, keyed by the
+  // same RESOLVED identity as `versions` (no publisher = the org's own / parent's
+  // row): each live pipeline on each version its config resolves to today
+  // (`pipeline_plugin_resolution`), with the step keys on it — at most
+  // PLUGIN_USAGE_PIPELINES_CAP (services/plugin-usage.ts), `truncated` when there were more. Without `name`
+  // the answer is unchanged.
+  router.get('/plugin-usage', requirePermission('plugins:read'), withRoute(async ({ req, res, ctx, orgId }) => {
+    const one = pluginUsageTarget(req.query as Record<string, unknown>);
+    if (typeof one === 'string') return sendBadRequest(res, one, ErrorCode.VALIDATION_ERROR);
     // Explicit per-org scoping (defense-in-depth) on top of `withTenantTx`'s
     // `app.org_id`, mirroring how the lookup and ai-generation services scope.
     // The route-context `orgId` is already lowercased to match stored org ids.
@@ -528,9 +553,10 @@ export function createReadPluginRoutes(): Router {
       deployedPipelines: toInt(v.deployed),
       declaredPipelines: toInt(v.declared),
     }));
-    ctx.log('COMPLETED', 'Computed plugin usage', { distinct: Object.keys(counts).length, versions: versions.length });
+    const usedBy = one ? await withTenantTx((tx) => pipelinesUsing(tx, orgId, one)) : null;
+    ctx.log('COMPLETED', 'Computed plugin usage', { distinct: Object.keys(counts).length, versions: versions.length, ...(usedBy ? { pipelines: usedBy.pipelines.length } : {}) });
     res.setHeader('Cache-Control', CoreConstants.CACHE_CONTROL_LIST);
-    return sendSuccess(res, 200, { counts, versions });
+    return sendSuccess(res, 200, { counts, versions, ...(usedBy ?? {}) });
   }));
 
   // GET /plugins — paginated list

@@ -92,8 +92,8 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   sendSuccess: jest.fn((res: any, status: number, data: any) => {
     res.status(status).json({ success: true, statusCode: status, data });
   }),
-  sendError: jest.fn((res: any, status: number, message: string) => {
-    res.status(status).json({ success: false, statusCode: status, message });
+  sendError: jest.fn((res: any, status: number, message: string, code?: string, details?: unknown) => {
+    res.status(status).json({ success: false, statusCode: status, message, ...(code ? { code } : {}), ...(details ? { details } : {}) });
   }),
   parseQueryInt: (val: unknown, defaultVal: number) => {
     const n = parseInt(String(val), 10);
@@ -340,6 +340,9 @@ describe('queue-status route', () => {
       expect(mockGetJobs).not.toHaveBeenCalled();
       const payload = (json.mock.calls[0])?.[0];
       expect(payload.statusCode).toBe(403);
+      // Named structurally, like api-core's denyPermission, so a caller acting
+      // for the user (Ask) can say which permission is missing.
+      expect(payload.details).toEqual({ permission: 'plugins:write', permissions: ['plugins:write'] });
     });
   });
 
