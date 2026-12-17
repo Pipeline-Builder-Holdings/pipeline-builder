@@ -18,7 +18,7 @@ import type { ResolvedPlugin } from './plugin-lookup-envelope.js';
 import { SECURITY_REPORT_KEY_ENV, SECURITY_REPORT_SECRET_LEAF, SECURITY_REPORT_UPLOAD_ENV } from './security-reports.js';
 import { CURATED_SELF_MUTATION_IMAGE } from './self-mutation.js';
 import { PLUGIN_IMAGE_REPOSITORY_RE } from './step-manifest.js';
-import { buildStepCommands, buildStepEnv, stepOutputDirectory } from './step-plan.js';
+import { buildStepCommands, buildStepEnv, requiredStepSecrets, STEP_ACTION_ENV, stepOutputDirectory, stepUploadsReports } from './step-plan.js';
 import { Config, CoreConstants } from '../config/app-config.js';
 import type { CodeBuildStepOptions } from '../pipeline/step-types.js';
 import { resolvePluginTemplates } from '../template/plugin-resolver.js';
@@ -406,7 +406,7 @@ export function createCodeBuildStep(options: CodeBuildStepOptions): ShellStep | 
   log.debug('[CreateCodeBuildStep] Building step with merged metadata');
 
   // Warn about required secrets without orgId (can't resolve)
-  const requiredSecrets = plugin.secrets?.filter(s => s.required) ?? [];
+  const requiredSecrets = requiredStepSecrets(plugin);
   if (requiredSecrets.length > 0 && !orgId) {
     log.warn(
       `Plugin "${plugin.name}" declares ${requiredSecrets.length} required secret(s) but no orgId is available. ` +
@@ -431,7 +431,7 @@ export function createCodeBuildStep(options: CodeBuildStepOptions): ShellStep | 
   // Security-report upload (opt-in): inject the org's reporting:ingest-scoped
   // key — never the full platform credential — as a SECRETS_MANAGER variable.
   // CDK grants the step role read on exactly that secret. See core/security-reports.ts.
-  const reportUpload = env[SECURITY_REPORT_UPLOAD_ENV] === 'true';
+  const reportUpload = stepUploadsReports(env);
   if (reportUpload && !orgId) {
     log.warn(`Step "${id}" sets ${SECURITY_REPORT_UPLOAD_ENV}=true but no orgId is available — the upload key cannot be injected and the upload will fail.`);
   }
@@ -446,9 +446,7 @@ export function createCodeBuildStep(options: CodeBuildStepOptions): ShellStep | 
 
   // CodePipeline resolved variables — must be in CodeBuildStep.env (action-level),
   // not buildEnvironment.environmentVariables (project-level)
-  const actionEnv: Record<string, string> = {
-    PIPELINE_EXECUTION_ID: '#{codepipeline.PipelineExecutionId}',
-  };
+  const actionEnv: Record<string, string> = { ...STEP_ACTION_ENV };
 
   const outputDir = stepOutputDirectory(plugin.primaryOutputDirectory);
 

@@ -15,7 +15,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it, jest } from '@jest/globals';
-import { ASK_TOP_K, buildDocsIndexFromFiles } from '@pipeline-builder/ai-core';
+import { ASK_TOP_K, buildDocsIndexFromFiles, tokenize } from '@pipeline-builder/ai-core';
 import type { GroundingIndex } from '@pipeline-builder/ai-core';
 import {
   ALL_FEATURE_FLAGS,
@@ -35,7 +35,7 @@ import {
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, '..', '..', '..');
 process.env.ASK_DOCS_DIR = join(REPO, 'docs');
-const { FEATURE_LIMITS, FEATURE_PERMISSIONS, knowledgeToolMeta, knowledgeTools, MAX_QUERIES, searchMerged } = await import('../src/services/tools/knowledge.js');
+const { knowledgeToolMeta, knowledgeTools, MAX_QUERIES, searchMerged } = await import('../src/services/tools/knowledge.js');
 const { getDocsIndex } = await import('../src/services/docs-index.js');
 
 type Exec = (input: unknown, opts?: unknown) => Promise<Record<string, unknown>>;
@@ -132,14 +132,15 @@ describe('explain_capability', () => {
       expect(plans.includedIn).toEqual(STANDARD_TIERS.filter((t) => TIER_FEATURES[t].includes(f)).map((t) => PLAN_TIERS[t].label));
       expect(plans.notIncludedIn).toEqual(STANDARD_TIERS.filter((t) => !TIER_FEATURES[t].includes(f)).map((t) => PLAN_TIERS[t].label));
       const limits = out.limits as Array<{ limit: string; onYourPlan: unknown; byPlan: Record<string, unknown> }>;
-      expect(limits.map((l) => l.limit)).toEqual(FEATURE_LIMITS[f]);
+      expect(limits.map((l) => l.limit)).toEqual(FEATURE_METADATA[f].limits);
       for (const l of limits) {
         const field = l.limit as keyof ReturnType<typeof getTierLimits>;
         const fig = (n: number) => (n === -1 ? 'unlimited' : n);
         expect(l.onYourPlan).toBe(fig(getTierLimits('pro')[field]));
         expect(l.byPlan).toEqual(Object.fromEntries(STANDARD_TIERS.map((t) => [PLAN_TIERS[t].label, fig(getTierLimits(t)[field])])));
       }
-      expect((out.whoMayUse as Array<{ id: string }>).map((p) => p.id)).toEqual(FEATURE_PERMISSIONS[f]);
+      expect((out.whoMayUse as Array<{ id: string }>).map((p) => p.id)).toEqual(FEATURE_METADATA[f].permissions);
+      expect(out.note).toBe(FEATURE_METADATA[f].note);
     }
   });
 
@@ -169,6 +170,8 @@ describe('explain_capability', () => {
   it('cites the docs that cover a feature', async () => {
     const out = await run('explain_capability', { topic: 'stakeholder reports' });
     expect((out.sources as Array<{ doc: string }>).map((s) => s.doc)).toContain('stakeholder-reports.md');
+    // Once, as the sources: not a second copy beside them.
+    expect(out).not.toHaveProperty('docs');
   });
 
   it('answers a limit with every plan\'s figure and the caller\'s', async () => {
@@ -177,6 +180,15 @@ describe('explain_capability', () => {
     expect(out.byPlan).toEqual(Object.fromEntries(STANDARD_TIERS.map((t) => [PLAN_TIERS[t].label, getTierLimits(t).pipelines])));
     const seats = await run('explain_capability', { topic: 'seats' });
     expect(seats).toEqual(expect.objectContaining({ kind: 'limit', key: 'seats', onYourPlan: getTierLimits('pro').seats }));
+  });
+
+  it('names every limit a feature is bounded by, never by its raw key', async () => {
+    const support = await run('explain_capability', { topic: 'support_standard' });
+    expect(support.limits).toEqual([expect.objectContaining({ limit: 'supportContacts', label: 'Support contacts' })]);
+    for (const f of ALL_FEATURE_FLAGS) {
+      const out = await run('explain_capability', { topic: f });
+      for (const l of out.limits as Array<{ limit: string; label: string }>) expect(l.label).not.toBe(l.limit);
+    }
   });
 
   it('answers a permission: its Roles, whether the caller holds it, the drafts it applies', async () => {
@@ -198,6 +210,19 @@ describe('explain_capability', () => {
     expect(feat.plans).toEqual(expect.objectContaining({ billing: 'off' }));
   });
 
+  it('folds a topic\'s plurals the way the docs index does ("policies" finds a policy)', async () => {
+    const out = await run('explain_capability', { topic: 'policies' });
+    expect(out.found).toBe(true);
+    expect(String(out.label).toLowerCase()).toContain('policy');
+  });
+
+  it('folds a topic exactly as the docs index folds the same word (one tokenizer)', async () => {
+    // "publishes" folds to "publish" only under the docs index's -es rule.
+    expect(tokenize('publishes')).toEqual(tokenize('publish'));
+    const out = await run('explain_capability', { topic: 'publishes reports' });
+    expect(out).toEqual(expect.objectContaining({ found: true, kind: 'permission', id: 'reports:publish' }));
+  });
+
   it('lists candidates when nothing matches', async () => {
     const out = await run('explain_capability', { topic: 'teleportation' });
     expect(out.found).toBe(false);
@@ -205,7 +230,7 @@ describe('explain_capability', () => {
     expect(listed).toEqual(expect.arrayContaining([...ALL_FEATURE_FLAGS]));
   });
 
-  it('holds FEATURE_PERMISSIONS to the route table: every permission a feature-gated route requires is listed', () => {
+  it('holds FEATURE_METADATA permissions to the route table: every permission a feature-gated route requires is listed', () => {
     const dir = join(REPO, 'frontend', 'src', 'generated', 'route-table');
     const required = new Map<string, Set<string>>();
     for (const file of readdirSync(dir).filter((f) => f.endsWith('.json'))) {
@@ -220,7 +245,7 @@ describe('explain_capability', () => {
     }
     expect(required.size).toBeGreaterThan(0);
     for (const [feature, perms] of required) {
-      expect({ feature, missing: [...perms].filter((p) => !FEATURE_PERMISSIONS[feature as FeatureFlag].includes(p as Permission)) }).toEqual({ feature, missing: [] });
+      expect({ feature, missing: [...perms].filter((p) => !FEATURE_METADATA[feature as FeatureFlag].permissions.includes(p as Permission)) }).toEqual({ feature, missing: [] });
     }
   });
 });
@@ -240,6 +265,11 @@ describe('explain_error', () => {
     expect(perm.permissions).toEqual(['compliance:write']);
     const plan = await run('explain_error', { message: '{"code":"INSUFFICIENT_PERMISSIONS","message":"This feature requires a higher plan (advanced_reporting)"}' });
     expect(plan.feature).toBe('advanced_reporting');
+  });
+
+  it('reads every permission an all-of refusal names, and only real ones', async () => {
+    const out = await run('explain_error', { message: 'Missing required permission: compliance:read and compliance:write and nope:read' });
+    expect(out.permissions).toEqual(['compliance:read', 'compliance:write']);
   });
 
   it('explains a narrower documented code that is not an ErrorCode, with its docs row\'s status', async () => {
@@ -278,9 +308,28 @@ describe('explain_error', () => {
     expect(schema.safeParse({ message: 'x'.repeat(2001) }).success).toBe(false);
   });
 
-  it('explains at most three codes from one message', async () => {
+  it('explains at most three codes from one message, and never calls a platform code unknown', async () => {
     const out = await run('explain_error', { message: 'NOT_FOUND CONFLICT QUOTA_EXCEEDED VALIDATION_ERROR TOKEN_EXPIRED' });
-    expect((out.codes as unknown[]).length).toBe(3);
+    expect((out.codes as Array<{ code: string }>).map((c) => c.code)).toEqual(['NOT_FOUND', 'CONFLICT', 'QUOTA_EXCEEDED']);
+    expect(out.unknownCodes).toBeUndefined();
+  });
+
+  it('looks platform codes up before other code-shaped words, and a bounded number of them', async () => {
+    const search = jest.fn(realIndex.search.bind(realIndex));
+    const noise = Array.from({ length: 20 }, (_, i) => `SOME_FIELD_${i}`).join(' ');
+    const out = await run('explain_error', { message: `${noise} QUOTA_EXCEEDED` }, { index: { size: realIndex.size, search } as GroundingIndex });
+    expect((out.codes as Array<{ code: string }>).map((c) => c.code)).toEqual(['QUOTA_EXCEEDED']);
+    expect(search.mock.calls.length).toBeLessThanOrEqual(6);
+  });
+
+  it('takes a code\'s plain docs row over a situational one that qualifies it', async () => {
+    const chunk = (id: string, text: string, score: number) => ({ doc: { id: `error-handling.md#${id}`, doc: 'error-handling.md', title: id, text }, score });
+    const hits = [
+      chunk('ai', '| `code` | Status | When |\n|---|---|---|\n| `INTERNAL_ERROR` (provider 401/403) | 502 | The provider refused the credential |', 9),
+      chunk('general', '| `code` | Status | When |\n|---|---|---|\n| `INTERNAL_ERROR` | 500 | An unexpected failure |', 5),
+    ];
+    const out = await run('explain_error', { code: 'INTERNAL_ERROR' }, { index: { size: 2, search: () => hits } as unknown as GroundingIndex });
+    expect((out.codes as Array<{ meaning: string; section: { id: string } }>)[0]).toEqual(expect.objectContaining({ meaning: 'An unexpected failure', section: expect.objectContaining({ id: 'error-handling.md#general' }) }));
   });
 });
 

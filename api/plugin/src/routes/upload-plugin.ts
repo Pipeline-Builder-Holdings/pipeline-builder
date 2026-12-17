@@ -3,7 +3,7 @@
 
 import * as fs from 'fs';
 
-import { AppError, SYSTEM_ACTOR_ID, ErrorCode, audited, failureBehaviorProblem, scannerCategoryHint, createLogger, isSystemAdmin, requireAuth, userHasPermission, errorMessage, getServiceAuthHeader, requirePermission, resolveVisibility, sendBadRequest, sendError, sendQuotaReserveDenied, sendQuotaExceeded, sendSuccess, validateBody, PluginUploadBodySchema, actorId, detectCatalogMetadata, parseCatalogEditsPart, resolveCatalogMetadata, recordAudit, PluginToolchainSchema, toolchainMetadata, isManagedToolchainPlugin, isSystemOrgId } from '@pipeline-builder/api-core';
+import { AppError, DENIALS, SYSTEM_ACTOR_ID, ErrorCode, audited, failureBehaviorProblem, scannerCategoryHint, createLogger, isSystemAdmin, requireAuth, userHasPermission, errorMessage, getServiceAuthHeader, requirePermission, resolveVisibility, sendBadRequest, sendError, sendQuotaReserveDenied, sendQuotaExceeded, sendSuccess, validateBody, PluginUploadBodySchema, actorId, detectCatalogMetadata, parseCatalogEditsPart, resolveCatalogMetadata, recordAudit, PluginToolchainSchema, toolchainMetadata, isManagedToolchainPlugin, isSystemOrgId } from '@pipeline-builder/api-core';
 import type { ManagedToolchainPlugin, QuotaService } from '@pipeline-builder/api-core';
 import { requireOrgId, withRoute, withTenantContext, rateLimitByOrg, withQuotaReservation, type QuotaSlot, type SSEManager } from '@pipeline-builder/api-server';
 import type { PluginSpec } from '@pipeline-builder/pipeline-core';
@@ -184,7 +184,7 @@ export function createUploadPluginRoutes( quotaService: QuotaService,
         const publishRequest = validation.value.publishRequest === 'true';
         if (publishRequest) {
           if (!userHasPermission(req, 'plugins:publish')) {
-            return sendError(res, 403, 'publishRequest needs plugins:publish', ErrorCode.INSUFFICIENT_PERMISSIONS);
+            return sendError(res, 403, 'publishRequest needs plugins:publish', ErrorCode.INSUFFICIENT_PERMISSIONS, DENIALS.permission.details(['plugins:publish']));
           }
           if (visibility !== 'public') {
             return sendBadRequest(res, 'publishRequest needs visibility=public', ErrorCode.VALIDATION_ERROR);

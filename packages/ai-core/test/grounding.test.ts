@@ -3,7 +3,10 @@
 
 import { describe, it, expect } from '@jest/globals';
 
-import { tokenize, chunkMarkdown, buildGroundingIndex, buildDocsIndexFromFiles } from '../src/grounding.js';
+import {
+  tokenize, chunkMarkdown, buildGroundingIndex, buildDocsIndexFromFiles, expandQuery,
+  CHUNK_TARGET_CHARS, SYNONYM_WEIGHT,
+} from '../src/grounding.js';
 
 describe('tokenize', () => {
   it('lowercases, splits on non-alphanumerics, drops stopwords and 1-char tokens', () => {
@@ -155,13 +158,13 @@ describe('buildDocsIndexFromFiles', () => {
 describe('chunkMarkdown — long sections and breadcrumbs', () => {
   const para = (word: string, n = 60) => Array.from({ length: n }, () => word).join(' ');
 
-  it('splits a section over ~1500 chars on PARAGRAPH boundaries, repeating the heading in every part', () => {
+  it('splits a section over CHUNK_TARGET_CHARS on PARAGRAPH boundaries, repeating the heading in every part', () => {
     const md = ['# Guide', '## Setting up SSO', para('alpha'), '', para('bravo'), '', para('charlie'), '', para('delta')].join('\n');
     const chunks = chunkMarkdown(md, { id: 'auth.md' }).filter((c) => c.anchor === 'setting-up-sso');
     expect(chunks.length).toBeGreaterThan(1);
     for (const c of chunks) {
       expect(c.text.startsWith('Guide > Setting up SSO\n')).toBe(true);
-      expect(c.text.length).toBeLessThanOrEqual(1500 + 'Guide > Setting up SSO\n'.length);
+      expect(c.text.length).toBeLessThanOrEqual(CHUNK_TARGET_CHARS + 'Guide > Setting up SSO\n'.length);
       // A paragraph is never cut in half.
       for (const w of ['alpha', 'bravo', 'charlie', 'delta']) {
         if (c.text.includes(w)) expect(c.text).toContain(para(w));
@@ -239,6 +242,11 @@ describe('tokenize — identifiers and plurals', () => {
     // Words whose trailing s is not a plural stay as written.
     expect(tokenize('status access aws')).toEqual(['status', 'access', 'aws']);
   });
+
+  it('folds an -es plural after ss, sh or x onto the word it pluralizes, and leaves -ches alone', () => {
+    expect(tokenize('processes addresses hashes indexes')).toEqual(tokenize('process address hash index'));
+    expect(tokenize('caches')).toEqual(tokenize('cache'));
+  });
 });
 
 describe('buildGroundingIndex — exact identifiers', () => {
@@ -269,6 +277,17 @@ describe('buildGroundingIndex — synonym expansion', () => {
     ['the deploy button is disabled', 'perms'],
   ])('%s → %s', (query, id) => {
     expect(index.search(query)[0]?.doc.id).toBe(id);
+  });
+
+  it('expands each curated pair both ways, and a one-way hint only one way, at SYNONYM_WEIGHT', () => {
+    for (const [a, b] of [['waiver', 'exemption'], ['install', 'subscription'], ['run', 'execution'], ['plan', 'tier']]) {
+      expect(expandQuery(a).get(b)).toBe(SYNONYM_WEIGHT);
+      expect(expandQuery(b).get(a)).toBe(SYNONYM_WEIGHT);
+    }
+    expect(expandQuery('greyed').get('permission')).toBe(SYNONYM_WEIGHT);
+    expect(expandQuery('permission').has('greyed')).toBe(false);
+    // A synonym the user also typed keeps its full weight.
+    expect(expandQuery('waiver exemption').get('exemption')).toBe(1);
   });
 
   it('weights a synonym below the word the user typed', () => {

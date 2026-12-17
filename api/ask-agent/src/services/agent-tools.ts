@@ -20,10 +20,10 @@
 // authenticated caller and is never a model input.
 
 import type { ToolSet } from '@pipeline-builder/ai-core';
-import { aiErrorCode, ASK_PROPOSAL_PERMISSION, hasPermission, orgSettingSpec, type AskProposalKind, type Permission } from '@pipeline-builder/api-core';
+import { aiErrorCode, ASK_PROPOSAL_PERMISSION, askTool, hasPermission, orgSettingSpec, type AskProposalKind, type Permission } from '@pipeline-builder/api-core';
 
 import { redactForModel } from './secret-redaction.js';
-import type { AgentToolDeps, CallerProfile, ToolMeta } from './tool-deps.js';
+import type { AgentToolDeps, CallerProfile, ToolMeta, ToolService } from './tool-deps.js';
 import { complianceToolMeta, complianceTools } from './tools/compliance.js';
 import { createToolMeta, createTools } from './tools/create.js';
 import { diagnoseToolMeta, diagnoseTools } from './tools/diagnose.js';
@@ -77,7 +77,7 @@ function withAppliability(tools: ToolSet, holds: (p: Permission) => boolean): To
   const out: ToolSet = {};
   for (const [name, t] of Object.entries(tools)) {
     const execute = (t as { execute?: (...a: unknown[]) => Promise<unknown> }).execute;
-    if (!name.startsWith('propose_') || typeof execute !== 'function') {
+    if (askTool(name)?.role !== 'propose' || typeof execute !== 'function') {
       out[name] = t;
       continue;
     }
@@ -180,7 +180,8 @@ function withSafeFailures(tools: ToolSet, signal: AbortSignal | undefined): Tool
 
 /**
  * Every tool's declaration (rule R5), by tool name — one entry per tool
- * {@link buildAgentTools} can return (the conformance suite holds them equal).
+ * {@link buildAgentTools} can return and per api-core ASK_TOOLS entry (the
+ * conformance suite holds the three equal).
  */
 export const TOOL_META: Readonly<Record<string, ToolMeta>> = {
   ...knowledgeToolMeta,
@@ -201,15 +202,20 @@ export const TOOL_META: Readonly<Record<string, ToolMeta>> = {
  * is exempt from that: the service is not there). Offering only — never an
  * access check: every read still rides the caller's token.
  */
-export function toolOffered(meta: ToolMeta | undefined, profile: CallerProfile): boolean {
-  const req = meta?.requires;
+export function toolOffered(meta: ToolMeta, profile: CallerProfile): boolean {
+  const req = meta.requires;
   if (!req) return true;
   if (req.permission && !hasPermission(profile.permissions, req.permission, profile.isSuperAdmin)) return false;
   if (req.feature && !profile.isSuperAdmin && !profile.features.includes(req.feature)) return false;
-  if (req.service === 'billing' && !profile.billingEnabled) return false;
-  if (req.service === 'compliance' && !profile.complianceEnabled) return false;
+  if (req.service && !profile[SERVICE_SWITCH[req.service]]) return false;
   return true;
 }
+
+/** The caller-profile switch that says the instance runs each optional service. */
+const SERVICE_SWITCH = {
+  billing: 'billingEnabled',
+  compliance: 'complianceEnabled',
+} as const satisfies Record<ToolService, keyof CallerProfile>;
 
 /**
  * The tools NOT offered to this caller this turn, sorted — named in the caller
@@ -245,9 +251,17 @@ function allTools(deps: AgentToolDeps): ToolSet {
   };
 }
 
-/** Only the tools {@link toolOffered} admits for this caller. */
+/**
+ * Only the tools {@link toolOffered} admits for this caller. A tool without a
+ * declaration is a build error, never offered or hidden by default: every
+ * suite that builds the tools fails on it.
+ */
 function offered(tools: ToolSet, profile: CallerProfile): ToolSet {
-  return Object.fromEntries(Object.entries(tools).filter(([name]) => toolOffered(TOOL_META[name], profile)));
+  return Object.fromEntries(Object.entries(tools).filter(([name]) => {
+    const meta = Object.hasOwn(TOOL_META, name) ? TOOL_META[name] : undefined;
+    if (!meta || !askTool(name)) throw new Error(`Ask tool ${name} has no TOOL_META or api-core ASK_TOOLS entry`);
+    return toolOffered(meta, profile);
+  }));
 }
 
 /**

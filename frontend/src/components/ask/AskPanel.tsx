@@ -9,7 +9,7 @@ import { useRouter } from 'next/compat/router';
 import { SideDrawer } from '@/components/ui/SideDrawer';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
 import api from '@/lib/api';
-import { askUnavailableTemporary, type AskFeedbackReason } from '@pipeline-builder/api-core/ai-catalog';
+import { askToolActivity, askUnavailableTemporary, type AskFeedbackReason } from '@pipeline-builder/api-core/ai-catalog';
 import type { AskSource, AskTurn } from '@/lib/api/domains/ask';
 import { useFeatures } from '@/hooks/useFeatures';
 import { AskHelpTopics } from './AskHelpTopics';
@@ -26,7 +26,6 @@ import { AskComposer } from './AskComposer';
 import { ASK_NOTICE_ID, AskConversation } from './AskConversation';
 import { AskRepositoryAccess } from './AskRepositoryAccess';
 import { askPageContext } from './page-context';
-import { TOOL_FAILED, toolActivity } from './tool-activity';
 import { useAskAvailability } from './useAskAvailability';
 import { useProposalActions } from './useProposalActions';
 
@@ -42,6 +41,9 @@ import { useProposalActions } from './useProposalActions';
  * to choose, and an organization's saved key is never used. When the Platform
  * model (or Ask itself) cannot answer, the drawer offers help topics only.
  */
+
+/** What the bubble says when a tool failed (`tool-error`): the turn goes on. */
+const TOOL_FAILED = 'That step failed — the assistant is carrying on without it.';
 
 /** Merge a lookup's sources into the turn's, one per chunk id, first-seen order kept. */
 function mergeSources(prev: readonly AskSource[] | undefined, next: readonly AskSource[]): AskSource[] {
@@ -204,7 +206,8 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
           }));
           if (!proposal?.error) draftOutcomes.offered('agent', ev.data, ev.draftId);
         } else if (ev.type === 'tool-call') {
-          patchLast({ activity: toolActivity(String((ev.data as { toolName?: unknown } | undefined)?.toolName ?? '')) });
+          // The tool's line from the shared ASK_TOOLS catalog (the same list ask-agent builds from).
+          patchLast({ activity: askToolActivity(String((ev.data as { toolName?: unknown } | undefined)?.toolName ?? '')) });
         } else if (ev.type === 'tool-error') {
           patchLast({ activity: TOOL_FAILED });
         } else if (ev.type === 'token') {

@@ -36,6 +36,8 @@ export {
   hasScope,
   requireSystemAdmin,
   requireFeature,
+  DENIALS,
+  type DenialKind,
   type AuthzDenialInfo,
 } from './permission-gates.js';
 export {

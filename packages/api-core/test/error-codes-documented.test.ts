@@ -20,7 +20,11 @@ import { ErrorCode, getStatusForErrorCode } from '../src/types/error-codes.js';
 
 const DOC = join(import.meta.dirname, '..', '..', '..', 'docs', 'error-handling.md');
 
-/** A first cell that is only backticked codes, separated by commas, `/` or "or". */
+/**
+ * A first cell that is only backticked codes, separated by commas, `/` or "or".
+ * Ask's `explain_error` (api/ask-agent/src/services/tools/knowledge.ts,
+ * `PLAIN_CODES_CELL`) takes a code's entry by the same rule.
+ */
 const PLAIN_CODES_CELL = /^(`[A-Z][A-Z0-9_]{3,}`)(\s*(,|\/|or)\s*`[A-Z][A-Z0-9_]{3,}`)*$/;
 
 /** Every plain table row: the codes its first cell names and the status its second states. */

@@ -433,6 +433,10 @@ const respondWithSinglePlugin = async (
   return done(listedRecord, [...resolutionWarnings, ...assessment.warnings], listed.resolution.suggestedVersion);
 };
 
+/** `pipeline_plugin_resolution`'s `plugin_name` / `plugin_publisher` widths: a longer value matches no row. */
+const PLUGIN_NAME_COLUMN_MAX = 255;
+const PUBLISHER_COLUMN_MAX = 39;
+
 /**
  * The one plugin `GET /plugins/plugin-usage` is asked about: null without
  * `name`, else `{ name, publisher? }`, or the refusal message (a repeated,
@@ -441,9 +445,9 @@ const respondWithSinglePlugin = async (
 function pluginUsageTarget(query: Record<string, unknown>): { name: string; publisher: string | null } | null | string {
   const { name, publisher } = query;
   if (name === undefined) return publisher === undefined ? null : 'publisher needs a name.';
-  if (typeof name !== 'string' || name.length === 0 || name.length > 255) return 'name must be given once, 1-255 characters.';
+  if (typeof name !== 'string' || name.length === 0 || name.length > PLUGIN_NAME_COLUMN_MAX) return `name must be given once, 1-${PLUGIN_NAME_COLUMN_MAX} characters.`;
   if (publisher === undefined) return { name, publisher: null };
-  if (typeof publisher !== 'string' || publisher.length === 0 || publisher.length > 39) return 'publisher must be given once, 1-39 characters.';
+  if (typeof publisher !== 'string' || publisher.length === 0 || publisher.length > PUBLISHER_COLUMN_MAX) return `publisher must be given once, 1-${PUBLISHER_COLUMN_MAX} characters.`;
   return { name, publisher };
 }
 

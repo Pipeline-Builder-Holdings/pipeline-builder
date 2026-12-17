@@ -20,6 +20,9 @@
  *    policies (istio.yaml at L4, istio-internal-routes.yaml at the waypoint,
  *    DENY rules first) for sa/ask-agent — the same evaluator as
  *    mesh-callers-contract;
+ *  - on the same targets, that the NetworkPolicy layer (the real-port mirror of
+ *    the mesh, which still holds when a Service leaves it) admits ask-agent to
+ *    exactly those peers among the API services, on the API port;
  *  - on docker compose, that the ask-agent service is given the target
  *    service's `<NAME>_SERVICE_HOST` / `_PORT` (the k8s targets get them from
  *    app-env, i.e. the target's .env.example, which every ask-agent pod reads).
@@ -28,12 +31,14 @@
 import { describe, expect, it } from '@jest/globals';
 import { parseDocument } from 'yaml';
 import { K8S_TARGETS, read } from '../src/index.js';
-import { k8sDocs, meshGaps, policiesOf, principalOf, topology, type Doc } from '../src/mesh.js';
+import { k8sDocs, meshGaps, netpolAdmits, policiesOf, principalOf, topology, type Doc } from '../src/mesh.js';
 
 interface ForwardedRoute { service: string; method: string; path: string }
 
 const ROUTES = JSON.parse(read('test/deploy-contracts/fixtures/ask-agent-forwarded-routes.json')) as ForwardedRoute[];
 const CALLER = 'ask-agent';
+/** The port every API service listens on (its Service targetPort). */
+const API_PORT = 3000;
 
 /** The discovery env var prefix of a peer service (api-core serviceEndpoint: `ops-center` → `OPS_CENTER`). */
 const envPrefix = (service: string): string => service.toUpperCase().replace(/-/g, '_');
@@ -55,6 +60,18 @@ describe('every route an Ask tool calls is reachable from ask-agent', () => {
 
   it.each(K8S_TARGETS)('%s: the mesh admits sa/ask-agent on every route (L4 + waypoint L7)', (target) => {
     expect(reachabilityGaps(target)).toEqual([]);
+  });
+
+  it.each(K8S_TARGETS)('%s: the NetworkPolicy layer admits ask-agent to exactly the API services it reads', (target) => {
+    const topo = topology(target);
+    const docs = k8sDocs(target);
+    const src = topo.podLabelsOf.get(CALLER)!;
+    const admitted = [...topo.serviceOf.values()]
+      .filter((svc) => Number(svc.spec.ports[0].targetPort ?? svc.spec.ports[0].port) === API_PORT)
+      .map((svc) => svc.metadata.name as string)
+      .filter((service) => service !== CALLER && topo.podLabelsOf.has(service)
+        && netpolAdmits(docs, topo.podLabelsOf.get(service)!, src, API_PORT));
+    expect([target, admitted.sort()]).toEqual([target, [...new Set(ROUTES.map((r) => r.service))].sort()]);
   });
 
   it.each(K8S_TARGETS)('%s: the ask-agent pod reads app-env, and app-env carries every peer\'s host and port', (target) => {

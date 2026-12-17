@@ -32,6 +32,7 @@
 
 import {
   AI_PROVIDER_NAMES,
+  DENIALS,
   ErrorCode,
   WEEK_STARTS,
   actorId,
@@ -49,6 +50,7 @@ import {
   parseReportTimezone,
   parseWeekStart,
   userHasPermission,
+  type Permission,
 } from '@pipeline-builder/api-core';
 import { rateLimitByOrg, withRoute } from '@pipeline-builder/api-server';
 import {
@@ -69,7 +71,7 @@ import {
   type ReportShareLink,
   type ReportTemplate,
 } from '@pipeline-builder/pipeline-data';
-import { Router, type Request } from 'express';
+import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { resolveOrgSubtree, sendPdf, sendPdfRefusal, shareLinkUrl } from '../helpers/report-helpers.js';
@@ -320,9 +322,9 @@ export function createStakeholderReportRoutes(): Router {
       return sendBadRequest(res, `Unknown report template "${body.template}"`, ErrorCode.VALIDATION_ERROR);
     }
     const rollupRefused = refuseUnauthorizedRollup(req, body.scope.kind);
-    if (rollupRefused) return sendError(res, 403, rollupRefused, ErrorCode.INSUFFICIENT_PERMISSIONS);
+    if (rollupRefused) return sendPermissionRefusal(res, rollupRefused);
     const autoSendRefused = refuseUnauthorizedAutoSend(req, body.autoSend === true);
-    if (autoSendRefused) return sendError(res, 403, autoSendRefused, ErrorCode.INSUFFICIENT_PERMISSIONS);
+    if (autoSendRefused) return sendPermissionRefusal(res, autoSendRefused);
     const badRecipients = await unknownRecipients(orgId, body.recipients ?? []);
     if (badRecipients) return sendBadRequest(res, badRecipients, ErrorCode.VALIDATION_ERROR);
     if (body.aiProvider) {
@@ -387,7 +389,7 @@ export function createStakeholderReportRoutes(): Router {
     // publish decision — the scheduler then publishes with no one clicking.
     const autoSendAfter = body.autoSend ?? prior.autoSend;
     const autoSendRefused = refuseUnauthorizedAutoSend(req, autoSendAfter && (body.autoSend === true || body.recipients !== undefined));
-    if (autoSendRefused) return sendError(res, 403, autoSendRefused, ErrorCode.INSUFFICIENT_PERMISSIONS);
+    if (autoSendRefused) return sendPermissionRefusal(res, autoSendRefused);
 
     const patch: Record<string, unknown> = {};
     if (body.name !== undefined) patch.name = body.name;
@@ -402,7 +404,7 @@ export function createStakeholderReportRoutes(): Router {
     }
     if (body.scope !== undefined) {
       const rollupRefused = refuseUnauthorizedRollup(req, body.scope.kind);
-      if (rollupRefused) return sendError(res, 403, rollupRefused, ErrorCode.INSUFFICIENT_PERMISSIONS);
+      if (rollupRefused) return sendPermissionRefusal(res, rollupRefused);
       patch.scope = body.scope;
     }
     if (body.recipients !== undefined) {
@@ -554,7 +556,7 @@ export function createStakeholderReportRoutes(): Router {
       // narrowed report is the WRONG answer — it would still be labelled as
       // covering the teams — so the run is refused with the reason instead.
       const rollupRefused = refuseUnauthorizedRollup(req, definition.scope.kind);
-      if (rollupRefused) return sendError(res, 403, rollupRefused, ErrorCode.INSUFFICIENT_PERMISSIONS);
+      if (rollupRefused) return sendPermissionRefusal(res, rollupRefused);
 
       // The SAME executor the scheduler uses. Period resolution, the retention
       // refusal, run creation, compose, freeze and supersede all live in
@@ -744,7 +746,7 @@ export function createStakeholderReportRoutes(): Router {
       // is reading them. The same re-check the compose route makes.
       const definition = await stakeholderReportStore.requireDefinition(orgId, run.definitionId);
       const rollupRefused = refuseUnauthorizedRollup(req, definition.scope.kind);
-      if (rollupRefused) return sendError(res, 403, rollupRefused, ErrorCode.INSUFFICIENT_PERMISSIONS);
+      if (rollupRefused) return sendPermissionRefusal(res, rollupRefused);
       // The named provider must be one of the org's saved keys (400 otherwise). With AI
       // switched off, or no saved key at all, the draft answers its own refusal
       // (`ai_disabled` first, then `no_org_key`) as a 200 like every other refusal —
@@ -1233,10 +1235,10 @@ export function createStakeholderReportRoutes(): Router {
  * silently narrowed — a report that quietly stopped including the teams it says it
  * covers is a wrong report, not a degraded one.
  */
-function refuseUnauthorizedRollup(req: Request, kind: string): string | null {
+function refuseUnauthorizedRollup(req: Request, kind: string): PermissionRefusal | null {
   if (kind !== 'rollup') return null;
   if (userHasPermission(req, 'reports:rollup')) return null;
-  return 'A rollup report includes your descendant teams, which needs the "Roll up team reports" permission.';
+  return { permission: 'reports:rollup', message: 'A rollup report includes your descendant teams, which needs the "Roll up team reports" permission.' };
 }
 
 /**
@@ -1245,10 +1247,18 @@ function refuseUnauthorizedRollup(req: Request, kind: string): string | null {
  * `reports:publish` a manual publish does — `reports:write` alone would mail
  * internal numbers out through the scheduler.
  */
-function refuseUnauthorizedAutoSend(req: Request, armsAutoSend: boolean): string | null {
+function refuseUnauthorizedAutoSend(req: Request, armsAutoSend: boolean): PermissionRefusal | null {
   if (!armsAutoSend) return null;
   if (userHasPermission(req, 'reports:publish')) return null;
-  return 'An auto-send report publishes itself every period, which needs the "Publish reports" permission.';
+  return { permission: 'reports:publish', message: 'An auto-send report publishes itself every period, which needs the "Publish reports" permission.' };
+}
+
+/** A permission refusal: the sentence the caller reads, and the permission that would grant. */
+interface PermissionRefusal { permission: Permission; message: string }
+
+/** Answer a {@link PermissionRefusal} as a 403 naming the permission in api-core's shared {@link DENIALS} shape. */
+function sendPermissionRefusal(res: Response, refusal: PermissionRefusal): void {
+  sendError(res, 403, refusal.message, ErrorCode.INSUFFICIENT_PERMISSIONS, DENIALS.permission.details([refusal.permission]));
 }
 
 /**

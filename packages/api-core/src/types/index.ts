@@ -335,3 +335,4 @@ export {
   STEP_EXEMPTION_EXPIRY_WARN_HOURS,
   STEP_EXEMPTION_UNTIL_ENV,
 } from './step-exemptions.js';
+export type { ServiceFeature, ServiceFeatures } from './service-features.js';

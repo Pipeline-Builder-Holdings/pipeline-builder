@@ -1,0 +1,48 @@
+// Copyright 2026 Pipeline Builder Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The Ask catalogs ask-agent and the panel both read (`./ai-catalog`): the tool
+ * registry and the page contexts. ask-agent's conformance suite holds ASK_TOOLS
+ * equal to the tools it builds; this holds the catalog to its own rules.
+ */
+
+import { describe, it, expect } from '@jest/globals';
+
+import { ASK_PAGE_CONTEXTS, ASK_PAGES, ASK_TOOLS, askTool, askToolActivity, isAskToolName } from '../src/types/ai-catalog.js';
+
+describe('ASK_TOOLS', () => {
+  it('a tool proposes exactly when its name says propose_ (the panel reads an unknown name by that prefix)', () => {
+    for (const [name, spec] of Object.entries(ASK_TOOLS)) {
+      expect([name, spec.role]).toEqual([name, name.startsWith('propose_') ? 'propose' : 'read']);
+    }
+  });
+
+  it('only a read cites docs', () => {
+    const citing = Object.entries(ASK_TOOLS).filter(([, s]) => 'emitsSources' in s && s.emitsSources).map(([n]) => n).sort();
+    expect(citing).toEqual(['answer_how_to', 'explain_capability', 'explain_error']);
+  });
+
+  it('knows its own names only — never the prototype', () => {
+    expect(isAskToolName('list_plugins')).toBe(true);
+    expect(isAskToolName('constructor')).toBe(false);
+    expect(askTool('toString')).toBeUndefined();
+    expect(askTool('propose_pipeline')).toEqual({ role: 'propose', activity: 'Drafting a pipeline…' });
+  });
+
+  it('activity: the tool\'s own line, else its role\'s, else (an unknown name) its prefix\'s', () => {
+    expect(askToolActivity('answer_how_to')).toBe('Searching the docs…');
+    expect(askToolActivity('list_pipelines')).toBe('Looking into it…');
+    expect(askToolActivity('propose_org_settings')).toBe('Drafting a change for you to review…');
+    expect(askToolActivity('propose_something_new')).toBe('Drafting a change for you to review…');
+    expect(askToolActivity('something_new')).toBe('Looking into it…');
+    expect(askToolActivity('constructor')).toBe('Looking into it…');
+  });
+});
+
+describe('ASK_PAGES', () => {
+  it('ASK_PAGE_CONTEXTS is its keys, in order', () => {
+    expect(ASK_PAGE_CONTEXTS).toEqual(Object.keys(ASK_PAGES));
+    expect(ASK_PAGES['pipeline-run'].noun).toBe('pipeline run');
+  });
+});

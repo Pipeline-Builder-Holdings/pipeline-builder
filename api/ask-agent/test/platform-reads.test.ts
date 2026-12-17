@@ -17,6 +17,8 @@ import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import type { AnyFn } from '@pipeline-builder/api-core/testing';
 import { stubModule } from '@pipeline-builder/api-core/testing';
 
+import type { ToolMeta } from '../src/services/tool-deps.js';
+
 jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipeline-builder/ai-core', {
   tool: (def: unknown) => def,
 }));
@@ -86,15 +88,17 @@ const paths = (c: Client) => c.get.mock.calls.map((a) => String(a[0]));
 const text = (v: unknown) => JSON.stringify(v);
 
 describe('platformReadToolMeta', () => {
+  const meta: Readonly<Record<string, ToolMeta>> = platformReadToolMeta;
+
   it('declares requires/scope for every tool and nothing else', () => {
     const tools = Object.keys(platformReadTools({ orgId: ORG, compliance, plugin, platform, quota, billing, profile } as never));
-    expect(Object.keys(platformReadToolMeta).sort()).toEqual(tools.sort());
-    for (const name of tools) expect(platformReadToolMeta[name]!.scope).toBeDefined();
-    expect(platformReadToolMeta.list_compliance_rules).toEqual({ requires: { permission: 'compliance:read', service: 'compliance' }, scope: 'own-and-parent' });
-    expect(platformReadToolMeta.toolchain_releases!.requires).toEqual({ permission: 'pipelines:read' });
-    expect(platformReadToolMeta.recent_changes!.requires).toEqual({ permission: 'audit:read' });
-    expect(platformReadToolMeta.usage_spend!.requires).toEqual({ permission: 'quotas:read' });
-    expect(platformReadToolMeta.my_requests!.requires).toBeUndefined();
+    expect(Object.keys(meta).sort()).toEqual(tools.sort());
+    for (const name of tools) expect(meta[name]!.scope).toBeDefined();
+    expect(meta.list_compliance_rules).toEqual({ requires: { permission: 'compliance:read', service: 'compliance' }, scope: 'own-and-parent' });
+    expect(meta.toolchain_releases!.requires).toEqual({ permission: 'pipelines:read' });
+    expect(meta.recent_changes!.requires).toEqual({ permission: 'audit:read' });
+    expect(meta.usage_spend!.requires).toEqual({ permission: 'quotas:read' });
+    expect(meta.my_requests!.requires).toBeUndefined();
   });
 
   it('every description is at most 600 characters', () => {
@@ -211,7 +215,6 @@ describe('my_requests', () => {
       requests: [
         { id: 'q1', kind: 'new_version', status: 'rejected', listingName: 'lint', version: '1.1.0', submittedBy: 'user-d', submittedOrgId: ORG, decidedBy: 'user-moderator', decidedAt: '2026-12-05T00:00:00Z', reason: withSecret('fails smoke test'), payload: { claimantEmailHash: 'h' } },
         { id: 'q2', kind: 'new_listing', status: 'approved', submittedOrgId: ORG, autoRuleId: 'rule-1', decidedAt: '2026-12-06T00:00:00Z' },
-        { id: 'q-foreign', kind: 'claim', status: 'pending', submittedOrgId: OTHER },
       ],
       nextCursor: 'c2',
     },
@@ -251,6 +254,40 @@ describe('my_requests', () => {
       expect(out).not.toContain(id);
     }
     expect(out).not.toContain('other tenant');
+  });
+
+  it('keeps every request on the org\'s publisher, including ones the platform filed on it (an advisory)', async () => {
+    route(plugin, {
+      '/plugins/publish-requests': {
+        data: {
+          requests: [
+            { id: 'own', kind: 'new_version', status: 'pending', submittedOrgId: ORG },
+            { id: 'filed-by-platform', kind: 'advisory', status: 'pending', submittedOrgId: SYSTEM_ORG_ID },
+            { id: 'anonymous-submission', kind: 'submission', status: 'pending', submittedOrgId: null },
+          ],
+          nextCursor: null,
+        },
+      },
+    });
+    const out = await run('my_requests', { kind: 'publish' });
+    const pub = out.publishRequests as { rows: { id: string }[]; hasMore: boolean };
+    expect(pub.rows.map((r) => r.id)).toEqual(['own', 'filed-by-platform', 'anonymous-submission']);
+    expect(pub.hasMore).toBe(false);
+  });
+
+  it('says when there are more exemptions than it listed', async () => {
+    route(compliance, { '/compliance/exemptions': { data: { exemptions: [exemptions.data.exemptions[0]], pagination: { hasMore: true } } } });
+    const out = await run('my_requests', { kind: 'exemption' });
+    expect(out.exemptions).toMatchObject({ hasMore: true });
+  });
+
+  it('says when there are more install requests than it listed (the route returns them all, unpaged)', async () => {
+    const many = Array.from({ length: 25 }, (_, i) => ({ id: `i${i}`, publisherHandle: 'acme', name: `p${i}`, status: 'pending_approval', inherited: false }));
+    route(plugin, { '/plugins/installs': { data: { installs: many } } });
+    const out = await run('my_requests', { kind: 'install' });
+    expect(out.installs).toMatchObject({ hasMore: true });
+    route(plugin, { '/plugins/installs': installs });
+    expect((await run('my_requests', { kind: 'install' })).installs).toMatchObject({ hasMore: false });
   });
 
   it('kind narrows to one source', async () => {
@@ -383,6 +420,62 @@ describe('recent_changes', () => {
     expect(text(checks)).not.toContain(SECRET);
   });
 
+  it('drops a person from audit details at any depth: user-id keys, IP keys, IPv4/IPv6 and email values', async () => {
+    const details = {
+      listing: 'acme/lint',
+      requestedBy: 'user-requester',
+      to: { versionPolicy: 'pinned', invitedBy: 'user-inviter', deeper: { newOwnerId: 'user-owner', serviceAccountId: 'sa-9', members: 3 } },
+      clientIpHash: 'iphash-1',
+      remote_ip: 'rip-1',
+      membership: 'kept-membership',
+      note: 'from 2001:db8::7 and fe80::1%eth0 and 2001:0db8:0000:0000:0000:ff00:0042:8329, mail bob@example.org',
+      at: '2026-12-10T12:30:45.000Z',
+    };
+    route(platform, { '/audit': { data: { events: [event({ details })] } } });
+    route(compliance, { '/compliance/audit': { data: { entries: [] } } });
+    const out = await run('recent_changes');
+    const shown = String((out.platformEvents as { rows: Record<string, unknown>[] }).rows[0]!.details);
+    for (const leaked of ['user-requester', 'user-inviter', 'user-owner', 'sa-9', 'iphash-1', 'rip-1', '2001:db8', 'fe80', 'ff00:0042', 'bob@']) {
+      expect([leaked, shown.includes(leaked)]).toEqual([leaked, false]);
+    }
+    for (const kept of ['acme/lint', 'pinned', 'kept-membership', '"members":3', '12:30:45']) {
+      expect([kept, shown.includes(kept)]).toEqual([kept, true]);
+    }
+  });
+
+  it('shows a target id only for a known entity target — never a person\'s, nor an unknown kind\'s', async () => {
+    route(platform, {
+      '/audit': {
+        data: {
+          events: [
+            event({ targetType: 'support_contact', targetId: 'user-contact' }),
+            event({ targetType: 'some-new-kind', targetId: 'opaque-1' }),
+            event({ targetType: 'plugin-publish-request', targetId: 'req-9' }),
+            event({ targetType: 'plugin-install', targetId: 'inst-1' }),
+          ],
+        },
+      },
+    });
+    route(compliance, { '/compliance/audit': { data: { entries: [] } } });
+    const rows = ((await run('recent_changes')).platformEvents as { rows: Record<string, unknown>[] }).rows;
+    expect(rows[0]).not.toHaveProperty('targetId');
+    expect(rows[0]!.link).toBe('/dashboard/audit');
+    expect(rows[1]).not.toHaveProperty('targetId');
+    expect(rows[2]).toMatchObject({ targetId: 'req-9', link: '/dashboard/publisher?tab=requests&section=requests' });
+    expect(rows[3]).toMatchObject({ targetId: 'inst-1', link: '/dashboard/plugins?tab=installs' });
+    expect(text(rows)).not.toContain('user-contact');
+    expect(text(rows)).not.toContain('opaque-1');
+  });
+
+  it('drops an event the caller\'s org did to ANOTHER org (a system-org superadmin\'s cross-tenant action)', async () => {
+    profile.isSuperAdmin = true;
+    route(platform, { '/audit': { data: { events: [event({ targetId: 'own' }), event({ targetId: 'their-pipeline', affectedOrgId: OTHER })] } } });
+    route(compliance, { '/compliance/audit': { data: { entries: [] } } });
+    const out = await run('recent_changes');
+    expect((out.platformEvents as { rows: { targetId: string }[] }).rows.map((r) => r.targetId)).toEqual(['own']);
+    expect(text(out)).not.toContain('their-pipeline');
+  });
+
   it('a named id filters the compliance log (it has no id filter of its own)', async () => {
     route(platform, { '/audit': { data: { events: [] } } });
     route(compliance, { '/compliance/audit': { data: { entries: [{ orgId: ORG, target: 'pipeline', entityId: 'p1', result: 'pass' }, { orgId: ORG, target: 'pipeline', entityId: 'p2', result: 'block' }] } } });
@@ -406,6 +499,18 @@ describe('recent_changes', () => {
     const tools = platformReadTools({ orgId: ORG, compliance, plugin, platform, quota, billing, profile } as never) as unknown as Record<string, { inputSchema: { safeParse: (v: unknown) => { success: boolean } } }>;
     expect(tools.recent_changes!.inputSchema.safeParse({ id: '../users' }).success).toBe(false);
     expect(tools.recent_changes!.inputSchema.safeParse({ entity: 'user' }).success).toBe(false);
+  });
+
+  it('filters on exactly the audit targets the catalog marks filterable, and kinds on exactly the deciders\' keys', () => {
+    const tools = platformReadTools({ orgId: ORG, compliance, plugin, platform, quota, billing, profile } as never) as unknown as Record<string, { inputSchema: { safeParse: (v: unknown) => { success: boolean } } }>;
+    const entityOk = (entity: string) => tools.recent_changes!.inputSchema.safeParse({ entity }).success;
+    expect(['pipeline', 'plugin', 'plugin-install', 'rule', 'policy', 'exemption', 'pipeline_template', 'organization'].filter(entityOk)).toHaveLength(8);
+    // Named in answers (id and link), but not a filter.
+    expect(entityOk('plugin-listing')).toBe(false);
+    expect(entityOk('plugin-publish-request')).toBe(false);
+    const kindOk = (kind: string) => tools.my_requests!.inputSchema.safeParse({ kind }).success;
+    expect(['exemption', 'install', 'publish'].every(kindOk)).toBe(true);
+    expect(kindOk('advisory')).toBe(false);
   });
 });
 

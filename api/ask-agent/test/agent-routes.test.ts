@@ -174,6 +174,7 @@ const auditRecord = jest.fn<AnyFn>();
 ({ withAiCallReservation: realWithAiCallReservation, reserveAiCallSlot: realReserveAiCallSlot } = await import('@pipeline-builder/api-server/lib/api/ai-call-reservation.js'));
 const { createAgentRoutes } = await import('../src/routes/agent.js');
 const { resetServiceSwitches } = await import('../src/services/caller-profile.js');
+const { ASK_TOOLS } = await import('@pipeline-builder/api-core');
 
 const mockQuotaService = {} as never;
 const router = createAgentRoutes(mockQuotaService);
@@ -1074,16 +1075,14 @@ describe('POST /ask-agent/agent/stream — caller profile, page context and unav
     expect(mockIncCounter).toHaveBeenCalledWith('ask_tool_calls_total', { tool: 'inspect_plugin', outcome: 'unavailable', kind: 'rate_limited' });
   });
 
-  it('the prompt names every new read tool, the unavailable kinds and the profile rules', async () => {
+  it('the prompt names every tool (api-core ASK_TOOLS), every unavailable kind and the profile rules', async () => {
     streamParts = turn(...text('ok'));
     await handler(withUser({ query: 'q' }), mockRes());
     const fixed = systemOf()[0]!.content;
-    for (const tool of ['list_plugins', 'inspect_plugin', 'compare_plugin_versions', 'inspect_pipeline_step', 'explain_capability', 'explain_error',
-      'list_compliance_rules', 'my_requests', 'toolchain_releases', 'recent_changes', 'usage_spend']) {
-      expect(fixed).toMatch(new RegExp(`(^|[\\s/])${tool}[: ]`, 'm'));
-    }
+    const unnamed = Object.keys(ASK_TOOLS).filter((tool) => !new RegExp(`(^|[\\s/])${tool}[:, ]`, 'm').test(fixed));
+    expect(unnamed).toEqual([]);
     expect(fixed).toContain('`queries`');
-    for (const kind of ['forbidden', 'plan', 'disabled', 'rate_limited', 'not_found', 'unreachable']) expect(fixed).toContain(`\`${kind}\``);
+    for (const kind of ['forbidden', 'plan', 'disabled', 'rate_limited', 'not_found', 'unreachable', 'error']) expect(fixed).toContain(`\`${kind}\``);
     expect(fixed).toMatch(/Never suggest a feature outside its\s+`features` without saying their plan does not include it/);
     expect(fixed).toMatch(/When a draft needs a permission the\s+user lacks, say so up front/);
     // The existing safety lines stay.
@@ -1097,7 +1096,13 @@ describe('POST /ask-agent/agent/stream — doc citations from every tool that ci
   const frames = (res: any): string[] => res.write.mock.calls.map((c: unknown[]) => String(c[0]));
   const SRC = { id: 'error-handling.md#quota-exceeded', doc: 'error-handling.md', title: 'QUOTA_EXCEEDED', url: 'docs/error-handling#quota-exceeded' };
 
-  it.each(['explain_error', 'explain_capability', 'answer_how_to'])('a %s result\'s sources arrive as the `sources` event', async (tool) => {
+  const citing = Object.entries(ASK_TOOLS).filter(([, spec]) => 'emitsSources' in spec && spec.emitsSources).map(([name]) => name);
+
+  it('the citing tools are the knowledge tools', () => {
+    expect(citing.sort()).toEqual(['answer_how_to', 'explain_capability', 'explain_error']);
+  });
+
+  it.each(citing)('a %s result\'s sources arrive as the `sources` event', async (tool) => {
     streamParts = turn(
       { type: 'tool-call', toolCallId: 'c1', toolName: tool, input: {} },
       { type: 'tool-result', toolCallId: 'c1', toolName: tool, input: {}, output: { found: true, sources: [SRC] } },

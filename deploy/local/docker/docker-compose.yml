@@ -425,8 +425,8 @@ services:
       <<: [*common-env, *server-env, *redis-env, *ai-env, *platform-model-env, *bedrock-credentials-env, *tunables-env]
       SERVICE_NAME: ask-agent
       # The peers Ask's tools read on the caller's token (api/ask-agent
-      # internal-http.ts; test/deploy-contracts ask-agent-reachability holds this
-      # list to the routes the tools really call).
+      # internal-http.ts; test/deploy-contracts ask-agent-reachability fails if a
+      # service the tools really call has no host and port here).
       PIPELINE_SERVICE_HOST: ${PIPELINE_SERVICE_HOST:-pipeline}
       PIPELINE_SERVICE_PORT: ${PIPELINE_SERVICE_PORT:-3000}
       PLUGIN_SERVICE_HOST: ${PLUGIN_SERVICE_HOST:-plugin}

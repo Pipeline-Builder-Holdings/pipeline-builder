@@ -16,10 +16,11 @@
  */
 
 import { platformModelWindow } from '@pipeline-builder/ai-core';
-import { ErrorCode, maskLine } from '@pipeline-builder/api-core';
+import { ErrorCode } from '@pipeline-builder/api-core';
 import { z } from 'zod';
 
 import { DownstreamError, PeerTransportError } from './downstream-error.js';
+import { maskedText } from './secret-redaction.js';
 
 /** Unwrap `sendSuccess`'s `{ data: … }` envelope; tolerate a bare body. */
 export function unwrap<T>(res: unknown): T | undefined {
@@ -171,59 +172,19 @@ export function asArray<T = unknown>(v: unknown): T[] {
 }
 
 /**
- * Run a downstream read that the caller may legitimately lack permission for
- * (a member without `plugins:write` cannot see the build queue) and report the
- * outcome instead of failing the whole tool. The reason is the client's own
- * status-only message — never a downstream body.
- */
-export async function settle<T>(read: () => Promise<T>): Promise<{ ok: true; value: T } | { ok: false; reason: string }> {
-  try {
-    return { ok: true, value: await read() };
-  } catch (err) {
-    return { ok: false, reason: err instanceof Error ? err.message : 'unavailable' };
-  }
-}
-
-/**
- * Why a read gave nothing (rule R2). A closed set, so the model (and the
+ * Why a read gave nothing (rule R2), keyed, with our one-line wording (what the
+ * model relays when it has nothing better). A closed set, so the model (and the
  * `ask_tool_calls_total{kind}` label) can act on it:
  *  - `forbidden`: the caller lacks a permission (`permission` names it when the
  *    peer did);
  *  - `plan`: the org's plan lacks a feature (`feature` names it when known);
  *  - `disabled`: the instance or org switched the capability off;
- *  - `not_found`: no such entity (or not visible to this org);
+ *  - `not_found`: no such entity, gone (410), or not visible to this org;
  *  - `rate_limited`: refused for now — `retryAfterSec` when the peer said;
  *  - `unreachable`: the peer could not be reached or is down (connect, timeout, 502-504);
  *  - `error`: anything else.
  */
-export type UnavailableKind = 'forbidden' | 'not_found' | 'plan' | 'disabled' | 'rate_limited' | 'unreachable' | 'error';
-
-/** Every {@link UnavailableKind}, for the metric's bounded label and the tests. */
-export const UNAVAILABLE_KINDS: readonly UnavailableKind[] = ['forbidden', 'not_found', 'plan', 'disabled', 'rate_limited', 'unreachable', 'error'];
-
-/** A structured read failure. `message` is OUR fixed wording — never a peer's text. */
-export interface Unavailable { kind: UnavailableKind; permission?: string; feature?: string; retryAfterSec?: number; message?: string }
-
-/** ErrorCodes that mean "the plan lacks it", whatever the status. */
-const PLAN_CODES: ReadonlySet<string> = new Set([ErrorCode.VERIFIED_PLAN_REQUIRED]);
-
-/** ErrorCodes that mean "switched off" (instance, org or schedule), whatever the status. */
-const DISABLED_CODES: ReadonlySet<string> = new Set([
-  ErrorCode.AI_DISABLED,
-  ErrorCode.ASK_DISABLED,
-  ErrorCode.ASK_SCHEDULED_OFF,
-  ErrorCode.ORG_AI_DISABLED_BY_PARENT,
-  ErrorCode.PLATFORM_MODEL_SCHEDULED_OFF,
-  ErrorCode.PLUGIN_PUBLISHING_DISABLED,
-  ErrorCode.PLUGIN_REVIEWS_DISABLED,
-  ErrorCode.PLUGIN_REMEDIATION_DISABLED,
-  ErrorCode.PLUGIN_REMEDIATION_MODE_OFF,
-  ErrorCode.PIPELINE_REMEDIATION_OFF,
-  ErrorCode.SUBMISSIONS_DISABLED,
-]);
-
-/** Our one-line wording per kind (what the model relays when it has nothing better). */
-const UNAVAILABLE_MESSAGES: Readonly<Record<UnavailableKind, string>> = {
+const UNAVAILABLE_MESSAGES = {
   forbidden: 'You do not have permission to read this.',
   plan: 'Your organization\'s plan does not include this.',
   disabled: 'This is switched off on this instance or for your organization.',
@@ -231,34 +192,83 @@ const UNAVAILABLE_MESSAGES: Readonly<Record<UnavailableKind, string>> = {
   rate_limited: 'Refused for now by a rate limit or quota. Try again later.',
   unreachable: 'The service that holds this could not be reached right now.',
   error: 'The read failed.',
+} as const satisfies Record<string, string>;
+
+export type UnavailableKind = keyof typeof UNAVAILABLE_MESSAGES;
+
+/** True for an {@link UnavailableKind} (own keys only). */
+export function isUnavailableKind(kind: string): kind is UnavailableKind {
+  return Object.hasOwn(UNAVAILABLE_MESSAGES, kind);
+}
+
+/** A structured read failure. `message` is OUR fixed wording — never a peer's text. */
+export interface Unavailable { kind: UnavailableKind; permission?: string; feature?: string; retryAfterSec?: number; message?: string }
+
+/**
+ * The ErrorCodes whose kind holds whatever the status: the plan lacks it, or
+ * the capability is switched off (instance, org or schedule). Only a code a
+ * peer sends on a code-bearing status (internal-http) can arrive here.
+ */
+const KIND_BY_CODE = {
+  [ErrorCode.VERIFIED_PLAN_REQUIRED]: 'plan',
+  [ErrorCode.AI_DISABLED]: 'disabled',
+  [ErrorCode.ASK_DISABLED]: 'disabled',
+  [ErrorCode.ASK_SCHEDULED_OFF]: 'disabled',
+  [ErrorCode.BILLING_DISABLED]: 'disabled',
+  [ErrorCode.ORG_AI_DISABLED_BY_PARENT]: 'disabled',
+  [ErrorCode.PLATFORM_MODEL_SCHEDULED_OFF]: 'disabled',
+  [ErrorCode.PLUGIN_PUBLISHING_DISABLED]: 'disabled',
+  [ErrorCode.PLUGIN_REVIEWS_DISABLED]: 'disabled',
+  [ErrorCode.PLUGIN_REMEDIATION_DISABLED]: 'disabled',
+  [ErrorCode.PLUGIN_REMEDIATION_MODE_OFF]: 'disabled',
+  [ErrorCode.PIPELINE_REMEDIATION_OFF]: 'disabled',
+} as const satisfies Partial<Record<ErrorCode, UnavailableKind>>;
+
+/** The kind of an uncoded refusal, by status. */
+const KIND_BY_STATUS: Readonly<Record<string, UnavailableKind>> = {
+  401: 'forbidden',
+  403: 'forbidden',
+  404: 'not_found',
+  410: 'not_found',
+  429: 'rate_limited',
+  502: 'unreachable',
+  503: 'unreachable',
+  504: 'unreachable',
 };
+
+/** Node's socket error codes for a peer that could not be reached. */
+const UNREACHABLE_SOCKET_CODES: ReadonlySet<string> = new Set(['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENOTFOUND', 'EAI_AGAIN']);
 
 /** The structured {@link Unavailable} for a failed read. Reads only status, code and allowlisted details. */
 export function unavailableOf(err: unknown): Unavailable {
   const of = (kind: UnavailableKind, extra: Omit<Unavailable, 'kind' | 'message'> = {}): Unavailable => ({ kind, ...extra, message: UNAVAILABLE_MESSAGES[kind] });
   if (err instanceof DownstreamError) {
-    const code = err.code;
     const d = err.details ?? {};
-    if (code && DISABLED_CODES.has(code)) return of('disabled');
-    if ((code && PLAN_CODES.has(code)) || (err.status === 403 && d.feature)) return of('plan', d.feature ? { feature: d.feature } : {});
-    if (err.status === 401 || err.status === 403) return of('forbidden', d.permission ? { permission: d.permission } : {});
-    if (err.status === 404) return of('not_found');
-    if (err.status === 429) return of('rate_limited', d.retryAfterSec !== undefined ? { retryAfterSec: d.retryAfterSec } : {});
-    if (err.status === 502 || err.status === 503 || err.status === 504) return of('unreachable');
-    return of('error');
+    // A plan refusal names its feature: the shared `requireFeature` gate answers
+    // 403 INSUFFICIENT_PERMISSIONS with `details.feature`.
+    const kind = byCode<UnavailableKind>(KIND_BY_CODE, err.code)
+      ?? (err.status === 403 && d.feature ? 'plan' : undefined)
+      ?? byCode(KIND_BY_STATUS, String(err.status))
+      ?? 'error';
+    if (kind === 'plan') return of('plan', d.feature ? { feature: d.feature } : {});
+    if (kind === 'forbidden') return of('forbidden', d.permission ? { permission: d.permission } : {});
+    if (kind === 'rate_limited') return of('rate_limited', d.retryAfterSec !== undefined ? { retryAfterSec: d.retryAfterSec } : {});
+    return of(kind);
   }
   if (err instanceof PeerTransportError) return of(err.kind === 'too_large' ? 'error' : 'unreachable');
   const e = err as { name?: unknown; code?: unknown } | null;
   if (e && typeof e === 'object') {
     if (e.name === 'TimeoutError' || e.name === 'AbortError') return of('unreachable');
-    if (typeof e.code === 'string' && ['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENOTFOUND', 'EAI_AGAIN'].includes(e.code)) return of('unreachable');
+    if (typeof e.code === 'string' && UNREACHABLE_SOCKET_CODES.has(e.code)) return of('unreachable');
   }
   return of('error');
 }
 
 /**
- * Like {@link settle}, but a failure is a STRUCTURED {@link Unavailable} (rule
- * R2) derived from the peer's HTTP status + api-core ErrorCode — never the
+ * Run a downstream read the caller may legitimately be refused (a member
+ * without `plugins:write` cannot see the build queue) and report the outcome
+ * instead of failing the whole tool: a failure is a STRUCTURED {@link Unavailable}
+ * (rule R2) derived from the peer's HTTP status + api-core ErrorCode — never the
  * error's text, which can name a peer's address or path. Never throws, never
  * retries (a 429 is reported with its wait, not sat through).
  */
@@ -278,12 +288,7 @@ export async function settleRead<T>(read: () => Promise<T>): Promise<{ ok: true;
  * Non-strings are serialised; null/undefined → null.
  */
 export function asUntrusted(text: unknown, cap: number): string | null {
-  if (text === null || text === undefined) return null;
-  const raw = typeof text === 'string' ? text : (JSON.stringify(text) ?? String(text));
-  // The same value patterns as secret-redaction's redactTextForModel (api-core
-  // maskLine, every log-masking layer's list), without its fixed 500-char cut.
-  const masked = maskLine(raw);
-  return masked.length > cap ? `${masked.slice(0, cap)} [CUT: ${masked.length - cap} more characters]` : masked;
+  return maskedText(text, cap, (more) => ` [CUT: ${more} more characters]`);
 }
 
 /**

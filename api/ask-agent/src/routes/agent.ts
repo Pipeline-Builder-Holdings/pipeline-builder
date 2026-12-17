@@ -15,6 +15,7 @@ import {
 import type { AITokenUsage, AskTurn, LanguageModelUsage, ResolvedModelSelection } from '@pipeline-builder/ai-core';
 import {
   aiErrorCode,
+  askTool,
   audited,
   clientAbortSignal,
   createLogger,
@@ -157,13 +158,6 @@ const AGENT_SYSTEM = [
   '',
   'Be concise and concrete. This assistant never changes anything: it reads, and it proposes.',
 ].join('\n');
-
-/**
- * The tools whose result carries `sources` — doc citations in the panel's
- * AskSource shape — sent to the panel as a `sources` event (one per call; the
- * panel merges them by chunk id).
- */
-const SOURCE_TOOLS: ReadonlySet<string> = new Set(['answer_how_to', 'explain_capability', 'explain_error']);
 
 /**
  * The agent turn's own deadline: a multi-step turn (several model steps plus
@@ -458,7 +452,8 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
       const tools = buildAgentTools(deps);
       // The per-turn DATA (profile, the tools this caller is not offered, the
       // page the question came from) as its OWN system message after the static
-      // prompt, so the cached prefix stays the same for every caller.
+      // prompt, so the cached prefix (tool definitions, then the static prompt)
+      // is shared by every caller offered the same tools.
       const profileBlock = callerProfileBlock(profile, { hidden: hiddenToolNames(deps), context });
       const sse = initSSEStream(req, res, CoreConstants.SSE_STREAM_TIMEOUT_MS);
       // Abort the model loop when the client disconnects (avoids wasted spend).
@@ -536,12 +531,15 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
               // its legs — came back as a structured Unavailable (rule R2).
               const settled = toolResultOutcome(part.output);
               recordToolCall(part.toolName, settled.outcome, toolStarts.get(part.toolCallId), settled.kind);
-              // Surface doc citations (SOURCE_TOOLS) and reviewable drafts (propose_*)
-              // to the UI; list_pipelines feeds the model but needs no client event.
-              if (SOURCE_TOOLS.has(part.toolName)) {
+              // Surface doc citations (a tool api-core ASK_TOOLS marks
+              // `emitsSources`: one `sources` event per call, in the panel's
+              // AskSource shape, merged there by chunk id) and reviewable drafts
+              // (role `propose`) to the UI; a read feeds the model only.
+              const spec = askTool(part.toolName);
+              if (spec?.emitsSources) {
                 const sources = (part.output as { sources?: unknown })?.sources;
                 if (sources) sse.send({ type: 'sources', data: sources });
-              } else if (part.toolName.startsWith('propose_')) {
+              } else if (spec?.role === 'propose') {
                 const output = part.output as { kind?: string; error?: unknown } | undefined;
                 (output?.error === undefined ? proposalKinds : declinedKinds).push(output?.kind ?? part.toolName.replace('propose_', ''));
                 // Every propose_* tool returns a reviewable draft (pipeline/plugin/template).

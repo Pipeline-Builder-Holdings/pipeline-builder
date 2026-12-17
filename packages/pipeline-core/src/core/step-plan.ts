@@ -10,6 +10,7 @@
 
 import { STEP_BOOTSTRAP_CMD, extractMetadataEnv, wrapCommandsForExemption, wrapCommandsForFailureBehavior, type StepExemptionGate } from './metadata-helpers.js';
 import type { MetaDataType } from './pipeline-types.js';
+import { SECURITY_REPORT_KEY_ENV, SECURITY_REPORT_UPLOAD_ENV } from './security-reports.js';
 
 /** Custom commands and env a pipeline injects around a plugin's own. */
 export interface StepCustomization {
@@ -29,8 +30,32 @@ export interface StepCustomization {
   readonly env?: Record<string, string>;
 }
 
-/** Where a step env variable came from (in merge order; the last one wins). */
-export type EnvSource = 'plugin' | 'metadata' | 'step';
+/**
+ * Where a step env variable came from, in build order (the last one wins):
+ * the plan's layers (`plugin`, `metadata`, `step`), then what the step builder
+ * adds — a Secrets Manager variable (`secret`) and the action env (`build`).
+ */
+export type EnvSource = 'plugin' | 'metadata' | 'step' | 'secret' | 'build';
+
+/**
+ * The action env every built step gets (createCodeBuildStep: CodeBuildStep /
+ * ShellStep `env`, after the plan's env).
+ */
+export const STEP_ACTION_ENV = { PIPELINE_EXECUTION_ID: '#{codepipeline.PipelineExecutionId}' } as const satisfies Record<string, string>;
+
+/**
+ * The plugin secrets the builder injects as Secrets Manager variables: only the
+ * REQUIRED ones (CodeBuild fails a build whose Secrets Manager variable is
+ * missing, so an optional secret is never force-injected).
+ */
+export function requiredStepSecrets<S extends { name: string; required?: boolean }>(plugin: { secrets?: readonly S[] | null }): S[] {
+  return (plugin.secrets ?? []).filter((s) => s.required === true);
+}
+
+/** Whether a step's env opts in to security-report upload (core/security-reports.ts), so the builder injects the upload key. */
+export function stepUploadsReports(env: Record<string, string>): boolean {
+  return env[SECURITY_REPORT_UPLOAD_ENV] === 'true';
+}
 
 /** The env sources of a step, in merge order (lowest priority first). */
 function envLayers(
@@ -74,6 +99,29 @@ export function explainStepEnv(
       }
     }
   }
+  return [...rows.values()];
+}
+
+/**
+ * {@link explainStepEnv} for the BUILT step: the plan's layers, then the
+ * Secrets Manager variables the builder injects (each required secret, then the
+ * report-upload key when the step opts in; `value` is '' — a secret reference,
+ * never a value), then {@link STEP_ACTION_ENV}.
+ */
+export function explainBuiltStepEnv(
+  plugin: { env?: Record<string, string>; secrets?: ReadonlyArray<{ name: string; required?: boolean }> | null },
+  metadata: MetaDataType, customEnv?: Record<string, string>,
+): Array<{ name: string; value: string; setBy: EnvSource[] }> {
+  const rows = new Map(explainStepEnv(plugin, metadata, customEnv).map((r) => [r.name, r]));
+  const planEnv = Object.fromEntries([...rows.values()].map((r) => [r.name, r.value]));
+  const layer = (name: string, source: EnvSource, value: string): void => {
+    const row = rows.get(name);
+    if (row) Object.assign(row, { value, setBy: [...row.setBy, source] });
+    else rows.set(name, { name, value, setBy: [source] });
+  };
+  for (const s of requiredStepSecrets(plugin)) layer(s.name, 'secret', '');
+  if (stepUploadsReports(planEnv)) layer(SECURITY_REPORT_KEY_ENV, 'secret', '');
+  for (const [name, value] of Object.entries(STEP_ACTION_ENV)) layer(name, 'build', value);
   return [...rows.values()];
 }
 

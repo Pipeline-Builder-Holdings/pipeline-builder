@@ -1,6 +1,6 @@
 // GENERATED FROM docs/error-handling.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 9acf6f11d35e4cccb7dcbebe368b8dc57524819534cfe146a1ab4f0c26df108b
+// SOURCE-SHA256: ee3e367a5e75476b8e144862ef733a7893b4f5577620030cca5a800dda768a72
 // SPDX-License-Identifier: Apache-2.0
 import { TriangleAlert } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -369,6 +369,11 @@ export const errorHandlingTopic: HelpTopic = {
               "ASK_DISABLED",
               "503",
               "Ask only (POST /ask-agent, /ask-agent/stream, /ask-agent/agent/stream): the deployment turned Ask off (ASK_AGENT_ENABLED=false), or it has no Platform model (PLATFORM_MODEL_ENABLED is not true) — Ask answers only with the Platform model, never an organization's saved key or one the caller sends. Refused before anything is reserved or charged; nothing brings it back but the operator. Help topics stay available, and the Bedrock proxy is unaffected"
+            ],
+            [
+              "BILLING_DISABLED",
+              "503",
+              "The deployment runs without billing (BILLING_ENABLED=false): every /billing/* route except /billing/config refuses. Not an outage — nothing brings it back but the operator; quotas still answer"
             ],
             [
               "ASK_SCHEDULED_OFF",

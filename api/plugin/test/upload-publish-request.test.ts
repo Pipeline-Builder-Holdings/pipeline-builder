@@ -135,6 +135,7 @@ describe('POST /plugins with publishRequest=true', () => {
     const { res, done } = call({ publishRequest: 'true', visibility: 'public' }, ['plugins:write']);
     await done;
     expect(res.status).toHaveBeenCalledWith(403);
+    expect(res.json.mock.calls[0][0].details).toEqual({ permission: 'plugins:publish', permissions: ['plugins:publish'] });
     expect(mockDeployVersion).not.toHaveBeenCalled();
   });
 

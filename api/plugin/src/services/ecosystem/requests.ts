@@ -56,7 +56,7 @@ import { buildPublisherDraft, discardDraft, removeDraft } from './advisories.js'
 import { ecosystemAudit } from './audit.js';
 import { autoDecide } from './auto-approval.js';
 import { assertListingCategoryLock } from './category-lock.js';
-import { can, EcosystemError, submitterTag, type Caller } from './context.js';
+import { can, EcosystemError, submitterTag, lacking, type Caller } from './context.js';
 import { releaseFreeze } from './decisions.js';
 import {
   applyEdits, effectiveMetadata, LISTING_FIELDS, listingFieldValue, listingUpdateOffer, parseSources, type RequestMetadata,
@@ -495,7 +495,7 @@ async function submitRequest(caller: Caller, body: Record<string, unknown>, reme
     throw new EcosystemError(ErrorCode.VALIDATION_ERROR, `kind must be one of: ${TENANT_REQUEST_KINDS.join(', ')}`);
   }
   const permission = submitPermission(kind);
-  if (!can(caller, permission)) throw new EcosystemError(ErrorCode.INSUFFICIENT_PERMISSIONS, `${kind} requests need ${permission}.`);
+  if (!can(caller, permission)) throw lacking(permission, `${kind} requests need ${permission}.`);
   assertRootOrg(caller);
   assertPublishingOpen(caller);
   const publisher = await ownPublisher(caller);
@@ -591,7 +591,7 @@ export async function withdraw(caller: Caller, id: string) {
     throw new EcosystemError(ErrorCode.INSUFFICIENT_PERMISSIONS, 'This request was opened by the platform; only the system org can decide it.');
   }
   const permission = submitPermission(r.kind);
-  if (!can(caller, permission)) throw new EcosystemError(ErrorCode.INSUFFICIENT_PERMISSIONS, `Withdrawing ${r.kind} requests needs ${permission}.`);
+  if (!can(caller, permission)) throw lacking(permission, `Withdrawing ${r.kind} requests needs ${permission}.`);
   if (!OPEN_STATUSES.includes(r.status)) throw new EcosystemError(ErrorCode.CONFLICT, `This request is ${r.status}.`);
   const done = await requests.transition(r.id, r.status, { status: 'withdrawn', decidedBy: caller.userId, decidedAt: new Date() });
   if (!done) throw new EcosystemError(ErrorCode.CONFLICT, 'The request was decided meanwhile.');

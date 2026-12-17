@@ -14,8 +14,10 @@
  * propagated + the system org's published catalog). The services already pin
  * a tenant caller; a platform superadmin or a system-org operator is NOT pinned
  * by every one of them (`GET /audit` without a pin reads every tenant), so each
- * leg drops any row outside the declared scope, whoever asks — the
- * `inspect_plugin_build` precedent (diagnose.ts), applied per row.
+ * leg whose route does not pin every caller drops any row outside the declared
+ * scope, whoever asks — the `inspect_plugin_build` precedent (diagnose.ts),
+ * applied per row. (The install and publish-request routes pin every caller to
+ * the token's org, so their legs filter nothing by org.)
  *
  * Shaping (R3/R6). Records go through `pickFields` allowlists; text someone else
  * wrote (rule descriptions, request and decision notes, audit details, release
@@ -32,15 +34,15 @@
 import { tool } from '@pipeline-builder/ai-core';
 import type { ToolSet } from '@pipeline-builder/ai-core';
 import { SYSTEM_ORG_ID, SYSTEM_ACTOR_ID } from '@pipeline-builder/api-core';
+import type { AskToolName } from '@pipeline-builder/api-core/ai-catalog';
 import { z } from 'zod';
 
 import type { AgentToolDeps, ToolMeta } from '../tool-deps.js';
 import { ResourceId } from '../tool-deps.js';
 import { asArray, asRecord, asUntrusted, ListFilter, listPage, listQuery, pickFields, settleRead, unwrap } from '../tool-helpers.js';
 import type { Unavailable } from '../tool-helpers.js';
+import { listingRef, MAX_ROWS, quotaHeadroom } from './shapes.js';
 
-/** The most rows any one list here puts in front of the model. */
-const MAX_ROWS = 20;
 /** When a NAMED entity's compliance checks are looked for, how far back (the route has no entity filter). */
 const NAMED_ENTITY_WINDOW = 100;
 /** Character caps for text someone else wrote. */
@@ -83,19 +85,55 @@ function orgIn(allowed: ReadonlyArray<string | undefined>): (orgId: unknown) => 
   return (orgId) => typeof orgId === 'string' && set.has(orgId.toLowerCase());
 }
 
-/** Keys of an audit `details` object that are personal or secret-bearing: dropped before anything is shown. */
-const PII_KEY = /e-?mail|^ip$|ipaddress|^ips$|useragent|user_agent|session|token|password|secret|cookie|phone/i;
+/** How deep into an audit `details` object the scrub walks; anything deeper is elided. */
+const DETAILS_DEPTH = 4;
+
+/** A `details` key's words: `clientIpHash` → client ip hash, `remote_ip` → remote ip. */
+const keyWords = (key: string): string[] => key.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+
+/** A word that makes a `details` key personal or secret-bearing wherever it sits in the key. */
+const PERSONAL_WORDS: ReadonlySet<string> = new Set([
+  'email', 'emails', 'mail', 'ip', 'ips', 'ipv4', 'ipv6', 'phone', 'username', 'useragent',
+  'session', 'sessions', 'cookie', 'cookies', 'token', 'tokens', 'password', 'passwd', 'secret', 'secrets',
+]);
+
+/** Nouns whose value is a PERSON's id when they end a key (`recalledActor`) or precede its `Id` (`newOwnerId`). */
+const PERSON_NOUNS: ReadonlySet<string> = new Set([
+  'user', 'users', 'actor', 'member', 'owner', 'inviter', 'invitee', 'requester', 'approver', 'reviewer', 'moderator', 'account', 'passkey',
+]);
+
+/**
+ * Whether a `details` key holds personal data (rule R3/I3): an address, an IP
+ * (or its hash), a session or secret — or a person's id: `…By` (`requestedBy`,
+ * `firstApprovedBy`), a person noun (`recalledActor`), or its id (`userId`,
+ * `newOwnerId`, `serviceAccountId`).
+ */
+function personalKey(key: string): boolean {
+  const words = keyWords(key);
+  if (words.some((w) => PERSONAL_WORDS.has(w)) || words.join('').includes('useragent')) return true;
+  const last = words.at(-1);
+  if (last === undefined) return false;
+  if (last === 'by' || PERSON_NOUNS.has(last)) return true;
+  return (last === 'id' || last === 'ids') && words.length > 1 && PERSON_NOUNS.has(words.at(-2)!);
+}
+
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 const IPV4 = /\b\d{1,3}(?:\.\d{1,3}){3}\b/g;
+/** An IPv6 address: eight groups, or a `::`-compressed form with at least one group, with an optional zone. */
+const H16 = '[0-9A-Fa-f]{1,4}';
+const IPV6 = new RegExp(
+  `(?<![\\w:.])(?:(?:${H16}:){7}${H16}|${H16}(?::${H16}){0,6}::(?:${H16}(?::${H16}){0,6})?|::${H16}(?::${H16}){0,6})(?:%[\\w.]+)?(?![\\w:])`,
+  'g',
+);
 
-/** `details` without personal keys (recursively), as JSON with any email or IPv4 left in a value replaced. */
+/** `details` without personal keys (at any depth), as JSON with any email, IPv4 or IPv6 left in a value replaced. */
 function scrubDetails(details: unknown): string | null {
   const strip = (v: unknown, depth: number): unknown => {
-    if (depth > 4) return '[…]';
+    if (depth > DETAILS_DEPTH) return '[…]';
     if (Array.isArray(v)) return v.slice(0, MAX_ROWS).map((x) => strip(x, depth + 1));
     if (v && typeof v === 'object') {
       return Object.fromEntries(Object.entries(v as Record<string, unknown>)
-        .filter(([k]) => !PII_KEY.test(k))
+        .filter(([k]) => !personalKey(k))
         .map(([k, x]) => [k, strip(x, depth + 1)]));
     }
     return v;
@@ -103,7 +141,7 @@ function scrubDetails(details: unknown): string | null {
   if (details === undefined || details === null) return null;
   const rec = asRecord(details);
   if (Object.keys(rec).length === 0) return null;
-  return JSON.stringify(strip(rec, 0)).replace(EMAIL, '[email]').replace(IPV4, '[ip]');
+  return JSON.stringify(strip(rec, 0)).replace(EMAIL, '[email]').replace(IPV4, '[ip]').replace(IPV6, '[ip]');
 }
 
 /** A rule's check in one line: `field op value` per condition, joined by the rule's mode. */
@@ -114,66 +152,67 @@ function ruleCheck(r: Record<string, unknown>): string | null {
   return r.field ? one(r) : null;
 }
 
-/** One quota dimension, as check_quota_headroom shapes it. */
-function quotaDimensions(quota: unknown) {
-  const q = asRecord(asRecord(quota).quota ?? quota);
-  const dims = Object.entries(asRecord(q.quotas)).map(([type, v]) => {
-    const s = asRecord(v);
-    return {
-      type,
-      limit: s.limit,
-      used: s.used,
-      remaining: s.remaining,
-      unlimited: s.unlimited === true || s.limit === -1,
-      resetAt: s.resetAt ?? null,
-    };
-  });
-  return {
-    tier: q.tier ?? null,
-    dimensions: dims,
-    atRisk: dims.filter((d) => !d.unlimited && typeof d.remaining === 'number' && typeof d.limit === 'number'
-      && d.limit > 0 && d.remaining <= d.limit * 0.1).map((d) => d.type),
-  };
+/**
+ * A platform audit `targetType` whose id names an ENTITY, not a person: its id
+ * may be shown and the answer links to `link` (rule R3/R6). `filter`: offered as
+ * `recent_changes`' `entity` input; `checked`: the compliance check log also
+ * records it (its `target`).
+ */
+interface AuditTarget { link: (targetId: unknown) => string; filter?: true; checked?: true }
+
+/**
+ * The audit targets an answer may NAME. An id of any other kind is withheld — a
+ * user's, an invitation's, an access key's, a support contact's, and any kind
+ * added later until it is deliberately listed here — and links to the audit page.
+ */
+const AUDIT_TARGETS = {
+  'pipeline': { link: pipelineLink, filter: true, checked: true },
+  'plugin': { link: () => LINKS.plugins, filter: true, checked: true },
+  'plugin-listing': { link: () => LINKS.plugins },
+  'plugin-listing-version': { link: () => LINKS.plugins },
+  'plugin-install': { link: () => LINKS.installs, filter: true },
+  'plugin-publish-request': { link: () => LINKS.publishRequests },
+  'rule': { link: () => LINKS.rules, filter: true },
+  'policy': { link: () => LINKS.policies, filter: true },
+  'exemption': { link: () => LINKS.exemptions, filter: true },
+  'pipeline_template': { link: () => LINKS.templates, filter: true },
+  'organization': { link: () => LINKS.settings, filter: true },
+} as const satisfies Record<string, AuditTarget>;
+
+type AuditTargetType = keyof typeof AUDIT_TARGETS;
+type ChangeEntity = { [K in AuditTargetType]: (typeof AUDIT_TARGETS)[K] extends { filter: true } ? K : never }[AuditTargetType];
+
+/** The entity kinds `recent_changes` filters on. */
+const CHANGE_ENTITIES = (Object.keys(AUDIT_TARGETS) as AuditTargetType[])
+  .filter((t): t is ChangeEntity => 'filter' in AUDIT_TARGETS[t]);
+
+function auditTarget(targetType: unknown): AuditTarget | undefined {
+  return typeof targetType === 'string' && Object.hasOwn(AUDIT_TARGETS, targetType) ? AUDIT_TARGETS[targetType as AuditTargetType] : undefined;
 }
 
-/** The entity kinds `recent_changes` filters on (platform audit `targetType`s). */
-const CHANGE_ENTITIES = ['pipeline', 'plugin', 'plugin-install', 'rule', 'policy', 'exemption', 'pipeline_template', 'organization'] as const;
-type ChangeEntity = typeof CHANGE_ENTITIES[number];
-/** The entities the compliance check log also records (its `target`). */
-const CHECKED_ENTITIES: ReadonlySet<string> = new Set<ChangeEntity>(['pipeline', 'plugin']);
-/** Audit targets whose id is a PERSON's: the id is withheld. */
-const PERSON_TARGETS: ReadonlySet<string> = new Set(['user', 'invitation', 'access-key', 'service-account', 'device-authorization', 'step-up']);
-
-function changeLink(targetType: unknown, targetId: unknown): string {
-  switch (targetType) {
-    case 'pipeline': return pipelineLink(targetId);
-    case 'plugin': case 'plugin-listing': case 'plugin-listing-version': return LINKS.plugins;
-    case 'plugin-install': return LINKS.installs;
-    case 'rule': return LINKS.rules;
-    case 'policy': return LINKS.policies;
-    case 'exemption': return LINKS.exemptions;
-    case 'pipeline_template': return LINKS.templates;
-    case 'organization': return LINKS.settings;
-    default: return LINKS.audit;
-  }
-}
-
-/** Who decides each kind of request, by role (no person is named): the approver while it waits, the decider once decided. */
-const DECIDERS = {
+/** Who decides each kind of request `my_requests` reads — by ROLE, never a person: the approver while it waits, the decider once decided. */
+const REQUEST_DECIDERS = {
   exemption: 'a compliance reviewer in your organization (compliance:write)',
   install: 'a plugin approver in your organization (plugin_installs:manage)',
   publish: 'platform moderation (the system organization)',
-  publishAuto: 'an auto-approval rule',
-  publishWithdrawn: 'your publisher (withdrawn)',
+} as const satisfies Record<string, string>;
+
+type RequestKind = keyof typeof REQUEST_DECIDERS;
+const REQUEST_KINDS = Object.keys(REQUEST_DECIDERS) as RequestKind[];
+
+/** A publish request decided other than by moderation. */
+const PUBLISH_DECIDERS = {
+  auto: 'an auto-approval rule',
+  withdrawn: 'your publisher (withdrawn)',
 } as const;
 
-export const platformReadToolMeta: Record<string, ToolMeta> = {
+export const platformReadToolMeta = {
   list_compliance_rules: { requires: { permission: 'compliance:read', service: 'compliance' }, scope: 'own-and-parent' },
   my_requests: { scope: 'own-org' },
   toolchain_releases: { requires: { permission: 'pipelines:read' }, scope: 'own-org' },
   recent_changes: { requires: { permission: 'audit:read' }, scope: 'own-org' },
   usage_spend: { requires: { permission: 'quotas:read' }, scope: 'own-org' },
-};
+} as const satisfies Partial<Record<AskToolName, ToolMeta>>;
 
 export function platformReadTools(deps: AgentToolDeps): ToolSet {
   const { compliance, plugin, platform, quota, billing, profile } = deps;
@@ -244,10 +283,10 @@ export function platformReadTools(deps: AgentToolDeps): ToolSet {
         + 'role), and the decision note. Use it for "is my exemption approved?", "why was my request rejected?", "what is '
         + 'waiting?". Read-only.',
       inputSchema: z.object({
-        kind: z.enum(['exemption', 'install', 'publish']).optional().describe('Only one kind of request'),
+        kind: z.enum(REQUEST_KINDS).optional().describe('Only one kind of request'),
       }),
       execute: async ({ kind }) => {
-        const want = (k: 'exemption' | 'install' | 'publish') => kind === undefined || kind === k;
+        const want = (k: RequestKind) => kind === undefined || kind === k;
         const [exemptions, installs, publish] = await Promise.all([
           !want('exemption') ? null
             : !profile.complianceEnabled ? { ok: false as const, unavailable: COMPLIANCE_OFF }
@@ -262,57 +301,67 @@ export function platformReadTools(deps: AgentToolDeps): ToolSet {
 
         const out: Record<string, unknown> = {};
         if (exemptions) {
-          out.exemptions = exemptions.ok
-            ? {
-              rows: listPage(exemptions.value, 'exemptions').rows.filter((r) => ownOrg(r.orgId)).slice(0, MAX_ROWS).map((r) => ({
+          if (exemptions.ok) {
+            const page = listPage(exemptions.value, 'exemptions');
+            const rows = page.rows.filter((r) => ownOrg(r.orgId));
+            out.exemptions = {
+              rows: rows.slice(0, MAX_ROWS).map((r) => ({
                 ...pickFields(r, ['id', 'ruleId', 'entityType', 'entityId', 'status', 'expiresAt', 'createdAt', 'updatedAt']),
                 entityName: asUntrusted(r.entityName, NAME_CHARS),
                 reason: asUntrusted(r.reason, NOTE_CHARS),
-                decider: DECIDERS.exemption,
+                decider: REQUEST_DECIDERS.exemption,
                 decisionNote: asUntrusted(r.rejectionReason, NOTE_CHARS),
                 link: LINKS.exemptions,
               })),
+              hasMore: page.hasMore || rows.length > MAX_ROWS,
               link: LINKS.exemptions,
-            }
-            : { unavailable: exemptions.unavailable };
+            };
+          } else {
+            out.exemptions = { unavailable: exemptions.unavailable };
+          }
         }
         if (installs) {
-          out.installs = installs.ok
-            ? {
-              rows: asArray(unwrap<{ installs?: unknown[] }>(installs.value)?.installs).map(asRecord)
-                // Own rows only: an inherited (parent org's) install is not this org's request.
-                .filter((r) => r.inherited !== true && (r.status === 'pending_approval' || r.status === 'denied' || asRecord(r.pendingChange).requestedAt !== undefined))
-                .slice(0, MAX_ROWS)
-                .map((r) => {
-                  const change = r.pendingChange ? asRecord(r.pendingChange) : null;
-                  return {
-                    installId: r.id ?? null,
-                    listing: `${String(r.publisherHandle ?? '')}/${String(r.name ?? '')}`,
-                    request: change ? 'change' : 'install',
-                    status: change ? 'pending' : r.status,
-                    current: pickFields(r, ['versionPolicy', 'pinnedVersion', 'resolvedVersion']),
-                    ...(change
-                      ? { requested: { ...pickFields(change, ['version', 'versionPolicy', 'requestedAt']), note: asUntrusted(change.note, NOTE_CHARS) } }
-                      : { requestedAt: r.createdAt ?? null }),
-                    decidedAt: change ? null : r.decidedAt ?? null,
-                    decider: DECIDERS.install,
-                    link: LINKS.installs,
-                  };
-                }),
+          if (installs.ok) {
+            // Own rows only: an inherited (parent org's) install is not this org's request.
+            const rows = asArray(unwrap<{ installs?: unknown[] }>(installs.value)?.installs).map(asRecord)
+              .filter((r) => r.inherited !== true && (r.status === 'pending_approval' || r.status === 'denied' || asRecord(r.pendingChange).requestedAt !== undefined));
+            out.installs = {
+              rows: rows.slice(0, MAX_ROWS).map((r) => {
+                const change = r.pendingChange ? asRecord(r.pendingChange) : null;
+                return {
+                  installId: r.id ?? null,
+                  listing: listingRef(r),
+                  request: change ? 'change' : 'install',
+                  status: change ? 'pending' : r.status,
+                  current: pickFields(r, ['versionPolicy', 'pinnedVersion', 'resolvedVersion']),
+                  ...(change
+                    ? { requested: { ...pickFields(change, ['version', 'versionPolicy', 'requestedAt']), note: asUntrusted(change.note, NOTE_CHARS) } }
+                    : { requestedAt: r.createdAt ?? null }),
+                  decidedAt: change ? null : r.decidedAt ?? null,
+                  decider: REQUEST_DECIDERS.install,
+                  link: LINKS.installs,
+                };
+              }),
+              // The route answers every install at once (no pages).
+              hasMore: rows.length > MAX_ROWS,
               link: LINKS.installs,
-            }
-            : { unavailable: installs.unavailable };
+            };
+          } else {
+            out.installs = { unavailable: installs.unavailable };
+          }
         }
         if (publish) {
-          const inScope = orgIn([deps.orgId, profile.parentOrgId]);
+          // No org filter: the route pins EVERY caller (a superadmin too) to the
+          // publisher its token's org owns, and every row is that publisher's —
+          // including the ones the platform filed on it (an advisory, a moderation
+          // action: `submittedOrgId` is the system org's, or null).
           out.publishRequests = publish.ok
             ? {
               rows: asArray(unwrap<{ requests?: unknown[] }>(publish.value)?.requests).map(asRecord)
-                .filter((r) => r.submittedOrgId === null || r.submittedOrgId === undefined || inScope(r.submittedOrgId))
                 .slice(0, MAX_ROWS)
                 .map((r) => ({
                   ...pickFields(r, ['id', 'kind', 'status', 'listingName', 'version', 'submittedAt', 'decidedAt', 'executing']),
-                  decider: r.status === 'withdrawn' ? DECIDERS.publishWithdrawn : r.autoRuleId ? DECIDERS.publishAuto : DECIDERS.publish,
+                  decider: r.status === 'withdrawn' ? PUBLISH_DECIDERS.withdrawn : r.autoRuleId ? PUBLISH_DECIDERS.auto : REQUEST_DECIDERS.publish,
                   decisionNote: asUntrusted(r.reason, NOTE_CHARS),
                   executionError: asUntrusted(r.executionError, NOTE_CHARS),
                   link: LINKS.publishRequests,
@@ -397,7 +446,7 @@ export function platformReadTools(deps: AgentToolDeps): ToolSet {
         // `orgId=` pins a platform superadmin, whom `GET /audit` does not pin
         // itself (a tenant caller is pinned by the route and the param is ignored).
         const auditQs = `limit=${MAX_ROWS}${listQuery({ orgId: deps.orgId, targetType: entity, targetId: id })}`;
-        const readChecks = entity === undefined || CHECKED_ENTITIES.has(entity);
+        const readChecks = entity === undefined || 'checked' in AUDIT_TARGETS[entity];
         const [events, checks] = await Promise.all([
           settleRead(async () => platform.get(`/audit?${auditQs}`)),
           !readChecks ? null
@@ -408,14 +457,17 @@ export function platformReadTools(deps: AgentToolDeps): ToolSet {
         let platformEvents: unknown;
         if (events.ok) {
           const body = asRecord(unwrap(events.value));
+          // An event belongs to the org it AFFECTED (the audit chain's own key:
+          // `affectedOrgId`, else the actor's `orgId`) — so a system-org
+          // superadmin's action on another tenant is that tenant's, not theirs.
           const rows = asArray(body.events).map(asRecord)
-            .filter((e) => ownOrg(e.orgId) || ownOrg(e.affectedOrgId));
+            .filter((e) => ownOrg(typeof e.affectedOrgId === 'string' && e.affectedOrgId ? e.affectedOrgId : e.orgId));
           platformEvents = {
             rows: rows.slice(0, MAX_ROWS).map((e) => {
-              const personTarget = PERSON_TARGETS.has(String(e.targetType));
+              const target = auditTarget(e.targetType);
               return {
                 ...pickFields(e, ['action', 'targetType', 'outcome']),
-                ...(personTarget ? {} : pickFields(e, ['targetId'])),
+                ...(target ? pickFields(e, ['targetId']) : {}),
                 at: e.occurredAt ?? e.createdAt ?? null,
                 who: {
                   actor: e.actorId === SYSTEM_ACTOR_ID ? 'system' : 'person',
@@ -423,7 +475,7 @@ export function platformReadTools(deps: AgentToolDeps): ToolSet {
                   impersonated: typeof e.impersonatorId === 'string' && e.impersonatorId.length > 0,
                 },
                 details: asUntrusted(scrubDetails(e.details), DETAILS_CHARS),
-                link: changeLink(e.targetType, e.targetId),
+                link: target ? target.link(e.targetId) : LINKS.audit,
               };
             }),
             hasMore: asRecord(body.pagination).hasMore === true,
@@ -451,7 +503,7 @@ export function platformReadTools(deps: AgentToolDeps): ToolSet {
                     severity: v.severity ?? null,
                     message: asUntrusted(v.message, DESCRIPTION_CHARS),
                   })),
-                  link: r.target === 'pipeline' ? pipelineLink(r.entityId) : LINKS.plugins,
+                  link: auditTarget(r.target)?.link(r.entityId) ?? LINKS.audit,
                 };
               }),
               hasMore: page.hasMore || rows.length > MAX_ROWS,
@@ -502,9 +554,9 @@ export function platformReadTools(deps: AgentToolDeps): ToolSet {
         }
         return {
           billing: billingOut,
-          quotas: quotas.ok ? { ...quotaDimensions(unwrap(quotas.value)), link: LINKS.quotas } : { unavailable: quotas.unavailable },
+          quotas: quotas.ok ? { ...quotaHeadroom(unwrap(quotas.value)), link: LINKS.quotas } : { unavailable: quotas.unavailable },
         };
       },
     }),
-  };
+  } satisfies Record<keyof typeof platformReadToolMeta, unknown>;
 }

@@ -7,6 +7,7 @@
 
 import {
   AppError,
+  DENIALS,
   ErrorCode,
   getStatusForErrorCode,
   hasPermission,
@@ -23,6 +24,15 @@ export class EcosystemError extends AppError {
     super(getStatusForErrorCode(code), code, message, details);
     this.name = 'EcosystemError';
   }
+}
+
+/**
+ * The refusal for a permission the caller lacks: 403 INSUFFICIENT_PERMISSIONS
+ * whose `details` name it in api-core's shared {@link DENIALS} shape (plus any
+ * `extra`), as the route gates do.
+ */
+export function lacking(permission: Permission, message: string, extra: Record<string, unknown> = {}): EcosystemError {
+  return new EcosystemError(ErrorCode.INSUFFICIENT_PERMISSIONS, message, { ...DENIALS.permission.details([permission]), ...extra });
 }
 
 /** The acting principal, captured from a request (or snapshotted into a build job). */

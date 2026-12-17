@@ -26,9 +26,9 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { jest, describe, it, expect } from '@jest/globals';
-import { ALL_FEATURE_FLAGS, isValidPermission } from '@pipeline-builder/api-core';
+import { ALL_FEATURE_FLAGS, ASK_TOOLS, askTool, isValidPermission } from '@pipeline-builder/api-core';
 
-import { aiCoreWithIdentityTool, harnessDeps, recordingClients, routeMatches, sampleInputs, type Answer, type RecordedCall, type Route, type ToolEntry } from './helpers/tool-harness.js';
+import { aiCoreWithIdentityTool, CANARY, harnessDeps, recordingClients, routeMatches, sampleInputs, SECRET, universalReply, type Answer, type RecordedCall, type Route, type ToolEntry } from './helpers/tool-harness.js';
 
 jest.unstable_mockModule('@pipeline-builder/ai-core', aiCoreWithIdentityTool);
 
@@ -76,7 +76,6 @@ const NON_WRITING_POSTS: Readonly<Record<string, string>> = {
 type Check = 'description' | 'calls' | 'throws' | 'unavailable' | 'passthrough' | 'secret' | 'size';
 
 /** Pre-rule tools excused from a check, with why. Never a new tool (see the last test). */
-const THROWS = 'pre-rule: a refused read throws; withSafeFailures hands the model one fixed sentence and the bounded code, never the error text';
 const DRAFT_SIZE = 'pre-rule: a draft is returned whole so the card can render and apply it; the 32k model-result cap is its backstop';
 const DRAFT_SECRET = 'pre-rule: a draft is the generator\'s own output, shown whole on the card; its secrets are placeholdered by key (redactForModel), '
   + 'and masking its free text would have the model re-propose masked text';
@@ -86,20 +85,10 @@ const EXCEPTIONS: Readonly<Record<Check, Readonly<Record<string, string>>>> = {
     propose_org_settings: 'pre-rule: enumerates the proposable settings and every refused security setting, which the model must see',
   },
   calls: {
-    diagnose_notifications: 'pre-rule: four independent settings legs plus the email switch, read in parallel',
     inspect_dora_drivers: 'pre-rule: DORA, its trend, the failure legs and build health, read in parallel',
     propose_pipeline: 'pre-rule: the delegated generation, then its compliance dry-run, the validator and the identity read',
   },
-  throws: {
-    list_pipelines: THROWS,
-    list_templates: THROWS,
-    inspect_pipeline: THROWS,
-    propose_pipeline: THROWS,
-    propose_pipeline_from_repo: THROWS,
-    propose_plugin: THROWS,
-    propose_plugin_from_repo: THROWS,
-    propose_pipeline_from_template: THROWS,
-  },
+  throws: {},
   unavailable: {},
   passthrough: {
     inspect_pipeline: 'pre-rule: returns the whole pipeline document by design — the edit tools diff against it and restore placeholdered secrets from it',
@@ -120,54 +109,6 @@ const EXCEPTIONS: Readonly<Record<Check, Readonly<Record<string, string>>>> = {
     propose_pipeline_from_template: DRAFT_SIZE,
   },
 };
-
-/** A code-built secret: env value by a secret-named key, and inline in free text. */
-const SECRET = `s3cr3t${'x'.repeat(24)}`;
-/** A value only a passed-through record could carry into the result. */
-const CANARY = 'canary-value-q9';
-const CANARY_FIELDS = ['sourceKey', 'sourceSha256', 'readmeHtml', 'email', 'ipAddress', 'userAgent', 'sessionId', 'passwordHash'];
-/** Keys a list route nests its rows under, so one universal reply feeds every list read. */
-const LIST_KEYS = [
-  'rules', 'plugins', 'pipelines', 'templates', 'executions', 'stages', 'actions', 'jobs', 'installs', 'destinations', 'requests',
-  'exemptions', 'events', 'entries', 'items', 'releases', 'versions', 'results', 'rows', 'groups', 'categories', 'violations',
-  'changeRequests', 'publishRequests', 'publications', 'eligible', 'audit', 'logs', 'usage',
-];
-
-/** One row in every shape a tool might read, with secrets and canaries planted. */
-function row(i: number, textChars: number): Record<string, unknown> {
-  const text = `see password=${SECRET} ${'t'.repeat(textChars)}`;
-  return {
-    id: `r${i}`,
-    name: `row-${i}`,
-    pipelineName: `row-${i}`,
-    pluginName: `row-${i}`,
-    version: '1.0.0',
-    orgId: 'org-1',
-    organizationId: 'org-1',
-    description: text,
-    message: text,
-    note: text,
-    notes: text,
-    reason: text,
-    decisionNote: text,
-    error: text,
-    details: { info: text, token: SECRET },
-    changelog: text,
-    releaseNotes: text,
-    commands: [`echo ${text}`],
-    installCommands: [],
-    dockerfile: `ENV API_TOKEN=${SECRET}`,
-    env: { API_TOKEN: SECRET, PLAIN: 'v' },
-    props: { env: { DB_PASSWORD: SECRET } },
-    ...Object.fromEntries(CANARY_FIELDS.map((f) => [f, CANARY])),
-  };
-}
-
-/** A reply every read can parse: a row at the top, and `n` rows under every list key. */
-function universalReply(n: number, textChars: number): unknown {
-  const rows = Array.from({ length: n }, (_, i) => row(i, textChars));
-  return { data: { ...row(0, textChars), ...Object.fromEntries(LIST_KEYS.map((k) => [k, rows])), pagination: { hasMore: false } } };
-}
 
 interface Run { name: string; input: unknown; calls: RecordedCall[]; output?: unknown; modelText?: string; threw?: unknown }
 
@@ -208,6 +149,35 @@ const FAILURES: Array<[string, () => unknown]> = [
 ];
 const failed = await Promise.all(FAILURES.map(async ([label, make]) => [label, await runAll(async () => { throw make(); })] as const));
 
+/**
+ * The tools that break each check, IGNORING the exceptions (`tool: what`). A
+ * check passes when every violator is excused; an exception is stale when its
+ * tool no longer violates (the last describe holds both).
+ */
+const VIOLATIONS: Readonly<Record<Check, () => Array<[string, string]>>> = {
+  description: () => {
+    const tools = buildAgentTools(harnessDeps(recordingClients([], () => async () => ({}))) as never) as unknown as Record<string, ToolEntry>;
+    return Object.entries(tools).filter(([, t]) => t.description.length > 600).map(([n, t]) => [n, `${t.description.length} characters`]);
+  },
+  calls: () => ok.filter((r) => r.calls.length > 3).map((r) => [r.name, `${r.calls.length} calls`]),
+  size: () => big.filter((r) => !r.threw)
+    .map((r) => [r.name, (JSON.stringify(r.output ?? null) ?? '').length] as const)
+    .filter(([, n]) => n > MODEL_RESULT_MAX_CHARS)
+    .map(([n, len]) => [n, `${len} characters`]),
+  throws: () => failed.flatMap(([label, runs]) => runs.filter((r) => r.threw).map((r): [string, string] => [r.name, `${label}: ${(r.threw as Error).message}`])),
+  unavailable: () => failed.flatMap(([label, runs]) => runs
+    .filter((r) => !r.threw && r.calls.some((c) => c.method === 'GET'))
+    .filter((r) => toolResultOutcome(r.output).outcome === 'ok')
+    .map((r): [string, string] => [r.name, `${label}: read nothing and said nothing`])),
+  // Every canary field carries CANARY, so its value is the tell (a key name like
+  // `email` can legitimately label something else, e.g. the email switch).
+  passthrough: () => ok.filter((r) => !r.threw && JSON.stringify(r.output ?? null).includes(CANARY)).map((r) => [r.name, 'a canary value']),
+  secret: () => [...ok, ...big].filter((r) => !r.threw && r.modelText?.includes(SECRET)).map((r) => [r.name, 'the code-built secret']),
+};
+
+/** `check`'s violators no exception excuses, one line per tool. */
+const unexcused = (check: Check): string[] => [...new Set(VIOLATIONS[check]().filter(([n]) => !excused(check, n)).map(([n, what]) => `${n}: ${what}`))];
+
 describe('every tool is declared (R5)', () => {
   const all = names(ok);
 
@@ -227,16 +197,18 @@ describe('every tool is declared (R5)', () => {
     }
   });
 
+  it('api-core ASK_TOOLS (the panel\'s and the metrics\' list) names exactly the tools built', () => {
+    expect(Object.keys(ASK_TOOLS).sort()).toEqual(all);
+  });
+
   it('every description fits in 600 characters', () => {
-    const tools = buildAgentTools(harnessDeps(recordingClients([], () => async () => ({}))) as never) as unknown as Record<string, ToolEntry>;
-    const long = Object.entries(tools).filter(([n, t]) => t.description.length > 600 && !excused('description', n)).map(([n, t]) => `${n}: ${t.description.length}`);
-    expect(long).toEqual([]);
+    expect(unexcused('description')).toEqual([]);
   });
 
   it('a read tool\'s declared permission/feature is what EVERY route it calls requires (route tables)', () => {
     const problems: string[] = [];
     for (const name of all) {
-      if (name.startsWith('propose_')) continue; // drafts are offered without the apply permission, by design
+      if (askTool(name)?.role === 'propose') continue; // drafts are offered without the apply permission, by design
       const calls = ok.filter((r) => r.name === name).flatMap((r) => r.calls);
       if (calls.length === 0) continue;
       const routes = calls.map(routeOf).filter((r): r is Route => r !== undefined);
@@ -269,49 +241,31 @@ describe('every tool only reads, within budget (R1, R4)', () => {
   });
 
   it('makes at most 3 forwarded calls per run', () => {
-    const over = ok.filter((r) => r.calls.length > 3 && !excused('calls', r.name)).map((r) => `${r.name}: ${r.calls.length}`);
-    expect([...new Set(over)]).toEqual([]);
+    expect(unexcused('calls')).toEqual([]);
   });
 
   it('caps its own result: under the model-result cap with 400-row, 4000-char fixtures', () => {
-    const over = big.filter((r) => !r.threw && !excused('size', r.name))
-      .map((r) => [r.name, (JSON.stringify(r.output ?? null) ?? '').length] as const)
-      .filter(([, n]) => n > MODEL_RESULT_MAX_CHARS)
-      .map(([n, len]) => `${n}: ${len}`);
-    expect([...new Set(over)]).toEqual([]);
+    expect(unexcused('size')).toEqual([]);
   });
 });
 
 describe('every tool fails as data, never as a throw (R2)', () => {
-  it.each(FAILURES.map(([label]) => label))('a client refusing with %s: no throw', (label) => {
-    const runs = failed.find(([l]) => l === label)![1];
-    const threw = runs.filter((r) => r.threw && !excused('throws', r.name)).map((r) => `${r.name}: ${(r.threw as Error).message}`);
-    expect([...new Set(threw)]).toEqual([]);
+  it('a client refusing (403/404/429/500/unreachable): no throw', () => {
+    expect(unexcused('throws')).toEqual([]);
   });
 
-  it.each(FAILURES.map(([label]) => label))('a client refusing with %s: a tool that read something says so — `unavailable`, or a declined draft', (label) => {
-    const runs = failed.find(([l]) => l === label)![1];
-    const silent = runs
-      .filter((r) => !r.threw && r.calls.some((c) => c.method === 'GET') && !excused('unavailable', r.name))
-      .filter((r) => toolResultOutcome(r.output).outcome === 'ok')
-      .map((r) => r.name);
-    expect([...new Set(silent)]).toEqual([]);
+  it('a client refusing: a tool that read something says so — `unavailable`, or a declined draft', () => {
+    expect(unexcused('unavailable')).toEqual([]);
   });
 });
 
 describe('every tool shapes what it returns (R3)', () => {
   it('never passes a record through: no canary field\'s value in the result', () => {
-    const leaked = ok.filter((r) => !r.threw && !excused('passthrough', r.name)).filter((r) => {
-      // Every canary field carries CANARY, so its value is the tell (a key name
-      // like `email` can legitimately label something else, e.g. the email switch).
-      return JSON.stringify(r.output ?? null).includes(CANARY);
-    }).map((r) => r.name);
-    expect([...new Set(leaked)]).toEqual([]);
+    expect(unexcused('passthrough')).toEqual([]);
   });
 
   it('the model\'s copy never carries the code-built secret', () => {
-    const leaked = [...ok, ...big].filter((r) => !r.threw && !excused('secret', r.name) && r.modelText?.includes(SECRET)).map((r) => r.name);
-    expect([...new Set(leaked)]).toEqual([]);
+    expect(unexcused('secret')).toEqual([]);
   });
 });
 
@@ -323,5 +277,13 @@ describe('the exceptions', () => {
         expect([check, name, PRE_RULE_TOOLS.has(name), all.has(name), reason.length > 10]).toEqual([check, name, true, true, true]);
       }
     }
+  });
+
+  it('none is stale: each excuses a tool that really breaks its check (a fixed tool loses its exception)', () => {
+    const stale = (Object.keys(EXCEPTIONS) as Check[]).flatMap((check) => {
+      const violators = new Set(VIOLATIONS[check]().map(([n]) => n));
+      return Object.keys(EXCEPTIONS[check]).filter((name) => !violators.has(name)).map((name) => `${check}: ${name}`);
+    });
+    expect(stale).toEqual([]);
   });
 });

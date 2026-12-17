@@ -89,7 +89,11 @@ export const GENERATION_TIMEOUT_MS = Math.max(HTTP_TIMEOUT_MS, AI_REQUEST_TIMEOU
  */
 const MAX_RESPONSE_BYTES = config.http.maxResponseBytes;
 
-/** The statuses whose ErrorCode a tool may act on (never the body's text). */
+/**
+ * The statuses whose ErrorCode a tool may act on (never the body's text). Not a
+ * 404: a peer that hides a switched-off surface answers a plain 404 on purpose
+ * (`SUBMISSIONS_DISABLED`), which reads as not found.
+ */
 const CODE_BEARING_STATUSES: ReadonlySet<number> = new Set([400, 403, 409, 429, 502, 503]);
 
 /** The peer's `code` from an error body, when it is a plain upper-snake identifier. */
@@ -131,8 +135,8 @@ const FEATURE_FLAG_SET: ReadonlySet<string> = new Set(ALL_FEATURE_FLAGS);
 
 /**
  * What a 403 is missing: the PERMISSION or plan FEATURE the shared api-core
- * gates name in their structured `details` (`denyPermission`:
- * `{ permission, permissions }`; `requireFeature`: `{ feature }`). Kept only
+ * gates name in their structured `details` (api-core `DENIALS`: `permission` →
+ * `{ permission, permissions }`; `feature` → `{ feature }`). Kept only
  * when it is a member of the closed set — a real `Permission`, a real
  * `FeatureFlag` — never the message text. Undefined otherwise.
  */
@@ -231,8 +235,8 @@ function makeClient(host: string, port: number, authHeader: string, onBehalf?: O
       // Status only — never the downstream body. The error text reaches the
       // model as a tool result (and can surface to the user); an internal
       // service's error body can carry stack traces, SQL, internal ids or
-      // another request's details. Only the `code` of a 400, 409, 429, 502 or 503 is
-      // read (a plain identifier), so a tool can say WHICH limit refused it (see
+      // another request's details. Only the `code` of a CODE_BEARING_STATUSES
+      // answer is read (a plain identifier), so a tool can say WHICH limit refused it (see
       // `quotaRefusalMessage`), that the model's answer was unusable
       // (`AI_OUTPUT_INVALID`), that a repository couldn't be read
       // (`REPOSITORY_NOT_ACCESSIBLE`), or that the Platform model is scheduled off

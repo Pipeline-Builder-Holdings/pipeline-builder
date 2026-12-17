@@ -46,7 +46,7 @@ import {
 } from '@pipeline-builder/pipeline-data';
 
 import { ecosystemAudit } from './audit.js';
-import { can, EcosystemError, type Caller } from './context.js';
+import { can, EcosystemError, lacking, type Caller } from './context.js';
 import { orgApprovers } from './install-notify.js';
 import { installRows, listingSource, ownPluginsNamed, parentShadowedNames, policyRows } from './installs-store.js';
 import { catalogEntry, installView, isStable, needsApproval, NO_STATS, statsFor } from './installs-views.js';
@@ -277,7 +277,7 @@ export async function shadowing(caller: Caller) {
 const NAME_RE = /^[a-z0-9][a-z0-9._-]*$/;
 
 function need(caller: Caller, permission: Permission): void {
-  if (!can(caller, permission)) throw new EcosystemError(ErrorCode.INSUFFICIENT_PERMISSIONS, `This needs ${permission}.`);
+  if (!can(caller, permission)) throw lacking(permission, `This needs ${permission}.`);
 }
 
 function parsePolicy(v: unknown, fallback: InstallVersionPolicy): InstallVersionPolicy {
@@ -453,7 +453,7 @@ export async function updateInstall(caller: Caller, id: string, body: Record<str
   const row = await ownRow(caller, id);
   const plan = await planInstallChange(caller, row, body);
   if (plan.gated && !can(caller, 'plugin_installs:manage')) {
-    throw new EcosystemError(ErrorCode.INSUFFICIENT_PERMISSIONS,
+    throw lacking('plugin_installs:manage',
       `Moving ${plan.ref} across a major or breaking version needs an approver (plugin_installs:manage) in your organization; request the change instead.`,
       { requestable: true });
   }

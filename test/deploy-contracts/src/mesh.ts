@@ -11,8 +11,9 @@
  * first, then "some ALLOW matches" whenever an ALLOW selects the workload — on
  * the request the caller really sends (its SPIFFE principal, the method, the
  * path with each `:param` filled in, the Service's targetPort), at the WORKLOAD
- * layer (ztunnel, `selector` policies) and, for a waypoint-attached Service, at
- * the WAYPOINT layer (`targetRefs` policies) plus the waypoint's own hop.
+ * layer (ztunnel, `selector` policies, judged at L4 only as ztunnel does) and,
+ * for a waypoint-attached Service, at the WAYPOINT layer (`targetRefs` policies)
+ * plus the waypoint's own hop.
  */
 
 import { readdirSync } from 'fs';
@@ -53,7 +54,14 @@ export const anyMatch = (patterns: string[], value: string): boolean => patterns
 export interface MeshRequest { principal: string; namespace: string; method: string; path: string; port: string }
 
 const SOURCE_KEYS = new Set(['principals', 'notPrincipals', 'namespaces', 'notNamespaces']);
-const OPERATION_KEYS = new Set(['ports', 'notPorts', 'methods', 'notMethods', 'paths', 'notPaths']);
+const L4_OPERATION_KEYS = new Set(['ports', 'notPorts']);
+const L7_OPERATION_KEYS = new Set(['methods', 'notMethods', 'paths', 'notPaths']);
+
+/**
+ * Where a policy is enforced: `workload` = ztunnel (a `selector` policy), which
+ * sees no HTTP; `waypoint` = the waypoint's Envoy (a `targetRefs` policy).
+ */
+export type MeshLayer = 'workload' | 'waypoint';
 
 function sourceMatches(src: Doc, req: MeshRequest): boolean {
   const unknown = Object.keys(src).filter((k) => !SOURCE_KEYS.has(k));
@@ -66,7 +74,7 @@ function sourceMatches(src: Doc, req: MeshRequest): boolean {
 }
 
 function operationMatches(op: Doc, req: MeshRequest): boolean {
-  const unknown = Object.keys(op).filter((k) => !OPERATION_KEYS.has(k));
+  const unknown = Object.keys(op).filter((k) => !L4_OPERATION_KEYS.has(k) && !L7_OPERATION_KEYS.has(k));
   if (unknown.length) throw new Error(`unsupported AuthorizationPolicy operation field(s): ${unknown.join(', ')}`);
   const ports = (v: unknown[]): string[] => v.map(String);
   if (op.ports && !ports(op.ports).includes(req.port)) return false;
@@ -78,21 +86,42 @@ function operationMatches(op: Doc, req: MeshRequest): boolean {
   return true;
 }
 
-function ruleMatches(rule: Doc, req: MeshRequest): boolean {
+const hasL7 = (op: Doc): boolean => Object.keys(op).some((k) => L7_OPERATION_KEYS.has(k));
+
+/**
+ * One `to` entry as ztunnel enforces it (istio.io, ambient "Layer 4
+ * authorization policy"): ztunnel cannot see HTTP, so it SKIPS an ALLOW rule
+ * naming any method or path (null = the rule never matches), skips a DENY entry
+ * that is L7 only, and enforces only the L4 half of a DENY entry mixing both
+ * (a broader deny than written).
+ */
+function atWorkload(op: Doc, action: 'ALLOW' | 'DENY'): Doc | null {
+  if (!hasL7(op)) return op;
+  if (action === 'ALLOW') return null;
+  const l4 = Object.fromEntries(Object.entries(op).filter(([k]) => !L7_OPERATION_KEYS.has(k)));
+  return Object.keys(l4).length ? l4 : null;
+}
+
+function ruleMatches(rule: Doc, req: MeshRequest, action: 'ALLOW' | 'DENY', layer: MeshLayer): boolean {
   if (rule.when) throw new Error('unsupported AuthorizationPolicy `when` condition');
   const fromOk = !rule.from || (rule.from as Doc[]).some((f) => sourceMatches(f.source ?? {}, req));
-  const toOk = !rule.to || (rule.to as Doc[]).some((t) => operationMatches(t.operation ?? {}, req));
-  return fromOk && toOk;
+  if (!rule.to) return fromOk;
+  const ops = (rule.to as Doc[]).map((t) => (layer === 'workload' ? atWorkload(t.operation ?? {}, action) : t.operation ?? {}));
+  if (action === 'ALLOW' && ops.some((op) => op === null)) return false;
+  return fromOk && ops.some((op) => op !== null && operationMatches(op, req));
 }
 
 /** Istio's verdict for one request against the policies of one enforcement point. */
-export function evaluate(policies: Doc[], req: MeshRequest): { allowed: boolean; why: string } {
-  for (const p of policies.filter((x) => x.spec?.action === 'DENY')) {
-    if ((p.spec.rules ?? []).some((r: Doc) => ruleMatches(r, req))) return { allowed: false, why: `DENY ${p.metadata.name}` };
-  }
-  const allows = policies.filter((x) => (x.spec?.action ?? 'ALLOW') === 'ALLOW');
+export function evaluate(policies: Doc[], req: MeshRequest, layer: MeshLayer): { allowed: boolean; why: string } {
+  const actionOf = (p: Doc): string => p.spec?.action ?? 'ALLOW';
+  const unmodelled = policies.filter((p) => !['ALLOW', 'DENY', 'AUDIT'].includes(actionOf(p)));
+  if (unmodelled.length) throw new Error(`unsupported AuthorizationPolicy action: ${unmodelled.map((p) => `${p.metadata.name} ${actionOf(p)}`).join(', ')}`);
+  const matches = (p: Doc, action: 'ALLOW' | 'DENY'): boolean => (p.spec.rules ?? []).some((r: Doc) => ruleMatches(r, req, action, layer));
+  const deny = policies.find((p) => actionOf(p) === 'DENY' && matches(p, 'DENY'));
+  if (deny) return { allowed: false, why: `DENY ${deny.metadata.name}` };
+  const allows = policies.filter((p) => actionOf(p) === 'ALLOW');
   if (allows.length === 0) return { allowed: true, why: 'no ALLOW selects it' };
-  const hit = allows.find((p) => (p.spec.rules ?? []).some((r: Doc) => ruleMatches(r, req)));
+  const hit = allows.find((p) => matches(p, 'ALLOW'));
   return hit
     ? { allowed: true, why: `ALLOW ${hit.metadata.name}` }
     : { allowed: false, why: `no ALLOW admits it (${allows.map((p) => p.metadata.name).join(', ')})` };
@@ -159,15 +188,48 @@ export function meshGaps(topo: Topology, contract: MeshCall, caller: string, noC
   const gaps: string[] = [];
 
   const workload = workloadPolicies(topo, contract.service);
-  const direct = evaluate(workload, { ...base, principal: principalOf(sa) });
+  const direct = evaluate(workload, { ...base, principal: principalOf(sa) }, 'workload');
   if (!direct.allowed) gaps.push(`${where}: workload layer refuses sa/${sa} — ${direct.why}`);
 
   const waypoint = svc.metadata.labels?.[WAYPOINT_LABEL] as string | undefined;
   if (waypoint) {
-    const wp = evaluate(waypointPolicies(topo, contract.service), { ...base, principal: principalOf(sa) });
+    const wp = evaluate(waypointPolicies(topo, contract.service), { ...base, principal: principalOf(sa) }, 'waypoint');
     if (!wp.allowed) gaps.push(`${where}: waypoint refuses sa/${sa} — ${wp.why}`);
-    const hop = evaluate(workload, { ...base, principal: principalOf(waypoint) });
+    const hop = evaluate(workload, { ...base, principal: principalOf(waypoint) }, 'workload');
     if (!hop.allowed) gaps.push(`${where}: workload layer refuses the waypoint sa/${waypoint} — ${hop.why}`);
   }
   return gaps;
+}
+
+// -- the NetworkPolicy layer -------------------------------------------------
+
+/** k8s LabelSelector semantics (matchLabels AND matchExpressions); no selector selects all. */
+export function selects(selector: Doc | undefined, labels: Record<string, string>): boolean {
+  if (!selector) return true;
+  for (const [k, v] of Object.entries(selector.matchLabels ?? {})) if (labels[k] !== v) return false;
+  for (const e of (selector.matchExpressions ?? []) as Doc[]) {
+    const has = Object.hasOwn(labels, e.key);
+    if (e.operator === 'In' && !(has && e.values.includes(labels[e.key]))) return false;
+    if (e.operator === 'NotIn' && has && e.values.includes(labels[e.key])) return false;
+    if (e.operator === 'Exists' && !has) return false;
+    if (e.operator === 'DoesNotExist' && has) return false;
+  }
+  return true;
+}
+
+/**
+ * Does some Ingress NetworkPolicy selecting `dst` admit a same-namespace pod
+ * labelled `src` on `port`? The real-port mirror of the mesh: meshed traffic
+ * rides HBONE (:15008, allow-ambient-hbone), so this is what still holds when a
+ * Service leaves the mesh.
+ */
+export function netpolAdmits(docs: Doc[], dst: Record<string, string>, src: Record<string, string>, port: number): boolean {
+  return docs.filter((d) => d.kind === 'NetworkPolicy').some((np) =>
+    (np.spec.policyTypes ?? ['Ingress']).includes('Ingress')
+    && selects(np.spec.podSelector, dst)
+    && ((np.spec.ingress ?? []) as Doc[]).some((r) => {
+      const fromOk = !r.from || (r.from as Doc[]).some((f) => f.podSelector && !f.namespaceSelector && selects(f.podSelector, src));
+      const portOk = !r.ports || (r.ports as Doc[]).some((p) => Number(p.port) === port);
+      return fromOk && portOk;
+    }));
 }

@@ -61,7 +61,6 @@ jest.unstable_mockModule('../src/core/network.js', () => ({
 
 const { merge, replaceNonAlphanumeric, extractMetadataEnv } = await import('../src/core/metadata-helpers.js');
 const { createCodeBuildStep, resolvePluginImage, getComputeType } = await import('../src/core/pipeline-helpers.js');
-const { stepOutputDirectory } = await import('../src/core/step-plan.js');
 
 describe('merge', () => {
   it('should merge multiple metadata objects', () => {
@@ -623,22 +622,6 @@ describe('resolvePluginImage — guard rails', () => {
 
   it('skips without an orgId (the Basic-auth secret is per org)', () => {
     expect(resolvePluginImage(scope, base, undefined)).toBeUndefined();
-  });
-});
-
-describe('stepOutputDirectory — the CodeBuild artifact base-directory', () => {
-  it('turns a glob into the workspace root', () => {
-    expect(stepOutputDirectory('**/*')).toBe('.');
-    expect(stepOutputDirectory('build/*')).toBe('.');
-    expect(stepOutputDirectory('out?')).toBe('.');
-  });
-
-  it('keeps a plain directory and passes "no directory" through', () => {
-    expect(stepOutputDirectory('trivy-reports')).toBe('trivy-reports');
-    expect(stepOutputDirectory('.')).toBe('.');
-    expect(stepOutputDirectory(null)).toBeUndefined();
-    expect(stepOutputDirectory(undefined)).toBeUndefined();
-    expect(stepOutputDirectory('')).toBeUndefined();
   });
 });
 

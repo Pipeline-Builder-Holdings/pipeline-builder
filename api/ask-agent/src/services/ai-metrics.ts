@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { AITokenUsage } from '@pipeline-builder/ai-core';
-import type { AskFeedbackReason } from '@pipeline-builder/api-core';
+import { isAskToolName, type AskFeedbackReason } from '@pipeline-builder/api-core';
 import { aiRequestCode, incCounter, observe, recordAiRequest, recordAiRequestTokens } from '@pipeline-builder/api-server';
 
 import type { AskFeedbackRating } from '../request-schema.js';
-import { UNAVAILABLE_KINDS, type UnavailableKind } from './tool-helpers.js';
+import { isUnavailableKind, type UnavailableKind } from './tool-helpers.js';
 
 /**
  * Who served a turn, as the metrics label it. `provider`/`model` are the RESOLVED
@@ -132,32 +132,31 @@ export function recordRetrieval(route: string, hits: number): void {
  */
 export type ToolCallOutcome = 'ok' | 'declined' | 'unavailable' | 'error';
 
-const KINDS: ReadonlySet<string> = new Set(UNAVAILABLE_KINDS);
-
-/** A bounded `kind`: one of {@link UNAVAILABLE_KINDS}, else `error`. */
-const boundedKind = (kind: unknown): UnavailableKind => (typeof kind === 'string' && KINDS.has(kind) ? kind as UnavailableKind : 'error');
+/** A bounded `kind`: an {@link UnavailableKind}, else `error`. */
+const boundedKind = (kind: unknown): UnavailableKind => (typeof kind === 'string' && isUnavailableKind(kind) ? kind : 'error');
 
 /**
  * One agent tool call settled (`ask_tool_calls_total{tool,outcome,kind}`), and
  * how long it ran (`ask_tool_duration_seconds{tool,outcome}`) when its start was
- * seen. `kind` is the bounded {@link UnavailableKind} for an `unavailable`
- * outcome and `none` otherwise — always present, because a counter's label keys
- * are fixed at its first use.
+ * seen. `tool` is a name from api-core's ASK_TOOLS, else `unknown`: the AI SDK
+ * reports a call to a tool that does not exist (or is not offered) with the
+ * MODEL's own string, which must never become a series. `kind` is the bounded
+ * {@link UnavailableKind} for an `unavailable` outcome and `none` otherwise —
+ * always present, because a counter's label keys are fixed at its first use.
  */
-export function recordToolCall(tool: string, outcome: ToolCallOutcome, startedAt?: number, kind?: UnavailableKind): void {
+export function recordToolCall(toolName: string, outcome: ToolCallOutcome, startedAt?: number, kind?: UnavailableKind): void {
+  const tool = isAskToolName(toolName) ? toolName : 'unknown';
   incCounter('ask_tool_calls_total', { tool, outcome, kind: outcome === 'unavailable' ? boundedKind(kind) : 'none' });
   if (startedAt !== undefined) observe('ask_tool_duration_seconds', { tool, outcome }, (Date.now() - startedAt) / 1000);
 }
 
 /**
  * The kind of a value's `unavailable`, when it carries one: a structured
- * `{ kind }` (settleRead), or a pre-rule tool's status-only reason string
- * (`settle`), which counts as kind `error`.
+ * `{ kind }` (settleRead).
  */
 function unavailableKindOf(v: unknown): UnavailableKind | undefined {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
   const u = (v as { unavailable?: unknown }).unavailable;
-  if (typeof u === 'string' && u.length > 0) return 'error';
   return u && typeof u === 'object' ? boundedKind((u as { kind?: unknown }).kind) : undefined;
 }
 

@@ -24,7 +24,7 @@
  *
  * Several of these reads are gated on a capability the asking member may not
  * hold (the plugin build queue needs `plugins:write`; DORA needs the
- * `advanced_reporting` entitlement). Those are `settle`d: an unavailable leg is
+ * `advanced_reporting` entitlement). Every leg is `settleRead`: an unavailable leg is
  * REPORTED as unavailable rather than failing the turn, so a member still gets
  * the half they are entitled to see.
  *
@@ -36,15 +36,15 @@
 import { asPromptData, tool } from '@pipeline-builder/ai-core';
 import type { ToolSet } from '@pipeline-builder/ai-core';
 import { compareSemver, isSemver, isSystemOrgId, maskLine } from '@pipeline-builder/api-core';
+import type { AskToolName } from '@pipeline-builder/api-core/ai-catalog';
 import { z } from 'zod';
 
 import { redactTextForModel } from '../secret-redaction.js';
 import type { AgentToolDeps, ToolMeta } from '../tool-deps.js';
 import { ResourceId } from '../tool-deps.js';
-import { asArray, asRecord, CATALOG_DESCRIPTION_CHARS, CATALOG_PAGE, ListFilter, listPage, listQuery, pickFields, settle, unwrap } from '../tool-helpers.js';
-
-/** How many rows any one diagnosis returns. A card lists; it does not page. */
-const MAX_ROWS = 20;
+import { asArray, asRecord, asUntrusted, CATALOG_DESCRIPTION_CHARS, CATALOG_PAGE, ListFilter, listPage, listQuery, pickFields, settleRead, unwrap } from '../tool-helpers.js';
+import type { Unavailable } from '../tool-helpers.js';
+import { listingRef, MAX_ROWS, quotaHeadroom } from './shapes.js';
 
 /**
  * How far back a NAMED execution is looked for. The history report returns the
@@ -69,8 +69,17 @@ const failureRows = (rows: unknown, fields: readonly string[]) => asArray(rows).
 /** Someone else's description as the model may see it: masked, then capped and quoted as data. */
 const quotedText = (text: string, cap: number) => asPromptData(maskLine(text), cap);
 
+/** Why the build-queue legs are not read for a platform queue operator (their queue view spans every tenant). */
+const QUEUE_SPANS_ORGS: Unavailable = {
+  kind: 'forbidden',
+  message: 'Not read: for a platform queue operator the build queue spans every organization.',
+};
+
+/** The most characters of an advisory's summary (its publisher's text) the model is shown. */
+const ADVISORY_SUMMARY_CHARS = 200;
+
 /** What each tool needs to be offered, and whose rows it reads (rule R5). */
-export const diagnoseToolMeta: Record<string, ToolMeta> = {
+export const diagnoseToolMeta = {
   // Every leg is reports:read.
   inspect_pipeline_run: { requires: { permission: 'reports:read' }, scope: 'own-org' },
   // Legs gated differently (plugins:read; the queue by plugins:write or the
@@ -86,7 +95,7 @@ export const diagnoseToolMeta: Record<string, ToolMeta> = {
   // The org's own pipelines, a team's parent's public ones, system samples.
   list_pipelines: { requires: { permission: 'pipelines:read' }, scope: 'own-and-parent' },
   inspect_pipeline: { requires: { permission: 'pipelines:read' }, scope: 'own-and-parent' },
-};
+} as const satisfies Partial<Record<AskToolName, ToolMeta>>;
 
 export function diagnoseTools(deps: AgentToolDeps): ToolSet {
   const { pipeline, plugin, opsCenter, reporting, quota, emailStatus } = deps;
@@ -105,14 +114,14 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
       execute: async ({ pipelineId, executionId, limit }) => {
         const size = executionId ? NAMED_EXECUTION_WINDOW : limit ?? 10;
         const [runs, stages, actions] = await Promise.all([
-          settle(async () => unwrap<{ executions?: unknown[] }>(
+          settleRead(async () => unwrap<{ executions?: unknown[] }>(
             await reporting.get(`/reports/execution/list?pipelineId=${encodeURIComponent(pipelineId)}&limit=${size}`),
           )),
-          settle(async () => unwrap<{ stages?: unknown[] }>(await reporting.get('/reports/execution/stage-failures'))),
-          settle(async () => unwrap<{ actions?: unknown[] }>(await reporting.get('/reports/execution/action-failures'))),
+          settleRead(async () => unwrap<{ stages?: unknown[] }>(await reporting.get('/reports/execution/stage-failures'))),
+          settleRead(async () => unwrap<{ actions?: unknown[] }>(await reporting.get('/reports/execution/action-failures'))),
         ]);
 
-        if (!runs.ok) return { pipelineId, unavailable: runs.reason };
+        if (!runs.ok) return { pipelineId, unavailable: runs.unavailable };
 
         let executions = asArray(runs.value?.executions).map((e) => {
           // The executions report's wire is snake_case (raw report columns).
@@ -153,8 +162,8 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
             mostCommonFailingStage: topOf(failed.map((e) => e.failingStage)),
             mostCommonFailingAction: topOf(failed.map((e) => e.failingAction)),
           },
-          orgStageFailures: stages.ok ? failureRows(stages.value?.stages, STAGE_FAILURE_FIELDS) : { unavailable: stages.reason },
-          orgActionFailures: actions.ok ? failureRows(actions.value?.actions, ACTION_FAILURE_FIELDS) : { unavailable: actions.reason },
+          orgStageFailures: stages.ok ? failureRows(stages.value?.stages, STAGE_FAILURE_FIELDS) : { unavailable: stages.unavailable },
+          orgActionFailures: actions.ok ? failureRows(actions.value?.actions, ACTION_FAILURE_FIELDS) : { unavailable: actions.unavailable },
         };
       },
     }),
@@ -174,24 +183,24 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
         // have no place in this caller's model context. Their own org's build
         // is still read through `pluginId`; the queue legs are not.
         const queueSpansOrgs = isSystemOrgId(deps.orgId) && deps.holdsPermission('plugin_queue:manage');
-        const crossOrg = { ok: false as const, reason: 'not read: for a platform queue operator the build queue spans every organization' };
+        const crossOrg = { ok: false as const, unavailable: QUEUE_SPANS_ORGS };
         const [record, failed, triage] = await Promise.all([
           pluginId
-            ? settle(async () => unwrap<{ plugin?: unknown }>(await plugin.get(`/plugins/${encodeURIComponent(pluginId)}`)))
+            ? settleRead(async () => unwrap<{ plugin?: unknown }>(await plugin.get(`/plugins/${encodeURIComponent(pluginId)}`)))
             : Promise.resolve(null),
           queueSpansOrgs
             ? crossOrg
-            : settle(async () => unwrap<{ jobs?: unknown[] }>(await plugin.get(`/plugins/queue/failed?limit=${MAX_ROWS}`))),
+            : settleRead(async () => unwrap<{ jobs?: unknown[] }>(await plugin.get(`/plugins/queue/failed?limit=${MAX_ROWS}`))),
           queueSpansOrgs
             ? crossOrg
-            : settle(async () => unwrap<{ categories?: unknown[]; groups?: unknown[] }>(await plugin.get('/plugins/queue/triage'))),
+            : settleRead(async () => unwrap<{ categories?: unknown[]; groups?: unknown[] }>(await plugin.get('/plugins/queue/triage'))),
         ]);
 
         return {
           ...(pluginId ? { pluginId } : {}),
           plugin: record === null ? undefined
             : record.ok ? shapeBuiltPlugin(record.value?.plugin ?? record.value)
-              : { unavailable: record.reason },
+              : { unavailable: record.unavailable },
           failedJobs: failed.ok
             ? asArray(failed.value?.jobs).slice(0, MAX_ROWS).map((j) => {
               const r = asRecord(j);
@@ -206,8 +215,8 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
                 failedAt: r.failedAt,
               };
             })
-            : { unavailable: failed.reason },
-          triage: triage.ok ? shapeTriage(triage.value) : { unavailable: triage.reason },
+            : { unavailable: failed.unavailable },
+          triage: triage.ok ? shapeTriage(triage.value) : { unavailable: triage.unavailable },
         };
       },
     }),
@@ -228,9 +237,9 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
           // (see `readInstanceEmailStatus`). Never throws; `unknown` when it
           // could not be asked.
           emailStatus(),
-          settle(async () => unwrap<{ destinations?: unknown[] }>(await opsCenter.get('/observability/alert-destinations'))),
-          settle(async () => unwrap<Record<string, unknown>>(await plugin.get('/plugins/security-notifications'))),
-          settle(async () => unwrap<Record<string, unknown>>(await deps.compliance.get('/compliance/notification-preferences'))),
+          settleRead(async () => unwrap<{ destinations?: unknown[] }>(await opsCenter.get('/observability/alert-destinations'))),
+          settleRead(async () => unwrap<Record<string, unknown>>(await plugin.get('/plugins/security-notifications'))),
+          settleRead(async () => unwrap<Record<string, unknown>>(await deps.compliance.get('/compliance/notification-preferences'))),
         ]);
 
         // Which source actually answered, so a reader can tell an AUTHORITATIVE
@@ -256,16 +265,17 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
             // has no place in a model's context.
             return { channel: r.channel ?? null, enabled: r.enabled !== false, minSeverity: r.minSeverity ?? null };
           })
-          : null;
+          : [];
 
-        const sec = pluginPrefs.ok ? asRecord(unwrapList(pluginPrefs.value, 'preferences')) : null;
-        const comp = compliancePrefs.ok ? asRecord(unwrapList(compliancePrefs.value, 'preference')) : null;
-        const external = sec ? asRecord(sec.externalEmail) : {};
+        // A leg that failed reads as empty here; its own entry below says it was unavailable.
+        const sec = pluginPrefs.ok ? asRecord(unwrapList(pluginPrefs.value, 'preferences')) : {};
+        const comp = compliancePrefs.ok ? asRecord(unwrapList(compliancePrefs.value, 'preference')) : {};
+        const external = asRecord(sec.externalEmail);
 
         const emailChannels: string[] = [];
-        if (dests?.some((d) => d.channel === 'email' && d.enabled)) emailChannels.push('alert destination');
-        if (comp?.emailEnabled === true) emailChannels.push('compliance notifications');
-        if (sec && Object.keys(external).length > 0) emailChannels.push('plugin security external address');
+        if (dests.some((d) => d.channel === 'email' && d.enabled)) emailChannels.push('alert destination');
+        if (comp.emailEnabled === true) emailChannels.push('compliance notifications');
+        if (Object.keys(external).length > 0) emailChannels.push('plugin security external address');
 
         return {
           platform: {
@@ -273,12 +283,11 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
             email: email.state,
             emailSource: email.source,
             emailAuthoritative: authoritative !== 'unknown',
-            billingEnabled: deps.profile.billingEnabled,
           },
-          alertDestinations: dests
+          alertDestinations: destinations.ok
             ? { count: dests.length, byChannel: countBy(dests.map((d) => String(d.channel ?? 'unknown'))), destinations: dests.slice(0, MAX_ROWS) }
-            : { unavailable: destinations.ok ? 'no data' : destinations.reason },
-          pluginSecurityNotifications: sec
+            : { unavailable: destinations.unavailable },
+          pluginSecurityNotifications: pluginPrefs.ok
             ? {
               recipientMode: sec.recipientMode,
               recipientCount: asArray(sec.targetUsers).length,
@@ -290,8 +299,8 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
                 ? 'not configured'
                 : external.verified === true ? 'verified' : 'pending confirmation',
             }
-            : { unavailable: pluginPrefs.ok ? 'no data' : pluginPrefs.reason },
-          complianceNotifications: comp
+            : { unavailable: pluginPrefs.unavailable },
+          complianceNotifications: compliancePrefs.ok
             ? {
               notifyOnBlock: comp.notifyOnBlock,
               notifyOnWarning: comp.notifyOnWarning,
@@ -301,7 +310,7 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
               hasWebhook: isSet(comp.webhookUrl),
               hasWebhookSecret: comp.hasWebhookSecret === true,
             }
-            : { unavailable: compliancePrefs.ok ? 'no data' : compliancePrefs.reason },
+            : { unavailable: compliancePrefs.unavailable },
           // The whole point of the tool. THE trap documented in
           // docs/notifications.md: `EmailService.send` returns true when
           // EMAIL_ENABLED is not 'true', so every caller that surfaces an
@@ -338,8 +347,8 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
         + '"are we exposed?" and "what should we upgrade?". Read-only.',
       inputSchema: z.object({}),
       execute: async () => {
-        const res = await settle(async () => unwrap<{ installs?: unknown[]; policy?: unknown }>(await plugin.get('/plugins/installs')));
-        if (!res.ok) return { unavailable: res.reason };
+        const res = await settleRead(async () => unwrap<{ installs?: unknown[]; policy?: unknown }>(await plugin.get('/plugins/installs')));
+        if (!res.ok) return { unavailable: res.unavailable };
 
         const installs = asArray(res.value?.installs).map((i) => {
           const r = asRecord(i);
@@ -351,7 +360,7 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
           const fixes = advisories.map((a) => a.fixedVersion).filter((v): v is string => typeof v === 'string');
           return {
             id: r.id,
-            listing: `${r.publisherHandle}/${r.name}`,
+            listing: listingRef(r),
             versionPolicy: r.versionPolicy,
             pinnedVersion: r.pinnedVersion ?? null,
             resolvedVersion: r.resolvedVersion ?? null,
@@ -359,7 +368,7 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
             status: r.status,
             blocked: r.blocked ?? null,
             warnings,
-            advisories: advisories.map((a) => ({ id: a.id, severity: a.severity, summary: a.summary, fixedVersion: a.fixedVersion ?? null, blocking: a.blocking === true })),
+            advisories: advisories.map((a) => ({ id: a.id, severity: a.severity, summary: asUntrusted(a.summary, ADVISORY_SUMMARY_CHARS), fixedVersion: a.fixedVersion ?? null, blocking: a.blocking === true })),
             upgrade: r.upgrade ?? null,
             clearedBy: fixes.length ? fixes.sort(compareVersions).at(-1) ?? null : null,
             // An approval-gated install cannot simply be PATCHed by this member;
@@ -392,29 +401,10 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
       execute: async () => {
         // No orgId input: `GET /quotas` resolves the org from the forwarded
         // token, so this can only ever read the authenticated org's headroom.
-        const res = await settle(async () => unwrap<{ quota?: unknown }>(await quota.get('/quotas')));
-        if (!res.ok) return { unavailable: res.reason };
-        const q = asRecord(res.value?.quota ?? res.value);
-        const quotas = asRecord(q.quotas);
-        const dims = Object.entries(quotas).map(([type, v]) => {
-          const s = asRecord(v);
-          return {
-            type,
-            limit: s.limit,
-            used: s.used,
-            remaining: s.remaining,
-            unlimited: s.unlimited === true || s.limit === -1,
-            resetAt: s.resetAt ?? null,
-          };
-        });
-        return {
-          tier: q.tier,
-          quotas: dims,
-          // The dimensions actually at risk, so the model does not have to do
-          // arithmetic to answer "are we about to run out?".
-          atRisk: dims.filter((d) => !d.unlimited && typeof d.remaining === 'number' && typeof d.limit === 'number'
-            && d.limit > 0 && d.remaining <= d.limit * 0.1).map((d) => d.type),
-        };
+        const res = await settleRead(async () => unwrap<unknown>(await quota.get('/quotas')));
+        if (!res.ok) return { unavailable: res.unavailable };
+        const { tier, dimensions, atRisk } = quotaHeadroom(res.value);
+        return { tier, quotas: dimensions, atRisk };
       },
     }),
 
@@ -446,14 +436,14 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
         const rangeQs = range.toString() ? `?${range.toString()}` : '';
 
         const [dora, trend, stages, actions, health] = await Promise.all([
-          settle(async () => unwrap<unknown>(await reporting.get(`/reports/execution/dora${qs}`))),
-          settle(async () => unwrap<unknown>(await reporting.get(`/reports/execution/dora/trend${qs}`))),
-          settle(async () => unwrap<{ stages?: unknown[] }>(await reporting.get(`/reports/execution/stage-failures${rangeQs}`))),
-          settle(async () => unwrap<{ actions?: unknown[] }>(await reporting.get(`/reports/execution/action-failures${rangeQs}`))),
+          settleRead(async () => unwrap<unknown>(await reporting.get(`/reports/execution/dora${qs}`))),
+          settleRead(async () => unwrap<unknown>(await reporting.get(`/reports/execution/dora/trend${qs}`))),
+          settleRead(async () => unwrap<{ stages?: unknown[] }>(await reporting.get(`/reports/execution/stage-failures${rangeQs}`))),
+          settleRead(async () => unwrap<{ actions?: unknown[] }>(await reporting.get(`/reports/execution/action-failures${rangeQs}`))),
           // Build health is PER PIPELINE: the route 400s without `pipelineId`, so
           // an org-wide question reports it as needing one rather than reading it.
           pipelineId
-            ? settle(async () => {
+            ? settleRead(async () => {
               const q = new URLSearchParams(range);
               q.set('pipelineId', pipelineId);
               return unwrap<unknown>(await reporting.get(`/reports/execution/build-health?${q.toString()}`));
@@ -463,14 +453,14 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
 
         return {
           window: { from: from ?? null, to: to ?? null, pipelineId: pipelineId ?? null, environment: environment ?? null },
-          dora: dora.ok ? (asRecord(dora.value).dora ? pickFields(asRecord(dora.value).dora, DORA_FIELDS) : null) : { unavailable: dora.reason },
-          trend: trend.ok ? shapeDoraTrend(trend.value) : { unavailable: trend.reason },
+          dora: dora.ok ? (asRecord(dora.value).dora ? pickFields(asRecord(dora.value).dora, DORA_FIELDS) : null) : { unavailable: dora.unavailable },
+          trend: trend.ok ? shapeDoraTrend(trend.value) : { unavailable: trend.unavailable },
           drivers: {
-            stageFailures: stages.ok ? failureRows(stages.value?.stages, STAGE_FAILURE_FIELDS) : { unavailable: stages.reason },
-            actionFailures: actions.ok ? failureRows(actions.value?.actions, ACTION_FAILURE_FIELDS) : { unavailable: actions.reason },
+            stageFailures: stages.ok ? failureRows(stages.value?.stages, STAGE_FAILURE_FIELDS) : { unavailable: stages.unavailable },
+            actionFailures: actions.ok ? failureRows(actions.value?.actions, ACTION_FAILURE_FIELDS) : { unavailable: actions.unavailable },
             buildHealth: health === null
-              ? { unavailable: 'build health is per pipeline — pass pipelineId to read it' }
-              : health.ok ? shapeBuildHealth(health.value) : { unavailable: health.reason },
+              ? { notRead: 'build health is per pipeline — pass pipelineId to read it' }
+              : health.ok ? shapeBuildHealth(health.value) : { unavailable: health.unavailable },
           },
         };
       },
@@ -492,10 +482,9 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
       }),
       execute: async ({ name, project, keyword }) => {
         const query = listQuery({ pipelineName: name, project, keyword });
-        const { rows, hasMore } = listPage(
-          await pipeline.get(`/pipelines?limit=${CATALOG_PAGE}&fields=${PIPELINE_LIST_FIELDS.join(',')}${query}`),
-          'pipelines',
-        );
+        const read = await settleRead(async () => pipeline.get(`/pipelines?limit=${CATALOG_PAGE}&fields=${PIPELINE_LIST_FIELDS.join(',')}${query}`));
+        if (!read.ok) return { unavailable: read.unavailable };
+        const { rows, hasMore } = listPage(read.value, 'pipelines');
         // The tool caps its own rows (rule R4), whatever the route answered.
         const pipelines = rows.slice(0, CATALOG_PAGE).map((r) => {
           const out: Record<string, unknown> = {};
@@ -516,7 +505,9 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
         + 'Secret values come back as [REDACTED:…] placeholders; when proposing an edit, leave each one exactly as it is.',
       inputSchema: z.object({ id: ResourceId.describe('The pipeline id') }),
       execute: async ({ id }) => {
-        const body = unwrap<unknown>(await pipeline.get(`/pipelines/${encodeURIComponent(id)}`));
+        const read = await settleRead(async () => unwrap<unknown>(await pipeline.get(`/pipelines/${encodeURIComponent(id)}`)));
+        if (!read.ok) return { id, unavailable: read.unavailable };
+        const body = read.value;
         const envelope = asRecord(body);
         // `GET /pipelines/:id` answers `{ pipeline, registration? }`; a bare document is accepted too.
         const doc = envelope.pipeline !== undefined ? envelope.pipeline : body;
@@ -539,7 +530,7 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
         };
       },
     }),
-  };
+  } satisfies Record<keyof typeof diagnoseToolMeta, unknown>;
 }
 
 /** The most characters of one pipeline's description `inspect_pipeline` gives the model. */

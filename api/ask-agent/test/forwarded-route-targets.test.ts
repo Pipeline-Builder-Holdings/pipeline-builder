@@ -13,7 +13,10 @@
  * whatever path it is asked.
  *
  * So this runs EVERY tool (with a sample input synthesised from its own schema)
- * against recording clients and checks each (client, method, path) against the
+ * against recording clients — once answered with empty bodies and once with
+ * populated ones, so a leg a tool only reads once an earlier read found rows is
+ * recorded too — plus the turn's own caller-token read (the instance switches,
+ * platform `/config`), and checks each (client, method, path) against the
  * generated route table of the service that client is bound to — the same table
  * each service's own route-coverage test keeps in step with its code.
  *
@@ -30,11 +33,12 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { jest, describe, it, expect } from '@jest/globals';
 
-import { aiCoreWithIdentityTool, harnessDeps, recordingClients, routeMatches, sampleInputs, type RecordedCall, type Route, type ToolEntry } from './helpers/tool-harness.js';
+import { aiCoreWithIdentityTool, harnessDeps, recordingClients, routeMatches, sampleInputs, universalReply, type RecordedCall, type Route, type ToolEntry } from './helpers/tool-harness.js';
 
 jest.unstable_mockModule('@pipeline-builder/ai-core', aiCoreWithIdentityTool);
 
 const { buildAgentTools } = await import('../src/services/agent-tools.js');
+const { readServiceSwitches, resetServiceSwitches } = await import('../src/services/caller-profile.js');
 
 const here = dirname(fileURLToPath(import.meta.url));
 const tableDir = resolve(here, '../../../frontend/src/generated/route-table');
@@ -53,20 +57,31 @@ function routeOf(call: RecordedCall): Route | undefined {
     .sort((a, b) => (a.path.match(/:/g)?.length ?? 0) - (b.path.match(/:/g)?.length ?? 0))[0];
 }
 
-/** Run every tool with each of its sample inputs (minimal, every option set); every call it forwards is recorded. */
+/** What the peers answer: empty bodies, then rows under every list key. */
+const REPLIES: readonly unknown[] = [{ data: {} }, universalReply(2, 10)];
+
+/**
+ * Run every tool with each of its sample inputs (minimal, every option set)
+ * against each of {@link REPLIES}, and the turn's own `/config` read; every
+ * call forwarded on the caller's token is recorded.
+ */
 async function runEveryTool(): Promise<{ calls: RecordedCall[]; ran: string[]; noInput: string[] }> {
   const calls: RecordedCall[] = [];
-  const clients = recordingClients(calls, () => async () => ({ data: {} }));
-  const tools = buildAgentTools(harnessDeps(clients) as never) as unknown as Record<string, ToolEntry>;
-  const ran: string[] = [];
-  const noInput: string[] = [];
-  for (const [name, entry] of Object.entries(tools)) {
-    const inputs = sampleInputs(name, entry.inputSchema);
-    if (inputs.length === 0) { noInput.push(name); continue; }
-    ran.push(name);
-    for (const input of inputs) await entry.execute(input, {}).catch(() => undefined);
+  const ran = new Set<string>();
+  const noInput = new Set<string>();
+  for (const reply of REPLIES) {
+    const clients = recordingClients(calls, () => async () => reply);
+    resetServiceSwitches();
+    await readServiceSwitches(clients.platform as never);
+    const tools = buildAgentTools(harnessDeps(clients) as never) as unknown as Record<string, ToolEntry>;
+    for (const [name, entry] of Object.entries(tools)) {
+      const inputs = sampleInputs(name, entry.inputSchema);
+      if (inputs.length === 0) { noInput.add(name); continue; }
+      ran.add(name);
+      for (const input of inputs) await entry.execute(input, {}).catch(() => undefined);
+    }
   }
-  return { calls, ran, noInput };
+  return { calls, ran: [...ran], noInput: [...noInput] };
 }
 
 describe('forwarded tool calls reach a served route', () => {
@@ -75,6 +90,11 @@ describe('forwarded tool calls reach a served route', () => {
     expect(noInput).toEqual([]);
     // The tool this guards first: its alert-destination leg moved to ops-center.
     expect(ran).toContain('diagnose_notifications');
+  });
+
+  it('records the turn\'s own caller-token read too (the instance switches)', async () => {
+    const { calls } = await runEveryTool();
+    expect(calls).toContainEqual({ client: 'platform', service: 'platform', method: 'GET', path: '/config' });
   });
 
   it('asks each service only for routes that service serves', async () => {

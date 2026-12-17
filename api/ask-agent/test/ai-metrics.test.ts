@@ -194,13 +194,24 @@ describe('ask_tool_calls_total — the unavailable outcome (rule R2)', () => {
   });
 
   it('a kind outside the bounded enum is error, never the raw value', () => {
-    recordToolCall('t', 'unavailable', undefined, 'http://pipeline:3000 said no' as never);
-    expect(emitted('ask_tool_calls_total')[0]![1]).toEqual({ tool: 't', outcome: 'unavailable', kind: 'error' });
+    recordToolCall('list_plugins', 'unavailable', undefined, 'http://pipeline:3000 said no' as never);
+    expect(emitted('ask_tool_calls_total')[0]![1]).toEqual({ tool: 'list_plugins', outcome: 'unavailable', kind: 'error' });
   });
 
   it('the duration histogram keeps {tool,outcome}', () => {
-    recordToolCall('t', 'unavailable', Date.now(), 'plan');
+    recordToolCall('list_plugins', 'unavailable', Date.now(), 'plan');
     expect(labelKeys(observe.mock.calls.find((c) => c[0] === 'ask_tool_duration_seconds')![1])).toEqual(['outcome', 'tool']);
+  });
+
+  it('a tool name the MODEL invented (an invalid tool call) is `unknown`, never the raw name — on both series', () => {
+    // The AI SDK reports a call to a tool that does not exist (or is not offered)
+    // as a tool-call + tool-error carrying the model's own string.
+    const invented = `drop_tables_${'x'.repeat(40)}`;
+    recordToolCall(invented, 'error', Date.now());
+    expect(emitted('ask_tool_calls_total')[0]![1]).toEqual({ tool: 'unknown', outcome: 'error', kind: 'none' });
+    expect(observe.mock.calls.find((c) => c[0] === 'ask_tool_duration_seconds')![1]).toEqual({ tool: 'unknown', outcome: 'error' });
+    recordToolCall('constructor', 'error');
+    expect(emitted('ask_tool_calls_total')[1]![1]?.tool).toBe('unknown');
   });
 
   it('toolResultOutcome reads a result: declined (error set), unavailable (top level or one leg), else ok', () => {
@@ -209,8 +220,6 @@ describe('ask_tool_calls_total — the unavailable outcome (rule R2)', () => {
     expect(toolResultOutcome({ unavailable: { kind: 'forbidden', permission: 'audit:read' } })).toEqual({ outcome: 'unavailable', kind: 'forbidden' });
     expect(toolResultOutcome({ platform: { rows: [] }, compliance: { unavailable: { kind: 'unreachable' } } })).toEqual({ outcome: 'unavailable', kind: 'unreachable' });
     expect(toolResultOutcome({ unavailable: { kind: 'made-up' } })).toEqual({ outcome: 'unavailable', kind: 'error' });
-    // A pre-rule leg (`settle`'s status-only reason string) is unavailable too, of kind error.
-    expect(toolResultOutcome({ queue: { unavailable: 'GET /plugins/queue/failed -> 403' } })).toEqual({ outcome: 'unavailable', kind: 'error' });
     expect(toolResultOutcome(undefined)).toEqual({ outcome: 'ok' });
     expect(toolResultOutcome('text')).toEqual({ outcome: 'ok' });
   });

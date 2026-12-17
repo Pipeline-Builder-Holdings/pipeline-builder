@@ -141,7 +141,7 @@ describe('the org\'s AI provider list and DECRYPTED key are admitted to their co
     const port = String(topo.serviceOf.get('platform')!.spec.ports[0].targetPort ?? topo.serviceOf.get('platform')!.spec.ports[0].port);
     const req = (c: Contract, sa: string): MeshRequest => ({ namespace: NS, method: c.method, path: concretePath(c.path), port, principal: principalOf(sa) });
     const admitted = (c: Contract) => [...topo.serviceAccountOf.entries()]
-      .filter(([, sa]) => evaluate(waypointPolicies(topo, 'platform'), req(c, sa)).allowed)
+      .filter(([, sa]) => evaluate(waypointPolicies(topo, 'platform'), req(c, sa), 'waypoint').allowed)
       .map(([name]) => name)
       .sort();
     for (const id of ['platform.orgAIKey', 'platform.orgAIAccess', 'platform.orgAISwitch']) {
@@ -184,6 +184,41 @@ describe('the evaluator catches what it is meant to (self-check against mutated 
     const gaps = newGaps(policies);
     expect(gaps.length).toBeGreaterThan(0);
     expect(gaps.every((g) => g.startsWith('billing -> platform') && g.includes('DENY platform-internal-offers'))).toBe(true);
+  });
+
+  // ztunnel cannot see HTTP (istio.io ambient l4-policy): it SKIPS an ALLOW
+  // rule naming a method or path (so it admits nobody), skips a DENY entry
+  // that is L7 only, and enforces only the L4 half of a mixed DENY entry.
+  describe('a selector (ztunnel) policy is judged at L4 only', () => {
+    const base: MeshRequest = { namespace: NS, method: 'GET', path: '/reports/x', port: '3000', principal: principalOf('ask-agent') };
+    const policy = (action: string, operation: Doc): Doc => ({
+      metadata: { name: `t-${action}`, namespace: NS },
+      spec: { selector: { matchLabels: { app: 'reporting' } }, action, rules: [{ from: [{ source: { principals: [principalOf('ask-agent')] } }], to: [{ operation }] }] },
+    });
+
+    it('an ALLOW rule naming a path admits nobody at the workload, everyone it names at the waypoint', () => {
+      const allow = policy('ALLOW', { ports: ['3000'], paths: ['/reports/*'] });
+      expect(evaluate([allow], base, 'workload').allowed).toBe(false);
+      expect(evaluate([allow], base, 'waypoint').allowed).toBe(true);
+    });
+
+    it('a DENY entry that is L7 only denies nothing at the workload', () => {
+      const deny = policy('DENY', { methods: ['POST'] });
+      expect(evaluate([deny], { ...base, method: 'POST' }, 'workload').allowed).toBe(true);
+      expect(evaluate([deny], { ...base, method: 'POST' }, 'waypoint').allowed).toBe(false);
+    });
+
+    it('a DENY entry mixing L4 and L7 denies on its L4 half alone at the workload', () => {
+      const deny = policy('DENY', { ports: ['3000'], paths: ['/never-called'] });
+      expect(evaluate([deny], base, 'workload').allowed).toBe(false);
+      expect(evaluate([deny], base, 'waypoint').allowed).toBe(true);
+    });
+  });
+
+  it('refuses a policy action it does not model, rather than ignoring it', () => {
+    const custom: Doc = { metadata: { name: 't-custom', namespace: NS }, spec: { action: 'CUSTOM', provider: { name: 'x' }, rules: [{}] } };
+    const req: MeshRequest = { namespace: NS, method: 'GET', path: '/', port: '3000', principal: principalOf('ask-agent') };
+    expect(() => evaluate([custom], req, 'workload')).toThrow(/CUSTOM/);
   });
 
   it('matches Istio paths: exact, prefix, suffix, and nothing in the middle', () => {

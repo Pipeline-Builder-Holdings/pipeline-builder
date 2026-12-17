@@ -21,7 +21,7 @@
 
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import type { NextFunction, Request, Response } from 'express';
-import { requireAllPermissions, requireFeature, requireInternalService, requirePermission, requirePermissionOrService, requireServicePrincipal, requireSystemAdmin } from '../src/middleware/permission-gates.js';
+import { DENIALS, requireAllPermissions, requireFeature, requireInternalService, requirePermission, requirePermissionOrService, requireServicePrincipal, requireSystemAdmin } from '../src/middleware/permission-gates.js';
 import { getRouteGates } from '../src/middleware/route-table.js';
 import type { Permission } from '../src/types/permissions.js';
 
@@ -129,6 +129,12 @@ describe('requireAllPermissions (all-of)', () => {
     // The refusal names what is missing, not what was required.
     expect(r.body.message).toContain('plugins:write');
     expect(r.body.message).not.toContain('pipelines:write');
+  });
+
+  it('names only the missing ones in structured details', () => {
+    const r = run(gate, { ...MEMBER, permissions: [] });
+    expect(r.body.message).toBe('Missing required permission: pipelines:write and plugins:write');
+    expect(r.body.details).toEqual({ permission: 'pipelines:write', permissions: ['pipelines:write', 'plugins:write'] });
   });
 
   it('passes a caller holding every one', () => {
@@ -305,5 +311,33 @@ describe('no gate admits an anonymous caller', () => {
     const r = run(gate, undefined);
     expect(r.passed).toBe(false);
     expect([401, 403]).toContain(r.status);
+  });
+});
+
+// The ONE wording + details shape every permission / plan refusal uses (the
+// gates above and the hand-built ones in the services): what a caller reads
+// back out of the sentence is what the sentence named.
+describe('DENIALS', () => {
+  it('reads back the permissions a permission refusal names, either mode', () => {
+    const missing = ['pipelines:write', 'plugin_installs:manage'] as Permission[];
+    for (const mode of ['or', 'and'] as const) {
+      expect(DENIALS.permission.fromMessage(DENIALS.permission.message(missing, mode))).toEqual(missing);
+    }
+    expect(DENIALS.permission.details(missing)).toEqual({ permission: 'pipelines:write', permissions: missing });
+  });
+
+  it('reads back any id PERMISSION_ID_SHAPE admits, digits included', () => {
+    const missing = ['s3_buckets2:read', 'pipelines:write'] as Permission[];
+    expect(DENIALS.permission.fromMessage(DENIALS.permission.message(missing, 'or'))).toEqual(missing);
+  });
+
+  it('reads back the feature a plan refusal names', () => {
+    expect(DENIALS.feature.fromMessage(DENIALS.feature.message('ai_generation'))).toBe('ai_generation');
+    expect(DENIALS.feature.details('ai_generation')).toEqual({ feature: 'ai_generation' });
+  });
+
+  it('reads nothing out of an unrelated sentence', () => {
+    expect(DENIALS.permission.fromMessage('Internal service calls only')).toEqual([]);
+    expect(DENIALS.feature.fromMessage('Internal service calls only')).toBeUndefined();
   });
 });

@@ -1,6 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { ASK_PAGE_CONTEXTS } from '../../types/ai-catalog.js';
 import { registry } from '../registry.js';
 
 const tags = ['Ask'];
@@ -59,7 +60,7 @@ export function registerAskAgentRoutes(): void {
     method: 'post',
     path: '/ask-agent/agent/stream',
     summary: 'Tool-calling Ask agent (SSE stream)',
-    description: 'Runs the tool-calling assistant loop on the Platform model and streams reasoning tokens, tool-call events, and reviewable `propose_*` drafts (pipeline/plugin/template) as SSE. Read-only: proposals are confirmed separately in the UI. Body: `{ query, history?, repoToken?, context? }` — `repoToken` is handed to the from-repository tools out of band, never to the model; `context` is `{ page, entityId? }`, the console page the question was asked from (`page` one of pipeline, pipeline-run, plugin, template, installs, compliance, settings, billing; `entityId` a UUID), told to the model as one line and never trusted for access — every tool read rides the caller\'s own token. An unknown field, here or inside `context`, is a 400 `VALIDATION_ERROR` naming it. Each turn also tells the model the caller\'s role, plan, features, permissions and the instance\'s optional services (from the verified token), and offers only the tools the caller can use. Same refusals as POST /ask-agent; delegated drafts are generated on the Platform model too.',
+    description: `Runs the tool-calling assistant loop on the Platform model and streams reasoning tokens, tool-call events, and reviewable \`propose_*\` drafts (pipeline/plugin/template) as SSE. Read-only: proposals are confirmed separately in the UI. Body: \`{ query, history?, repoToken?, context? }\` — \`repoToken\` is handed to the from-repository tools out of band, never to the model; \`context\` is \`{ page, entityId? }\`, the console page the question was asked from (\`page\` one of ${ASK_PAGE_CONTEXTS.join(', ')}; \`entityId\` a UUID), told to the model as one line and never trusted for access — every tool read rides the caller's own token. An unknown field, here or inside \`context\`, is a 400 \`VALIDATION_ERROR\` naming it. Each turn also tells the model the caller's role, plan, features, permissions and the instance's optional services (from the verified token), and offers only the tools the caller can use. Same refusals as POST /ask-agent; delegated drafts are generated on the Platform model too.`,
     tags,
     security: auth,
     responses: {

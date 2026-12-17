@@ -22,12 +22,14 @@
 import { tool } from '@pipeline-builder/ai-core';
 import type { ToolSet } from '@pipeline-builder/ai-core';
 import { maskLine, pickRuleAttributes, RULE_TARGETS, type RuleTarget } from '@pipeline-builder/api-core';
+import type { AskToolName } from '@pipeline-builder/api-core/ai-catalog';
 import { deployedPipelineNames, replaceNonAlphanumeric } from '@pipeline-builder/pipeline-core';
 import { z } from 'zod';
 
 import type { ComplianceFinding, ComplianceNote, PipelineDraftValidation } from '../proposals.js';
 import type { AgentToolDeps, ToolMeta } from '../tool-deps.js';
-import { asArray, asRecord, unwrap } from '../tool-helpers.js';
+import { asArray, asRecord, unavailableOf, unwrap } from '../tool-helpers.js';
+import { unavailableText } from './shapes.js';
 
 /** What the compliance service answers a dry-run with. */
 interface DryRunResult {
@@ -93,7 +95,7 @@ export async function checkDraft(
       blocked: false,
       violations: [],
       warnings: [],
-      unavailable: err instanceof Error ? err.message : 'compliance dry-run unavailable',
+      unavailable: unavailableText(unavailableOf(err)),
     };
   }
 }
@@ -172,7 +174,7 @@ async function runPipelineCheck(
     });
     return { checked: true, valid: data.valid !== false && errors.length === 0, errors };
   } catch (err) {
-    return { checked: false, errors: [], unavailable: err instanceof Error ? err.message : unavailable };
+    return { checked: false, errors: [], unavailable: `${unavailable}: ${unavailableText(unavailableOf(err))}` };
   }
 }
 
@@ -237,10 +239,12 @@ export function pluginAttributes(config: unknown): Record<string, unknown> {
 }
 
 /** What each tool needs to be offered, and whose rows it reads (rule R5). */
-export const complianceToolMeta: Record<string, ToolMeta> = {
+export const complianceToolMeta = {
   // A policy dry-run (compliance:read): useless when the instance runs no compliance service.
-  check_compliance: { requires: { permission: 'compliance:read', service: 'compliance' }, scope: 'own-org' },
-};
+  // Its findings name the org's own rules, its parent's propagated ones and the
+  // system catalog's subscribed ones — the set the dry-run evaluates.
+  check_compliance: { requires: { permission: 'compliance:read', service: 'compliance' }, scope: 'own-and-parent' },
+} as const satisfies Partial<Record<AskToolName, ToolMeta>>;
 
 /** The `check_compliance` read tool. */
 export function complianceTools(deps: AgentToolDeps): ToolSet {
@@ -268,5 +272,5 @@ export function complianceTools(deps: AgentToolDeps): ToolSet {
         return { compliance: note };
       },
     }),
-  };
+  } satisfies Record<keyof typeof complianceToolMeta, unknown>;
 }

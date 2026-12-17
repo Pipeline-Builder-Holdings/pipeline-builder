@@ -431,6 +431,8 @@ describe('stakeholder report routes', () => {
       expect(mockSendBadRequest).not.toHaveBeenCalled();
       expect(lastRes.json.mock.calls[0][0]).toEqual(expect.objectContaining({ code: 'INSUFFICIENT_PERMISSIONS' }));
       expect(JSON.stringify(lastRes.json.mock.calls[0][0])).toContain('Roll up team reports');
+      // Named structurally (api-core DENIALS), so a caller acting for the user can say which permission is missing.
+      expect(lastRes.json.mock.calls[0][0].details).toEqual({ permission: 'reports:rollup', permissions: ['reports:rollup'] });
       expect(store.createDefinition).not.toHaveBeenCalled();
     });
 
@@ -441,6 +443,7 @@ describe('stakeholder report routes', () => {
     it('refuses auto-send without reports:publish (403), and allows it with', async () => {
       await call('/definitions', 'post', { body: { ...body, autoSend: true }, user: { permissions: ['reports:write'] } });
       expect(lastRes.status).toHaveBeenCalledWith(403);
+      expect(lastRes.json.mock.calls[0][0].details).toEqual({ permission: 'reports:publish', permissions: ['reports:publish'] });
       expect(store.createDefinition).not.toHaveBeenCalled();
 
       store.createDefinition.mockResolvedValue(definition({ autoSend: true }));

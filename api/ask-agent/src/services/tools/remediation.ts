@@ -31,6 +31,7 @@
 
 import { tool } from '@pipeline-builder/ai-core';
 import type { ToolSet } from '@pipeline-builder/ai-core';
+import type { AskToolName } from '@pipeline-builder/api-core/ai-catalog';
 import { DEFAULT_INSTALL_VERSION_POLICY, INSTALL_VERSION_POLICIES, RULE_TARGETS } from '@pipeline-builder/api-core/wire-vocabulary';
 import { z } from 'zod';
 
@@ -38,7 +39,8 @@ import type { CommitTarget, DeclinedProposal, ExemptionRequestProposal, InstallC
 import { ASK_PROVENANCE, declined } from '../proposals.js';
 import type { AgentToolDeps, ToolMeta } from '../tool-deps.js';
 import { ResourceId } from '../tool-deps.js';
-import { asArray, asRecord, changedPaths, settle, unwrap } from '../tool-helpers.js';
+import { asArray, asRecord, changedPaths, settleRead, unwrap } from '../tool-helpers.js';
+import { unavailableText } from './shapes.js';
 
 /** Approval-gated: the change goes into the org's queue for someone else to decide. */
 const INSTALL_CHANGE_REQUEST: CommitTarget = {
@@ -59,12 +61,12 @@ const VersionString = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/, 'mu
 const Uuid = z.string().uuid();
 
 /** What each tool needs to be offered, and whose rows it reads (rule R5). */
-export const remediationToolMeta: Record<string, ToolMeta> = {
+export const remediationToolMeta = {
   // Drafts into the org's approval queues: offered without the permission to
   // apply. An exemption is a compliance request, so it needs the service.
   propose_install_change: { scope: 'own-org' },
   propose_compliance_exemption: { requires: { service: 'compliance' }, scope: 'own-org' },
-};
+} as const satisfies Partial<Record<AskToolName, ToolMeta>>;
 
 /**
  * Both tools take typed, enumerated inputs rather than a free-form `changes`
@@ -94,8 +96,8 @@ export function remediationTools(deps: AgentToolDeps): ToolSet {
           return declined('install-change-request', 'Name a version, a version policy, or both — there is nothing to change otherwise.');
         }
 
-        const read = await settle(async () => unwrap<{ installs?: unknown[] }>(await plugin.get('/plugins/installs')));
-        if (!read.ok) return declined('install-change-request', `Could not read the org's installs: ${read.reason}`);
+        const read = await settleRead(async () => unwrap<{ installs?: unknown[] }>(await plugin.get('/plugins/installs')));
+        if (!read.ok) return declined('install-change-request', `Could not read the org's installs: ${unavailableText(read.unavailable)}`);
 
         const row = asArray(read.value?.installs).map(asRecord).find((i) => i.id === installId);
         if (!row) return declined('install-change-request', `No install ${installId} in this organization.`);
@@ -180,8 +182,8 @@ export function remediationTools(deps: AgentToolDeps): ToolSet {
         // Read the rule so the card names what is being waived, rather than
         // asking a reviewer to approve a bare UUID. A rule the caller's org
         // cannot see is a rule they cannot be exempt from.
-        const read = await settle(async () => unwrap<{ rule?: unknown }>(await compliance.get(`/compliance/rules/${encodeURIComponent(ruleId)}`)));
-        if (!read.ok) return declined('compliance-exemption-request', `Could not read rule ${ruleId}: ${read.reason}`);
+        const read = await settleRead(async () => unwrap<{ rule?: unknown }>(await compliance.get(`/compliance/rules/${encodeURIComponent(ruleId)}`)));
+        if (!read.ok) return declined('compliance-exemption-request', `Could not read rule ${ruleId}: ${unavailableText(read.unavailable)}`);
         const rule = asRecord(asRecord(read.value).rule ?? read.value);
 
         // An exemption is only meaningful against a rule that is actually
@@ -209,5 +211,5 @@ export function remediationTools(deps: AgentToolDeps): ToolSet {
         };
       },
     }),
-  };
+  } satisfies Record<keyof typeof remediationToolMeta, unknown>;
 }

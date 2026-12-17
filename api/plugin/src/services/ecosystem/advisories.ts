@@ -60,7 +60,7 @@ import {
 
 import { advisoryStore, deliveryStore } from './advisories-store.js';
 import { ecosystemAudit } from './audit.js';
-import { can, EcosystemError, invalid, submitterTag, type Caller } from './context.js';
+import { can, EcosystemError, invalid, submitterTag, lacking, type Caller } from './context.js';
 import { installingOrgs, orgApprovers, sendToOrgs } from './install-notify.js';
 import { moderators, publisherManagers, sendNotice } from './notify.js';
 import { listingWithPublisher } from './publishers.js';
@@ -335,7 +335,7 @@ async function createSystemDraft(input: {
 
 /** POST /plugins/ecosystem/advisories — an Ecosystem Manager opens a draft (another manager publishes it). */
 export async function createModeratorDraft(caller: Caller, body: Record<string, unknown>) {
-  if (!can(caller, 'plugins:moderate')) throw new EcosystemError(ErrorCode.INSUFFICIENT_PERMISSIONS, 'Advisories need plugins:moderate');
+  if (!can(caller, 'plugins:moderate')) throw lacking('plugins:moderate', 'Advisories need plugins:moderate');
   const { listing, publisher } = await listingWithPublisher(body.listingId);
   const fields = parseAdvisoryFields(body);
   const { advisory, request } = await createSystemDraft({
@@ -348,7 +348,7 @@ export async function createModeratorDraft(caller: Caller, body: Record<string, 
 
 /** PATCH /plugins/ecosystem/advisories/:id — edit a DRAFT before it is published (the request's payload follows). */
 export async function editDraft(caller: Caller, id: string, body: Record<string, unknown>) {
-  if (!can(caller, 'plugins:moderate')) throw new EcosystemError(ErrorCode.INSUFFICIENT_PERMISSIONS, 'Advisories need plugins:moderate');
+  if (!can(caller, 'plugins:moderate')) throw lacking('plugins:moderate', 'Advisories need plugins:moderate');
   const current = await advisoryStore.byId(id);
   if (!current) throw new EcosystemError(ErrorCode.NOT_FOUND, 'Advisory not found');
   if (current.state !== 'draft') throw new EcosystemError(ErrorCode.CONFLICT, `The advisory is ${current.state}; only drafts can be edited.`);
@@ -690,7 +690,7 @@ export async function discardDraft(r: Pick<PluginPublishRequest, 'kind' | 'paylo
  * advisory is never republished (open a new draft instead).
  */
 export async function withdrawAdvisory(caller: Caller, id: string, body: Record<string, unknown>) {
-  if (!can(caller, 'plugins:moderate')) throw new EcosystemError(ErrorCode.INSUFFICIENT_PERMISSIONS, 'Advisories need plugins:moderate');
+  if (!can(caller, 'plugins:moderate')) throw lacking('plugins:moderate', 'Advisories need plugins:moderate');
   const reason = requiredText(body.reason, 'reason', 1000);
   const current = await advisoryStore.byId(id);
   if (!current) throw new EcosystemError(ErrorCode.NOT_FOUND, 'Advisory not found');
@@ -743,7 +743,7 @@ export async function retryAdvisoryFanOut(now: Date = new Date()): Promise<numbe
 
 /** GET /plugins/publisher/advisories — the caller's publisher's advisories, in every state (drafts are private to it and the system org). */
 export async function publisherAdvisories(caller: Caller) {
-  if (!can(caller, 'plugins:read')) throw new EcosystemError(ErrorCode.INSUFFICIENT_PERMISSIONS, 'Advisories need plugins:read');
+  if (!can(caller, 'plugins:read')) throw lacking('plugins:read', 'Advisories need plugins:read');
   const publisher = await publishers.byOrg(caller.orgId);
   if (!publisher) return [];
   // Every member reads the advisories on their own listings; the embargoed

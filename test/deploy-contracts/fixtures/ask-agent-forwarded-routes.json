@@ -105,6 +105,11 @@
     "path": "/audit"
   },
   {
+    "service": "platform",
+    "method": "GET",
+    "path": "/config"
+  },
+  {
     "service": "plugin",
     "method": "GET",
     "path": "/plugins"

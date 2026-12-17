@@ -25,7 +25,7 @@ import {
 import { isUniqueViolation, OFFICIAL_PUBLISHER_HANDLE, type PluginListing, type Publisher } from '@pipeline-builder/pipeline-data';
 
 import { ecosystemAudit } from './audit.js';
-import { can, ecosystemDeps, EcosystemError, type Caller } from './context.js';
+import { can, ecosystemDeps, EcosystemError, lacking, type Caller } from './context.js';
 import { notifyListingPaused } from './install-notify.js';
 import { listingStats } from './reviews-store.js';
 import {
@@ -262,7 +262,7 @@ export async function ownListings(caller: Caller) {
  */
 export async function pause(caller: Caller, listingId: string, version: string | undefined) {
   assertRootOrg(caller);
-  if (!can(caller, 'plugins:publish')) throw new EcosystemError(ErrorCode.INSUFFICIENT_PERMISSIONS, 'Pausing needs plugins:publish');
+  if (!can(caller, 'plugins:publish')) throw lacking('plugins:publish', 'Pausing needs plugins:publish');
   const publisher = await ownPublisher(caller);
   const listing = await listings.byId(listingId);
   if (!listing || listing.publisherId !== publisher.id) throw new EcosystemError(ErrorCode.NOT_FOUND, 'Listing not found');

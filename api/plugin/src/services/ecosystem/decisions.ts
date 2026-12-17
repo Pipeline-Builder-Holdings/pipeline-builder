@@ -29,7 +29,7 @@ import { discardDraft } from './advisories.js';
 import { ecosystemAudit, type PluginAuditAction } from './audit.js';
 import { closeBootstrap } from './bootstrap.js';
 import { conflictOfInterest } from './conflict.js';
-import { can, EcosystemError, type Caller } from './context.js';
+import { can, EcosystemError, lacking, type Caller } from './context.js';
 import { claimPayload, executeClaimNow, type InlineResult } from './execution.js';
 import {
   notifyDecision, notifySecondApprovalNeeded, notifyTransferUpdate, titleOfRequest,
@@ -55,7 +55,7 @@ async function loadForDecision(moderator: Caller, id: string): Promise<{ r: Req;
   if (!r) throw new EcosystemError(ErrorCode.NOT_FOUND, 'Request not found');
   const permission = requiredDecisionPermission(r.kind, r.payload);
   if (!can(moderator, permission)) {
-    throw new EcosystemError(ErrorCode.INSUFFICIENT_PERMISSIONS, `Deciding ${r.kind} requests needs ${permission}.`);
+    throw lacking(permission, `Deciding ${r.kind} requests needs ${permission}.`);
   }
   const publisher = await publishers.byId(r.publisherId);
   if (!publisher) throw new EcosystemError(ErrorCode.NOT_FOUND, 'Publisher not found');

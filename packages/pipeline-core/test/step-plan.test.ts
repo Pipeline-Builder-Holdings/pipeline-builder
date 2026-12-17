@@ -12,7 +12,10 @@ import { apiCoreMock } from './helpers/mock-api-core.js';
 
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock());
 
-const { buildStepEnv, buildStepCommands, explainStepEnv, stepOutputDirectory, STEP_BOOTSTRAP_CMD } = await import('../src/index.js');
+const {
+  buildStepEnv, buildStepCommands, explainBuiltStepEnv, explainStepEnv, requiredStepSecrets, stepOutputDirectory, stepUploadsReports,
+  SECURITY_REPORT_KEY_ENV, SECURITY_REPORT_UPLOAD_ENV, STEP_ACTION_ENV, STEP_BOOTSTRAP_CMD,
+} = await import('../src/index.js');
 
 describe('buildStepEnv', () => {
   it('merges plugin env, then non-CDK metadata, then the step env (last wins)', () => {
@@ -63,14 +66,24 @@ describe('buildStepCommands', () => {
       expect(buildStepCommands({ primaryOutputDirectory: dir }).installCommands).toEqual([STEP_BOOTSTRAP_CMD]);
     });
 
-  it('stepOutputDirectory turns a glob into the workspace', () => {
-    expect(stepOutputDirectory('build/*')).toBe('.');
-    expect(stepOutputDirectory('out')).toBe('out');
-    expect(stepOutputDirectory(null)).toBeUndefined();
-  });
-
   it('a plugin without commands still gets the bootstrap', () => {
     expect(buildStepCommands({})).toEqual({ installCommands: [STEP_BOOTSTRAP_CMD], commands: [STEP_BOOTSTRAP_CMD] });
+  });
+});
+
+describe('stepOutputDirectory — the CodeBuild artifact base-directory', () => {
+  it('turns a glob into the workspace root', () => {
+    expect(stepOutputDirectory('**/*')).toBe('.');
+    expect(stepOutputDirectory('build/*')).toBe('.');
+    expect(stepOutputDirectory('out?')).toBe('.');
+  });
+
+  it('keeps a plain directory and passes "no directory" through', () => {
+    expect(stepOutputDirectory('trivy-reports')).toBe('trivy-reports');
+    expect(stepOutputDirectory('.')).toBe('.');
+    expect(stepOutputDirectory(null)).toBeUndefined();
+    expect(stepOutputDirectory(undefined)).toBeUndefined();
+    expect(stepOutputDirectory('')).toBeUndefined();
   });
 });
 
@@ -96,5 +109,40 @@ describe('explainStepEnv', () => {
     const env = buildStepEnv(plugin, metadata, custom);
     const explained = explainStepEnv(plugin, metadata, custom);
     expect(Object.fromEntries(explained.map((r) => [r.name, r.value]))).toEqual(env);
+  });
+});
+
+// What the step builder (createCodeBuildStep) adds on top of the plan's env:
+// the required Secrets Manager secrets, the report-upload key when the step opts
+// in, and the action env. pipeline-helpers builds from these same exports.
+describe('the env the step builder adds', () => {
+  it('names the action env every step gets', () => {
+    expect(STEP_ACTION_ENV).toEqual({ PIPELINE_EXECUTION_ID: '#{codepipeline.PipelineExecutionId}' });
+  });
+
+  it('injects only REQUIRED secrets, and the report key only when the step opts in', () => {
+    expect(requiredStepSecrets({ secrets: [{ name: 'A', required: true }, { name: 'B', required: false }] })).toEqual([{ name: 'A', required: true }]);
+    expect(requiredStepSecrets({})).toEqual([]);
+    expect(stepUploadsReports({ [SECURITY_REPORT_UPLOAD_ENV]: 'true' })).toBe(true);
+    expect(stepUploadsReports({ [SECURITY_REPORT_UPLOAD_ENV]: 'yes' })).toBe(false);
+    expect(SECURITY_REPORT_KEY_ENV).toBe('PB_SECURITY_REPORT_KEY');
+  });
+
+  it('explains the built env: plan layers, then secrets (never a value), then the action env', () => {
+    const rows = explainBuiltStepEnv(
+      { env: { TOKEN: 'plugin-default', PIPELINE_EXECUTION_ID: 'x' }, secrets: [{ name: 'TOKEN', required: true }, { name: 'OPT', required: false }] },
+      {},
+      { [SECURITY_REPORT_UPLOAD_ENV]: 'true' },
+    );
+    expect(rows).toEqual([
+      { name: 'TOKEN', value: '', setBy: ['plugin', 'secret'] },
+      { name: 'PIPELINE_EXECUTION_ID', value: '#{codepipeline.PipelineExecutionId}', setBy: ['plugin', 'build'] },
+      { name: SECURITY_REPORT_UPLOAD_ENV, value: 'true', setBy: ['step'] },
+      { name: SECURITY_REPORT_KEY_ENV, value: '', setBy: ['secret'] },
+    ]);
+  });
+
+  it('adds no report key without the opt-in', () => {
+    expect(explainBuiltStepEnv({}, {}, {}).map((r) => r.name)).toEqual(['PIPELINE_EXECUTION_ID']);
   });
 });

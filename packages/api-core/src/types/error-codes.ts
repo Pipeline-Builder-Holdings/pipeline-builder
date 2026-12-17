@@ -384,6 +384,9 @@ export enum ErrorCode {
    *  (`ASK_AGENT_ENABLED=false` on ask-agent), or there is no Platform model
    *  (`PLATFORM_MODEL_ENABLED` not true), the only model Ask answers with. Help topics stay. */
   ASK_DISABLED = 'ASK_DISABLED',
+  /** The deployment runs without billing (`BILLING_ENABLED=false`): every
+   *  `/billing/*` route but `/billing/config` refuses. Nothing brings it back but the operator. */
+  BILLING_DISABLED = 'BILLING_DISABLED',
   /** An AI-generated plugin deploy (`POST /plugins/deploy-generated`) whose
    *  Dockerfile or commands break the catalog's plugin rules (422).
    *  `details.violations` lists them. Nothing is reserved or built. */
@@ -565,6 +568,7 @@ export const ErrorCodeStatus: Record<ErrorCode, number> = {
   [ErrorCode.ASK_SCHEDULED_OFF]: 503,
   [ErrorCode.COMPLIANCE_SERVICE_UNAVAILABLE]: 503,
   [ErrorCode.ASK_DISABLED]: 503,
+  [ErrorCode.BILLING_DISABLED]: 503,
   [ErrorCode.PLUGIN_LINT_FAILED]: 422,
   [ErrorCode.PIPELINE_PLUGINS_UNRESOLVED]: 409,
   [ErrorCode.PLUGIN_BUILD_NOT_CANCELLABLE]: 409,

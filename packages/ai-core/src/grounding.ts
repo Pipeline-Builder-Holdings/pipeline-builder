@@ -56,12 +56,15 @@ const STOPWORDS = new Set([
 
 /**
  * Fold a plain English plural onto its singular (`exemptions` → `exemption`,
- * `policies` → `policy`). Applied to the corpus AND the query, so an odd stem
- * (`series` → `sery`) is harmless: both sides land on the same token. Words whose
- * trailing `s` is not a plural (`status`, `access`, `aws`) are left alone.
+ * `policies` → `policy`, `processes` → `process`, `indexes` → `index`). Applied
+ * to the corpus AND the query, so an odd stem (`series` → `sery`) is harmless:
+ * both sides land on the same token. Words whose trailing `s` is not a plural
+ * (`status`, `access`, `analysis`, `aws`) are left alone. `-ches` keeps its `e`
+ * (`caches` → `cache`), so `branches` and `branch` stay apart.
  */
 function singular(token: string): string {
   if (token.length > 4 && token.endsWith('ies')) return `${token.slice(0, -3)}y`;
+  if (token.length > 4 && /(ss|sh|x)es$/.test(token)) return token.slice(0, -2);
   if (token.length > 3 && token.endsWith('s') && !/(ss|us|is)$/.test(token)) return token.slice(0, -1);
   return token;
 }
@@ -71,54 +74,73 @@ function singular(token: string): string {
  * plurals. A `snake_case` identifier (`NOT_FOUND`, `ASK_TOP_K`) is ALSO kept
  * whole beside its parts: its parts are common words, so without the whole
  * token a chunk naming the code ranked no higher than one saying "not found".
+ *
+ * `extraStopwords` drops more words on top of the built-in set (a caller
+ * matching short topics has its own filler, e.g. "feature"); the folding is the
+ * same, so a word tokenizes identically for the caller and the docs index.
  */
-export function tokenize(text: string): string[] {
+export function tokenize(text: string, extraStopwords?: ReadonlySet<string>): string[] {
   const lower = text.toLowerCase();
   const tokens = (lower.match(/[a-z0-9]+/g) ?? [])
-    .filter((t) => t.length > 1 && !STOPWORDS.has(t))
+    .filter((t) => t.length > 1 && !STOPWORDS.has(t) && !extraStopwords?.has(t))
     .map(singular);
   for (const ident of lower.match(/[a-z0-9]+(?:_[a-z0-9]+)+/g) ?? []) tokens.push(ident);
   return tokens;
 }
 
 /**
- * Curated query expansion: a word people type → the words the docs use for the
- * same thing. Directional (key → values); a pair meant both ways is listed both
- * ways. Kept to vocabulary this product's docs actually split: the retrieval
- * eval (`api/ask-agent/test/ask-retrieval-eval.test.ts`, real questions over the
- * real docs) is what an entry is added against.
+ * Curated query expansion, kept to vocabulary this product's docs actually
+ * split: the retrieval eval (`api/ask-agent/test/ask-retrieval-eval.test.ts`,
+ * real questions over the real docs) is what an entry is added against.
  * Written as plain words; {@link tokenize} normalizes both sides at build time.
+ *
+ * `SYNONYM_PAIRS` mean the same thing both ways; `SYNONYM_HINTS` only widen
+ * the word people type toward the docs' word (a "greyed" control is a
+ * permission; a permission is not "greyed").
  */
-const SYNONYM_SOURCE: Readonly<Record<string, readonly string[]>> = {
+const SYNONYM_PAIRS: ReadonlyArray<readonly [string, string]> = [
   // Compliance: people ask for a waiver; the docs say exemption.
-  exemption: ['waiver'],
-  waiver: ['exemption'],
+  ['waiver', 'exemption'],
   // Plugins: people install; the ecosystem docs subscribe.
-  install: ['subscription', 'subscribe'],
-  subscription: ['install'],
-  publish: ['publishing', 'publisher', 'listing'],
+  ['install', 'subscription'],
   // Pipelines: a run is an execution in the reporting docs.
-  run: ['execution'],
-  execution: ['run'],
+  ['run', 'execution'],
+  // Plans: a plan is a tier.
+  ['plan', 'tier'],
+];
+
+const SYNONYM_HINTS: Readonly<Record<string, readonly string[]>> = {
+  install: ['subscribe'],
+  publish: ['publishing', 'publisher', 'listing'],
   // A control greyed out or disabled is almost always a missing permission.
   greyed: ['permission', 'role'],
   grayed: ['permission', 'role'],
   disabled: ['permission'],
-  // Plans: "how many can I…" is a limit; a plan is a tier.
+  // "How many can I…" is a limit.
   many: ['limit', 'quota'],
-  plan: ['tier'],
-  tier: ['plan'],
 };
 
 /** How much an expanded synonym weighs against a word the user typed. */
 export const SYNONYM_WEIGHT = 0.5;
 
-const SYNONYMS: ReadonlyMap<string, readonly string[]> = new Map(
-  Object.entries(SYNONYM_SOURCE).flatMap(([word, alts]) => {
-    const key = tokenize(word)[0];
-    return key ? [[key, [...new Set(alts.flatMap((a) => tokenize(a)))].filter((t) => t !== key)] as const] : [];
-  }),
-);
+/** A curated word's one normalized token; a word that is not exactly one token fails the module load. */
+function curatedToken(word: string): string {
+  const tokens = tokenize(word);
+  if (tokens.length !== 1) throw new Error(`grounding synonym "${word}" must be one search token, got [${tokens.join(', ')}]`);
+  return tokens[0];
+}
+
+/** Typed term → its synonyms, normalized: each pair both ways, then the hints. */
+const SYNONYMS: ReadonlyMap<string, readonly string[]> = (() => {
+  const map = new Map<string, Set<string>>();
+  const add = (from: string, to: string) => {
+    const [f, t] = [curatedToken(from), curatedToken(to)];
+    if (f !== t) map.set(f, (map.get(f) ?? new Set<string>()).add(t));
+  };
+  for (const [a, b] of SYNONYM_PAIRS) { add(a, b); add(b, a); }
+  for (const [word, alts] of Object.entries(SYNONYM_HINTS)) for (const alt of alts) add(word, alt);
+  return new Map([...map].map(([k, v]) => [k, [...v]]));
+})();
 
 /**
  * A query's weighted terms: every distinct typed term at weight 1, then each
@@ -355,7 +377,7 @@ export function buildDocsIndexFromFiles(files: DocFile[]): GroundingIndex {
  * something, and a chunk matching one common word of a long question is noise
  * that crowds the context window and the citation list.
  */
-export const RELATIVE_SCORE_FLOOR = 0.35;
+const RELATIVE_SCORE_FLOOR = 0.35;
 
 /**
  * Build a BM25 index over the given chunks. BM25 params are the standard

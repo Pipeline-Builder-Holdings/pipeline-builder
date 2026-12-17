@@ -72,10 +72,20 @@ export const MAX_MODEL_TEXT_CHARS = 500;
  * Non-strings are serialised first; null/undefined stay null.
  */
 export function redactTextForModel(value: unknown): string | null {
+  return maskedText(value, MAX_MODEL_TEXT_CHARS, () => '…');
+}
+
+/**
+ * Free text masked with api-core's shared value patterns (`maskLine`), THEN cut
+ * to `cap` characters with `cut(<characters cut>)` appended — the order that
+ * keeps a cut from leaving a matchable prefix. Non-strings are serialised;
+ * null/undefined → null.
+ */
+export function maskedText(value: unknown, cap: number, cut: (more: number) => string): string | null {
   if (value === null || value === undefined) return null;
   const text = typeof value === 'string' ? value : (JSON.stringify(value) ?? String(value));
   const masked = maskLine(text);
-  return masked.length > MAX_MODEL_TEXT_CHARS ? `${masked.slice(0, MAX_MODEL_TEXT_CHARS)}…` : masked;
+  return masked.length > cap ? `${masked.slice(0, cap)}${cut(masked.length - cap)}` : masked;
 }
 
 export interface SecretRestoreResult {

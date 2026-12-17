@@ -25,12 +25,8 @@
 import { describe, it, expect } from '@jest/globals';
 import { parse, parseAllDocuments } from 'yaml';
 import { K8S_TARGETS, read } from '../src/index.js';
+import { netpolAdmits, principalOf, selects, type Doc } from '../src/mesh.js';
 
-
-const NS = 'pipeline-builder';
-const principal = (sa: string) => `cluster.local/ns/${NS}/sa/${sa}`;
-
-type Doc = Record<string, any>;
 type Labels = Record<string, string>;
 
 function loadTarget(target: string): Doc[] {
@@ -44,20 +40,6 @@ function loadTarget(target: string): Doc[] {
     }
   }
   return docs;
-}
-
-/** k8s LabelSelector semantics (matchLabels AND matchExpressions). */
-function selects(selector: Doc | undefined, labels: Labels): boolean {
-  if (!selector) return true;
-  for (const [k, v] of Object.entries(selector.matchLabels ?? {})) if (labels[k] !== v) return false;
-  for (const e of selector.matchExpressions ?? []) {
-    const has = Object.prototype.hasOwnProperty.call(labels, e.key);
-    if (e.operator === 'In' && !(has && e.values.includes(labels[e.key]))) return false;
-    if (e.operator === 'NotIn' && has && e.values.includes(labels[e.key])) return false;
-    if (e.operator === 'Exists' && !has) return false;
-    if (e.operator === 'DoesNotExist' && has) return false;
-  }
-  return true;
 }
 
 interface ScrapeTarget { app: string; labels: Labels; port: number; sa: string }
@@ -87,25 +69,13 @@ const allowPolicies = (docs: Doc[], labels: Labels) => docs.filter((d) =>
 /** Does some ALLOW rule admit `sa` on `port`? */
 function meshAdmits(policies: Doc[], sa: string, port: number): boolean {
   return policies.some((p) => (p.spec.rules ?? []).some((r: Doc) => {
-    const fromOk = !r.from || r.from.some((f: Doc) => (f.source?.principals ?? []).includes(principal(sa)));
+    const fromOk = !r.from || r.from.some((f: Doc) => (f.source?.principals ?? []).includes(principalOf(sa)));
     const toOk = !r.to || r.to.some((t: Doc) => !t.operation?.ports || t.operation.ports.includes(String(port)));
     return fromOk && toOk;
   }));
 }
 
 const netpols = (docs: Doc[]) => docs.filter((d) => d.kind === 'NetworkPolicy');
-
-/** Does some Ingress NetworkPolicy selecting `dst` admit a pod labelled `src` on `port`? */
-function netpolAdmits(docs: Doc[], dst: Labels, src: Labels, port: number): boolean {
-  return netpols(docs).some((np) =>
-    (np.spec.policyTypes ?? ['Ingress']).includes('Ingress')
-    && selects(np.spec.podSelector, dst)
-    && (np.spec.ingress ?? []).some((r: Doc) => {
-      const fromOk = !r.from || r.from.some((f: Doc) => f.podSelector && !f.namespaceSelector && selects(f.podSelector, src));
-      const portOk = !r.ports || r.ports.some((p: Doc) => Number(p.port) === port);
-      return fromOk && portOk;
-    }));
-}
 
 /** Every egress rule of every NetworkPolicy selecting `labels`. */
 const egressRules = (docs: Doc[], labels: Labels): Doc[] => netpols(docs)

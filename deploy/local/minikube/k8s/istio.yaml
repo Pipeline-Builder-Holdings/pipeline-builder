@@ -671,7 +671,7 @@ spec:
               - cluster.local/ns/pipeline-builder/sa/frontend
               # Ask's usage_spend tool reads the caller's own usage and spend
               # (GET /billing/usage) on the caller's forwarded token.
-              # allow-billing-from-ask-agent opens the NetworkPolicy for it.
+              # allow-peers-from-ask-agent opens the NetworkPolicy for it.
               - cluster.local/ns/pipeline-builder/sa/ask-agent
       to:
         - operation:

@@ -140,6 +140,7 @@ export function registerPluginRoutes(): void {
     responses: {
       200: { description: '`{ counts, versions }`, plus `{ pipelines, truncated }` with `name`' },
       400: { description: 'A repeated, empty or over-long `name` / `publisher`, or a `publisher` without a `name`' },
+      403: { description: 'Missing plugins:read' },
     },
   });
 

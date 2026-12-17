@@ -26,7 +26,7 @@
  * **Helpers**
  * - replaceNonAlphanumeric, extractMetadataEnv — string and metadata utilities
  * - resolveFailureBehavior, wrapCommandsForFailureBehavior — a step's failureBehavior, as CodeBuild runs it
- * - buildStepEnv, buildStepCommands, explainStepEnv — a plugin step's env and commands, as the build renders them
+ * - buildStepEnv, buildStepCommands, explainStepEnv, explainBuiltStepEnv — a plugin step's env and commands, as the build renders them
  *
  * The Postgres/Drizzle data layer (db, schema, CrudService, query builders,
  * filter/compliance types, etc.) is NOT re-exported here — import those
@@ -46,7 +46,10 @@ export * from './core/role-types.js';
 export * from './core/security-group-types.js';
 export { replaceNonAlphanumeric, extractMetadataEnv, resolveFailureBehavior, failureBehaviorPinned, wrapCommandsForFailureBehavior, wrapCommandsForExemption, STEP_BOOTSTRAP_CMD, type StepExemptionGate } from './core/metadata-helpers.js';
 // CDK-free: a plugin step's env (with provenance) and ordered commands, as the build renders them
-export { buildStepEnv, buildStepCommands, explainStepEnv, stepOutputDirectory, type EnvSource, type StepCustomization } from './core/step-plan.js';
+export {
+  buildStepEnv, buildStepCommands, explainBuiltStepEnv, explainStepEnv, requiredStepSecrets, stepOutputDirectory, stepUploadsReports, STEP_ACTION_ENV,
+  type EnvSource, type StepCustomization,
+} from './core/step-plan.js';
 export {
   BUILD_IMAGE_MANIFEST_ACTION,
   BUILD_IMAGE_MANIFEST_STAGE,
@@ -104,7 +107,7 @@ export {
 export { platformCaList, platformTlsVerify } from './core/platform-tls.js';
 export { sanitizeCorrelationValue, correlationHeaders } from './core/audit-correlation.js';
 export * from './core/quota-exceeded.js';
-export { SECURITY_REPORT_FORMATS, type SecurityReportFormat } from './core/security-reports.js';
+export { SECURITY_REPORT_FORMATS, SECURITY_REPORT_KEY_ENV, SECURITY_REPORT_UPLOAD_ENV, type SecurityReportFormat } from './core/security-reports.js';
 export * from './core/pipeline-registration.js';
 
 // Plugin domain type (the synth-time authoring types live in the `/cdk` entry)

@@ -18,17 +18,20 @@
  * no org data beyond the caller profile the turn already holds.
  */
 
-import { ASK_TOP_K, askSources, buildGroundingContext, tool } from '@pipeline-builder/ai-core';
+import { ASK_TOP_K, askSources, buildGroundingContext, tokenize, tool } from '@pipeline-builder/ai-core';
 import type { AskSource, GroundingHit, GroundingIndex, ToolSet } from '@pipeline-builder/ai-core';
 import {
   ALL_FEATURE_FLAGS,
-  ALL_PERMISSIONS,
   ASK_PROPOSAL_PERMISSION,
+  DENIALS,
   ErrorCode,
   FEATURE_METADATA,
   getStatusForErrorCode,
   getTierLimits,
   hasPermission,
+  isValidFeatureFlag,
+  isValidPermission,
+  NON_QUOTA_CONSUMABLE_CATALOG,
   PERMISSION_CATALOG,
   PLAN_TIERS,
   QUOTA_CATALOG,
@@ -36,6 +39,7 @@ import {
   STANDARD_TIERS,
   TIER_FEATURES,
   VALID_QUOTA_TYPES,
+  type AskToolName,
   type FeatureFlag,
   type Permission,
   type PlanTier,
@@ -47,11 +51,11 @@ import { z } from 'zod';
 import type { AgentToolDeps, CallerProfile, ToolMeta } from '../tool-deps.js';
 
 /** Docs/catalog only, offered to everyone. */
-export const knowledgeToolMeta: Record<string, ToolMeta> = {
+export const knowledgeToolMeta = {
   answer_how_to: { scope: 'catalog' },
   explain_capability: { scope: 'catalog' },
   explain_error: { scope: 'catalog' },
-};
+} as const satisfies Partial<Record<AskToolName, ToolMeta>>;
 
 // ---------------------------------------------------------------------------
 // Docs search
@@ -84,68 +88,39 @@ function docsFor(index: GroundingIndex, query: string, k = 3): AskSource[] {
 // explain_capability
 // ---------------------------------------------------------------------------
 
-/** The tier limits a feature is metered or bounded by. */
-export const FEATURE_LIMITS: Readonly<Record<FeatureFlag, readonly (keyof PlanTierLimits)[]>> = {
-  ai_generation: ['aiCalls'],
-  bulk_operations: [],
-  custom_integrations: [],
-  sso: ['idpConfigs'],
-  advanced_reporting: ['doraRetentionDays'],
-  team_usage_analytics: [],
-  compliance_standard: [],
-  compliance_advanced: [],
-  stakeholder_reports: [],
-  verified_publisher: [],
-  support_standard: ['supportContacts'],
-  support_priority: ['supportContacts'],
-  support_premium: ['supportPremiumContacts'],
-};
+/** A tier limit's name, as the quota catalog spells one. */
+interface LimitInfo { label: string; labelPlural: string; description: string }
 
 /**
- * The permissions that USE each feature: every permission a route gated by the
- * feature requires (`test/knowledge-tools.test.ts` holds this to the generated
- * route table), plus, for a feature checked inside a handler instead of by a
- * route gate, the permissions of the routes that handler serves.
+ * The tier limits that are neither quotas (`QUOTA_CATALOG`) nor seats
+ * (`NON_QUOTA_CONSUMABLE_CATALOG`): levels the account holds, never counted.
+ * Keyed, so a limit added to `PlanTierLimits` fails to compile until it is named.
  */
-export const FEATURE_PERMISSIONS: Readonly<Record<FeatureFlag, readonly Permission[]>> = {
-  ai_generation: ['pipelines:read', 'pipelines:write', 'plugins:read', 'plugins:write', 'templates:read'],
-  bulk_operations: ['pipelines:write', 'plugins:write'],
-  custom_integrations: [],
-  sso: ['org_idp:write'],
-  advanced_reporting: ['reports:read', 'reports:rollup', 'pipelines:read', 'pipelines:write', 'org_settings:write'],
-  team_usage_analytics: ['billing:read'],
-  compliance_standard: ['compliance:read', 'compliance:write'],
-  compliance_advanced: ['compliance:read', 'compliance:write'],
-  stakeholder_reports: ['reports:read', 'reports:write', 'reports:publish', 'org_settings:write'],
-  verified_publisher: ['publishers:manage'],
-  support_standard: ['messages:read', 'org_settings:write'],
-  support_priority: ['messages:read', 'org_settings:write'],
-  support_premium: ['messages:read', 'org_settings:write'],
+const LEVEL_LIMITS: Readonly<Record<Exclude<keyof PlanTierLimits, QuotaType | 'seats'>, LimitInfo>> = {
+  supportContacts: { label: 'Support contact', labelPlural: 'Support contacts', description: 'Members designated to open support cases; a support add-on raises it per contact' },
+  supportPremiumContacts: { label: 'Premium support contact', labelPlural: 'Premium support contacts', description: 'Support contacts upgraded to Premium (24x7, may open an urgent case)' },
+  eventRetentionDays: { label: 'Pipeline event retention', labelPlural: 'Pipeline event retention (days)', description: 'How long non-deploy pipeline events (stages, actions, builds) are kept for reporting' },
+  doraRetentionDays: { label: 'DORA history', labelPlural: 'DORA history (days)', description: 'How long deploy events, outcomes and incidents are kept, and the widest DORA report window' },
 };
 
-/** What the catalogs alone do not say about a feature, in one line. */
-const FEATURE_NOTES: Partial<Record<FeatureFlag, string>> = {
-  ai_generation: 'On Developer it is a trial bounded by the tier\'s AI calls. A call answered by the organization\'s own provider key spends no AI calls.',
-  custom_integrations: 'An Enterprise entitlement: no route checks it today, so nothing is locked without it.',
-  sso: 'IdP configuration needs org_idp:write; group-to-Role mappings need roles:manage.',
-  compliance_standard: 'Gates subscribing to the curated CI/CD best-practice rule set; your own rules need no add-on.',
-  compliance_advanced: 'Gates subscribing to the SOC2 / PCI-DSS / CIS rule libraries; requires Standard Compliance.',
-  stakeholder_reports: 'On-demand dashboards stay available under reports:read; this gates saving, scheduling and publishing reports.',
-  verified_publisher: 'Eligibility to APPLY for the Verified badge; the badge itself is awarded by system-org review, never bought.',
-  support_standard: 'Sold only as an add-on, at every plan. Cases are opened by the organization\'s designated support contacts, named by an admin (org_settings:write).',
-  support_priority: 'Sold only as an add-on, at every plan. Cases are opened by the organization\'s designated support contacts, named by an admin (org_settings:write).',
-  support_premium: 'Sold only as an add-on, at every plan, as an upgrade of a Standard or Priority contact; the only level that may open an urgent case.',
+/** Every tier limit's name and meaning. */
+const LIMIT_INFO: Readonly<Record<keyof PlanTierLimits, LimitInfo>> = {
+  ...QUOTA_CATALOG,
+  seats: NON_QUOTA_CONSUMABLE_CATALOG.seats as LimitInfo,
+  ...LEVEL_LIMITS,
 };
 
-/** Words too common to say which capability a topic means. */
-const TOPIC_STOPWORDS = new Set(['a', 'an', 'the', 'and', 'or', 'of', 'to', 'in', 'on', 'for', 'with', 'by', 'my', 'our', 'we', 'i', 'is', 'are', 'can', 'do', 'how', 'what', 'who', 'which', 'use', 'feature', 'plan']);
+/** The limits `explain_capability` answers on their own; the levels are explained with their feature. */
+const TOPIC_LIMITS: readonly (QuotaType | 'seats')[] = [...VALID_QUOTA_TYPES, 'seats'];
 
-/** Lowercase word tokens (stopwords dropped, plurals folded), for matching a topic against names and descriptions. */
-function words(text: string): string[] {
-  return (text.toLowerCase().match(/[a-z0-9]+/g) ?? [])
-    .filter((w) => !TOPIC_STOPWORDS.has(w))
-    .map((w) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w));
-}
+/** Permission metadata by id. */
+const PERMISSION_META: ReadonlyMap<Permission, (typeof PERMISSION_CATALOG)[number]> = new Map(PERMISSION_CATALOG.map((m) => [m.id, m]));
+
+/** Topic filler beyond the docs index's own stopwords. */
+const TOPIC_STOPWORDS: ReadonlySet<string> = new Set(['feature', 'plan']);
+
+/** A topic's or candidate's word tokens, folded exactly as the docs index folds them. */
+const words = (text: string): string[] => tokenize(text, TOPIC_STOPWORDS);
 
 type Candidate =
   | { kind: 'feature'; key: FeatureFlag; label: string; text: string }
@@ -153,14 +128,11 @@ type Candidate =
   | { kind: 'permission'; key: Permission; label: string; text: string };
 
 /** Everything `explain_capability` can explain, with the text it is matched on. */
-function candidates(): Candidate[] {
-  return [
-    ...ALL_FEATURE_FLAGS.map((key): Candidate => ({ kind: 'feature', key, label: FEATURE_METADATA[key].label, text: FEATURE_METADATA[key].description })),
-    ...VALID_QUOTA_TYPES.map((key): Candidate => ({ kind: 'limit', key, label: QUOTA_CATALOG[key].labelPlural, text: `${QUOTA_CATALOG[key].label} ${QUOTA_CATALOG[key].description}` })),
-    { kind: 'limit', key: 'seats', label: 'Member seats', text: 'Members users people on the account' },
-    ...PERMISSION_CATALOG.map((p): Candidate => ({ kind: 'permission', key: p.id, label: p.label, text: `${p.description} ${p.category}` })),
-  ];
-}
+const CANDIDATES: readonly Candidate[] = [
+  ...ALL_FEATURE_FLAGS.map((key): Candidate => ({ kind: 'feature', key, label: FEATURE_METADATA[key].label, text: FEATURE_METADATA[key].description })),
+  ...TOPIC_LIMITS.map((key): Candidate => ({ kind: 'limit', key, label: LIMIT_INFO[key].labelPlural, text: `${LIMIT_INFO[key].label} ${LIMIT_INFO[key].description}` })),
+  ...PERMISSION_CATALOG.map((p): Candidate => ({ kind: 'permission', key: p.id, label: p.label, text: `${p.description} ${p.category}` })),
+];
 
 /**
  * How well `topic` names a candidate: an exact key or label wins outright;
@@ -198,7 +170,7 @@ function rolesHolding(p: Permission): string[] {
 function permissionFacts(p: Permission, profile: CallerProfile) {
   return {
     id: p,
-    label: PERMISSION_CATALOG.find((m) => m.id === p)?.label ?? p,
+    label: PERMISSION_META.get(p)?.label ?? p,
     builtInRoles: rolesHolding(p),
     youHold: hasPermission(profile.permissions, p, profile.isSuperAdmin),
   };
@@ -206,11 +178,10 @@ function permissionFacts(p: Permission, profile: CallerProfile) {
 
 /** A tier limit by plan, and on the caller's plan. */
 function limitFacts(field: keyof PlanTierLimits, profile: CallerProfile) {
-  const label = field in QUOTA_CATALOG ? QUOTA_CATALOG[field as QuotaType].labelPlural : field === 'seats' ? 'Member seats' : field;
   const tiers = profile.billingEnabled ? STANDARD_TIERS : [profile.tier];
   return {
     limit: field,
-    label,
+    label: LIMIT_INFO[field].labelPlural,
     onYourPlan: limitValue(getTierLimits(profile.tier)[field]),
     byPlan: Object.fromEntries(tiers.map((t) => [tierName(t), limitValue(getTierLimits(t)[field])])),
   };
@@ -238,29 +209,29 @@ function explainFeature(key: FeatureFlag, deps: AgentToolDeps) {
       // An org can hold a feature its tier lacks: an add-on bundle or an override grants it.
       via: !has ? null : profile.isSuperAdmin ? 'platform administrator' : inTier ? 'plan' : 'add-on or grant',
     },
-    limits: FEATURE_LIMITS[key].map((f) => limitFacts(f, profile)),
-    whoMayUse: FEATURE_PERMISSIONS[key].map((p) => permissionFacts(p, profile)),
+    limits: meta.limits.map((f) => limitFacts(f, profile)),
+    whoMayUse: meta.permissions.map((p) => permissionFacts(p, profile)),
     ...(askDrafts ? { askDrafts } : {}),
-    ...(FEATURE_NOTES[key] ? { note: FEATURE_NOTES[key] } : {}),
+    ...(meta.note ? { note: meta.note } : {}),
     docs: docsFor(deps.index, `${meta.label} ${meta.description}`),
   };
 }
 
 function explainLimit(key: QuotaType | 'seats', deps: AgentToolDeps) {
-  const label = key === 'seats' ? 'Member seats' : QUOTA_CATALOG[key].labelPlural;
   return {
     kind: 'limit' as const,
     key,
-    ...(key === 'seats' ? { description: 'Members (active users and pending invitations) the account may have' } : { description: QUOTA_CATALOG[key].description, resets: QUOTA_CATALOG[key].accrual === 'flow' ? 'every period' : 'never: it is a level you free or raise' }),
+    description: LIMIT_INFO[key].description,
+    ...(key === 'seats' ? {} : { resets: QUOTA_CATALOG[key].accrual === 'flow' ? 'every period' : 'never: it is a level you free or raise' }),
     ...limitFacts(key, deps.profile),
     raisedBy: deps.profile.billingEnabled ? 'A higher plan or an add-on bundle (Billing).' : 'Nothing to raise: billing is off and limits are uncapped.',
-    docs: docsFor(deps.index, `${label} quota limit`),
+    docs: docsFor(deps.index, `${LIMIT_INFO[key].labelPlural} quota limit`),
   };
 }
 
 function explainPermission(key: Permission, deps: AgentToolDeps) {
-  const meta = PERMISSION_CATALOG.find((m) => m.id === key)!;
-  const features = ALL_FEATURE_FLAGS.filter((f) => FEATURE_PERMISSIONS[f].includes(key));
+  const meta = PERMISSION_META.get(key)!;
+  const features = ALL_FEATURE_FLAGS.filter((f) => FEATURE_METADATA[f].permissions.includes(key));
   return {
     kind: 'permission' as const,
     ...permissionFacts(key, deps.profile),
@@ -281,41 +252,65 @@ function explainPermission(key: Permission, deps: AgentToolDeps) {
 const CODE_PATTERN = /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b|\b[A-Z]{4,}\b/g;
 /** Most codes one pasted message is explained for. */
 const MAX_CODES = 3;
+/** Most code-shaped words of one message looked up (each is a docs search): platform codes first. */
+const MAX_CODES_EXAMINED = MAX_CODES * 2;
 /** Chunks searched per code before the literal-match filter. */
 const CODE_SEARCH_K = 20;
 /** Cap on one documented meaning (a table row's "When" cell). */
 const MEANING_CHARS = 1200;
+/**
+ * A first cell naming only codes (`` `A` ``, `` `A`, `B` ``, `` `A` or `B` ``):
+ * the code's entry. A cell that qualifies it (`` `INTERNAL_ERROR` (provider
+ * 401/403) ``) is a situational answer, used only when no plain row exists.
+ * The rule `packages/api-core/test/error-codes-documented.test.ts` reads rows by.
+ */
+const PLAIN_CODES_CELL = /^`[A-Z][A-Z0-9_]{3,}`(?:\s*(?:,|\/|or)\s*`[A-Z][A-Z0-9_]{3,}`)*$/;
 
 const KNOWN_CODES: ReadonlySet<string> = new Set(Object.values(ErrorCode));
 
-/** The `| \`CODE\` … | status | when |` row naming `code` in a chunk, parsed. */
-function tableRow(text: string, code: string): { status: string | null; meaning: string } | null {
+interface CodeRow { status: number | null; meaning: string; plain: boolean }
+
+/** The `| \`CODE\` … | status | when |` row naming `code` in a chunk, parsed: its plain row, else a qualified one. */
+function tableRow(text: string, code: string): CodeRow | null {
+  let qualified: CodeRow | null = null;
   for (const line of text.split('\n')) {
     if (!line.startsWith('|')) continue;
     const cells = line.slice(1).split(/(?<!\\)\|/).map((c) => c.trim());
-    if (!cells[0]?.includes(`\`${code}\``)) continue;
-    const status = /^\d{3}\b/.exec(cells[1] ?? '')?.[0] ?? null;
+    const first = cells[0] ?? '';
+    if (!first.includes(`\`${code}\``)) continue;
+    const status = /^\d{3}\b/.exec(cells[1] ?? '')?.[0];
     const meaning = (status ? cells.slice(2) : cells.slice(1)).filter(Boolean).join(' — ').replace(/\\\|/g, '|');
-    return { status, meaning: meaning.length > MEANING_CHARS ? `${meaning.slice(0, MEANING_CHARS)}… [CUT: read the linked section for the rest]` : meaning };
+    const row: CodeRow = {
+      status: status ? Number(status) : null,
+      meaning: meaning.length > MEANING_CHARS ? `${meaning.slice(0, MEANING_CHARS)}… [CUT: read the linked section for the rest]` : meaning,
+      plain: PLAIN_CODES_CELL.test(first),
+    };
+    if (row.plain) return row;
+    qualified ??= row;
   }
-  return null;
+  return qualified;
 }
+
+const docOf = (h: GroundingHit): string => h.doc.doc ?? h.doc.id;
 
 function explainCode(code: string, index: GroundingIndex) {
   const hits = index.search(code, CODE_SEARCH_K).filter((h) => h.doc.text.includes(`\`${code}\``) || new RegExp(`\\b${code}\\b`).test(h.doc.text));
-  const reference = hits.find((h) => (h.doc.doc ?? h.doc.id).startsWith('error-handling.md') && tableRow(h.doc.text, code));
-  const anyRow = reference ?? hits.find((h) => tableRow(h.doc.text, code));
-  const row = anyRow ? tableRow(anyRow.doc.text, code) : null;
+  // The entry: a plain row before a qualified one, docs/error-handling.md's before another page's, then by rank.
+  const rank = (r: { hit: GroundingHit; row: CodeRow }) => (r.row.plain ? 0 : 2) + (docOf(r.hit).startsWith('error-handling.md') ? 0 : 1);
+  const entry = hits
+    .map((hit) => ({ hit, row: tableRow(hit.doc.text, code) }))
+    .filter((r): r is { hit: GroundingHit; row: CodeRow } => r.row !== null)
+    .reduce<{ hit: GroundingHit; row: CodeRow } | null>((best, r) => (best && rank(best) <= rank(r) ? best : r), null);
   const known = KNOWN_CODES.has(code);
-  const runbooks = hits.filter((h) => (h.doc.doc ?? h.doc.id).startsWith('runbooks/'));
-  const seeAlso = hits.filter((h) => h !== anyRow && !runbooks.includes(h)).slice(0, 3);
+  const runbooks = hits.filter((h) => docOf(h).startsWith('runbooks/'));
+  const seeAlso = hits.filter((h) => h !== entry?.hit && !runbooks.includes(h)).slice(0, 3);
   return {
     code,
-    // An ErrorCode's status is the platform's; a narrower code (one carried in `details`) has its docs row's.
-    status: known ? getStatusForErrorCode(code as ErrorCode) : row?.status ? Number(row.status) : null,
-    known: known || row !== null,
-    meaning: row?.meaning ?? null,
-    section: anyRow ? askSources([anyRow])[0] : null,
+    // An ErrorCode's status is the platform's (the docs row is held to it); a narrower code has its docs row's.
+    status: known ? getStatusForErrorCode(code as ErrorCode) : entry?.row.status ?? null,
+    known: known || entry !== null,
+    meaning: entry?.row.meaning ?? null,
+    section: entry ? askSources([entry.hit])[0] : null,
     runbooks: askSources(runbooks.slice(0, 3)),
     seeAlso: askSources(seeAlso),
   };
@@ -323,12 +318,11 @@ function explainCode(code: string, index: GroundingIndex) {
 
 /** What the platform's own refusal sentences name, read from a pasted message. */
 function refusalHints(message: string): { permissions?: string[]; feature?: string } {
-  const perm = /Missing required permission:\s*([a-z_]+:[a-z]+(?:\s+(?:or|and)\s+[a-z_]+:[a-z]+)*)/.exec(message)?.[1];
-  const feature = /requires a higher plan \(([a-z_]+)\)/.exec(message)?.[1];
-  const permissions = perm?.split(/\s+(?:or|and)\s+/).filter((p) => (ALL_PERMISSIONS as readonly string[]).includes(p));
+  const permissions = DENIALS.permission.fromMessage(message).filter(isValidPermission);
+  const feature = DENIALS.feature.fromMessage(message);
   return {
-    ...(permissions && permissions.length > 0 ? { permissions } : {}),
-    ...(feature && (ALL_FEATURE_FLAGS as readonly string[]).includes(feature) ? { feature } : {}),
+    ...(permissions.length > 0 ? { permissions } : {}),
+    ...(feature && isValidFeatureFlag(feature) ? { feature } : {}),
   };
 }
 
@@ -365,7 +359,7 @@ export function knowledgeTools(deps: AgentToolDeps): ToolSet {
         topic: z.string().trim().min(1).max(120).describe('A feature, limit or permission, by name or key'),
       }),
       execute: async ({ topic }) => {
-        const ranked = candidates()
+        const ranked = CANDIDATES
           .map((c) => ({ c, score: matchScore(topic, c) }))
           .filter((r) => r.score > 0)
           .sort((a, b) => b.score - a.score);
@@ -373,15 +367,16 @@ export function knowledgeTools(deps: AgentToolDeps): ToolSet {
         if (!best || best.score < MATCH_FLOOR) {
           return {
             found: false,
-            message: `No feature, limit or permission matches "${topic.slice(0, 120)}". Pick one of these, or ask answer_how_to.`,
-            candidates: (ranked.length > 0 ? ranked.slice(0, 8).map((r) => r.c) : candidates().filter((c) => c.kind !== 'permission'))
+            message: `No feature, limit or permission matches "${topic}". Pick one of these, or ask answer_how_to.`,
+            candidates: (ranked.length > 0 ? ranked.slice(0, 8).map((r) => r.c) : CANDIDATES.filter((c) => c.kind !== 'permission'))
               .map((c) => ({ kind: c.kind, key: c.key, label: c.label })),
           };
         }
         const { c } = best;
-        const answer = c.kind === 'feature' ? explainFeature(c.key, deps) : c.kind === 'limit' ? explainLimit(c.key, deps) : explainPermission(c.key, deps);
+        const { docs, ...answer } = c.kind === 'feature' ? explainFeature(c.key, deps) : c.kind === 'limit' ? explainLimit(c.key, deps) : explainPermission(c.key, deps);
         const others = ranked.slice(1, 4).filter((r) => r.score >= MATCH_FLOOR).map((r) => ({ kind: r.c.kind, key: r.c.key, label: r.c.label }));
-        return { found: true, ...answer, ...(others.length > 0 ? { alsoMatched: others } : {}), sources: answer.docs };
+        // The covering docs go out once, as the turn's sources.
+        return { found: true, ...answer, ...(others.length > 0 ? { alsoMatched: others } : {}), sources: docs };
       },
     }),
 
@@ -395,12 +390,13 @@ export function knowledgeTools(deps: AgentToolDeps): ToolSet {
         message: z.string().trim().min(1).max(2000).optional().describe('The error text as the user saw it'),
       }).refine((v) => v.code !== undefined || v.message !== undefined, { message: 'Give a code or a message' }),
       execute: async ({ code, message }) => {
-        const found = code
-          ? [code.toUpperCase()]
-          : [...new Set(message!.match(CODE_PATTERN) ?? [])].filter((c) => KNOWN_CODES.has(c) || c.includes('_'));
+        const shaped = code ? [code.toUpperCase()] : [...new Set(message!.match(CODE_PATTERN) ?? [])];
+        const examined = [...shaped.filter((c) => KNOWN_CODES.has(c)), ...shaped.filter((c) => !KNOWN_CODES.has(c) && (code !== undefined || c.includes('_')))]
+          .slice(0, MAX_CODES_EXAMINED)
+          .map((c) => explainCode(c, deps.index));
         const hints = message ? refusalHints(message) : {};
-        const explained = found.map((c) => explainCode(c, deps.index)).filter((e) => e.known).slice(0, MAX_CODES);
-        const unknownCodes = found.filter((c) => !explained.some((e) => e.code === c)).slice(0, MAX_CODES);
+        const explained = examined.filter((e) => e.known).slice(0, MAX_CODES);
+        const unknownCodes = examined.filter((e) => !e.known).map((e) => e.code).slice(0, MAX_CODES);
         if (explained.length > 0) {
           const sources = explained.flatMap((e) => [e.section, ...e.runbooks].filter((s): s is AskSource => s !== null));
           return { codes: explained, ...(unknownCodes.length > 0 ? { unknownCodes } : {}), ...hints, sources };

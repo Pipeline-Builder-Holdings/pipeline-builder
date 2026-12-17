@@ -112,6 +112,54 @@ const SAMPLE_OVERRIDES: Readonly<Record<string, Record<string, unknown>>> = {
   explain_error: { code: 'QUOTA_EXCEEDED' },
 };
 
+/** A code-built secret: env value by a secret-named key, and inline in free text. */
+export const SECRET = `s3cr3t${'x'.repeat(24)}`;
+/** A value only a passed-through record could carry into the result. */
+export const CANARY = 'canary-value-q9';
+const CANARY_FIELDS = ['sourceKey', 'sourceSha256', 'readmeHtml', 'email', 'ipAddress', 'userAgent', 'sessionId', 'passwordHash'];
+/** Keys a list route nests its rows under, so one universal reply feeds every list read. */
+const LIST_KEYS = [
+  'rules', 'plugins', 'pipelines', 'templates', 'executions', 'stages', 'actions', 'jobs', 'installs', 'destinations', 'requests',
+  'exemptions', 'events', 'entries', 'items', 'releases', 'versions', 'results', 'rows', 'groups', 'categories', 'violations',
+  'changeRequests', 'publishRequests', 'publications', 'eligible', 'audit', 'logs', 'usage',
+];
+
+/** One row in every shape a tool might read, with secrets and canaries planted. */
+function row(i: number, textChars: number): Record<string, unknown> {
+  const text = `see password=${SECRET} ${'t'.repeat(textChars)}`;
+  return {
+    id: `r${i}`,
+    name: `row-${i}`,
+    pipelineName: `row-${i}`,
+    pluginName: `row-${i}`,
+    version: '1.0.0',
+    orgId: 'org-1',
+    organizationId: 'org-1',
+    description: text,
+    message: text,
+    note: text,
+    notes: text,
+    reason: text,
+    decisionNote: text,
+    error: text,
+    details: { info: text, token: SECRET },
+    changelog: text,
+    releaseNotes: text,
+    commands: [`echo ${text}`],
+    installCommands: [],
+    dockerfile: `ENV API_TOKEN=${SECRET}`,
+    env: { API_TOKEN: SECRET, PLAIN: 'v' },
+    props: { env: { DB_PASSWORD: SECRET } },
+    ...Object.fromEntries(CANARY_FIELDS.map((f) => [f, CANARY])),
+  };
+}
+
+/** A reply every read can parse: a row at the top, and `n` rows under every list key. */
+export function universalReply(n: number, textChars: number): unknown {
+  const rows = Array.from({ length: n }, (_, i) => row(i, textChars));
+  return { data: { ...row(0, textChars), ...Object.fromEntries(LIST_KEYS.map((k) => [k, rows])), pagination: { hasMore: false } } };
+}
+
 type Json = Record<string, unknown>;
 
 /**

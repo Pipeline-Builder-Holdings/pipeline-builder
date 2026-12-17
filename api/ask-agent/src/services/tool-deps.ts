@@ -33,7 +33,7 @@ export interface AgentToolDeps {
   /**
    * Who is asking, built once per turn from the VERIFIED token claims plus the
    * instance switches (routes/agent.ts). Decides which tools are OFFERED this
-   * turn (agent-tools `offeredToolNames`); never an access check — every read
+   * turn (agent-tools `toolOffered`); never an access check — every read
    * still rides the caller's token and the owning service re-checks.
    */
   profile: CallerProfile;
@@ -170,6 +170,9 @@ export interface CallerProfile {
  */
 export type ToolScope = 'own-org' | 'own-and-parent' | 'catalog' | 'none';
 
+/** An optional service a tool may need the instance to run (its switch is on {@link CallerProfile}). */
+export type ToolService = 'billing' | 'compliance';
+
 /**
  * A tool's declaration (rule R5): what the caller must have for the tool to be
  * OFFERED this turn, and its {@link ToolScope}. Every tool module exports a
@@ -183,7 +186,7 @@ export interface ToolMeta {
     /** A plan feature the org must have (superadmins have every one). */
     feature?: FeatureFlag;
     /** An optional service the instance must run. */
-    service?: 'billing' | 'compliance';
+    service?: ToolService;
   };
   scope: ToolScope;
 }

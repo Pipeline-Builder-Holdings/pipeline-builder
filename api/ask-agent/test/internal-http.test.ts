@@ -267,6 +267,27 @@ describe('internal-http error surface', () => {
     expect(await settleRead(() => reportingClient('Bearer USER').get('/reports/execution/dora'))).toMatchObject({ ok: false, unavailable: { kind: 'plan', feature: 'advanced_reporting' } });
   });
 
+  it.each([
+    // plugin read-plugins: an unqualified reference to a plugin the org DELETED (it no longer resolves).
+    ['410 PLUGIN_DELETED', 410, { code: 'PLUGIN_DELETED', message: 'Plugin p was deleted in your organization; …', details: { reason: 'deleted', state: 'deleted', name: 'p' } }, 'not_found'],
+    ['404 NOT_FOUND', 404, { code: 'NOT_FOUND', message: 'Plugin not found.', details: { reason: 'not_found' } }, 'not_found'],
+    // plugin public-submissions: hides itself as a plain 404 on purpose.
+    ['404 SUBMISSIONS_DISABLED', 404, { code: 'SUBMISSIONS_DISABLED', message: 'Not found' }, 'not_found'],
+    // billing app-routes: the deployment runs without billing (BILLING_ENABLED=false).
+    ['503 BILLING_DISABLED', 503, { code: 'BILLING_DISABLED', message: 'Billing is disabled' }, 'disabled'],
+    ['503 PLUGIN_REMEDIATION_DISABLED', 503, { code: 'PLUGIN_REMEDIATION_DISABLED', message: 'off' }, 'disabled'],
+    ['409 PIPELINE_REMEDIATION_OFF', 409, { code: 'PIPELINE_REMEDIATION_OFF', message: 'off' }, 'disabled'],
+    ['409 ORG_AI_DISABLED_BY_PARENT', 409, { code: 'ORG_AI_DISABLED_BY_PARENT', message: 'off' }, 'disabled'],
+    ['403 AI_DISABLED', 403, { code: 'AI_DISABLED', message: 'off' }, 'disabled'],
+    ['403 VERIFIED_PLAN_REQUIRED', 403, { code: 'VERIFIED_PLAN_REQUIRED', message: 'upgrade' }, 'plan'],
+    ['429 QUOTA_EXCEEDED', 429, { code: 'QUOTA_EXCEEDED', message: 'used up' }, 'rate_limited'],
+    ['500', 500, { code: 'INTERNAL_ERROR', message: 'stack…' }, 'error'],
+  ] as const)('settleRead maps a peer\'s real %s body (HTTP %i, %j) to kind %s', async (_label, status, body, kind) => {
+    const { settleRead } = await import('../src/services/tool-helpers.js');
+    handler = reply({ success: false, statusCode: status, ...body }, status);
+    expect(await settleRead(() => pluginClient('Bearer USER').get('/plugins/find?name=p'))).toMatchObject({ ok: false, unavailable: { kind } });
+  });
+
   it('a 429 carries the wait from Retry-After (seconds or an HTTP date), bounded', async () => {
     handler = (_req, res) => { res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '42' }); res.end(JSON.stringify({ code: 'RATE_LIMIT_EXCEEDED' })); };
     const secs = await billingClient('Bearer USER').get('/billing/usage').catch((e: unknown) => e);

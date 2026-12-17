@@ -14,7 +14,7 @@ import { HttpStatus } from '../constants/http-status.js';
 import { auditAuthBlock, currentAuditContext, sanitizeCorrelationId, sanitizeUserAgent, type AuditAuthBlock } from '../services/audit-context.js';
 import { serviceIdentity } from '../services/service-keys.js';
 import { ErrorCode } from '../types/error-codes.js';
-import { type Permission, hasPermission } from '../types/permissions.js';
+import { PERMISSION_ID_SHAPE, type Permission, hasPermission } from '../types/permissions.js';
 import { createLogger } from '../utils/logger.js';
 import { emitCounter } from '../utils/metric-emitter.js';
 import { sendError } from '../utils/response.js';
@@ -119,21 +119,53 @@ function requireUser(req: Request, res: Response): req is Request & { user: NonN
   return false;
 }
 
+/** What a 403 names the caller as lacking: a permission, or a plan feature. */
+export type DenialKind = 'permission' | 'feature';
+
+/** A permission id as {@link PERMISSION_ID_SHAPE} defines it, unanchored, so the two can't disagree. */
+const PERMISSION_ID = PERMISSION_ID_SHAPE.source.replace(/^\^|\$$/g, '');
+const PERMISSION_DENIAL_RE = new RegExp(`Missing required permission:\\s*(${PERMISSION_ID}(?:\\s+(?:or|and)\\s+${PERMISSION_ID})*)`);
+const FEATURE_DENIAL_RE = /requires a higher plan \(([a-z][a-z0-9_]*)\)/;
+
+/**
+ * THE wording and structured `details` of a 403 that names what the caller
+ * lacks — one entry per {@link DenialKind}, shared by the gates below and every
+ * hand-built refusal (a dynamic gate, an ecosystem permission check), so a
+ * caller acting for the user (the Ask agent) reads the same shape everywhere:
+ *
+ *  - `permission`: `{ permission, permissions }` — the first missing one (for
+ *    an any-of refusal, one that would grant) and all of them.
+ *  - `feature`: `{ feature }` — the plan feature the org lacks.
+ *
+ * `fromMessage` reads the names back out of the standard sentence (a message a
+ * user pasted, with no `details`).
+ */
+export const DENIALS = {
+  permission: {
+    message: (missing: readonly Permission[], mode: 'or' | 'and' = 'or'): string =>
+      `Missing required permission: ${missing.join(` ${mode} `)}`,
+    details: (missing: readonly Permission[]): { permission: Permission | undefined; permissions: Permission[] } =>
+      ({ permission: missing[0], permissions: [...missing] }),
+    fromMessage: (message: string): string[] =>
+      PERMISSION_DENIAL_RE.exec(message)?.[1]?.split(/\s+(?:or|and)\s+/) ?? [],
+  },
+  feature: {
+    message: (feature: string): string => `This feature requires a higher plan (${feature})`,
+    details: (feature: string): { feature: string } => ({ feature }),
+    fromMessage: (message: string): string | undefined => FEATURE_DENIAL_RE.exec(message)?.[1],
+  },
+} as const satisfies Record<DenialKind, { message: unknown; details: unknown; fromMessage: (message: string) => unknown }>;
+
 /**
  * Audit + answer a permission refusal (`missing` defaults to every required
- * permission). `details` names them STRUCTURALLY — `permission` (the first; for
- * an any-of gate, one that would grant) and `permissions` (all missing) — so a
- * caller acting for the user (the Ask agent) can say which permission is needed
- * without reading the message text.
+ * permission), in the {@link DENIALS} `permission` shape.
  */
-function denyPermission(req: Request, res: Response, permissions: Permission[], mode: 'or' | 'and', missing: Permission[] = permissions): void {
+function denyPermission(
+  req: Request, res: Response, permissions: readonly Permission[], mode: 'or' | 'and',
+  missing: readonly Permission[] = permissions,
+): void {
   recordAuthzDenial(req, permissions.join(` ${mode} `));
-  sendError(
-    res, HttpStatus.FORBIDDEN,
-    `Missing required permission: ${missing.join(` ${mode} `)}`,
-    ErrorCode.INSUFFICIENT_PERMISSIONS,
-    { permission: missing[0], permissions: missing },
-  );
+  sendError(res, HttpStatus.FORBIDDEN, DENIALS.permission.message(missing, mode), ErrorCode.INSUFFICIENT_PERMISSIONS, DENIALS.permission.details(missing));
 }
 
 /**
@@ -318,9 +350,7 @@ export function requireFeature(feature: string) {
       // requirePermission / requireSystemAdmin so a probe for an
       // unentitled capability leaves a trail (state-changing methods only).
       recordAuthzDenial(req, `feature:${feature}`);
-      // `details.feature` names it structurally, so a caller acting for the
-      // user (the Ask agent) can say which plan feature is missing.
-      return sendError(res, HttpStatus.FORBIDDEN, `This feature requires a higher plan (${feature})`, ErrorCode.INSUFFICIENT_PERMISSIONS, { feature });
+      return sendError(res, HttpStatus.FORBIDDEN, DENIALS.feature.message(feature), ErrorCode.INSUFFICIENT_PERMISSIONS, DENIALS.feature.details(feature));
     }
 
     next();

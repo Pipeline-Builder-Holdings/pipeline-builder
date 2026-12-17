@@ -110,9 +110,10 @@ function logSearchMiss(q: string, category: string | undefined): void {
 
 /**
  * Whether this search is the ask agent reading the catalog AS a signed-in user:
- * the user's bearer verifies (as requireAuth verifies it) AND ask-agent's signed
- * on-behalf marker vouches for that same user and org (the check peers use to
- * skip the apiCalls meter). Such a search is a tool read, not "what people look
+ * the user's bearer verifies as a user access token with well-formed identity
+ * claims AND ask-agent's signed on-behalf marker vouches for that same user and
+ * org (the check peers use to skip the apiCalls meter). Only a zero-result
+ * search carrying the marker header pays for the verification. Such a search is a tool read, not "what people look
  * for", so its miss is not logged. Anything less — no marker, a forged or
  * foreign one, no or a bad bearer — is an ordinary search and is logged.
  * The route stays anonymous: nothing here is attached to the request.

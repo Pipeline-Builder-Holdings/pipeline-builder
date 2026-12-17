@@ -131,7 +131,9 @@ describe('createInstall', () => {
     await rejects(installs.createInstall(MEMBER(), { publisher: 'acme', name: 'nope' }), 'NOT_FOUND');
     await rejects(installs.createInstall(MEMBER(), { publisher: 'Acme!', name: 'x' }), 'VALIDATION_ERROR');
     await rejects(installs.createInstall(MEMBER(), { publisher: 'acme', name: 'paused', versionPolicy: 'sometimes' }), 'VALIDATION_ERROR');
-    await rejects(installs.createInstall(MEMBER({ permissions: ['plugins:read'] }), { publisher: 'acme', name: 'x' }), 'INSUFFICIENT_PERMISSIONS');
+    const lacking = await rejects(installs.createInstall(MEMBER({ permissions: ['plugins:read'] }), { publisher: 'acme', name: 'x' }), 'INSUFFICIENT_PERMISSIONS');
+    // Named structurally, in the route gates' shape, so a caller acting for the user (Ask) can say which permission is missing.
+    expect(lacking.details).toEqual({ permission: 'plugins:install', permissions: ['plugins:install'] });
   });
 
   it('validates the baseline version: exact, published, not yanked / paused / advisory-blocked', async () => {
@@ -189,7 +191,8 @@ describe('updateInstall / removeInstall', () => {
 
   it('lets a member REQUEST a gated change; an approver applies it (audited, N11 → approvers, N12 → requester)', async () => {
     const { row } = await installed({}, 'community');
-    await rejects(installs.updateInstall(MEMBER(), row.id, { version: '2.0.0' }), 'INSUFFICIENT_PERMISSIONS');
+    const gated = await rejects(installs.updateInstall(MEMBER(), row.id, { version: '2.0.0' }), 'INSUFFICIENT_PERMISSIONS');
+    expect(gated.details).toEqual({ permission: 'plugin_installs:manage', permissions: ['plugin_installs:manage'], requestable: true });
     const { changeRequest } = await installs.requestInstallChange(MEMBER(), row.id, { version: '2.0.0', note: 'Need the new flags' });
     expect(changeRequest).toMatchObject({
       installId: row.id, listing: 'acme/lint', from: { version: '1.0.0', versionPolicy: 'minor' }, to: { version: '2.0.0', versionPolicy: 'minor' }, requestedBy: 'u-member', note: 'Need the new flags',

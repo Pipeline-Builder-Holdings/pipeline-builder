@@ -5,20 +5,22 @@
  * Ask page context (Phase 4d) and the new tools' activity labels:
  *
  *  - each console route maps to its page, an entity id only where the route
- *    shows that entity and only when it is a UUID;
+ *    shows that entity and only when it is a UUID; the route catalog names real
+ *    pages and reaches every page the service accepts;
  *  - the panel sends the context of the page it is on AT SEND TIME, and none
  *    where no router is mounted or the page has no context;
  *  - the api client puts it in the body only when given;
- *  - every new read tool has its own "what I'm doing" label.
+ *  - the bubble shows the running tool's line from the shared ASK_TOOLS catalog.
  */
 
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import type { AnyFn } from './helpers/mock-fn';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { mockAuthGuard } from './helpers/pageMocks';
-import { ASK_PAGE_CONTEXTS } from '@pipeline-builder/api-core/ai-catalog';
-import { askPageContext } from '../src/components/ask/page-context';
-import { TOOL_ACTIVITY, toolActivity } from '../src/components/ask/tool-activity';
+import { existsSync } from 'fs';
+import { join } from 'path';
+import { ASK_PAGE_CONTEXTS, ASK_TOOLS } from '@pipeline-builder/api-core/ai-catalog';
+import { ASK_ROUTES, askPageContext } from '../src/components/ask/page-context';
 import { askApi } from '../src/lib/api/domains/ask';
 import { AskPanel } from '../src/components/ask/AskPanel';
 
@@ -69,12 +71,15 @@ describe('askPageContext', () => {
     expect(askPageContext(pathname, query)).toEqual(expected);
   });
 
-  it('covers every page the service accepts', () => {
-    const routes: Array<[string, Record<string, string>]> = [
-      ['/dashboard/pipelines', {}], ['/dashboard/executions', {}], ['/dashboard/plugins', {}], ['/dashboard/templates', {}],
-      ['/dashboard/plugins', { tab: 'installs' }], ['/dashboard/compliance', {}], ['/dashboard/settings', {}], ['/dashboard/usage', {}],
-    ];
-    expect(new Set(routes.map(([p, q]) => askPageContext(p, q)?.page))).toEqual(new Set(ASK_PAGE_CONTEXTS));
+  it('reaches every page the service accepts', () => {
+    const reached = Object.values(ASK_ROUTES).flatMap((r) => [r.page, ...Object.values('tabs' in r ? r.tabs : {})]);
+    expect(new Set(reached)).toEqual(new Set(ASK_PAGE_CONTEXTS));
+  });
+
+  it('names only real console pages', () => {
+    for (const route of Object.keys(ASK_ROUTES)) {
+      expect([route, existsSync(join(__dirname, '..', 'pages', `${route}.tsx`))]).toEqual([route, true]);
+    }
   });
 
   it('sends no entity id that is not a UUID', () => {
@@ -146,15 +151,7 @@ describe('askAgentStream body', () => {
   });
 });
 
-describe('the new read tools say what they are doing', () => {
-  it.each([
-    'list_plugins', 'inspect_plugin', 'compare_plugin_versions', 'inspect_pipeline_step', 'explain_capability',
-    'explain_error', 'list_compliance_rules', 'my_requests', 'toolchain_releases', 'recent_changes', 'usage_spend',
-  ])('%s has its own label', (tool) => {
-    expect(Object.hasOwn(TOOL_ACTIVITY, tool)).toBe(true);
-    expect(toolActivity(tool)).not.toBe('Looking into it…');
-  });
-
+describe('the bubble says what the running tool is doing', () => {
   it('shows the label in the bubble while the tool runs', async () => {
     let release: () => void = () => {};
     const gate = new Promise<void>((r) => { release = r; });
@@ -168,7 +165,7 @@ describe('the new read tools say what they are doing', () => {
     await screen.findByLabelText('Ask a question');
     fireEvent.change(screen.getByPlaceholderText(/Ask a question/i), { target: { value: 'what does trivy run?' } });
     fireEvent.click(screen.getByLabelText('Send'));
-    expect(await screen.findByText('Reading the plugin…')).toBeInTheDocument();
+    expect(await screen.findByText(ASK_TOOLS.inspect_plugin.activity)).toBeInTheDocument();
     release();
     await screen.findByText('done reading');
   });

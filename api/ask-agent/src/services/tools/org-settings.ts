@@ -37,12 +37,13 @@ import {
   pickAllowed,
 } from '@pipeline-builder/api-core';
 import type { OrgSettingKey, OrgSettingPatch, OrgSettingSpec, OrgSettingSurface, OrgSettingValue } from '@pipeline-builder/api-core';
+import type { AskToolName } from '@pipeline-builder/api-core/ai-catalog';
 import { z } from 'zod';
 
 import type { DeclinedProposal, OrgSettingsProposal } from '../proposals.js';
 import { ASK_PROVENANCE, declined } from '../proposals.js';
 import type { AgentToolDeps, ToolMeta } from '../tool-deps.js';
-import { asRecord, settle, unwrap } from '../tool-helpers.js';
+import { asRecord, settleRead, unwrap } from '../tool-helpers.js';
 
 /** One allowlist row's declared domain, as a zod schema. */
 function schemaFor(spec: OrgSettingSpec): z.ZodTypeAny {
@@ -80,10 +81,10 @@ function surfacesOf(keys: readonly OrgSettingKey[]): OrgSettingSurface[] {
 }
 
 /** What each tool needs to be offered, and whose rows it reads (rule R5). */
-export const orgSettingsToolMeta: Record<string, ToolMeta> = {
+export const orgSettingsToolMeta = {
   // A draft: offered without the permission to apply (see create.ts).
   propose_org_settings: { scope: 'own-org' },
-};
+} as const satisfies Partial<Record<AskToolName, ToolMeta>>;
 
 export function orgSettingsTools(deps: AgentToolDeps): ToolSet {
   const { orgId, onRefusedFields } = deps;
@@ -128,7 +129,7 @@ export function orgSettingsTools(deps: AgentToolDeps): ToolSet {
         // `compliance:read` still gets a usable diff for the half they can see.
         const reads = await Promise.all(surfacesOf(wanted).map(async (surface) => {
           const read = SURFACE_READS[surface];
-          const result = await settle(async () => unwrap<Record<string, unknown>>(await deps[read.client].get(read.path)));
+          const result = await settleRead(async () => unwrap<Record<string, unknown>>(await deps[read.client].get(read.path)));
           const row = result.ok ? asRecord(asRecord(result.value)[read.envelope] ?? result.value) : {};
           return [surface, row] as const;
         }));
@@ -176,5 +177,5 @@ export function orgSettingsTools(deps: AgentToolDeps): ToolSet {
         };
       },
     }),
-  };
+  } satisfies Record<keyof typeof orgSettingsToolMeta, unknown>;
 }

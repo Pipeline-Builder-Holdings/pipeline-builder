@@ -302,7 +302,8 @@ describe('diagnosis — inspect_pipeline_run', () => {
   it('reports the history as unavailable instead of failing the turn', async () => {
     reporting.get.mockRejectedValue(new Error('GET /reports/execution/list -> 403'));
     const out = await call('inspect_pipeline_run', { pipelineId: 'p1' });
-    expect(out).toEqual({ pipelineId: 'p1', unavailable: expect.stringContaining('403') });
+    expect(out).toEqual({ pipelineId: 'p1', unavailable: expect.objectContaining({ kind: 'error' }) });
+    expect(JSON.stringify(out)).not.toContain('/reports');
   });
 });
 
@@ -341,7 +342,7 @@ describe('diagnosis — inspect_plugin_build', () => {
     expect(JSON.stringify(out)).not.toContain('secret-build');
     expect(JSON.stringify(out)).not.toContain('secret.sh');
     // A member without `plugins:write` still gets the half they can see.
-    expect(out.failedJobs).toEqual({ unavailable: expect.stringContaining('403') });
+    expect(out.failedJobs).toEqual({ unavailable: expect.objectContaining({ kind: 'error' }) });
     expect(postedPaths()).toEqual([]);
   });
 
@@ -350,8 +351,8 @@ describe('diagnosis — inspect_plugin_build', () => {
     const out = await makeTools({ orgId: '000000000000000000000001', holdsPermission: () => true }).inspect_plugin_build.execute({}, {});
     const read = plugin.get.mock.calls.map((args: unknown[]) => String(args[0]));
     expect(read.some((p) => p.startsWith('/plugins/queue/'))).toBe(false);
-    expect(out.failedJobs).toEqual({ unavailable: expect.stringContaining('every organization') });
-    expect(out.triage).toEqual({ unavailable: expect.stringContaining('every organization') });
+    expect(out.failedJobs).toEqual({ unavailable: expect.objectContaining({ message: expect.stringContaining('every organization') }) });
+    expect(out.triage).toEqual({ unavailable: expect.objectContaining({ message: expect.stringContaining('every organization') }) });
     expect(JSON.stringify(out)).not.toContain('other-orgs-plugin');
   });
 
@@ -400,7 +401,8 @@ describe('diagnosis — diagnose_notifications', () => {
     emailStatus.mockResolvedValue('enabled');
     const out = await makeTools({ profile: { ...FULL_PROFILE, billingEnabled: false, emailEnabled: true } as never }).diagnose_notifications.execute({}, {});
     expect(platform.get).not.toHaveBeenCalled();
-    expect(out.platform).toMatchObject({ billingEnabled: false });
+    // No billing switch: the profile guesses "on" when platform could not be read, so it is not stated as fact here.
+    expect(out.platform).not.toHaveProperty('billingEnabled');
   });
 
   /** The public /config email switch as the turn's caller profile carries it (null: could not be read). */
@@ -510,8 +512,9 @@ describe('diagnosis — diagnose_notifications', () => {
     expect(finding.severity).toBe('unknown');
     expect(finding.summary).toContain('not the same as disabled');
     // Every other leg is still reported rather than failing the turn.
-    expect(out.alertDestinations).toMatchObject({ unavailable: expect.stringContaining('503') });
-    expect(out.pluginSecurityNotifications).toMatchObject({ unavailable: expect.stringContaining('403') });
+    expect(out.alertDestinations).toMatchObject({ unavailable: expect.objectContaining({ kind: expect.any(String) }) });
+    expect(out.pluginSecurityNotifications).toMatchObject({ unavailable: expect.objectContaining({ kind: expect.any(String) }) });
+    expect(JSON.stringify(out)).not.toContain(' -> ');
   });
 
   it('never reports a "blocking" email finding off an unknown switch, whatever is configured', async () => {
@@ -626,7 +629,7 @@ describe('diagnosis — check_quota_headroom', () => {
 
   it('reports the quota service being unreachable', async () => {
     quota.get.mockRejectedValue(new Error('GET /quotas -> 503'));
-    expect(await call('check_quota_headroom', {})).toEqual({ unavailable: expect.stringContaining('503') });
+    expect(await call('check_quota_headroom', {})).toEqual({ unavailable: expect.objectContaining({ kind: 'error' }) });
   });
 });
 
@@ -640,7 +643,7 @@ describe('diagnosis — inspect_dora_drivers', () => {
     });
     const out = await call('inspect_dora_drivers', { from: '2026-09-01T00:00:00Z', to: '2026-09-23T00:00:00Z', pipelineId: 'p1' });
     expect(reporting.get).toHaveBeenCalledWith(expect.stringContaining('/reports/execution/dora?from='));
-    expect(out.dora).toEqual({ unavailable: expect.stringContaining('402') });
+    expect(out.dora).toEqual({ unavailable: expect.objectContaining({ kind: expect.any(String) }) });
     expect((out.drivers as { stageFailures: unknown[] }).stageFailures).toEqual([{ stage_name: 'Deploy', failures: 2, total: 5 }]);
     // The drivers read the window the DORA numbers cover, and build health is asked for
     // the named pipeline — the route refuses it without one.
@@ -654,7 +657,7 @@ describe('diagnosis — inspect_dora_drivers', () => {
     reporting.get.mockImplementation(async () => ({ data: {} }));
     const out = await call('inspect_dora_drivers', {});
     expect(reporting.get).not.toHaveBeenCalledWith(expect.stringContaining('build-health'));
-    expect((out.drivers as { buildHealth: unknown }).buildHealth).toEqual({ unavailable: expect.stringContaining('per pipeline') });
+    expect((out.drivers as { buildHealth: unknown }).buildHealth).toEqual({ notRead: expect.stringContaining('per pipeline') });
   });
 });
 
@@ -717,7 +720,8 @@ describe('policy — check_compliance', () => {
   it('reports the check as UNRUN rather than claiming compliance when the service is down', async () => {
     compliance.post.mockRejectedValue(new Error('POST /compliance/validate/pipeline/dry-run -> 503'));
     const out = await call('check_compliance', { target: 'pipeline', attributes: { project: 'p' } });
-    expect(out.compliance).toMatchObject({ checked: false, compliant: false, unavailable: expect.stringContaining('503') });
+    expect(out.compliance).toMatchObject({ checked: false, compliant: false, unavailable: expect.any(String) });
+    expect(JSON.stringify(out)).not.toContain('/compliance/validate');
   });
 });
 
@@ -778,7 +782,8 @@ describe('create proposals', () => {
         ? Promise.reject(new Error('POST /pipelines/validate -> 503'))
         : Promise.resolve({ data: { props: { project: 'p' } } })));
       const out = await call('propose_pipeline', { prompt: 'ci' });
-      expect(out.validation).toMatchObject({ checked: false, errors: [], unavailable: expect.stringContaining('503') });
+      expect(out.validation).toMatchObject({ checked: false, errors: [], unavailable: expect.stringContaining('the create check is unavailable') });
+      expect(JSON.stringify(out.validation)).not.toContain('/pipelines/validate');
       expect(out.validation).not.toHaveProperty('valid');
     });
 
@@ -986,11 +991,11 @@ describe('create proposals', () => {
     expect(out).toMatchObject({ kind: 'plugin', error: expect.stringContaining('no AI generation quota left') });
   });
 
-  it('a generator failure that is NOT a 429 still surfaces as a tool error', async () => {
+  it('a generator failure that is NOT a refusal declines the draft in our words, never the peer\'s text', async () => {
     plugin.post.mockRejectedValue(new DownstreamError('POST /plugins/generate -> 502', 502));
-    const err = await call('propose_plugin', { prompt: 'x' }).catch((e: unknown) => e) as Error & { cause?: unknown };
-    expect(err.message).toMatch(/^propose_plugin failed \(/);
-    expect((err.cause as Error).message).toContain('-> 502');
+    const out = await call('propose_plugin', { prompt: 'x' });
+    expect(out).toMatchObject({ kind: 'plugin', error: expect.stringContaining('No draft was generated') });
+    expect(JSON.stringify(out)).not.toContain('-> 502');
   });
 
   it.each(['propose_pipeline', 'propose_pipeline_from_repo', 'propose_plugin', 'propose_plugin_from_repo', 'propose_template'])(
@@ -1224,7 +1229,8 @@ describe('edit — propose_pipeline_edit', () => {
   it('declines when the current state cannot be read (no baseline to diff against)', async () => {
     pipeline.get.mockRejectedValue(new Error('GET /pipelines/p1 -> 404'));
     const out = await call('propose_pipeline_edit', { id: 'p1', changes: { pipelineName: 'x' } });
-    expect(out).toMatchObject({ kind: 'pipeline-edit', error: expect.stringContaining('404') });
+    expect(out).toMatchObject({ kind: 'pipeline-edit', error: expect.stringContaining('Could not read the current pipeline') });
+    expect(JSON.stringify(out)).not.toContain('-> 404');
   });
 });
 
@@ -1582,7 +1588,8 @@ describe('remediation — propose_compliance_exemption', () => {
   it('declines when the rule is not readable by this caller', async () => {
     compliance.get.mockRejectedValue(new Error(`GET /compliance/rules/${ruleId} -> 404`));
     const out = await call('propose_compliance_exemption', { ruleId, entityType: 'pipeline', entityId, reason: 'x' });
-    expect(out).toMatchObject({ error: expect.stringContaining('404') });
+    expect(out).toMatchObject({ error: expect.stringContaining('Could not read rule') });
+    expect(JSON.stringify(out)).not.toContain('-> 404');
   });
 });
 
@@ -1972,19 +1979,20 @@ describe('a tool that throws hands the model a fixed sentence, never the error\'
     expect((err as Error & { cause?: unknown }).cause).toBeInstanceOf(Error);
   });
 
-  it('a peer\'s DownstreamError keeps its code reachable through the cause', async () => {
-    pipeline.get.mockRejectedValue(new DownstreamError('GET /pipelines/p1 -> 500', 500, 'INTERNAL_ERROR'));
-    const err = await call('inspect_pipeline', { id: 'p1' }).catch((e: unknown) => e) as Error & { cause?: unknown };
-    expect(err.cause).toBeInstanceOf(DownstreamError);
+  it('a DownstreamError keeps its code reachable through the cause', async () => {
+    const peer = new DownstreamError('GET /x -> 500', 500, 'INTERNAL_ERROR');
+    templateStream(undefined, { respond: false, error: peer });
+    const err = await call('propose_template', { prompt: 'x' }).catch((e: unknown) => e) as Error & { cause?: unknown };
+    expect(err.cause).toBe(peer);
   });
 
   it('the turn\'s own abort passes through unchanged (the route reads it as one)', async () => {
     const controller = new AbortController();
     controller.abort();
     const abort = Object.assign(new Error('This operation was aborted'), { name: 'AbortError' });
-    pipeline.get.mockRejectedValue(abort);
+    templateStream(undefined, { respond: false, error: abort });
     const tools = makeTools({ abortSignal: controller.signal });
-    await expect(tools.inspect_pipeline.execute({ id: 'p1' }, {})).rejects.toBe(abort);
+    await expect(tools.propose_template.execute({ prompt: 'x' }, {})).rejects.toBe(abort);
   });
 });
 

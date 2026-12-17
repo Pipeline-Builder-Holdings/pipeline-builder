@@ -37,15 +37,16 @@ const FIXTURES: ReadonlyArray<readonly [question: string, expected: readonly str
   // Plugins: publishing
   ['how do I publish my plugin to the ecosystem', ['plugin-publishing.md']],
   ['how do I become a verified publisher', ['plugin-publishing.md']],
-  ['my plugin version failed the vulnerability scan gate', ['plugin-publishing.md', 'plugin-installing.md']],
-  ['how do I write a plugin spec', ['plugins/README.md', 'plugins.md', 'plugin-publishing.md']],
+  ['my plugin version failed the vulnerability scan gate', ['plugin-publishing.md']],
+  ['how do I write a plugin spec', ['plugins.md', 'plugins/README.md']],
   // Pipelines
   ['how do I create a pipeline from the dashboard', ['pipelines.md', 'developer-guide.md', 'getting-started.md']],
-  ['where do I see my last pipeline runs', ['dora-metrics.md', 'pipelines.md', 'developer-guide.md', 'pipeline-manager.md']],
+  // The Pipelines → Failures tab and each pipeline's Runs tab.
+  ['where do I see my last pipeline runs', ['dora-metrics.md']],
   ['how do I use templates like {{ pipeline.name }} in a plugin', ['templates.md']],
   ['which toolchain release does my pipeline use', ['pipeline-toolchain.md']],
   ['how do I set the org default toolchain', ['pipeline-toolchain.md']],
-  ['how do I deploy a pipeline through an account connector', ['aws-deployment.md', 'onboarding.md']],
+  ['how do I deploy a pipeline through an account connector', ['aws-deployment.md']],
   ['how do I change the compute size of a build step', ['developer-guide.md', 'metadata-keys.md']],
   // AI
   ['how do I generate a pipeline with AI', ['ai-generation.md']],
@@ -58,8 +59,8 @@ const FIXTURES: ReadonlyArray<readonly [question: string, expected: readonly str
   ['how do I create an access key for the CLI', ['onboarding.md', 'authentication.md', 'pipeline-manager.md']],
   ['how do I turn on MFA', ['authentication.md']],
   // Plans, limits, billing
-  // The per-tier presets are documented twice: the pricing table and the operator's PLAN_TIERS reference.
-  ['how many pipelines can my plan create', ['quotas.md', 'organization-benefits.md', 'billing-bundles.md', 'environment-variables.md']],
+  // "How many X can my plan have" is explain_capability's, from the live catalogs
+  // (test/knowledge-tools.test.ts), not the docs': their tier table can lag the catalog.
   ['what happens when we run out of AI calls', ['quotas.md', 'ai-generation.md']],
   ['how do I buy more seats', ['billing-bundles.md']],
   ['how are CPU credits counted', ['quotas.md']],

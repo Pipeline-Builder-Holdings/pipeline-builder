@@ -1,7 +1,9 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { Permission } from './permissions.js';
 import type { PlanTier } from './plan-tiers.js';
+import type { PlanTierLimits } from './tier-limits.js';
 
 // Feature flag identifiers
 
@@ -246,61 +248,116 @@ export const TIER_FEATURES: Record<PlanTier, readonly FeatureFlag[]> = {
   unlimited: ALL_FEATURE_FLAGS.filter((f) => !OPERATOR_GRANTED_FEATURE_FLAGS.includes(f)),
 };
 
-// Feature metadata (for display)
+// Feature metadata
 
-/** Human-readable metadata for each feature flag. */
-export const FEATURE_METADATA: Record<FeatureFlag, { label: string; description: string }> = {
+/** Everything said about one feature flag, beside its label. */
+export interface FeatureMeta {
+  label: string;
+  description: string;
+  /** The tier limits the feature is metered or bounded by. */
+  limits: readonly (keyof PlanTierLimits)[];
+  /**
+   * The permissions that USE the feature: every permission a route gated by it
+   * requires (held to the generated route table by ask-agent's
+   * `knowledge-tools.test.ts`), plus, for a feature checked inside a handler
+   * instead of by a route gate, the permissions of the routes that handler serves.
+   */
+  permissions: readonly Permission[];
+  /** What the fields above do not say, in one line (read by Ask's `explain_capability`). */
+  note?: string;
+}
+
+const SUPPORT_NOTE = 'Sold only as an add-on, at every plan. Cases are opened by the organization\'s designated support contacts, named by an admin (org_settings:write).';
+
+/** The one record per feature flag: display text, the limits it is bounded by, the permissions that use it. */
+export const FEATURE_METADATA: Readonly<Record<FeatureFlag, FeatureMeta>> = {
   ai_generation: {
     label: 'AI Generation',
     description: 'AI-powered pipeline and plugin generation',
+    limits: ['aiCalls'],
+    permissions: ['pipelines:read', 'pipelines:write', 'plugins:read', 'plugins:write', 'templates:read'],
+    note: 'On Developer it is a trial bounded by the tier\'s AI calls. A call answered by the organization\'s own provider key spends no AI calls.',
   },
   bulk_operations: {
     label: 'Bulk Operations',
     description: 'Batch create, update, and delete for pipelines and plugins',
+    limits: [],
+    permissions: ['pipelines:write', 'plugins:write'],
   },
   custom_integrations: {
     label: 'Custom Integrations',
     description: 'Connect to external services and custom webhook endpoints',
+    limits: [],
+    permissions: [],
+    note: 'An Enterprise entitlement: no route checks it today, so nothing is locked without it.',
   },
   sso: {
     label: 'SSO / IdP',
     description: 'Single sign-on and external identity-provider configurations',
+    limits: ['idpConfigs'],
+    permissions: ['org_idp:write'],
+    note: 'IdP configuration needs org_idp:write; group-to-Role mappings need roles:manage.',
   },
   advanced_reporting: {
     label: 'Advanced Reporting',
     description: 'DORA / advanced delivery analytics',
+    limits: ['doraRetentionDays'],
+    permissions: ['reports:read', 'reports:rollup', 'pipelines:read', 'pipelines:write', 'org_settings:write'],
   },
   team_usage_analytics: {
     label: 'Team Usage Analytics',
     description: 'Per-team usage breakdown across the org → team subtree',
+    limits: [],
+    permissions: ['billing:read'],
   },
   compliance_standard: {
     label: 'Standard Compliance',
     description: 'Curated CI/CD best-practice compliance rule library',
+    limits: [],
+    permissions: ['compliance:read', 'compliance:write'],
+    note: 'Gates subscribing to the curated CI/CD best-practice rule set; your own rules need no add-on.',
   },
   compliance_advanced: {
     label: 'Advanced Compliance',
     description: 'Curated framework compliance libraries (SOC2 / PCI-DSS / CIS)',
+    limits: [],
+    permissions: ['compliance:read', 'compliance:write'],
+    note: 'Gates subscribing to the SOC2 / PCI-DSS / CIS rule libraries; requires Standard Compliance.',
   },
   stakeholder_reports: {
     label: 'Stakeholder Reports',
     description: 'Scheduled team reports for managers — snapshots, review and publish, PDF/email delivery and share links',
+    limits: [],
+    permissions: ['reports:read', 'reports:write', 'reports:publish', 'org_settings:write'],
+    note: 'On-demand dashboards stay available under reports:read; this gates saving, scheduling and publishing reports.',
   },
   support_standard: {
     label: 'Standard Support',
     description: `Support cases with a first response within ${SUPPORT_RESPONSE_TARGETS.support_standard}, business hours`,
+    limits: ['supportContacts'],
+    permissions: ['messages:read', 'org_settings:write'],
+    note: SUPPORT_NOTE,
   },
   support_priority: {
     label: 'Priority Support',
     description: `Support cases with a first response by the ${SUPPORT_RESPONSE_TARGETS.support_priority}, business hours`,
+    limits: ['supportContacts'],
+    permissions: ['messages:read', 'org_settings:write'],
+    note: SUPPORT_NOTE,
   },
   support_premium: {
     label: 'Premium Support',
     description: `24×7 support cases — first response within ${SUPPORT_RESPONSE_TARGETS.support_premium} of the week, and the only level that may declare urgent severity`,
+    limits: ['supportPremiumContacts'],
+    permissions: ['messages:read', 'org_settings:write'],
+    note: 'Sold only as an add-on, at every plan, as an upgrade of a Standard or Priority contact; the only level that may open an urgent case.',
   },
   verified_publisher: {
     label: 'Verified Publisher Eligibility',
     description: 'Apply for the Verified badge on your plugin-ecosystem publisher (awarded by system-org review)',
+    limits: [],
+    permissions: ['publishers:manage'],
+    note: 'Eligibility to APPLY for the Verified badge; the badge itself is awarded by system-org review, never bought.',
   },
 };
 
