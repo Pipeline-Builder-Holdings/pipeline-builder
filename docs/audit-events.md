@@ -413,7 +413,7 @@ routes that accept it (`pipeline.create`/`.update`, `plugin.deploy`/`.update`,
 `pipeline_template.create`/`.update`, `reporting.settings.update`,
 `reporting.report.definition.create`,
 `compliance.notification-preference.update`,
-`plugin.security_notifications.update`, and the two that file into an approval
+`plugin.security_notifications.update`, `plugin.install.upgrade` (an install change that needs no approver), and the two that file into an approval
 queue, `compliance.exemption.request` and `plugin.install.change-request`) carry
 the `proposable` gate; a refused header is counted in
 `ask_provenance_refused_total`. The header's

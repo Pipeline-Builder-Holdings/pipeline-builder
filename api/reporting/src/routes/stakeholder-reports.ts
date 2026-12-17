@@ -30,6 +30,7 @@
  * `POST /runs/:id/redeliver`, which skips everyone who already has it.
  */
 
+import { randomUUID } from 'node:crypto';
 import {
   AI_PROVIDER_NAMES,
   ErrorCode,
@@ -303,7 +304,15 @@ export function createStakeholderReportRoutes(): Router {
       if (problem) return sendBadRequest(res, problem, ErrorCode.VALIDATION_ERROR);
     }
 
+    // SCHEDULE IT, in the INSERT. Without a `next_run_at` the definition is saved and
+    // never becomes due — the scheduler's scan is `next_run_at <= now`, and a null never
+    // matches. The per-definition jitter is keyed on the id, which is what keeps a report
+    // landing in roughly the same slot each period, so the id is chosen here, before the
+    // write: one write, and the response is the stored row.
+    const id = randomUUID();
     const definition = await stakeholderReportStore.createDefinition({
+      id,
+      nextRunAt: nextRunFor({ id, cadence: body.cadence, timezone: tz, weekStart }, new Date()),
       orgId,
       name: body.name,
       template: body.template,
@@ -321,11 +330,6 @@ export function createStakeholderReportRoutes(): Router {
       ownerId: userId,
       createdBy: userId,
     });
-    // SCHEDULE IT. Without this the definition is saved and never becomes due — the
-    // scheduler's scan is `next_run_at <= now`, and a null never matches. The value has
-    // to be derived after the insert because the per-definition jitter is keyed on the
-    // id, which is what keeps a report landing in roughly the same slot each period.
-    await stakeholderReportStore.setNextRun(orgId, definition.id, nextRunFor(definition, new Date()));
     ctx.log('COMPLETED', 'Created report definition', { definitionId: definition.id, template: definition.template });
     recordAudit({
       action: 'reporting.report.definition.create',
@@ -409,19 +413,22 @@ export function createStakeholderReportRoutes(): Router {
       if (body.isActive) patch.pausedReason = null;
     }
 
-    const definition = await stakeholderReportStore.updateDefinition(orgId, id, patch, userId);
     // The schedule is DERIVED from the cadence, the timezone and the week start, so a
     // change to any of them has to re-derive it — otherwise a report switched from
     // weekly to monthly would keep firing on the old boundary. Resuming re-derives it
     // too: pausing clears `next_run_at`, so a resumed definition with no new value
-    // would be active and permanently not due.
+    // would be active and permanently not due. It is derived from the definition AS
+    // EDITED and saved in the same UPDATE, so there is one write and the response
+    // carries the stored `updatedAt` — the token a client sends with its next edit.
+    const edited = { ...prior, ...patch } as ReportDefinition;
     const reschedule = patch.cadence !== undefined
       || patch.timezone !== undefined
       || patch.weekStart !== undefined
       || patch.isActive === true;
-    if (reschedule && definition.isActive) {
-      await stakeholderReportStore.setNextRun(orgId, id, nextRunFor(definition, new Date()));
-    }
+    // Kept out of `patch`, which is what the caller changed (and what the audit lists).
+    const schedule = reschedule && edited.isActive ? { nextRunAt: nextRunFor(edited, new Date()) } : {};
+
+    const definition = await stakeholderReportStore.updateDefinition(orgId, id, { ...patch, ...schedule }, userId);
     ctx.log('COMPLETED', 'Updated report definition', { definitionId: id, fields: Object.keys(patch) });
     recordAudit({
       action: 'reporting.report.definition.update',

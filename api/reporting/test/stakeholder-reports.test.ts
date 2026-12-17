@@ -68,7 +68,6 @@ const store = {
   setReportPolicy: jest.fn<AnyFn>(),
   deliverability: jest.fn<AnyFn>(),
   admitRecipient: jest.fn<AnyFn>(),
-  setNextRun: jest.fn<AnyFn>(),
   recordDelivery: jest.fn<AnyFn>(),
   storageUsage: jest.fn<AnyFn>(),
 };
@@ -178,6 +177,7 @@ jest.unstable_mockModule('../src/services/report-identity.js', () => ({
 }));
 
 const { createStakeholderReportRoutes } = await import('../src/routes/stakeholder-reports.js');
+const { nextRunFor } = await import('../src/services/report-schedule.js');
 
 const definition = (over: Record<string, unknown> = {}) => ({
   id: 'def-1',
@@ -640,6 +640,55 @@ describe('stakeholder report routes', () => {
       store.requireDefinition.mockResolvedValue(definition());
       await call('/definitions/:id', 'put', { params: { id: 'def-1' }, body: patch });
       expect(store.updateDefinition).not.toHaveBeenCalled();
+    });
+
+    /**
+     * One write per edit. The schedule is derived before the UPDATE and saved in it, so
+     * the response's `updatedAt` is the stored one — a client that reuses it as its next
+     * concurrency token must not be one write behind.
+     */
+    describe('one write per update', () => {
+      it('a cadence change saves the re-derived schedule in the same UPDATE, and answers with the stored row', async () => {
+        const stored = definition({ cadence: 'monthly', updatedAt: new Date('2026-09-21T12:00:01.234Z') });
+        store.requireDefinition.mockResolvedValue(definition());
+        store.updateDefinition.mockResolvedValue(stored);
+        await call('/definitions/:id', 'put', { params: { id: 'def-1' }, body: { cadence: 'monthly' } });
+
+        expect(store.updateDefinition).toHaveBeenCalledTimes(1);
+        const patch = store.updateDefinition.mock.calls[0][2] as Record<string, unknown>;
+        expect(patch.nextRunAt).toBeInstanceOf(Date);
+        // Derived from the definition AS EDITED: the monthly boundary.
+        expect((patch.nextRunAt as Date).getTime()).toBe(nextRunFor(definition({ cadence: 'monthly' }) as never, new Date()).getTime());
+        expect(payload().definition.updatedAt).toBe(stored.updatedAt.toISOString());
+      });
+
+      it('resuming schedules the definition in the same write', async () => {
+        store.requireDefinition.mockResolvedValue(definition({ isActive: false, pausedReason: 'entitlement' }));
+        store.updateDefinition.mockResolvedValue(definition());
+        await call('/definitions/:id', 'put', { params: { id: 'def-1' }, body: { isActive: true } });
+        expect(store.updateDefinition).toHaveBeenCalledTimes(1);
+        expect((store.updateDefinition.mock.calls[0][2] as Record<string, unknown>).nextRunAt).toBeInstanceOf(Date);
+      });
+
+      it('leaves the schedule alone for an edit that does not move it, or for a paused definition', async () => {
+        store.requireDefinition.mockResolvedValue(definition());
+        store.updateDefinition.mockResolvedValue(definition({ name: 'Renamed' }));
+        await call('/definitions/:id', 'put', { params: { id: 'def-1' }, body: { name: 'Renamed' } });
+        store.requireDefinition.mockResolvedValue(definition({ isActive: false, pausedReason: 'owner_inactive' }));
+        await call('/definitions/:id', 'put', { params: { id: 'def-1' }, body: { cadence: 'monthly' } });
+        for (const [, , patch] of store.updateDefinition.mock.calls) {
+          expect('nextRunAt' in (patch as Record<string, unknown>)).toBe(false);
+        }
+      });
+
+      it('a create is scheduled in its INSERT, keyed on the id it is created with', async () => {
+        store.createDefinition.mockImplementation(async (input: any) => definition({ id: input.id, nextRunAt: input.nextRunAt }));
+        await call('/definitions', 'post', { body });
+        const input = store.createDefinition.mock.calls[0][0] as { id: string; nextRunAt: Date };
+        expect(typeof input.id).toBe('string');
+        expect(input.nextRunAt.getTime()).toBe(nextRunFor(definition({ id: input.id }) as never, new Date()).getTime());
+        expect(payload().definition.nextRunAt).toBe(input.nextRunAt.toISOString());
+      });
     });
 
     it('records which fields an update touched', async () => {

@@ -189,6 +189,20 @@ describe('updateInstall / removeInstall', () => {
     expect((await installs.updateInstall(MEMBER(), row.id, { versionPolicy: 'patch' })).install).toMatchObject({ versionPolicy: 'patch', pinnedVersion: '2.0.0' });
   });
 
+  it('records the Ask proposer on a directly-applied change, and only when the request carries it', async () => {
+    const { row } = await installed();
+    await installs.updateInstall(MEMBER(), row.id, { version: '1.1.0' }, { 'x-pb-proposed-by': 'ask-agent' });
+    expect(h.audit).toHaveBeenLastCalledWith(expect.objectContaining({
+      action: 'plugin.install.upgrade',
+      details: { listing: 'acme/lint', from: { versionPolicy: 'minor', version: '1.0.0' }, to: { versionPolicy: 'minor', version: '1.1.0' }, proposedBy: 'ask-agent' },
+    }));
+    // A hand-made change (no header, or a forged one) records no proposer at all.
+    await installs.updateInstall(MEMBER(), row.id, { version: '2.0.0' }, { 'x-pb-proposed-by': 'someone-else' });
+    expect(h.audit).toHaveBeenLastCalledWith(expect.objectContaining({
+      details: { listing: 'acme/lint', from: { versionPolicy: 'minor', version: '1.1.0' }, to: { versionPolicy: 'minor', version: '2.0.0' } },
+    }));
+  });
+
   it('lets a member REQUEST a gated change; an approver applies it (audited, N11 → approvers, N12 → requester)', async () => {
     const { row } = await installed({}, 'community');
     const gated = await rejects(installs.updateInstall(MEMBER(), row.id, { version: '2.0.0' }), 'INSUFFICIENT_PERMISSIONS');

@@ -103,6 +103,14 @@ describe('plugin installs API', () => {
     expect(body(at(calls, 5).init)).toEqual({});
   });
 
+  it('an install update declares the Ask proposer only when asked to', async () => {
+    const { api, calls } = fakeCore();
+    await api.updatePluginInstall('i1', { version: '2.0.0' }, { proposedByAgent: true });
+    await api.updatePluginInstall('i1', { version: '2.0.0' });
+    expect(calls[0]).toMatchObject({ path: '/api/plugins/installs/i1', init: { method: 'PATCH', headers: { 'X-PB-Proposed-By': 'ask-agent' } } });
+    expect(at(calls, 1).init.headers).toEqual({});
+  });
+
   it('reads the policy and saves a partial policy with the step-up token', async () => {
     const { api, calls } = fakeCore();
     await api.getInstallPolicy();

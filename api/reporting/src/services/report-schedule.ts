@@ -55,7 +55,10 @@ function jitterFor(id: string): number {
  * 06:05 next week. A stable offset also means a retry does not walk the run around the
  * window.
  */
-export function nextRunFor(definition: ReportDefinition, from: Date): Date {
+export function nextRunFor(
+  definition: Pick<ReportDefinition, 'id' | 'cadence' | 'timezone' | 'weekStart'>,
+  from: Date,
+): Date {
   const boundary = nextPeriodBoundary(
     definition.cadence,
     definition.timezone,

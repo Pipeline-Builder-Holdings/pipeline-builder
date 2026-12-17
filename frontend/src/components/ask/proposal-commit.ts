@@ -30,20 +30,22 @@
  *  - **Remediation files a request (Phase 4).** Where the platform already has
  *    an approval queue — install change-requests, compliance exemptions — the
  *    commit enqueues into it rather than writing, so the decision stays with an
- *    approver who was not in the conversation.
+ *    approver who was not in the conversation. An install change this member
+ *    needs no approver for is refused by that queue, so its draft names the
+ *    install's PATCH and the commit applies it there — the commit always goes
+ *    to the target the draft names.
  *
  * PROVENANCE (rule 6). Every commit made here is marked as an agent draft that
  * a person applied, by one of two channels.
  *
- * The queue kinds carry it in the free-text field their route already delivers
- * to the approver and the audit row (`note` / `reason`), folded in before the
- * diff is rendered so the reviewed text is the filed text. That text is FOR A
- * HUMAN, so it is not duplicated into `details` — the same fact twice in two
- * vocabularies is one more thing to keep in sync, and the approver is the one
- * who needs to see it.
+ * The queue kinds ALSO carry it in the free-text field their route already
+ * delivers to the approver (`note` / `reason`), folded in before the diff is
+ * rendered so the reviewed text is the filed text — that sentence is for the
+ * human who decides. A directly-applied install change has no approver and no
+ * such field, so it has the header alone.
  *
- * Every other kind — the creates, the plain edits, and org settings — sends the
- * `X-PB-Proposed-By` HEADER, as `{ proposedByAgent: true }` on the api call.
+ * Every kind — the creates, the edits, org settings and the queue kinds — sends
+ * the `X-PB-Proposed-By` HEADER, as `{ proposedByAgent: true }` on the api call.
  * The receiving route accepts exactly one value (the shared
  * `ASK_AGENT_PROPOSER` constant, refusing any other with a 400 before it
  * writes) and folds it into its OWN audit details with
@@ -69,7 +71,7 @@ import { REPORTS_STAKEHOLDER_HREF, reportDefinitionHref, reportIdParam } from '@
 import type { BuilderProps } from '@/types';
 import { commitPayload, staleFields } from './proposal-diff';
 import type { Proposal } from './proposal';
-import { appliableOrgSettingChanges, orgSettingsReview, proposalDiff, proposalSides, reportDraft } from './proposal';
+import { appliableOrgSettingChanges, installCommitMode, orgSettingsReview, proposalDiff, proposalSides, reportDraft } from './proposal';
 import { applyOrgSettingRequests, PROPOSED_BY_AGENT, readOrgSettings } from './org-settings-client';
 
 /**
@@ -132,10 +134,8 @@ function incomplete(what: string): Error {
 // Rule 6's marker, PROPOSED_BY_AGENT, is on every write this module makes. It
 // is a constant, not a parameter: there is no path through `commitProposal`
 // that is not an agent draft the user reviewed and applied. The two QUEUE kinds
-// are the exception and deliberately do not use it — their provenance is the
-// sentence in the `note` / `reason` the approver reads (see the module note
-// above), and a duplicate in `details` would add nothing the queue row does not
-// already say.
+// also put a sentence in the `note` / `reason` the approver reads (see the
+// module note above).
 
 type Row = Record<string, unknown>;
 
@@ -230,10 +230,21 @@ async function applyPayload(p: Proposal, id: string, payload: Row): Promise<void
     // carry the proposer for the same reason the edits do, and with more cause:
     // the approver is the one reader who cannot otherwise tell that an
     // assistant drafted what they are being asked to approve.
-    case 'install-change-request':
-      await api.requestInstallChange(id, body<Parameters<typeof api.requestInstallChange>[1]>(payload), PROPOSED_BY_AGENT);
+    // An install change this member needs no approver for is the exception:
+    // the queue refuses it, so the draft names the install's PATCH instead,
+    // and the commit goes to the target the draft names.
+    case 'install-change-request': {
+      const mode = installCommitMode(p);
+      if (mode === 'apply') {
+        await api.updatePluginInstall(id, body<Parameters<typeof api.updatePluginInstall>[1]>(payload), PROPOSED_BY_AGENT);
+      } else if (mode === 'request') {
+        await api.requestInstallChange(id, body<Parameters<typeof api.requestInstallChange>[1]>(payload), PROPOSED_BY_AGENT);
+      } else {
+        throw incomplete('unknown commit target');
+      }
       invalidate.plugins();
       return;
+    }
     case 'compliance-exemption-request':
       await api.createExemption(body<Parameters<typeof api.createExemption>[0]>(payload), PROPOSED_BY_AGENT);
       return;

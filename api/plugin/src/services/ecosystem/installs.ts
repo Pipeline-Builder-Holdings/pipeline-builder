@@ -448,7 +448,13 @@ async function applyInstallChange(
  * policy gates needs an approver (majors never flow without re-approval);
  * a member without one REQUESTS the change instead (POST …/change-requests).
  */
-export async function updateInstall(caller: Caller, id: string, body: Record<string, unknown>) {
+export async function updateInstall(
+  caller: Caller,
+  id: string,
+  body: Record<string, unknown>,
+  /** The request headers, for the Ask-proposer claim (as {@link requestInstallChange}). */
+  headers?: IncomingHttpHeaders,
+) {
   need(caller, 'plugins:install');
   const row = await ownRow(caller, id);
   const plan = await planInstallChange(caller, row, body);
@@ -457,7 +463,7 @@ export async function updateInstall(caller: Caller, id: string, body: Record<str
       `Moving ${plan.ref} across a major or breaking version needs an approver (plugin_installs:manage) in your organization; request the change instead.`,
       { requestable: true });
   }
-  await applyInstallChange(caller, row, { versionPolicy: plan.versionPolicy, version: plan.target.version }, plan.ref);
+  await applyInstallChange(caller, row, { versionPolicy: plan.versionPolicy, version: plan.target.version }, plan.ref, withProposalProvenance(headers ?? {}));
   return { install: installView((await standing(caller, plan.listing)).state, caller.orgId), needsApproval: needsApproval(caller, plan.policy, plan.publisher.tier) };
 }
 

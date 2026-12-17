@@ -26,7 +26,10 @@
  *  - REMEDIATION (`install-change-request`, `compliance-exemption-request`) —
  *    the platform already has an approval queue for these, so committing FILES
  *    A REQUEST into it. The user requests; an approver who was never in the
- *    conversation decides.
+ *    conversation decides. The one exception is an install change that needs
+ *    no approver for this member: the queue route refuses it, so the draft
+ *    names the install's own PATCH and the commit applies it
+ *    ({@link installCommitMode}).
  *  - REPORT (`report`) — a drafted stakeholder report definition. Reviewed as
  *    the definition it creates; the draft is re-read against the shared report
  *    catalog here ({@link reportDraft}), and the commit sends only
@@ -262,6 +265,41 @@ export const PROPOSAL_META: Record<ProposalKind, ProposalMeta> = {
   },
 };
 
+/** The card's wording for an install change this member applies directly. */
+const INSTALL_DIRECT_META: ProposalMeta = {
+  ...PROPOSAL_META['install-change-request'],
+  createLabel: 'Apply change',
+  ...APPLY_VERBS,
+  createdText: 'Applied — open installs',
+  filesRequest: false,
+};
+
+/** The two routes an install-change draft can name, as ask-agent emits them. */
+const INSTALL_REQUEST_PATH = '/plugins/installs/:id/change-requests';
+const INSTALL_DIRECT_PATH = '/plugins/installs/:id';
+
+/**
+ * How an install-change draft commits, read off the target the draft names:
+ * `request` files into the approval queue (the change needs an approver),
+ * `apply` PATCHes the install (it does not, and the queue route would refuse
+ * it). Null for any other target — a draft naming a route the browser has no
+ * client for is not appliable, rather than sent somewhere it did not name.
+ * Either way the route re-decides the gate, so a tampered target can only
+ * fail, never skip an approver.
+ */
+export function installCommitMode(p: Proposal): 'request' | 'apply' | null {
+  if (p.kind !== 'install-change-request') return null;
+  const c = p.commit;
+  if (c?.method === 'POST' && c.path === INSTALL_REQUEST_PATH) return 'request';
+  if (c?.method === 'PATCH' && c.path === INSTALL_DIRECT_PATH) return 'apply';
+  return null;
+}
+
+/** How the card presents this proposal: its kind's entry, or the direct-apply wording for an ungated install change. */
+export function proposalMeta(p: Proposal): ProposalMeta {
+  return installCommitMode(p) === 'apply' ? INSTALL_DIRECT_META : PROPOSAL_META[p.kind];
+}
+
 const DIFF_KINDS = new Set<ProposalKind>([
   'pipeline-edit', 'plugin-edit', 'template-edit', 'org-settings-edit',
   'install-change-request', 'compliance-exemption-request',
@@ -320,6 +358,12 @@ export function proposalSides(p: Proposal): { current: Record<string, unknown>; 
     const req = p.request ?? {};
     const { proposed, changed } = withProvenance(p.kind, req, Object.keys(req));
     return { current: {}, proposed: proposed ?? {}, changed: changed ?? [] };
+  }
+  // A directly-applied install change has no approver and no note field (the
+  // PATCH body is version and policy only): its provenance rides the request
+  // header, so neither the note nor the provenance sentence is part of it.
+  if (installCommitMode(p) === 'apply') {
+    return { current: p.current ?? {}, proposed: p.proposed ?? {}, changed: p.changedFields ?? [] };
   }
   // The install change-request's note travels beside the diff on the wire; it is
   // part of what gets filed, so it is folded in and reviewed like any other field.
@@ -470,6 +514,7 @@ export function proposalReady(p: Proposal): boolean {
         const q = p.request ?? {};
         return !!(q.ruleId && q.entityType && q.entityId && q.reason);
       }
+      if (p.kind === 'install-change-request' && installCommitMode(p) === null) return false;
       // org-settings needs no extra check: a row exists only for a change the
       // shared allowlist produced, and every spec names a surface this app serves.
       return !!p.id;

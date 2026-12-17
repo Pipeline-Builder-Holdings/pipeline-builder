@@ -67,6 +67,30 @@ async function call(method: string, path: string, req: Record<string, unknown> =
   return res;
 }
 
+/** Run a route's WHOLE chain (gates included), stopping where a gate answers. */
+async function callChain(method: string, path: string, req: Record<string, unknown> = {}) {
+  const layer = (router as unknown as { stack: Layer[] }).stack.find((l) => l.route?.path === path && l.route.methods[method]);
+  if (!layer) throw new Error(`no ${method} ${path}`);
+  const res: any = { statusCode: 0, body: undefined, headersSent: false };
+  res.status = (c: number) => { res.statusCode = c; return res; };
+  res.json = (b: unknown) => { res.body = b; res.headersSent = true; return res; };
+  const request = {
+    method: method.toUpperCase(),
+    params: {},
+    query: {},
+    body: {},
+    headers: {},
+    user: { sub: 'u-b', organizationId: 'ORG-B', parentOrganizationId: 'ROOT', principalType: 'user', username: 'bob', permissions: ['plugins:read', 'plugins:install'], features: [] },
+    ...req,
+  };
+  for (const handle of layer.route!.stack.map((s) => s.handle)) {
+    let advanced = false;
+    await handle(request, res, () => { advanced = true; });
+    if (!advanced) break;
+  }
+  return res;
+}
+
 beforeEach(() => { jest.clearAllMocks(); });
 
 describe('install routes', () => {
@@ -77,7 +101,9 @@ describe('install routes', () => {
     ['get', '/listings/:publisher/:name/install-state', { params: { publisher: 'acme', name: 'lint' } }, svc.installState, 200, [caller, 'acme', 'lint']],
     ['get', '/installs', { query: { status: 'active' } }, svc.listInstalls, 200, [caller, { status: 'active' }]],
     ['post', '/installs', { body: { publisher: 'acme', name: 'lint' } }, svc.createInstall, 201, [caller, { publisher: 'acme', name: 'lint' }]],
-    ['patch', '/installs/:id', { params: { id: 'i-1' }, body: { version: '2.0.0' } }, svc.updateInstall, 200, [caller, 'i-1', { version: '2.0.0' }]],
+    // The PATCH threads `req.headers` too: an Ask draft that needs no approver
+    // is applied here, and its audit row carries the proposer the same way.
+    ['patch', '/installs/:id', { params: { id: 'i-1' }, body: { version: '2.0.0' } }, svc.updateInstall, 200, [caller, 'i-1', { version: '2.0.0' }, {}]],
     ['delete', '/installs/:id', { params: { id: 'i-1' } }, svc.removeInstall, 200, [caller, 'i-1']],
     ['post', '/installs/:id/approve', { params: { id: 'i-1' } }, svc.approveInstall, 200, [caller, 'i-1']],
     ['post', '/installs/:id/deny', { params: { id: 'i-1' }, body: { reason: 'no' } }, svc.denyInstall, 200, [caller, 'i-1', 'no']],
@@ -96,6 +122,33 @@ describe('install routes', () => {
     expect(res.statusCode).toBe(status);
     expect(res.body.data).toEqual({ ok: expect.any(String) });
     expect(fn).toHaveBeenCalledWith(...(args as unknown[]));
+  });
+
+  // Both routes an install draft commits to: the gated change files a request,
+  // the ungated one applies directly.
+  it.each([
+    ['patch', '/installs/:id'],
+    ['post', '/installs/:id/change-requests'],
+  ])('%s %s is gated by `proposable`, ahead of the handler', (method, path) => {
+    const layer = (router as unknown as { stack: Layer[] }).stack.find((l) => l.route?.path === path && l.route.methods[method]);
+    const chain = layer!.route!.stack.map((s) => s.handle.name);
+    expect(chain).toContain('proposable');
+    expect(chain.indexOf('proposable')).toBeLessThan(chain.length - 1);
+  });
+
+  it.each([
+    ['patch', '/installs/:id', svc.updateInstall],
+    ['post', '/installs/:id/change-requests', svc.requestInstallChange],
+  ])('%s %s hands the Ask proposer header to the service, and refuses any other proposer', async (method, path, fn) => {
+    const marked = { 'x-pb-proposed-by': 'ask-agent' };
+    const ok = await callChain(method, path, { params: { id: 'i-1' }, body: { version: '2.0.0' }, headers: marked });
+    expect(ok.statusCode).toBe(method === 'patch' ? 200 : 201);
+    expect(fn).toHaveBeenCalledWith(caller, 'i-1', { version: '2.0.0' }, marked);
+
+    fn.mockClear();
+    const forged = await callChain(method, path, { params: { id: 'i-1' }, body: { version: '2.0.0' }, headers: { 'x-pb-proposed-by': 'someone-else' } });
+    expect(forged.statusCode).toBe(400);
+    expect(fn).not.toHaveBeenCalled();
   });
 
   it('tolerates a missing query object', async () => {

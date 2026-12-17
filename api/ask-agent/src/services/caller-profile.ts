@@ -133,7 +133,7 @@ export function pageContextLine(context: AskPageContextBody): string {
  * service instead of pretending the tool doesn't exist) and the page context.
  * Short on purpose — it is paid for on every step of every turn.
  *
- * This is prompt wording: bump AGENT_PROMPT_VERSION (routes/agent.ts) on any
+ * This is prompt wording: bump AGENT_PROMPT_VERSION (agent-prompt.ts) on any
  * change here or in {@link pageContextLine}. caller-profile.test pins the two together.
  */
 export function callerProfileBlock(profile: CallerProfile, opts: { hidden?: readonly HiddenTool[]; context?: AskPageContextBody } = {}): string {

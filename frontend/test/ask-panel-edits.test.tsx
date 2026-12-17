@@ -35,6 +35,7 @@ const getPipelineById = jest.fn<AnyFn>();
 const updatePipeline = jest.fn<AnyFn>();
 const listPluginInstalls = jest.fn<AnyFn>();
 const requestInstallChange = jest.fn<AnyFn>();
+const updatePluginInstall = jest.fn<AnyFn>();
 const createExemption = jest.fn<AnyFn>();
 const getIncidentSettings = jest.fn<AnyFn>();
 const putReportingSettings = jest.fn<AnyFn>();
@@ -57,6 +58,7 @@ jest.mock('@/lib/api', () => ({
     updatePipeline: (...a: unknown[]) => updatePipeline(...a),
     listPluginInstalls: (...a: unknown[]) => listPluginInstalls(...a),
     requestInstallChange: (...a: unknown[]) => requestInstallChange(...a),
+    updatePluginInstall: (...a: unknown[]) => updatePluginInstall(...a),
     createExemption: (...a: unknown[]) => createExemption(...a),
     getIncidentSettings: (...a: unknown[]) => getIncidentSettings(...a),
     putReportingSettings: (...a: unknown[]) => putReportingSettings(...a),
@@ -578,6 +580,51 @@ describe('AskPanel remediation proposals', () => {
     expect(body.note).toContain('clears CVE-2026-0001');
     expect(body.note).toContain('ask-agent');
     await screen.findByText('Requested — open installs');
+  });
+
+  // The same tool, for a member who needs no approver for this change: the
+  // queue route refuses such a request, so the draft names the direct PATCH.
+  const INSTALL_DIRECT = {
+    ...INSTALL_CHANGE,
+    commit: { service: 'plugin', method: 'PATCH', path: '/plugins/installs/:id', permission: 'plugins:install' },
+  };
+
+  it('applies an ungated install change directly, through the target the draft names', async () => {
+    propose(INSTALL_DIRECT);
+    listPluginInstalls.mockResolvedValue({ success: true, data: { installs: [{ id: 'i1', pinnedVersion: '1.0.0', versionPolicy: 'pinned' }] } });
+    updatePluginInstall.mockResolvedValue({ success: true, data: { install: {} } });
+
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    ask('upgrade the scanner to clear that CVE');
+
+    // Nothing is queued, so the card says APPLY and makes no approver claim.
+    await waitFor(() => expect(screen.getByRole('button', { name: /Apply change/i })).toBeEnabled());
+    expect(screen.queryByTestId('ask-files-request')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Request change/i })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Apply change/i }));
+    await waitFor(() => expect(updatePluginInstall).toHaveBeenCalled());
+    const [id, body, opts] = at(updatePluginInstall.mock.calls, 0) as [string, Record<string, unknown>, unknown];
+    expect(id).toBe('i1');
+    // Exactly the reviewed change — the route's body is strict, and there is no
+    // approver to read a note, so provenance rides the header instead.
+    expect(body).toEqual({ version: '1.4.2' });
+    expect(opts).toEqual({ proposedByAgent: true });
+    expect(requestInstallChange).not.toHaveBeenCalled();
+    await screen.findByText('Applied — open installs');
+  });
+
+  it('refuses an install draft whose commit target is neither install route', async () => {
+    propose({ ...INSTALL_CHANGE, commit: { service: 'plugin', method: 'DELETE', path: '/plugins/installs/:id', permission: 'plugins:install' } });
+    listPluginInstalls.mockResolvedValue({ success: true, data: { installs: [{ id: 'i1', pinnedVersion: '1.0.0', versionPolicy: 'pinned' }] } });
+
+    await renderReady(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    ask('upgrade the scanner');
+
+    await waitFor(() => expect(screen.getByText('Proposed install change')).toBeInTheDocument());
+    expect(screen.getByRole('button', { name: /Request change/i })).toBeDisabled();
+    expect(requestInstallChange).not.toHaveBeenCalled();
+    expect(updatePluginInstall).not.toHaveBeenCalled();
   });
 
   it('refuses the install request when the install already moved', async () => {

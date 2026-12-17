@@ -6,7 +6,7 @@ import { AlertTriangle, Check, Loader2 } from 'lucide-react';
 import { READ_ONLY_REASON } from '@/components/ui/ReadOnlyNotice';
 import type { ProposalEntry } from './ask-chat';
 import type { Proposal } from './proposal';
-import { PROPOSAL_META, isDiffProposal, proposalReady, requiredPermissions } from './proposal';
+import { isDiffProposal, proposalMeta, proposalReady, requiredPermissions } from './proposal';
 import { ProposalDetails } from './ProposalDetails';
 import { ProposalNotes } from './ProposalNotes';
 import { RepositoryReadNote } from './RepositoryReadNote';
@@ -42,7 +42,7 @@ function unreadableList(p: Proposal): string {
  * Apply / Dismiss actions with the commit state.
  */
 export function ProposalCard({ proposal, status, error, commitAllowed, isReadOnly, onCommit, onDismiss, onClose, createdHref }: ProposalCardProps) {
-  const meta = PROPOSAL_META[proposal.kind];
+  const meta = proposalMeta(proposal);
   if (!meta) return null; // ignore an unrecognized proposal kind rather than crash
   const Icon = meta.icon;
   const ready = proposalReady(proposal);

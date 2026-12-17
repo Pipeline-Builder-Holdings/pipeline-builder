@@ -113,6 +113,12 @@ export function mintReportToken(): { token: string; tokenHash: string } {
 
 /** What creating a definition needs. */
 export interface CreateDefinitionInput {
+  /**
+   * The id to create it under; generated when absent. A caller that schedules the
+   * definition in the same INSERT passes one, because the schedule's jitter is keyed
+   * on the id.
+   */
+  id?: string;
   orgId: string;
   name: string;
   template: ReportTemplateId;
@@ -188,7 +194,7 @@ export class StakeholderReportStore {
   // ── Definitions ────────────────────────────────────────────────────────────
 
   async createDefinition(input: CreateDefinitionInput): Promise<ReportDefinition> {
-    const id = randomUUID();
+    const id = input.id ?? randomUUID();
     const rows = await withTenantTx((tx) => tx.insert(schema.reportDefinition).values({
       id,
       orgId: input.orgId,
@@ -1430,11 +1436,15 @@ export class StakeholderReportStore {
    * REPORTED, and the catch-up list counts from it — advanced here, a pause verdict
    * or a run cut short after the claim lost every period it still owed. The caller
    * records each period as it completes ({@link recordPeriodRun}).
+   *
+   * Nor does it touch `updatedAt`: a scheduled run is not an edit, and that column is
+   * an editor's concurrency token. The table's modtime trigger skips a write that
+   * changes only `next_run_at` / `last_run_at` for the same reason.
    */
-  async claimDefinition(id: string, seenNextRunAt: Date, nextRunAt: Date, now = new Date()): Promise<boolean> {
+  async claimDefinition(id: string, seenNextRunAt: Date, nextRunAt: Date): Promise<boolean> {
     return runWithTenantContext({ isSuperAdmin: true }, async () => {
       const claimed = await withTenantTx((tx) => tx.update(schema.reportDefinition)
-        .set({ nextRunAt, updatedAt: now })
+        .set({ nextRunAt })
         .where(and(
           eq(schema.reportDefinition.id, id),
           eq(schema.reportDefinition.nextRunAt, seenNextRunAt),
@@ -1463,23 +1473,6 @@ export class StakeholderReportStore {
         .set({ lastRunAt: sql`GREATEST(COALESCE(${schema.reportDefinition.lastRunAt}, ${periodEnd}), ${periodEnd})` })
         .where(eq(schema.reportDefinition.id, id)));
     });
-  }
-
-  /**
-   * Set (or clear) a definition's `nextRunAt` without claiming it.
-   *
-   * Used when a definition is created, resumed, or has its cadence/timezone changed
-   * — the schedule has to be re-derived from the calendar rather than left at
-   * whatever the old cadence produced.
-   */
-  async setNextRun(orgId: string, id: string, nextRunAt: Date | null): Promise<void> {
-    await withTenantTx((tx) => tx.update(schema.reportDefinition)
-      .set({ nextRunAt, updatedAt: new Date() })
-      .where(and(
-        eq(schema.reportDefinition.orgId, orgId),
-        eq(schema.reportDefinition.id, id),
-        isNull(schema.reportDefinition.deletedAt),
-      )));
   }
 
   /**

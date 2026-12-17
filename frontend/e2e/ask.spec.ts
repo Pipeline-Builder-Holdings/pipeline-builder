@@ -12,7 +12,9 @@
  *    provider or key — not even the organization's saved one — opens it;
  *  - a drafted report renders as its card (no email address on it), and
  *    Create sends exactly the catalog-built body with the provenance header,
- *    then offers no second Create and links to the new report.
+ *    then offers no second Create and links to the new report;
+ *  - a drafted install change commits to the route the draft names: a gated
+ *    one files a change request, an ungated one PATCHes the install.
  *
  * The stream is answered by a dedicated route (registered after the stub, so
  * it wins): the shared stub answers JSON only, and the turn is Server-Sent Events.
@@ -144,4 +146,69 @@ test.describe('Ask drafts a report', () => {
     expect(calls[0]!.json).toEqual(REPORT_REQUEST);
     expect(api.pageErrors).toEqual([]);
   });
+});
+
+/** An install-change draft, as `propose_install_change` emits it for each standing. */
+function installChange(gated: boolean) {
+  return {
+    kind: 'install-change-request',
+    id: 'inst-1',
+    target: 'acme/scanner',
+    provenance: { proposedBy: 'ask-agent' },
+    refusedFields: [],
+    changedFields: ['version'],
+    changedPaths: ['version'],
+    current: { version: '1.0.0' },
+    proposed: { version: '1.4.2' },
+    note: 'clears the scanner advisory',
+    commit: gated
+      ? { service: 'plugin', method: 'POST', path: '/plugins/installs/:id/change-requests', permission: 'plugins:install' }
+      : { service: 'plugin', method: 'PATCH', path: '/plugins/installs/:id', permission: 'plugins:install' },
+  };
+}
+
+test.describe('Ask drafts an install change', () => {
+  for (const gated of [true, false]) {
+    test(`${gated ? 'a gated change files a request' : 'an ungated change is applied directly'}, with the provenance header`, async ({ page }) => {
+      const api = await signedInPage(page, { ...OWNER, features: ['ai_generation'] });
+      api.on('GET /api/organization/ai-config', ok({ aiEnabled: true, providers: {} }));
+      api.on('GET /api/ask-agent/availability', ok({ available: true }));
+      api.on('GET /api/plugins/installs', ok({ installs: [{ id: 'inst-1', pinnedVersion: '1.0.0', versionPolicy: 'minor' }], policy: {} }));
+      // The plugin service's own answers: the queue refuses an ungated change.
+      api.on('POST /api/plugins/installs/inst-1/change-requests', gated
+        ? { status: 201, json: { success: true, data: { changeRequest: {} } } }
+        : { status: 400, json: { success: false, code: 'VALIDATION_ERROR', message: 'This change needs no approval; apply it with PATCH.' } });
+      api.on('PATCH /api/plugins/installs/inst-1', ok({ install: {} }));
+      await page.route('**/api/ask-agent/agent/stream', (route) => route.fulfill({
+        status: 200,
+        contentType: 'text/event-stream',
+        body: [
+          { type: 'proposal', data: installChange(gated), draftId: 'draft-install-1' },
+          { type: 'done', data: { servedBy: { provider: 'platform-bedrock', model: 'us.anthropic.claude-haiku-5-5' }, slotsCharged: 1 } },
+        ].map((e) => `data: ${JSON.stringify(e)}\n\n`).join('') + 'data: [DONE]\n\n',
+      }));
+      await page.goto('/dashboard');
+      await page.getByRole('banner').getByRole('button', { name: 'Ask', exact: true }).click();
+      const drawer = page.getByRole('dialog', { name: 'Ask the platform assistant' });
+      const box = drawer.getByLabel('Ask a question');
+      await box.fill('Upgrade the scanner to clear its advisory');
+      await box.press('Enter');
+      const card = drawer.getByTestId('ask-proposal-card');
+      await expect(card).toBeVisible();
+
+      await card.getByRole('button', { name: gated ? 'Request change' : 'Apply change' }).click();
+      await expect(card.getByText(gated ? 'Requested — open installs' : 'Applied — open installs')).toBeVisible();
+
+      const requests = api.calls('POST /api/plugins/installs/inst-1/change-requests');
+      const patches = api.calls('PATCH /api/plugins/installs/inst-1');
+      const [sent] = gated ? requests : patches;
+      expect(gated ? patches : requests).toHaveLength(0);
+      expect(gated ? requests : patches).toHaveLength(1);
+      expect(sent!.headers['x-pb-proposed-by']).toBe('ask-agent');
+      // A request carries the approver's note; a direct apply is the reviewed change alone.
+      if (gated) expect(sent!.json).toMatchObject({ version: '1.4.2', note: expect.stringContaining('ask-agent') });
+      else expect(sent!.json).toEqual({ version: '1.4.2' });
+      expect(api.pageErrors).toEqual([]);
+    });
+  }
 });
