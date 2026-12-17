@@ -119,13 +119,20 @@ function requireUser(req: Request, res: Response): req is Request & { user: NonN
   return false;
 }
 
-/** Audit + answer a permission refusal (`missing` defaults to every required permission). */
+/**
+ * Audit + answer a permission refusal (`missing` defaults to every required
+ * permission). `details` names them STRUCTURALLY — `permission` (the first; for
+ * an any-of gate, one that would grant) and `permissions` (all missing) — so a
+ * caller acting for the user (the Ask agent) can say which permission is needed
+ * without reading the message text.
+ */
 function denyPermission(req: Request, res: Response, permissions: Permission[], mode: 'or' | 'and', missing: Permission[] = permissions): void {
   recordAuthzDenial(req, permissions.join(` ${mode} `));
   sendError(
     res, HttpStatus.FORBIDDEN,
     `Missing required permission: ${missing.join(` ${mode} `)}`,
     ErrorCode.INSUFFICIENT_PERMISSIONS,
+    { permission: missing[0], permissions: missing },
   );
 }
 
@@ -311,7 +318,9 @@ export function requireFeature(feature: string) {
       // requirePermission / requireSystemAdmin so a probe for an
       // unentitled capability leaves a trail (state-changing methods only).
       recordAuthzDenial(req, `feature:${feature}`);
-      return sendError(res, HttpStatus.FORBIDDEN, `This feature requires a higher plan (${feature})`, ErrorCode.INSUFFICIENT_PERMISSIONS);
+      // `details.feature` names it structurally, so a caller acting for the
+      // user (the Ask agent) can say which plan feature is missing.
+      return sendError(res, HttpStatus.FORBIDDEN, `This feature requires a higher plan (${feature})`, ErrorCode.INSUFFICIENT_PERMISSIONS, { feature });
     }
 
     next();

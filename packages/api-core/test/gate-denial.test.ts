@@ -43,7 +43,7 @@ function makeRes() {
     json(b: unknown) { this.body = b; return this; },
     setHeader() { return this; },
   };
-  return res as unknown as Response & { statusCode: number; body: { code?: string; message?: string } };
+  return res as unknown as Response & { statusCode: number; body: { code?: string; message?: string; details?: Record<string, unknown> } };
 }
 
 // `originalUrl`/`url` are load-bearing: requireInternalService builds a metric
@@ -81,6 +81,11 @@ describe('requirePermission (any-of)', () => {
     expect(r.passed).toBe(false);
     expect(r.status).toBe(403);
     expect(r.body.code).toBe('INSUFFICIENT_PERMISSIONS');
+  });
+
+  it('names the missing permission in structured details, so a caller (Ask) can act on it without reading the message', () => {
+    const r = run(gate, MEMBER);
+    expect(r.body.details).toEqual({ permission: 'pipelines:write', permissions: ['pipelines:write'] });
   });
 
   it('403s a caller holding a DIFFERENT permission', () => {
@@ -279,6 +284,8 @@ describe('requireFeature (paid entitlement)', () => {
     const r = run(gate, { ...MEMBER, features: [] });
     expect(r.body.code).toBe('INSUFFICIENT_PERMISSIONS');
     expect(r.body.message).toBe('This feature requires a higher plan (sso)');
+    // Structured, so a caller (Ask) can say WHICH feature the plan lacks.
+    expect(r.body.details).toEqual({ feature: 'sso' });
   });
 });
 

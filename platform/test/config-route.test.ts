@@ -36,6 +36,7 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
 
 const configOverrides: Record<string, unknown> = {
   billing: { enabled: true },
+  compliance: { enabled: false },
   email: { enabled: false, provider: 'ses', ses: { secretAccessKey: 'SUPER_SECRET' }, smtp: { pass: 'smtp-password' } },
   // Social sign-in is on when ANY provider is configured — here GitHub alone.
   oauth: {
@@ -81,7 +82,7 @@ describe('GET /config', () => {
   it('reports service feature flags and the deployTarget default', () => {
     const res = invoke();
     expect(res.status).toBe(200);
-    expect(res.body.data.serviceFeatures).toEqual({ billing: true, email: false, oauth: true });
+    expect(res.body.data.serviceFeatures).toEqual({ billing: true, compliance: false, email: false, oauth: true });
     expect(res.body.data.deployTarget).toBe('local');
     expect(res.body.data.supportAlias).toBe('support@pb.example');
     expect(res.body.data.supportAliases).toEqual(['support@pb.example', 'help@pb.example']);
