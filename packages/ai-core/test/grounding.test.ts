@@ -12,7 +12,7 @@ describe('tokenize', () => {
 
   it('splits identifiers on underscores/symbols and keeps the parts', () => {
     const t = tokenize('Set AI_BEDROCK_PROFILES to http://x');
-    expect(t).toEqual(expect.arrayContaining(['set', 'ai', 'bedrock', 'profiles', 'http']));
+    expect(t).toEqual(expect.arrayContaining(['set', 'ai', 'bedrock', 'profile', 'http']));
     expect(t).not.toContain('to'); // stopword
     expect(t).not.toContain('x'); // 1-char
   });
@@ -225,5 +225,66 @@ describe('buildGroundingIndex — retrieval quality', () => {
     ];
     const hits = buildGroundingIndex(docs).search('alertmanager receivers routing');
     expect(hits.map((h) => h.doc.id)).toEqual(['strong']);
+  });
+});
+
+describe('tokenize — identifiers and plurals', () => {
+  it('keeps a snake_case identifier whole beside its parts, so an error code or env var matches exactly', () => {
+    const t = tokenize('Answered 404 `NOT_FOUND`; set ASK_TOP_K');
+    expect(t).toEqual(expect.arrayContaining(['not_found', 'not', 'found', 'ask_top_k', 'ask', 'top']));
+  });
+
+  it('folds a plain plural onto its singular, the same way for the corpus and the query', () => {
+    expect(tokenize('exemptions policies keys')).toEqual(['exemption', 'policy', 'key']);
+    // Words whose trailing s is not a plural stay as written.
+    expect(tokenize('status access aws')).toEqual(['status', 'access', 'aws']);
+  });
+});
+
+describe('buildGroundingIndex — exact identifiers', () => {
+  it('ranks the chunk naming an error code above chunks that only share its words', () => {
+    const docs = [
+      { id: 'noise-1', text: 'The page was not found because the route is not found in the table. Not found, again not found.' },
+      { id: 'noise-2', text: 'Search results not found are shown as empty.' },
+      { id: 'codes', text: '| `NOT_FOUND` | 404 | The resource does not exist |' },
+    ];
+    expect(buildGroundingIndex(docs).search('NOT_FOUND')[0].doc.id).toBe('codes');
+  });
+});
+
+describe('buildGroundingIndex — synonym expansion', () => {
+  const index = buildGroundingIndex([
+    { id: 'exemptions', text: 'Compliance exemptions: request an exemption from a blocking rule; an approver decides.' },
+    { id: 'installs', text: 'Plugin subscriptions: an org subscribes to a catalog listing and pins a version.' },
+    { id: 'history', text: 'Execution history: every pipeline execution with its stages and duration.' },
+    { id: 'perms', text: 'Permissions: a role grants a permission; a control you lack the permission for stays visible but inert.' },
+    { id: 'other', text: 'Billing invoices and payment methods.' },
+  ]);
+
+  it.each([
+    ['how do I get a waiver', 'exemptions'],
+    ['how do I install it', 'installs'],
+    ['see my last runs', 'history'],
+    ['why is the button greyed out', 'perms'],
+    ['the deploy button is disabled', 'perms'],
+  ])('%s → %s', (query, id) => {
+    expect(index.search(query)[0]?.doc.id).toBe(id);
+  });
+
+  it('weights a synonym below the word the user typed', () => {
+    const both = buildGroundingIndex([
+      { id: 'waiver', text: 'Waiver policy for the rule.' },
+      { id: 'exemption', text: 'Exemption policy for the rule.' },
+    ]);
+    expect(both.search('waiver').map((h) => h.doc.id)).toEqual(['waiver', 'exemption']);
+    expect(both.search('exemption').map((h) => h.doc.id)).toEqual(['exemption', 'waiver']);
+  });
+
+  it('a synonym alone never outranks a chunk matching the typed words', () => {
+    const idx = buildGroundingIndex([
+      { id: 'typed', text: 'Run the pipeline manually from the dashboard.' },
+      { id: 'syn', text: 'Execution execution execution records.' },
+    ]);
+    expect(idx.search('run pipeline')[0].doc.id).toBe('typed');
   });
 });

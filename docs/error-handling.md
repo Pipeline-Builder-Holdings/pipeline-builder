@@ -112,6 +112,7 @@ Every AI generation (pipeline from a prompt, from a Git URL, refine; plugin; JSO
 
 | `code` | Status | When |
 |--------|:------:|------|
+| `AI_DISABLED` | 403 | The organization switched AI features off ("AI features are turned off for this organization."). An organization administrator turns them back on in Settings |
 | `AI_PROVIDER_REQUIRED` | 409 | The request named no provider while the Platform model is unavailable: disabled ("This platform has no model of its own — choose an AI provider and key.") or outside its schedule window ("The platform model is off right now (back at 07:45 EST) — choose an AI provider and key.", with `details.resumesAt`). Nothing is reserved. Name a provider; its key is your organization's saved one or the `apiKey` you send. An organization's saved key is never picked implicitly |
 | `PLATFORM_MODEL_SCHEDULED_OFF` | 503 | The request named the Platform model outside its schedule window ("The platform model runs 07:45-17:00 EST, Monday to Friday, and is off right now; back at 07:45"), with `details.resumesAt`. Nothing is reserved. A BYOK provider is never affected |
 | `AI_KEY_INVALID` | 422 | `POST /organization/ai-config/test`: the provider refused the key, or the key cannot use the requested model |
@@ -278,6 +279,12 @@ The four `TOKEN_*` codes are the only 401s a client answers with a token refresh
 
 | `code` | Status | When |
 |--------|:------:|------|
+| `VALIDATION_ERROR` | 400 | The request body, query or path failed validation; the message names the field. Also a path value that cannot be cast (a malformed UUID: "Invalid identifier or value format") |
+| `INSUFFICIENT_PERMISSIONS` | 403 | The caller lacks what the route requires. "Missing required permission: `<permission>`" names the permission (several joined by `or` / `and`) — ask an admin for a Role that carries it. "This feature requires a higher plan (`<feature>`)" means the organization's plan does not include that feature — an upgrade or add-on bundle unlocks it. Also an internal-only route called from outside |
+| `NOT_FOUND` | 404 | The resource does not exist, or is not visible to your organization (a foreign id answers the same way, so its existence is not disclosed) |
+| `CONFLICT` | 409 | The write conflicts with the resource's current state; a narrower 409 code below is used where one exists, with the specifics in `details` |
+| `PRECONDITION_FAILED` | 412 | An optimistic-concurrency write lost: the record changed since you read it (`details.expectedUpdatedAt` / `details.currentUpdatedAt`). Read it again and retry |
+| `INTERNAL_ERROR` | 500 | An unexpected failure. The message is always "Internal server error" with `details.requestId` for support; the underlying error is never echoed |
 | `MISSING_REQUIRED_FIELD` | 400 | A required field is absent from the request body |
 | `DUPLICATE_ENTRY` | 409 | The write would create a record that already exists |
 | `IDEMPOTENCY_IN_PROGRESS` | 409 | A request with the same `Idempotency-Key` is still running. Retry shortly: once it finishes, a retry gets its answer |
@@ -296,7 +303,18 @@ The four `TOKEN_*` codes are the only 401s a client answers with a token refresh
 
 ## Template codes
 
-Synth-time template errors, raised when a pipeline config or plugin spec with `{{ … }}` templates is uploaded or synthesized: `TEMPLATE_PARSE_ERROR`, `TEMPLATE_UNKNOWN_PATH`, `TEMPLATE_CYCLE`, `TEMPLATE_TYPE_MISMATCH`, `TEMPLATE_SECRETS_RESERVED`, `TEMPLATE_CONTRACT_VIOLATION`, `TEMPLATE_SIZE_EXCEEDED` and `TEMPLATE_VALIDATION_FAILED`, all 400. Each is explained in [Template Syntax → Error catalog](templates.md#error-catalog).
+Synth-time template errors, raised when a pipeline config or plugin spec with `{{ … }}` templates is uploaded or synthesized. Where each one surfaces, and the template grammar behind it, is in [Template Syntax → Error catalog](templates.md#error-catalog).
+
+| `code` | Status | When |
+|--------|:------:|------|
+| `TEMPLATE_PARSE_ERROR` | 400 | Malformed `{{ … }}`: bad syntax, a missing `}}`, an unknown filter or a stray `}}` |
+| `TEMPLATE_SIZE_EXCEEDED` | 400 | A templated field over 4 KiB, a path deeper than 5 segments, or an identifier longer than 64 characters |
+| `TEMPLATE_UNKNOWN_PATH` | 400 | A path names an unknown scope root (`{{ foo.bar }}`), or at resolution a path that is missing or empty and has no `\| default:` |
+| `TEMPLATE_CYCLE` | 400 | A self-referencing pipeline's `metadata` / `vars` fields refer to each other in a cycle |
+| `TEMPLATE_TYPE_MISMATCH` | 400 | A path resolved to an object or array where a scalar was expected, or a `\| number` / `\| bool` / `\| json` filter could not coerce the value |
+| `TEMPLATE_SECRETS_RESERVED` | 400 | A template used the reserved `secrets.*` path — declare the secret in the plugin's `secrets:` field instead |
+| `TEMPLATE_CONTRACT_VIOLATION` | 400 | Pipeline create or update: a plugin step's required `metadata` / `vars` key is missing, or a value does not match `metadataTypes` / `varsTypes`. `details.steps` lists each failing step's `missing[]` and `invalid[]` |
+| `TEMPLATE_VALIDATION_FAILED` | 400 | One or more of the above in a single document; the message lists each problem as `[field:line:col] message` |
 
 ## Anonymous submission codes
 
