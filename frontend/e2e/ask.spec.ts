@@ -9,7 +9,10 @@
  *    and the in-app citation opens the Help page with that topic expanded;
  *  - with the Platform model scheduled off, the drawer explains why and offers
  *    the help topics only: Ask answers only with the Platform model, so no
- *    provider or key — not even the organization's saved one — opens it.
+ *    provider or key — not even the organization's saved one — opens it;
+ *  - a drafted report renders as its card (no email address on it), and
+ *    Create sends exactly the catalog-built body with the provenance header,
+ *    then offers no second Create and links to the new report.
  *
  * The stream is answered by a dedicated route (registered after the stub, so
  * it wins): the shared stub answers JSON only, and the turn is Server-Sent Events.
@@ -17,6 +20,7 @@
 
 import { test, expect, type Page } from '@playwright/test';
 import { OWNER, ok, signedInPage, type Backend } from './support/backend';
+import { CREATED_REPORT_ID, RECIPIENT_EMAIL_CANARY, REPORT_REQUEST, askForReport } from './support/fixtures/ask-report';
 
 /** The turn's events: two chunks of one in-app doc, then the answer tokens. */
 const ANSWER = [
@@ -108,3 +112,36 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 800 }, { name: '
     });
   });
 }
+
+test.describe('Ask drafts a report', () => {
+  test('the report card renders, and Create sends the header and disables itself', async ({ page }) => {
+    const api = await signedInPage(page, { ...OWNER, features: ['ai_generation', 'stakeholder_reports'] });
+    const card = await askForReport(page, api);
+
+    await expect(card.getByText('Report', { exact: true })).toBeVisible();
+    await expect(card.getByText('Monthly health', { exact: true })).toBeVisible();
+    await expect(card.getByText('Selected projects: checkout, payments')).toBeVisible();
+    await expect(card.getByTestId('ask-report-section-dora')).not.toContainText('locked');
+    await expect(card.getByText(/Dana Lead/)).toBeVisible();
+    await expect(card.getByText(/Auto-send off/)).toBeVisible();
+    await expect(card.getByText(/AI summary off/)).toBeVisible();
+    await expect(card.getByTestId('ask-report-delivery')).toContainText('emailed to 2 recipients');
+    expect(await card.textContent()).not.toContain(RECIPIENT_EMAIL_CANARY);
+    expect(await card.textContent()).not.toContain('@');
+
+    const create = card.getByRole('button', { name: 'Create report' });
+    await expect(create).toBeEnabled();
+    await create.click();
+
+    const link = card.getByRole('link', { name: /open the report/i });
+    await expect(link).toHaveAttribute('href', `/dashboard/reports?tab=stakeholder&definition=${CREATED_REPORT_ID}`);
+    // Created: there is no Create left to press a second time.
+    await expect(card.getByRole('button', { name: 'Create report' })).toHaveCount(0);
+
+    const calls = api.calls('POST /api/reports/stakeholder/definitions');
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.headers['x-pb-proposed-by']).toBe('ask-agent');
+    expect(calls[0]!.json).toEqual(REPORT_REQUEST);
+    expect(api.pageErrors).toEqual([]);
+  });
+});

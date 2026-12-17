@@ -20,7 +20,7 @@
  *    does not stop someone adding `topCommitters` later — a throwing registry does.
  */
 
-import type { FeatureFlag, WeekStart } from '@pipeline-builder/api-core';
+import { REPORT_SECTION_IDS, REPORT_SECTIONS, type FeatureFlag, type ReportSectionId, type WeekStart } from '@pipeline-builder/api-core';
 import type { AnalyticsScope } from '../analytics-queries.js';
 
 /** What a section needs to run one period's query. */
@@ -164,6 +164,18 @@ function previousOf(c: SectionContext): { from: string; to: string } | undefined
   return c.previousFrom && c.previousTo ? { from: c.previousFrom, to: c.previousTo } : undefined;
 }
 
+/** The bucketing every advanced-security section reads with. */
+function securityBucketOf(c: SectionContext): { interval: string; tz: string; weekStart: WeekStart } {
+  return { interval: 'week', tz: c.tz, weekStart: c.weekStart };
+}
+
+/**
+ * The compute half of a section. Its title and its feature gate are the CATALOG's
+ * (api-core `REPORT_SECTIONS`), so the report, the Reports page and Ask name and
+ * gate a section the same way.
+ */
+type SectionCompute = Pick<SectionSpec, 'comparable' | 'run' | 'headline'>;
+
 const REGISTRY = new Map<string, SectionSpec>();
 
 /** Register a section. Throws on a duplicate id or a per-person one. */
@@ -189,277 +201,219 @@ export function sectionIds(): string[] {
   return [...REGISTRY.keys()];
 }
 
-// ── Delivery ────────────────────────────────────────────────────────────────
-
-registerReportSection({
-  id: 'execution_count',
-  title: 'Pipeline runs',
-  comparable: true,
-  run: (s, c) => s.getExecutionCount(c.orgId, c.orgIds, { from: c.from, to: closedTo(c) }),
-});
-
-registerReportSection({
-  id: 'success_rate',
-  title: 'Success rate',
-  comparable: true,
-  run: (s, c) => s.getSuccessRate(c.orgId, 'week', c.from, closedTo(c), c.orgIds, { tz: c.tz, weekStart: c.weekStart }),
-});
-
-registerReportSection({
-  id: 'duration',
-  title: 'Run duration',
-  comparable: true,
-  run: (s, c) => s.getAverageDuration(c.orgId, c.from, closedTo(c), c.orgIds),
-});
-
-// ── What is blocking us ─────────────────────────────────────────────────────
-
-registerReportSection({
-  id: 'stage_failures',
-  title: 'Top failing stages',
-  // A list, not a number: "change" on a top-N list is meaningless.
-  comparable: false,
-  run: (s, c) => s.getStageFailures(c.orgId, c.from, closedTo(c), c.orgIds),
-});
-
-registerReportSection({
-  id: 'stage_bottlenecks',
-  title: 'Slowest stages',
-  comparable: false,
-  run: (s, c) => s.getStageBottlenecks(c.orgId, c.from, closedTo(c), c.orgIds),
-});
-
-registerReportSection({
-  id: 'action_failures',
-  title: 'Top failing steps',
-  comparable: false,
-  run: (s, c) => s.getActionFailures(c.orgId, c.from, closedTo(c), c.orgIds),
-});
-
-registerReportSection({
-  id: 'errors',
-  title: 'Recent failures',
-  comparable: false,
-  // Capped: a manager reads the top few, and the snapshot is stored forever.
-  run: (s, c) => s.getErrors(c.orgId, c.from, closedTo(c), 10, c.orgIds),
-});
-
-// ── Plugin / supply-chain posture ───────────────────────────────────────────
-
-registerReportSection({
-  id: 'plugin_summary',
-  title: 'Plugins in use',
-  comparable: true,
-  run: (s, c) => s.getPluginSummary(c.orgId),
-});
-
-registerReportSection({
-  id: 'plugin_distribution',
-  title: 'Plugin mix',
-  comparable: false,
-  run: (s, c) => s.getPluginDistribution(c.orgId),
-});
-
-registerReportSection({
-  id: 'plugin_versions',
-  title: 'Outdated plugins',
-  comparable: true,
-  run: (s, c) => s.getPluginVersions(c.orgId),
-});
-
-// ── Build health ────────────────────────────────────────────────────────────
-
-registerReportSection({
-  id: 'build_success_rate',
-  title: 'Plugin build success',
-  comparable: true,
-  run: (s, c) => s.getBuildSuccessRate(c.orgId, 'week', c.from, closedTo(c), c.orgIds, { tz: c.tz, weekStart: c.weekStart }),
-});
-
-registerReportSection({
-  id: 'build_duration',
-  title: 'Plugin build duration',
-  comparable: true,
-  run: (s, c) => s.getBuildDuration(c.orgId, c.from, closedTo(c), c.orgIds),
-});
-
-registerReportSection({
-  id: 'build_failures',
-  title: 'Plugin build failures',
-  comparable: false,
-  run: (s, c) => s.getBuildFailures(c.orgId, c.from, closedTo(c), 10, c.orgIds),
-});
-
-// ── Deploy / DORA (paid) ────────────────────────────────────────────────────
-// These need `advanced_reporting`. Without it the composer renders a locked
-// section and the rest of the report still delivers.
-
-registerReportSection({
-  id: 'dora',
-  title: 'Delivery metrics (DORA)',
-  requiresFeature: 'advanced_reporting',
-  comparable: true,
-  run: (s, c) => s.getDoraMetrics(c.orgId, c.from, closedTo(c), c.orgIds),
-});
-
-registerReportSection({
-  id: 'dora_trend',
-  title: 'Delivery trend',
-  requiresFeature: 'advanced_reporting',
-  comparable: false,
-  run: (s, c) => s.getDoraTrend(c.orgId, 'week', c.from, closedTo(c), c.orgIds, { tz: c.tz, weekStart: c.weekStart }),
-});
-
-registerReportSection({
-  id: 'environments',
-  title: 'Deploy environments',
-  // Same gate as the dashboard's `/execution/environments` route: a report must
-  // not hand an org the data the dashboard withholds.
-  requiresFeature: 'advanced_reporting',
-  comparable: false,
-  run: (s, c) => s.getReportEnvironments(c.orgId, c.from, closedTo(c), c.orgIds),
-});
-
-// ── The analytics sections ──────────────────────────────────────────────────
-// Each reads a pre-aggregated table rather than raw events, and each answers a
-// question the on-demand dashboards do not: not "how are we doing" but "what
-// should somebody do about it".
-
-registerReportSection({
-  id: 'pipeline_breakdown',
-  title: 'Pipelines needing the most attention',
-  comparable: false,
-  run: (s, c) => s.getPipelineBreakdown(scopeOf(c), 10),
-});
-
 /**
- * The section that DECIDES rather than describes. Its findings carry the number
- * behind them, because a flag without evidence is an opinion the reader has to take
- * on trust — and the first time one is wrong the section stops being read.
+ * Every catalog section's compute, keyed by its id. `satisfies` makes the catalog
+ * the key space: a section in the catalog with no compute here, or compute here
+ * for an id the catalog does not list, fails to COMPILE.
  */
-registerReportSection({
-  id: 'needs_attention',
-  title: 'Needs attention',
-  comparable: false,
-  run: (s, c) => (s.getNeedsAttention
-    ? s.getNeedsAttention(scopeOf(c), previousOf(c))
-    : Promise.resolve({ items: [], unavailable: 'needs-attention evaluation is not wired in this context' })),
-});
+const SECTION_COMPUTE = {
+  // ── Delivery ────────────────────────────────────────────────────────────────
 
-registerReportSection({
-  id: 'failure_analysis',
-  title: 'What is breaking',
-  comparable: false,
-  run: (s, c) => s.getFailureAnalysis(scopeOf(c), previousOf(c)),
-});
-
-registerReportSection({
-  id: 'stage_performance',
-  title: 'Slowest stages',
-  comparable: false,
-  // The worst pipeline from the breakdown is the one worth drilling into; a
-  // section that asked for a pipeline id would have nothing to put in it on a
-  // scheduled run, where there is no user to pick one.
-  run: async (s, c) => {
-    const breakdown = await s.getPipelineBreakdown(scopeOf(c), 1) as Array<{ pipelineId?: string }>;
-    const worst = breakdown[0]?.pipelineId;
-    if (!worst) return { stages: [], pipelineId: null };
-    return { pipelineId: worst, stages: await s.getStagePerformance(scopeOf(c), worst, previousOf(c)) };
+  execution_count: {
+    comparable: true,
+    run: (s, c) => s.getExecutionCount(c.orgId, c.orgIds, { from: c.from, to: closedTo(c) }),
   },
-});
 
-registerReportSection({
-  id: 'promotion',
-  title: 'What reached production, and what did not',
-  // The promotion view is served by the insights route, which is gated on
-  // `advanced_reporting`; the section follows it (as the DORA sections do).
-  requiresFeature: 'advanced_reporting',
-  comparable: false,
-  run: (s, c) => s.getPromotionView(scopeOf(c)),
-});
+  success_rate: {
+    comparable: true,
+    run: (s, c) => s.getSuccessRate(c.orgId, 'week', c.from, closedTo(c), c.orgIds, { tz: c.tz, weekStart: c.weekStart }),
+  },
 
-registerReportSection({
-  id: 'resource_consumption',
-  title: 'Where the build time went',
-  comparable: false,
-  run: (s, c) => s.getResourceConsumption(scopeOf(c), 20),
-});
+  duration: {
+    comparable: true,
+    run: (s, c) => s.getAverageDuration(c.orgId, c.from, closedTo(c), c.orgIds),
+  },
 
-registerReportSection({
-  id: 'outdated_plugins',
-  title: 'Plugins behind their latest version',
-  comparable: false,
-  run: (s, c) => s.getOutdatedPlugins(scopeOf(c), 50),
-});
+  // ── What is blocking us ─────────────────────────────────────────────────────
 
-registerReportSection({
-  id: 'plugin_vulnerabilities',
-  title: 'Plugin vulnerabilities',
-  comparable: false,
-  run: (s, c) => s.getPluginVulnerabilities(scopeOf(c), 50),
-});
+  stage_failures: {
+    // A list, not a number: "change" on a top-N list is meaningless.
+    comparable: false,
+    run: (s, c) => s.getStageFailures(c.orgId, c.from, closedTo(c), c.orgIds),
+  },
 
-registerReportSection({
-  id: 'adoption',
-  title: 'Adoption and coverage',
-  comparable: false,
-  run: (s, c) => s.getAdoption(scopeOf(c)),
-});
+  stage_bottlenecks: {
+    comparable: false,
+    run: (s, c) => s.getStageBottlenecks(c.orgId, c.from, closedTo(c), c.orgIds),
+  },
 
-/**
- * Compliance and access posture, read from the compliance and platform services
- * over a service-to-service call.
- *
- * DEGRADES rather than failing the run: if compliance is unreachable the section
- * says "unavailable" and the rest of the report still reaches the lead. A weekly
- * report that did not arrive because one optional panel's upstream was down is a
- * support ticket; a panel that says it could not be computed is information.
- */
-registerReportSection({
-  id: 'compliance_posture',
-  title: 'Compliance and access posture',
-  comparable: false,
-  run: (s, c) => (s.getCompliancePosture
-    ? s.getCompliancePosture(scopeOf(c))
-    : Promise.resolve({ unavailable: 'compliance posture is not available in this context' })),
-});
+  action_failures: {
+    comparable: false,
+    run: (s, c) => s.getActionFailures(c.orgId, c.from, closedTo(c), c.orgIds),
+  },
 
-// ── Advanced security (paid) ────────────────────────────────────────────────
-// `advanced_reporting`, like the DORA sections: locked without it, and the rest
-// of the report still delivers. Selectable in a definition's section list; the
-// templates are a fixed code list and are left as they are. Each section calls the
-// exact function its dashboard panel's route calls, bucketed by the report's own
-// timezone and week start, so the report and the dashboard agree.
+  errors: {
+    comparable: false,
+    // Capped: a manager reads the top few, and the snapshot is stored forever.
+    run: (s, c) => s.getErrors(c.orgId, c.from, closedTo(c), 10, c.orgIds),
+  },
 
-/** The bucketing every advanced-security section reads with. */
-function securityBucketOf(c: SectionContext): { interval: string; tz: string; weekStart: WeekStart } {
-  return { interval: 'week', tz: c.tz, weekStart: c.weekStart };
+  // ── Plugin / supply-chain posture ───────────────────────────────────────────
+
+  plugin_summary: {
+    comparable: true,
+    run: (s, c) => s.getPluginSummary(c.orgId),
+  },
+
+  plugin_distribution: {
+    comparable: false,
+    run: (s, c) => s.getPluginDistribution(c.orgId),
+  },
+
+  plugin_versions: {
+    comparable: true,
+    run: (s, c) => s.getPluginVersions(c.orgId),
+  },
+
+  // ── Build health ────────────────────────────────────────────────────────────
+
+  build_success_rate: {
+    comparable: true,
+    run: (s, c) => s.getBuildSuccessRate(c.orgId, 'week', c.from, closedTo(c), c.orgIds, { tz: c.tz, weekStart: c.weekStart }),
+  },
+
+  build_duration: {
+    comparable: true,
+    run: (s, c) => s.getBuildDuration(c.orgId, c.from, closedTo(c), c.orgIds),
+  },
+
+  build_failures: {
+    comparable: false,
+    run: (s, c) => s.getBuildFailures(c.orgId, c.from, closedTo(c), 10, c.orgIds),
+  },
+
+  // ── Deploy / DORA (paid) ────────────────────────────────────────────────────
+  // The catalog gates these on `advanced_reporting`. Without it the composer
+  // renders a locked section and the rest of the report still delivers.
+
+  dora: {
+    comparable: true,
+    run: (s, c) => s.getDoraMetrics(c.orgId, c.from, closedTo(c), c.orgIds),
+  },
+
+  dora_trend: {
+    comparable: false,
+    run: (s, c) => s.getDoraTrend(c.orgId, 'week', c.from, closedTo(c), c.orgIds, { tz: c.tz, weekStart: c.weekStart }),
+  },
+
+  environments: {
+    // Gated in the catalog like the dashboard's `/execution/environments` route: a
+    // report must not hand an org the data the dashboard withholds.
+    comparable: false,
+    run: (s, c) => s.getReportEnvironments(c.orgId, c.from, closedTo(c), c.orgIds),
+  },
+
+  // ── The analytics sections ──────────────────────────────────────────────────
+  // Each reads a pre-aggregated table rather than raw events, and each answers a
+  // question the on-demand dashboards do not: not "how are we doing" but "what
+  // should somebody do about it".
+
+  pipeline_breakdown: {
+    comparable: false,
+    run: (s, c) => s.getPipelineBreakdown(scopeOf(c), 10),
+  },
+
+  /**
+   * The section that DECIDES rather than describes. Its findings carry the number
+   * behind them, because a flag without evidence is an opinion the reader has to take
+   * on trust — and the first time one is wrong the section stops being read.
+   */
+  needs_attention: {
+    comparable: false,
+    run: (s, c) => (s.getNeedsAttention
+      ? s.getNeedsAttention(scopeOf(c), previousOf(c))
+      : Promise.resolve({ items: [], unavailable: 'needs-attention evaluation is not wired in this context' })),
+  },
+
+  failure_analysis: {
+    comparable: false,
+    run: (s, c) => s.getFailureAnalysis(scopeOf(c), previousOf(c)),
+  },
+
+  stage_performance: {
+    comparable: false,
+    // The worst pipeline from the breakdown is the one worth drilling into; a
+    // section that asked for a pipeline id would have nothing to put in it on a
+    // scheduled run, where there is no user to pick one.
+    run: async (s, c) => {
+      const breakdown = await s.getPipelineBreakdown(scopeOf(c), 1) as Array<{ pipelineId?: string }>;
+      const worst = breakdown[0]?.pipelineId;
+      if (!worst) return { stages: [], pipelineId: null };
+      return { pipelineId: worst, stages: await s.getStagePerformance(scopeOf(c), worst, previousOf(c)) };
+    },
+  },
+
+  promotion: {
+    // Gated in the catalog like the insights route that serves the promotion view.
+    comparable: false,
+    run: (s, c) => s.getPromotionView(scopeOf(c)),
+  },
+
+  resource_consumption: {
+    comparable: false,
+    run: (s, c) => s.getResourceConsumption(scopeOf(c), 20),
+  },
+
+  outdated_plugins: {
+    comparable: false,
+    run: (s, c) => s.getOutdatedPlugins(scopeOf(c), 50),
+  },
+
+  plugin_vulnerabilities: {
+    comparable: false,
+    run: (s, c) => s.getPluginVulnerabilities(scopeOf(c), 50),
+  },
+
+  adoption: {
+    comparable: false,
+    run: (s, c) => s.getAdoption(scopeOf(c)),
+  },
+
+  /**
+   * Compliance and access posture, read from the compliance and platform services
+   * over a service-to-service call.
+   *
+   * DEGRADES rather than failing the run: if compliance is unreachable the section
+   * says "unavailable" and the rest of the report still reaches the lead. A weekly
+   * report that did not arrive because one optional panel's upstream was down is a
+   * support ticket; a panel that says it could not be computed is information.
+   */
+  compliance_posture: {
+    comparable: false,
+    run: (s, c) => (s.getCompliancePosture
+      ? s.getCompliancePosture(scopeOf(c))
+      : Promise.resolve({ unavailable: 'compliance posture is not available in this context' })),
+  },
+
+  // ── Advanced security (paid) ────────────────────────────────────────────────
+  // Gated in the catalog like the DORA sections, and in no template: a definition
+  // selects them. Each calls the exact function its dashboard panel's route calls,
+  // bucketed by the report's own timezone and week start, so the two agree.
+
+  vulnerability_exposure: {
+    comparable: false,
+    run: async (s, c) => (s.getVulnerabilityExposure
+      ? s.getVulnerabilityExposure(scopeOf(c), securityBucketOf(c))
+      : (await import('../security.js')).getVulnerabilityExposure(scopeOf(c), securityBucketOf(c))),
+    headline: (v) => {
+      const critical = (v as { open?: { critical?: unknown } } | null)?.open?.critical;
+      return typeof critical === 'number' ? { label: 'Open critical findings', value: critical } : null;
+    },
+  },
+
+  compliance_trend: {
+    comparable: false,
+    run: async (s, c) => (s.getComplianceTrend
+      ? s.getComplianceTrend(scopeOf(c), securityBucketOf(c))
+      : (await import('../compliance-trend.js')).getComplianceTrend(scopeOf(c), securityBucketOf(c))),
+    headline: (v) => {
+      const block = (v as { totals?: { block?: unknown } } | null)?.totals?.block;
+      return typeof block === 'number' ? { label: 'Blocked checks', value: block } : null;
+    },
+  },
+} satisfies Record<ReportSectionId, SectionCompute>;
+
+for (const id of REPORT_SECTION_IDS) {
+  const { label, requiresFeature } = REPORT_SECTIONS[id];
+  registerReportSection({ id, title: label, ...(requiresFeature ? { requiresFeature } : {}), ...SECTION_COMPUTE[id] });
 }
-
-registerReportSection({
-  id: 'vulnerability_exposure',
-  title: 'Vulnerability exposure and time to fix',
-  requiresFeature: 'advanced_reporting',
-  comparable: false,
-  run: async (s, c) => (s.getVulnerabilityExposure
-    ? s.getVulnerabilityExposure(scopeOf(c), securityBucketOf(c))
-    : (await import('../security.js')).getVulnerabilityExposure(scopeOf(c), securityBucketOf(c))),
-  headline: (v) => {
-    const critical = (v as { open?: { critical?: unknown } } | null)?.open?.critical;
-    return typeof critical === 'number' ? { label: 'Open critical findings', value: critical } : null;
-  },
-});
-
-registerReportSection({
-  id: 'compliance_trend',
-  title: 'Compliance trend',
-  requiresFeature: 'advanced_reporting',
-  comparable: false,
-  run: async (s, c) => (s.getComplianceTrend
-    ? s.getComplianceTrend(scopeOf(c), securityBucketOf(c))
-    : (await import('../compliance-trend.js')).getComplianceTrend(scopeOf(c), securityBucketOf(c))),
-  headline: (v) => {
-    const block = (v as { totals?: { block?: unknown } } | null)?.totals?.block;
-    return typeof block === 'number' ? { label: 'Blocked checks', value: block } : null;
-  },
-});

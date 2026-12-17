@@ -54,6 +54,7 @@ Nothing here is configured — this page is a lookup surface. The maintenance ru
 - **API reference (REST endpoints)** — [API Reference](api-reference.md#endpoints)
 - **Architecture / system diagram / data flow** — [Architecture Flow](architecture-flow.md#system-architecture), [Service topology](service-mesh.md#architecture)
 - **Artifact passing between steps** — [CDK: Artifact Passing](cdk-usage.md#artifact-passing-between-steps), [Artifact & Registry Plugins](plugins/artifact.md)
+- **Ask and stakeholder reports (draft a new report, find a report or run, links to a report and a run)** — [Stakeholder Reports: Ask can draft a report](stakeholder-reports.md#ask-can-draft-a-report), [Ask can find a report for you](stakeholder-reports.md#ask-can-find-a-report-for-you), [AI Generation: Ask can draft a stakeholder report](ai-generation.md#ask-can-draft-a-stakeholder-report)
 - **Audit events / audit log / tamper-evidence** — [Audit Events](audit-events.md), [Integrity](audit-events.md#integrity--tamper-evidence), [Action catalog](audit-events.md#action-catalog)
 - **Application logs / log search / log download** — [Logs](observability-logs.md), [Search syntax](observability-logs.md#searching), [Downloading](observability-logs.md#downloading), [Masking](observability-logs.md#what-gets-masked)
 - **Authentication (login, JWT, OAuth)** — [Authentication & SSO](authentication.md), [Env vars: Authentication](environment-variables.md#authentication)

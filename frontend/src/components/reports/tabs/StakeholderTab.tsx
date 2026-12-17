@@ -1,7 +1,9 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { REPORT_CADENCE_LABELS, WEEK_START_LABELS } from '@pipeline-builder/api-core/report-catalog';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useRouter } from 'next/router';
 import { CalendarClock, FileText, Pause, Play, RefreshCw, Trash2, UserCog } from 'lucide-react';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
@@ -15,6 +17,9 @@ import { useFetch } from '@/hooks/useFetch';
 import { useFormState } from '@/hooks/useFormState';
 import { useUrlTab } from '@/hooks/useUrlTab';
 import api from '@/lib/api';
+import { invalidate, queryTags } from '@/lib/api-cache';
+import { ApiError } from '@/lib/api/errors';
+import { REPORT_DEFINITION_PARAM, REPORT_RUN_PARAM, reportIdParam } from '@/lib/report-links';
 import type {
   ReportDefinition,
   ReportPolicy,
@@ -83,8 +88,35 @@ export function StakeholderTab({
   // reach" are both things one person sends another, and a tab that only exists in
   // component state cannot be pointed at.
   const [inner, setInner] = useUrlTab<InnerTab>('panel', INNER_TAB_IDS, 'reports');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [selectedId, setSelectedIdState] = useState<string | null>(null);
+  const [selectedRunId, setSelectedRunIdState] = useState<string | null>(null);
+
+  // `?definition=` and `&run=` (lib/report-links): a report and a run are things one
+  // person sends another ("open the March run, the PDF is there"), and Ask links to
+  // them. Read on load and on every URL move (Back/Forward); UUIDs only, so anything
+  // else in the URL is ignored rather than fetched.
+  const router = useRouter();
+  const urlDefinition = router.isReady ? reportIdParam(router.query[REPORT_DEFINITION_PARAM]) : null;
+  const urlRun = urlDefinition ? reportIdParam(router.query[REPORT_RUN_PARAM]) : null;
+  useEffect(() => {
+    if (!router.isReady) return;
+    setSelectedIdState(urlDefinition);
+    setSelectedRunIdState(urlRun);
+  }, [router.isReady, urlDefinition, urlRun]);
+
+  /** Select a report and/or run, and write the selection to the URL so it can be linked. */
+  const selectInUrl = useCallback((definitionId: string | null, runId: string | null) => {
+    setSelectedIdState(definitionId);
+    setSelectedRunIdState(runId);
+    const query: Record<string, string | string[] | undefined> = { ...router.query };
+    delete query[REPORT_DEFINITION_PARAM];
+    delete query[REPORT_RUN_PARAM];
+    if (definitionId) query[REPORT_DEFINITION_PARAM] = definitionId;
+    if (definitionId && runId) query[REPORT_RUN_PARAM] = runId;
+    void router.push({ query }, undefined, { shallow: true });
+  }, [router]);
+  const setSelectedId = useCallback((id: string | null) => selectInUrl(id, null), [selectInUrl]);
+  const setSelectedRunId = useCallback((id: string | null) => selectInUrl(selectedId, id), [selectInUrl, selectedId]);
   const [editing, setEditing] = useState<ReportDefinition | null>(null);
   /** The definition whose ownership is being handed over, if any. */
   const [transferring, setTransferring] = useState<ReportDefinition | null>(null);
@@ -100,7 +132,8 @@ export function StakeholderTab({
       throw new Error('Could not load your reports');
     },
     [enabled],
-    { enabled },
+    // Re-read on every definition write: this tab's own and the Ask card's Create.
+    { enabled, tags: [queryTags.reportDefinitions] },
   );
   const recipients = useFetch<ReportRecipient[]>(
     async (signal) => {
@@ -154,21 +187,28 @@ export function StakeholderTab({
     () => (definitions.data ?? []).find((d) => d.id === selectedId) ?? null,
     [definitions.data, selectedId],
   );
+  // A linked report that is not in this org's list (deleted, mistyped, another
+  // org's): the list stays, with a notice — never an error page, and nothing is
+  // fetched for it.
+  const definitionMissing = !!selectedId && !!definitions.data && !selected;
+  const openDefinitionId = selected ? selected.id : null;
 
   // The selected definition's run history. `useFetch` returns null from the
   // first render after `selectedId` changes, so switching reports never shows
   // (or lets you open) the previous one's runs.
   const runs = useFetch<ReportRun[]>(
     async (signal) => {
-      if (!selectedId) return [];
-      const res = await api.listReportRuns(selectedId, { signal });
+      if (!openDefinitionId) return [];
+      const res = await api.listReportRuns(openDefinitionId, { signal });
       if (res.success && res.data) return res.data.runs;
       throw new Error('Could not load the run history');
     },
-    [selectedId, enabled],
-    { enabled: enabled && !!selectedId },
+    [openDefinitionId, enabled],
+    { enabled: enabled && !!openDefinitionId },
   );
 
+  // Read only once its report is in the list: a run linked under a missing report
+  // is never fetched.
   const run = useFetch<ReportRun | null>(
     async (signal) => {
       if (!selectedRunId) return null;
@@ -177,8 +217,15 @@ export function StakeholderTab({
       throw new Error('Could not load the report');
     },
     [selectedRunId, enabled],
-    { enabled: enabled && !!selectedRunId },
+    { enabled: enabled && !!selectedRunId && !!openDefinitionId },
   );
+  // A run that does not exist for this org (404), or that belongs to a different
+  // report than the one open, is "not found" — the same notice, not an error.
+  const runNotFound = !!selectedRunId && !!openDefinitionId && (
+    (run.error instanceof ApiError && run.error.statusCode === 404)
+    || (!!run.data && run.data.definitionId !== openDefinitionId)
+  );
+  const shownRun = runNotFound ? null : run.data;
 
   const generate = async (definitionId: string, regenerate = false) => {
     await action.run(
@@ -189,7 +236,8 @@ export function StakeholderTab({
       },
       {
         onSuccess: (created) => {
-          setSelectedRunId(created.id);
+          // Opens the new run under the report it was generated for.
+          selectInUrl(definitionId, created.id);
           void runs.refetch();
         },
       },
@@ -199,7 +247,7 @@ export function StakeholderTab({
   const setActive = async (definition: ReportDefinition, isActive: boolean) => {
     await action.run(
       async () => { await api.updateReportDefinition(definition.id, { isActive }); },
-      { onSuccess: () => { void definitions.refetch(); } },
+      { onSuccess: () => { invalidate.reportDefinitions(); } },
     );
   };
 
@@ -211,10 +259,10 @@ export function StakeholderTab({
       async () => { await api.deleteReportDefinition(definition.id); },
       {
         onSuccess: () => {
-          if (selectedId === definition.id) { setSelectedId(null); setSelectedRunId(null); }
+          if (selectedId === definition.id) setSelectedId(null);
           // Its edit form, if open, would now save onto a report that no longer exists.
           setEditing((cur) => (cur?.id === definition.id ? null : cur));
-          void definitions.refetch();
+          invalidate.reportDefinitions();
         },
       },
     );
@@ -255,6 +303,13 @@ export function StakeholderTab({
         ariaLabel="Stakeholder reports"
       />
       <ErrorAlert message={errorMessage} onDismiss={action.reset} onRetry={refetch} />
+      {(definitionMissing || runNotFound) && (
+        <p role="status" className="text-sm text-warning-strong" data-testid="report-not-found">
+          {definitionMissing
+            ? 'That report wasn’t found. It may have been deleted, or the link may be for another organization.'
+            : 'That run wasn’t found for this report. It may have been replaced by a newer version, or the link may be wrong.'}
+        </p>
+      )}
 
       <div {...tabPanelProps('stakeholder', inner)}>
         {inner === 'reports' && (
@@ -273,13 +328,14 @@ export function StakeholderTab({
                 recipients={recipients.data ?? []}
                 orgDefaults={{ timezone: policy.data?.defaultTimezone, weekStart: policy.data?.defaultWeekStart }}
                 canRollup={canRollup}
+                canPublish={canShare}
                 emailAvailable={delivery.data ?? true}
                 readOnly={readOnly}
                 onSaved={(saved) => {
                   setDraftingNew(false);
                   setEditing(null);
                   setSelectedId(saved.id);
-                  void definitions.refetch();
+                  invalidate.reportDefinitions();
                 }}
                 onCancel={() => { setDraftingNew(false); setEditing(null); }}
               />
@@ -302,16 +358,13 @@ export function StakeholderTab({
                     <button
                       type="button"
                       className="text-left font-medium text-fg hover:underline"
-                      onClick={() => {
-                        setSelectedId(definition.id === selectedId ? null : definition.id);
-                        setSelectedRunId(null);
-                      }}
+                      onClick={() => setSelectedId(definition.id === selectedId ? null : definition.id)}
                     >
                       {definition.name}
                     </button>
                     <p className="text-xs text-fg-muted">
-                      {definition.cadence} · {definition.timezone}
-                      {definition.cadence === 'weekly' && ` · weeks start ${definition.weekStart}`}
+                      {REPORT_CADENCE_LABELS[definition.cadence]} · {definition.timezone}
+                      {definition.cadence === 'weekly' && ` · weeks start ${WEEK_START_LABELS[definition.weekStart]}`}
                       {' · '}
                       {definition.recipients.length} {definition.recipients.length === 1 ? 'recipient' : 'recipients'}
                       {definition.autoSend && ' · publishes automatically'}
@@ -415,13 +468,13 @@ export function StakeholderTab({
 
             {/* Keyed by run: the review holds per-run state (the notes draft, the
                 share-link panel's one-time token), none of which may carry over. */}
-            {selectedRunId && !run.loading && run.error && (
+            {selectedRunId && !run.loading && run.error && !runNotFound && (
               <ErrorAlert message={run.error.message} onRetry={() => { void run.refetch(); }} />
             )}
-            {run.data && (
+            {shownRun && (
               <ReportReview
-                key={run.data.id}
-                run={run.data}
+                key={shownRun.id}
+                run={shownRun}
                 canAuthor={canAuthor}
                 canShare={canShare}
                 externalSharing={policy.data?.externalSharing ?? false}
@@ -461,7 +514,7 @@ export function StakeholderTab({
           orgId={orgId}
           readOnly={readOnly}
           onClose={() => setTransferring(null)}
-          onTransferred={() => { void definitions.refetch(); }}
+          onTransferred={() => { invalidate.reportDefinitions(); }}
         />
       )}
 

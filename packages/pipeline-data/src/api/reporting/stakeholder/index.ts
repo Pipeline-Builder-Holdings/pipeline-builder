@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The stakeholder-report engine: period resolution, the section registry, the
- * templates, and the composer that turns them into a frozen snapshot.
+ * The stakeholder-report engine: period resolution, the section registry (keyed by
+ * api-core's report catalog, which also holds the templates), and the composer that
+ * turns them into a frozen snapshot.
  *
  * Enumerated rather than `export *` so the module's internals (the civil-date
  * helpers, the headline heuristics) stay private — the same discipline
@@ -31,15 +32,8 @@ export {
 } from './sections.js';
 
 export {
-  REPORT_TEMPLATE_SPECS,
-  getReportTemplate,
-  type ReportTemplateSpec,
-} from './templates.js';
-
-export {
   composeSnapshot,
   LOW_SAMPLE_THRESHOLD,
-  REPORT_FEATURE_SUBSTITUTES,
   type ReportSnapshot,
   type ComposedSection,
   type DataQualityNote,
@@ -59,8 +53,6 @@ export {
   stakeholderReportStore,
   hashReportToken,
   mintReportToken,
-  DEFAULT_SHARE_LINK_TTL_DAYS,
-  MAX_SHARE_LINK_TTL_DAYS,
   MAX_REPORT_BOUNCES,
   RECIPIENT_VERIFICATION_TTL_MS,
   type CreateDefinitionInput,

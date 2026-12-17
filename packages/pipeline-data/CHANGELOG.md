@@ -5,6 +5,10 @@ breaking changes in the public surface only.
 
 ## 5.0.0 (unreleased)
 
+### BREAKING CHANGES — the report vocabularies moved to api-core's report catalog.
+
+`REPORT_CADENCES`, `REPORT_TEMPLATES` (now `REPORT_TEMPLATE_IDS`), `REPORT_RUN_STATUSES`, `REPORT_PAUSE_REASONS`, `REPORT_SCOPE_KINDS` and their types (`ReportTemplate` is now `ReportTemplateId`), `getReportTemplate`, `ReportTemplateSpec`, `DEFAULT_SHARE_LINK_TTL_DAYS` and `MAX_SHARE_LINK_TTL_DAYS` (now `REPORT_SHARE_LINK_TTL_DAYS`) are no longer exported; import them from `@pipeline-builder/api-core`. `getReportSection`, `SectionSpec` and `SectionContext` are no longer exported from `.` (no workspace consumer).
+
 ### BREAKING CHANGES — `withViewerContext` takes the viewer only from the request.
 
 `withViewerContext(filter)` now THROWS when the filter carries `viewerUserId` or `viewerIsSuperAdmin` (an explicitly-`undefined` field counts as absent). Previously a value on the filter won over the request's `TenantContext`, so a filter could name another user as the viewer (reading rows addressed to them) or set the super-admin flag (lifting the template `private` rung). The viewer is now always `TenantContext.userId` / `isSuperAdmin`. No workspace caller needed a different viewer; the one that set it (message's inbox route, to the same value the context carries) no longer does.

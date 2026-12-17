@@ -7,6 +7,7 @@
 
 import type { Criticality, EntityLink, Lifecycle, OwnerType, TemplateInput, Visibility } from '@pipeline-builder/api-core';
 import type { DoraLevel } from '@pipeline-builder/api-core/wire-vocabulary';
+import type { WeekStart } from '@pipeline-builder/api-core/report-catalog';
 import type { PipelineRemediationElection } from '@pipeline-builder/api-core/plugin-scan';
 
 /**
@@ -216,7 +217,7 @@ export interface ScorecardHistoryQuery {
   interval?: 'week' | 'month';
   periods?: number;
   tz?: string;
-  weekStart?: 'monday' | 'sunday';
+  weekStart?: WeekStart;
 }
 
 /** One grade-history window (`[from, to)`), as the server computed it. */
@@ -244,7 +245,7 @@ export interface PipelineScorecardHistory {
   pipelineId: string;
   interval: 'week' | 'month';
   tz: string;
-  weekStart: 'monday' | 'sunday';
+  weekStart: WeekStart;
   /** Oldest first. */
   points: ScorecardHistoryPoint[];
   computedAt: string;
@@ -255,7 +256,7 @@ export interface OrgScorecardHistory {
   orgId: string;
   interval: 'week' | 'month';
   tz: string;
-  weekStart: 'monday' | 'sunday';
+  weekStart: WeekStart;
   windows: Array<ScorecardHistoryWindow & { averageScore: number | null; grade: PipelineScorecard['grade']; scored: number }>;
   pipelines: Array<{ pipelineId: string; name?: string; points: ScorecardHistoryPoint[] }>;
   pagination: ScorecardRollupPagination;

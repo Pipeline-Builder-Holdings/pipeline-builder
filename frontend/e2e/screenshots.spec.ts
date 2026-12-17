@@ -31,6 +31,7 @@ import { stubBilling } from './support/fixtures/billing';
 import { stubStorageCleanup } from './support/fixtures/storage';
 import { stubCascade, stubOrganizations } from './support/fixtures/admin';
 import { settle } from './support/pages';
+import { askForReport } from './support/fixtures/ask-report';
 
 test.skip(process.platform !== 'linux', 'Screenshot baselines are Linux renders: run them in the Playwright Docker image (e2e/README.md).');
 
@@ -105,6 +106,12 @@ for (const scheme of ['light', 'dark'] as const) {
         await shoot(page, `${shot.name}-${scheme}`);
       });
     }
+    // The Ask report card on its own: a drafted report, before Create.
+    test('ask-report-card', async ({ page }) => {
+      const api = await frozen(page, { ...OWNER, features: ['ai_generation', 'stakeholder_reports'] });
+      const card = await askForReport(page, api);
+      await expect(card).toHaveScreenshot(`ask-report-card-${scheme}.png`, { mask: [page.locator('time')] });
+    });
     test.describe('mobile', () => {
       test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
       for (const shot of PAGES.filter((s) => MOBILE.has(s.name))) {

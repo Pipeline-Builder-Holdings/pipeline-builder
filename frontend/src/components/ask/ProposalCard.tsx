@@ -24,6 +24,8 @@ interface ProposalCardProps {
   onDismiss: () => void;
   /** Close the drawer (following the created entity's link navigates away). */
   onClose: () => void;
+  /** After a create: the new entity's own page (a report's deep link), in place of the kind's page. */
+  createdHref?: string;
 }
 
 /** The keys left out for want of a readable current value, each with why when the tool said (`key (needs compliance:read)`). */
@@ -39,12 +41,19 @@ function unreadableList(p: Proposal): string {
  * org's policy notes, what the tool left out, the diff or spec, and the
  * Apply / Dismiss actions with the commit state.
  */
-export function ProposalCard({ proposal, status, error, commitAllowed, isReadOnly, onCommit, onDismiss, onClose }: ProposalCardProps) {
+export function ProposalCard({ proposal, status, error, commitAllowed, isReadOnly, onCommit, onDismiss, onClose, createdHref }: ProposalCardProps) {
   const meta = PROPOSAL_META[proposal.kind];
   if (!meta) return null; // ignore an unrecognized proposal kind rather than crash
   const Icon = meta.icon;
   const ready = proposalReady(proposal);
   const diffKind = isDiffProposal(proposal);
+  const report = proposal.kind === 'report';
+  // A report draft is short and every line of it is a decision (who receives it,
+  // what never turns on), so it is open like a diff rather than folded away. A
+  // declined one has no draft to review, only its reason.
+  const openReview = diffKind || report;
+  const showReview = !(report && proposal.error);
+  const notices = (proposal.notices ?? []).filter((n): n is string => typeof n === 'string' && n.trim().length > 0).slice(0, 5);
   // The write route's own permission — without it the action stays
   // visible (the draft is still worth reading) but inert, saying why.
   const allowed = commitAllowed(proposal);
@@ -54,18 +63,25 @@ export function ProposalCard({ proposal, status, error, commitAllowed, isReadOnl
   // send them to look for a grant they already have.
   const blockedReason = isReadOnly ? READ_ONLY_REASON : `Requires the ${needed} permission`;
   return (
-    <div className="mt-2 rounded-xl border border-default p-3 bg-surface">
+    <div className="mt-2 rounded-xl border border-default p-3 bg-surface" data-testid="ask-proposal-card" data-kind={proposal.kind}>
       <div className="flex items-center gap-2 text-sm font-medium text-fg">
         <Icon className="w-4 h-4" style={{ color: 'var(--pb-brand)' }} /> {meta.label}
         {proposal.target && <span className="font-normal text-fg-muted">{proposal.target}</span>}
       </div>
-      {proposal.description && (
+      {/* A report's review prints what it never turns on; its description says the same for the model. */}
+      {proposal.description && !report && (
         <p className="mt-1 text-xs text-fg-muted">{proposal.description}</p>
       )}
       {proposal.error && (
         <p className="mt-1 text-xs text-warning-strong">{proposal.error}</p>
       )}
       <RepositoryReadNote p={proposal} />
+      {/* The tool's own notes on the draft (what it could not check), as plain text. */}
+      {notices.length > 0 && (
+        <ul className="mt-1 space-y-0.5 text-2xs text-warning-strong" data-testid="ask-notices">
+          {notices.map((n, i) => <li key={`${i}:${n}`}>{n}</li>)}
+        </ul>
+      )}
       {/* The org's own policy verdict, and whether the create route
           would refuse the draft — above the fold, not behind a summary. */}
       <ProposalNotes p={proposal} />
@@ -106,18 +122,20 @@ export function ProposalCard({ proposal, status, error, commitAllowed, isReadOnl
       {/* The diff / drafted spec — review before committing (nothing
           is committed sight-unseen), and for an edit the reviewed
           diff is exactly what gets sent. */}
-      <details className="mt-2 text-xs" open={diffKind}>
-        <summary className="cursor-pointer select-none text-fg-muted hover:text-brand">
-          {diffKind ? 'Review the change' : 'Review full spec'}
-        </summary>
-        <div className="mt-2">
-          <ProposalDetails p={proposal} />
-        </div>
-      </details>
+      {showReview && (
+        <details className="mt-2 text-xs" open={openReview}>
+          <summary className="cursor-pointer select-none text-fg-muted hover:text-brand">
+            {diffKind ? 'Review the change' : report ? 'Review the report' : 'Review full spec'}
+          </summary>
+          <div className="mt-2">
+            <ProposalDetails p={proposal} />
+          </div>
+        </details>
+      )}
       {status === 'created' ? (
         <div className="mt-2 inline-flex items-center gap-1 text-xs text-success">
           <Check className="w-3.5 h-3.5" />{' '}
-          <Link href={meta.href} onClick={onClose} className="underline hover:text-brand">{meta.createdText}</Link>
+          <Link href={createdHref ?? meta.href} onClick={onClose} className="underline hover:text-brand">{meta.createdText}</Link>
         </div>
       ) : (
         <div className="mt-2 flex items-center gap-2">

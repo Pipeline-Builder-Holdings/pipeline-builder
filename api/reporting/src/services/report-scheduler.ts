@@ -51,6 +51,7 @@ import {
   errorMessage,
   leaderLockKey,
   recordAudit,
+  type ReportPauseReason,
   type Scheduler,
   withTimeout,
 } from '@pipeline-builder/api-core';
@@ -59,7 +60,6 @@ import {
   runWithTenantContext,
   stakeholderReportStore,
   type ReportDefinition,
-  type ReportPauseReason,
 } from '@pipeline-builder/pipeline-data';
 import { attachExecutiveSummary } from './report-ai-summary.js';
 import { deliverAndRecord, notifyPaused, notifyReadyForReview, notifyRunFailed } from './report-delivery.js';

@@ -1,6 +1,6 @@
 // GENERATED FROM docs/pipeline-manager.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: c27f9eed84d4011e114796152359a8a2893a56f117ca3fd7d91e8f1cd4c37931
+// SOURCE-SHA256: 44169742c0503be193b0ed44568b8b033b934001337d48b85798d34b099f34c6
 // SPDX-License-Identifier: Apache-2.0
 import { Terminal } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -759,11 +759,11 @@ export const cliReferenceTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "The add-on's seven verbs. Two jobs the dashboard is the wrong shape for: backfilling a run of past periods (a loop in a shell versus five careful clicks), and unattended operation — a team producing its report from its own scheduler, or gating a publish on a release finishing, needs a command with an exit code."
+          "content": "The add-on's verbs. Two jobs the dashboard is the wrong shape for: backfilling a run of past periods (a loop in a shell versus five careful clicks), and unattended operation — a team producing its report from its own scheduler, or gating a publish on a release finishing, needs a command with an exit code."
         },
         {
           "type": "text",
-          "content": "Every gate is the server's. The CLI checks only the shape of what it sends (the --template, --cadence, --scope and --week-start choices, --expires-days 1-180) and prints a refusal as the server worded it; reports:write covers create, update, delete and run, reports:publish covers publish, redeliver, link and link-revoke, and the whole surface needs the stakeholder_reports feature. list, create, update, delete, runs, run, publish, redeliver, link, links, link-revoke and recipients take --json, which prints the response's data and nothing else on stdout."
+          "content": "Every gate is the server's. The CLI checks only the shape of what it sends (the --template, --cadence, --scope, --week-start and --sections values, all from api-core's report catalog, and --expires-days 1-180) and prints a refusal as the server worded it; reports:write covers create, update, delete and run, reports:publish covers publish, redeliver, link and link-revoke, and the whole surface needs the stakeholder_reports feature. list, create, update, delete, runs, run, publish, redeliver, link, links, link-revoke and recipients take --json, which prints the response's data and nothing else on stdout."
         },
         {
           "type": "table",
@@ -778,7 +778,7 @@ export const cliReferenceTopic: HelpTopic = {
             ],
             [
               "report create",
-              "Save a new scheduled report (--template, --cadence, defaulting to the template's own, --scope, --projects, --recipients <ids> from report recipients). The creator owns it — a scheduled run is authorized as the owner, so the API refuses an ownerId here. Timezone and week start fall back to the org's report defaults."
+              "Save a new scheduled report (--template; --cadence and --sections, each defaulting to the template's own; --scope; --projects, only with --scope projects; --recipients <ids> from report recipients). The creator owns it — a scheduled run is authorized as the owner, so the API refuses an ownerId here. Timezone and week start fall back to the org's report defaults."
             ],
             [
               "report update",

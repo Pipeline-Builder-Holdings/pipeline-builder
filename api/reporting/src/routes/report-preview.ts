@@ -32,16 +32,17 @@ import {
   ErrorCode,
   errorMessage,
   isBillingEnabled,
+  REPORT_TEMPLATES,
   requirePermission,
   sendBadRequest,
   sendError,
   sendSuccess,
   validate,
+  type ReportTemplateId,
 } from '@pipeline-builder/api-core';
 import { rateLimitByOrg, withRoute } from '@pipeline-builder/api-server';
 import {
   composeSnapshot,
-  getReportTemplate,
   resolvePeriod,
   stakeholderReportStore,
   type ReportSnapshot,
@@ -53,7 +54,7 @@ import { reportDataSource } from '../services/report-runner.js';
 const logger = createLogger('report-preview');
 
 /** The template a preview shows. The one a first-time buyer would start from. */
-const PREVIEW_TEMPLATE = 'weekly_delivery';
+const PREVIEW_TEMPLATE: ReportTemplateId = 'weekly_delivery';
 
 /**
  * The line every preview carries, in the snapshot itself.
@@ -120,15 +121,6 @@ export function createReportPreviewRoutes(): Router {
         );
       }
 
-      // Looked up BEFORE the once-ever claim: unreachable unless the template registry
-      // changed under us, and a free, side-effect-free read — so a registry problem
-      // answers 500 without burning the org's one sample on a request that got nothing.
-      const template = getReportTemplate(PREVIEW_TEMPLATE);
-      if (!template) {
-        logger.error('Preview template missing', { template: PREVIEW_TEMPLATE });
-        return sendError(res, 500, 'The preview template is unavailable.', ErrorCode.INTERNAL_ERROR);
-      }
-
       const claimed = await stakeholderReportStore.claimReportPreview(orgId);
       if (!claimed) {
         return sendError(
@@ -140,7 +132,7 @@ export function createReportPreviewRoutes(): Router {
 
       const period = resolvePeriod('weekly', 'UTC', 'monday');
       try {
-        const snapshot = await composeSnapshot(template.sections, {
+        const snapshot = await composeSnapshot(REPORT_TEMPLATES[PREVIEW_TEMPLATE].sections, {
           source: reportDataSource(orgId),
           period,
           timezone: 'UTC',

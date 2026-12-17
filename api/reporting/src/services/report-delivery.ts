@@ -44,14 +44,15 @@ import {
   InternalHttpClient,
   PLATFORM_INTERNAL,
   sendSystemNotification,
+  REPORT_PAUSE_REASON_LABELS,
   type NotificationMessage,
+  type ReportPauseReason,
 } from '@pipeline-builder/api-core';
 import {
   listEnabledAlertDestinations,
   MAX_REPORT_BOUNCES,
   stakeholderReportStore,
   type ReportDefinition,
-  type ReportPauseReason,
   type ReportRecipient,
   type ReportRun,
 } from '@pipeline-builder/pipeline-data';
@@ -732,17 +733,6 @@ export async function notifyRunFailed(
 }
 
 /**
- * Why a paused definition stopped, in the words the notice uses. Keyed by the
- * store's own pause-reason vocabulary, so a new reason cannot reach a lead as
- * `undefined`.
- */
-const PAUSE_REASON_TEXT: Record<ReportPauseReason, string> = {
-  entitlement: 'the Stakeholder Reports add-on is no longer active on this account',
-  owner_inactive: 'the report\'s owner is no longer an active member of this organization',
-  permission_lost: 'the report\'s owner no longer holds the permissions this report needs',
-};
-
-/**
  * Tell the lead their definition was PAUSED, and which of the three reasons it was.
  *
  * The reason matters more than the pause: an entitlement lapse is a billing
@@ -750,7 +740,9 @@ const PAUSE_REASON_TEXT: Record<ReportPauseReason, string> = {
  * question. A single "paused" notice would send all three to the wrong person.
  */
 export async function notifyPaused(definition: ReportDefinition, reason: ReportPauseReason): Promise<void> {
-  const why = PAUSE_REASON_TEXT[reason];
+  // The catalog's words, the ones the Reports page and Ask show, mid-sentence.
+  const label = REPORT_PAUSE_REASON_LABELS[reason];
+  const why = `${label.charAt(0).toLowerCase()}${label.slice(1)}`;
   const subject = `${definition.name} is paused`;
   const body = [
     `${definition.name} has stopped running because ${why}.`,

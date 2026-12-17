@@ -17,11 +17,11 @@
  */
 
 import { describe, it, expect, jest } from '@jest/globals';
+import { REPORT_SECTION_IDS, REPORT_SECTIONS, REPORT_TEMPLATE_IDS, REPORT_TEMPLATES } from '@pipeline-builder/api-core';
 import { composeSnapshot, LOW_SAMPLE_THRESHOLD } from '../src/api/reporting/stakeholder/compose.js';
 import { resolvePeriod } from '../src/api/reporting/stakeholder/period.js';
-import { allSections, getReportSection, registerReportSection, sectionIds } from '../src/api/reporting/stakeholder/sections.js';
+import { getReportSection, registerReportSection, sectionIds } from '../src/api/reporting/stakeholder/sections.js';
 import type { SectionDataSource } from '../src/api/reporting/stakeholder/sections.js';
-import { getReportTemplate, REPORT_TEMPLATE_SPECS } from '../src/api/reporting/stakeholder/templates.js';
 
 const PERIOD = resolvePeriod('weekly', 'UTC', 'monday', new Date('2026-09-23T12:00:00Z'));
 
@@ -69,11 +69,12 @@ function opts(over: Record<string, unknown> = {}) {
 }
 
 describe('section registry', () => {
-  it('registers a section per ReportingService read method that a report can use', () => {
-    // Every id is addressable, which is what lets a definition name one.
-    expect(sectionIds().length).toBeGreaterThanOrEqual(15);
-    expect(getReportSection('success_rate')).toBeDefined();
-    expect(getReportSection('dora')).toBeDefined();
+  it('registers exactly the catalog\'s sections, in catalog order, titled and gated as the catalog says', () => {
+    expect(sectionIds()).toEqual([...REPORT_SECTION_IDS]);
+    for (const id of REPORT_SECTION_IDS) {
+      const spec = getReportSection(id)!;
+      expect([id, spec.title, spec.requiresFeature]).toEqual([id, REPORT_SECTIONS[id].label, REPORT_SECTIONS[id].requiresFeature]);
+    }
   });
 
   it('gates DORA sections on advanced_reporting, and leaves the rest free', () => {
@@ -90,14 +91,6 @@ describe('section registry', () => {
     expect(getReportSection('stage_failures')!.comparable).toBe(false);
     expect(getReportSection('errors')!.comparable).toBe(false);
     expect(getReportSection('success_rate')!.comparable).toBe(true);
-  });
-
-  it('gives every section a manager-facing title, not a metric name', () => {
-    for (const s of allSections()) {
-      expect([s.id, s.title.length > 0]).toEqual([s.id, true]);
-      // No snake_case metric identifiers leaking into the report.
-      expect([s.id, /_/.test(s.title)]).toEqual([s.id, false]);
-    }
   });
 
   it('REFUSES a per-person section at registration', () => {
@@ -119,9 +112,9 @@ describe('section registry', () => {
 
 describe('templates', () => {
   it('every template resolves to registered sections', () => {
-    // templates.ts asserts this at module load; this proves the assertion works
-    // rather than trusting that it ran.
-    for (const t of REPORT_TEMPLATE_SPECS) {
+    // The catalog types a template's sections and the registry is keyed by the
+    // same ids, so this holds at compile time; this proves it at run time too.
+    for (const t of REPORT_TEMPLATE_IDS.map((id) => ({ id, ...REPORT_TEMPLATES[id] }))) {
       for (const id of t.sections) {
         expect([t.id, id, getReportSection(id) !== undefined]).toEqual([t.id, id, true]);
       }
@@ -129,16 +122,16 @@ describe('templates', () => {
   });
 
   it('pairs each template with the cadence it is designed for', () => {
-    expect(getReportTemplate('weekly_delivery')!.cadence).toBe('weekly');
-    expect(getReportTemplate('monthly_health')!.cadence).toBe('monthly');
-    expect(getReportTemplate('quarterly_review')!.cadence).toBe('quarterly');
+    expect(REPORT_TEMPLATES.weekly_delivery.cadence).toBe('weekly');
+    expect(REPORT_TEMPLATES.monthly_health.cadence).toBe('monthly');
+    expect(REPORT_TEMPLATES.quarterly_review.cadence).toBe('quarterly');
   });
 
   it('keeps DORA out of the WEEKLY template', () => {
     // Weekly DORA on a normal team is too small a sample to mean anything, and for
     // an org without the add-on the locked panel would dominate the page.
-    expect(getReportTemplate('weekly_delivery')!.sections).not.toContain('dora');
-    expect(getReportTemplate('monthly_health')!.sections).toContain('dora');
+    expect(REPORT_TEMPLATES.weekly_delivery.sections).not.toContain('dora');
+    expect(REPORT_TEMPLATES.monthly_health.sections).toContain('dora');
   });
 
   /**
@@ -153,7 +146,7 @@ describe('templates', () => {
    * the finding, which is the work the report was supposed to do.
    */
   it('leads each template with the decision or an "are we shipping" headline, never a table', () => {
-    for (const t of REPORT_TEMPLATE_SPECS) {
+    for (const t of REPORT_TEMPLATE_IDS.map((id) => ({ id, ...REPORT_TEMPLATES[id] }))) {
       const firstId = t.sections[0];
       const first = getReportSection(firstId)!;
       const opensWell = firstId === 'needs_attention' || first.comparable;
@@ -225,7 +218,7 @@ describe('composeSnapshot', () => {
     const snap = await composeSnapshot(['success_rate'], opts({ features: ['advanced_reporting'] }));
     // `success_rate` is ungated, so assert the rule at its source instead.
     expect(snap.sections[0]?.state).toBe('ok');
-    const { REPORT_FEATURE_SUBSTITUTES } = await import('../src/api/reporting/stakeholder/compose.js');
+    const { REPORT_FEATURE_SUBSTITUTES } = await import('@pipeline-builder/api-core');
     expect(REPORT_FEATURE_SUBSTITUTES.stakeholder_reports).toBeUndefined();
     expect(REPORT_FEATURE_SUBSTITUTES.advanced_reporting).toEqual(['stakeholder_reports']);
   });
@@ -447,7 +440,7 @@ describe('composeSnapshot', () => {
   });
 
   it('composes a whole template end to end', async () => {
-    const template = getReportTemplate('weekly_delivery')!;
+    const template = REPORT_TEMPLATES.weekly_delivery;
     const snap = await composeSnapshot(template.sections, opts());
     expect(snap.sections).toHaveLength(template.sections.length);
     expect(snap.sections.every((s) => s.state === 'ok')).toBe(true);

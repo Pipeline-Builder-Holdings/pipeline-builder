@@ -27,16 +27,22 @@
  *    the platform already has an approval queue for these, so committing FILES
  *    A REQUEST into it. The user requests; an approver who was never in the
  *    conversation decides.
+ *  - REPORT (`report`) — a drafted stakeholder report definition. Reviewed as
+ *    the definition it creates; the draft is re-read against the shared report
+ *    catalog here ({@link reportDraft}), and the commit sends only
+ *    `buildReportDefinitionRequest` of that re-read draft.
  */
 
 import {
   ASK_AGENT_PROPOSER, ASK_PROPOSAL_PERMISSION, diffOrgSettings, pickAllowed,
   type OrgSettingChange, type OrgSettingKey, type OrgSettingPatch,
 } from '@pipeline-builder/api-core/ask-proposals';
-import { GitBranch, LayoutTemplate, Package, PackageCheck, Settings, ShieldCheck } from 'lucide-react';
+import { readReportDefinitionDraft, type ReportDefinitionDraft } from '@pipeline-builder/api-core/report-catalog';
+import { FileText, GitBranch, LayoutTemplate, Package, PackageCheck, Settings, ShieldCheck } from 'lucide-react';
 import type { Permission } from '@pipeline-builder/api-core/permissions';
 import type { LucideIcon } from 'lucide-react';
 import type { StoredTokenChoice } from '@/components/pipeline/stored-token';
+import { REPORTS_STAKEHOLDER_HREF } from '@/lib/report-links';
 import type { DiffRow, ProposalDiff } from './proposal-diff';
 import { computeProposalDiff, describeValue, redactionFor } from './proposal-diff';
 
@@ -49,7 +55,8 @@ export type ProposalKind =
   | 'template-edit'
   | 'org-settings-edit'
   | 'install-change-request'
-  | 'compliance-exemption-request';
+  | 'compliance-exemption-request'
+  | 'report';
 
 /** Where a change proposal commits, as the tool declares it (mirrors `CommitTarget`). */
 interface CommitTarget {
@@ -169,6 +176,16 @@ export interface Proposal {
   unreadableFields?: string[];
   /** Why each of {@link unreadableFields} could not be read (`needs compliance:read`), by key. */
   unreadableReasons?: Record<string, string>;
+
+  // -- report ---------------------------------------------------------------
+  /** The drafted definition (api-core `ReportDefinitionDraft`); re-read by {@link reportDraft}. */
+  draft?: Record<string, unknown>;
+  /** Display names for the draft's recipient ids. Never an address: one that looks like one is not shown. */
+  recipients?: Array<{ id?: unknown; name?: unknown }>;
+  /** Sections of the draft the organization cannot see without a feature it lacks (they render locked). */
+  lockedSections?: string[];
+  /** Plain sentences the tool attached ("couldn't check for an existing report with this name"). */
+  notices?: string[];
 }
 
 /** Per-kind card presentation + the dashboard the change lands on. */
@@ -232,6 +249,16 @@ export const PROPOSAL_META: Record<ProposalKind, ProposalMeta> = {
     createdText: 'Requested — open compliance',
     permission: 'compliance:read',
     filesRequest: true,
+  },
+  report: {
+    label: 'Report',
+    icon: FileText,
+    createLabel: 'Create report',
+    ...CREATE_VERBS,
+    // The created definition's own deep link replaces this once it exists.
+    href: REPORTS_STAKEHOLDER_HREF,
+    createdText: 'Created — open the report',
+    permission: 'reports:write',
   },
 };
 
@@ -407,6 +434,9 @@ export function requiredPermissions(p: Proposal): Permission[] {
   }
 
   if (p.commit?.permission) out.add(p.commit.permission);
+  // Read off the draft itself, not only the stream's commit target: the route
+  // refuses a rollup report to anyone without it.
+  if (reportDraft(p)?.scope.kind === 'rollup') out.add('reports:rollup');
   return [...out];
 }
 
@@ -431,6 +461,8 @@ export function proposalReady(p: Proposal): boolean {
       const t = p.template as { name?: string; props?: unknown } | undefined;
       return !!(t?.name && t.props);
     }
+    case 'report':
+      return reportDraft(p) !== null;
     default: {
       const rows = proposalDiff(p).rows;
       if (!rows.some((r) => !r.redaction)) return false;
@@ -443,4 +475,40 @@ export function proposalReady(p: Proposal): boolean {
       return !!p.id;
     }
   }
+}
+
+// -----------------------------------------------------------------------------
+// Report — the shared catalog decides, this file only reads the draft through it
+// -----------------------------------------------------------------------------
+
+const isString = (v: unknown): v is string => typeof v === 'string';
+
+/**
+ * A report proposal's draft, re-read by the shared report catalog — or null
+ * when the request it builds is one the create route would refuse. The browser
+ * issues the write, so it checks the draft itself rather than trusting the
+ * stream; keys the draft type does not define (an `autoSend`, an `aiProvider`)
+ * are dropped, so they have no way into the request.
+ */
+export function reportDraft(p: Proposal): ReportDefinitionDraft | null {
+  return p.kind === 'report' ? readReportDefinitionDraft(p.draft) : null;
+}
+
+/** Shown in place of a recipient whose name is missing or looks like an address. */
+const UNNAMED_RECIPIENT = 'Unnamed recipient';
+
+/**
+ * Display names for the draft's recipients, in the draft's order. The card
+ * never shows an email address: a name that holds an `@` is replaced, so a
+ * stream that put one there cannot print it.
+ */
+export function reportRecipientNames(p: Proposal, recipientIds: readonly string[]): string[] {
+  const byId = new Map<string, string>();
+  for (const r of p.recipients ?? []) {
+    if (r && isString(r.id) && isString(r.name)) byId.set(r.id, r.name.trim());
+  }
+  return recipientIds.map((id) => {
+    const name = byId.get(id);
+    return name && !name.includes('@') ? name : UNNAMED_RECIPIENT;
+  });
 }

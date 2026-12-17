@@ -20,7 +20,7 @@
 // authenticated caller and is never a model input.
 
 import type { ToolSet } from '@pipeline-builder/ai-core';
-import { aiErrorCode, ASK_PROPOSAL_PERMISSION, askTool, hasPermission, orgSettingSpec, type AskProposalKind, type Permission } from '@pipeline-builder/api-core';
+import { aiErrorCode, ASK_PROPOSAL_PERMISSION, askTool, hasPermission, isValidPermission, orgSettingSpec, type AskProposalKind, type Permission } from '@pipeline-builder/api-core';
 
 import { redactForModel } from './secret-redaction.js';
 import type { AgentToolDeps, CallerProfile, HiddenTool, ToolMeta, ToolService } from './tool-deps.js';
@@ -36,6 +36,7 @@ import { orgSettingsToolMeta, orgSettingsTools } from './tools/org-settings.js';
 import { platformReadToolMeta, platformReadTools } from './tools/platform-reads.js';
 import { pluginToolMeta, pluginTools } from './tools/plugins.js';
 import { remediationToolMeta, remediationTools } from './tools/remediation.js';
+import { reportToolMeta, reportTools } from './tools/reports.js';
 import { securityToolMeta, securityTools } from './tools/security.js';
 
 export type { AgentToolDeps } from './tool-deps.js';
@@ -46,12 +47,19 @@ export type { AgentToolDeps } from './tool-deps.js';
  * `org-settings-edit` has no single answer — its requirement is the union over
  * the allowlist rows it actually touches — so it is derived from the draft's own
  * `changedFields`, the same way the dashboard derives it.
+ *
+ * A draft's own `commit.permission` is ADDED to the kind's entry, never put in
+ * its place — the dashboard's rule — so a draft can only be stricter: a rollup
+ * report needs `reports:rollup` on top of `reports:write`.
  */
-function commitPermissions(output: Record<string, unknown>): Permission[] {
+export function commitPermissions(output: Record<string, unknown>): Permission[] {
   const kind = output.kind as AskProposalKind | undefined;
-  if (!kind || !(kind in ASK_PROPOSAL_PERMISSION)) return [];
+  if (!kind || !Object.hasOwn(ASK_PROPOSAL_PERMISSION, kind)) return [];
   const base = ASK_PROPOSAL_PERMISSION[kind];
-  if (base) return [base];
+  if (base) {
+    const own = (output.commit as { permission?: unknown } | undefined)?.permission;
+    return typeof own === 'string' && own !== base && isValidPermission(own) ? [base, own] : [base];
+  }
   if (kind !== 'org-settings-edit') return [];
   const fields = Array.isArray(output.changedFields) ? output.changedFields : [];
   const out = new Set<Permission>();
@@ -202,6 +210,8 @@ const TOOL_MODULES: ReadonlyArray<{ meta: Readonly<Record<string, ToolMeta>>; bu
   { meta: remediationToolMeta, build: remediationTools },
   // Org settings, behind the shared allowlist.
   { meta: orgSettingsToolMeta, build: orgSettingsTools },
+  // Stakeholder reports: draft a new one (create-only), and find one and its runs.
+  { meta: reportToolMeta, build: reportTools },
   // The org's rules, requests, toolchain, recent changes, usage and spend.
   { meta: platformReadToolMeta, build: platformReadTools },
   // Plugins, their versions and the steps that run them.

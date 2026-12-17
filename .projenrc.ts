@@ -696,6 +696,10 @@ setPublicSurface(apiCore, {
   // Step-exemption limits and statuses, so the exemption form enforces the
   // bounds the service enforces.
   './step-exemptions': entry('lib/types/step-exemptions'),
+  // The stakeholder-report catalog (templates, sections, cadences, the timezone
+  // rule), so the Reports form and the Ask card read the list the reporting
+  // route validates with.
+  './report-catalog': entry('lib/types/report-catalog'),
   './testing': entry('lib/testing/index'),
   './s3': entry('lib/services/s3-client'),
   // The env readers (envInt/envBool/envStr) as a LEAF: utils/env.ts has no
@@ -727,6 +731,7 @@ apiCore.package.addField('typesVersions', {
     'sensitive-keys': ['lib/types/sensitive-keys.d.ts'],
     'oidc-subject': ['lib/types/oidc-subject.d.ts'],
     'step-exemptions': ['lib/types/step-exemptions.d.ts'],
+    'report-catalog': ['lib/types/report-catalog.d.ts'],
   },
 });
 // Test helpers are workspace-only: `pnpm deploy --prod` (every service image)
@@ -1471,6 +1476,7 @@ if (frontend.jest) {
     '^@pipeline-builder/api-core/build-catalog$': '<rootDir>/../packages/api-core/src/types/build-catalog.ts',
     '^@pipeline-builder/api-core/usage-projection$': '<rootDir>/../packages/api-core/src/types/usage-projection.ts',
     '^@pipeline-builder/api-core/tier-limits$': '<rootDir>/../packages/api-core/src/types/tier-limits.ts',
+    '^@pipeline-builder/api-core/report-catalog$': '<rootDir>/../packages/api-core/src/types/report-catalog.ts',
     '^@pipeline-builder/api-core/wire-vocabulary$': '<rootDir>/../packages/api-core/src/types/wire-vocabulary.ts',
     '^@pipeline-builder/api-core/pipeline-runners$': '<rootDir>/../packages/api-core/src/types/pipeline-runners.ts',
     '^@pipeline-builder/api-core/pipeline-naming$': '<rootDir>/../packages/api-core/src/types/pipeline-naming.ts',
@@ -2099,7 +2105,9 @@ const REPO_FIXTURE_INPUTS: Record<string, string[]> = {
   'frontend': ['{workspaceRoot}/docs/**/*', '{workspaceRoot}/deploy/plugins/_icons/*',
     '{workspaceRoot}/deploy/plugins/*/*/plugin-spec.yaml', '{workspaceRoot}/deploy/toolchain/*/plugin-spec.yaml'],
   // env-documented.test.ts: every env var the shared readers read is documented.
-  '@pipeline-builder/api-core': ['{workspaceRoot}/docs/environment-variables.md'],
+  // report-catalog-docs.test.ts: the docs that restate the report catalog.
+  '@pipeline-builder/api-core': ['{workspaceRoot}/docs/environment-variables.md',
+    '{workspaceRoot}/docs/stakeholder-reports.md', '{workspaceRoot}/docs/api-reference.md', '{workspaceRoot}/docs/pipeline-manager.md'],
 };
 for (const project of root.subprojects) {
   const extra = REPO_FIXTURE_INPUTS[project.name];

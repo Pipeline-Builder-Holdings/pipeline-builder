@@ -68,7 +68,18 @@ export const CAP = {
   typeName: 20,
 } as const satisfies Record<string, number>;
 
+const EMAIL_ADDRESS = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+/** Text with every email address replaced by `[email]` (rule R3). */
+export function noAddress(text: string): string { return text.replace(EMAIL_ADDRESS, '[email]'); }
+
 const enc = encodeURIComponent;
+
+/**
+ * The Reports page's stakeholder tab, and one report on it. The query keys are
+ * the page's (frontend lib/report-links; the plugin-tools link test holds them).
+ */
+const REPORTS = '/dashboard/reports?tab=stakeholder';
+const reportHref = (definitionId: string): string => `${REPORTS}&definition=${enc(definitionId)}`;
 
 /** The app pages a result links to (frontend/pages; the plugin-tools link test resolves every one). */
 export const LINK = {
@@ -95,6 +106,12 @@ export const LINK = {
   connectors: '/dashboard/runners',
   alerts: '/dashboard/observability/alerts',
   roles: '/dashboard/members?tab=roles',
+  /** The Reports page's stakeholder tab (the org's report definitions). */
+  reports: REPORTS,
+  /** One stakeholder report, opened on the Reports page. */
+  report: reportHref,
+  /** One run of a report: its review screen, where the PDF and Share link buttons are. */
+  reportRun: (definitionId: string, runId: string): string => `${reportHref(definitionId)}&run=${enc(runId)}`,
 } as const;
 
 // -----------------------------------------------------------------------------

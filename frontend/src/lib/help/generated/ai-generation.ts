@@ -1,6 +1,6 @@
 // GENERATED FROM docs/ai-generation.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: a7470eae7b3b911fb218f1de3928986ddde0de886fd4577ef3fa6ed168aba8ae
+// SOURCE-SHA256: a229e291a2b27ec9b2fe3a1f2c276e9fe881682437fe3f8baa0d20e6db5949b4
 // SPDX-License-Identifier: Apache-2.0
 import { Sparkles } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -203,7 +203,8 @@ export const aiGenerationTopic: HelpTopic = {
             "Security and deploys. inspect_pipeline_security reads one pipeline's security: per step, the plugin version, its scan state and grade, open vulnerability exposures with their triage; the build image's release, scan state and open exposures; and the security reports its scan steps uploaded. Another author's private pipeline is not found, as in the dashboard. inspect_pipeline_deploy says whether a pipeline is deployed, how its latest deploy went, and whether the account connector it deploys through is online; without a pipeline, it lists your deployed pipelines and where they run.",
             "Plugins. list_plugins finds the plugins your organization can use (its own and its parent's, plus matching catalog listings, where the platform's plugins are), with each version's lifecycle; it says when there are more than it shows. inspect_plugin shows what one plugin runs and needs: install and build commands, Dockerfile, smoke test, env defaults, secret names (never values), required metadata and variables, timeout, network egress, license, changelog, and which of your pipelines use it. A managed toolchain plugin (such as cdk-synth) is readable too, labelled managed-toolchain. A catalog plugin you have not installed shows its configuration only; its commands are readable once installed. compare_plugin_versions shows what changed between two versions, field by field, and how many pipelines are on each; it starts from the version your organization resolves, through your install's pin or version policy. inspect_plugin_build covers scan and build state, and diagnose_installs checks your installs, including those inherited from your parent organization (marked inherited), against published advisories and names the smallest upgrade that clears each. A draft to change an inherited install is declined: only the parent organization can change it.",
             "Platform knowledge. answer_how_to answers how-to questions from these docs, and cites the pages it used. explain_capability answers which plan includes a feature, whether your organization has it, the limit on your plan, and who may use it, from the platform's own catalogs. Asked about a plan (\"what is in Enterprise?\"), it lists the plan's features and limits, what changes from your plan, and, when billing is on and you hold billing:read, what the move would cost you. explain_error explains an error code or a pasted error message: its HTTP status, its entry in Error handling, and any runbook that covers it. Doc answers search with up to three phrasings and know common synonyms (a waiver is an exemption, a run is an execution). Docs written for the people who run the platform (the architecture walkthrough, deploy settings and environment variables, the service mesh, billing-provider setup, and the staff runbooks such as database failover and secret rotation) ground only a superadmin's answers, in the agent and in the plain how-to answer alike.",
-            "Your organization. list_compliance_rules (the rules that apply, including inherited and subscribed ones), check_compliance (whether a configuration would pass your rules, recording nothing), my_requests (exemption, install and publish requests with their status, and the decision note where one is recorded; install decisions record none), list_templates (your pipeline templates and the inputs each takes), toolchain_releases (which toolchain release your pipelines run and which you may choose), recent_changes (the audit trail, without emails, IP addresses or user ids; people are named by role), check_quota_headroom (each quota's use, limit and reset), usage_spend (this period's usage, price and seats, and the last six invoices; offered only while billing is on), diagnose_notifications (why notifications do or do not arrive), list_org_alerts (the alerts firing or silenced for your organization right now, firing first; when the alert service cannot be reached it says so rather than reporting none) and roles_with_permission (the built-in and custom Roles that hold a permission, with how many members hold each, never who)."
+            "Your organization. list_compliance_rules (the rules that apply, including inherited and subscribed ones), check_compliance (whether a configuration would pass your rules, recording nothing), my_requests (exemption, install and publish requests with their status, and the decision note where one is recorded; install decisions record none), list_templates (your pipeline templates and the inputs each takes), toolchain_releases (which toolchain release your pipelines run and which you may choose), recent_changes (the audit trail, without emails, IP addresses or user ids; people are named by role), check_quota_headroom (each quota's use, limit and reset), usage_spend (this period's usage, price and seats, and the last six invoices; offered only while billing is on), diagnose_notifications (why notifications do or do not arrive), list_org_alerts (the alerts firing or silenced for your organization right now, firing first; when the alert service cannot be reached it says so rather than reporting none) and roles_with_permission (the built-in and custom Roles that hold a permission, with how many members hold each, never who).",
+            "Stakeholder reports. list_reports lists your organization's saved reports (up to 50, newest first) and, for a report you name, its latest 12 runs, each with a link to it on the Reports page. It returns no recipient names or addresses, lead notes, AI draft text, share-link tokens or section values. It needs reports:read and the Stakeholder Reports add-on. Ask cannot make a PDF or a share link: it links the run's review screen, where PDF and Share link are. See Stakeholder Reports: Ask can find a report for you."
           ]
         },
         {
@@ -220,6 +221,18 @@ export const aiGenerationTopic: HelpTopic = {
         },
         {
           "type": "text",
+          "content": "Ask can draft a stakeholder report"
+        },
+        {
+          "type": "text",
+          "content": "Asked to set up a report (\"send the leads a monthly health report\"), Ask drafts one with propose_report and shows it as a card; Create report creates it through the reporting service's own create route, in your session, with proposedBy: ask-agent on the audit row. Ask only drafts new reports: asked to change, pause or delete one, it links the report on the Reports page. A draft never turns on auto-send or the AI summary, and never adds a new recipient address. To draft, Ask reads at most three things: your distribution list (only when you name recipients), your pipelines (only when you name projects or pipelines) and your existing reports (to decline a name already in use). It is offered only to an organization with the Stakeholder Reports add-on; creating the report needs reports:write, and reports:rollup for a rollup."
+        },
+        {
+          "type": "text",
+          "content": "The draft's full rules are in Stakeholder Reports: Ask can draft a report."
+        },
+        {
+          "type": "text",
           "content": "Background features"
         },
         {
@@ -231,6 +244,7 @@ export const aiGenerationTopic: HelpTopic = {
       "subAnchors": [
         "ask-answers-only-with-the-platform-model",
         "what-ask-can-read-and-explain",
+        "ask-can-draft-a-stakeholder-report",
         "background-features"
       ]
     },

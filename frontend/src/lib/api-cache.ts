@@ -61,6 +61,7 @@ const PREFIX = {
   sessions: 'sessions',
   plugins: 'plugins/',
   complianceRules: 'compliance-rules?',
+  reportDefinitions: 'report-definitions?',
 } as const;
 
 /**
@@ -78,6 +79,8 @@ export const queryTags = {
   /** The active org's subscription and everything billed from it (the
    *  itemized current charges): every billing write invalidates it. */
   subscription: PREFIX.subscription,
+  /** The org's saved stakeholder report definitions (the Reports page's list). */
+  reportDefinitions: PREFIX.reportDefinitions,
 } as const;
 
 type PipelineParams = Record<string, string>;
@@ -242,6 +245,9 @@ export const invalidate = {
   plugins: () => invalidateQueries(PREFIX.plugins),
   /** Compliance rule readers (the rule list, the overview's rule count). */
   complianceRules: () => invalidateQueries(PREFIX.complianceRules),
+  /** The Reports page's definition list — after any definition write (create, edit,
+   *  pause, transfer, delete), the Reports page's own and the Ask card's. */
+  reportDefinitions: () => invalidateQueries(PREFIX.reportDefinitions),
 };
 
 /** A member of {@link invalidate}, by name — what `useMutation({ invalidates })` takes. */

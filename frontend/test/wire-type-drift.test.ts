@@ -84,6 +84,8 @@ const REGISTERED: ReadonlyArray<readonly [string, string, string]> = [
   // The past-due lapse window on a subscription response (api/billing, not importable).
   ['SubscriptionDunning', 'frontend/src/types/billing.ts', 'api/billing/src/helpers/subscription-response.ts'],
   ['ComposedSection', 'frontend/src/lib/api/domains/stakeholder-reports.ts', 'packages/pipeline-data/src/api/reporting/stakeholder/compose.ts'],
+  // The insights window and sections (pipeline-data, not importable by the client).
+  ['InsightsResult', 'frontend/src/lib/api/domains/reporting-insights.ts', 'packages/pipeline-data/src/api/reporting/insights.ts'],
   // A staff reply template. The server shape lives in pipeline-data, which the
   // client cannot import, so the copy is registered rather than shared.
   ['CannedResponse', 'frontend/src/types/message.ts', 'packages/pipeline-data/src/api/support-cases.ts'],

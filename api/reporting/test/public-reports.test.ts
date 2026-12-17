@@ -21,6 +21,7 @@
  */
 
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
+import { REPORT_SECTION_IDS, REPORT_SECTIONS } from '@pipeline-builder/api-core/report-catalog';
 import type { AnyFn } from '@pipeline-builder/api-core/testing';
 import { stubModule } from '@pipeline-builder/api-core/testing';
 import { apiCoreMock } from './helpers/mock-api-core.js';
@@ -319,13 +320,12 @@ describe('public report routes', () => {
     });
 
     /**
-     * The robust version: compose a REAL snapshot over every registered section, fed
+     * The robust version: compose a REAL snapshot over every catalog section, fed
      * by a source whose rows carry error text in the shape each query really answers,
      * and assert none survives. A new section whose data method is not faked here
      * fails the `state: 'ok'` check, so it cannot be added without being covered.
      */
     it('leaves no error text in ANY report section type', async () => {
-      const { sectionIds, getReportSection } = await import('@pipeline-builder/pipeline-data/lib/api/reporting/stakeholder/sections.js') as any;
       const { composeSnapshot } = await import('@pipeline-builder/pipeline-data/lib/api/reporting/stakeholder/compose.js') as any;
       const LEAK = 'Error: getaddrinfo ENOTFOUND atlas-vault.corp.internal';
       const pipelineRow = { pipelineId: 'p-atlas', pipelineName: 'atlas-migration', project: 'atlas', runs: 9, succeeded: 6, failed: 3, successPct: 66, deploys: 1, lastFailureAt: '2026-09-10', lastFailureStage: 'Build', buildSeconds: 600 };
@@ -381,8 +381,8 @@ describe('public report routes', () => {
           : async () => { throw new Error(`fixture missing for ${method}`); }),
         has: (_t, method: string) => method in fixtures,
       });
-      const ids: string[] = sectionIds();
-      const features = [...new Set(ids.map((id) => getReportSection(id)?.requiresFeature).filter(Boolean))];
+      const ids = [...REPORT_SECTION_IDS];
+      const features = [...new Set(ids.map((id) => REPORT_SECTIONS[id].requiresFeature).filter(Boolean))];
       const snapshot = await composeSnapshot(ids, {
         source,
         period: { start: new Date('2026-09-07'), end: new Date('2026-09-14'), prevStart: new Date('2026-08-31'), prevEnd: new Date('2026-09-07'), label: '2026-W37' },

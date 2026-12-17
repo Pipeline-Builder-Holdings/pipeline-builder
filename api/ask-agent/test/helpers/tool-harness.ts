@@ -112,6 +112,8 @@ const SAMPLE_OVERRIDES: Readonly<Record<string, Record<string, unknown>>> = {
   propose_plugin_from_repo: { gitUrl: 'https://github.com/acme/app' },
   // Either a code or a message.
   explain_error: { code: 'QUOTA_EXCEEDED' },
+  // An IANA timezone (any other string is declined before a read).
+  propose_report: { timezone: 'Europe/Berlin' },
 };
 
 /**
@@ -129,6 +131,18 @@ const SAMPLE_EXTRA_INPUTS: Readonly<Record<string, ReadonlyArray<Record<string, 
   inspect_pipeline_step: [{ pipelineId: 'p1', step: 'synth' }, { pipelineId: 'p1', step: 'Build/row-1' }],
   // The "plan" topic: the plan catalog plus billing's plan preview (billing on, known, for FULL_PROFILE).
   explain_capability: [{ topic: 'Enterprise plan' }],
+  // Every read leg: named recipients (a draft that resolves them), a projects
+  // scope (the pipeline read), both at once (all three reads), a rollup, and a
+  // name an existing report has.
+  propose_report: [
+    { recipients: ['row-0'] },
+    { scope: { kind: 'projects', names: ['row-0'] } },
+    { recipients: ['row-0'], scope: { kind: 'projects', names: ['row-0'] } },
+    { scope: { kind: 'rollup' } },
+    { name: 'row-0' },
+  ],
+  // A named report: the definitions read, then its runs.
+  list_reports: [{ report: 'row-0' }],
 };
 
 /** A code-built secret: env value by a secret-named key, and inline in free text. */
@@ -138,7 +152,7 @@ export const CANARY = 'canary-value-q9';
 const CANARY_FIELDS = ['sourceKey', 'sourceSha256', 'readmeHtml', 'email', 'ipAddress', 'userAgent', 'sessionId', 'passwordHash'];
 /**
  * The canary a NESTED object carries: one field is enough (the check looks for the
- * value), and the 400-row fixture is already close to a string's size limit.
+ * value), and the large fixture's whole reply is already near a string's size limit.
  */
 const nestedCanary = (): Record<string, string> => ({ sourceKey: CANARY });
 
@@ -154,6 +168,11 @@ const LIST_KEYS = [
   'exemptions', 'events', 'entries', 'items', 'releases', 'versions', 'results', 'rows', 'groups', 'categories', 'violations',
   'changeRequests', 'publishRequests', 'publications', 'eligible', 'audit', 'logs', 'usage',
 ];
+/**
+ * The stakeholder-report reads' list keys: their rows are a {@link reportRow}
+ * (a definition, a recipient, a run), whose fields a {@link row} lacks.
+ */
+const REPORT_LIST_KEYS = ['definitions', 'recipients', 'runs'];
 
 /**
  * One row in every shape a tool might read, with secrets and canaries planted —
@@ -173,6 +192,8 @@ function row(i: number, textChars: number, orgId: string = OWN_ORG): Record<stri
     id: `r${i}`,
     name,
     pipelineName: name,
+    // A pipeline's project, so a projects-scoped report draft resolves it.
+    project: name,
     pluginName: name,
     version: '1.0.0',
     orgId,
@@ -214,12 +235,47 @@ function row(i: number, textChars: number, orgId: string = OWN_ORG): Record<stri
 }
 
 /**
+ * A stakeholder report row (a definition, a recipient or a run), secrets and
+ * canaries planted at the top and in each nested object: a recipient's display
+ * name and deliverability, a definition's scope, a run's notes, AI draft and
+ * delivery. Its free text is as long as a {@link row}'s.
+ */
+function reportRow(i: number, textChars: number, orgId: string): Record<string, unknown> {
+  const text = `see password=${SECRET} ${'t'.repeat(textChars)}`;
+  const shortText = `see password=${SECRET}`;
+  const name = orgId === OWN_ORG ? `row-${i}` : `${FOREIGN_CANARY}-${i}`;
+  return {
+    id: `r${i}`,
+    name,
+    orgId,
+    displayName: name,
+    verified: true,
+    deliverable: true,
+    periodLabel: name,
+    leadNotes: text,
+    failureReason: text,
+    aiDraft: { text, ...nestedCanary() },
+    delivery: { state: 'delivered', notes: [shortText], ...nestedCanary() },
+    scope: { kind: 'projects', projects: [name], ...nestedCanary() },
+    ...Object.fromEntries(CANARY_FIELDS.map((f) => [f, CANARY])),
+  };
+}
+
+/**
  * A reply every read can parse: a row at the top, and `n` rows under every list
  * key — all belonging to `orgId` (the caller's org unless told otherwise).
  */
 export function universalReply(n: number, textChars: number, orgId: string = OWN_ORG): unknown {
   const rows = Array.from({ length: n }, (_, i) => row(i, textChars, orgId));
-  return { data: { ...row(0, textChars, orgId), ...Object.fromEntries(LIST_KEYS.map((k) => [k, rows])), pagination: { hasMore: false } } };
+  const reportRows = Array.from({ length: n }, (_, i) => reportRow(i, textChars, orgId));
+  return {
+    data: {
+      ...row(0, textChars, orgId),
+      ...Object.fromEntries(LIST_KEYS.map((k) => [k, rows])),
+      ...Object.fromEntries(REPORT_LIST_KEYS.map((k) => [k, reportRows])),
+      pagination: { hasMore: false },
+    },
+  };
 }
 
 type Json = Record<string, unknown>;

@@ -98,11 +98,13 @@ A **template** fixes the section list and the cadence:
 
 | Template | Cadence | For |
 |---|---|---|
-| Weekly delivery summary | weekly | What shipped and what broke, for a manager who wants one screen on Monday. |
-| Monthly engineering health | monthly | Delivery plus reliability and plugin health, with the month-over-month move. |
-| Quarterly review | quarterly | The full picture for a review conversation, including trends. |
+| Weekly delivery (`weekly_delivery`) | weekly | What shipped and what broke, for a manager who wants one screen on Monday. |
+| Monthly health (`monthly_health`) | monthly | Delivery plus reliability and plugin health, with the month-over-month move. |
+| Quarterly review (`quarterly_review`) | quarterly | The full picture for a review conversation, including trends. |
 
-Sections come from the same queries the dashboards run, over the same window — so a manager who compares a report with the dashboard finds the same numbers. A section whose entitlement the org lacks (the DORA sections need `advanced_reporting`) renders **locked** and the rest of the report still goes out; a section that fails to compute says so. Neither silently becomes a zero.
+The template's cadence is a new report's default; a report may run on another cadence. The template list, each template's default sections and cadence, and the section list are one catalog in `@pipeline-builder/api-core` (`REPORT_TEMPLATES`, `REPORT_SECTIONS`), which the create route validates with and the Reports form, the CLI and Ask read.
+
+Sections come from the same queries the dashboards run, over the same window — so a manager who compares a report with the dashboard finds the same numbers. A section whose feature the org lacks renders **locked** and the rest of the report still goes out; a section that fails to compute says so. Neither silently becomes a zero. The only gated sections are the six that need `advanced_reporting` on the dashboards: Delivery metrics (DORA); Delivery trend; Deploy environments; What reached production, and what did not; Vulnerability exposure and time to fix; Compliance trend. Inside a report the Stakeholder Reports add-on stands in for Advanced Reporting (see [Plans](#plans)), so a saved report renders all six and none is locked.
 
 **Periods are cut in the report's own timezone**, chosen when the report is saved — not the reader's, and not the server's. A weekly report for a team in Chicago that bucketed in UTC would put Sunday evening's deploys in the wrong week. Weeks start Monday by default; Sunday is an option. The dashboards bucket the same way: their time-series charts (success rate, plugin build success, DORA trend) send the org's **default report timezone and week start** from the report policy, or the browser's timezone when the org has not set one, so a dashboard week and a report week cover the same days.
 
@@ -154,9 +156,9 @@ The compliance service owns these tables. They live in the same database, under 
 
 - **As of the end of the range.** Open, KEV, expiring and active-exemption figures are taken at `min(to, now)`. Triage decisions (false positive, accepted) have no history, so they are applied as they stand today.
 - **Bucketing.** Buckets follow `interval` / `tz` / `weekStart`, and every bucket in the range appears, including empty ones as zeros. A report section buckets weekly in the report's own timezone and week start. The dashboard reads `YYYY-MM-DD` bounds as local midnights in `tz`, so its window lines up with a report period.
-- **Gates.** `reports:read` plus `advanced_reporting`, the same pairing as the DORA routes. Without the feature, the tab shows the locked upsell and makes no request, and the sections render **locked** in a report. Both are org-scoped. `?includeDescendants=true` widens to the team subtree only for a `reports:rollup` holder, and the range is capped to the account's standard-event retention. There are no daily rollups for these tables; the queries are aggregates over per-org indexed rows.
+- **Gates.** `reports:read` plus `advanced_reporting`, the same pairing as the DORA routes. Without the feature, the tab shows the locked upsell and makes no request. In a report the add-on stands in for it, so the sections render (see [What a report covers](#what-a-report-covers)). Both are org-scoped. `?includeDescendants=true` widens to the team subtree only for a `reports:rollup` holder, and the range is capped to the account's standard-event retention. There are no daily rollups for these tables; the queries are aggregates over per-org indexed rows.
 - **No per-person data.** No triager, scan requester, approver or entity name is returned.
-- **Selecting them.** The templates are a fixed code list and are unchanged. Add either section by id to a definition's `sections`. Each section's report headline is "Open critical findings" or "Blocked checks". The tab offers a CSV for each table.
+- **Selecting them.** No template includes either. Add either section by id to a definition's `sections`. Each section's report headline is "Open critical findings" or "Blocked checks". The tab offers a CSV for each table.
 
 ## Runs and versions
 
@@ -330,6 +332,47 @@ The model is that provider's **catalog default**: the first model the catalog li
 
 **Cost.** An organization's own key spends no `aiCalls` unit; the waived call is still recorded in the usage ledger. Each draft has a per-run output cap of 400 tokens. Over quota is not a failure: the report ships, and the lead writes three sentences, with the reason shown. Every attempt is counted on `report_summary_total{outcome, trigger, provider, prompt_version}` (Product health dashboard), and `ReportSummaryUngroundedHigh` fires when more than 30% of the drafts the model answered in an hour were discarded as ungrounded.
 
+## Ask can draft a report
+
+Ask the assistant for a report in your own words ("set up a monthly health report for checkout and payments for the leads") and it returns a **draft report card**, not a report. Nothing is saved until you click **Create report**, which sends the card's draft to the same `POST /api/reports/stakeholder/definitions` the Reports page uses, in your own session and with your own permissions; the audit row records `proposedBy: ask-agent` (see [Audit Events](audit-events.md)). Ask itself never writes.
+
+**It only creates.** Asked to change, pause, resume, transfer or delete a report ("change my report to monthly"), Ask explains how and links the report on the **Reports** page.
+
+**What the draft sets:**
+
+- **Template and cadence.** One of the three templates; the cadence is the template's own unless you name another ("a weekly health report").
+- **Sections.** The template's own, or the section ids you name. An unknown id is refused.
+- **Scope.** The whole organization, named projects, or this organization and its teams (a rollup). You can name pipelines or projects of your own organization: Ask maps each pipeline to its project and drops duplicates, up to 50 projects. A rollup needs `reports:rollup` as well as `reports:write`.
+- **Recipients.** Only people already on your organization's distribution list whose address can receive reports now. Ask matches each name you give by display name, address or recipient id. A name it cannot use is refused with the reason: unknown, matches more than one recipient, awaiting confirmation, awaiting an admin's approval, unsubscribed, or bouncing. The card shows display names, never addresses.
+- **Timezone and week start.** Only when you give them; a timezone must be a valid IANA name. Otherwise the card says "Your organization's default" and the server applies the report policy's defaults (then UTC and Monday).
+
+**A refused name declines the whole draft.** If any recipient or scope name is refused, the card has no draft and no **Create report**: it lists every refused name with its reason and, for recipients, links the Reports page to add or confirm them. Ask also declines an invalid timezone, and declines when it cannot read the distribution list (with recipients named) or your pipelines (with a projects scope), rather than draft a report it could not check.
+
+**A name already in use is declined.** Names are compared trimmed and case-insensitively against your organization's reports that are not deleted. If Ask cannot read your reports, it drafts anyway and the card says the name was not checked.
+
+**What the draft never sets.** Auto-send is off, so the report lead reviews each run before it is sent; turning it on needs `reports:publish` and is done on the Reports page. The AI summary provider is unset (`aiProvider: null`); choose one of your organization's saved keys later on the Reports page. Ask never adds a new address, because adding one sends a confirmation email: add it on the Reports page, then ask again. It does not run, publish or share a report, or change the report policy.
+
+**No locked sections.** The add-on stands in for Advanced Reporting inside a report, so a draft does not show those sections locked (see [What a report covers](#what-a-report-covers)).
+
+**Delivery, as the card states it.** When a run is published it is emailed to the report's recipients, shown in-app to the members who hold `reports:read`, and posted to your organization's enabled Slack and Teams alert destinations. See [Delivery](#delivery).
+
+**Who gets it.** Ask offers the draft only to an organization with the Stakeholder Reports add-on (`stakeholder_reports`), and to anyone in it. Creating it needs `reports:write` (and `reports:rollup` for a rollup); without them the card names the permissions and **Create report** stays disabled.
+
+## Ask can find a report for you
+
+`list_reports` (needs `reports:read` and the add-on) lists your organization's reports, newest first and up to 50: name, template, cadence, scope, whether it is active or paused (and why), next and last run, whether auto-send and the AI summary are on, how many recipients and projects it has, and whether you or another member owns it. Name a report (or give its id) and it adds the latest 12 runs: period, version, status, when it was published, whether an AI draft exists, and the delivery state. Each report and run comes with a link. If the runs cannot be read, it says so and still returns the report.
+
+It never returns recipients' names or addresses, lead notes, AI draft text, share-link tokens or section values.
+
+**PDF and sharing.** Ask cannot make a PDF or a share link. Asked to download, export, print or share a report, it finds the run and links its review screen, where **PDF** saves it (see [PDF downloads](#pdf-downloads)) and **Share link** makes a copy for someone outside the organization (see [Share links](#share-links)).
+
+**Links to a report and a run.** The Reports page opens a report or a run from its URL, so a link can be bookmarked, sent to a colleague, or followed from Ask:
+
+- `/dashboard/reports?tab=stakeholder&definition=<id>` opens that report;
+- `/dashboard/reports?tab=stakeholder&definition=<id>&run=<id>` opens that run's review screen.
+
+Selecting a report or a run updates the URL, and Back and Forward move between them. The ids are UUIDs; anything else is ignored. An id that is not one of your organization's reports, or a run that is not that report's, shows the list with a "not found" notice.
+
 ## The CLI
 
 `pipeline-manager report` covers the verbs a lead drives:
@@ -337,7 +380,7 @@ The model is that provider's **catalog default**: the first model the catalog li
 | Command | For |
 |---|---|
 | `report list` | Saved reports, their schedule, and the pause reason if any. |
-| `report create` | Save a new scheduled report. The creator owns it. |
+| `report create` | Save a new scheduled report (template, cadence, sections, scope, recipients). The creator owns it. |
 | `report run --id <id> --period 2026-W38` | Compose one period. Omit `--period` for the last complete one; `--regenerate` produces version N+1. |
 | `report publish --run <id>` | Publish a composed run. Needs `reports:publish`. |
 | `report link --run <id>` | Mint an expiring read-only link. Shown once. |
@@ -357,7 +400,7 @@ Every gate is the server's. The CLI checks nothing and prints a refusal as the s
 
 Included in **Enterprise** and **Unlimited**; sold as a $30/month add-on to **Pro**, **Team** and **Business**. Not offered on Developer — a single developer has nobody to report upward to. It also rides the **Analytics Suite** combo alongside Advanced Reporting and Team Usage Analytics, at ~30% off the three list prices, and the **Insights Bundle** with Team Usage Analytics alone (~30% off the pair; the combo Business can form, since Advanced Reporting is already included there). See [Billing Bundles](billing-bundles.md).
 
-**The add-on carries the DORA sections of a report.** A buyer does not also need Advanced Reporting to get them — the live DORA dashboard stays behind that feature, but the report's own panels do not, because an add-on whose headline numbers are locked behind a second purchase is not what its description promises.
+**The add-on carries a report's Advanced Reporting sections** (the DORA, deploy, promotion and security sections listed in [What a report covers](#what-a-report-covers)). A buyer does not also need Advanced Reporting to get them — the live dashboards stay behind that feature, but the report's own panels do not, because an add-on whose headline numbers are locked behind a second purchase is not what its description promises.
 
 **One free preview, once, ever.** An organization without the add-on can generate a single watermarked sample from its own last complete week. It cannot be scheduled or shared, and that is structural rather than a flag: nothing is stored, so there is no definition to schedule and no run to mint a link against. Once per organization — not per person, not per month — because the preview exists so a lead can see their own numbers before asking anyone to pay, which takes one report.
 

@@ -35,9 +35,12 @@
  */
 
 import { ASK_AGENT_PROPOSER } from '@pipeline-builder/api-core';
-import type { AskProposalProvenance, ComplianceExemptionRequest, OrgSettingRequest, OrgSettingValue } from '@pipeline-builder/api-core';
+import type {
+  AskProposalKind, AskProposalProvenance, ComplianceExemptionRequest, OrgSettingRequest, OrgSettingValue, ReportDefinitionDraft, ReportSectionId,
+} from '@pipeline-builder/api-core';
 import type { TemplateDraftValidation } from '@pipeline-builder/pipeline-core';
 import type { DownstreamErrorDetails } from './downstream-error.js';
+import type { Unavailable } from './tool-helpers.js';
 
 /**
  * Stamped into every proposal; the UI passes it to the create/update call's
@@ -50,7 +53,7 @@ export const ASK_PROVENANCE: AskProposalProvenance = { proposedBy: ASK_AGENT_PRO
 
 /** Which service, verb and route commits a change proposal, and what it needs. */
 export interface CommitTarget {
-  service: 'pipeline' | 'plugin' | 'platform' | 'compliance';
+  service: 'pipeline' | 'plugin' | 'platform' | 'compliance' | 'reporting';
   method: 'POST' | 'PUT' | 'PATCH';
   /** Path template with `:id` where the proposal's `id` goes. */
   path: string;
@@ -295,6 +298,33 @@ export interface ExemptionRequestProposal extends ProposalBase {
   commit: CommitTarget;
 }
 
+// -- REPORT proposals ---------------------------------------------------------
+
+/**
+ * A new stakeholder report definition (`POST /reports/stakeholder/definitions`).
+ * CREATE-only: Ask never edits, pauses or deletes a report.
+ *
+ * `draft` is api-core's {@link ReportDefinitionDraft}, and the card commits
+ * exactly `buildReportDefinitionRequest(draft)` — the request the reporting route
+ * validates with the same shared schema, with auto-send off and no AI provider
+ * by type. Recipients are the org's EXISTING, confirmed recipients, by id, shown
+ * by display name only (never an address).
+ */
+export interface ReportProposal extends ProposalBase {
+  kind: 'report';
+  draft: ReportDefinitionDraft;
+  /** Display names for `draft.recipientIds`, in the same order. Never an address. */
+  recipients: Array<{ id: string; name: string }>;
+  /** The draft's sections the org's plan lacks the feature for: kept, and shown locked. */
+  lockedSections: ReportSectionId[];
+  /** Plain sentences for the card (an org default applies, a check could not run). */
+  notices?: string[];
+  /** Set only when the duplicate-name check could not read the org's reports. */
+  duplicateCheck?: { unavailable: Unavailable };
+  /** `reports:write`, or `reports:rollup` for a rollup draft (it needs both). */
+  commit: CommitTarget;
+}
+
 /** Every reviewable draft the Ask agent can emit. */
 export type AskProposal =
   | PipelineProposal
@@ -303,9 +333,17 @@ export type AskProposal =
   | EditProposal
   | OrgSettingsProposal
   | InstallChangeProposal
-  | ExemptionRequestProposal;
+  | ExemptionRequestProposal
+  | ReportProposal;
 
 export type ProposalKind = AskProposal['kind'];
+
+/**
+ * The kinds this service emits are exactly api-core's (the table the browser and
+ * the appliability check read): a kind added on one side only fails to compile.
+ */
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+export const PROPOSAL_KINDS_MATCH: Same<ProposalKind, AskProposalKind> = true;
 
 /**
  * The tool's uniform "I did not draft it" answer: same envelope, `error` set and

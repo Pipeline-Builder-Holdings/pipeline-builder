@@ -61,13 +61,15 @@
  */
 
 import { orgSettingRequests, type OrgSettingSurface } from '@pipeline-builder/api-core/ask-proposals';
+import { buildReportDefinitionRequest } from '@pipeline-builder/api-core/report-catalog';
 import api from '@/lib/api';
 import { isConcurrencyConflict } from '@/lib/api/concurrency';
 import { invalidate } from '@/lib/api-cache';
+import { REPORTS_STAKEHOLDER_HREF, reportDefinitionHref, reportIdParam } from '@/lib/report-links';
 import type { BuilderProps } from '@/types';
 import { commitPayload, staleFields } from './proposal-diff';
 import type { Proposal } from './proposal';
-import { appliableOrgSettingChanges, orgSettingsReview, proposalDiff, proposalSides } from './proposal';
+import { appliableOrgSettingChanges, orgSettingsReview, proposalDiff, proposalSides, reportDraft } from './proposal';
 import { applyOrgSettingRequests, PROPOSED_BY_AGENT, readOrgSettings } from './org-settings-client';
 
 /**
@@ -95,6 +97,12 @@ export class PartialApplyError extends Error {
     super(message);
     this.name = 'PartialApplyError';
   }
+}
+
+/** What a commit produced that the card shows afterwards. */
+export interface CommitOutcome {
+  /** Where the created entity opens, when it has a page of its own (a report's deep link). */
+  href?: string;
 }
 
 /** Options for {@link commitProposal}. */
@@ -234,8 +242,8 @@ async function applyPayload(p: Proposal, id: string, payload: Row): Promise<void
   }
 }
 
-/** Create kinds: the drafted document, committed through the normal create route. */
-async function commitCreate(p: Proposal): Promise<boolean> {
+/** Create kinds: the drafted document, committed through the normal create route. Null when `p` is not one. */
+async function commitCreate(p: Proposal): Promise<CommitOutcome | null> {
   if (p.kind === 'pipeline') {
     // The drafted `props` is a full BuilderProps; wrap it in the create envelope
     // exactly like the normal create flow. Its organization (when the draft has
@@ -252,7 +260,7 @@ async function commitCreate(p: Proposal): Promise<boolean> {
     }, PROPOSED_BY_AGENT);
     // Every cached pipeline list (the Pipelines page, palette, home) is stale now.
     invalidate.pipelines();
-    return true;
+    return {};
   }
 
   if (p.kind === 'plugin') {
@@ -262,27 +270,45 @@ async function commitCreate(p: Proposal): Promise<boolean> {
       dockerfile: p.dockerfile,
       visibility: 'private',
     }, PROPOSED_BY_AGENT);
-    return true;
+    return {};
   }
 
   if (p.kind === 'template') {
     const tmpl = p.template as Parameters<typeof api.createPipelineTemplate>[0] | undefined;
     if (!tmpl?.name || !tmpl.props) throw incomplete('missing name/props');
     await api.createPipelineTemplate(tmpl, PROPOSED_BY_AGENT);
-    return true;
+    return {};
   }
 
-  return false;
+  if (p.kind === 'report') {
+    // Re-read against the shared catalog, and sent as EXACTLY the request the
+    // catalog builds from it — autoSend off and no AI provider, by type. No
+    // body from the stream is ever forwarded.
+    const draft = reportDraft(p);
+    if (!draft) throw incomplete('the draft does not match the report catalog');
+    const res = await api.createReportDefinition(buildReportDefinitionRequest(draft), PROPOSED_BY_AGENT);
+    if (!res.success) throw new Error('Could not create the report.');
+    invalidate.reportDefinitions();
+    // The link is built only from the id the server returned, and only from a UUID.
+    const id = reportIdParam(res.data?.definition?.id);
+    return { href: id ? reportDefinitionHref(id) : REPORTS_STAKEHOLDER_HREF };
+  }
+
+  return null;
 }
 
 /**
  * Commit a proposal. The caller has already re-checked the kind's permissions —
  * a refused proposal must never look like a failed draft.
  */
-export async function commitProposal(p: Proposal, opts: CommitOptions = {}): Promise<void> {
-  if (await commitCreate(p)) return;
+export async function commitProposal(p: Proposal, opts: CommitOptions = {}): Promise<CommitOutcome> {
+  const created = await commitCreate(p);
+  if (created) return created;
 
-  if (p.kind === 'org-settings-edit') return commitOrgSettings(p, opts.skipSurfaces);
+  if (p.kind === 'org-settings-edit') {
+    await commitOrgSettings(p, opts.skipSurfaces);
+    return {};
+  }
 
   const diff = proposalDiff(p);
   const payload = commitPayload(proposalSides(p).proposed, diff.rows);
@@ -305,4 +331,5 @@ export async function commitProposal(p: Proposal, opts: CommitOptions = {}): Pro
     if (isConcurrencyConflict(err)) throw new StaleDraftError([], CHANGED_SINCE_DRAFTED_MESSAGE);
     throw err;
   }
+  return {};
 }

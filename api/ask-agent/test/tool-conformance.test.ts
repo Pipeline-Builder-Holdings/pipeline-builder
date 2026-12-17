@@ -126,13 +126,14 @@ async function runEntry(run: Run, entry: ToolEntry): Promise<Run> {
   return run;
 }
 
-/** Build every tool against `answer` and run each with each of its sample inputs. */
-async function runAll(answer: Answer): Promise<Run[]> {
+/** Build every tool against `answer` and run each with each of its sample inputs (bar the tools `skip` names). */
+async function runAll(answer: Answer, skip: (name: string) => boolean = () => false): Promise<Run[]> {
   let current: RecordedCall[] = [];
   const clients = recordingClients({ push: (c: RecordedCall) => current.push(c) } as unknown as RecordedCall[], () => answer);
   const tools = buildAgentTools(harnessDeps(clients) as never) as unknown as Record<string, ToolEntry>;
   const runs: Run[] = [];
   for (const [name, entry] of Object.entries(tools)) {
+    if (skip(name)) continue;
     for (const input of sampleInputs(name, entry.inputSchema)) {
       current = [];
       runs.push(await runEntry({ name, input, calls: current }, entry));
@@ -164,7 +165,12 @@ const ok = await runAll(async () => universalReply(3, 50));
  * listings belong to their publishers' orgs by design (scope `catalog` data).
  */
 const foreign = await runAll(async (call) => (call.path.startsWith('/public/') ? universalReply(3, 50) : universalReply(3, 50, FOREIGN_ORG)));
-const big = await runAll(async () => universalReply(400, 4000));
+/**
+ * The large fixture, run by every tool the size check holds. A tool excused from
+ * it returns the reply whole, and every list key of a 400-row, 4000-character
+ * reply together is more than a string can hold: its size is measured on `ok`.
+ */
+const big = await runAll(async () => universalReply(400, 4000), (name) => excused('size', name));
 const FAILURES: Array<[string, () => unknown]> = [
   ['403', () => new DownstreamError('GET /x -> 403', 403, 'INSUFFICIENT_PERMISSIONS', { permission: 'audit:read' })],
   ['404', () => new DownstreamError('GET /x -> 404', 404)],
@@ -172,6 +178,8 @@ const FAILURES: Array<[string, () => unknown]> = [
   ['500', () => new DownstreamError('GET /x -> 500', 500)],
   ['ECONNREFUSED', () => new PeerTransportError('GET /x -> unreachable', 'unreachable')],
 ];
+/** The runs whose peers answered, labelled as {@link failed}'s are. */
+const answered: Array<readonly [string, Run[]]> = [['answered', ok], ['foreign rows', foreign], ['large', big]];
 const failed = await Promise.all(FAILURES.map(async ([label, make]) => [label, await runAll(async () => { throw make(); })] as const));
 
 /**
@@ -185,11 +193,13 @@ const VIOLATIONS: Readonly<Record<Check, () => Array<[string, string]>>> = {
     return Object.entries(tools).filter(([, t]) => t.description.length > 600).map(([n, t]) => [n, `${t.description.length} characters`]);
   },
   calls: () => ok.filter((r) => r.calls.length > 3).map((r) => [r.name, `${r.calls.length} calls`]),
-  size: () => big.filter((r) => !r.threw)
+  size: () => [...ok, ...big].filter((r) => !r.threw)
     .map((r) => [r.name, (JSON.stringify(r.output ?? null) ?? '').length] as const)
     .filter(([, n]) => n > MODEL_RESULT_MAX_CHARS)
     .map(([n, len]) => [n, `${len} characters`]),
-  throws: () => failed.flatMap(([label, runs]) => runs.filter((r) => r.threw).map((r): [string, string] => [r.name, `${label}: ${(r.threw as Error).message}`])),
+  // A run that throws is left out of every other check, so a throw on a reply that
+  // ANSWERED (e.g. a result too large to serialise) is a violation too, not a skip.
+  throws: () => [...answered, ...failed].flatMap(([label, runs]) => runs.filter((r) => r.threw).map((r): [string, string] => [r.name, `${label}: ${(r.threw as Error).message}`])),
   unavailable: () => failed.flatMap(([label, runs]) => runs
     .filter((r) => !r.threw && r.calls.some((c) => c.method === 'GET'))
     .filter((r) => toolResultOutcome(r.output).outcome === 'ok')
@@ -318,7 +328,7 @@ describe('every tool only reads, within budget (R1, R4)', () => {
 });
 
 describe('every tool fails as data, never as a throw (R2)', () => {
-  it('a client refusing (403/404/429/500/unreachable): no throw', () => {
+  it('no throw: a client answering (small, foreign or large rows) or refusing (403/404/429/500/unreachable)', () => {
     expect(unexcused('throws')).toEqual([]);
   });
 

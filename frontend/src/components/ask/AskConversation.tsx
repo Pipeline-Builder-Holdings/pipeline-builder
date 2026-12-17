@@ -213,6 +213,7 @@ const AskMessage = memo(function AskMessageBubble({ message: m, index: i, isRead
             proposal={entry.proposal}
             status={entry.status}
             error={entry.error}
+            {...(entry.createdHref ? { createdHref: entry.createdHref } : {})}
             commitAllowed={commitAllowed}
             isReadOnly={isReadOnly}
             onCommit={() => onCommit(i, k)}

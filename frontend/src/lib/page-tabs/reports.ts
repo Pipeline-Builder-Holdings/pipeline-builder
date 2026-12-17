@@ -7,6 +7,7 @@
  * the report's id, so the report components keep their names.
  */
 
+import { REPORT_DEFINITION_PARAM, REPORT_RUN_PARAM } from '@/lib/report-links';
 import { resolveTabLocation, type GroupedTabsConfig, type TabLocation } from './grouped';
 
 export type ReportsTab = 'overview' | 'delivery' | 'quality' | 'security' | 'stakeholder';
@@ -29,6 +30,13 @@ export const REPORTS_TABS: GroupedTabsConfig<ReportsTab, ReportsSection> = {
   groups: REPORTS_GROUPS,
   defaultTab: 'overview',
 };
+
+/**
+ * Query keys that belong to the view being left, dropped on every top-tab switch:
+ * a report's own inner tabs (`sub`, `panel`) and the Stakeholder tab's open
+ * report and run (`definition`, `run` — lib/report-links).
+ */
+export const REPORTS_CLEAR_ON_SELECT = ['sub', 'panel', REPORT_DEFINITION_PARAM, REPORT_RUN_PARAM] as const;
 
 /** Where a Reports `?tab=` and `?section=` land. */
 export function resolveReportsTab(tab: string | undefined, section: string | undefined): TabLocation<ReportsTab, ReportsSection> {

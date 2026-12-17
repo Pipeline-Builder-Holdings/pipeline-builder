@@ -173,6 +173,7 @@
       "^@pipeline-builder/api-core/build-catalog$": "<rootDir>/../packages/api-core/src/types/build-catalog.ts",
       "^@pipeline-builder/api-core/usage-projection$": "<rootDir>/../packages/api-core/src/types/usage-projection.ts",
       "^@pipeline-builder/api-core/tier-limits$": "<rootDir>/../packages/api-core/src/types/tier-limits.ts",
+      "^@pipeline-builder/api-core/report-catalog$": "<rootDir>/../packages/api-core/src/types/report-catalog.ts",
       "^@pipeline-builder/api-core/wire-vocabulary$": "<rootDir>/../packages/api-core/src/types/wire-vocabulary.ts",
       "^@pipeline-builder/api-core/pipeline-runners$": "<rootDir>/../packages/api-core/src/types/pipeline-runners.ts",
       "^@pipeline-builder/api-core/pipeline-naming$": "<rootDir>/../packages/api-core/src/types/pipeline-naming.ts",

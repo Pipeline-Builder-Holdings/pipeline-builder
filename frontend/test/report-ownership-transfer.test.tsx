@@ -50,9 +50,11 @@ jest.mock('@/lib/api', () => ({
 }));
 
 // The roster goes through the query cache; only the fetch underneath it is stubbed, so
-// the dialog exercises the real hook path.
+// the dialog exercises the real hook path. The rest of the module is the real one: the
+// tab's definition list is a tagged read, refreshed through the cache's tag epochs.
 jest.mock('@/lib/query-cache', () => ({
   __esModule: true,
+  ...jest.requireActual<object>('@/lib/query-cache'),
   runQuery: (q: { run: (s?: AbortSignal) => Promise<unknown> }, o?: { signal?: AbortSignal }) => q.run(o?.signal),
 }));
 

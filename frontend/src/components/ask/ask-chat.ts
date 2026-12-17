@@ -27,6 +27,8 @@ export interface ProposalEntry {
    * nothing is written twice).
    */
   applied?: string[];
+  /** After a create: where the new entity opens (a report's own deep link), in place of the kind's page. */
+  createdHref?: string;
 }
 
 /** A stable React key per draft, by the proposal OBJECT (commit and dismiss address it the same way). */

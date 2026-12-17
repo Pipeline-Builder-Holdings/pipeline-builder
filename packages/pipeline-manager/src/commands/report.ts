@@ -25,7 +25,18 @@
  */
 
 import { writeFileSync } from 'node:fs';
-import { WEEK_STARTS } from '@pipeline-builder/api-core';
+import {
+  REPORT_CADENCES,
+  REPORT_DEFINITION_LIMITS,
+  REPORT_SCOPE_KINDS,
+  REPORT_SECTION_IDS,
+  REPORT_SHARE_LINK_TTL_DAYS,
+  REPORT_TEMPLATE_IDS,
+  REPORT_TEMPLATES,
+  WEEK_STARTS,
+  type ReportSectionId,
+  type ReportTemplateId,
+} from '@pipeline-builder/api-core';
 import { Command, Option } from 'commander';
 import pico from 'picocolors';
 import type { ApiClient } from '../utils/api-client.js';
@@ -35,18 +46,6 @@ import { printInfo, printKeyValue, printSection, printSuccess, printWarning } fr
 
 const { bold, dim, green, yellow } = pico;
 
-/** The choices the API accepts (pipeline-data's REPORT_TEMPLATES / REPORT_CADENCES / REPORT_SCOPE_KINDS; test/report.test.ts keeps them equal). */
-export const REPORT_TEMPLATE_CHOICES = ['weekly_delivery', 'monthly_health', 'quarterly_review'] as const;
-export const REPORT_CADENCE_CHOICES = ['weekly', 'monthly', 'quarterly'] as const;
-export const REPORT_SCOPE_CHOICES = ['org', 'projects', 'rollup'] as const;
-/** A share link's lifetime bound in days (pipeline-data MAX_SHARE_LINK_TTL_DAYS). */
-export const SHARE_LINK_MAX_DAYS = 180;
-/** Each template's natural cadence: the default when `--cadence` is not given. */
-const TEMPLATE_CADENCE: Record<(typeof REPORT_TEMPLATE_CHOICES)[number], (typeof REPORT_CADENCE_CHOICES)[number]> = {
-  weekly_delivery: 'weekly',
-  monthly_health: 'monthly',
-  quarterly_review: 'quarterly',
-};
 
 /** The API shape the CLI reads. Narrowed to what it prints. */
 interface ReportDefinition {
@@ -141,10 +140,22 @@ export function parseExpiresDays(value: unknown): number | undefined {
   if (value === undefined) return undefined;
   const raw = String(value).trim();
   const days = Number(raw);
-  if (!/^\d+$/.test(raw) || days < 1 || days > SHARE_LINK_MAX_DAYS) {
-    throw new Error(`--expires-days must be a whole number of days from 1 to ${SHARE_LINK_MAX_DAYS}`);
+  if (!/^\d+$/.test(raw) || days < 1 || days > REPORT_SHARE_LINK_TTL_DAYS.max) {
+    throw new Error(`--expires-days must be a whole number of days from 1 to ${REPORT_SHARE_LINK_TTL_DAYS.max}`);
   }
   return days;
+}
+
+/** `--sections`: catalog section ids, within the definition's bound; absent ⇒ the template's own. */
+export function parseSections(value: unknown): ReportSectionId[] | undefined {
+  if (value === undefined) return undefined;
+  const ids = splitList(value);
+  const unknown = ids.find((s) => !(REPORT_SECTION_IDS as readonly string[]).includes(s));
+  if (unknown !== undefined) throw new Error(`Unknown section "${unknown}". Sections: ${REPORT_SECTION_IDS.join(', ')}`);
+  if (ids.length === 0 || ids.length > REPORT_DEFINITION_LIMITS.sections) {
+    throw new Error(`--sections takes 1 to at most ${REPORT_DEFINITION_LIMITS.sections} section ids`);
+  }
+  return ids as ReportSectionId[];
 }
 
 /** A paused report's state with its reason: "paused" on its own is a support ticket. */
@@ -225,11 +236,12 @@ export function report(program: Command): void {
     .command('create')
     .description('Save a new scheduled report. The creator owns it; a scheduled run is authorized as the owner.')
     .requiredOption('-n, --name <name>', 'Report name, as its recipients will see it')
-    .addOption(new Option('-t, --template <template>', 'The report template').choices(REPORT_TEMPLATE_CHOICES).default('weekly_delivery'))
-    .addOption(new Option('--cadence <cadence>', 'How often it runs (default: the template\'s own — weekly, monthly or quarterly)').choices(REPORT_CADENCE_CHOICES))
-    .option('-z, --timezone <tz>', 'IANA timezone the period is cut in (defaults to the server\'s report default)')
-    .addOption(new Option('--week-start <day>', 'The first day of a weekly period').choices(WEEK_STARTS))
-    .addOption(new Option('--scope <kind>', 'What the report covers').choices(REPORT_SCOPE_CHOICES).default('org'))
+    .addOption(new Option('-t, --template <template>', 'The report template').choices(REPORT_TEMPLATE_IDS).default('weekly_delivery'))
+    .addOption(new Option('--cadence <cadence>', 'How often it runs (default: the template\'s own)').choices(REPORT_CADENCES))
+    .option('--sections <ids>', 'Comma-separated section ids (default: the template\'s own)')
+    .option('-z, --timezone <tz>', 'IANA timezone the period is cut in (default: the organization\'s report timezone, then UTC)')
+    .addOption(new Option('--week-start <day>', 'The first day of a weekly period (default: the organization\'s, then monday)').choices(WEEK_STARTS))
+    .addOption(new Option('--scope <kind>', 'What the report covers').choices(REPORT_SCOPE_KINDS).default('org'))
     .option('--projects <names>', 'Comma-separated project names (with --scope projects)')
     .option('--recipients <ids>', 'Comma-separated recipient IDs from the org\'s distribution list (`report recipients`)')
     .option('--auto-send', 'Publish without review. Off by default — the review step is where the context goes.')))
@@ -238,11 +250,16 @@ export function report(program: Command): void {
       if (options.scope === 'projects' && projects.length === 0) {
         throw new Error('--scope projects needs --projects with at least one project name');
       }
-      const template = options.template as (typeof REPORT_TEMPLATE_CHOICES)[number];
+      if (options.scope !== 'projects' && projects.length > 0) {
+        throw new Error('--projects is only used with --scope projects');
+      }
+      const sections = parseSections(options.sections);
+      const template = options.template as ReportTemplateId;
       const body: Record<string, unknown> = {
         name: options.name,
         template,
-        cadence: options.cadence ?? TEMPLATE_CADENCE[template],
+        cadence: options.cadence ?? REPORT_TEMPLATES[template].cadence,
+        ...(sections ? { sections } : {}),
         scope: options.scope === 'projects' ? { kind: 'projects', projects } : { kind: options.scope },
         recipients: splitList(options.recipients),
         autoSend: options.autoSend === true,
@@ -392,13 +409,13 @@ export function report(program: Command): void {
     .command('link')
     .description('Mint an expiring read-only link to a published run. The token is shown ONCE.')
     .requiredOption('-r, --run <id>', 'Published run ID')
-    .option('--expires-days <days>', `Link lifetime in days, 1-${SHARE_LINK_MAX_DAYS} (server default 30)`)
+    .option('--expires-days <days>', `Link lifetime in days, 1-${REPORT_SHARE_LINK_TTL_DAYS.max} (server default ${REPORT_SHARE_LINK_TTL_DAYS.default})`)
     .option('--redact-names', 'Replace project and pipeline names in the shared view')))
     .action(action('Report Link', 'report-link', async (options, { client, url, json }) => {
       const days = parseExpiresDays(options.expiresDays);
       const data = unwrap<{ link?: ShareLink; url?: string; token?: string; expiresAt: string }>(
         await client.post(url(`/runs/${id(options.run)}/links`), {
-          ...(days !== undefined ? { expiresInDays: days } : {}),
+          ...(days !== undefined ? { ttlDays: days } : {}),
           ...(options.redactNames ? { redactNames: true } : {}),
         }), 'link',
       );

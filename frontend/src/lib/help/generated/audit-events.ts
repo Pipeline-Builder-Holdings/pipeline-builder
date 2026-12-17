@@ -1,6 +1,6 @@
 // GENERATED FROM docs/audit-events.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 0209842073a99252c267003c0357e5bb712a68e513bbb363e5344d85b06eee13
+// SOURCE-SHA256: 7d542a4d810e55f350155ee01a40c2f505ae4cc914403556ca548b576ef17ed2
 // SPDX-License-Identifier: Apache-2.0
 import { ScrollText } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -643,7 +643,7 @@ export const auditEventsTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "The browser asserts it with the X-PB-Proposed-By request header, and the routes that accept it (pipeline.create/.update, plugin.deploy/.update, pipeline_template.create/.update, reporting.settings.update, compliance.notification-preference.update, plugin.security_notifications.update, and the two that file into an approval queue, compliance.exemption.request and plugin.install.change-request) carry the proposable gate; a refused header is counted in ask_provenance_refused_total. The header's whole vocabulary is one word: a request naming any other proposer is refused with a 400 before the write, and the handler's own details stay authoritative — provenance can add proposedBy and nothing else. A change made by hand records no proposedBy at all, which is what makes the key's presence mean something. The two queue routes matter most: the row they file is decided by a DIFFERENT person (compliance:write / plugin_installs:manage), and that approver is the one reader who could not otherwise tell the request was drafted by the agent."
+          "content": "The browser asserts it with the X-PB-Proposed-By request header, and the routes that accept it (pipeline.create/.update, plugin.deploy/.update, pipeline_template.create/.update, reporting.settings.update, reporting.report.definition.create, compliance.notification-preference.update, plugin.security_notifications.update, and the two that file into an approval queue, compliance.exemption.request and plugin.install.change-request) carry the proposable gate; a refused header is counted in ask_provenance_refused_total. The header's whole vocabulary is one word: a request naming any other proposer is refused with a 400 before the write, and the handler's own details stay authoritative — provenance can add proposedBy and nothing else. A change made by hand records no proposedBy at all, which is what makes the key's presence mean something. The two queue routes matter most: the row they file is decided by a DIFFERENT person (compliance:write / plugin_installs:manage), and that approver is the one reader who could not otherwise tell the request was drafted by the agent."
         },
         {
           "type": "text",

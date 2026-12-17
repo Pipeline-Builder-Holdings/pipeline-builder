@@ -1,12 +1,13 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { REPORT_RUN_STATUS_LABELS, REPORT_SHARE_LINK_TTL_DAYS, type ReportRunStatus } from '@pipeline-builder/api-core/report-catalog';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { AlertTriangle, ArrowDown, ArrowRight, ArrowUp, Download, Link2, Lock, Sparkles, Trash2 } from 'lucide-react';
 import { AIDisabledNotice } from '@/components/ui/AIServedBy';
 import { AIQuotaHint } from '@/components/ui/AIQuotaHint';
-import { Badge } from '@/components/ui/Badge';
+import { Badge, type BadgeColor } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Checkbox } from '@/components/ui/Checkbox';
@@ -36,6 +37,14 @@ import type {
   ReportShareLink,
   TrendDirection,
 } from '@/lib/api/domains/stakeholder-reports';
+
+/** The run's lifecycle badge colour; its words are the catalog's label. */
+const RUN_STATUS_COLORS = {
+  drafting: 'gray',
+  ready_for_review: 'blue',
+  published: 'green',
+  failed: 'red',
+} as const satisfies Record<ReportRunStatus, BadgeColor>;
 
 /** The change arrow per direction. `unknown` has none — an absent comparison is not "flat". */
 const TREND_ARROWS = {
@@ -126,7 +135,7 @@ function ShareLinks({ runId, published, canShare, readOnly, externalSharing }: {
     [runId],
   );
   const form = useFormState();
-  const [ttlDays, setTtlDays] = useState(30);
+  const [ttlDays, setTtlDays] = useState<number>(REPORT_SHARE_LINK_TTL_DAYS.default);
   const [redact, setRedact] = useState(false);
   /** The one and only time the link (and its raw token) is readable. Cleared on
    *  the next mint. The full URL is what gets copied: a bare token is not
@@ -186,7 +195,7 @@ function ShareLinks({ runId, published, canShare, readOnly, externalSharing }: {
               <Input
                 type="number"
                 min={1}
-                max={180}
+                max={REPORT_SHARE_LINK_TTL_DAYS.max}
                 value={ttlDays}
                 onChange={(e) => setTtlDays(Number(e.target.value))}
               />
@@ -468,11 +477,7 @@ export function ReportReview({ run, canAuthor, canShare, externalSharing, readOn
             </p>
           </div>
           <div className="flex items-center gap-2">
-            {published
-              ? <Badge color="green">Published</Badge>
-              : run.status === 'failed'
-                ? <Badge color="red">Failed</Badge>
-                : <Badge color="blue">Ready for review</Badge>}
+            <Badge color={RUN_STATUS_COLORS[run.status]}>{REPORT_RUN_STATUS_LABELS[run.status]}</Badge>
             {run.supersededBy && <Badge color="gray">Superseded</Badge>}
             {/* Offered for an UNPUBLISHED run too: a lead checking what a manager will
                 receive is the main reason to look at a PDF before publishing. Only hidden
