@@ -60,7 +60,8 @@ jest.unstable_mockModule('../src/core/network.js', () => ({
 }));
 
 const { merge, replaceNonAlphanumeric, extractMetadataEnv } = await import('../src/core/metadata-helpers.js');
-const { createCodeBuildStep, resolvePluginImage, getComputeType, stepOutputDirectory } = await import('../src/core/pipeline-helpers.js');
+const { createCodeBuildStep, resolvePluginImage, getComputeType } = await import('../src/core/pipeline-helpers.js');
+const { stepOutputDirectory } = await import('../src/core/step-plan.js');
 
 describe('merge', () => {
   it('should merge multiple metadata objects', () => {

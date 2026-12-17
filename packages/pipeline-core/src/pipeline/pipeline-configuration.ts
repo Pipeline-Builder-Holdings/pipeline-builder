@@ -4,13 +4,14 @@
 import { defaultPipelineName, pipelineIdentityHash, stageNameError } from '@pipeline-builder/api-core';
 import type { BuilderProps } from './pipeline-builder.js';
 import type { CodeCommitOptions, CodeStarOptions, GitHubOptions, S3Options, SourceType } from './source-types.js';
-import type { PluginOptions, StepCustomization } from './step-types.js';
+import type { PluginOptions } from './step-types.js';
 import { CoreConstants } from '../config/app-config.js';
 import { replaceNonAlphanumeric } from '../core/metadata-helpers.js';
 import type { CodeBuildDefaults, NetworkConfig } from '../core/network-types.js';
 import type { MetaDataType } from '../core/pipeline-types.js';
 import { MetadataKeys, TriggerType } from '../core/pipeline-types.js';
 import { pipelineScopeMetadata } from '../core/plugin-contract.js';
+import type { StepCustomization } from '../core/step-plan.js';
 
 const nonBlank = (v: string | undefined): string | undefined => (v && v.trim() ? v : undefined);
 

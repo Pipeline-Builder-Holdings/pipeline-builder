@@ -26,6 +26,7 @@
  * **Helpers**
  * - replaceNonAlphanumeric, extractMetadataEnv — string and metadata utilities
  * - resolveFailureBehavior, wrapCommandsForFailureBehavior — a step's failureBehavior, as CodeBuild runs it
+ * - buildStepEnv, buildStepCommands, explainStepEnv — a plugin step's env and commands, as the build renders them
  *
  * The Postgres/Drizzle data layer (db, schema, CrudService, query builders,
  * filter/compliance types, etc.) is NOT re-exported here — import those
@@ -43,7 +44,9 @@ export { parsePlatformBaseUrl } from './config/infrastructure-config.js';
 export { ComputeType, PluginType, type MetaDataType, type Visibility, MetadataKeys, type MetadataKey } from './core/pipeline-types.js';
 export * from './core/role-types.js';
 export * from './core/security-group-types.js';
-export { replaceNonAlphanumeric, extractMetadataEnv, resolveFailureBehavior, failureBehaviorPinned, wrapCommandsForFailureBehavior, wrapCommandsForExemption, STEP_BOOTSTRAP_CMD } from './core/metadata-helpers.js';
+export { replaceNonAlphanumeric, extractMetadataEnv, resolveFailureBehavior, failureBehaviorPinned, wrapCommandsForFailureBehavior, wrapCommandsForExemption, STEP_BOOTSTRAP_CMD, type StepExemptionGate } from './core/metadata-helpers.js';
+// CDK-free: a plugin step's env (with provenance) and ordered commands, as the build renders them
+export { buildStepEnv, buildStepCommands, explainStepEnv, stepOutputDirectory, type EnvSource, type StepCustomization } from './core/step-plan.js';
 export {
   BUILD_IMAGE_MANIFEST_ACTION,
   BUILD_IMAGE_MANIFEST_STAGE,

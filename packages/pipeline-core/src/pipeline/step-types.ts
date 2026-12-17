@@ -12,6 +12,7 @@ import type { StepExemptionGate } from '../core/metadata-helpers.js';
 import type { NetworkConfig } from '../core/network-types.js';
 import type { MetaDataType } from '../core/pipeline-types.js';
 import type { ResolvedPlugin } from '../core/plugin-lookup-envelope.js';
+import type { StepCustomization } from '../core/step-plan.js';
 
 /**
  * Options for selecting and configuring a plugin
@@ -77,28 +78,6 @@ export interface SynthOptions extends StepCustomization {
    * Overrides the pipeline-level `defaults.network` when both are provided.
    */
   readonly network?: NetworkConfig;
-}
-
-/**
- * Per-step customization options for commands and environment variables.
- * Custom commands are injected before/after the plugin's commands.
- * Custom env vars are merged on top of the plugin's defaults.
- */
-export interface StepCustomization {
-  /** Commands to run before the plugin's install commands */
-  readonly preInstallCommands?: string[];
-
-  /** Commands to run after the plugin's install commands */
-  readonly postInstallCommands?: string[];
-
-  /** Commands to run before the plugin's build commands */
-  readonly preCommands?: string[];
-
-  /** Commands to run after the plugin's build commands */
-  readonly postCommands?: string[];
-
-  /** Custom environment variables merged on top of the plugin's env */
-  readonly env?: Record<string, string>;
 }
 
 /**
