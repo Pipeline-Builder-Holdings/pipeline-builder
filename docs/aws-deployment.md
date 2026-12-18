@@ -1301,7 +1301,7 @@ telemetry** — enough to compute success rates, stage/action timing, and DORA m
 | `environment` | The deploy stage's env, from the pipeline's `pb.deploys` tag |
 | `detail` | Raw CodePipeline event detail **with `account` removed** (log URL / error code for drill-down) |
 
-Reference: [`@pipeline-builder/pipeline-events`](https://github.com/Pipeline-Builder-Holdings/pipeline-builder/blob/main/packages/pipeline-events/README.md#data-forwarded-to-the-platform).
+Reference: [`@pipeline-builder/pipeline-events`](https://github.com/pipeline-builder-holdings/pipeline-builder/blob/main/packages/pipeline-events/README.md#data-forwarded-to-the-platform).
 
 ### 4. Verify Reporting
 
@@ -1784,7 +1784,7 @@ The job runs in the upgrade project with UpgradeRole's credentials, talks to AWS
 | --- | --- |
 | `starting` | Every input from the project's environment is well formed, and the running job script is the pinned one. |
 | `resolving` | Its own stack is in a `*_COMPLETE` state; the stack policy carries the lock; the target exists in the registry's packument for `@pipeline-builder/pipeline-manager`, is a stable `x.y.z`, is newer than the stack's `PipelineManagerVersion`, and was published at least `SelfUpgradeMinReleaseAgeHours` ago. |
-| `verifying` | Downloads the tarball (served by registry.npmjs.org only), checks its sha512 against `dist.integrity`, the registry's ECDSA signature over it (npm's keys from `registry.npmjs.org/-/npm/v1/keys`), and its **npm provenance attestation**: the registry must list one for that exact version, and its in-toto SLSA v1 statement must name the tarball's sha512 and say it was built by GitHub Actions from `https://github.com/Pipeline-Builder-Holdings/pipeline-builder`, workflow `.github/workflows/release.yml`. Then it reads only `package.json` (which must declare `pipelineBuilder.selfUpgradeProtocol` 1), the new release's template renderer and its three function bundles; nothing else in the tarball is used. |
+| `verifying` | Downloads the tarball (served by registry.npmjs.org only), checks its sha512 against `dist.integrity`, the registry's ECDSA signature over it (npm's keys from `registry.npmjs.org/-/npm/v1/keys`), and its **npm provenance attestation**: the registry must list one for that exact version, and its in-toto SLSA v1 statement must name the tarball's sha512 and say it was built by GitHub Actions from `https://github.com/pipeline-builder-holdings/pipeline-builder`, workflow `.github/workflows/release.yml`. Then it reads only `package.json` (which must declare `pipelineBuilder.selfUpgradeProtocol` 1), the new release's template renderer and its three function bundles; nothing else in the tarball is used. |
 | `rendering` | Runs the NEW release's template renderer **sandboxed**: Node's permission model (it may read only its own file; no child processes, workers or native addons), an empty environment (no AWS credentials), 60 seconds and 2 MB of output at most. It gets the stack's current parameters and returns the new template. |
 | `validating` | Replaces the locked resources with their live definitions, then checks the template statically: no IAM users, groups, access keys, instance profiles, inline or new managed policies, custom resources, nested stacks, macros or layers; every role keeps the live boundary; trust and resource policies admit only allowlisted AWS services, the account itself or the connector's own roles; functions run inline zip code. Uploads it under `pipeline-builder-account/upgrade/<runnerId>/`, creates change set `pb-upgrade-<id>` keeping every parameter except `PipelineManagerVersion`, and refuses a change set that touches a locked resource or replaces or removes the endpoint, the deploy grant key or the reporting queues. |
 | `updating_stack` | Executes the change set and waits for `UPDATE_COMPLETE`. |
@@ -1804,7 +1804,7 @@ The dashboard shows each failure's title, whether trying again can help and, whe
 | `UPGRADE_PRERELEASE_REFUSED` | The target is not a stable `x.y.z`. | Pre-releases are never installed by an upgrade; use `setup-account`. |
 | `UPGRADE_RELEASE_TOO_NEW` | The release is younger than the stack's `SelfUpgradeMinReleaseAgeHours`. | Try again later. |
 | `UPGRADE_REGISTRY_UNREACHABLE` | registry.npmjs.org could not be reached from the build, or the build could not start. | Check the project's network egress; try again. |
-| `UPGRADE_INTEGRITY_FAILED` | The tarball does not match its `dist.integrity`, is not served by registry.npmjs.org, or cannot be read. | Do not install it. Report it as a [security problem](https://github.com/Pipeline-Builder-Holdings/pipeline-builder/blob/main/SECURITY.md#reporting-a-vulnerability). |
+| `UPGRADE_INTEGRITY_FAILED` | The tarball does not match its `dist.integrity`, is not served by registry.npmjs.org, or cannot be read. | Do not install it. Report it as a [security problem](https://github.com/pipeline-builder-holdings/pipeline-builder/blob/main/SECURITY.md#reporting-a-vulnerability). |
 | `UPGRADE_SIGNATURE_FAILED` | npm's registry signature over the release did not verify. | As above. |
 | `UPGRADE_PROVENANCE_FAILED` | The release has no provenance attestation, or it does not name the tarball, the repository or the release workflow. | As above, unless it is a release from before provenance (see below). |
 | `UPGRADE_PROTOCOL_MISMATCH` | The release speaks another self-upgrade protocol, or lacks a file the job needs. | Run the guided `setup-account` command. |
@@ -1855,7 +1855,7 @@ A **dry run** with your own AWS credentials: it finds the connector's stack (the
 | --- | --- |
 | What the platform can ask for | **A version number.** It cannot choose where the code comes from, what is checked or what the stack may become. The connector refuses anything but a stable version newer than its own. |
 | Where the code comes from | `@pipeline-builder/pipeline-manager` on **registry.npmjs.org** only (packument, tarball, signing keys and attestations; redirects refused). |
-| What a release must prove | The tarball's sha512 equals `dist.integrity`; npm's registry signature verifies; its provenance attestation names that sha512, the repository `Pipeline-Builder-Holdings/pipeline-builder` and the workflow `.github/workflows/release.yml`; it is at least 24 hours old (your `--self-upgrade-min-release-age`). |
+| What a release must prove | The tarball's sha512 equals `dist.integrity`; npm's registry signature verifies; its provenance attestation names that sha512, the repository `pipeline-builder-holdings/pipeline-builder` and the workflow `.github/workflows/release.yml`; it is at least 24 hours old (your `--self-upgrade-min-release-age`). |
 | What the new release's code runs with | Its template renderer runs sandboxed, with no credentials and read access to its own file only. Its function bundles are installed only after the template passes the guard. |
 | What decides | The job script **you** installed with `setup-account`, pinned by sha256 in the stack; never code from the new release. It changes only when a person re-runs `setup-account`. |
 | What an upgrade can change | Not the upgrade machinery: the stack policy locks `UpgradeRole`, `UpgradeProject`, `UpgradeLogGroup` and `ConnectorBoundaryPolicy`, the guard copies their live definitions, and UpgradeRole has no `cloudformation:UpdateStack` or `SetStackPolicy` and cannot change its own permissions or the boundary. Every connector role it creates or changes keeps the boundary. |
@@ -1864,7 +1864,7 @@ A **dry run** with your own AWS credentials: it finds the connector's stack (the
 
 **Releases up to 6.5.25 carry no provenance.** They were published before the release workflow attested its packages, so an upgrade to any of them fails `UPGRADE_PROVENANCE_FAILED`. The first release a connector can self-upgrade to is the first one the fixed release workflow publishes; until then, upgrade by hand.
 
-The risks that remain are listed in the [security policy](https://github.com/Pipeline-Builder-Holdings/pipeline-builder/blob/main/SECURITY.md#connector-self-upgrade).
+The risks that remain are listed in the [security policy](https://github.com/pipeline-builder-holdings/pipeline-builder/blob/main/SECURITY.md#connector-self-upgrade).
 
 ### Two-account smoke test
 

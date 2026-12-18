@@ -1839,7 +1839,7 @@ export function isNewerStableVersion(target: unknown, current: unknown): boolean
 export const SELF_UPGRADE_PACKAGE = '@pipeline-builder/pipeline-manager';
 /** The self-upgrade protocol: a release's package.json `pipelineBuilder.selfUpgradeProtocol` must equal it (else UPGRADE_PROTOCOL_MISMATCH). */
 export const SELF_UPGRADE_PROTOCOL = 1;
-/** The repository a release's npm provenance attestation must name as its source (else UPGRADE_PROVENANCE_FAILED). */
+/** The repository a release's npm provenance attestation must name as its source (else UPGRADE_PROVENANCE_FAILED). GitHub's exact case: compared byte for byte. */
 export const SELF_UPGRADE_PROVENANCE_REPO = 'https://github.com/Pipeline-Builder-Holdings/pipeline-builder';
 /** The workflow path that attestation must name as its builder. */
 export const SELF_UPGRADE_PROVENANCE_WORKFLOW = '.github/workflows/release.yml';

@@ -1,6 +1,6 @@
 // GENERATED FROM docs/permissions.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 7e0592a3d3f7a5a95140435e822f4b16b4915114c492b8ad126b3d4eb95124bd
+// SOURCE-SHA256: 570de1ae1797df2e5040ec88ba3ad13c35cab0ac2d9941c330aa3192df8f643b
 // SPDX-License-Identifier: Apache-2.0
 import { UserCog } from 'lucide-react';
 import type { HelpTopic } from '../types';

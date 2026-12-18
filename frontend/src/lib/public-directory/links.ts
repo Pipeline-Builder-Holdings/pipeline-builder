@@ -6,7 +6,7 @@ import { sameOriginPath } from '@/lib/same-origin';
 import { OFFICIAL_PUBLISHER } from './types';
 
 /** The project's source repository. */
-export const PROJECT_REPO_URL = 'https://github.com/Pipeline-Builder-Holdings/pipeline-builder';
+export const PROJECT_REPO_URL = 'https://github.com/pipeline-builder-holdings/pipeline-builder';
 
 /**
  * The published documentation site (`_config.yml`: url + empty baseurl, so it is

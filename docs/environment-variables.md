@@ -495,7 +495,7 @@ reachable through the pooler.
 |----------|---------|-------------|
 | `REDIS_URL` | — | **Standalone:** `redis://<host>:<port>[/db]`, or `rediss://` for TLS |
 | `REDIS_PASSWORD` | — | Data-node AUTH password (optional, either mode) |
-| `REDIS_SENTINELS` | — | **HA:** comma-separated `host:port` Sentinel list. The app connects via Sentinel and follows the promoted primary after a failover. Also the shape a managed ElastiCache (cluster-mode-disabled) uses. See [`deploy/aws/*/k8s/redis-sentinel.yaml`](https://github.com/Pipeline-Builder-Holdings/pipeline-builder/blob/main/deploy/aws/eks/k8s/redis-sentinel.yaml) |
+| `REDIS_SENTINELS` | — | **HA:** comma-separated `host:port` Sentinel list. The app connects via Sentinel and follows the promoted primary after a failover. Also the shape a managed ElastiCache (cluster-mode-disabled) uses. See [`deploy/aws/*/k8s/redis-sentinel.yaml`](https://github.com/pipeline-builder-holdings/pipeline-builder/blob/main/deploy/aws/eks/k8s/redis-sentinel.yaml) |
 | `REDIS_SENTINEL_MASTER` | `mymaster` | Sentinel monitored-primary name (Sentinel mode) |
 | `REDIS_SENTINEL_PASSWORD` | — | Sentinel AUTH password (Sentinel mode, optional) |
 | `REDIS_DB_{TIER}` | `0` | Plugin service: the Redis database (0–15) that tier's build queue uses, per tier (`REDIS_DB_DEVELOPER` … `REDIS_DB_UNLIMITED`), for operators who want tiers apart at the Redis level. A non-integer value refuses startup; an integer outside 0–15 falls back to `0` without refusing |

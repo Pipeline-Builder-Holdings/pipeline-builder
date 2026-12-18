@@ -211,7 +211,7 @@ Parameters:
 
   GitRepo:
     Type: String
-    Default: "https://github.com/Pipeline-Builder-Holdings/pipeline-builder.git"
+    Default: "https://github.com/pipeline-builder-holdings/pipeline-builder.git"
     Description: Git repository URL to clone on the EC2 instance
 
   GitBranch:

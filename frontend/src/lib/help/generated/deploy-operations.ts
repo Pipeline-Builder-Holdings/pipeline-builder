@@ -1,6 +1,6 @@
 // GENERATED FROM docs/deploy-operations.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: d7efe081ebb3cb36de4db71a58feab2b200684144d814a31372daa1ec112576d
+// SOURCE-SHA256: 2f8691c22a358bf9b9c08c8acf1533d5d91ad2bc74ab81679fe5d4c2362f64b3
 // SPDX-License-Identifier: Apache-2.0
 import { Wrench } from 'lucide-react';
 import type { HelpTopic } from '../types';

@@ -1,6 +1,6 @@
 # React JavaScript Template
 
-**Repository:** [Pipeline-Builder-Holdings/vite-deploy-demo](https://github.com/Pipeline-Builder-Holdings/vite-deploy-demo), our fork of [sitek94/vite-deploy-demo](https://github.com/sitek94/vite-deploy-demo) with its dependencies updated so every step in this template passes
+**Repository:** [pipeline-builder-holdings/vite-deploy-demo](https://github.com/pipeline-builder-holdings/vite-deploy-demo), our fork of [sitek94/vite-deploy-demo](https://github.com/sitek94/vite-deploy-demo) with its dependencies updated so every step in this template passes
 **Language:** JavaScript / TypeScript
 **Build Tool:** Vite / npm
 

@@ -1,6 +1,6 @@
 # Rails Ruby Template
 
-**Repository:** [Pipeline-Builder-Holdings/hello-world-rails](https://github.com/Pipeline-Builder-Holdings/hello-world-rails), our fork of [m9sh/hello-world-rails](https://github.com/m9sh/hello-world-rails) with its dependencies updated so every step in this template passes
+**Repository:** [pipeline-builder-holdings/hello-world-rails](https://github.com/pipeline-builder-holdings/hello-world-rails), our fork of [m9sh/hello-world-rails](https://github.com/m9sh/hello-world-rails) with its dependencies updated so every step in this template passes
 **Language:** Ruby
 **Build Tool:** Bundler / Rails
 

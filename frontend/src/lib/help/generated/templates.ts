@@ -1,6 +1,6 @@
 // GENERATED FROM docs/templates.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: c66eec594b2e6749140f4dbb11f440fd5199554f47c8ef5abbaec77696b3b2e3
+// SOURCE-SHA256: 49ca6a81902655e809cd5562d31af4aa12df456232f32b7c5f2865475a8c3d7f
 // SPDX-License-Identifier: Apache-2.0
 import { Braces } from 'lucide-react';
 import type { HelpTopic } from '../types';
