@@ -9,13 +9,11 @@
  * provenance rejects a publish whose package.json `repository.url` names a
  * different repo than the one the workflow runs in.
  *
- * The release images moved too, to ghcr.io/pipeline-builder-holdings, so an
- * image reference under the old owner is drift like any other, as is any link
- * to the retired Pages site, and so is the old owner as the default registry
- * login user (GHCR_USER). The old owner is still correct only as the
- * `_config.yml` social handle and the legacy repo slug the signature verifier
- * accepts for images signed before the transfer. CI commits as
- * support@pipeline-builder.io.
+ * The release images moved too, to ghcr.io/pipeline-builder-holdings, and CI
+ * commits as support@pipeline-builder.io. Nothing tracked names the old owner
+ * any more: not an image reference, a registry login user, a link to the
+ * retired Pages site, nor a signing identity (the signature verifier accepts
+ * only this repository's release workflow).
  */
 
 import { execFileSync } from 'child_process';
@@ -23,7 +21,6 @@ import { describe, it, expect } from '@jest/globals';
 import { read, REPO_ROOT } from '../src/index.js';
 
 const NEW_SLUG = 'Pipeline-Builder-Holdings/pipeline-builder';
-const LEGACY_SLUG = 'mwashburn160/pipeline-builder';
 const SELF = 'test/deploy-contracts/test/repo-transfer-contract.test.ts';
 const SIGNATURE_VERIFIER = 'deploy/bin/verify-image-signatures.sh';
 
@@ -45,25 +42,18 @@ function oldOwnerLines(): Array<[string, number, string]> {
 }
 
 describe('repo transfer to Pipeline-Builder-Holdings', () => {
-  it('names the old owner only as the social handle and the legacy signer', () => {
+  it('names the old owner nowhere', () => {
     const drift = oldOwnerLines()
       .filter(([file]) => file !== SELF)
-      .filter(([file, , text]) => {
-        let rest = text;
-        if (file === SIGNATURE_VERIFIER) rest = rest.split(LEGACY_SLUG).join('');
-        if (file === '_config.yml') rest = rest.replace(/username:\s*mwashburn160/, '');
-        return /mwashburn160/i.test(rest);
-      })
       .map(([file, line, text]) => `${file}:${line}: ${text.trim().slice(0, 160)}`);
     expect(drift).toEqual([]);
   });
 
-  it('verifies image signatures against the new repo first, the legacy repo only as a fallback', () => {
+  it('verifies image signatures against this repository\'s release workflow only', () => {
     const verify = read(SIGNATURE_VERIFIER);
     expect(verify).toContain(`REPO_SLUG="\${IMAGE_SIGNING_REPO:-${NEW_SLUG}}"`);
-    expect(verify).toContain(`LEGACY_REPO_SLUG="\${IMAGE_SIGNING_LEGACY_REPO-${LEGACY_SLUG}}"`);
-    expect(verify.indexOf('IDENTITIES=("https://github.com/${REPO_SLUG}/'))
-      .toBeLessThan(verify.indexOf('IDENTITIES+=("https://github.com/${LEGACY_REPO_SLUG}/'));
+    expect(verify).toContain('IDENTITY="https://github.com/${REPO_SLUG}/${WORKFLOW_REF}@${SIGNING_GIT_REF}"');
+    expect(verify.match(/--certificate-identity /g)).toHaveLength(1);
   });
 
   it('points the CLI and published packages at the new repo', () => {
