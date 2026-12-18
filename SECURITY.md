@@ -49,7 +49,7 @@ For context when assessing an issue:
 
 - Container images are scanned before they are published (fixable findings at or above the `GRYPE_FAIL_ON` severity — Critical by default — block the release), signed keyless with Sigstore cosign, and carry an SPDX SBOM attestation. Deploy manifests pin images by verified digest.
 - Published images and third-party images pinned in the deploy tree are rescanned nightly for newly disclosed vulnerabilities.
-- npm packages are published with provenance from the release workflow.
+- npm packages are published from the release workflow through npm trusted publishing (GitHub OIDC); CI holds no npm token. Every version carries a provenance attestation naming this repository and `.github/workflows/release.yml`.
 - Every pull request runs dependency auditing, secret scanning and CodeQL.
 
 ## Threat model
