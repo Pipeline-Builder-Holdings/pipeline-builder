@@ -48,9 +48,6 @@ jobs:
       - name: Install dependencies
         id: install_dependencies
         run: pnpm install --frozen-lockfile
-      - name: Set git user
-        id: set_git_user
-        run: git config user.name "ci" && git config user.email "support@pipeline-builder.io"
       - name: Prune tags older than 15 days
         id: prune_tags_older_than_15_days
         run: |-
@@ -92,9 +89,7 @@ jobs:
           echo "AFFECTED_PROJECTS=$AFFECTED" >> $GITHUB_OUTPUT
           echo "AFFECTED_IMAGES=$(jq -c . <<< "$IMAGES")" >> $GITHUB_OUTPUT
           echo "FORCED_IMAGES=$(jq -c . <<< "$FORCED")" >> $GITHUB_OUTPUT
-      - name: Affected details
-        id: affected_details
-        run: echo AFFECTED_PROJECTS=${{ steps.affected.outputs.AFFECTED_PROJECTS }} && echo AFFECTED_IMAGES=${{ steps.affected.outputs.AFFECTED_IMAGES }} && echo FORCED_IMAGES=${{ steps.affected.outputs.FORCED_IMAGES }}
+          echo "AFFECTED_PROJECTS=$AFFECTED"; echo "AFFECTED_IMAGES=$(jq -c . <<< "$IMAGES")"; echo "FORCED_IMAGES=$(jq -c . <<< "$FORCED")"
   build:
     name: build
     needs: init
@@ -140,10 +135,7 @@ jobs:
         run: git config user.name "ci" && git config user.email "support@pipeline-builder.io"
       - name: Set NX:BASE, NX:HEAD
         id: set_nx_base_nx_head
-        run: echo NX_BASE=${{ needs.init.outputs.NX_BASE }} >> $GITHUB_ENV && echo NX_HEAD=${{ needs.init.outputs.NX_HEAD }}  >> $GITHUB_ENV
-      - name: Details NX_BASE, NX_HEAD
-        id: details_nx_base_nx_head
-        run: 'echo "NX_BASE: ${{ env.NX_BASE }}, NX_HEAD: ${{ env.NX_HEAD }}"'
+        run: echo NX_BASE=${{ needs.init.outputs.NX_BASE }} >> $GITHUB_ENV && echo NX_HEAD=${{ needs.init.outputs.NX_HEAD }} >> $GITHUB_ENV && echo "NX_BASE=${{ needs.init.outputs.NX_BASE }} NX_HEAD=${{ needs.init.outputs.NX_HEAD }}"
       - name: Restore Nx cache
         id: restore_nx_cache
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
@@ -296,20 +288,13 @@ jobs:
       - name: Install dependencies
         id: install_dependencies
         run: pnpm install --frozen-lockfile
-      - name: Set git user
-        id: set_git_user
-        run: git config user.name "ci" && git config user.email "support@pipeline-builder.io"
       - name: Download artifact
-        id: dnload_artifact
+        id: download_artifact
         if: ${{ matrix.project_name == 'frontend' }}
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: artifacts
-          path: dnload
-      - name: Copy artifacts to destination
-        id: copy_artifacts_to_destination
-        if: ${{ matrix.project_name == 'frontend' }}
-        run: cp -rv dnload/* ./
+          path: .
       - name: Extract frontend bundle
         id: extract_frontend_bundle
         if: ${{ matrix.project_name == 'frontend' }}
