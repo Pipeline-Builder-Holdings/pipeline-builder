@@ -42,7 +42,7 @@ import { TypeScriptProject } from 'projen/lib/typescript';
  * Every action the generated workflows use, pinned to a full COMMIT SHA (the
  * tag it tracked is in the comment). A tag is mutable — whoever controls the
  * action's repo can move `v6` to new code that then runs with this repo's
- * GHRC_TOKEN / NPM token / id-token. A SHA cannot move. Bump deliberately:
+ * GHRC_TOKEN / id-token. A SHA cannot move. Bump deliberately:
  * `gh api repos/<owner>/<repo>/commits/<tag> --jq .sha`.
  */
 /**
@@ -610,9 +610,10 @@ export class Workflow extends Component {
                 actions: JobPermission.READ,
                 contents: JobPermission.WRITE,
                 packages: JobPermission.READ,
-                // `pnpm publish` attempts npm OIDC ("trusted publishing") and needs an
-                // id-token; without this it warns (ERR_PNPM_ID_TOKEN_GITHUB_WORKFLOW_INCORRECT_PERMISSIONS)
-                // before falling back to NPM_TOKEN.
+                // npm trusted publishing: `pnpm publish` exchanges this job's OIDC
+                // id-token for the publish credential (there is no npm token), and
+                // the same token signs the provenance statement. Without it the
+                // publish fails (ERR_PNPM_ID_TOKEN_GITHUB_WORKFLOW_INCORRECT_PERMISSIONS).
                 idToken: JobPermission.WRITE,
             },
             outputs: {
@@ -695,7 +696,6 @@ export class Workflow extends Component {
                     if: '${{ contains(steps.check.outputs.AFFECTED_LIBS, \'"pipeline-manager"\') }}',
                     run: 'set -euo pipefail && pnpm --filter @pipeline-builder/pipeline-manager run bundle && V=$(jq -r .version packages/pipeline-manager/package.json) && if ! grep -qF "\\"$V\\"" packages/pipeline-manager/dist/lambda/runner-handler.js; then echo "::error::dist/lambda/runner-handler.js does not carry the released version $V"; exit 1; fi',
                 },
-                Workflow.npmPublishAuthStep(Workflow.PUBLISH_LIBS_IF),
                 {
                     name: 'Publish npm packages',
                     // Skip on both the empty-array `[]` and the empty-string case:
@@ -722,13 +722,22 @@ export class Workflow extends Component {
                     // connector's self-upgrade job requires (repo + release.yml
                     // pinned) before it installs a release, and what the
                     // "Verify npm provenance attestations" step below checks
-                    // the registry now lists. That needs the job's `id-token: write`, which
-                    // is also what npm TRUSTED PUBLISHING (OIDC) exchanges for a
-                    // short-lived publish token — once a trusted publisher is
-                    // configured for each package on npmjs.com (repo
-                    // Pipeline-Builder-Holdings/pipeline-builder, workflow release.yml) the
-                    // long-lived NPM_TOKEN set in "Configure npm publish auth" is
-                    // only a fallback and can be deleted.
+                    // the registry now lists.
+                    //
+                    // AUTH: npm TRUSTED PUBLISHING only — there is no npm token
+                    // anywhere in CI. pnpm exchanges the job's GitHub OIDC
+                    // id-token (`id-token: write` above) for a short-lived,
+                    // per-package publish credential. Each published package
+                    // must have a trusted publisher configured on npmjs.com
+                    // (package Settings → Trusted publisher → GitHub Actions:
+                    // repository Pipeline-Builder-Holdings/pipeline-builder,
+                    // workflow file release.yml, no environment); a package
+                    // without one fails this step with E404/E403. Renaming this
+                    // workflow file, or moving the repository, breaks the match
+                    // and must be mirrored on npmjs.com. A NEW package cannot be
+                    // trusted-published: npm needs it to exist before a trusted
+                    // publisher can be added, so its first version is published
+                    // by hand by an owner.
                     run: 'npm config set @pipeline-builder:registry=https://registry.npmjs.org/ && FILTERS=$(echo \'${{ steps.check.outputs.AFFECTED_LIBS }}\' | jq -r \'[.[] | "--filter @pipeline-builder/" + .] | join(" ")\') && if [ -z "$FILTERS" ]; then echo "No affected @pipeline-builder libraries to publish."; else pnpm publish --provenance --access public $FILTERS --no-git-checks; fi',
                     env: { NPM_CONFIG_PROVENANCE: 'true' },
                 },
@@ -1484,42 +1493,6 @@ export class Workflow extends Component {
     ];
 
     /**
-     * "Configure npm publish auth": the ONLY step that sees NPM_TOKEN_ENCODED.
-     * It runs in the release `build` job just before "Publish npm packages",
-     * and only when that step will run. Installs need no token: every
-     * dependency, `@pipeline-builder/*` included, is public, so no CI job
-     * authenticates to npm just to install.
-     *
-     * The secret reaches the shell through `env:`, never by `${{ }}`
-     * interpolation into the script text, and the DECODED token is registered
-     * with `::add-mask::` before anything can print it (GitHub only masks the
-     * secret's literal — base64 — value). The token is written to the npm
-     * userconfig with the `printf` builtin so it never appears in a process
-     * argv. An absent secret is not an error here: once npm trusted publishing
-     * is configured for every package, the publish needs no token and this
-     * step (and the secret) can be deleted.
-     */
-    private static npmPublishAuthStep(ifCondition: string): JobStep {
-        return {
-            name: 'Configure npm publish auth',
-            if: ifCondition,
-            env: { NPM_TOKEN_ENCODED: '${{ secrets.NPM_TOKEN_ENCODED }}' },
-            run: [
-                'set -euo pipefail',
-                'NPM_TOKEN="$(printf "%s" "$NPM_TOKEN_ENCODED" | base64 -d)"',
-                'if [ -n "$NPM_TOKEN" ]; then',
-                '  echo "::add-mask::$NPM_TOKEN"',
-                '  NPMRC="$(npm config get userconfig)"',
-                '  touch "$NPMRC" && chmod 600 "$NPMRC"',
-                '  printf "//registry.npmjs.org/:_authToken=%s\\n" "$NPM_TOKEN" >> "$NPMRC"',
-                'else',
-                '  echo "NPM_TOKEN_ENCODED is not available; publishing via npm trusted publishing (OIDC) only"',
-                'fi',
-            ].join('\n'),
-        };
-    }
-
-    /**
      * JOB-level env + service containers for every job whose steps reach
      * `nx build` / `nx test` (each project's `build` runs its tests).
      *
@@ -1563,8 +1536,7 @@ export class Workflow extends Component {
 
     /**
      * The release `build` job's "a library is being published" guard, shared by
-     * the publish auth, publish and provenance-verify steps so the token step
-     * can never run without the publish it exists for.
+     * the publish and provenance-verify steps.
      */
     private static readonly PUBLISH_LIBS_IF = '${{ steps.check.outputs.AFFECTED_LIBS != \'[]\' && steps.check.outputs.AFFECTED_LIBS != \'\' }}';
 
@@ -1833,7 +1805,7 @@ export class Workflow extends Component {
      * 3. **Setup Node.js**: Configures Node.js with PNPM caching
      * 4. **Install deps**: `pnpm install --frozen-lockfile` — a release builds
      *    exactly the dependency set the lockfile pins, or fails. No npm auth:
-     *    every dependency is public (see {@link npmPublishAuthStep})
+     *    every dependency is public
      * 5. **Set git user**: Configures git for version commits
      *
      * Tag pruning is NOT here: it runs once, in `init` ({@link pruneTagsStep}).
@@ -1846,8 +1818,7 @@ export class Workflow extends Component {
      *   token for no build reason.
      *
      * Authentication: none here. GHRC_TOKEN is passed only to the steps that
-     * need it, and NPM_TOKEN_ENCODED only to the release publish
-     * ({@link npmPublishAuthStep}).
+     * need it; npm publishing uses trusted publishing (OIDC), not a token.
      *
      * @returns Array of job steps common to all jobs
      */
