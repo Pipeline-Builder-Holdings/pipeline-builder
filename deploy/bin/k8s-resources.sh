@@ -372,7 +372,7 @@ pb_create_ghcr_secret() {
   fi
   [ -n "$_token" ] || return 0
   pb_kube_apply create secret docker-registry ghcr-secret --docker-server=ghcr.io \
-    --docker-username="${GHCR_USER:-mwashburn160}" --docker-password="$_token" -n "$PB_NAMESPACE"
+    --docker-username="${GHCR_USER:-pipeline-builder-holdings}" --docker-password="$_token" -n "$PB_NAMESPACE"
   $PB_KUBECTL patch sa default -n "$PB_NAMESPACE" -p '{"imagePullSecrets":[{"name":"ghcr-secret"}]}'
   echo "  secret ghcr-secret"
 }

@@ -48,9 +48,6 @@ jobs:
       - name: Install dependencies
         id: install_dependencies
         run: pnpm install --frozen-lockfile
-      - name: Set git user
-        id: set_git_user
-        run: git config user.name "ci" && git config user.email "mwashburn160@gmail.com"
       - name: Prune tags older than 15 days
         id: prune_tags_older_than_15_days
         run: |-
@@ -92,9 +89,7 @@ jobs:
           echo "AFFECTED_PROJECTS=$AFFECTED" >> $GITHUB_OUTPUT
           echo "AFFECTED_IMAGES=$(jq -c . <<< "$IMAGES")" >> $GITHUB_OUTPUT
           echo "FORCED_IMAGES=$(jq -c . <<< "$FORCED")" >> $GITHUB_OUTPUT
-      - name: Affected details
-        id: affected_details
-        run: echo AFFECTED_PROJECTS=${{ steps.affected.outputs.AFFECTED_PROJECTS }} && echo AFFECTED_IMAGES=${{ steps.affected.outputs.AFFECTED_IMAGES }} && echo FORCED_IMAGES=${{ steps.affected.outputs.FORCED_IMAGES }}
+          echo "AFFECTED_PROJECTS=$AFFECTED"; echo "AFFECTED_IMAGES=$(jq -c . <<< "$IMAGES")"; echo "FORCED_IMAGES=$(jq -c . <<< "$FORCED")"
   build:
     name: build
     needs: init
@@ -137,13 +132,10 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Set git user
         id: set_git_user
-        run: git config user.name "ci" && git config user.email "mwashburn160@gmail.com"
+        run: git config user.name "ci" && git config user.email "support@pipeline-builder.io"
       - name: Set NX:BASE, NX:HEAD
         id: set_nx_base_nx_head
-        run: echo NX_BASE=${{ needs.init.outputs.NX_BASE }} >> $GITHUB_ENV && echo NX_HEAD=${{ needs.init.outputs.NX_HEAD }}  >> $GITHUB_ENV
-      - name: Details NX_BASE, NX_HEAD
-        id: details_nx_base_nx_head
-        run: 'echo "NX_BASE: ${{ env.NX_BASE }}, NX_HEAD: ${{ env.NX_HEAD }}"'
+        run: echo NX_BASE=${{ needs.init.outputs.NX_BASE }} >> $GITHUB_ENV && echo NX_HEAD=${{ needs.init.outputs.NX_HEAD }} >> $GITHUB_ENV && echo "NX_BASE=${{ needs.init.outputs.NX_BASE }} NX_HEAD=${{ needs.init.outputs.NX_HEAD }}"
       - name: Restore Nx cache
         id: restore_nx_cache
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
@@ -296,20 +288,13 @@ jobs:
       - name: Install dependencies
         id: install_dependencies
         run: pnpm install --frozen-lockfile
-      - name: Set git user
-        id: set_git_user
-        run: git config user.name "ci" && git config user.email "mwashburn160@gmail.com"
       - name: Download artifact
-        id: dnload_artifact
+        id: download_artifact
         if: ${{ matrix.project_name == 'frontend' }}
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: artifacts
-          path: dnload
-      - name: Copy artifacts to destination
-        id: copy_artifacts_to_destination
-        if: ${{ matrix.project_name == 'frontend' }}
-        run: cp -rv dnload/* ./
+          path: .
       - name: Extract frontend bundle
         id: extract_frontend_bundle
         if: ${{ matrix.project_name == 'frontend' }}
@@ -414,10 +399,19 @@ jobs:
           set -uo pipefail
           PROJ_DIR=$(pnpm nx show project ${PROJECT_NAME} --json | jq -r .root)
           VERSION=$(jq -r .version "$PROJ_DIR/package.json")
-          PKG="release-staging%2F${PROJECT_NAME}"
-          IDS=$(gh api "/orgs/pipeline-builder-holdings/packages/container/${PKG}/versions?per_page=100" --jq "[.[] | select(((.metadata.container.tags // []) | index(\"${VERSION}\")) or ((.metadata.container.tags // []) | length == 0)) | .id] | .[]" 2>/dev/null) || { echo "::warning::could not list release-staging/${PROJECT_NAME} versions (GHRC_TOKEN needs read:packages + delete:packages); staging copy left in place"; exit 0; }
-          for id in $IDS; do gh api -X DELETE "/orgs/pipeline-builder-holdings/packages/container/${PKG}/versions/${id}" >/dev/null || echo "::warning::could not delete release-staging/${PROJECT_NAME} version ${id}"; done
-          echo "deleted $(echo "$IDS" | grep -c . || true) staging version(s)"
+          API="/orgs/pipeline-builder-holdings/packages/container/release-staging%2F${PROJECT_NAME}"
+          VERSIONS=$(gh api "${API}/versions?per_page=100" 2>/dev/null) || { echo "::warning::could not list release-staging/${PROJECT_NAME} versions (GHRC_TOKEN needs read:packages + delete:packages); staging copy left in place"; exit 0; }
+          OTHER_TAGGED=$(jq --arg v "$VERSION" '[.[] | (.metadata.container.tags // []) | select(length > 0 and (index($v) | not))] | length' <<<"$VERSIONS")
+          if [ "$OTHER_TAGGED" -eq 0 ]; then
+            if gh api -X DELETE "$API" >/dev/null; then echo "deleted package release-staging/${PROJECT_NAME}"; else echo "::warning::could not delete package release-staging/${PROJECT_NAME}"; fi
+            exit 0
+          fi
+          IDS=$(jq -r --arg v "$VERSION" '.[] | select(((.metadata.container.tags // []) | index($v)) or ((.metadata.container.tags // []) | length == 0)) | .id' <<<"$VERSIONS")
+          DELETED=0
+          for id in $IDS; do
+            if gh api -X DELETE "${API}/versions/${id}" >/dev/null; then DELETED=$((DELETED + 1)); else echo "::warning::could not delete release-staging/${PROJECT_NAME} version ${id}"; fi
+          done
+          echo "deleted ${DELETED} staging version(s)"
     strategy:
       max-parallel: 4
       fail-fast: false
@@ -452,7 +446,7 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
       - name: Set git user and fast-forward main
         id: set_git_user_and_fast-forward_main
-        run: git config user.name "ci" && git config user.email "mwashburn160@gmail.com" && git pull --ff-only origin main
+        run: git config user.name "ci" && git config user.email "support@pipeline-builder.io" && git pull --ff-only origin main
       - name: Verify published npm package deps resolve
         id: verify_published_npm_package_deps_resolve
         run: bash deploy/bin/verify-npm-deps.sh
@@ -496,7 +490,7 @@ jobs:
           fetch-depth: 0
       - name: Set git user
         id: set_git_user
-        run: git config user.name "ci" && git config user.email "mwashburn160@gmail.com"
+        run: git config user.name "ci" && git config user.email "support@pipeline-builder.io"
       - name: Advance .nx_base to the released commit
         id: advance_nx_base_to_the_released_commit
         env:

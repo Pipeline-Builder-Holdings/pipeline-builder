@@ -13,11 +13,10 @@ baseurl: ""
 
 author:
   name: Mark Washburn
-  email: mwashburn160@gmail.com
+  email: support@pipeline-builder.io
 
 # SEO & Social
 twitter:
-  username: mwashburn160   # Add your actual Twitter if you have one
   card: summary_large_image
 
 social:

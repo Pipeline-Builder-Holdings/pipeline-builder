@@ -559,11 +559,8 @@ export class Workflow extends Component {
                         'echo "AFFECTED_PROJECTS=$AFFECTED" >> $GITHUB_OUTPUT',
                         'echo "AFFECTED_IMAGES=$(jq -c . <<< "$IMAGES")" >> $GITHUB_OUTPUT',
                         'echo "FORCED_IMAGES=$(jq -c . <<< "$FORCED")" >> $GITHUB_OUTPUT',
+                        'echo "AFFECTED_PROJECTS=$AFFECTED"; echo "AFFECTED_IMAGES=$(jq -c . <<< "$IMAGES")"; echo "FORCED_IMAGES=$(jq -c . <<< "$FORCED")"',
                     ].join('\n'),
-                },
-                {
-                    name: 'Affected details',
-                    run: 'echo AFFECTED_PROJECTS=${{ steps.affected.outputs.AFFECTED_PROJECTS }} && echo AFFECTED_IMAGES=${{ steps.affected.outputs.AFFECTED_IMAGES }} && echo FORCED_IMAGES=${{ steps.affected.outputs.FORCED_IMAGES }}',
                 },
             ],
         };
@@ -588,7 +585,7 @@ export class Workflow extends Component {
      * - Library publishing only happens if library projects are affected
      *
      * Artifacts:
-     * - Uploads lib/ and dist/ directories for reuse in publish job
+     * - Uploads the frontend standalone bundle for the publish job
      *
      * @returns Job configuration object
      */
@@ -622,13 +619,11 @@ export class Workflow extends Component {
             if: '${{ needs.init.outputs.AFFECTED_PROJECTS != \'[]\' || needs.init.outputs.AFFECTED_IMAGES != \'[]\' }}',
             steps: [
                 ...this.bootstrapSteps(),
+                // The only job that commits and tags before pushing (nx release).
+                this.gitUserStep(),
                 {
                     name: 'Set NX:BASE, NX:HEAD',
-                    run: 'echo NX_BASE=${{ needs.init.outputs.NX_BASE }} >> $GITHUB_ENV && echo NX_HEAD=${{ needs.init.outputs.NX_HEAD }}  >> $GITHUB_ENV',
-                },
-                {
-                    name: 'Details NX_BASE, NX_HEAD',
-                    run: 'echo "NX_BASE: ${{ env.NX_BASE }}, NX_HEAD: ${{ env.NX_HEAD }}"',
+                    run: 'echo NX_BASE=${{ needs.init.outputs.NX_BASE }} >> $GITHUB_ENV && echo NX_HEAD=${{ needs.init.outputs.NX_HEAD }} >> $GITHUB_ENV && echo "NX_BASE=${{ needs.init.outputs.NX_BASE }} NX_HEAD=${{ needs.init.outputs.NX_HEAD }}"',
                 },
                 this.nxCacheStep(),
                 {
@@ -958,7 +953,7 @@ export class Workflow extends Component {
             steps: [
                 ...this.bootstrapSteps(),
                 {
-                    id: 'dnload_artifact',
+                    id: 'download_artifact',
                     name: 'Download artifact',
                     // The artifact holds only the frontend bundle, and exists only when
                     // the build job built the frontend — other images never need it.
@@ -966,13 +961,8 @@ export class Workflow extends Component {
                     uses: ACTIONS.downloadArtifact,
                     with: {
                         name: 'artifacts',
-                        path: 'dnload',
+                        path: '.',
                     },
-                },
-                {
-                    name: 'Copy artifacts to destination',
-                    if: '${{ matrix.project_name == \'frontend\' }}',
-                    run: 'cp -rv dnload/* ./',
                 },
                 {
                     // Restore the symlink-preserving frontend bundle from the tarball
@@ -1205,19 +1195,32 @@ export class Workflow extends Component {
                     // gate passed (it now lives in the release repository) or failed
                     // (it must not linger as a pullable ungated image, private or
                     // not). Deletes the tagged index AND the untagged per-platform
-                    // manifests GHCR lists beside it. Needs GHRC_TOKEN to carry
-                    // `delete:packages`; without it this WARNS rather than failing a
-                    // release whose images are already correctly published.
+                    // manifests GHCR lists beside it. GHCR refuses (HTTP 400) to
+                    // delete a package's last tagged version, and the staging
+                    // package normally holds only this release, so when nothing
+                    // else in it is tagged the whole package is deleted instead.
+                    // Needs GHRC_TOKEN to carry `delete:packages`; without it this
+                    // WARNS rather than failing a release whose images are already
+                    // correctly published.
                     name: 'Delete the staging image',
                     if: 'always()',
                     run: [
                         'set -uo pipefail',
                         'PROJ_DIR=$(pnpm nx show project ${PROJECT_NAME} --json | jq -r .root)',
                         'VERSION=$(jq -r .version "$PROJ_DIR/package.json")',
-                        'PKG="release-staging%2F${PROJECT_NAME}"',
-                        'IDS=$(gh api "/orgs/' + Workflow.IMAGE_OWNER + '/packages/container/${PKG}/versions?per_page=100" --jq "[.[] | select(((.metadata.container.tags // []) | index(\\"${VERSION}\\")) or ((.metadata.container.tags // []) | length == 0)) | .id] | .[]" 2>/dev/null) || { echo "::warning::could not list release-staging/${PROJECT_NAME} versions (GHRC_TOKEN needs read:packages + delete:packages); staging copy left in place"; exit 0; }',
-                        'for id in $IDS; do gh api -X DELETE "/orgs/' + Workflow.IMAGE_OWNER + '/packages/container/${PKG}/versions/${id}" >/dev/null || echo "::warning::could not delete release-staging/${PROJECT_NAME} version ${id}"; done',
-                        'echo "deleted $(echo "$IDS" | grep -c . || true) staging version(s)"',
+                        'API="/orgs/' + Workflow.IMAGE_OWNER + '/packages/container/release-staging%2F${PROJECT_NAME}"',
+                        'VERSIONS=$(gh api "${API}/versions?per_page=100" 2>/dev/null) || { echo "::warning::could not list release-staging/${PROJECT_NAME} versions (GHRC_TOKEN needs read:packages + delete:packages); staging copy left in place"; exit 0; }',
+                        "OTHER_TAGGED=$(jq --arg v \"$VERSION\" '[.[] | (.metadata.container.tags // []) | select(length > 0 and (index($v) | not))] | length' <<<\"$VERSIONS\")",
+                        'if [ "$OTHER_TAGGED" -eq 0 ]; then',
+                        '  if gh api -X DELETE "$API" >/dev/null; then echo "deleted package release-staging/${PROJECT_NAME}"; else echo "::warning::could not delete package release-staging/${PROJECT_NAME}"; fi',
+                        '  exit 0',
+                        'fi',
+                        "IDS=$(jq -r --arg v \"$VERSION\" '.[] | select(((.metadata.container.tags // []) | index($v)) or ((.metadata.container.tags // []) | length == 0)) | .id' <<<\"$VERSIONS\")",
+                        'DELETED=0',
+                        'for id in $IDS; do',
+                        '  if gh api -X DELETE "${API}/versions/${id}" >/dev/null; then DELETED=$((DELETED + 1)); else echo "::warning::could not delete release-staging/${PROJECT_NAME} version ${id}"; fi',
+                        'done',
+                        'echo "deleted ${DELETED} staging version(s)"',
                     ].join('\n'),
                     env: {
                         PROJECT_NAME: '${{ matrix.project_name }}',
@@ -1300,7 +1303,7 @@ export class Workflow extends Component {
                     // it costs nothing and removes the window where sync rewrites a
                     // file that main has already moved.
                     name: 'Set git user and fast-forward main',
-                    run: 'git config user.name "ci" && git config user.email "mwashburn160@gmail.com" && git pull --ff-only origin main',
+                    run: Workflow.GIT_USER + ' && git pull --ff-only origin main',
                 },
                 {
                     name: 'Verify published npm package deps resolve',
@@ -1407,7 +1410,7 @@ export class Workflow extends Component {
                 },
                 {
                     name: 'Set git user',
-                    run: 'git config user.name "ci" && git config user.email "mwashburn160@gmail.com"',
+                    run: Workflow.GIT_USER,
                 },
                 {
                     // Record the commit this release built (build's RELEASED_SHA),
@@ -1806,32 +1809,6 @@ export class Workflow extends Component {
     }
 
     /**
-     * Creates common bootstrap steps used across all jobs.
-     *
-     * These steps set up the environment for every job:
-     * 1. **Checkout**: Clones repository with full git history (for Nx affected)
-     * 2. **Setup PNPM**: Installs specified PNPM version
-     * 3. **Setup Node.js**: Configures Node.js with PNPM caching
-     * 4. **Install deps**: `pnpm install --frozen-lockfile` — a release builds
-     *    exactly the dependency set the lockfile pins, or fails. No npm auth:
-     *    every dependency is public
-     * 5. **Set git user**: Configures git for version commits
-     *
-     * Tag pruning is NOT here: it runs once, in `init` ({@link pruneTagsStep}).
-     *
-     * Cache Strategy:
-     * - Uses the PNPM content-addressable store (setup-node cache). There is no
-     *   "Clear cache" step any more: it deleted EVERY Actions cache in the repo
-     *   (including the GHA-backed buildx layer cache docker:publish relies on) at
-     *   the start of every job, so each release ran cold, and it needed a write
-     *   token for no build reason.
-     *
-     * Authentication: none here. GHRC_TOKEN is passed only to the steps that
-     * need it; npm publishing uses trusted publishing (OIDC), not a token.
-     *
-     * @returns Array of job steps common to all jobs
-     */
-    /**
      * Restore/save the Nx task cache (`.nx/cache` + its `.nx/workspace-data`
      * index) across runs. `nx affected -t build` also runs `^build` for every
      * UNCHANGED upstream library, and `build` includes that library's full test
@@ -1853,8 +1830,34 @@ export class Workflow extends Component {
         };
     }
 
+    /**
+     * Creates common bootstrap steps used across all jobs.
+     *
+     * These steps set up the environment for every job:
+     * 1. **Checkout**: Clones repository with full git history (for Nx affected)
+     * 2. **Setup PNPM**: Installs specified PNPM version
+     * 3. **Setup Node.js**: Configures Node.js with PNPM caching
+     * 4. **Install deps**: `pnpm install --frozen-lockfile` — a release builds
+     *    exactly the dependency set the lockfile pins, or fails. No npm auth:
+     *    every dependency is public
+     *
+     * No git identity: only jobs that commit add {@link gitUserStep}.
+     *
+     * Tag pruning is NOT here: it runs once, in `init` ({@link pruneTagsStep}).
+     *
+     * Cache Strategy:
+     * - Uses the PNPM content-addressable store (setup-node cache). There is no
+     *   "Clear cache" step any more: it deleted EVERY Actions cache in the repo
+     *   (including the GHA-backed buildx layer cache docker:publish relies on) at
+     *   the start of every job, so each release ran cold, and it needed a write
+     *   token for no build reason.
+     *
+     * Authentication: none here. GHRC_TOKEN is passed only to the steps that
+     * need it; npm publishing uses trusted publishing (OIDC), not a token.
+     *
+     * @returns Array of job steps common to all jobs
+     */
     private bootstrapSteps(): JobStep[] {
-
         return [
             {
                 // Disable Nx telemetry prompt and daemon for non-interactive CI.
@@ -1899,11 +1902,14 @@ export class Workflow extends Component {
                 name: 'Install dependencies',
                 run: 'pnpm install --frozen-lockfile',
             },
-            {
-                name: 'Set git user',
-                run: 'git config user.name "ci" && git config user.email "mwashburn160@gmail.com"',
-            },
         ];
+    }
+
+    /** The identity CI commits and tags as. Only jobs that commit add it. */
+    private static readonly GIT_USER = 'git config user.name "ci" && git config user.email "support@pipeline-builder.io"';
+
+    private gitUserStep(): JobStep {
+        return { name: 'Set git user', run: Workflow.GIT_USER };
     }
 
     /**

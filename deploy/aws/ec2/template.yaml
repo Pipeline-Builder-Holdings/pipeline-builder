@@ -1543,7 +1543,7 @@ Resources:
             SLACK_CRITICAL_WEBHOOK_URL="$(pb_boot_secret slack-critical-url)"; export SLACK_CRITICAL_WEBHOOK_URL
             SLACK_WARNING_WEBHOOK_URL="$(pb_boot_secret slack-warning-url)"; export SLACK_WARNING_WEBHOOK_URL
             # ghcr.io ignores the username for PAT auth; fixed to the image owner.
-            export GHCR_USER="mwashburn160"
+            export GHCR_USER="pipeline-builder-holdings"
             export GIT_REPO="${GitRepo}"
             export GIT_BRANCH="${GitBranch}"
             # Optional pinned ref (tag/branch/SHA) for a reproducible checkout; empty = track GitBranch.
