@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The repository moved from github.com/mwashburn160/pipeline-builder to
+ * The repository moved from a personal account to
  * github.com/Pipeline-Builder-Holdings/pipeline-builder. GitHub redirects the
- * old repo URL only until someone recreates it, the old GitHub Pages site
- * (mwashburn160.github.io/pipeline-builder) no longer resolves at all, and npm
+ * old repo URL only until someone recreates it, the old personal GitHub Pages
+ * site no longer resolves at all, and npm
  * provenance rejects a publish whose package.json `repository.url` names a
  * different repo than the one the workflow runs in.
  *
@@ -21,14 +21,15 @@ import { describe, it, expect } from '@jest/globals';
 import { read, REPO_ROOT } from '../src/index.js';
 
 const NEW_SLUG = 'Pipeline-Builder-Holdings/pipeline-builder';
-const SELF = 'test/deploy-contracts/test/repo-transfer-contract.test.ts';
 const SIGNATURE_VERIFIER = 'deploy/bin/verify-image-signatures.sh';
+/** The previous owner's login, split so this file never names it itself. */
+const OLD_OWNER = ['mwash', 'burn', '160'].join('');
 
 /** Every tracked line naming the old owner: [file, line, text]. */
 function oldOwnerLines(): Array<[string, number, string]> {
   let out = '';
   try {
-    out = execFileSync('git', ['grep', '-n', '-I', '-i', 'mwashburn160'], {
+    out = execFileSync('git', ['grep', '-n', '-I', '-i', OLD_OWNER], {
       cwd: REPO_ROOT, encoding: 'utf-8', maxBuffer: 64 * 1024 * 1024,
     });
   } catch (e) {
@@ -43,9 +44,7 @@ function oldOwnerLines(): Array<[string, number, string]> {
 
 describe('repo transfer to Pipeline-Builder-Holdings', () => {
   it('names the old owner nowhere', () => {
-    const drift = oldOwnerLines()
-      .filter(([file]) => file !== SELF)
-      .map(([file, line, text]) => `${file}:${line}: ${text.trim().slice(0, 160)}`);
+    const drift = oldOwnerLines().map(([file, line, text]) => `${file}:${line}: ${text.trim().slice(0, 160)}`);
     expect(drift).toEqual([]);
   });
 
