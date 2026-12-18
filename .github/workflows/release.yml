@@ -45,22 +45,6 @@ jobs:
           cache: pnpm
           node-version: 26.14.0
           package-manager-cache: pnpm
-      - name: Configure npm registry
-        id: configure_npm_registry
-        env:
-          NPM_TOKEN_ENCODED: ${{ secrets.NPM_TOKEN_ENCODED }}
-        run: |-
-          set -euo pipefail
-          NPM_TOKEN="$(printf "%s" "$NPM_TOKEN_ENCODED" | base64 -d)"
-          if [ -n "$NPM_TOKEN" ]; then
-            echo "::add-mask::$NPM_TOKEN"
-            NPMRC="$(npm config get userconfig)"
-            touch "$NPMRC" && chmod 600 "$NPMRC"
-            printf "//registry.npmjs.org/:_authToken=%s\n" "$NPM_TOKEN" >> "$NPMRC"
-          else
-            echo "NPM_TOKEN_ENCODED is not available; continuing without npm auth"
-          fi
-          npm config set @pipeline-builder:registry=https://registry.npmjs.org/
       - name: Install dependencies
         id: install_dependencies
         run: pnpm install --frozen-lockfile
@@ -148,22 +132,6 @@ jobs:
           cache: pnpm
           node-version: 26.14.0
           package-manager-cache: pnpm
-      - name: Configure npm registry
-        id: configure_npm_registry
-        env:
-          NPM_TOKEN_ENCODED: ${{ secrets.NPM_TOKEN_ENCODED }}
-        run: |-
-          set -euo pipefail
-          NPM_TOKEN="$(printf "%s" "$NPM_TOKEN_ENCODED" | base64 -d)"
-          if [ -n "$NPM_TOKEN" ]; then
-            echo "::add-mask::$NPM_TOKEN"
-            NPMRC="$(npm config get userconfig)"
-            touch "$NPMRC" && chmod 600 "$NPMRC"
-            printf "//registry.npmjs.org/:_authToken=%s\n" "$NPM_TOKEN" >> "$NPMRC"
-          else
-            echo "NPM_TOKEN_ENCODED is not available; continuing without npm auth"
-          fi
-          npm config set @pipeline-builder:registry=https://registry.npmjs.org/
       - name: Install dependencies
         id: install_dependencies
         run: pnpm install --frozen-lockfile
@@ -213,6 +181,22 @@ jobs:
         id: re-bundle_the_pipeline-manager_lambdas_with_the_released_version
         if: ${{ contains(steps.check.outputs.AFFECTED_LIBS, '"pipeline-manager"') }}
         run: set -euo pipefail && pnpm --filter @pipeline-builder/pipeline-manager run bundle && V=$(jq -r .version packages/pipeline-manager/package.json) && if ! grep -qF "\"$V\"" packages/pipeline-manager/dist/lambda/runner-handler.js; then echo "::error::dist/lambda/runner-handler.js does not carry the released version $V"; exit 1; fi
+      - name: Configure npm publish auth
+        id: configure_npm_publish_auth
+        if: ${{ steps.check.outputs.AFFECTED_LIBS != '[]' && steps.check.outputs.AFFECTED_LIBS != '' }}
+        env:
+          NPM_TOKEN_ENCODED: ${{ secrets.NPM_TOKEN_ENCODED }}
+        run: |-
+          set -euo pipefail
+          NPM_TOKEN="$(printf "%s" "$NPM_TOKEN_ENCODED" | base64 -d)"
+          if [ -n "$NPM_TOKEN" ]; then
+            echo "::add-mask::$NPM_TOKEN"
+            NPMRC="$(npm config get userconfig)"
+            touch "$NPMRC" && chmod 600 "$NPMRC"
+            printf "//registry.npmjs.org/:_authToken=%s\n" "$NPM_TOKEN" >> "$NPMRC"
+          else
+            echo "NPM_TOKEN_ENCODED is not available; publishing via npm trusted publishing (OIDC) only"
+          fi
       - name: Publish npm packages
         id: publish_npm_packages
         if: ${{ steps.check.outputs.AFFECTED_LIBS != '[]' && steps.check.outputs.AFFECTED_LIBS != '' }}
@@ -325,22 +309,6 @@ jobs:
           cache: pnpm
           node-version: 26.14.0
           package-manager-cache: pnpm
-      - name: Configure npm registry
-        id: configure_npm_registry
-        env:
-          NPM_TOKEN_ENCODED: ${{ secrets.NPM_TOKEN_ENCODED }}
-        run: |-
-          set -euo pipefail
-          NPM_TOKEN="$(printf "%s" "$NPM_TOKEN_ENCODED" | base64 -d)"
-          if [ -n "$NPM_TOKEN" ]; then
-            echo "::add-mask::$NPM_TOKEN"
-            NPMRC="$(npm config get userconfig)"
-            touch "$NPMRC" && chmod 600 "$NPMRC"
-            printf "//registry.npmjs.org/:_authToken=%s\n" "$NPM_TOKEN" >> "$NPMRC"
-          else
-            echo "NPM_TOKEN_ENCODED is not available; continuing without npm auth"
-          fi
-          npm config set @pipeline-builder:registry=https://registry.npmjs.org/
       - name: Install dependencies
         id: install_dependencies
         run: pnpm install --frozen-lockfile

@@ -41,22 +41,6 @@ jobs:
           cache: pnpm
           node-version: 26.14.0
           package-manager-cache: pnpm
-      - name: Configure npm registry
-        id: configure_npm_registry
-        env:
-          NPM_TOKEN_ENCODED: ${{ secrets.NPM_TOKEN_ENCODED }}
-        run: |-
-          set -euo pipefail
-          NPM_TOKEN="$(printf "%s" "$NPM_TOKEN_ENCODED" | base64 -d)"
-          if [ -n "$NPM_TOKEN" ]; then
-            echo "::add-mask::$NPM_TOKEN"
-            NPMRC="$(npm config get userconfig)"
-            touch "$NPMRC" && chmod 600 "$NPMRC"
-            printf "//registry.npmjs.org/:_authToken=%s\n" "$NPM_TOKEN" >> "$NPMRC"
-          else
-            echo "NPM_TOKEN_ENCODED is not available; continuing without npm auth"
-          fi
-          npm config set @pipeline-builder:registry=https://registry.npmjs.org/
       - name: Install dependencies
         id: install_dependencies
         run: pnpm install --frozen-lockfile

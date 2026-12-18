@@ -353,7 +353,7 @@ export class Workflow extends Component {
             runsOn: ['ubuntu-latest'],
             container: { image: PLAYWRIGHT_IMAGE },
             // In a container job GitHub's default `run` shell is `sh -e`, which has no
-            // `pipefail` — and the shared "Configure npm registry" step needs it.
+            // `pipefail`; run every step under bash like the non-container jobs.
             defaults: { run: { shell: 'bash' } },
             timeoutMinutes: 30,
             strategy: { failFast: false, matrix: { domain: { shard: shards.map(String) } } },
@@ -442,7 +442,7 @@ export class Workflow extends Component {
             runsOn: ['ubuntu-latest'],
             container: { image: PLAYWRIGHT_IMAGE },
             // In a container job GitHub's default `run` shell is `sh -e`, which has no
-            // `pipefail` — and the shared "Configure npm registry" step needs it.
+            // `pipefail`; run every step under bash like the non-container jobs.
             defaults: { run: { shell: 'bash' } },
             timeoutMinutes: 30,
             permissions: {
@@ -695,6 +695,7 @@ export class Workflow extends Component {
                     if: '${{ contains(steps.check.outputs.AFFECTED_LIBS, \'"pipeline-manager"\') }}',
                     run: 'set -euo pipefail && pnpm --filter @pipeline-builder/pipeline-manager run bundle && V=$(jq -r .version packages/pipeline-manager/package.json) && if ! grep -qF "\\"$V\\"" packages/pipeline-manager/dist/lambda/runner-handler.js; then echo "::error::dist/lambda/runner-handler.js does not carry the released version $V"; exit 1; fi',
                 },
+                Workflow.npmPublishAuthStep(Workflow.PUBLISH_LIBS_IF),
                 {
                     name: 'Publish npm packages',
                     // Skip on both the empty-array `[]` and the empty-string case:
@@ -702,7 +703,7 @@ export class Workflow extends Component {
                     // corrupts the JSON), AFFECTED_LIBS is '' (not '[]'), which would
                     // otherwise pass this guard and run `pnpm publish` with no filter —
                     // publishing the private root package (E403).
-                    if: '${{ steps.check.outputs.AFFECTED_LIBS != \'[]\' && steps.check.outputs.AFFECTED_LIBS != \'\' }}',
+                    if: Workflow.PUBLISH_LIBS_IF,
                     // Belt-and-suspenders: if FILTERS resolves empty, skip rather than
                     // let `pnpm publish` fall back to the current (root) package.
                     // Default loglevel: `--loglevel debug` dumped full registry
@@ -726,8 +727,8 @@ export class Workflow extends Component {
                     // short-lived publish token — once a trusted publisher is
                     // configured for each package on npmjs.com (repo
                     // Pipeline-Builder-Holdings/pipeline-builder, workflow release.yml) the
-                    // long-lived NPM_TOKEN set in "Configure npm registry" is only
-                    // a fallback and can be deleted.
+                    // long-lived NPM_TOKEN set in "Configure npm publish auth" is
+                    // only a fallback and can be deleted.
                     run: 'npm config set @pipeline-builder:registry=https://registry.npmjs.org/ && FILTERS=$(echo \'${{ steps.check.outputs.AFFECTED_LIBS }}\' | jq -r \'[.[] | "--filter @pipeline-builder/" + .] | join(" ")\') && if [ -z "$FILTERS" ]; then echo "No affected @pipeline-builder libraries to publish."; else pnpm publish --provenance --access public $FILTERS --no-git-checks; fi',
                     env: { NPM_CONFIG_PROVENANCE: 'true' },
                 },
@@ -738,7 +739,7 @@ export class Workflow extends Component {
                     // fresh publish by a few seconds, so each package gets a
                     // minute to show its attestation.
                     name: 'Verify npm provenance attestations',
-                    if: '${{ steps.check.outputs.AFFECTED_LIBS != \'[]\' && steps.check.outputs.AFFECTED_LIBS != \'\' }}',
+                    if: Workflow.PUBLISH_LIBS_IF,
                     env: { AFFECTED_LIBS: '${{ steps.check.outputs.AFFECTED_LIBS }}' },
                     run: 'set -euo pipefail && for lib in $(jq -r \'.[]\' <<< "$AFFECTED_LIBS"); do v=$(jq -r .version "packages/$lib/package.json"); url=""; for i in $(seq 1 40); do url=$(npm view "@pipeline-builder/$lib@$v" dist.attestations.url 2>/dev/null || true); [ -n "$url" ] && break; sleep 15; done; if [ -z "$url" ]; then echo "::error::@pipeline-builder/$lib@$v was published without a provenance attestation"; exit 1; fi; echo "@pipeline-builder/$lib@$v provenance: $url"; done',
                 },
@@ -1483,16 +1484,25 @@ export class Workflow extends Component {
     ];
 
     /**
-     * "Configure npm registry". The secret reaches the shell through `env:`,
-     * never by `${{ }}` interpolation into the script text, and the DECODED
-     * token is registered with `::add-mask::` before anything can print it
-     * (GitHub only masks the secret's literal — base64 — value). The token is
-     * written to the npm userconfig with the `printf` builtin so it never
-     * appears in a process argv.
+     * "Configure npm publish auth": the ONLY step that sees NPM_TOKEN_ENCODED.
+     * It runs in the release `build` job just before "Publish npm packages",
+     * and only when that step will run. Installs need no token: every
+     * dependency, `@pipeline-builder/*` included, is public, so no CI job
+     * authenticates to npm just to install.
+     *
+     * The secret reaches the shell through `env:`, never by `${{ }}`
+     * interpolation into the script text, and the DECODED token is registered
+     * with `::add-mask::` before anything can print it (GitHub only masks the
+     * secret's literal — base64 — value). The token is written to the npm
+     * userconfig with the `printf` builtin so it never appears in a process
+     * argv. An absent secret is not an error here: once npm trusted publishing
+     * is configured for every package, the publish needs no token and this
+     * step (and the secret) can be deleted.
      */
-    private static configureNpmStep(): JobStep {
+    private static npmPublishAuthStep(ifCondition: string): JobStep {
         return {
-            name: 'Configure npm registry',
+            name: 'Configure npm publish auth',
+            if: ifCondition,
             env: { NPM_TOKEN_ENCODED: '${{ secrets.NPM_TOKEN_ENCODED }}' },
             run: [
                 'set -euo pipefail',
@@ -1503,9 +1513,8 @@ export class Workflow extends Component {
                 '  touch "$NPMRC" && chmod 600 "$NPMRC"',
                 '  printf "//registry.npmjs.org/:_authToken=%s\\n" "$NPM_TOKEN" >> "$NPMRC"',
                 'else',
-                '  echo "NPM_TOKEN_ENCODED is not available; continuing without npm auth"',
+                '  echo "NPM_TOKEN_ENCODED is not available; publishing via npm trusted publishing (OIDC) only"',
                 'fi',
-                'npm config set @pipeline-builder:registry=https://registry.npmjs.org/',
             ].join('\n'),
         };
     }
@@ -1552,6 +1561,13 @@ export class Workflow extends Component {
         },
     };
 
+    /**
+     * The release `build` job's "a library is being published" guard, shared by
+     * the publish auth, publish and provenance-verify steps so the token step
+     * can never run without the publish it exists for.
+     */
+    private static readonly PUBLISH_LIBS_IF = '${{ steps.check.outputs.AFFECTED_LIBS != \'[]\' && steps.check.outputs.AFFECTED_LIBS != \'\' }}';
+
     /** `env` every DIFF_BASE step needs (the push `before` SHA). */
     private static readonly DIFF_BASE_ENV = { PUSH_BEFORE: '${{ github.event.before }}' };
 
@@ -1586,7 +1602,6 @@ export class Workflow extends Component {
                     'package-manager-cache': 'pnpm',
                 },
             },
-            Workflow.configureNpmStep(),
             {
                 name: 'Install dependencies',
                 run: 'pnpm install --frozen-lockfile',
@@ -1816,10 +1831,10 @@ export class Workflow extends Component {
      * 1. **Checkout**: Clones repository with full git history (for Nx affected)
      * 2. **Setup PNPM**: Installs specified PNPM version
      * 3. **Setup Node.js**: Configures Node.js with PNPM caching
-     * 4. **Configure .npmrc**: Sets up authentication for private packages
-     * 5. **Install deps**: `pnpm install --frozen-lockfile` — a release builds
-     *    exactly the dependency set the lockfile pins, or fails
-     * 6. **Set git user**: Configures git for version commits
+     * 4. **Install deps**: `pnpm install --frozen-lockfile` — a release builds
+     *    exactly the dependency set the lockfile pins, or fails. No npm auth:
+     *    every dependency is public (see {@link npmPublishAuthStep})
+     * 5. **Set git user**: Configures git for version commits
      *
      * Tag pruning is NOT here: it runs once, in `init` ({@link pruneTagsStep}).
      *
@@ -1830,9 +1845,9 @@ export class Workflow extends Component {
      *   the start of every job, so each release ran cold, and it needed a write
      *   token for no build reason.
      *
-     * Authentication:
-     * - Uses GHRC_TOKEN secret for GitHub package registry
-     * - Uses GHRC_TOKEN_ENCODED secret for npm authentication
+     * Authentication: none here. GHRC_TOKEN is passed only to the steps that
+     * need it, and NPM_TOKEN_ENCODED only to the release publish
+     * ({@link npmPublishAuthStep}).
      *
      * @returns Array of job steps common to all jobs
      */
@@ -1894,7 +1909,6 @@ export class Workflow extends Component {
                     'package-manager-cache': 'pnpm',
                 },
             },
-            Workflow.configureNpmStep(),
             {
                 // Frozen: the release must build exactly what pnpm-lock.yaml pins.
                 // `--no-frozen-lockfile` let CI silently resolve a DIFFERENT
