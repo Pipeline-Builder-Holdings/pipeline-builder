@@ -30,7 +30,7 @@ We will keep you updated in the advisory thread while we work on it. When a fix 
 
 ## Supported versions
 
-Pipeline Builder ships continuously. Each npm package (`@pipeline-builder/*`) and container image (`ghcr.io/mwashburn160/*`) is versioned independently, and **only the latest released minor version of each is supported**. Security fixes go into a new release; older versions are not patched. Upgrade to the newest release to receive fixes.
+Pipeline Builder ships continuously. Each npm package (`@pipeline-builder/*`) and container image (`ghcr.io/pipeline-builder-holdings/*`) is versioned independently, and **only the latest released minor version of each is supported**. Security fixes go into a new release; older versions are not patched. Upgrade to the newest release to receive fixes.
 
 | Version | Supported |
 |---|---|

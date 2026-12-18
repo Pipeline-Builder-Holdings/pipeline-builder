@@ -33,12 +33,12 @@ const VERSION = '9.8.7';
 
 /** The registry's own reply to an anonymous pull of a private package. */
 const ANONYMOUS_401 = 'ERROR: failed to authorize: failed to fetch anonymous token: unexpected status from GET request to '
-  + `https://ghcr.io/token?scope=repository%3Amwashburn160%2F${SVC}%3Apull&service=ghcr.io: 401 Unauthorized`;
+  + `https://ghcr.io/token?scope=repository%3Apipeline-builder-holdings%2F${SVC}%3Apull&service=ghcr.io: 401 Unauthorized`;
 /** A request that DID carry a credential, refused. */
-const CREDENTIALED_403 = `ERROR: failed to authorize: unexpected status from HEAD request to https://ghcr.io/v2/mwashburn160/${SVC}/manifests/${VERSION}: 403 Forbidden\ndenied: denied`;
+const CREDENTIALED_403 = `ERROR: failed to authorize: unexpected status from HEAD request to https://ghcr.io/v2/pipeline-builder-holdings/${SVC}/manifests/${VERSION}: 403 Forbidden\ndenied: denied`;
 
 const PRIVATE_MESSAGE = /package\s+'ops-center' is private or has never been published/;
-const PUBLIC_FIX = 'Change\n       visibility → Public';
+const PUBLIC_FIX = `https://github.com/orgs/pipeline-builder-holdings/packages/container/${SVC}/settings\n       → Change visibility → Public`;
 const STALE_MESSAGE = 'stale ghcr.io credential';
 
 const sandboxes: string[] = [];
@@ -80,7 +80,7 @@ function sandbox(stderr: string, transform: (script: string) => string = (s) => 
 function run(box: { root: string; bin: string }): { status: number | null; stderr: string } {
   const r = spawnSync('bash', [join(box.root, 'deploy/bin/sync-image-tags.sh')], {
     encoding: 'utf-8',
-    env: { ...process.env, PATH: `${box.bin}:${process.env.PATH}`, OWNER: 'mwashburn160' },
+    env: { ...process.env, PATH: `${box.bin}:${process.env.PATH}`, OWNER: 'pipeline-builder-holdings' },
     timeout: 30_000,
   });
   return { status: r.status, stderr: r.stderr };
@@ -112,7 +112,7 @@ describe('sync-image-tags.sh — classifying a failed digest lookup', () => {
     expect(stderr).toContain(ANONYMOUS_401); // the registry's own text is echoed first
     expect(stderr).toMatch(PRIVATE_MESSAGE);
     expect(stderr).toContain(PUBLIC_FIX);
-    expect(stderr).toContain(`ghcr.io/mwashburn160/${SVC}:${VERSION}`);
+    expect(stderr).toContain(`ghcr.io/pipeline-builder-holdings/${SVC}:${VERSION}`);
     expect(stderr).not.toContain(STALE_MESSAGE);
     expect(stderr).not.toContain('docker logout');
   });

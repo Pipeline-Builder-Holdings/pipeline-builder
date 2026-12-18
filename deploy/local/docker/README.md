@@ -158,7 +158,7 @@ platform default is set and both halves resolve.
 
 ## Troubleshooting
 
-The service images on `ghcr.io/mwashburn160/...` are **public**, so `docker compose up` pulls them with no registry login.
+The service images on `ghcr.io/pipeline-builder-holdings/...` are **public**, so `docker compose up` pulls them with no registry login.
 
 **Browser console shows `net::ERR_CERT_AUTHORITY_INVALID` for JS chunks (`turbopack-*.js`, `_buildManifest.js`, …) and the page renders blank/unstyled:**
 The UI is served over HTTPS on `:8443`. Clicking "Proceed anyway" only whitelists the top-level page, not the script/module sub-resources, so the app's JS fails to load. Fix it one of these ways (easiest first):

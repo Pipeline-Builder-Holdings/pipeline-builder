@@ -159,7 +159,7 @@ sync_version_label() {
   return 0
 }
 
-OWNER="${OWNER:-mwashburn160}"
+OWNER="${OWNER:-pipeline-builder-holdings}"
 
 [ "$TOOLCHAIN_ONLY" = true ] && SERVICES=()
 for entry in "${SERVICES[@]+"${SERVICES[@]}"}"; do
@@ -195,12 +195,12 @@ for entry in "${SERVICES[@]+"${SERVICES[@]}"}"; do
       *"anonymous token"*)
         # No credential was sent, so this is not a stale login: GHCR refuses an
         # anonymous pull of a PRIVATE (or never-published) package. A package's
-        # first publish creates it private, and user-owned package visibility
+        # first publish creates it private, and container package visibility
         # cannot be changed through the API.
         echo "ERROR: ghcr.io refused an ANONYMOUS pull of $ref, so the package" >&2
         echo "       '${svc}' is private or has never been published." >&2
-        echo "       Fix: GitHub → Packages → ${svc} → Package settings → Change" >&2
-        echo "       visibility → Public (needed once, after the first release)." >&2 ;;
+        echo "       Fix: https://github.com/orgs/${OWNER}/packages/container/${svc}/settings" >&2
+        echo "       → Change visibility → Public (needed once, after the first release)." >&2 ;;
       *"failed to authorize"*|*401*|*403*|*unauthorized*|*"denied:"*)
         echo "ERROR: registry REFUSED the request for $ref (auth), so it could not be" >&2
         echo "       checked. The images are public — a stale ghcr.io credential is the" >&2

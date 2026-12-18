@@ -9,9 +9,12 @@
  * provenance rejects a publish whose package.json `repository.url` names a
  * different repo than the one the workflow runs in.
  *
- * The release images still live under ghcr.io/mwashburn160 — moving them is a
- * separate step — so references to THAT owner are allowed; everything else that
- * names the old owner is drift, including any link to the retired Pages site.
+ * The release images moved too, to ghcr.io/pipeline-builder-holdings, so an
+ * image reference under the old owner is drift like any other, as is any link
+ * to the retired Pages site. The old owner is still correct only as the CI
+ * commit identity, the registry LOGIN user (GHCR_USER), the `_config.yml`
+ * social handle, and the legacy repo slug the signature verifier accepts for
+ * images signed before the transfer.
  */
 
 import { execFileSync } from 'child_process';
@@ -23,14 +26,12 @@ const LEGACY_SLUG = 'mwashburn160/pipeline-builder';
 const SELF = 'test/deploy-contracts/test/repo-transfer-contract.test.ts';
 const SIGNATURE_VERIFIER = 'deploy/bin/verify-image-signatures.sh';
 
-/** Old-owner uses that are still correct: the image namespace and the CI commit email. */
+/** Old-owner uses that are still correct: the CI commit email. */
 const ALLOWED: RegExp[] = [
-  /ghcr\\?\.io(?:\\?\/v2)?\\?\/mwashburn160/gi, // image refs (also as an escaped regex literal)
-  /repository%3Amwashburn160/gi, // a ghcr token scope for those images
   /mwashburn160@gmail\.com/gi, // CI commit identity
 ];
-/** A bare owner name is allowed only as the ghcr image owner / registry login. */
-const OWNER_CONTEXT = /GHCR_USER|ghcr_user|\bOWNER\b|\bowner\b/;
+/** A bare owner name is allowed only as the registry login user. */
+const OWNER_CONTEXT = /GHCR_USER|ghcr_user/;
 const BARE_OWNER = /mwashburn160(?![\w./-])/gi;
 
 /** Every tracked line naming the old owner: [file, line, text]. */
@@ -51,7 +52,7 @@ function oldOwnerLines(): Array<[string, number, string]> {
 }
 
 describe('repo transfer to Pipeline-Builder-Holdings', () => {
-  it('names the old owner only for the ghcr images, CI email and legacy signer', () => {
+  it('names the old owner only as the CI email, registry login user and legacy signer', () => {
     const drift = oldOwnerLines()
       .filter(([file]) => file !== SELF)
       .filter(([file, , text]) => {

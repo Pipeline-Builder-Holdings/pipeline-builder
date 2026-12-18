@@ -359,7 +359,7 @@ describe('release supply chain', () => {
     expect(publish).toContain("GRYPE_FAIL_ON: ${{ vars.GRYPE_FAIL_ON || 'critical' }}");
     expect(publish).toContain('.manifests[]');
     // Order: push to STAGING -> scan -> promote to the release repo -> sign.
-    const staged = publish.indexOf('REGISTRY: ghcr.io/mwashburn160/release-staging');
+    const staged = publish.indexOf('REGISTRY: ghcr.io/pipeline-builder-holdings/release-staging');
     const scan = publish.indexOf('--fail-on "$GRYPE_FAIL_ON"');
     const promote = publish.indexOf('imagetools create');
     const sign = publish.indexOf('cosign sign');
@@ -535,7 +535,7 @@ describe('image and tool freshness', () => {
   it('leaves npm to projen and never lets Renovate re-pin this repo\'s own images', () => {
     const renovate = JSON.parse(read('renovate.json'));
     expect(renovate.enabledManagers).not.toContain('npm');
-    expect(JSON.stringify(renovate.packageRules)).toContain('ghcr.io/mwashburn160/**');
+    expect(JSON.stringify(renovate.packageRules)).toContain('ghcr.io/pipeline-builder-holdings/**');
   });
 
   it('rescans every pinned compose digest nightly, with the release\'s grype', () => {

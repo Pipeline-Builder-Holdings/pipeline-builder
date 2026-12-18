@@ -81,7 +81,7 @@ spec:
               echo "Dependencies ready"
       containers:
         - name: billing
-          image: ghcr.io/mwashburn160/billing:6.8.10@sha256:993b997f461b4d2909684660b8518f30d3174d87c7e6452232b0fee98f7651d8
+          image: ghcr.io/pipeline-builder-holdings/billing:6.8.10@sha256:993b997f461b4d2909684660b8518f30d3174d87c7e6452232b0fee98f7651d8
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000

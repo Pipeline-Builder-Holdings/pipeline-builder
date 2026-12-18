@@ -2,7 +2,7 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "description": [
     "Tracks third-party IMAGE digests and TOOL version pins only. npm is NOT managed here: package.json files are generated from .projenrc.ts, so a bump must land there (projen re-synthesizes package.json + pnpm-lock.yaml) \u2014 security-audit.yml flags npm advisories.",
-    "ghcr.io/mwashburn160/* (this repo's own images) are re-pinned by the release (deploy/bin/sync-image-tags.sh), never by Renovate.",
+    "ghcr.io/pipeline-builder-holdings/* (this repo's own images) are re-pinned by the release (deploy/bin/sync-image-tags.sh), never by Renovate.",
     "Some pins carry a SECOND value Renovate cannot compute \u2014 a SHA-256 of a release asset (cosign/syft/grype in projenrc/workflow.ts, KEDA/Gateway API manifests, go/node tarball sums) or a resolved git commit (api/plugin, api/image-registry *_COMMIT). Those updates wait for approval on the Dependency Dashboard and the PR must have the hash/commit filled in by hand; the build fails closed until it is.",
     "Keep the toolchain lines equal (test/deploy-contracts toolchain-drift-contract): Go in _go-base + api/plugin + api/image-registry, Node in the service images + _node-base + cdk-deploy* + projen minNodeVersion, syft/grype in api/plugin + projenrc/workflow.ts."
   ],
@@ -226,7 +226,7 @@
         "docker"
       ],
       "matchPackageNames": [
-        "ghcr.io/mwashburn160/**"
+        "ghcr.io/pipeline-builder-holdings/**"
       ],
       "enabled": false
     },

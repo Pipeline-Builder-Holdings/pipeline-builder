@@ -409,7 +409,7 @@ services:
   # Infrastructure
   # ---------------------------------------------------------------------------
   ask-agent:
-    image: 'ghcr.io/mwashburn160/ask-agent:6.7.10@sha256:051a96d96fc3f059dfef10f659b1721a58846c7f8ada7a0982545a06797dfb5c'
+    image: 'ghcr.io/pipeline-builder-holdings/ask-agent:6.7.10@sha256:051a96d96fc3f059dfef10f659b1721a58846c7f8ada7a0982545a06797dfb5c'
     labels:
       version: "6.7.10"
       track: stable
@@ -965,7 +965,7 @@ services:
   # Application Services
   # ---------------------------------------------------------------------------
   frontend:
-    image: 'ghcr.io/mwashburn160/frontend:6.14.9@sha256:72caed53f49117d92f8c6d8cc4d1a79276a14c7cc7883c47ecfbc1b659bbee35'
+    image: 'ghcr.io/pipeline-builder-holdings/frontend:6.14.9@sha256:72caed53f49117d92f8c6d8cc4d1a79276a14c7cc7883c47ecfbc1b659bbee35'
     labels:
       version: "6.14.9"
       track: stable
@@ -1014,7 +1014,7 @@ services:
     deploy: *deploy-medium
 
   platform:
-    image: 'ghcr.io/mwashburn160/platform:7.8.9@sha256:522fe00d3d76447b0dab134c21e70004c654441f66d86e5d6964a35648de1ab9'
+    image: 'ghcr.io/pipeline-builder-holdings/platform:7.8.9@sha256:522fe00d3d76447b0dab134c21e70004c654441f66d86e5d6964a35648de1ab9'
     labels:
       version: "7.8.9"
       track: stable
@@ -1212,7 +1212,7 @@ services:
     deploy: *api-deploy
 
   plugin:
-    image: 'ghcr.io/mwashburn160/plugin:6.9.9@sha256:1a04c93383d36e0ccdb3b8f54877068186b71acf288ab3c99486335d646c1c51'
+    image: 'ghcr.io/pipeline-builder-holdings/plugin:6.9.9@sha256:1a04c93383d36e0ccdb3b8f54877068186b71acf288ab3c99486335d646c1c51'
     labels:
       version: "6.9.9"
       track: stable
@@ -1551,7 +1551,7 @@ services:
           memory: 256M
 
   pipeline:
-    image: 'ghcr.io/mwashburn160/pipeline:7.11.6@sha256:6b9a240a8e44e1f52688ee228a37cb3bf6b3a0707664640ebb02f360574f572d'
+    image: 'ghcr.io/pipeline-builder-holdings/pipeline:7.11.6@sha256:6b9a240a8e44e1f52688ee228a37cb3bf6b3a0707664640ebb02f360574f572d'
     labels:
       version: "7.11.6"
       track: stable
@@ -1613,7 +1613,7 @@ services:
     deploy: *api-deploy
 
   message:
-    image: 'ghcr.io/mwashburn160/message:6.7.10@sha256:b13b31a8ea065bd759df7a3c4239b202034043af06acf76e990b003600fede78'
+    image: 'ghcr.io/pipeline-builder-holdings/message:6.7.10@sha256:b13b31a8ea065bd759df7a3c4239b202034043af06acf76e990b003600fede78'
     labels:
       version: "6.7.10"
       track: stable
@@ -1709,7 +1709,7 @@ services:
     deploy: *api-deploy-small
 
   reporting:
-    image: 'ghcr.io/mwashburn160/reporting:6.8.10@sha256:dc50a2e32c7c5d9d18ac193110e34b8a51fa3d71874f7af392b0fbcd8077d068'
+    image: 'ghcr.io/pipeline-builder-holdings/reporting:6.8.10@sha256:dc50a2e32c7c5d9d18ac193110e34b8a51fa3d71874f7af392b0fbcd8077d068'
     labels:
       version: "6.8.10"
       track: stable
@@ -1777,7 +1777,7 @@ services:
     # form on the release that first publishes ops-center. Until then
     # `docker compose pull` cannot fetch it — build it locally
     # (`pnpm --filter ops-center docker:build`) and tag it as below.
-    image: 'ghcr.io/mwashburn160/ops-center:0.2.66@sha256:c981096dba35d6f740f49590f197ddc9a7f56f5ae904e334c2554acda9278b32'
+    image: 'ghcr.io/pipeline-builder-holdings/ops-center:0.2.66@sha256:c981096dba35d6f740f49590f197ddc9a7f56f5ae904e334c2554acda9278b32'
     labels:
       version: "0.2.66"
       track: stable
@@ -1902,7 +1902,7 @@ services:
     deploy: *api-deploy-small
 
   compliance:
-    image: 'ghcr.io/mwashburn160/compliance:6.7.10@sha256:6d6e90e400888ad07ec2192b2df23ee65727de19fca7dd6c0f52c4a276913eab'
+    image: 'ghcr.io/pipeline-builder-holdings/compliance:6.7.10@sha256:6d6e90e400888ad07ec2192b2df23ee65727de19fca7dd6c0f52c4a276913eab'
     labels:
       version: "6.7.10"
       track: stable
@@ -1957,7 +1957,7 @@ services:
     deploy: *deploy-medium
 
   quota:
-    image: 'ghcr.io/mwashburn160/quota:6.7.10@sha256:1c5f1dba595d581d8c8ba44b31aaf99530f8ea6aa71562bf5dbab0b7195ccb24'
+    image: 'ghcr.io/pipeline-builder-holdings/quota:6.7.10@sha256:1c5f1dba595d581d8c8ba44b31aaf99530f8ea6aa71562bf5dbab0b7195ccb24'
     labels:
       version: "6.7.10"
       track: stable
@@ -2058,7 +2058,7 @@ services:
   # the Basic-auth password — image-registry verifies the JWT and issues
   # a registry-scoped Bearer token.
   image-registry:
-    image: 'ghcr.io/mwashburn160/image-registry:6.8.10@sha256:b705bc9f995591e7f545c3b6cea80bfd69b4c82030deb170a6cf5640199c5c2a'
+    image: 'ghcr.io/pipeline-builder-holdings/image-registry:6.8.10@sha256:b705bc9f995591e7f545c3b6cea80bfd69b4c82030deb170a6cf5640199c5c2a'
     labels:
       version: "6.8.10"
       track: stable
@@ -2174,7 +2174,7 @@ services:
           memory: 256M
 
   billing:
-    image: 'ghcr.io/mwashburn160/billing:6.8.10@sha256:993b997f461b4d2909684660b8518f30d3174d87c7e6452232b0fee98f7651d8'
+    image: 'ghcr.io/pipeline-builder-holdings/billing:6.8.10@sha256:993b997f461b4d2909684660b8518f30d3174d87c7e6452232b0fee98f7651d8'
     labels:
       version: "6.8.10"
       track: stable
