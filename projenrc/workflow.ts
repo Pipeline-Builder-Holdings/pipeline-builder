@@ -1300,7 +1300,7 @@ export class Workflow extends Component {
                     // it costs nothing and removes the window where sync rewrites a
                     // file that main has already moved.
                     name: 'Set git user and fast-forward main',
-                    run: 'git config user.name "ci" && git config user.email "mwashburn160@gmail.com" && git pull --ff-only origin main',
+                    run: 'git config user.name "ci" && git config user.email "support@pipeline-builder.io" && git pull --ff-only origin main',
                 },
                 {
                     name: 'Verify published npm package deps resolve',
@@ -1407,7 +1407,7 @@ export class Workflow extends Component {
                 },
                 {
                     name: 'Set git user',
-                    run: 'git config user.name "ci" && git config user.email "mwashburn160@gmail.com"',
+                    run: 'git config user.name "ci" && git config user.email "support@pipeline-builder.io"',
                 },
                 {
                     // Record the commit this release built (build's RELEASED_SHA),
@@ -1901,7 +1901,7 @@ export class Workflow extends Component {
             },
             {
                 name: 'Set git user',
-                run: 'git config user.name "ci" && git config user.email "mwashburn160@gmail.com"',
+                run: 'git config user.name "ci" && git config user.email "support@pipeline-builder.io"',
             },
         ];
     }

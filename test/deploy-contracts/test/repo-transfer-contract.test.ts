@@ -11,10 +11,10 @@
  *
  * The release images moved too, to ghcr.io/pipeline-builder-holdings, so an
  * image reference under the old owner is drift like any other, as is any link
- * to the retired Pages site. The old owner is still correct only as the CI
- * commit identity, the registry LOGIN user (GHCR_USER), the `_config.yml`
- * social handle, and the legacy repo slug the signature verifier accepts for
- * images signed before the transfer.
+ * to the retired Pages site. The old owner is still correct only as the
+ * registry LOGIN user (GHCR_USER), the `_config.yml` social handle, and the
+ * legacy repo slug the signature verifier accepts for images signed before the
+ * transfer. CI commits as support@pipeline-builder.io.
  */
 
 import { execFileSync } from 'child_process';
@@ -26,10 +26,6 @@ const LEGACY_SLUG = 'mwashburn160/pipeline-builder';
 const SELF = 'test/deploy-contracts/test/repo-transfer-contract.test.ts';
 const SIGNATURE_VERIFIER = 'deploy/bin/verify-image-signatures.sh';
 
-/** Old-owner uses that are still correct: the CI commit email. */
-const ALLOWED: RegExp[] = [
-  /mwashburn160@gmail\.com/gi, // CI commit identity
-];
 /** A bare owner name is allowed only as the registry login user. */
 const OWNER_CONTEXT = /GHCR_USER|ghcr_user/;
 const BARE_OWNER = /mwashburn160(?![\w./-])/gi;
@@ -52,12 +48,11 @@ function oldOwnerLines(): Array<[string, number, string]> {
 }
 
 describe('repo transfer to Pipeline-Builder-Holdings', () => {
-  it('names the old owner only as the CI email, registry login user and legacy signer', () => {
+  it('names the old owner only as the registry login user, social handle and legacy signer', () => {
     const drift = oldOwnerLines()
       .filter(([file]) => file !== SELF)
       .filter(([file, , text]) => {
         let rest = text;
-        for (const re of ALLOWED) rest = rest.replace(re, '');
         if (OWNER_CONTEXT.test(rest)) rest = rest.replace(BARE_OWNER, '');
         if (file === SIGNATURE_VERIFIER) rest = rest.split(LEGACY_SLUG).join('');
         if (file === '_config.yml') rest = rest.replace(/username:\s*mwashburn160/, '');
