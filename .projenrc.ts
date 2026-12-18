@@ -521,7 +521,9 @@ function dockerScripts(name: string) {
   // fresh — dropping --no-cache lets the (slow, emulated) arm64 leg reuse
   // layers. --provenance=false keeps the pushed manifest a clean 2-entry list
   // (default buildx provenance adds an `unknown/unknown` attestation entry).
-  const buildxCommon = `--pull --provenance=false --build-arg WORKSPACE=\${WORKSPACE:-./} --secret id=npmrc,src=$(npm get userconfig)`;
+  // No npm credentials go into the build: the bundle is staged by `pnpm deploy`
+  // on the host, and no Dockerfile installs from a registry.
+  const buildxCommon = `--pull --provenance=false --build-arg WORKSPACE=\${WORKSPACE:-./}`;
   // Registry-backed layer cache, enabled only when DOCKER_CACHE is set (CI), so
   // a local `docker:publish` doesn't fail on the GHA-only cache backend. Scoped
   // per-project so images don't collide in the shared cache.
