@@ -1,6 +1,6 @@
 // GENERATED FROM docs/aws-deployment.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 2dc7589eb3739242508c104ef21cd01770de93a231274a2e8d5973e6b778d792
+// SOURCE-SHA256: e0d329f9ff29a7c2b8b540b4f4030f57a7fd1a762727cb7ee2b7b2b718aca68c
 // SPDX-License-Identifier: Apache-2.0
 import { Server } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -407,7 +407,7 @@ export const deploymentTopic: HelpTopic = {
           "items": [
             "AWS CLI configured with credentials for the target account/region.",
             "A registered domain and its public Route 53 hosted zone — required. The stack requests a DNS-validated ACM cert for the domain against this zone, so setup.sh refuses to start without --domain + --hosted-zone-id.",
-            "A GitHub account + personal access token (PAT). The service images live on GitHub Container Registry (ghcr.io/mwashburn160/); they're public, but GitHub rate-limits anonymous* pulls (60/hr) which trips mid-deploy when all 12 service images pull at once. Generate your own PAT under your GitHub account: on GitHub go to Settings → Developer settings → Personal access tokens → Tokens (classic) → Generate new token (classic) (https://github.com/settings/tokens) and check only the read:packages scope. Then pass --ghcr-token <your-pat> (ghcr.io validates only the token for PAT auth — there is no username flag to set; the deploy uses a fixed internal value). Don't reuse a token from these docs or another deployment. See GhcrToken rejected for the fine-grained-PAT option and details.",
+            "A GitHub account + personal access token (PAT). The service images live on GitHub Container Registry (ghcr.io/pipeline-builder-holdings/); they're public, but GitHub rate-limits anonymous* pulls (60/hr) which trips mid-deploy when all 12 service images pull at once. Generate your own PAT under your GitHub account: on GitHub go to Settings → Developer settings → Personal access tokens → Tokens (classic) → Generate new token (classic) (https://github.com/settings/tokens) and check only the read:packages scope. Then pass --ghcr-token <your-pat> (ghcr.io validates only the token for PAT auth — there is no username flag to set; the deploy uses a fixed internal value). Don't reuse a token from these docs or another deployment. See GhcrToken rejected for the fine-grained-PAT option and details.",
             "EC2 only: an EC2 key pair in the target region (--key-pair) for break-glass serial-console access (routine access is via SSM)."
           ]
         },
@@ -3971,7 +3971,7 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "GhcrToken rejected with unauthorized or denied: The pre-built images at ghcr.io/mwashburn160/* are public — anonymous pulls succeed — but GhcrToken is still requested by the CFN templates because anonymous GHCR pulls are subject to a low per-IP rate limit (60 req/hr) that will trip mid-deploy when EC2 pulls all 10 service images concurrently. Authenticated pulls raise the limit to 5,000 req/hr."
+          "content": "GhcrToken rejected with unauthorized or denied: The pre-built images at ghcr.io/pipeline-builder-holdings/* are public — anonymous pulls succeed — but GhcrToken is still requested by the CFN templates because anonymous GHCR pulls are subject to a low per-IP rate limit (60 req/hr) that will trip mid-deploy when EC2 pulls all 10 service images concurrently. Authenticated pulls raise the limit to 5,000 req/hr."
         },
         {
           "type": "text",

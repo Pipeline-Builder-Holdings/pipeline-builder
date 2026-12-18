@@ -905,7 +905,7 @@ export class Workflow extends Component {
      * 5. Sets up Docker Buildx for advanced build features
      * 6. Builds Docker images with version tags
      * 7. Tags images for the registry
-     * 8. Pushes images to ghcr.io/mwashburn160
+     * 8. Pushes images to ghcr.io/pipeline-builder-holdings
      *
      * Matrix Strategy:
      * - Runs up to 4 image builds in parallel
@@ -916,7 +916,7 @@ export class Workflow extends Component {
      * - Only runs if PUBLISH_IMAGE output from init is 'true'
      *
      * Docker Registry:
-     * - Registry: ghcr.io/mwashburn160
+     * - Registry: ghcr.io/pipeline-builder-holdings ({@link IMAGE_REGISTRY})
      * - Image naming: {project-name}:{version}
      *
      * @returns Job configuration object
@@ -1157,7 +1157,7 @@ export class Workflow extends Component {
                     name: 'Promote the scanned digest to the release repository',
                     run: [
                         'set -euo pipefail',
-                        'REF="ghcr.io/mwashburn160/${PROJECT_NAME}:${VERSION}"',
+                        'REF="' + Workflow.IMAGE_REGISTRY + '/${PROJECT_NAME}:${VERSION}"',
                         'docker buildx imagetools create --tag "$REF" "${STAGING_REPO}@${DIGEST}"',
                         'GOT=$(docker buildx imagetools inspect "$REF" --format \'{{ printf "%s" .Manifest.Digest }}\')',
                         'if [ "$GOT" != "$DIGEST" ]; then echo "::error::promoted $REF resolves to $GOT, not the scanned $DIGEST" >&2; exit 1; fi',
@@ -1176,7 +1176,7 @@ export class Workflow extends Component {
                     name: 'Verify multi-arch manifest',
                     run: 'pnpm nx run ${PROJECT_NAME}:docker:verify --verbose',
                     env: {
-                        REGISTRY: 'ghcr.io/mwashburn160',
+                        REGISTRY: Workflow.IMAGE_REGISTRY,
                         PROJECT_NAME: '${{ matrix.project_name }}',
                     },
                 },
@@ -1188,7 +1188,7 @@ export class Workflow extends Component {
                     name: 'Sign image + attach SBOM (keyless)',
                     run: [
                         'set -euo pipefail',
-                        'IMG="ghcr.io/mwashburn160/${PROJECT_NAME}@${DIGEST}"',
+                        'IMG="' + Workflow.IMAGE_REGISTRY + '/${PROJECT_NAME}@${DIGEST}"',
                         'echo "Signing $IMG"',
                         'cosign sign --yes "$IMG"',
                         'syft scan "registry:$IMG" -o spdx-json=sbom.spdx.json',
@@ -1215,8 +1215,8 @@ export class Workflow extends Component {
                         'PROJ_DIR=$(pnpm nx show project ${PROJECT_NAME} --json | jq -r .root)',
                         'VERSION=$(jq -r .version "$PROJ_DIR/package.json")',
                         'PKG="release-staging%2F${PROJECT_NAME}"',
-                        'IDS=$(gh api "/user/packages/container/${PKG}/versions?per_page=100" --jq "[.[] | select(((.metadata.container.tags // []) | index(\\"${VERSION}\\")) or ((.metadata.container.tags // []) | length == 0)) | .id] | .[]" 2>/dev/null) || { echo "::warning::could not list release-staging/${PROJECT_NAME} versions (GHRC_TOKEN needs read:packages + delete:packages); staging copy left in place"; exit 0; }',
-                        'for id in $IDS; do gh api -X DELETE "/user/packages/container/${PKG}/versions/${id}" >/dev/null || echo "::warning::could not delete release-staging/${PROJECT_NAME} version ${id}"; done',
+                        'IDS=$(gh api "/orgs/' + Workflow.IMAGE_OWNER + '/packages/container/${PKG}/versions?per_page=100" --jq "[.[] | select(((.metadata.container.tags // []) | index(\\"${VERSION}\\")) or ((.metadata.container.tags // []) | length == 0)) | .id] | .[]" 2>/dev/null) || { echo "::warning::could not list release-staging/${PROJECT_NAME} versions (GHRC_TOKEN needs read:packages + delete:packages); staging copy left in place"; exit 0; }',
+                        'for id in $IDS; do gh api -X DELETE "/orgs/' + Workflow.IMAGE_OWNER + '/packages/container/${PKG}/versions/${id}" >/dev/null || echo "::warning::could not delete release-staging/${PROJECT_NAME} version ${id}"; done',
                         'echo "deleted $(echo "$IDS" | grep -c . || true) staging version(s)"',
                     ].join('\n'),
                     env: {
@@ -1235,7 +1235,7 @@ export class Workflow extends Component {
      *  - npm: each published `@pipeline-builder/*` package's internal dep versions
      *    must exist on the registry (the gap that 404'd `pipeline-core@<ver>` /
      *    `ai-core@<ver>` on `npm i`). Runs after `build` (which `pnpm publish`es).
-     *  - images: every `ghcr.io/mwashburn160/<svc>:<version>` referenced under
+     *  - images: every `ghcr.io/pipeline-builder-holdings/<svc>:<version>` referenced under
      *    deploy/** must exist on GHCR (the gap that left `compliance:3.4.78`
      *    dangling). Runs after `publish` (the image push).
      *
@@ -1442,11 +1442,20 @@ export class Workflow extends Component {
     ].join('; ');
 
     /**
+     * The GitHub organization that owns the release images. GHCR namespaces
+     * are lowercase, so this is the org login lowercased.
+     */
+    private static readonly IMAGE_OWNER = 'pipeline-builder-holdings';
+
+    /** Where released images live: ghcr.io/<org>/<project>:<version>. */
+    private static readonly IMAGE_REGISTRY = `ghcr.io/${Workflow.IMAGE_OWNER}`;
+
+    /**
      * Private staging repository root the release pushes to BEFORE the
      * vulnerability gate; only a digest that passed is promoted to
-     * ghcr.io/mwashburn160/<project> (see createPublishJob).
+     * {@link IMAGE_REGISTRY}/<project> (see createPublishJob).
      */
-    private static readonly STAGING_REGISTRY = 'ghcr.io/mwashburn160/release-staging';
+    private static readonly STAGING_REGISTRY = `${Workflow.IMAGE_REGISTRY}/release-staging`;
 
     /**
      * Pinned syft / grype, installed the same way as cosign: a retrying download

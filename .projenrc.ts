@@ -529,7 +529,7 @@ function dockerScripts(name: string) {
   // per-project so images don't collide in the shared cache.
   const cacheFlags = `\${DOCKER_CACHE:+--cache-from type=gha,scope=\${PROJECT_NAME:-${name}} --cache-to type=gha,mode=max,scope=\${PROJECT_NAME:-${name}}}`;
   const localTag = `\${PROJECT_NAME:-${name}}:${version}`;
-  const registryRef = `\${REGISTRY:-ghcr.io/mwashburn160}/\${PROJECT_NAME:-${name}}:${version}`;
+  const registryRef = `\${REGISTRY:-ghcr.io/pipeline-builder-holdings}/\${PROJECT_NAME:-${name}}:${version}`;
   const cleanup = ['status=$?', 'rm -rf .docker-build', 'exit $status'];
 
   // GHCR shows the package "Description" from the `org.opencontainers.image.description`

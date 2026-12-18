@@ -333,14 +333,14 @@ jobs:
       - name: Build + push multi-arch image to the staging repository
         id: build_push_multi-arch_image_to_the_staging_repository
         env:
-          REGISTRY: ghcr.io/mwashburn160/release-staging
+          REGISTRY: ghcr.io/pipeline-builder-holdings/release-staging
           PROJECT_NAME: ${{ matrix.project_name }}
           DOCKER_CACHE: "1"
         run: pnpm nx run ${PROJECT_NAME}:docker:publish --verbose
       - name: Verify multi-arch manifest (staging)
         id: verify_multi-arch_manifest_staging
         env:
-          REGISTRY: ghcr.io/mwashburn160/release-staging
+          REGISTRY: ghcr.io/pipeline-builder-holdings/release-staging
           PROJECT_NAME: ${{ matrix.project_name }}
         run: pnpm nx run ${PROJECT_NAME}:docker:verify --verbose
       - name: Install cosign
@@ -361,7 +361,7 @@ jobs:
         id: staged
         env:
           PROJECT_NAME: ${{ matrix.project_name }}
-          STAGING_REGISTRY: ghcr.io/mwashburn160/release-staging
+          STAGING_REGISTRY: ghcr.io/pipeline-builder-holdings/release-staging
         run: "set -euo pipefail && PROJ_DIR=$(pnpm nx show project ${PROJECT_NAME} --json | jq -r .root) && VERSION=$(jq -r .version \"$PROJ_DIR/package.json\") && STAGING_REPO=\"${STAGING_REGISTRY}/${PROJECT_NAME}\" && DIGEST=$(docker buildx imagetools inspect \"${STAGING_REPO}:${VERSION}\" --format '{{ printf \"%s\" .Manifest.Digest }}') && case \"$DIGEST\" in sha256:*) [ ${#DIGEST} -eq 71 ] ;; *) echo \"not a digest: $DIGEST\" >&2; exit 1 ;; esac && echo \"version=$VERSION\" >> \"$GITHUB_OUTPUT\" && echo \"digest=$DIGEST\" >> \"$GITHUB_OUTPUT\" && echo \"staging_repo=$STAGING_REPO\" >> \"$GITHUB_OUTPUT\" && echo \"staged ${STAGING_REPO}:${VERSION}@${DIGEST}\""
       - name: Vulnerability gate — scan every platform (grype, fixable at/above GRYPE_FAIL_ON)
         id: vulnerability_gate_scan_every_platform_grype_fixable_at_above_grype_fail_on
@@ -390,11 +390,11 @@ jobs:
           VERSION: ${{ steps.staged.outputs.version }}
           STAGING_REPO: ${{ steps.staged.outputs.staging_repo }}
           DIGEST: ${{ steps.staged.outputs.digest }}
-        run: set -euo pipefail && REF="ghcr.io/mwashburn160/${PROJECT_NAME}:${VERSION}" && docker buildx imagetools create --tag "$REF" "${STAGING_REPO}@${DIGEST}" && GOT=$(docker buildx imagetools inspect "$REF" --format '{{ printf "%s" .Manifest.Digest }}') && if [ "$GOT" != "$DIGEST" ]; then echo "::error::promoted $REF resolves to $GOT, not the scanned $DIGEST" >&2; exit 1; fi && echo "promoted $REF@$DIGEST"
+        run: set -euo pipefail && REF="ghcr.io/pipeline-builder-holdings/${PROJECT_NAME}:${VERSION}" && docker buildx imagetools create --tag "$REF" "${STAGING_REPO}@${DIGEST}" && GOT=$(docker buildx imagetools inspect "$REF" --format '{{ printf "%s" .Manifest.Digest }}') && if [ "$GOT" != "$DIGEST" ]; then echo "::error::promoted $REF resolves to $GOT, not the scanned $DIGEST" >&2; exit 1; fi && echo "promoted $REF@$DIGEST"
       - name: Verify multi-arch manifest
         id: verify_multi-arch_manifest
         env:
-          REGISTRY: ghcr.io/mwashburn160
+          REGISTRY: ghcr.io/pipeline-builder-holdings
           PROJECT_NAME: ${{ matrix.project_name }}
         run: pnpm nx run ${PROJECT_NAME}:docker:verify --verbose
       - name: Sign image + attach SBOM (keyless)
@@ -403,7 +403,7 @@ jobs:
           PROJECT_NAME: ${{ matrix.project_name }}
           DIGEST: ${{ steps.staged.outputs.digest }}
           COSIGN_YES: "true"
-        run: set -euo pipefail && IMG="ghcr.io/mwashburn160/${PROJECT_NAME}@${DIGEST}" && echo "Signing $IMG" && cosign sign --yes "$IMG" && syft scan "registry:$IMG" -o spdx-json=sbom.spdx.json && cosign attest --yes --predicate sbom.spdx.json --type spdxjson "$IMG"
+        run: set -euo pipefail && IMG="ghcr.io/pipeline-builder-holdings/${PROJECT_NAME}@${DIGEST}" && echo "Signing $IMG" && cosign sign --yes "$IMG" && syft scan "registry:$IMG" -o spdx-json=sbom.spdx.json && cosign attest --yes --predicate sbom.spdx.json --type spdxjson "$IMG"
       - name: Delete the staging image
         id: delete_the_staging_image
         if: always()
@@ -415,8 +415,8 @@ jobs:
           PROJ_DIR=$(pnpm nx show project ${PROJECT_NAME} --json | jq -r .root)
           VERSION=$(jq -r .version "$PROJ_DIR/package.json")
           PKG="release-staging%2F${PROJECT_NAME}"
-          IDS=$(gh api "/user/packages/container/${PKG}/versions?per_page=100" --jq "[.[] | select(((.metadata.container.tags // []) | index(\"${VERSION}\")) or ((.metadata.container.tags // []) | length == 0)) | .id] | .[]" 2>/dev/null) || { echo "::warning::could not list release-staging/${PROJECT_NAME} versions (GHRC_TOKEN needs read:packages + delete:packages); staging copy left in place"; exit 0; }
-          for id in $IDS; do gh api -X DELETE "/user/packages/container/${PKG}/versions/${id}" >/dev/null || echo "::warning::could not delete release-staging/${PROJECT_NAME} version ${id}"; done
+          IDS=$(gh api "/orgs/pipeline-builder-holdings/packages/container/${PKG}/versions?per_page=100" --jq "[.[] | select(((.metadata.container.tags // []) | index(\"${VERSION}\")) or ((.metadata.container.tags // []) | length == 0)) | .id] | .[]" 2>/dev/null) || { echo "::warning::could not list release-staging/${PROJECT_NAME} versions (GHRC_TOKEN needs read:packages + delete:packages); staging copy left in place"; exit 0; }
+          for id in $IDS; do gh api -X DELETE "/orgs/pipeline-builder-holdings/packages/container/${PKG}/versions/${id}" >/dev/null || echo "::warning::could not delete release-staging/${PROJECT_NAME} version ${id}"; done
           echo "deleted $(echo "$IDS" | grep -c . || true) staging version(s)"
     strategy:
       max-parallel: 4

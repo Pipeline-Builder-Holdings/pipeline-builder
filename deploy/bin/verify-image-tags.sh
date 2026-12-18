@@ -17,7 +17,7 @@ set -euo pipefail
 # release and then 401 for every real user.)
 #
 # Usage:
-#   deploy/bin/verify-image-tags.sh [owner]        # default owner: mwashburn160
+#   deploy/bin/verify-image-tags.sh [owner]        # default owner: pipeline-builder-holdings
 #
 # Exit codes — THE convention shared by every deploy/bin/verify-*.sh:
 #   0  verified: everything checked passed
@@ -28,7 +28,7 @@ set -euo pipefail
 #      argument, or the registry/network answering 5xx / rate-limiting.
 # Here: 1 = a referenced tag is missing or not public; 3 = could not reach GHCR.
 
-OWNER="${1:-mwashburn160}"
+OWNER="${1:-pipeline-builder-holdings}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 # Optional token — ONLY used to tell "private" apart from "never published" when

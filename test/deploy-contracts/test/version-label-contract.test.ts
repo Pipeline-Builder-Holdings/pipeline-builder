@@ -263,7 +263,7 @@ describe('deploy/local/docker — compose service labels', () => {
 });
 
 /**
- * Owned images (`ghcr.io/mwashburn160/<svc>`) that have NEVER been published,
+ * Owned images (`ghcr.io/pipeline-builder-holdings/<svc>`) that have NEVER been published,
  * and so cannot be digest-pinned yet. Every other owned ref is
  * `<version>@sha256:<digest>`, written by deploy/bin/sync-image-tags.sh only
  * after the digest's cosign signature verifies — a tag is mutable, the digest
@@ -279,7 +279,7 @@ describe('deploy/local/docker — compose service labels', () => {
 const UNPUBLISHED: Record<string, string> = {};
 
 describe('owned images are digest-pinned, except the documented unpublished set', () => {
-  const OWNED = /ghcr\.io\/mwashburn160\/([a-z0-9-]+):([A-Za-z0-9._-]+)(@sha256:[0-9a-f]{64})?/g;
+  const OWNED = /ghcr\.io\/pipeline-builder-holdings\/([a-z0-9-]+):([A-Za-z0-9._-]+)(@sha256:[0-9a-f]{64})?/g;
   const files = [
     'deploy/local/docker/docker-compose.yml',
     ...K8S_TARGETS.flatMap((t) => readdirSync(join(REPO_ROOT, t, 'k8s'))

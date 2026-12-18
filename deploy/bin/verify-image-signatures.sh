@@ -22,7 +22,7 @@ set -euo pipefail
 # an operator who KNOWS they're running unsigned images: SKIP_IMAGE_SIGNATURE_VERIFY=1.
 #
 # Usage:
-#   deploy/bin/verify-image-signatures.sh [owner]     # default owner: mwashburn160
+#   deploy/bin/verify-image-signatures.sh [owner]     # default owner: pipeline-builder-holdings
 #   PB_VERIFY_REFS="ghcr.io/o/svc@sha256:… …" deploy/bin/verify-image-signatures.sh
 #       verify exactly these refs instead of gathering them from deploy/ (used by
 #       sync-image-tags.sh BEFORE it pins a digest into the manifests)
@@ -36,7 +36,7 @@ set -euo pipefail
 #      argument, or the registry/network answering 5xx / rate-limiting.
 # Here: 1 = an image failed verification; 3 = cosign unavailable or too old.
 
-OWNER="${1:-mwashburn160}"
+OWNER="${1:-pipeline-builder-holdings}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 # GitHub repo slug that OWNS the signing workflow. The certificate identity is the

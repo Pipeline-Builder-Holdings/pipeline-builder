@@ -72,7 +72,7 @@ spec:
       # conversation state is client-held; the docs corpus is in the image).
       containers:
         - name: ask-agent
-          image: ghcr.io/mwashburn160/ask-agent:6.7.10@sha256:051a96d96fc3f059dfef10f659b1721a58846c7f8ada7a0982545a06797dfb5c
+          image: ghcr.io/pipeline-builder-holdings/ask-agent:6.7.10@sha256:051a96d96fc3f059dfef10f659b1721a58846c7f8ada7a0982545a06797dfb5c
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000
