@@ -480,7 +480,7 @@ pb_check_ai_env() {
 }
 
 pb_gen_env_secrets() {
-  local env_file="$1" ghcr_user="${2:-mwashburn160}"
+  local env_file="$1" ghcr_user="${2:-pipeline-builder-holdings}"
   local pg pgapp pgreader mongo me pgadmin registry seckey rustfsroot s3msg s3reg s3loki s3thanos s3plugin rustfssse grafana kiali alerttoken
   local powsecret emailhash auditkey reghttp auditheads
   # No token secret is generated here any more: every token is asymmetrically
@@ -573,7 +573,7 @@ pb_gen_env_secrets() {
     -e "s|^AUDIT_HEAD_EXPORT_S3_SECRET_ACCESS_KEY=CHANGE_ME$|AUDIT_HEAD_EXPORT_S3_SECRET_ACCESS_KEY=${auditheads}|" \
     -e "s|^SUBMISSION_POW_SECRET=CHANGE_ME$|SUBMISSION_POW_SECRET=${powsecret}|" \
     -e "s|^SUBMISSION_EMAIL_HASH_SECRET=CHANGE_ME$|SUBMISSION_EMAIL_HASH_SECRET=${emailhash}|" \
-    -e "s|GHCR_USER=mwashburn160|GHCR_USER=${ghcr_user}|" \
+    -e "s|GHCR_USER=pipeline-builder-holdings|GHCR_USER=${ghcr_user}|" \
     "$env_file"
   rm -f "$env_file.bak"
 

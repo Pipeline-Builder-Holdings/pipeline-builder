@@ -14,7 +14,7 @@
 # Expected environment variables (set by CloudFormation UserData):
 #   DOMAIN       - Fully qualified domain name
 #   GHCR_TOKEN   - GitHub Container Registry token
-#   GHCR_USER    - GitHub username (default: mwashburn160)
+#   GHCR_USER    - ghcr.io login user (default: pipeline-builder-holdings)
 #   GIT_REPO     - Git repository URL (already cloned)
 #   GIT_BRANCH   - Git branch (already checked out)
 # =============================================================================
@@ -47,7 +47,7 @@ DOMAIN="${DOMAIN:-}"
 # private mode the pipeline service needs PIPELINE_VPC_ID/PIPELINE_SUBNET_IDS to
 # build VPC-attached CodeBuild projects. Exported by template.yaml UserData.
 GHCR_TOKEN="${GHCR_TOKEN:-}"
-GHCR_USER="${GHCR_USER:-mwashburn160}"
+GHCR_USER="${GHCR_USER:-pipeline-builder-holdings}"
 # Email (SES) — set by CloudFormation UserData. AWS_REGION is the ACTUAL deploy
 # region; SES_REGION is pinned to it (the SES identity is regional, so the static
 # .env default would break sends in any other region).

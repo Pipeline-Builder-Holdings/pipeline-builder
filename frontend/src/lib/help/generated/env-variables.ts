@@ -1,6 +1,6 @@
 // GENERATED FROM docs/environment-variables.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 5ea9cca97bc3e10446b54f38b2d0dd0a3ce790d9822107a6fca4fb10630e9f29
+// SOURCE-SHA256: 01dd9d990279e428013bd2367f56ff149378ef8f7240ca52bf72650c4100c9bb
 // SPDX-License-Identifier: Apache-2.0
 import { FileCode } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -6188,7 +6188,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "GHCR_USER / GHCR_TOKEN",
               "—",
-              "Secret. GitHub PAT with read:packages, used to create the ghcr-secret image-pull Secret and to read image tags. Unset falls back to the GitHub Packages token in the operator's ~/.npmrc, and if neither exists the secret is skipped — pulls then go out anonymous and hit ghcr.io's rate limits"
+              "Secret. GitHub PAT with read:packages, used to create the ghcr-secret image-pull Secret and to read image tags. Set GHCR_USER to the GitHub user that owns the token (the example files default it to pipeline-builder-holdings, the image owner). Unset falls back to the GitHub Packages token in the operator's ~/.npmrc, and if neither exists the secret is skipped — pulls then go out anonymous and hit ghcr.io's rate limits"
             ],
             [
               "RUSTFS_ROOT_ACCESS_KEY / RUSTFS_ROOT_SECRET_KEY",
