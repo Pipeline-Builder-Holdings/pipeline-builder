@@ -409,9 +409,9 @@ services:
   # Infrastructure
   # ---------------------------------------------------------------------------
   ask-agent:
-    image: 'ghcr.io/pipeline-builder-holdings/ask-agent:6.7.10@sha256:051a96d96fc3f059dfef10f659b1721a58846c7f8ada7a0982545a06797dfb5c'
+    image: 'ghcr.io/pipeline-builder-holdings/ask-agent:6.7.12@sha256:4630993a460a2c02b2c316dee473b18025efa03be621feeaa72e675c27fd9894'
     labels:
-      version: "6.7.10"
+      version: "6.7.12"
       track: stable
     container_name: ask-agent
     restart: always
@@ -965,9 +965,9 @@ services:
   # Application Services
   # ---------------------------------------------------------------------------
   frontend:
-    image: 'ghcr.io/pipeline-builder-holdings/frontend:6.14.9@sha256:72caed53f49117d92f8c6d8cc4d1a79276a14c7cc7883c47ecfbc1b659bbee35'
+    image: 'ghcr.io/pipeline-builder-holdings/frontend:6.14.11@sha256:5b360513225e73b69e8ff6b0736af1863c343134096474aae415b97fdd931bf3'
     labels:
-      version: "6.14.9"
+      version: "6.14.11"
       track: stable
     container_name: frontend
     restart: always
@@ -1014,9 +1014,9 @@ services:
     deploy: *deploy-medium
 
   platform:
-    image: 'ghcr.io/pipeline-builder-holdings/platform:7.8.9@sha256:522fe00d3d76447b0dab134c21e70004c654441f66d86e5d6964a35648de1ab9'
+    image: 'ghcr.io/pipeline-builder-holdings/platform:7.8.11@sha256:3e2147c52c560afc32a7d91687e1e8d738b50f09ddf38c3d29513881dc64b624'
     labels:
-      version: "7.8.9"
+      version: "7.8.11"
       track: stable
     container_name: platform
     restart: always
@@ -1212,9 +1212,9 @@ services:
     deploy: *api-deploy
 
   plugin:
-    image: 'ghcr.io/pipeline-builder-holdings/plugin:6.9.9@sha256:1a04c93383d36e0ccdb3b8f54877068186b71acf288ab3c99486335d646c1c51'
+    image: 'ghcr.io/pipeline-builder-holdings/plugin:6.9.11@sha256:9c890943c851f16c9b1fb93a5cc93f8b90c62ddb7c8923d4372e0184c25cc9a6'
     labels:
-      version: "6.9.9"
+      version: "6.9.11"
       track: stable
     container_name: plugin
     restart: always
@@ -1551,9 +1551,9 @@ services:
           memory: 256M
 
   pipeline:
-    image: 'ghcr.io/pipeline-builder-holdings/pipeline:7.11.6@sha256:6b9a240a8e44e1f52688ee228a37cb3bf6b3a0707664640ebb02f360574f572d'
+    image: 'ghcr.io/pipeline-builder-holdings/pipeline:7.11.8@sha256:477f296da0d3dca9670c89514d91ef6c5f07133a6eaf0d0080caeede04eda446'
     labels:
-      version: "7.11.6"
+      version: "7.11.8"
       track: stable
     container_name: pipeline
     restart: always
@@ -1613,9 +1613,9 @@ services:
     deploy: *api-deploy
 
   message:
-    image: 'ghcr.io/pipeline-builder-holdings/message:6.7.10@sha256:b13b31a8ea065bd759df7a3c4239b202034043af06acf76e990b003600fede78'
+    image: 'ghcr.io/pipeline-builder-holdings/message:6.7.12@sha256:c06c55233d0daeff37587babf6ba765abab1816c5f619c8e47110ab50b768610'
     labels:
-      version: "6.7.10"
+      version: "6.7.12"
       track: stable
     container_name: message
     restart: always
@@ -1709,9 +1709,9 @@ services:
     deploy: *api-deploy-small
 
   reporting:
-    image: 'ghcr.io/pipeline-builder-holdings/reporting:6.8.10@sha256:dc50a2e32c7c5d9d18ac193110e34b8a51fa3d71874f7af392b0fbcd8077d068'
+    image: 'ghcr.io/pipeline-builder-holdings/reporting:6.8.12@sha256:8438893ec2e68f21f09ae4e7e3065289884afad2adf945e1d933d236afe9978a'
     labels:
-      version: "6.8.10"
+      version: "6.8.12"
       track: stable
     container_name: reporting
     restart: always
@@ -1777,9 +1777,9 @@ services:
     # form on the release that first publishes ops-center. Until then
     # `docker compose pull` cannot fetch it — build it locally
     # (`pnpm --filter ops-center docker:build`) and tag it as below.
-    image: 'ghcr.io/pipeline-builder-holdings/ops-center:0.2.66@sha256:c981096dba35d6f740f49590f197ddc9a7f56f5ae904e334c2554acda9278b32'
+    image: 'ghcr.io/pipeline-builder-holdings/ops-center:0.2.68@sha256:05dd72163e4207a8b655b28dd929e6a24b2a0765c9df45502618a52c300e0b3f'
     labels:
-      version: "0.2.66"
+      version: "0.2.68"
       track: stable
     container_name: ops-center
     restart: always
@@ -1902,9 +1902,9 @@ services:
     deploy: *api-deploy-small
 
   compliance:
-    image: 'ghcr.io/pipeline-builder-holdings/compliance:6.7.10@sha256:6d6e90e400888ad07ec2192b2df23ee65727de19fca7dd6c0f52c4a276913eab'
+    image: 'ghcr.io/pipeline-builder-holdings/compliance:6.7.12@sha256:f326927ce3a773d4476d9486d417d61cc026761fff9e0d56254f6e7d06944ea5'
     labels:
-      version: "6.7.10"
+      version: "6.7.12"
       track: stable
     container_name: compliance
     restart: always
@@ -1957,9 +1957,9 @@ services:
     deploy: *deploy-medium
 
   quota:
-    image: 'ghcr.io/pipeline-builder-holdings/quota:6.7.10@sha256:1c5f1dba595d581d8c8ba44b31aaf99530f8ea6aa71562bf5dbab0b7195ccb24'
+    image: 'ghcr.io/pipeline-builder-holdings/quota:6.7.12@sha256:5cfb7970651f72a0d3b5307d14af6f47f3f986bce0c65928bbb1cc39f995c422'
     labels:
-      version: "6.7.10"
+      version: "6.7.12"
       track: stable
     container_name: quota
     restart: always
@@ -2058,9 +2058,9 @@ services:
   # the Basic-auth password — image-registry verifies the JWT and issues
   # a registry-scoped Bearer token.
   image-registry:
-    image: 'ghcr.io/pipeline-builder-holdings/image-registry:6.8.10@sha256:b705bc9f995591e7f545c3b6cea80bfd69b4c82030deb170a6cf5640199c5c2a'
+    image: 'ghcr.io/pipeline-builder-holdings/image-registry:6.8.12@sha256:bd96a45e9a3859c67c9bd459b60ac2a3c0c2c1669d28414ee8c317a133b69386'
     labels:
-      version: "6.8.10"
+      version: "6.8.12"
       track: stable
     container_name: image-registry
     restart: always
@@ -2174,9 +2174,9 @@ services:
           memory: 256M
 
   billing:
-    image: 'ghcr.io/pipeline-builder-holdings/billing:6.8.10@sha256:993b997f461b4d2909684660b8518f30d3174d87c7e6452232b0fee98f7651d8'
+    image: 'ghcr.io/pipeline-builder-holdings/billing:6.8.12@sha256:a0de78a149a6839a205b9c64acbf958c1981683862f58eb5c8038ccbed464e92'
     labels:
-      version: "6.8.10"
+      version: "6.8.12"
       track: stable
     container_name: billing
     restart: always

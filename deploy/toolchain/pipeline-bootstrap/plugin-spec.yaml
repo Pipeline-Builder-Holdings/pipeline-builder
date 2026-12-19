@@ -5,12 +5,12 @@ category: infrastructure
 # (from this directory's Dockerfile ARGs and a hash of both this directory's and
 # cdk-synth's build inputs). Never edit them by hand; bump minor/major by editing
 # `version` in BOTH specs together.
-version: 1.1.91
+version: 1.1.92
 pluginType: BuildImage
 # icon: none — managed toolchain build image, never listed in the catalog (monogram; see _icons/SOURCES.md)
 toolchain:
-  pipelineManager: "6.10.9"
+  pipelineManager: "6.10.10"
   awsCdk: "2.1149.0"
   cdkAssets: "4.8.1"
   node: "26.14.0"
-sourceDigest: "sha256:24d4b78cbc9e6a338a4e35171c598d1be7fc0a501864cab774fd90466c853475"
+sourceDigest: "sha256:577293415c27febbd44dc4655caecc5c408edcc4538e56f172e5b8eafa7dca62"
