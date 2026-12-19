@@ -1015,7 +1015,10 @@ const manager = new ManagerProject({
     'axios@1.21.1', 'progress@2.0.3', 'picocolors@1.1.1', 'yaml@2.9.1', 'ora@10.0.0',
     'zod@4.6.7',
   ],
-  devDeps: ['@types/progress@2.0.7', 'copyfiles@2.4.1', 'esbuild@0.28.2'],
+  // pipeline-events: the tests import its built config (lib/config.js) to pin the
+  // DLQ alarm to the events Lambda's redrive ceiling. Declared so nx builds it
+  // first; undeclared, a run where only the manager is affected had no lib/.
+  devDeps: ['@types/progress@2.0.7', 'copyfiles@2.4.1', 'esbuild@0.28.2', `@pipeline-builder/pipeline-events@${pkg.pipelineEvents}`],
 });
 manager.eslint?.addRules({...rules, '@typescript-eslint/no-shadow': 'off' });
 publishToNpm(manager);
