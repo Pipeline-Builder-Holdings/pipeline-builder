@@ -141,11 +141,10 @@ set +a
 pb_check_alert_delivery "$ENV_FILE" "$CONFIG_DIR/alertmanager/alertmanager.yml" || exit 1
 # Platform model pre-flight (pb_check_ai_env = pb_platform_model_env, validate-only):
 # strict values, no opt-in mismatch, a readable schedule, no env cloud key.
-# .env.example ships PLATFORM_MODEL_ENABLED=true, and locally Bedrock signs with
-# the .env AWS keys, so a fresh .env stops here with one message naming
-# AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and AWS_REGION (or
-# PLATFORM_MODEL_ENABLED=false to run without the Platform model), before
-# minikube starts.
+# .env.example ships PLATFORM_MODEL_ENABLED=false, so a fresh .env passes. Turned
+# on, Bedrock signs with the .env AWS keys locally, so it stops here, before
+# minikube starts, with one message naming AWS_ACCESS_KEY_ID,
+# AWS_SECRET_ACCESS_KEY and AWS_REGION until they are set.
 pb_check_ai_env "$ENV_FILE" minikube || exit 1
 
 # Generate the MongoDB replica-set keyfile per-deploy if absent (idempotent —

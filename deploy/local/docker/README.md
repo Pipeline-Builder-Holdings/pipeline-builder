@@ -22,9 +22,10 @@ Day-to-day `docker compose` commands are fine once it has run once.
 
 ## AI Providers
 
-Out of the box the Platform model is on (`PLATFORM_MODEL_ENABLED=true` in
-`.env.example`) and available 24/7 (`PLATFORM_MODEL_SCHEDULE_ENABLED=false`).
-Organizations can always use their own key as well, saved under Settings > AI
+Out of the box the Platform model and Ask are off (`PLATFORM_MODEL_ENABLED=false`
+and `ASK_AGENT_ENABLED=false` in `.env.example`), so setup needs no AWS keys and
+the Ask panel offers help topics only.
+Organizations can always use their own key, saved under Settings > AI
 Providers or typed in the dialog (Anthropic, OpenAI, Google, xAI, Amazon Bedrock).
 
 ### The Platform model
@@ -34,18 +35,17 @@ drafts (plugin), Ask (ask-agent) and offers sentiment (message). `bin/setup.sh`
 validates and resolves the settings (`deploy/bin/platform-model.sh`) and hands
 the result to those four services only (the `x-platform-model-env` anchor).
 
-Locally, Bedrock signs with the AWS keys in `.env`, so the first `bin/setup.sh`
-seeds `.env` (secrets generated) and then stops with one message until you set
-them:
+Locally, Bedrock signs with the AWS keys in `.env`. To turn the Platform model
+and Ask on, set these in `.env` and re-run `bin/setup.sh`, which refuses the
+Platform model with one message until the keys are set:
 
 ```bash
+PLATFORM_MODEL_ENABLED=true
+ASK_AGENT_ENABLED=true
 AWS_ACCESS_KEY_ID=...
 AWS_SECRET_ACCESS_KEY=...
 AWS_REGION=us-east-1   # shipped
 ```
-
-Or set `PLATFORM_MODEL_ENABLED=false` to run without the Platform model
-(organizations' own keys only). Re-run `bin/setup.sh` after either change.
 
 pipeline, plugin and ask-agent sign with `AWS_ACCESS_KEY_ID` /
 `AWS_SECRET_ACCESS_KEY` (and `AWS_SESSION_TOKEN`) in `AWS_REGION`; that identity
@@ -54,7 +54,7 @@ credentials: it calls Bedrock through ask-agent's proxy. `AI_BEDROCK_PROFILES`
 empty = Haiku 5.5 and Sonnet 5.5 in the region's geography. Set
 `PLATFORM_MODEL_SCHEDULE_ENABLED=true`, and uncomment the `_UP` and `_DOWN`
 examples (required while it is on; `_TIMEZONE` defaults to `America/New_York`),
-to limit it to a weekly window. `ASK_AGENT_SCHEDULE_*` gives Ask its own window,
+to limit it to a weekly window (it is available 24/7 otherwise). `ASK_AGENT_SCHEDULE_*` gives Ask its own window,
 on ask-agent only. There are no deploy-level
 provider keys: `setup.sh` refuses `ANTHROPIC_API_KEY` and the like in `.env`.
 

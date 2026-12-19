@@ -531,10 +531,11 @@ describe.each(TARGETS)('assistant surface — %s', (target) => {
     expect(['true', 'false']).toContain(env.ASK_AGENT_ENABLED);
   });
 
-  it('ships the agent by default', () => {
-    // false (help topics only) is the opt-OUT. A target quietly shipping it
-    // would turn the assistant off for every fresh install of that target.
-    expect(env.ASK_AGENT_ENABLED).toBe('true');
+  it('ships the agent on AWS and off on the local targets', () => {
+    // Ask answers only with the Platform model, which the local targets ship
+    // off too (it needs AWS keys a fresh local install does not have).
+    const expected = target.startsWith('deploy/local/') ? 'false' : 'true';
+    expect([env.PLATFORM_MODEL_ENABLED, env.ASK_AGENT_ENABLED]).toEqual([expected, expected]);
   });
 });
 

@@ -69,6 +69,11 @@ function resolve(env: string, target = 'eks', shell = ''): Resolved {
 
 const BEDROCK = 'PLATFORM_MODEL_ENABLED=true\nAWS_REGION=us-west-2\n';
 const DISABLED = 'PLATFORM_MODEL_ENABLED=false\nAWS_REGION=us-east-1\n';
+
+/** What a target ships for PLATFORM_MODEL_ENABLED and ASK_AGENT_ENABLED: on for AWS, off for local (no AWS keys there). */
+const shippedAi = (target: string): 'true' | 'false' => (target.startsWith('deploy/local/') ? 'false' : 'true');
+/** A shipped .env.example with the Platform model and Ask turned on. */
+const platformModelOn = (env: string): string => env.replace(/^(PLATFORM_MODEL_ENABLED|ASK_AGENT_ENABLED)=false$/gm, '$1=true');
 const PM_ON = 'PLATFORM_MODEL_SCHEDULE_ENABLED=true\nPLATFORM_MODEL_SCHEDULE_TIMEZONE="America/New_York"\nPLATFORM_MODEL_SCHEDULE_UP="45 7 * * 1-5"\nPLATFORM_MODEL_SCHEDULE_DOWN="0 17 * * 1-5"\n';
 const TARGETS = ['deploy/aws/eks', 'deploy/aws/ec2', 'deploy/local/minikube', 'deploy/local/docker'];
 
@@ -298,9 +303,13 @@ describe('every target runs pb_platform_model_env (through pb_check_ai_env or th
     expect(r.status).toBe(0);
   });
 
-  it.each(['deploy/local/minikube', 'deploy/local/docker'])('%s/.env.example refuses as shipped with ONE actionable message, and passes once the AWS keys are set', (target) => {
+  it.each(['deploy/local/minikube', 'deploy/local/docker'])('%s/.env.example passes as shipped (Platform model off); turned on, it refuses with ONE actionable message until the AWS keys are set', (target) => {
     const t = target.split('/').pop()!;
-    const env = read(`${target}/.env.example`);
+    const shipped = read(`${target}/.env.example`);
+    const off = resolve(shipped, t);
+    expect([target, off.status, off.stderr]).toEqual([target, 0, '']);
+    expect(off.out.PLATFORM_MODEL_ENABLED).toBe('false');
+    const env = platformModelOn(shipped);
     const r = resolve(env, t);
     expect(r.status).not.toBe(0);
     for (const k of ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_REGION']) expect([k, r.stderr]).toEqual([k, expect.stringContaining(k)]);
@@ -309,7 +318,6 @@ describe('every target runs pb_platform_model_env (through pb_check_ai_env or th
     const ok = resolve(`${env}\n${AWS_KEYS}`, t);
     expect([target, ok.stderr]).toEqual([target, '']);
     expect(ok.status).toBe(0);
-    expect(resolve(env.replace(/^PLATFORM_MODEL_ENABLED=true$/m, 'PLATFORM_MODEL_ENABLED=false'), t).status).toBe(0);
   });
 
   it.each(TARGETS)('%s/.env.example keeps the schedule off (24/7), its window a commented example', (target) => {
@@ -327,34 +335,37 @@ describe('every target runs pb_platform_model_env (through pb_check_ai_env or th
     expect(env).toMatch(/^# PLATFORM_MODEL_SCHEDULE_DOWN="0 17 \* \* 1-5"$/m);
     // Uncommenting the example (and turning the schedule on) is a valid window.
     const t = target.split('/').pop()!;
-    const on = env.replace(/^PLATFORM_MODEL_SCHEDULE_ENABLED=false$/m, 'PLATFORM_MODEL_SCHEDULE_ENABLED=true')
+    const on = platformModelOn(env).replace(/^PLATFORM_MODEL_SCHEDULE_ENABLED=false$/m, 'PLATFORM_MODEL_SCHEDULE_ENABLED=true')
       .replace(/^# (PLATFORM_MODEL_SCHEDULE_(TIMEZONE|UP|DOWN)=)/gm, '$1');
     const r = resolve(`${on}\n${AWS_KEYS}`, t);
     expect([target, r.stderr]).toEqual([target, '']);
     expect(r.out.PLATFORM_MODEL_SCHEDULE_ENABLED).toBe('true');
   });
 
-  it.each(TARGETS)('%s/.env.example ships PLATFORM_MODEL_ENABLED=true', (target) => {
+  it.each(TARGETS)('%s/.env.example ships the Platform model on for AWS, off for local', (target) => {
     const env = read(`${target}/.env.example`);
-    expect(env).toMatch(/^PLATFORM_MODEL_ENABLED=true$/m);
+    expect(env.match(/^PLATFORM_MODEL_ENABLED=.*$/gm)).toEqual([`PLATFORM_MODEL_ENABLED=${shippedAi(target)}`]);
     expect(env).toMatch(/^AI_MODEL_WEIGHTS='\{"sonnet":3\}'$/m);
   });
 
-  it.each(['deploy/local/minikube', 'deploy/local/docker'])('%s/.env.example says, beside PLATFORM_MODEL_ENABLED, what it needs and how to run without it', (target) => {
+  it.each(['deploy/local/minikube', 'deploy/local/docker'])('%s/.env.example says, beside PLATFORM_MODEL_ENABLED, what it needs and how to turn it on', (target) => {
     const env = read(`${target}/.env.example`);
-    const at = env.indexOf('\nPLATFORM_MODEL_ENABLED=true\n');
+    const at = env.indexOf('\nPLATFORM_MODEL_ENABLED=false\n');
+    expect(at).not.toBe(-1);
     const before = env.slice(Math.max(0, at - 900), at);
     for (const k of ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_REGION']) expect([k, before]).toEqual([k, expect.stringContaining(k)]);
-    expect(before).toContain('PLATFORM_MODEL_ENABLED=false to run without the Platform model');
+    expect(before).toMatch(/Off by default/);
+    expect(before.replace(/\n#\s*/g, ' ')).toContain('set PLATFORM_MODEL_ENABLED=true (and ASK_AGENT_ENABLED=true for Ask)');
   });
 
-  it.each(TARGETS)('%s/.env.example: ASK_AGENT_ENABLED=true, on by default and following the Platform model (24/7 by default)', (target) => {
+  it.each(TARGETS)('%s/.env.example: ASK_AGENT_ENABLED ships on for AWS, off for local, and follows the Platform model', (target) => {
     const env = read(`${target}/.env.example`);
-    expect(env).toMatch(/^ASK_AGENT_ENABLED=true$/m);
-    const at = env.indexOf('\nASK_AGENT_ENABLED=true\n');
+    const on = shippedAi(target);
+    expect(env.match(/^ASK_AGENT_ENABLED=.*$/gm)).toEqual([`ASK_AGENT_ENABLED=${on}`]);
+    const at = env.indexOf(`\nASK_AGENT_ENABLED=${on}\n`);
     const before = env.slice(Math.max(0, at - 1800), at);
-    expect(before).toMatch(/on by default/i);
-    expect(before).toMatch(/24\/7 by default/);
+    expect(before).toMatch(on === 'true' ? /on by default/i : /off by default/i);
+    if (on === 'true') expect(before).toMatch(/24\/7 by default/);
     // false refuses every question in ask-agent, which keeps running for the Bedrock proxy.
     expect(before.replace(/\n#\s*/g, ' ')).toContain('ask-agent refuses every question (503 ASK_DISABLED)');
     expect(before.replace(/\n#\s*/g, ' ')).toContain('the ask-agent service still runs, because it also hosts the Bedrock proxy that message and plugin use');
@@ -448,7 +459,7 @@ describe('pb_platform_model_env: the Ask schedule (ask-agent\'s own env)', () =>
     expect(env).toMatch(/^# ASK_AGENT_SCHEDULE_DOWN="0 17 \* \* 3,5"$/m);
     for (const k of ['ASK_AGENT_SCHEDULE_TIMEZONE', 'ASK_AGENT_SCHEDULE_UP', 'ASK_AGENT_SCHEDULE_DOWN']) expect([k, env]).not.toEqual([k, expect.stringMatching(new RegExp(`^${k}=`, 'm'))]);
     const t = target.split('/').pop()!;
-    const on = env.replace(/^ASK_AGENT_SCHEDULE_ENABLED=false$/m, 'ASK_AGENT_SCHEDULE_ENABLED=true').replace(/^# (ASK_AGENT_SCHEDULE_(TIMEZONE|UP|DOWN)=)/gm, '$1');
+    const on = platformModelOn(env).replace(/^ASK_AGENT_SCHEDULE_ENABLED=false$/m, 'ASK_AGENT_SCHEDULE_ENABLED=true').replace(/^# (ASK_AGENT_SCHEDULE_(TIMEZONE|UP|DOWN)=)/gm, '$1');
     const r = resolve(`${on}\n${AWS_KEYS}`, t);
     expect([target, r.stderr]).toEqual([target, '']);
     expect(r.ask.ASK_AGENT_SCHEDULE_UP).toBe('0 8 * * 3,5');
@@ -456,7 +467,7 @@ describe('pb_platform_model_env: the Ask schedule (ask-agent\'s own env)', () =>
 
   it.each(TARGETS)('%s/.env.example says, beside ASK_AGENT_ENABLED and beside the Platform model schedule, that Ask answers only with the Platform model and help topics are always available', (target) => {
     const env = read(`${target}/.env.example`);
-    for (const key of ['ASK_AGENT_ENABLED=true', 'PLATFORM_MODEL_SCHEDULE_ENABLED=false']) {
+    for (const key of [`ASK_AGENT_ENABLED=${shippedAi(target)}`, 'PLATFORM_MODEL_SCHEDULE_ENABLED=false']) {
       const at = env.indexOf(`\n${key}\n`);
       expect([key, at]).not.toEqual([key, -1]);
       const near = env.slice(Math.max(0, at - 1800), at + 1200);
@@ -510,10 +521,10 @@ describe('ASK_AGENT_SCHEDULE_* reaches ask-agent and nothing else', () => {
 // ---- ASK_AGENT_ENABLED reaches BOTH platform (the dashboard) and ask-agent (the refusal)
 
 describe('ASK_AGENT_ENABLED reaches platform and ask-agent on every target', () => {
-  it('docker: both services are given it, defaulting to true', () => {
+  it('docker: both services are given it, defaulting to false like .env.example', () => {
     const compose = parseDocument(read('deploy/local/docker/docker-compose.yml'), { merge: true }).toJSON() as Doc;
     for (const name of ['platform', 'ask-agent']) {
-      expect([name, compose.services[name]?.environment?.ASK_AGENT_ENABLED]).toEqual([name, '${ASK_AGENT_ENABLED:-true}']);
+      expect([name, compose.services[name]?.environment?.ASK_AGENT_ENABLED]).toEqual([name, '${ASK_AGENT_ENABLED:-false}']);
     }
   });
 

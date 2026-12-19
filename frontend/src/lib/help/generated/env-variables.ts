@@ -1,6 +1,6 @@
 // GENERATED FROM docs/environment-variables.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 5b4d4d520fe840de5843c33d202f36944da776bcdf77c435b09187315f4106ef
+// SOURCE-SHA256: 884be92bf8473c92d4d6ceeb2e44860e4198c26b840ebf9ab729b28148343822
 // SPDX-License-Identifier: Apache-2.0
 import { FileCode } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -5482,8 +5482,8 @@ export const envVariablesTopic: HelpTopic = {
           "rows": [
             [
               "PLATFORM_MODEL_ENABLED",
-              "true in every .env.example",
-              "Whether the deployment runs the Platform model: provider platform-bedrock, on the deployment's AWS role through the standard credential chain (Pod Identity on aws/eks; on aws/ec2 ask-agent's and pipeline's own workload roles, read from a mounted credential file, never the instance role; static env keys locally), in AWS_REGION (which it requires), on the AI_BEDROCK_PROFILES profiles. Must be exactly true or false; any other value refuses the boot. The deploy requires it in .env. platform reads it too (unset there means false): /config's askAgentEnabled is ASK_AGENT_ENABLED && PLATFORM_MODEL_ENABLED. On docker and minikube, true needs AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and AWS_REGION in .env, and those credentials must allow bedrock:InvokeModel* on the profiles themselves; setup.sh stops with one message naming them until they are set, or until you set PLATFORM_MODEL_ENABLED=false to run without the Platform model. false means every AI request must name a provider and a key (409 AI_PROVIDER_REQUIRED otherwise)."
+              "true on aws/eks and aws/ec2, false on docker and minikube (.env.example)",
+              "Whether the deployment runs the Platform model: provider platform-bedrock, on the deployment's AWS role through the standard credential chain (Pod Identity on aws/eks; on aws/ec2 ask-agent's and pipeline's own workload roles, read from a mounted credential file, never the instance role; static env keys locally), in AWS_REGION (which it requires), on the AI_BEDROCK_PROFILES profiles. Must be exactly true or false; any other value refuses the boot. The deploy requires it in .env. platform reads it too (unset there means false): /config's askAgentEnabled is ASK_AGENT_ENABLED && PLATFORM_MODEL_ENABLED. On docker and minikube, true needs AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and AWS_REGION in .env, and those credentials must allow bedrock:InvokeModel* on the profiles themselves; setup.sh stops with one message naming them until they are set. Those two targets ship false, so a fresh local install needs no AWS keys. false means every AI request must name a provider and a key (409 AI_PROVIDER_REQUIRED otherwise)."
             ],
             [
               "AI_BEDROCK_PROFILES",
@@ -5808,8 +5808,8 @@ export const envVariablesTopic: HelpTopic = {
             ],
             [
               "ASK_AGENT_ENABLED",
-              "true",
-              "true offers the Ask agent, with help topics one click away. It is on by default and follows the Platform model's availability, which is 24/7 by default: Ask answers only with the Platform model, never an organization's saved key or one a user types, so while that model is disabled or outside its window the panel offers help topics only. false offers the help topics only: no question box and no model calls. Must be exactly true or false, parsed like PLATFORM_MODEL_ENABLED; any other value refuses the startup of platform and ask-agent, which both read it. With false, platform hides the question box and ask-agent refuses every question (POST /ask-agent, /ask-agent/stream, /ask-agent/agent/stream) with 503 ASK_DISABLED before anything is reserved; GET /ask-agent/availability answers { available: false, reason: 'disabled-by-deployment' }. Help topics and POST /ask-agent/feedback stay. The ask-agent service still runs, because it also hosts the Bedrock proxy that message and plugin use, which false does not touch. Docker passes it to both services; the Kubernetes targets carry it in app-env, which both read. platform's /config serves askAgentEnabled as ASK_AGENT_ENABLED and PLATFORM_MODEL_ENABLED, so the dashboard offers Ask only where the Platform model runs."
+              "true; docker and minikube ship false",
+              "true offers the Ask agent, with help topics one click away. It is on by default on aws/eks and aws/ec2. On docker and minikube it ships off with the Platform model, so set both to true to use Ask there. It follows the Platform model's availability, which is 24/7 by default: Ask answers only with the Platform model, never an organization's saved key or one a user types, so while that model is disabled or outside its window the panel offers help topics only. false offers the help topics only: no question box and no model calls. Must be exactly true or false, parsed like PLATFORM_MODEL_ENABLED; any other value refuses the startup of platform and ask-agent, which both read it. With false, platform hides the question box and ask-agent refuses every question (POST /ask-agent, /ask-agent/stream, /ask-agent/agent/stream) with 503 ASK_DISABLED before anything is reserved; GET /ask-agent/availability answers { available: false, reason: 'disabled-by-deployment' }. Help topics and POST /ask-agent/feedback stay. The ask-agent service still runs, because it also hosts the Bedrock proxy that message and plugin use, which false does not touch. Docker passes it to both services; the Kubernetes targets carry it in app-env, which both read. platform's /config serves askAgentEnabled as ASK_AGENT_ENABLED and PLATFORM_MODEL_ENABLED, so the dashboard offers Ask only where the Platform model runs."
             ]
           ]
         },

@@ -448,7 +448,7 @@ services:
       # refuse every question (503 ASK_DISABLED), so hiding the box is not the
       # only thing standing between a member and a model call. The Bedrock
       # proxy is unaffected. (The Kubernetes targets get it through app-env.)
-      ASK_AGENT_ENABLED: ${ASK_AGENT_ENABLED:-true}
+      ASK_AGENT_ENABLED: ${ASK_AGENT_ENABLED:-false}
       # Ask's own schedule, ask-agent ONLY and independent of the Platform
       # model's (setup.sh resolves and exports it: pb_platform_model_env).
       ASK_AGENT_SCHEDULE_ENABLED: ${ASK_AGENT_SCHEDULE_ENABLED:-false}
@@ -1066,11 +1066,11 @@ services:
       # Deployment target surfaced via /config so the frontend can gate the AWS-only
       # onboarding CLI-setup section (this compose stack is the `docker` target).
       DEPLOY_TARGET: ${DEPLOY_TARGET:-docker}
-      # Whether the dashboard offers the Ask agent, also via /config: `true`
-      # (default) or `false` for help topics only. Runtime rather than a
+      # Whether the dashboard offers the Ask agent, also via /config: `true`, or
+      # `false` (the local default) for help topics only. Runtime rather than a
       # NEXT_PUBLIC_* build arg, because one prebuilt frontend image serves
       # every deploy target.
-      ASK_AGENT_ENABLED: ${ASK_AGENT_ENABLED:-true}
+      ASK_AGENT_ENABLED: ${ASK_AGENT_ENABLED:-false}
       # The Platform model switch ALONE, the same value x-platform-model-env
       # gives pipeline, plugin and ask-agent: /config serves askAgentEnabled =
       # ASK_AGENT_ENABLED && PLATFORM_MODEL_ENABLED (unset = false, Ask hidden).
