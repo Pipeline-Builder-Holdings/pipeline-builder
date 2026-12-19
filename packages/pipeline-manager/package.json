@@ -132,7 +132,7 @@
     "registry": "https://registry.npmjs.org/",
     "provenance": true
   },
-  "version": "6.10.9",
+  "version": "6.10.10",
   "bugs": {
     "url": "https://github.com/pipeline-builder-holdings/pipeline-builder/issues"
   },
