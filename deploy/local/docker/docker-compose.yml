@@ -409,7 +409,7 @@ services:
   # Infrastructure
   # ---------------------------------------------------------------------------
   ask-agent:
-    image: 'ghcr.io/pipeline-builder-holdings/ask-agent:6.7.12@sha256:4630993a460a2c02b2c316dee473b18025efa03be621feeaa72e675c27fd9894'
+    image: 'ghcr.io/pipeline-builder-holdings/ask-agent:6.7.12@sha256:c403db77f8166ecabc541d8d80e6ccbf2ba16264ca9b5f63b0364527d97492cc'
     labels:
       version: "6.7.12"
       track: stable
@@ -965,7 +965,7 @@ services:
   # Application Services
   # ---------------------------------------------------------------------------
   frontend:
-    image: 'ghcr.io/pipeline-builder-holdings/frontend:6.14.11@sha256:5b360513225e73b69e8ff6b0736af1863c343134096474aae415b97fdd931bf3'
+    image: 'ghcr.io/pipeline-builder-holdings/frontend:6.14.11@sha256:e21caacab89b0315a5669a2a3ac13cdca4e4f5028649b3aad23b73498058e16d'
     labels:
       version: "6.14.11"
       track: stable
@@ -1014,7 +1014,7 @@ services:
     deploy: *deploy-medium
 
   platform:
-    image: 'ghcr.io/pipeline-builder-holdings/platform:7.8.11@sha256:3e2147c52c560afc32a7d91687e1e8d738b50f09ddf38c3d29513881dc64b624'
+    image: 'ghcr.io/pipeline-builder-holdings/platform:7.8.11@sha256:202e5a9b2043b213609daeefea339b20278c29a2169e9c0dbfe4755750d51738'
     labels:
       version: "7.8.11"
       track: stable
@@ -1212,7 +1212,7 @@ services:
     deploy: *api-deploy
 
   plugin:
-    image: 'ghcr.io/pipeline-builder-holdings/plugin:6.9.11@sha256:9c890943c851f16c9b1fb93a5cc93f8b90c62ddb7c8923d4372e0184c25cc9a6'
+    image: 'ghcr.io/pipeline-builder-holdings/plugin:6.9.11@sha256:7473ef7ad87f967e51d46e3b396c3df0b8e69d643b95cb1bfdfb184d1d940741'
     labels:
       version: "6.9.11"
       track: stable
@@ -1551,7 +1551,7 @@ services:
           memory: 256M
 
   pipeline:
-    image: 'ghcr.io/pipeline-builder-holdings/pipeline:7.11.8@sha256:477f296da0d3dca9670c89514d91ef6c5f07133a6eaf0d0080caeede04eda446'
+    image: 'ghcr.io/pipeline-builder-holdings/pipeline:7.11.8@sha256:2a3807b91afcd96435c6fe7812edecf893b04db4e839b15ef831757bdd839378'
     labels:
       version: "7.11.8"
       track: stable
@@ -1613,7 +1613,7 @@ services:
     deploy: *api-deploy
 
   message:
-    image: 'ghcr.io/pipeline-builder-holdings/message:6.7.12@sha256:c06c55233d0daeff37587babf6ba765abab1816c5f619c8e47110ab50b768610'
+    image: 'ghcr.io/pipeline-builder-holdings/message:6.7.12@sha256:ea64c9121be4320a072a96b7dd1591b7f2603016fa5ce15e25b7cf548ca7a035'
     labels:
       version: "6.7.12"
       track: stable
@@ -1709,7 +1709,7 @@ services:
     deploy: *api-deploy-small
 
   reporting:
-    image: 'ghcr.io/pipeline-builder-holdings/reporting:6.8.12@sha256:8438893ec2e68f21f09ae4e7e3065289884afad2adf945e1d933d236afe9978a'
+    image: 'ghcr.io/pipeline-builder-holdings/reporting:6.8.12@sha256:3f0584a579b385643f9b29b1c68426fedc25faf1d474dcd933336a5d935a070b'
     labels:
       version: "6.8.12"
       track: stable
@@ -1777,7 +1777,7 @@ services:
     # form on the release that first publishes ops-center. Until then
     # `docker compose pull` cannot fetch it — build it locally
     # (`pnpm --filter ops-center docker:build`) and tag it as below.
-    image: 'ghcr.io/pipeline-builder-holdings/ops-center:0.2.68@sha256:05dd72163e4207a8b655b28dd929e6a24b2a0765c9df45502618a52c300e0b3f'
+    image: 'ghcr.io/pipeline-builder-holdings/ops-center:0.2.68@sha256:d79be952f9bd22a3b58157246c8aad0e3184c4a6ce5ad8d8c7588d2cabf82302'
     labels:
       version: "0.2.68"
       track: stable
@@ -1902,7 +1902,7 @@ services:
     deploy: *api-deploy-small
 
   compliance:
-    image: 'ghcr.io/pipeline-builder-holdings/compliance:6.7.12@sha256:f326927ce3a773d4476d9486d417d61cc026761fff9e0d56254f6e7d06944ea5'
+    image: 'ghcr.io/pipeline-builder-holdings/compliance:6.7.12@sha256:79ee0f12a46283ec79f41b79a7be6d50f8cc3d75d112c39fe1b42633d228ead7'
     labels:
       version: "6.7.12"
       track: stable
@@ -1957,7 +1957,7 @@ services:
     deploy: *deploy-medium
 
   quota:
-    image: 'ghcr.io/pipeline-builder-holdings/quota:6.7.12@sha256:5cfb7970651f72a0d3b5307d14af6f47f3f986bce0c65928bbb1cc39f995c422'
+    image: 'ghcr.io/pipeline-builder-holdings/quota:6.7.12@sha256:6c6d152ac1abe6c9dd1b77a646ef6dcc7f02f47dc333d469703d05abb9fe40c4'
     labels:
       version: "6.7.12"
       track: stable
@@ -2058,7 +2058,7 @@ services:
   # the Basic-auth password — image-registry verifies the JWT and issues
   # a registry-scoped Bearer token.
   image-registry:
-    image: 'ghcr.io/pipeline-builder-holdings/image-registry:6.8.12@sha256:bd96a45e9a3859c67c9bd459b60ac2a3c0c2c1669d28414ee8c317a133b69386'
+    image: 'ghcr.io/pipeline-builder-holdings/image-registry:6.8.12@sha256:b30963564980d479a5d78291da0c153acd70e6c118825aee584f3f5eb5f838aa'
     labels:
       version: "6.8.12"
       track: stable
@@ -2174,7 +2174,7 @@ services:
           memory: 256M
 
   billing:
-    image: 'ghcr.io/pipeline-builder-holdings/billing:6.8.12@sha256:a0de78a149a6839a205b9c64acbf958c1981683862f58eb5c8038ccbed464e92'
+    image: 'ghcr.io/pipeline-builder-holdings/billing:6.8.12@sha256:909a18ceaa5e9ac91b088c6d0ecac26e7f17d203e7da0b502dd851541371f4e0'
     labels:
       version: "6.8.12"
       track: stable

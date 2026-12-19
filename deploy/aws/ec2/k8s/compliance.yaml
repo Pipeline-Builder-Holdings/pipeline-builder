@@ -87,7 +87,7 @@ spec:
               echo "Dependencies ready"
       containers:
         - name: compliance
-          image: ghcr.io/pipeline-builder-holdings/compliance:6.7.12@sha256:f326927ce3a773d4476d9486d417d61cc026761fff9e0d56254f6e7d06944ea5
+          image: ghcr.io/pipeline-builder-holdings/compliance:6.7.12@sha256:79ee0f12a46283ec79f41b79a7be6d50f8cc3d75d112c39fe1b42633d228ead7
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000
