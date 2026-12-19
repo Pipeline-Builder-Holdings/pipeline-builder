@@ -1,6 +1,6 @@
 # Gin Golang Template
 
-**Repository:** [Pipeline-Builder-Holdings/Hello-World-Golang-Gin](https://github.com/Pipeline-Builder-Holdings/Hello-World-Golang-Gin), our fork of [lamhotsimamora/Hello-World-Golang-Gin](https://github.com/lamhotsimamora/Hello-World-Golang-Gin) with its dependencies updated so every step in this template passes
+**Repository:** [pipeline-builder-holdings/Hello-World-Golang-Gin](https://github.com/pipeline-builder-holdings/Hello-World-Golang-Gin), our fork of [lamhotsimamora/Hello-World-Golang-Gin](https://github.com/lamhotsimamora/Hello-World-Golang-Gin) with its dependencies updated so every step in this template passes
 **Language:** Go
 **Build Tool:** go build
 

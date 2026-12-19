@@ -1,6 +1,6 @@
 // GENERATED FROM docs/aws-deployment.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: e0d329f9ff29a7c2b8b540b4f4030f57a7fd1a762727cb7ee2b7b2b718aca68c
+// SOURCE-SHA256: 4d06071f9800426afb5162f7d9a266b866bab66e7d0dc647555d4d951bfc41e2
 // SPDX-License-Identifier: Apache-2.0
 import { Server } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -3340,7 +3340,7 @@ export const deploymentTopic: HelpTopic = {
             ],
             [
               "verifying",
-              "Downloads the tarball (served by registry.npmjs.org only), checks its sha512 against dist.integrity, the registry's ECDSA signature over it (npm's keys from registry.npmjs.org/-/npm/v1/keys), and its npm provenance attestation: the registry must list one for that exact version, and its in-toto SLSA v1 statement must name the tarball's sha512 and say it was built by GitHub Actions from https://github.com/Pipeline-Builder-Holdings/pipeline-builder, workflow .github/workflows/release.yml. Then it reads only package.json (which must declare pipelineBuilder.selfUpgradeProtocol 1), the new release's template renderer and its three function bundles; nothing else in the tarball is used."
+              "Downloads the tarball (served by registry.npmjs.org only), checks its sha512 against dist.integrity, the registry's ECDSA signature over it (npm's keys from registry.npmjs.org/-/npm/v1/keys), and its npm provenance attestation: the registry must list one for that exact version, and its in-toto SLSA v1 statement must name the tarball's sha512 and say it was built by GitHub Actions from https://github.com/pipeline-builder-holdings/pipeline-builder, workflow .github/workflows/release.yml. Then it reads only package.json (which must declare pipelineBuilder.selfUpgradeProtocol 1), the new release's template renderer and its three function bundles; nothing else in the tarball is used."
             ],
             [
               "rendering",
@@ -3581,7 +3581,7 @@ export const deploymentTopic: HelpTopic = {
             ],
             [
               "What a release must prove",
-              "The tarball's sha512 equals dist.integrity; npm's registry signature verifies; its provenance attestation names that sha512, the repository Pipeline-Builder-Holdings/pipeline-builder and the workflow .github/workflows/release.yml; it is at least 24 hours old (your --self-upgrade-min-release-age)."
+              "The tarball's sha512 equals dist.integrity; npm's registry signature verifies; its provenance attestation names that sha512, the repository pipeline-builder-holdings/pipeline-builder and the workflow .github/workflows/release.yml; it is at least 24 hours old (your --self-upgrade-min-release-age)."
             ],
             [
               "What the new release's code runs with",

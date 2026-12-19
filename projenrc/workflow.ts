@@ -725,7 +725,8 @@ export class Workflow extends Component {
                     // per-package publish credential. Each published package
                     // must have a trusted publisher configured on npmjs.com
                     // (package Settings → Trusted publisher → GitHub Actions:
-                    // repository Pipeline-Builder-Holdings/pipeline-builder,
+                    // repository Pipeline-Builder-Holdings/pipeline-builder (the
+                    // exact case GitHub's OIDC token carries),
                     // workflow file release.yml, no environment); a package
                     // without one fails this step with E404/E403. Renaming this
                     // workflow file, or moving the repository, breaks the match

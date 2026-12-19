@@ -23,7 +23,7 @@
       "source": {
         "type": "github",
         "options": {
-          "repo": "Pipeline-Builder-Holdings/vite-deploy-demo",
+          "repo": "pipeline-builder-holdings/vite-deploy-demo",
           "branch": "main",
           "trigger": "NONE"
         }

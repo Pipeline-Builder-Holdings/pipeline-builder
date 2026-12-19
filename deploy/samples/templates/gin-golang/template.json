@@ -23,7 +23,7 @@
       "source": {
         "type": "github",
         "options": {
-          "repo": "Pipeline-Builder-Holdings/Hello-World-Golang-Gin",
+          "repo": "pipeline-builder-holdings/Hello-World-Golang-Gin",
           "branch": "main",
           "trigger": "NONE"
         }

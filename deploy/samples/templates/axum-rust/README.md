@@ -1,6 +1,6 @@
 # Axum Rust Template
 
-**Repository:** [Pipeline-Builder-Holdings/Rust-Axum-Hello-World](https://github.com/Pipeline-Builder-Holdings/Rust-Axum-Hello-World), our fork of [ChiefTechDev/Rust-Axum-Hello-World](https://github.com/ChiefTechDev/Rust-Axum-Hello-World) with its dependencies updated so every step in this template passes
+**Repository:** [pipeline-builder-holdings/Rust-Axum-Hello-World](https://github.com/pipeline-builder-holdings/Rust-Axum-Hello-World), our fork of [ChiefTechDev/Rust-Axum-Hello-World](https://github.com/ChiefTechDev/Rust-Axum-Hello-World) with its dependencies updated so every step in this template passes
 **Language:** Rust
 **Build Tool:** Cargo
 

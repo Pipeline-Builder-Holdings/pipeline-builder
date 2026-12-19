@@ -102,7 +102,7 @@
   },
   "version": "6.8.10",
   "bugs": {
-    "url": "https://github.com/Pipeline-Builder-Holdings/pipeline-builder/issues"
+    "url": "https://github.com/pipeline-builder-holdings/pipeline-builder/issues"
   },
   "packageManager": "pnpm@12.25.1",
   "jest": {

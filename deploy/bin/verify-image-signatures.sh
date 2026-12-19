@@ -40,7 +40,8 @@ OWNER="${1:-pipeline-builder-holdings}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 # GitHub repo slug that OWNS the signing workflow. The certificate identity is the
-# workflow file's URL at the one ref releases are built from.
+# workflow file's URL at the one ref releases are built from. Keep GitHub's exact
+# case: cosign compares the identity byte for byte with the signing certificate.
 REPO_SLUG="${IMAGE_SIGNING_REPO:-Pipeline-Builder-Holdings/pipeline-builder}"
 WORKFLOW_REF="${IMAGE_SIGNING_WORKFLOW:-.github/workflows/release.yml}"
 SIGNING_GIT_REF="${IMAGE_SIGNING_GIT_REF:-refs/heads/main}"

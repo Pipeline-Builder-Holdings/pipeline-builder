@@ -23,7 +23,7 @@
       "source": {
         "type": "github",
         "options": {
-          "repo": "Pipeline-Builder-Holdings/Rust-Axum-Hello-World",
+          "repo": "pipeline-builder-holdings/Rust-Axum-Hello-World",
           "branch": "main",
           "trigger": "NONE"
         }

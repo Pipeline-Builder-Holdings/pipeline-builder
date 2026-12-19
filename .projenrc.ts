@@ -240,6 +240,8 @@ const LAMBDA_BUNDLE = (entry: string, outfile: string, target = 'node26'): strin
 
 const pkgDefaults = {
 ...baseDefaults,
+  // Exact case on purpose: npm provenance compares this byte for byte with
+  // the repository GitHub's OIDC token names. Links elsewhere use lowercase.
   repository: 'git+https://github.com/Pipeline-Builder-Holdings/pipeline-builder.git',
   releaseToNpm: false,
   npmAccess: NpmAccess.RESTRICTED,
@@ -359,7 +361,7 @@ const keywords = [
   'plugins', 'plugin-marketplace', 'containerized',
 ];
 const homepage = 'https://docs.pipeline-builder.io/';
-const bugs = { url: 'https://github.com/Pipeline-Builder-Holdings/pipeline-builder/issues' };
+const bugs = { url: 'https://github.com/pipeline-builder-holdings/pipeline-builder/issues' };
 
 /**
  * Apply the common npm metadata (keywords, homepage, bugs, license) to a
@@ -1013,7 +1015,10 @@ const manager = new ManagerProject({
     'axios@1.21.1', 'progress@2.0.3', 'picocolors@1.1.1', 'yaml@2.9.1', 'ora@10.0.0',
     'zod@4.6.7',
   ],
-  devDeps: ['@types/progress@2.0.7', 'copyfiles@2.4.1', 'esbuild@0.28.2'],
+  // pipeline-events: the tests import its built config (lib/config.js) to pin the
+  // DLQ alarm to the events Lambda's redrive ceiling. Declared so nx builds it
+  // first; undeclared, a run where only the manager is affected had no lib/.
+  devDeps: ['@types/progress@2.0.7', 'copyfiles@2.4.1', 'esbuild@0.28.2', `@pipeline-builder/pipeline-events@${pkg.pipelineEvents}`],
 });
 manager.eslint?.addRules({...rules, '@typescript-eslint/no-shadow': 'off' });
 publishToNpm(manager);

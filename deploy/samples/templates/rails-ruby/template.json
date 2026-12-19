@@ -23,7 +23,7 @@
       "source": {
         "type": "github",
         "options": {
-          "repo": "Pipeline-Builder-Holdings/hello-world-rails",
+          "repo": "pipeline-builder-holdings/hello-world-rails",
           "branch": "main",
           "trigger": "NONE"
         }
