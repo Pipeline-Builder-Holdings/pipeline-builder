@@ -1,6 +1,6 @@
 // GENERATED FROM docs/pipeline-manager.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 89abe61eaaf37116ee3bac763a5e47ada89c12b18c85d2ab0a9059b583294630
+// SOURCE-SHA256: ac1fd814c7071d3d895da88a7f5799fb80c614cca1dd32c82215178b74f37748
 // SPDX-License-Identifier: Apache-2.0
 import { Terminal } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -482,7 +482,7 @@ export const cliReferenceTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "# Deploy local — show the plan, confirm, deploy, verify /health + /ready, init-platform:\npipeline-manager infra provision --target docker\n\n# Inspect the plan as JSON, run nothing (the only non-executing mode):\npipeline-manager infra provision --target docker --json\n\n# Deploy to EKS Auto Mode (add --yes for non-interactive CI):\npipeline-manager infra provision --target eks \\\n  --domain pipeline.example.com --hosted-zone-id Z123 --ghcr-token ghp_xxx --email\n\n# Tear it down (AWS targets prompt you to TYPE the cluster/target id to confirm):\npipeline-manager infra provision --target eks --teardown\n\n# Bootstrap a fresh machine — sparse-clone only the deploy folders this target needs,\n# then deploy + register the admin:\npipeline-manager infra provision --target docker --repo --yes \\\n  --admin-email admin@acme.com --admin-password 's3cret'\n\n# Add post-install loads (each also adds its folder to the sparse clone):\npipeline-manager infra provision --target docker --repo --with-all --with-smoke-test",
+          "content": "# Deploy local — show the plan, confirm, deploy, verify /health + /ready, init-platform:\npipeline-manager infra provision --target docker\n\n# Inspect the plan as JSON, run nothing (the only non-executing mode):\npipeline-manager infra provision --target docker --json\n\n# Deploy to EKS Auto Mode (add --yes for non-interactive CI):\npipeline-manager infra provision --target eks \\\n  --domain pipeline.example.com --hosted-zone-id Z123 --email\n\n# Tear it down (AWS targets prompt you to TYPE the cluster/target id to confirm):\npipeline-manager infra provision --target eks --teardown\n\n# Bootstrap a fresh machine — sparse-clone only the deploy folders this target needs,\n# then deploy + register the admin:\npipeline-manager infra provision --target docker --repo --yes \\\n  --admin-email admin@acme.com --admin-password 's3cret'\n\n# Add post-install loads (each also adds its folder to the sparse clone):\npipeline-manager infra provision --target docker --repo --with-all --with-smoke-test",
           "language": "bash"
         },
         {
@@ -1172,7 +1172,7 @@ export const cliReferenceTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "pipeline-manager infra provision --target eks --repo \\\n  --domain pipeline.example.com --hosted-zone-id Z123 --ghcr-token ghp_xxx \\\n  --email --admin-email admin@acme.com --admin-password 's3cret' \\\n  --with-all --with-events --yes",
+          "content": "pipeline-manager infra provision --target eks --repo \\\n  --domain pipeline.example.com --hosted-zone-id Z123 \\\n  --email --admin-email admin@acme.com --admin-password 's3cret' \\\n  --with-all --with-events --yes",
           "language": "bash"
         },
         {

@@ -226,8 +226,6 @@ const TARGET_SPECIFIC: Record<string, { targets: string[]; why: string }> = {
   PIPELINE_VPC_ID: { targets: ['ec2', 'eks'], why: 'VPC wiring for pipeline execution' },
   PIPELINE_SUBNET_IDS: { targets: ['ec2', 'eks'], why: 'VPC wiring for pipeline execution' },
   PIPELINE_SECURITY_GROUP_IDS: { targets: ['ec2', 'eks'], why: 'VPC wiring for pipeline execution' },
-  GHCR_USER: { targets: ['ec2', 'eks'], why: 'images are PULLED from GHCR on AWS; local targets build/load them' },
-  GHCR_TOKEN: { targets: ['ec2', 'eks'], why: 'ditto' },
   IMAGE_REGISTRY_PULL_HOST: { targets: ['ec2', 'eks'], why: 'plugin pulls traverse the public gateway (${DOMAIN}) on AWS only' },
   IMAGE_REGISTRY_PULL_PORT: { targets: ['ec2', 'eks'], why: 'ditto' },
 

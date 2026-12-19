@@ -39,10 +39,11 @@ describe('assembleCommand', () => {
     expect(missing.map((m) => m.flag)).toContain('key-pair');
   });
 
-  it('masks secrets in the assembled command', () => {
-    const { command } = assembleCommand(TARGETS.ec2, { keyPair: 'k', domain: 'd', hostedZoneId: 'z', ghcrToken: 'ghp_supersecret' });
-    expect(command).toContain('GHCR_TOKEN=***');
-    expect(command).not.toContain('ghp_supersecret');
+  it('offers no registry token input: the images are public and pulled anonymously', () => {
+    for (const target of Object.values(TARGETS)) {
+      const flags = [...target.required, ...target.optional].map((i) => i.flag);
+      expect(flags.filter((f) => /ghcr|token/i.test(f))).toEqual([]);
+    }
   });
 
   it('renders boolean flags without a value, and omits them when unset/false', () => {
@@ -71,21 +72,6 @@ describe('assembleCommand', () => {
     expect(TARGETS.docker.postDeploy).toContain('init-platform.sh docker');
   });
 
-  /**
-   * The GHCR PAT goes to the deploy script through its ENVIRONMENT, never argv:
-   * `bash -lc "… --ghcr-token ghp_…"` put it in `ps` and /proc/<pid>/cmdline for
-   * every local user for the whole 15–30 minute deploy. Both setup.sh scripts
-   * read GHCR_TOKEN from the environment.
-   */
-  it('hands the real secret over in the environment, never on the command line', () => {
-    const params = { keyPair: 'k', domain: 'd', hostedZoneId: 'z', ghcrToken: 'ghp_real' };
-    const real = assembleCommand(TARGETS.ec2, params, { mask: false });
-    expect(real.command).not.toContain('ghp_real');
-    expect(real.command).not.toContain('--ghcr-token');
-    expect(real.env).toEqual({ GHCR_TOKEN: 'ghp_real' });
-    expect(assembleCommand(TARGETS.ec2, params).env).toEqual({ GHCR_TOKEN: '***' });
-  });
-
   it('auto-init is default-on: emits neither flag by default, --no-auto-init only when opted out', () => {
     const reqd = { keyPair: 'k', domain: 'd', hostedZoneId: 'z' };
     // Default: neither flag → setup.sh/template default (true) applies.
@@ -107,18 +93,6 @@ describe('assembleCommand', () => {
       .toThrow('unsafe characters');
   });
 
-  it('does not echo a secret value when it is rejected for unsafe characters', () => {
-    // redactValue: the error must name the flag but never leak the token body.
-    try {
-      assembleCommand(TARGETS.ec2, { keyPair: 'k', domain: 'd', hostedZoneId: 'z', ghcrToken: 'ghp_evil`id`' }, { mask: false });
-      throw new Error('expected assembleCommand to throw');
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      expect(msg).toContain('--ghcr-token');
-      expect(msg).toContain('unsafe characters');
-      expect(msg).not.toContain('ghp_evil');
-    }
-  });
 });
 
 describe('teardownCommand', () => {

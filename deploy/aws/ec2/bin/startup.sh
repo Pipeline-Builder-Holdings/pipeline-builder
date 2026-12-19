@@ -319,9 +319,8 @@ rm -f "$CLEAN_ENV"
 # (the platform-model ConfigMaps; app-env never carries it).
 PB_ENV_FILE_OWNER=minikube:minikube pb_platform_model_resources "$ENV_FILE" ec2
 
-# Application secrets + optional GHCR pull secret (shared creators).
+# Application secrets (shared creator).
 pb_create_app_secrets
-pb_create_ghcr_secret
 
 # -- Registry token-signing keypair ------------------------------------------
 # The gateway does not terminate TLS — the ALB does, with an ACM cert — so

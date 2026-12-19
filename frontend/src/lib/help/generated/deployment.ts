@@ -1,6 +1,6 @@
 // GENERATED FROM docs/aws-deployment.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 4d06071f9800426afb5162f7d9a266b866bab66e7d0dc647555d4d951bfc41e2
+// SOURCE-SHA256: c78c9e8cda1d13280d48c589b9c4fde30fc8b6655c8a9c7e5152db9c58f319ca
 // SPDX-License-Identifier: Apache-2.0
 import { Server } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -219,7 +219,7 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "npm install -g @pipeline-builder/pipeline-manager\n\n# Deploy (shows the plan, then confirms; add --yes for non-interactive CI):\npipeline-manager infra provision --target eks \\\n  --domain pipeline.example.com --hosted-zone-id Z123 --ghcr-token ghp_xxx --email\n\n# Inspect the plan as JSON without running anything:\npipeline-manager infra provision --target eks --json \\\n  --domain pipeline.example.com --hosted-zone-id Z123 --ghcr-token ghp_xxx --email\n\n# Or describe the goal (needs an AI key — see Environment Variables):\npipeline-manager infra provision --prompt \"deploy to EKS in us-east-1 with email enabled\"\n\n# Diagnose a failed deploy:\npipeline-manager infra provision --target eks --diagnose ./stack-events.txt",
+          "content": "npm install -g @pipeline-builder/pipeline-manager\n\n# Deploy (shows the plan, then confirms; add --yes for non-interactive CI):\npipeline-manager infra provision --target eks \\\n  --domain pipeline.example.com --hosted-zone-id Z123 --email\n\n# Inspect the plan as JSON without running anything:\npipeline-manager infra provision --target eks --json \\\n  --domain pipeline.example.com --hosted-zone-id Z123 --email\n\n# Or describe the goal (needs an AI key — see Environment Variables):\npipeline-manager infra provision --prompt \"deploy to EKS in us-east-1 with email enabled\"\n\n# Diagnose a failed deploy:\npipeline-manager infra provision --target eks --diagnose ./stack-events.txt",
           "language": "bash"
         },
         {
@@ -407,7 +407,6 @@ export const deploymentTopic: HelpTopic = {
           "items": [
             "AWS CLI configured with credentials for the target account/region.",
             "A registered domain and its public Route 53 hosted zone — required. The stack requests a DNS-validated ACM cert for the domain against this zone, so setup.sh refuses to start without --domain + --hosted-zone-id.",
-            "A GitHub account + personal access token (PAT). The service images live on GitHub Container Registry (ghcr.io/pipeline-builder-holdings/); they're public, but GitHub rate-limits anonymous* pulls (60/hr) which trips mid-deploy when all 12 service images pull at once. Generate your own PAT under your GitHub account: on GitHub go to Settings → Developer settings → Personal access tokens → Tokens (classic) → Generate new token (classic) (https://github.com/settings/tokens) and check only the read:packages scope. Then pass --ghcr-token <your-pat> (ghcr.io validates only the token for PAT auth — there is no username flag to set; the deploy uses a fixed internal value). Don't reuse a token from these docs or another deployment. See GhcrToken rejected for the fine-grained-PAT option and details.",
             "EC2 only: an EC2 key pair in the target region (--key-pair) for break-glass serial-console access (routine access is via SSM)."
           ]
         },
@@ -421,7 +420,7 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "# EC2 — single Minikube instance behind an internet-facing ALB\ncd deploy/aws/ec2\nbash bin/setup.sh --deploy-mode public \\\n  --key-pair my-keypair \\\n  --domain pipeline.example.com \\\n  --hosted-zone-id Z1234567890 \\\n  --ghcr-token ghp_xxxxxxxxxxxx\n\n# EKS — managed Kubernetes (Auto Mode) behind an internet-facing ALB Ingress\ncd deploy/aws/eks\nbash bin/setup.sh --deploy-mode public \\\n  --domain pipeline.example.com \\\n  --hosted-zone-id Z1234567890 \\\n  --ghcr-token ghp_xxxxxxxxxxxx",
+          "content": "# EC2 — single Minikube instance behind an internet-facing ALB\ncd deploy/aws/ec2\nbash bin/setup.sh --deploy-mode public \\\n  --key-pair my-keypair \\\n  --domain pipeline.example.com \\\n  --hosted-zone-id Z1234567890 \\\n xxxxxxxxx\n\n# EKS — managed Kubernetes (Auto Mode) behind an internet-facing ALB Ingress\ncd deploy/aws/eks\nbash bin/setup.sh --deploy-mode public \\\n  --domain pipeline.example.com \\\n  --hosted-zone-id Z1234567890 \\\n xxxxxxxxx",
           "language": "bash"
         },
         {
@@ -476,7 +475,7 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Identical to the Public quickstart above: AWS CLI, a registered domain + public Route 53 hosted zone, a GitHub PAT (--ghcr-token), and — EC2 only — an EC2 key pair."
+          "content": "Identical to the Public quickstart above: AWS CLI, a registered domain + public Route 53 hosted zone, and — EC2 only — an EC2 key pair."
         },
         {
           "type": "note",
@@ -492,7 +491,7 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "# EC2 — single Minikube instance behind an internal ALB\ncd deploy/aws/ec2\nbash bin/setup.sh --deploy-mode private \\\n  --key-pair my-keypair \\\n  --domain pipeline.example.com \\\n  --hosted-zone-id Z1234567890 \\\n  --ghcr-token ghp_xxxxxxxxxxxx\n\n# EKS — managed Kubernetes (Auto Mode) behind an internal ALB Ingress\ncd deploy/aws/eks\nbash bin/setup.sh --deploy-mode private \\\n  --domain pipeline.example.com \\\n  --hosted-zone-id Z1234567890 \\\n  --ghcr-token ghp_xxxxxxxxxxxx",
+          "content": "# EC2 — single Minikube instance behind an internal ALB\ncd deploy/aws/ec2\nbash bin/setup.sh --deploy-mode private \\\n  --key-pair my-keypair \\\n  --domain pipeline.example.com \\\n  --hosted-zone-id Z1234567890 \\\n xxxxxxxxx\n\n# EKS — managed Kubernetes (Auto Mode) behind an internal ALB Ingress\ncd deploy/aws/eks\nbash bin/setup.sh --deploy-mode private \\\n  --domain pipeline.example.com \\\n  --hosted-zone-id Z1234567890 \\\n xxxxxxxxx",
           "language": "bash"
         },
         {
@@ -577,7 +576,7 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "cd deploy/aws/ec2\n\naws cloudformation deploy \\\n  --stack-name pipeline-builder \\\n  --template-file template.yaml \\\n  --parameter-overrides \\\n    DeployMode=private \\\n    DomainName=pipeline.example.com \\\n    HostedZoneId=Z1234567890 \\\n    KeyPairName=my-keypair \\\n    GhcrToken=ghp_xxxxxxxxxxxx \\\n  --capabilities CAPABILITY_IAM\n# (DeployMode=public for an internet-facing ALB; domain + zone still required.)",
+          "content": "cd deploy/aws/ec2\n\naws cloudformation deploy \\\n  --stack-name pipeline-builder \\\n  --template-file template.yaml \\\n  --parameter-overrides \\\n    DeployMode=private \\\n    DomainName=pipeline.example.com \\\n    HostedZoneId=Z1234567890 \\\n    KeyPairName=my-keypair \\\n  --capabilities CAPABILITY_IAM\n# (DeployMode=public for an internet-facing ALB; domain + zone still required.)",
           "language": "bash"
         },
         {
@@ -607,12 +606,6 @@ export const deploymentTopic: HelpTopic = {
               "Yes",
               "—",
               "EC2 key pair (serial-console/break-glass; routine access is via SSM)"
-            ],
-            [
-              "GhcrToken",
-              "Yes",
-              "—",
-              "GHCR token for pulling images"
             ],
             [
               "DomainName",
@@ -909,7 +902,7 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "aws cloudformation deploy \\\n  --stack-name pipeline-builder \\\n  --template-file template.yaml \\\n  --parameter-overrides \\\n    DataVolumeSize=580 \\\n    KeyPairName=my-key \\\n    GhcrToken=ghp_xxx \\\n  --capabilities CAPABILITY_IAM",
+          "content": "aws cloudformation deploy \\\n  --stack-name pipeline-builder \\\n  --template-file template.yaml \\\n  --parameter-overrides \\\n    DataVolumeSize=580 \\\n    KeyPairName=my-key \\\n  --capabilities CAPABILITY_IAM",
           "language": "bash"
         },
         {
@@ -1123,12 +1116,6 @@ export const deploymentTopic: HelpTopic = {
               "Yes",
               "—",
               "Public Route 53 zone ID (ACM DNS validation + alias)"
-            ],
-            [
-              "--ghcr-token",
-              "Yes",
-              "—",
-              "GHCR token for pulling the service images"
             ],
             [
               "--deploy-mode",
@@ -1754,7 +1741,7 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "# EC2 — SES is provisioned by default\nbash bin/setup.sh --key-pair my-keypair --domain pipeline.example.com \\\n  --hosted-zone-id Z123 --ghcr-token ghp_xxx\n\n# EKS — pass --no-email to opt out\nbash bin/setup.sh --domain pipeline.example.com \\\n  --hosted-zone-id Z123 --ghcr-token ghp_xxx --no-email",
+          "content": "# EC2 — SES is provisioned by default\nbash bin/setup.sh --key-pair my-keypair --domain pipeline.example.com \\\n  --hosted-zone-id Z123\n\n# EKS — pass --no-email to opt out\nbash bin/setup.sh --domain pipeline.example.com \\\n  --hosted-zone-id Z123 --no-email",
           "language": "bash"
         },
         {
@@ -3958,39 +3945,7 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "ImagePullBackOff (EC2): Verify GHCR credentials and that iptables rules aren't intercepting minikube's outbound traffic. Authenticate with the GitHub Container Registry first if you haven't already:"
-        },
-        {
-          "type": "code",
-          "content": "echo $YOUR_PAT | docker login ghcr.io -u USERNAME --password-stdin",
-          "language": "bash"
-        },
-        {
-          "type": "text",
-          "content": "YOUR_PAT is a GitHub Personal Access Token with the read:packages scope. The bootstrap.sh and startup.sh scripts pick up GHCR_TOKEN and GHCR_USER env vars to create the in-cluster ghcr-secret automatically."
-        },
-        {
-          "type": "text",
-          "content": "GhcrToken rejected with unauthorized or denied: The pre-built images at ghcr.io/pipeline-builder-holdings/* are public — anonymous pulls succeed — but GhcrToken is still requested by the CFN templates because anonymous GHCR pulls are subject to a low per-IP rate limit (60 req/hr) that will trip mid-deploy when EC2 pulls all 10 service images concurrently. Authenticated pulls raise the limit to 5,000 req/hr."
-        },
-        {
-          "type": "text",
-          "content": "Use your own GitHub Personal Access Token — do not copy a value from documentation, an example command, or another user's deployment. Tokens that aren't yours will fail (or worse, succeed temporarily and break later when the original owner rotates them). To create your own:"
-        },
-        {
-          "type": "list",
-          "items": [
-            "Classic PAT (simplest): https://github.com/settings/tokens → \"Generate new token (classic)\" → check only the read:packages scope.",
-            "Fine-grained PAT (recommended): https://github.com/settings/personal-access-tokens → \"Generate new token\" → resource owner = your account → permissions: Packages: Read (account permissions, not repo)."
-          ]
-        },
-        {
-          "type": "text",
-          "content": "Pass it as the GhcrToken CFN parameter or export it as GHCR_TOKEN for bootstrap.sh/startup.sh. There is no username to set — ghcr.io validates only the token for PAT auth, so the deploy uses a fixed internal value."
-        },
-        {
-          "type": "text",
-          "content": "If you intentionally want to skip auth for a small test deploy, leave GhcrToken empty and the bootstrap scripts will fall back to anonymous pulls — expect occasional 429s on retry-storms across all 10 services."
+          "content": "ImagePullBackOff (EC2): The images at ghcr.io/pipeline-builder-holdings/* are public and are pulled without a registry login. Check that iptables rules aren't intercepting minikube's outbound traffic, and that the instance can reach ghcr.io. A toomanyrequests error means ghcr.io rate-limited the anonymous pulls: wait a few minutes and re-run."
         },
         {
           "type": "text",

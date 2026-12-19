@@ -184,7 +184,7 @@ pb_split_app_env() {
         line = k "=" v
       }
       key = $0; sub(/=.*/, "", key)
-      if (key ~ /^(POSTGRES_USER|POSTGRES_PASSWORD|MONGO_INITDB_ROOT_USERNAME|MONGO_INITDB_ROOT_PASSWORD|RUSTFS_ROOT_ACCESS_KEY|RUSTFS_ROOT_SECRET_KEY|GRAFANA_ADMIN_USER|GRAFANA_ADMIN_PASSWORD|KIALI_SIGNING_KEY|GHCR_TOKEN|DB_REPLICATION_USER|DB_REPLICATION_PASSWORD)$/ \
+      if (key ~ /^(POSTGRES_USER|POSTGRES_PASSWORD|MONGO_INITDB_ROOT_USERNAME|MONGO_INITDB_ROOT_PASSWORD|RUSTFS_ROOT_ACCESS_KEY|RUSTFS_ROOT_SECRET_KEY|GRAFANA_ADMIN_USER|GRAFANA_ADMIN_PASSWORD|KIALI_SIGNING_KEY|DB_REPLICATION_USER|DB_REPLICATION_PASSWORD)$/ \
           || key ~ /^(ME_CONFIG_|PGADMIN_|LOKI_S3_|THANOS_S3_|REGISTRY_S3_|REGISTRY_HTTP_|PLUGIN_S3_|RUSTFS_SSE_)/) next
       # The Platform model settings reach ONLY pipeline, plugin and ask-agent,
       # through the platform-model-env ConfigMap (pb_platform_model_resources):
@@ -359,22 +359,6 @@ pb_create_service_key_secrets() {
     _args=(--from-file=service.key="$_key")
     pb_secret "service-key-$_svc" "${_args[@]}"
   done
-}
-
-# Optional GHCR pull secret, attached to the namespace's default ServiceAccount. The token
-# is GHCR_TOKEN, else the GitHub Packages token in the operator's ~/.npmrc (the one a
-# developer already has for the @pipeline-builder npm scope); no-op when neither is set.
-# (docker-registry secret type → not via pb_secret, which is generic-only.)
-pb_create_ghcr_secret() {
-  local _token="${GHCR_TOKEN:-}"
-  if [ -z "$_token" ] && [ -f "$HOME/.npmrc" ]; then
-    _token=$(grep '//npm.pkg.github.com/:_authToken=' "$HOME/.npmrc" 2>/dev/null | sed 's/.*_authToken=//' || true)
-  fi
-  [ -n "$_token" ] || return 0
-  pb_kube_apply create secret docker-registry ghcr-secret --docker-server=ghcr.io \
-    --docker-username="${GHCR_USER:-pipeline-builder-holdings}" --docker-password="$_token" -n "$PB_NAMESPACE"
-  $PB_KUBECTL patch sa default -n "$PB_NAMESPACE" -p '{"imagePullSecrets":[{"name":"ghcr-secret"}]}'
-  echo "  secret ghcr-secret"
 }
 
 # image-registry token-signing keypair secret (<key_file> <crt_file>). No Basic-auth creds and

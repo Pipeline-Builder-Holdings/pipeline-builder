@@ -226,16 +226,9 @@ export function validateSort(value: string | undefined): string | undefined {
  */
 const SHELL_UNSAFE = /[;&|`$(){}[\]<>!#~*?\\\n\r]/;
 
-export function assertShellSafe(
-  value: string,
-  fieldName: string,
-  opts: { redactValue?: boolean } = {},
-): void {
+export function assertShellSafe(value: string, fieldName: string): void {
   if (SHELL_UNSAFE.test(value)) {
-    // `redactValue` is for secrets (tokens, passwords) — never echo the offending
-    // value into an error/log line when the field is sensitive.
-    const detail = opts.redactValue ? '' : `: "${value}"`;
-    throw new Error(`${fieldName} contains unsafe characters${detail}`);
+    throw new Error(`${fieldName} contains unsafe characters: "${value}"`);
   }
 }
 

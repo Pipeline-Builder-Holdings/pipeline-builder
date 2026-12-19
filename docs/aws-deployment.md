@@ -102,11 +102,11 @@ npm install -g @pipeline-builder/pipeline-manager
 
 # Deploy (shows the plan, then confirms; add --yes for non-interactive CI):
 pipeline-manager infra provision --target eks \
-  --domain pipeline.example.com --hosted-zone-id Z123 --ghcr-token ghp_xxx --email
+  --domain pipeline.example.com --hosted-zone-id Z123 --email
 
 # Inspect the plan as JSON without running anything:
 pipeline-manager infra provision --target eks --json \
-  --domain pipeline.example.com --hosted-zone-id Z123 --ghcr-token ghp_xxx --email
+  --domain pipeline.example.com --hosted-zone-id Z123 --email
 
 # Or describe the goal (needs an AI key — see Environment Variables):
 pipeline-manager infra provision --prompt "deploy to EKS in us-east-1 with email enabled"
@@ -212,7 +212,6 @@ A **public** deployment uses an **internet-facing ALB** so the dashboard, API, a
 
 - **AWS CLI** configured with credentials for the target account/region.
 - A **registered domain** and its **public Route 53 hosted zone** — required. The stack requests a DNS-validated ACM cert for the domain against this zone, so setup.sh refuses to start without `--domain` + `--hosted-zone-id`.
-- A **GitHub account + personal access token (PAT)**. The service images live on GitHub Container Registry (`ghcr.io/pipeline-builder-holdings/*`); they're public, but GitHub rate-limits *anonymous* pulls (60/hr) which trips mid-deploy when all 12 service images pull at once. **Generate your own PAT under your GitHub account**: on GitHub go to **Settings → Developer settings → Personal access tokens → Tokens (classic) → Generate new token (classic)** (https://github.com/settings/tokens) and check only the `read:packages` scope. Then pass `--ghcr-token <your-pat>` (ghcr.io validates only the token for PAT auth — there is no username flag to set; the deploy uses a fixed internal value). Don't reuse a token from these docs or another deployment. See [GhcrToken rejected](#troubleshooting) for the fine-grained-PAT option and details.
 - **EC2 only:** an EC2 **key pair** in the target region (`--key-pair`) for break-glass serial-console access (routine access is via SSM).
 
 ### 1. Deploy in public mode
@@ -226,14 +225,14 @@ bash bin/setup.sh --deploy-mode public \
   --key-pair my-keypair \
   --domain pipeline.example.com \
   --hosted-zone-id Z1234567890 \
-  --ghcr-token ghp_xxxxxxxxxxxx
+ xxxxxxxxx
 
 # EKS — managed Kubernetes (Auto Mode) behind an internet-facing ALB Ingress
 cd deploy/aws/eks
 bash bin/setup.sh --deploy-mode public \
   --domain pipeline.example.com \
   --hosted-zone-id Z1234567890 \
-  --ghcr-token ghp_xxxxxxxxxxxx
+ xxxxxxxxx
 ```
 
 The ACM cert DNS-validates **during** the deploy, so expect `setup.sh` to wait a few minutes for the cert to reach `ISSUED` (EC2: while CloudFormation is `CREATE_IN_PROGRESS`; EKS: `aws acm wait certificate-validated`). `setup.sh` runs from your machine with your credentials. The EC2 [Deploy](#deploy) section also shows the raw-CloudFormation equivalent.
@@ -267,7 +266,7 @@ A **private** deployment uses an **internal-scheme ALB** — reachable only from
 
 ### Prerequisites (both targets)
 
-Identical to the [Public quickstart](#prerequisites-both-targets) above: AWS CLI, a registered **domain + public Route 53 hosted zone**, a GitHub **PAT** (`--ghcr-token`), and — EC2 only — an EC2 **key pair**.
+Identical to the [Public quickstart](#prerequisites-both-targets) above: AWS CLI, a registered **domain + public Route 53 hosted zone**, and — EC2 only — an EC2 **key pair**.
 
 > The **public** Route 53 hosted zone is still required even in private mode: ACM validates the cert via a public DNS record. The *private* hosted zone (for in-VPC resolution of your domain) is created automatically by the stack — you don't supply it.
 
@@ -282,14 +281,14 @@ bash bin/setup.sh --deploy-mode private \
   --key-pair my-keypair \
   --domain pipeline.example.com \
   --hosted-zone-id Z1234567890 \
-  --ghcr-token ghp_xxxxxxxxxxxx
+ xxxxxxxxx
 
 # EKS — managed Kubernetes (Auto Mode) behind an internal ALB Ingress
 cd deploy/aws/eks
 bash bin/setup.sh --deploy-mode private \
   --domain pipeline.example.com \
   --hosted-zone-id Z1234567890 \
-  --ghcr-token ghp_xxxxxxxxxxxx
+ xxxxxxxxx
 ```
 
 In private mode, **EC2** also folds the VPC interface endpoints (S3, Logs, Secrets Manager, KMS, STS, CodeBuild, ECR) and the Route 53 private-zone alias to the internal ALB into its single stack (gated on `DeployMode=private`, no separate prereqs stack). **EKS** sets the ALB Ingress to `scheme: internal` and aliases the domain to it. Either way the ACM cert still DNS-validates during the deploy, so expect a few minutes of waiting for it to issue.
@@ -340,7 +339,6 @@ aws cloudformation deploy \
     DomainName=pipeline.example.com \
     HostedZoneId=Z1234567890 \
     KeyPairName=my-keypair \
-    GhcrToken=ghp_xxxxxxxxxxxx \
   --capabilities CAPABILITY_IAM
 # (DeployMode=public for an internet-facing ALB; domain + zone still required.)
 ```
@@ -357,7 +355,6 @@ aws cloudformation describe-stacks --stack-name pipeline-builder \
 | Parameter | Required | Default | Description |
 |-----------|----------|---------|-------------|
 | `KeyPairName` | Yes | — | EC2 key pair (serial-console/break-glass; routine access is via SSM) |
-| `GhcrToken` | Yes | — | GHCR token for pulling images |
 | `DomainName` | **Yes** | — | FQDN — ACM cert + Route 53 alias to the ALB |
 | `HostedZoneId` | **Yes** | — | Public Route 53 zone ID (ACM DNS validation + alias) |
 | `InstanceType` | No | `m5.4xlarge` | EC2 instance type (16 vCPU / 64 GiB) — the smallest size on which every HPA can reach `maxReplicas` alongside the mesh. `t3.2xlarge` (8 vCPU / 32 GiB) runs the stack at steady state with less headroom; use `t3.xlarge` only with `Lean=true`. |
@@ -469,7 +466,6 @@ aws cloudformation deploy \
   --parameter-overrides \
     DataVolumeSize=580 \
     KeyPairName=my-key \
-    GhcrToken=ghp_xxx \
   --capabilities CAPABILITY_IAM
 ```
 
@@ -578,7 +574,6 @@ Use the [Public](#public-deployment-quickstart) or [Private](#private-deployment
 |-----------|----------|---------|-------------|
 | `--domain` | **Yes** | — | FQDN — ACM cert + Route 53 alias to the ALB Ingress |
 | `--hosted-zone-id` | **Yes** | — | Public Route 53 zone ID (ACM DNS validation + alias) |
-| `--ghcr-token` | Yes | — | GHCR token for pulling the service images |
 | `--deploy-mode` | No | `private` | `public` (internet-facing ALB) or `private` (internal) |
 | `--cluster-name` | No | `pipeline-builder` | EKS cluster name (set a second one to run multiple environments) |
 | `--no-email` | No | — | Skip SES (transactional email is provisioned **by default**) |
@@ -886,11 +881,11 @@ it; pass `--no-email` to skip it:
 ```bash
 # EC2 — SES is provisioned by default
 bash bin/setup.sh --key-pair my-keypair --domain pipeline.example.com \
-  --hosted-zone-id Z123 --ghcr-token ghp_xxx
+  --hosted-zone-id Z123
 
 # EKS — pass --no-email to opt out
 bash bin/setup.sh --domain pipeline.example.com \
-  --hosted-zone-id Z123 --ghcr-token ghp_xxx --no-email
+  --hosted-zone-id Z123 --no-email
 ```
 
 By default the deploy wires up everything in one shot:
@@ -2076,25 +2071,7 @@ across targets by `test/deploy-contracts`.
 Check CPU requests vs instance capacity. `kubectl describe pod <name>` shows scheduling failures.
 
 **ImagePullBackOff (EC2):**
-Verify GHCR credentials and that iptables rules aren't intercepting minikube's outbound traffic. Authenticate with the GitHub Container Registry first if you haven't already:
-
-```bash
-echo $YOUR_PAT | docker login ghcr.io -u USERNAME --password-stdin
-```
-
-`YOUR_PAT` is a GitHub Personal Access Token with the `read:packages` scope. The `bootstrap.sh` and `startup.sh` scripts pick up `GHCR_TOKEN` and `GHCR_USER` env vars to create the in-cluster `ghcr-secret` automatically.
-
-**`GhcrToken` rejected with `unauthorized` or `denied`:**
-The pre-built images at `ghcr.io/pipeline-builder-holdings/*` are **public** — anonymous pulls succeed — but `GhcrToken` is still requested by the CFN templates because anonymous GHCR pulls are subject to a low per-IP rate limit (60 req/hr) that will trip mid-deploy when EC2 pulls all 10 service images concurrently. Authenticated pulls raise the limit to 5,000 req/hr.
-
-**Use your own GitHub Personal Access Token — do not copy a value from documentation, an example command, or another user's deployment.** Tokens that aren't yours will fail (or worse, succeed temporarily and break later when the original owner rotates them). To create your own:
-
-- **Classic PAT** (simplest): https://github.com/settings/tokens → "Generate new token (classic)" → check only the `read:packages` scope.
-- **Fine-grained PAT** (recommended): https://github.com/settings/personal-access-tokens → "Generate new token" → resource owner = your account → permissions: `Packages: Read` (account permissions, not repo).
-
-Pass it as the `GhcrToken` CFN parameter or export it as `GHCR_TOKEN` for `bootstrap.sh`/`startup.sh`. There is no username to set — ghcr.io validates only the token for PAT auth, so the deploy uses a fixed internal value.
-
-If you intentionally want to skip auth for a small test deploy, leave `GhcrToken` empty and the bootstrap scripts will fall back to anonymous pulls — expect occasional 429s on retry-storms across all 10 services.
+The images at `ghcr.io/pipeline-builder-holdings/*` are public and are pulled without a registry login. Check that iptables rules aren't intercepting minikube's outbound traffic, and that the instance can reach `ghcr.io`. A `toomanyrequests` error means ghcr.io rate-limited the anonymous pulls: wait a few minutes and re-run.
 
 **CrashLoopBackOff on observability pods (EC2):**
 Usually hostPath permission issues. Check pod logs. Init containers handle `chown` for loki (10001) and prometheus (65534).

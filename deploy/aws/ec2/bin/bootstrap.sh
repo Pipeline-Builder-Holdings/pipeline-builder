@@ -13,8 +13,6 @@
 #
 # Expected environment variables (set by CloudFormation UserData):
 #   DOMAIN       - Fully qualified domain name
-#   GHCR_TOKEN   - GitHub Container Registry token
-#   GHCR_USER    - ghcr.io login user (default: pipeline-builder-holdings)
 #   GIT_REPO     - Git repository URL (already cloned)
 #   GIT_BRANCH   - Git branch (already checked out)
 # =============================================================================
@@ -46,8 +44,6 @@ DOMAIN="${DOMAIN:-}"
 # either way. It IS written into .env (and passed to auto-init below) because in
 # private mode the pipeline service needs PIPELINE_VPC_ID/PIPELINE_SUBNET_IDS to
 # build VPC-attached CodeBuild projects. Exported by template.yaml UserData.
-GHCR_TOKEN="${GHCR_TOKEN:-}"
-GHCR_USER="${GHCR_USER:-pipeline-builder-holdings}"
 # Email (SES) — set by CloudFormation UserData. AWS_REGION is the ACTUAL deploy
 # region; SES_REGION is pinned to it (the SES identity is regional, so the static
 # .env default would break sends in any other region).
@@ -305,7 +301,7 @@ cd "$DEPLOY_DIR"
 if [ ! -f .env ]; then
   cp .env.example .env
   # Generated secrets common to every target (shared helper); then the ec2-specific keys.
-  pb_gen_env_secrets .env "$GHCR_USER"
+  pb_gen_env_secrets .env
 fi
 
 # Bring an EXISTING .env up to date with keys added to .env.example since it was
@@ -320,17 +316,8 @@ pb_sync_env_keys .env .env.example
 # ACM cert for it), so there's no IP fallback.
 sed -i "s|YOUR_DOMAIN_HERE|${DOMAIN}|g" .env
 
-# Inject GHCR token (GHCR_USER is handled by pb_gen_env_secrets).
-# Anchored + guarded on a non-empty value: the unanchored `GHCR_TOKEN=` prefix
-# would DOUBLE an already-present token on a bootstrap re-run (`ghp_xghp_x`),
-# breaking private ghcr.io pulls with a 401. `^GHCR_TOKEN=.*` replaces the whole
-# line so re-runs are idempotent (if/fi, not `&&`, so an empty token can't trip set -e).
-if [ -n "${GHCR_TOKEN:-}" ]; then
-  sed -i "s|^GHCR_TOKEN=.*|GHCR_TOKEN=${GHCR_TOKEN}|" .env
-fi
-
 # Ops-team Slack webhooks, from the stack parameters via Secrets Manager. Guarded
-# on non-empty for the same reason as GHCR_TOKEN: a bootstrap RE-RUN must not wipe
+# on non-empty: a bootstrap RE-RUN must not wipe
 # a URL an operator edited into .env by hand. An empty parameter therefore leaves
 # whatever .env already says — on a first run that is the shipped empty value,
 # which is the documented "no ops-team Slack" choice.
@@ -447,8 +434,6 @@ echo "========================================"
 # startup.sh handles root-vs-minikube user internally via its `mk` wrapper,
 # and sets up iptables when run as root, so we can call it directly.
 export DOMAIN
-export GHCR_TOKEN
-export GHCR_USER
 # LEAN passthrough (from UserData's `Lean` stack param); unset => startup.sh defaults off.
 export LEAN
 

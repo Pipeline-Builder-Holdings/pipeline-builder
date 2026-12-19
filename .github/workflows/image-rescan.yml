@@ -5,10 +5,11 @@
 # The release scans an image once, when it builds it, and only rebuilds what
 # nx-affected says changed. Advisories published afterwards against a frozen
 # base image or OS package were never seen again; this is the check that sees
-# them. On a finding the run FAILS and opens (or updates) one tracking issue
-# labelled `image-rescan`; a clean run closes it.
+# them. On a finding the run FAILS — the failed scheduled run (and GitHub's
+# workflow-failure notification) is the alert, and the step summary carries the
+# report. No token is used: the workflow only reads.
 #
-# Remediation (also written into the issue):
+# Remediation:
 #   platform images    → dispatch the `release` workflow with rebuild_all=true
 #                        (every image rebuilt on fresh bases, re-gated, re-pinned)
 #   third-party images → bump the pinned digest (Renovate proposes these)
@@ -42,7 +43,6 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read
-      issues: write
     env:
       GRYPE_VERSION: 0.122.1
       GRYPE_SHA256: f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538
@@ -64,46 +64,10 @@ jobs:
           grype version
 
       - name: Rescan every pinned digest
-        id: scan
         env:
           REPORT: ${{ runner.temp }}/image-rescan.md
         run: |
           set -uo pipefail
           bash deploy/bin/scan-pinned-images.sh; rc=$?
           [ -f "$REPORT" ] && cat "$REPORT" >> "$GITHUB_STEP_SUMMARY"
-          echo "rc=$rc" >> "$GITHUB_OUTPUT"
           exit "$rc"
-
-      # One tracking issue, not one per night: the title is fixed and the body is
-      # replaced with the latest report. Only on the schedule / dispatch runs that
-      # gate main — a PR that edits the script must not open issues.
-      - name: Open or update the tracking issue
-        if: ${{ failure() && github.event_name != 'pull_request' && steps.scan.outputs.rc != '' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPORT: ${{ runner.temp }}/image-rescan.md
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          set -euo pipefail
-          TITLE="Pinned images have fixable vulnerabilities"
-          body="$RUNNER_TEMP/issue.md"
-          { [ -f "$REPORT" ] && cat "$REPORT" || echo "The rescan failed before writing a report (rc=${{ steps.scan.outputs.rc }})."; echo; echo "Run: $RUN_URL"; } > "$body"
-          gh label create image-rescan --color B60205 --description "Nightly pinned-image rescan findings" 2>/dev/null || true
-          num=$(gh issue list --state open --label image-rescan --search "in:title \"$TITLE\"" --json number --jq '.[0].number // empty')
-          if [ -n "$num" ]; then
-            gh issue edit "$num" --body-file "$body"
-            gh issue comment "$num" --body "Still failing: $RUN_URL"
-          else
-            gh issue create --title "$TITLE" --label image-rescan --body-file "$body"
-          fi
-
-      - name: Close the tracking issue when clean
-        if: ${{ success() && github.event_name != 'pull_request' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          set -euo pipefail
-          for num in $(gh issue list --state open --label image-rescan --json number --jq '.[].number'); do
-            gh issue close "$num" --comment "Rescan clean: $RUN_URL"
-          done

@@ -7,7 +7,7 @@ import type { AnyFn } from '@pipeline-builder/api-core/testing';
 import type { PostStep } from '../src/agent/post-steps.js';
 
 // Mock the I/O boundary the seams touch; let the pure helpers (assembleCommand,
-// bootstrapCommand, resolvePostSteps, redactSecrets) run for real.
+// bootstrapCommand, resolvePostSteps) run for real.
 const runScript = jest.fn<(...a: unknown[]) => Promise<{ code: number; tail: string }>>();
 const entrypointExists = jest.fn<(...a: unknown[]) => boolean>();
 const matchIssues = jest.fn<(...a: unknown[]) => unknown[]>();
@@ -260,8 +260,8 @@ describe('resolveLoadsInteractively — prompts, re-sync, re-resolve', () => {
 
 describe('provision plan helpers', () => {
   it('buildParams carries the flags and derives noAutoInit from the init mode', () => {
-    const params = buildParams({ region: 'us-east-1', lean: true, stackName: 'pb2', ghcrToken: 't' }, false);
-    expect(params).toMatchObject({ region: 'us-east-1', lean: true, stackName: 'pb2', ghcrToken: 't', noAutoInit: true });
+    const params = buildParams({ region: 'us-east-1', lean: true, stackName: 'pb2' }, false);
+    expect(params).toMatchObject({ region: 'us-east-1', lean: true, stackName: 'pb2', noAutoInit: true });
     expect(buildParams({}, true)).toMatchObject({ lean: false, noAutoInit: false });
   });
 

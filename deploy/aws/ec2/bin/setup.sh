@@ -17,7 +17,7 @@
 #
 # Usage:
 #   bash bin/setup.sh --key-pair my-key --domain pipeline.example.com \
-#     --hosted-zone-id Z123 --ghcr-token ghp_xxxx [--region us-east-1]
+#     --hosted-zone-id Z123 [--region us-east-1]
 #
 # --domain + --hosted-zone-id are REQUIRED in BOTH modes (a PUBLIC Route53 zone
 # you control) — used for ACM DNS validation + the public/private DNS alias.
@@ -36,7 +36,6 @@ DEPLOY_MODE="${DEPLOY_MODE:-private}"
 DOMAIN="${DOMAIN:-}"
 HOSTED_ZONE_ID="${HOSTED_ZONE_ID:-}"
 KEY_PAIR_NAME="${KEY_PAIR_NAME:-}"
-GHCR_TOKEN="${GHCR_TOKEN:-}"
 INSTANCE_TYPE="${INSTANCE_TYPE:-}"
 # LEAN mode: pass LEAN=1 (or true) to launch a trimmed stack — the CFN `Lean` param
 # flows through UserData into startup.sh, which omits the optional observability/admin
@@ -81,7 +80,6 @@ while [[ $# -gt 0 ]]; do
     --domain) DOMAIN="$2"; shift 2 ;;
     --hosted-zone-id) HOSTED_ZONE_ID="$2"; shift 2 ;;
     --key-pair) KEY_PAIR_NAME="$2"; shift 2 ;;
-    --ghcr-token) GHCR_TOKEN="$2"; shift 2 ;;
     --instance-type) INSTANCE_TYPE="$2"; shift 2 ;;
     --email) EMAIL_ENABLED="true"; shift ;;
     --no-email) EMAIL_ENABLED="false"; shift ;;
@@ -141,10 +139,6 @@ if [ "$PLATFORM_MODEL_ENABLED" = true ] && [ -z "$BEDROCK_PROFILES" ]; then
   fi
 fi
 if [ "$PLATFORM_MODEL_ENABLED" != true ]; then BEDROCK_PROFILES=""; PLATFORM_MODEL_MONTHLY_BUDGET_USD=""; fi
-if [ -z "$GHCR_TOKEN" ]; then
-  echo "WARNING: No --ghcr-token provided. Anonymous ghcr.io pulls are rate-limited (60/hr)."
-  echo ""
-fi
 
 # This script drives CloudFormation from the operator's machine with the AWS
 # CLI — assert it's installed before we start echoing progress (a missing `aws`
@@ -192,7 +186,6 @@ out() {
 BASE_PARAMS=(
   "DeployMode=${DEPLOY_MODE}"
   "KeyPairName=${KEY_PAIR_NAME}"
-  "GhcrToken=${GHCR_TOKEN}"
   "EmailEnabled=${EMAIL_ENABLED}"
   "CreateSesIdentity=${CREATE_SES_IDENTITY}"
   "EmailFrom=${EMAIL_FROM}"

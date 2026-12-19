@@ -45,7 +45,7 @@ describe.each(K8S_TARGETS)('%s bring-up', (target) => {
   const setup = read(SETUP[target]);
 
   it('creates the app Secrets and ConfigMaps through the shared creators, never inline copies', () => {
-    for (const fn of ['pb_create_app_secrets', 'pb_create_ghcr_secret', 'pb_create_registry_secrets', 'pb_create_token_signing_secret',
+    for (const fn of ['pb_create_app_secrets', 'pb_create_registry_secrets', 'pb_create_token_signing_secret',
       'pb_create_plugin_signing_secrets', 'pb_create_service_key_secrets', 'pb_create_config_maps', 'pb_app_env_resources']) {
       expect([fn, setup.includes(fn)]).toEqual([fn, true]);
     }
@@ -94,8 +94,9 @@ describe('k8s bring-up shared helpers', () => {
     expect(restart).toBeGreaterThan(kustomize);
   });
 
-  it('takes the ghcr pull token from GHCR_TOKEN or ~/.npmrc', () => {
-    expect(shellFunction(res, 'pb_create_ghcr_secret')).toContain('$HOME/.npmrc');
+  it('creates no registry pull secret: the ghcr.io images are public', () => {
+    expect(res).not.toContain('docker-registry');
+    expect(res).not.toContain('imagePullSecrets');
   });
 
   it('minikube reads only its own .env', () => {

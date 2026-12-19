@@ -10,11 +10,9 @@ set -euo pipefail
 # The contract being checked is ANONYMOUS pullability, not mere existence: every
 # deploy path (docker-compose, the k8s manifests, both .env.example files) states
 # the ghcr.io/<owner>/* images are public and pulls them with no registry login.
-# So the pull token is requested ANONYMOUSLY and that is what decides the verdict.
-# A token in GHCR_TOKEN / GITHUB_TOKEN is used only to CLASSIFY a failure — to say
-# "published but private" instead of "absent" — never to make a private image pass.
-# (Authenticating the probe itself is what would let a private package green the
-# release and then 401 for every real user.)
+# So the probe is fully ANONYMOUS — it takes no token at all. (Authenticating it
+# is what would let a private package green the release and then 401 for every
+# real user.)
 #
 # Usage:
 #   deploy/bin/verify-image-tags.sh [owner]        # default owner: pipeline-builder-holdings
@@ -31,17 +29,12 @@ set -euo pipefail
 OWNER="${1:-pipeline-builder-holdings}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
-# Optional token — ONLY used to tell "private" apart from "never published" when
-# the anonymous probe has already failed. It cannot turn a failure into a pass.
-TOKEN="${GHCR_TOKEN:-${GITHUB_TOKEN:-}}"
-
-# Request a pull token for $1. Anonymous unless $2 is non-empty (classify mode).
+# Request an anonymous pull token for $1.
 # Emits "<http-code> <token>" on ONE line — a command substitution runs in a
 # subshell, so the status cannot come back via a global.
 ghcr_token() {
-  local repo="$1" tok_auth="${2:-}" body code tok auth=()
-  [ -n "$tok_auth" ] && auth=(-u "${GHCR_USER:-${GITHUB_ACTOR:-ghcr}}:${tok_auth}")
-  body="$(curl -sS ${auth[@]+"${auth[@]}"} -w $'\n%{http_code}' --max-time 30 \
+  local repo="$1" body code tok
+  body="$(curl -sS -w $'\n%{http_code}' --max-time 30 \
     "https://ghcr.io/token?scope=repository:${OWNER}/${repo}:pull" 2>/dev/null || printf '\n000')"
   code="${body##*$'\n'}"
   # `|| true`: no match is a normal outcome here (error bodies carry no token),
@@ -81,15 +74,8 @@ for ref in "${REFS[@]}"; do
 
   read -r tok_code tok <<<"$(ghcr_token "$repo")"
   if [ "$tok_code" = "401" ] || [ "$tok_code" = "403" ]; then
-    # Verdict, NOT an infra error: the package is not anonymously readable.
-    # Use the token (if any) only to make the message accurate.
-    reason="not publicly pullable (package is private)"
-    if [ -n "$TOKEN" ]; then
-      read -r _acode atok <<<"$(ghcr_token "$repo" "$TOKEN")"
-      if [ -n "$atok" ] && [ "$(manifest_code "$repo" "$tag" "$atok")" != "200" ]; then
-        reason="not publicly pullable AND tag absent even with credentials"
-      fi
-    fi
+    # Verdict, NOT an infra error: the package is private or was never published.
+    reason="not publicly pullable (package is private or not published)"
     echo "  PRIVATE ${ref}  (${reason})"
     MISSING+=("${ref}  — ${reason}")
     continue

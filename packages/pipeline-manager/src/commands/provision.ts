@@ -80,7 +80,6 @@ export function provision(program: Command): void {
     .option('--key-pair <name>', 'EC2 key pair (EC2)')
     .option('--instance-type <type>', 'EC2 instance type (EC2)')
     .option('--lean', 'EC2: trim optional observability/admin services so the core stack + mesh fits a t3.xlarge (pair with --instance-type t3.xlarge)')
-    .option('--ghcr-token <token>', 'GitHub PAT (read:packages) — masked in output')
     .option('--email', 'Enable SES transactional email (on by default for AWS)')
     .option('--no-email', 'Skip SES (transactional email is provisioned by default on AWS)')
     .option('--email-from <addr>', 'SES From address')

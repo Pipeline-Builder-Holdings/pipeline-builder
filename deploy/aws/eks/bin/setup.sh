@@ -38,8 +38,6 @@ DOMAIN="${DOMAIN:-}"
 HOSTED_ZONE_ID="${HOSTED_ZONE_ID:-}"
 DEPLOY_MODE="${DEPLOY_MODE:-private}"            # public (internet-facing ALB) | private (internal)
 NAMESPACE="${NAMESPACE:-pipeline-builder}"
-GHCR_TOKEN="${GHCR_TOKEN:-}"
-GHCR_USER="${GHCR_USER:-pipeline-builder-holdings}"
 EKS_VERSION="${EKS_VERSION:-1.36}"               # pinned default for fresh installs; `latest` tracks newest, or --eks-version X
 AUTO_INIT="${AUTO_INIT:-true}"                   # run init-platform at the end (parity with ec2 bootstrap Phase 10); --no-auto-init opts out
 AUTO_INIT_OK=false                               # set true ONLY when auto-init actually exits 0 — the completion banner reads this, not AUTO_INIT
@@ -90,7 +88,6 @@ while [ $# -gt 0 ]; do
     --domain) DOMAIN="$2"; shift 2 ;;
     --hosted-zone-id) HOSTED_ZONE_ID="$2"; shift 2 ;;
     --deploy-mode) DEPLOY_MODE="$2"; shift 2 ;;
-    --ghcr-token) GHCR_TOKEN="$2"; shift 2 ;;
     --email) EMAIL_ENABLED=true; shift ;;
     --no-email) EMAIL_ENABLED=false; shift ;;
     --no-create-ses-identity) CREATE_SES_IDENTITY=false; shift ;;
@@ -463,11 +460,8 @@ if [ ! -f "$ENV_FILE" ]; then
   echo "  generating .env (with random secrets)"
   cp "$DEPLOY_DIR/.env.example" "$ENV_FILE"
   # Generated secrets common to every target (shared helper); then the eks-specific keys.
-  pb_gen_env_secrets "$ENV_FILE" "$GHCR_USER"
+  pb_gen_env_secrets "$ENV_FILE"
   sed -i.bak "s|YOUR_DOMAIN_HERE|${DOMAIN}|g" "$ENV_FILE"
-  # Anchored whole-line replace (matches ec2 bootstrap) so it can't rewrite a
-  # GHCR_TOKEN= substring on another/comment line or double-apply.
-  [ -n "$GHCR_TOKEN" ] && sed -i.bak "s|^GHCR_TOKEN=.*|GHCR_TOKEN=${GHCR_TOKEN}|" "$ENV_FILE"
   # Region is account-specific; SES is regional, so pin both to the deploy region.
   sed -i.bak "s|^AWS_REGION=.*|AWS_REGION=${REGION}|" "$ENV_FILE"
   sed -i.bak "s|^SES_REGION=.*|SES_REGION=${REGION}|" "$ENV_FILE"
@@ -506,8 +500,8 @@ fi
 # Ops-team Slack webhooks from the flags/environment. OUTSIDE the fresh-seed
 # branch on purpose: an operator may supply one on a RE-deploy, and the value
 # has to reach .env or the Phase 4 pre-flight below still reads the placeholder
-# the sync just appended. Guarded on non-empty for the same reason GHCR_TOKEN is
-# — a re-run without the flag must not wipe a URL edited into .env by hand.
+# the sync just appended. Guarded on non-empty: a re-run without the flag must
+# not wipe a URL edited into .env by hand.
 # `--no-ops-slack` writes the empty value deliberately, which is the documented
 # "run without ops-team Slack" choice rather than an absent one.
 for _pb_slack_key in SLACK_CRITICAL_WEBHOOK_URL SLACK_WARNING_WEBHOOK_URL; do
@@ -561,9 +555,8 @@ rm -f "$CLEAN_ENV"
 # (the platform-model ConfigMaps; app-env never carries it).
 pb_platform_model_resources "$ENV_FILE" eks
 
-# Application secrets + optional GHCR pull secret (shared creators).
+# Application secrets (shared creator).
 pb_create_app_secrets
-pb_create_ghcr_secret
 
 # image-registry token-signing keypair — ephemeral (no gateway TLS; the ALB terminates it).
 CERT_DIR=$(mktemp -d)

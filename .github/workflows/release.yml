@@ -149,19 +149,14 @@ jobs:
             nx-${{ runner.os }}-
       - name: Run build target
         id: run_build_target
-        env:
-          GITHUB_TOKEN: ${{ secrets.GHRC_TOKEN }}
         run: pnpm nx affected --target build --base ${{ env.NX_BASE }} --head ${{ env.NX_HEAD }} --verbose
       - name: Semantic version
         id: semantic_version
-        env:
-          GITHUB_TOKEN: ${{ secrets.GHRC_TOKEN }}
         run: pnpm nx release --first-release --skip-publish --verbose
       - name: Patch-bump the unchanged images (rebuild_all)
         id: patch-bump_the_unchanged_images_rebuild_all
         if: ${{ needs.init.outputs.FORCED_IMAGES != '[]' && needs.init.outputs.FORCED_IMAGES != '' }}
         env:
-          GITHUB_TOKEN: ${{ secrets.GHRC_TOKEN }}
           FORCED_IMAGES: ${{ needs.init.outputs.FORCED_IMAGES }}
         run: "set -euo pipefail && PROJECTS=$(jq -r 'join(\",\")' <<< \"$FORCED_IMAGES\") && echo \"patch-bumping: $PROJECTS\" && pnpm nx release patch --projects=\"$PROJECTS\" --first-release --skip-publish --verbose"
       - name: Compute affected library packages
@@ -305,7 +300,7 @@ jobs:
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
-          password: ${{ secrets.GHRC_TOKEN }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - name: Setup QEMU
         id: setup_qemu
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1
@@ -389,29 +384,6 @@ jobs:
           DIGEST: ${{ steps.staged.outputs.digest }}
           COSIGN_YES: "true"
         run: set -euo pipefail && IMG="ghcr.io/pipeline-builder-holdings/${PROJECT_NAME}@${DIGEST}" && echo "Signing $IMG" && cosign sign --yes "$IMG" && syft scan "registry:$IMG" -o spdx-json=sbom.spdx.json && cosign attest --yes --predicate sbom.spdx.json --type spdxjson "$IMG"
-      - name: Delete the staging image
-        id: delete_the_staging_image
-        if: always()
-        env:
-          PROJECT_NAME: ${{ matrix.project_name }}
-          GH_TOKEN: ${{ secrets.GHRC_TOKEN }}
-        run: |-
-          set -uo pipefail
-          PROJ_DIR=$(pnpm nx show project ${PROJECT_NAME} --json | jq -r .root)
-          VERSION=$(jq -r .version "$PROJ_DIR/package.json")
-          API="/orgs/pipeline-builder-holdings/packages/container/release-staging%2F${PROJECT_NAME}"
-          VERSIONS=$(gh api "${API}/versions?per_page=100" 2>/dev/null) || { echo "::warning::could not list release-staging/${PROJECT_NAME} versions (GHRC_TOKEN needs read:packages + delete:packages); staging copy left in place"; exit 0; }
-          OTHER_TAGGED=$(jq --arg v "$VERSION" '[.[] | (.metadata.container.tags // []) | select(length > 0 and (index($v) | not))] | length' <<<"$VERSIONS")
-          if [ "$OTHER_TAGGED" -eq 0 ]; then
-            if gh api -X DELETE "$API" >/dev/null; then echo "deleted package release-staging/${PROJECT_NAME}"; else echo "::warning::could not delete package release-staging/${PROJECT_NAME}"; fi
-            exit 0
-          fi
-          IDS=$(jq -r --arg v "$VERSION" '.[] | select(((.metadata.container.tags // []) | index($v)) or ((.metadata.container.tags // []) | length == 0)) | .id' <<<"$VERSIONS")
-          DELETED=0
-          for id in $IDS; do
-            if gh api -X DELETE "${API}/versions/${id}" >/dev/null; then DELETED=$((DELETED + 1)); else echo "::warning::could not delete release-staging/${PROJECT_NAME} version ${id}"; fi
-          done
-          echo "deleted ${DELETED} staging version(s)"
     strategy:
       max-parallel: 4
       fail-fast: false
@@ -455,9 +427,6 @@ jobs:
         run: bash deploy/bin/sync-image-tags.sh
       - name: Verify deploy image tags are publicly pullable from ghcr.io
         id: verify_deploy_image_tags_are_publicly_pullable_from_ghcr_io
-        env:
-          GHCR_TOKEN: ${{ secrets.GHRC_TOKEN }}
-          GHCR_USER: ${{ github.actor }}
         run: bash deploy/bin/verify-image-tags.sh
       - name: Commit the synced deploy manifests
         id: commit_the_synced_deploy_manifests

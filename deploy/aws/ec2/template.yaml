@@ -141,15 +141,6 @@ Parameters:
       EC2 key pair — assigned for serial-console / break-glass only. There is
       no public SSH ingress; routine access is via SSM Session Manager.
 
-  GhcrToken:
-    Type: String
-    NoEcho: true
-    Description: >
-      GitHub Container Registry (ghcr.io) token for pulling private images.
-      Stored in Secrets Manager (<stack>/ghcr-token) and fetched by the instance
-      at boot — it is never embedded in UserData, which any principal with
-      ec2:DescribeInstanceAttribute can read in the clear.
-
   TokenSigningKmsAlias:
     Type: String
     Default: alias/pipeline-builder-token-signing
@@ -338,7 +329,6 @@ Conditions:
     - !Condition SesEnabled
     - !Not [!Equals [!Ref AlertEmail, ""]]
   HasEmailFrom: !Not [!Equals [!Ref EmailFrom, ""]]
-  HasGhcrToken: !Not [!Equals [!Ref GhcrToken, ""]]
   HasSlackCritical: !Not [!Equals [!Ref SlackCriticalWebhookUrl, ""]]
   HasSlackWarning: !Not [!Equals [!Ref SlackWarningWebhookUrl, ""]]
   HasAdminPassword: !Not [!Equals [!Ref AdminPassword, ""]]
@@ -1399,14 +1389,6 @@ Resources:
   # nothing once the value was interpolated into it. The instance fetches these
   # by name at boot (UserData below); the role may read exactly this stack's.
   # ---------------------------------------------------------------------------
-  GhcrTokenSecret:
-    Type: AWS::SecretsManager::Secret
-    Condition: HasGhcrToken
-    Properties:
-      Name: !Sub "${AWS::StackName}/ghcr-token"
-      Description: ghcr.io pull token for the pipeline-builder instance
-      SecretString: !Ref GhcrToken
-
   AdminPasswordSecret:
     Type: AWS::SecretsManager::Secret
     Condition: HasAdminPassword
@@ -1445,7 +1427,6 @@ Resources:
             Action: secretsmanager:GetSecretValue
             # Secrets Manager appends a random 6-char suffix to every ARN.
             Resource:
-              - !Sub "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${AWS::StackName}/ghcr-token-*"
               - !Sub "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${AWS::StackName}/admin-password-*"
               - !Sub "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${AWS::StackName}/slack-critical-url-*"
               - !Sub "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${AWS::StackName}/slack-warning-url-*"
@@ -1511,14 +1492,13 @@ Resources:
             # bin/workload-credentials.sh reads them.
             export ASK_AGENT_AWS_ROLE_ARN="${AskAgentAwsRole.Arn}"
             export PIPELINE_AWS_ROLE_ARN="${PipelineAwsRole.Arn}"
-            # Boot secrets come from Secrets Manager (see GhcrTokenSecret) — never
+            # Boot secrets come from Secrets Manager (see AdminPasswordSecret) — never
             # interpolated here. An ABSENT secret (parameter left empty, so the
             # conditional secret was never created → ResourceNotFoundException)
             # reads as "". Any OTHER failure (throttling, a not-yet-propagated
             # instance role, AccessDenied, no network) is retried, then FAILS the
             # boot loudly: swallowing it used to turn e.g. a transient error on
-            # admin-password into a silently-generated password, or a missing
-            # GHCR token into image-pull failures with no hint why.
+            # admin-password into a silently-generated password.
             pb_boot_secret() {
               local out err attempt
               err="$(mktemp)"
@@ -1537,13 +1517,10 @@ Resources:
               echo "ERROR: could not read boot secret ${AWS::StackName}/$1 from Secrets Manager after 5 attempts — aborting bootstrap (see /var/log/user-data.log)" >&2
               return 1
             }
-            GHCR_TOKEN="$(pb_boot_secret ghcr-token)"; export GHCR_TOKEN
             # Ops-team Slack webhooks — same Secrets Manager path (credentials).
             # An absent secret reads as "", the deliberate "no ops Slack" choice.
             SLACK_CRITICAL_WEBHOOK_URL="$(pb_boot_secret slack-critical-url)"; export SLACK_CRITICAL_WEBHOOK_URL
             SLACK_WARNING_WEBHOOK_URL="$(pb_boot_secret slack-warning-url)"; export SLACK_WARNING_WEBHOOK_URL
-            # ghcr.io ignores the username for PAT auth; fixed to the image owner.
-            export GHCR_USER="pipeline-builder-holdings"
             export GIT_REPO="${GitRepo}"
             export GIT_BRANCH="${GitBranch}"
             # Optional pinned ref (tag/branch/SHA) for a reproducible checkout; empty = track GitBranch.

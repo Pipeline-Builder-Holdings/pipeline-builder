@@ -247,14 +247,14 @@ export async function runDeployWithRetry(
   let runParams: Record<string, unknown> = params;
   let succeeded = false;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const { command: realCommand, env: secretEnv } = assembleCommand(spec, runParams, { mask: false });
+    const { command } = assembleCommand(spec, runParams);
     printSection(attempt === 1 ? 'Deploying' : `Deploying — retry ${attempt - 1}`);
     if (attempt === 1) {
       printInfo(`Deploying ${spec.label} → ${url}`);
       printInfo(spec.deploys);
       printInfo('Streaming the deploy below — first run is the slow one (image pulls + cert generation).');
     }
-    const { code, tail } = await runScript(realCommand, cwd, { capture: true, env: secretEnv });
+    const { code, tail } = await runScript(command, cwd, { capture: true });
     if (code === 0) { succeeded = true; break; }
 
     printError(`\nDeploy failed (exit ${code}).`);
@@ -264,7 +264,7 @@ export async function runDeployWithRetry(
       for (const i of issues) printInfo(`• ${i.cause}\n  → ${i.suggestion}`);
     }
     if (isAiConfigured(aiOpts)) {
-      const diagnosis = await diagnoseFailure(redactSecrets(tail, spec, runParams), aiOpts);
+      const diagnosis = await diagnoseFailure(tail, aiOpts);
       if (diagnosis) { printSection('Diagnosis'); printInfo(diagnosis); }
     }
     if (attempt >= maxAttempts) break;
@@ -498,23 +498,6 @@ export async function resolveLoadsInteractively(
 }
 
 /**
- * Redact secret param values (e.g. the ghcr token) from captured deploy output
- * before it is sent to the LLM for diagnosis. The deploy runs with secrets
- * unmasked, so although the current scripts don't echo them, this keeps a future
- * script's stray echo (or a verbose sub-tool) from crossing the third-party-LLM
- * boundary.
- */
-function redactSecrets(text: string, spec: TargetSpec, params: Record<string, unknown>): string {
-  let out = text;
-  for (const input of [...spec.required, ...spec.optional]) {
-    if (!input.secret) continue;
-    const value = params[input.key];
-    if (typeof value === 'string' && value.length >= 4) out = out.split(value).join('***');
-  }
-  return out;
-}
-
-/**
  * Assemble deploy params from explicit flags (flags always win over the NL
  * parse, which only fills gaps).
  */
@@ -533,7 +516,6 @@ export function buildParams(options: Record<string, unknown>, selfInit: boolean)
     // --cluster-name (key clusterName). Both also drive teardown. Undefined → defaults.
     stackName: options.stackName,
     clusterName: options.clusterName,
-    ghcrToken: options.ghcrToken,
     // email/noEmail are coerced AFTER the NL merge below — parseGoal can return
     // `email`, so pre-coercing here (never-undefined) would let the merge's
     // `=== undefined` guard silently drop an AI-parsed email choice. Left out of
