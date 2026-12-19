@@ -2,12 +2,12 @@
   "dependencies": [
     {
       "name": "@aws-sdk/client-codepipeline",
-      "version": "3.1183.0",
+      "version": "3.1194.0",
       "type": "build"
     },
     {
       "name": "@aws-sdk/client-secrets-manager",
-      "version": "3.1183.0",
+      "version": "3.1194.0",
       "type": "build"
     },
     {
@@ -27,12 +27,12 @@
     },
     {
       "name": "@stylistic/eslint-plugin",
-      "version": "6.0.1",
+      "version": "6.1.0",
       "type": "build"
     },
     {
       "name": "@types/aws-lambda",
-      "version": "8.10.164",
+      "version": "8.10.165",
       "type": "build"
     },
     {
@@ -52,7 +52,7 @@
     },
     {
       "name": "@typescript/native",
-      "version": "npm:typescript@7.1.0-beta",
+      "version": "npm:typescript@7.1.2",
       "type": "build"
     },
     {

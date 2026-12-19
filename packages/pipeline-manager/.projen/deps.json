@@ -12,7 +12,7 @@
     },
     {
       "name": "@stylistic/eslint-plugin",
-      "version": "6.0.1",
+      "version": "6.1.0",
       "type": "build"
     },
     {
@@ -37,7 +37,7 @@
     },
     {
       "name": "@typescript/native",
-      "version": "npm:typescript@7.1.0-beta",
+      "version": "npm:typescript@7.1.2",
       "type": "build"
     },
     {
@@ -85,67 +85,67 @@
     },
     {
       "name": "@aws-sdk/client-cloudformation",
-      "version": "3.1183.0",
+      "version": "3.1194.0",
       "type": "runtime"
     },
     {
       "name": "@aws-sdk/client-cloudwatch",
-      "version": "3.1183.0",
+      "version": "3.1194.0",
       "type": "runtime"
     },
     {
       "name": "@aws-sdk/client-codebuild",
-      "version": "3.1183.0",
+      "version": "3.1194.0",
       "type": "runtime"
     },
     {
       "name": "@aws-sdk/client-codeconnections",
-      "version": "3.1183.0",
+      "version": "3.1194.0",
       "type": "runtime"
     },
     {
       "name": "@aws-sdk/client-codepipeline",
-      "version": "3.1183.0",
+      "version": "3.1194.0",
       "type": "runtime"
     },
     {
       "name": "@aws-sdk/client-kms",
-      "version": "3.1183.0",
+      "version": "3.1194.0",
       "type": "runtime"
     },
     {
       "name": "@aws-sdk/client-lambda",
-      "version": "3.1183.0",
+      "version": "3.1194.0",
       "type": "runtime"
     },
     {
       "name": "@aws-sdk/client-resource-groups-tagging-api",
-      "version": "3.1183.0",
+      "version": "3.1194.0",
       "type": "runtime"
     },
     {
       "name": "@aws-sdk/client-s3",
-      "version": "3.1183.0",
+      "version": "3.1194.0",
       "type": "runtime"
     },
     {
       "name": "@aws-sdk/client-secrets-manager",
-      "version": "3.1183.0",
+      "version": "3.1194.0",
       "type": "runtime"
     },
     {
       "name": "@aws-sdk/client-sqs",
-      "version": "3.1183.0",
+      "version": "3.1194.0",
       "type": "runtime"
     },
     {
       "name": "@aws-sdk/client-ssm",
-      "version": "3.1183.0",
+      "version": "3.1194.0",
       "type": "runtime"
     },
     {
       "name": "@aws-sdk/client-sts",
-      "version": "3.1183.0",
+      "version": "3.1194.0",
       "type": "runtime"
     },
     {
@@ -165,12 +165,12 @@
     },
     {
       "name": "aws-cdk-lib",
-      "version": "2.278.0",
+      "version": "2.279.0",
       "type": "runtime"
     },
     {
       "name": "axios",
-      "version": "1.21.1",
+      "version": "1.22.0",
       "type": "runtime"
     },
     {
@@ -190,7 +190,7 @@
     },
     {
       "name": "form-data",
-      "version": "4.0.6",
+      "version": "4.0.7",
       "type": "runtime"
     },
     {
