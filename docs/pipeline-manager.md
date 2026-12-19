@@ -350,7 +350,7 @@ pipeline-manager infra provision --target docker --json
 
 # Deploy to EKS Auto Mode (add --yes for non-interactive CI):
 pipeline-manager infra provision --target eks \
-  --domain pipeline.example.com --hosted-zone-id Z123 --ghcr-token ghp_xxx --email
+  --domain pipeline.example.com --hosted-zone-id Z123 --email
 
 # Tear it down (AWS targets prompt you to TYPE the cluster/target id to confirm):
 pipeline-manager infra provision --target eks --teardown
@@ -594,7 +594,7 @@ Full reference: [Environment Variables](environment-variables.md).
 
 ```bash
 pipeline-manager infra provision --target eks --repo \
-  --domain pipeline.example.com --hosted-zone-id Z123 --ghcr-token ghp_xxx \
+  --domain pipeline.example.com --hosted-zone-id Z123 \
   --email --admin-email admin@acme.com --admin-password 's3cret' \
   --with-all --with-events --yes
 ```

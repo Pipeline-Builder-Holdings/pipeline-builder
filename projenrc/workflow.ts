@@ -42,7 +42,7 @@ import { TypeScriptProject } from 'projen/lib/typescript';
  * Every action the generated workflows use, pinned to a full COMMIT SHA (the
  * tag it tracked is in the comment). A tag is mutable — whoever controls the
  * action's repo can move `v6` to new code that then runs with this repo's
- * GHRC_TOKEN / id-token. A SHA cannot move. Bump deliberately:
+ * GITHUB_TOKEN / id-token. A SHA cannot move. Bump deliberately:
  * `gh api repos/<owner>/<repo>/commits/<tag> --jq .sha`.
  */
 /**
@@ -638,14 +638,13 @@ export class Workflow extends Component {
                     // every suite a second time.)
                     name: 'Run build target',
                     run: 'pnpm nx affected --target build --base ${{ env.NX_BASE }} --head ${{ env.NX_HEAD }} --verbose',
-                    env: { GITHUB_TOKEN: '${{ secrets.GHRC_TOKEN }}' },
                 },
                 {
+                    // No token: changelogs are off (nx.json), so nx release only
+                    // versions, commits and tags locally; the push below uses the
+                    // checkout's own credential.
                     name: 'Semantic version',
                     run: 'pnpm nx release --first-release --skip-publish --verbose',
-                    env: {
-                        GITHUB_TOKEN: '${{ secrets.GHRC_TOKEN }}',
-                    },
                 },
                 {
                     // rebuild_all only: patch-bump the image projects nothing
@@ -660,7 +659,6 @@ export class Workflow extends Component {
                     name: 'Patch-bump the unchanged images (rebuild_all)',
                     if: '${{ needs.init.outputs.FORCED_IMAGES != \'[]\' && needs.init.outputs.FORCED_IMAGES != \'\' }}',
                     env: {
-                        GITHUB_TOKEN: '${{ secrets.GHRC_TOKEN }}',
                         FORCED_IMAGES: '${{ needs.init.outputs.FORCED_IMAGES }}',
                     },
                     run: 'set -euo pipefail && PROJECTS=$(jq -r \'join(",")\' <<< "$FORCED_IMAGES") && echo "patch-bumping: $PROJECTS" && pnpm nx release patch --projects="$PROJECTS" --first-release --skip-publish --verbose',
@@ -981,12 +979,16 @@ export class Workflow extends Component {
                     run: 'tar --overwrite -xzf frontend-bundle.tar.gz -C ./frontend && rm frontend-bundle.tar.gz',
                 },
                 {
+                    // The ONLY token any workflow hands over: GHCR has no OIDC /
+                    // tokenless push, so the image push logs in with the run's own
+                    // short-lived token (`packages: write` above). No personal
+                    // access token and no stored secret.
                     name: 'Login into container registry',
                     uses: ACTIONS.dockerLogin,
                     with: {
                         registry: 'ghcr.io',
                         username: '${{ github.actor }}',
-                        password: '${{ secrets.GHRC_TOKEN }}',
+                        password: '${{ secrets.GITHUB_TOKEN }}',
                     },
                 },
                 {
@@ -1010,7 +1012,10 @@ export class Workflow extends Component {
                     // passed is copied into the public ghcr.io/<owner>/<project>
                     // repository and signed. Previously the release pushed to the
                     // public tag, signed it, and only THEN scanned — so a failing
-                    // scan left a signed, pullable image behind it.
+                    // scan left a signed, pullable image behind it. The staging copy
+                    // is left in place: deleting it needs a GitHub API token, and the
+                    // workflows hand a token to nothing but the docker login. It stays
+                    // private, unsigned and never deployed from.
                     //
                     // Why a staging push rather than build → scan → push: a
                     // multi-arch manifest list cannot be `--load`ed into the runner's
@@ -1191,43 +1196,6 @@ export class Workflow extends Component {
                         COSIGN_YES: 'true',
                     },
                 },
-                {
-                    // The staging copy is never deployed from; delete it whether the
-                    // gate passed (it now lives in the release repository) or failed
-                    // (it must not linger as a pullable ungated image, private or
-                    // not). Deletes the tagged index AND the untagged per-platform
-                    // manifests GHCR lists beside it. GHCR refuses (HTTP 400) to
-                    // delete a package's last tagged version, and the staging
-                    // package normally holds only this release, so when nothing
-                    // else in it is tagged the whole package is deleted instead.
-                    // Needs GHRC_TOKEN to carry `delete:packages`; without it this
-                    // WARNS rather than failing a release whose images are already
-                    // correctly published.
-                    name: 'Delete the staging image',
-                    if: 'always()',
-                    run: [
-                        'set -uo pipefail',
-                        'PROJ_DIR=$(pnpm nx show project ${PROJECT_NAME} --json | jq -r .root)',
-                        'VERSION=$(jq -r .version "$PROJ_DIR/package.json")',
-                        'API="/orgs/' + Workflow.IMAGE_OWNER + '/packages/container/release-staging%2F${PROJECT_NAME}"',
-                        'VERSIONS=$(gh api "${API}/versions?per_page=100" 2>/dev/null) || { echo "::warning::could not list release-staging/${PROJECT_NAME} versions (GHRC_TOKEN needs read:packages + delete:packages); staging copy left in place"; exit 0; }',
-                        "OTHER_TAGGED=$(jq --arg v \"$VERSION\" '[.[] | (.metadata.container.tags // []) | select(length > 0 and (index($v) | not))] | length' <<<\"$VERSIONS\")",
-                        'if [ "$OTHER_TAGGED" -eq 0 ]; then',
-                        '  if gh api -X DELETE "$API" >/dev/null; then echo "deleted package release-staging/${PROJECT_NAME}"; else echo "::warning::could not delete package release-staging/${PROJECT_NAME}"; fi',
-                        '  exit 0',
-                        'fi',
-                        "IDS=$(jq -r --arg v \"$VERSION\" '.[] | select(((.metadata.container.tags // []) | index($v)) or ((.metadata.container.tags // []) | length == 0)) | .id' <<<\"$VERSIONS\")",
-                        'DELETED=0',
-                        'for id in $IDS; do',
-                        '  if gh api -X DELETE "${API}/versions/${id}" >/dev/null; then DELETED=$((DELETED + 1)); else echo "::warning::could not delete release-staging/${PROJECT_NAME} version ${id}"; fi',
-                        'done',
-                        'echo "deleted ${DELETED} staging version(s)"',
-                    ].join('\n'),
-                    env: {
-                        PROJECT_NAME: '${{ matrix.project_name }}',
-                        GH_TOKEN: '${{ secrets.GHRC_TOKEN }}',
-                    },
-                },
             ],
         };
     }
@@ -1325,14 +1293,8 @@ export class Workflow extends Component {
                 {
                     name: 'Verify deploy image tags are publicly pullable from ghcr.io',
                     run: 'bash deploy/bin/verify-image-tags.sh',
-                    // The verdict comes from an ANONYMOUS probe — deploy/ pulls these
-                    // images with no registry login, so "exists" is not the contract,
-                    // "public" is. The token below only CLASSIFIES a failure ("private"
-                    // vs "never published"); it cannot make a private image pass.
-                    env: {
-                        GHCR_TOKEN: '${{ secrets.GHRC_TOKEN }}',
-                        GHCR_USER: '${{ github.actor }}',
-                    },
+                    // ANONYMOUS probe, no token — deploy/ pulls these images with no
+                    // registry login, so "exists" is not the contract, "public" is.
                 },
                 {
                     // Commit what sync produced, now that it has been verified
@@ -1853,8 +1815,9 @@ export class Workflow extends Component {
      *   the start of every job, so each release ran cold, and it needed a write
      *   token for no build reason.
      *
-     * Authentication: none here. GHRC_TOKEN is passed only to the steps that
-     * need it; npm publishing uses trusted publishing (OIDC), not a token.
+     * Authentication: none here. No personal access token exists anywhere in
+     * CI: registry and package steps use the workflow's own GITHUB_TOKEN, and
+     * npm publishing uses trusted publishing (OIDC).
      *
      * @returns Array of job steps common to all jobs
      */

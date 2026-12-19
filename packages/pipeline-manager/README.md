@@ -48,7 +48,7 @@ pipeline-manager infra provision --target docker --json
 
 # Deploy to EKS Auto Mode (add --yes for non-interactive CI):
 pipeline-manager infra provision --target eks \
-  --domain pipeline.example.com --hosted-zone-id Z123 --ghcr-token ghp_xxx --email
+  --domain pipeline.example.com --hosted-zone-id Z123 --email
 
 # Tear it down (AWS targets prompt you to TYPE the cluster/target id to confirm):
 pipeline-manager infra provision --target eks --teardown

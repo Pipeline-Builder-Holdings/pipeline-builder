@@ -3,7 +3,6 @@
 !/.projen/tasks.json
 !/.projen/deps.json
 !/.projen/files.json
-!/.github/workflows/pull-request-lint.yml
 !/pnpm-workspace.yaml
 !/package.json
 !/LICENSE
@@ -56,6 +55,7 @@ deploy/pipeline-builder/
 /lib
 /dist/
 !/projenrc/tsconfig.json
+!/.github/workflows/pull-request-lint.yml
 !/.npmrc
 /*/pnpm-lock.yaml
 /*/*/pnpm-lock.yaml

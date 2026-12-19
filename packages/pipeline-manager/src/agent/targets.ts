@@ -25,15 +25,6 @@ export interface InputSpec {
   readonly key: string;
   /** Human description — shown when a required input is missing. */
   readonly description: string;
-  /** Secret — never printed in the assembled command (masked as `***`). */
-  readonly secret?: boolean;
-  /**
-   * Hand the value to the script through this ENVIRONMENT variable instead of
-   * `--<flag>`: a secret on the command line is readable in `ps` and
-   * /proc/<pid>/cmdline by every local user for the whole deploy. The script
-   * must read the variable (both setup.sh scripts read `GHCR_TOKEN`).
-   */
-  readonly env?: string;
   /** Boolean flag with no value (e.g. `--email`). */
   readonly boolean?: boolean;
 }
@@ -78,7 +69,6 @@ export interface TargetSpec {
 
 const DOMAIN: InputSpec = { flag: 'domain', key: 'domain', description: 'Fully-qualified domain name (ALB ACM cert + SES DKIM)' };
 const HOSTED_ZONE: InputSpec = { flag: 'hosted-zone-id', key: 'hostedZoneId', description: 'Public Route 53 hosted zone ID authoritative for the domain' };
-const GHCR_TOKEN: InputSpec = { flag: 'ghcr-token', key: 'ghcrToken', description: 'GitHub PAT with read:packages (avoids ghcr.io anonymous rate limits)', secret: true, env: 'GHCR_TOKEN' };
 const REGION: InputSpec = { flag: 'region', key: 'region', description: 'AWS region' };
 const DEPLOY_MODE: InputSpec = { flag: 'deploy-mode', key: 'deployMode', description: 'public (internet-facing ALB) or private (internal, default)' };
 const KEY_PAIR: InputSpec = { flag: 'key-pair', key: 'keyPair', description: 'EC2 key pair in the region (break-glass serial console; routine access is SSM)' };
@@ -167,7 +157,7 @@ export const TARGETS: Readonly<Record<TargetId, TargetSpec>> = {
     entrypoint: 'bin/setup.sh',
     sparsePaths: ['deploy/aws/ec2'],
     required: [KEY_PAIR, DOMAIN, HOSTED_ZONE],
-    optional: [REGION, DEPLOY_MODE, GHCR_TOKEN, INSTANCE_TYPE, STACK_NAME, AUTO_INIT, NO_AUTO_INIT, LEAN, ...EMAIL],
+    optional: [REGION, DEPLOY_MODE, INSTANCE_TYPE, STACK_NAME, AUTO_INIT, NO_AUTO_INIT, LEAN, ...EMAIL],
     postDeploy: './deploy/bin/init-platform.sh ec2  # auto-runs on the instance by default; --no-auto-init to do it manually',
     cost: '~$140-265/mo',
     bestFor: 'Dev / staging',
@@ -182,7 +172,7 @@ export const TARGETS: Readonly<Record<TargetId, TargetSpec>> = {
     entrypoint: 'bin/setup.sh',
     sparsePaths: ['deploy/aws/eks'],
     required: [DOMAIN, HOSTED_ZONE],
-    optional: [REGION, DEPLOY_MODE, GHCR_TOKEN, CLUSTER_NAME, AUTO_INIT, NO_AUTO_INIT, ...EMAIL],
+    optional: [REGION, DEPLOY_MODE, CLUSTER_NAME, AUTO_INIT, NO_AUTO_INIT, ...EMAIL],
     postDeploy: './deploy/bin/init-platform.sh eks  # auto-runs at the end of setup.sh by default; --no-auto-init to do it manually',
     cost: '~$150-400/mo',
     bestFor: 'Production',
@@ -250,13 +240,8 @@ export function sparsePathsFor(target: TargetId, enabledLoadIds: readonly string
 }
 
 export interface AssembleResult {
-  /**
-   * The exact command to run — secrets masked as `***`. When masked, inputs
-   * passed through the environment are shown as a `VAR=***` prefix.
-   */
+  /** The exact command to run. */
   readonly command: string;
-  /** Environment for the script's process: inputs with an `env` (masked as `***` unless `mask: false`). */
-  readonly env: Record<string, string>;
   /** Required inputs that were not supplied. */
   readonly missing: readonly InputSpec[];
 }
@@ -264,16 +249,12 @@ export interface AssembleResult {
 /**
  * Assemble the deploy command for a target from the provided params. Pure and
  * deterministic — no shell, no LLM. Missing required inputs are reported (never
- * guessed). By default secrets are masked (`***`) for DISPLAY; pass `mask: false`
- * to build the real command for EXECUTION — that string must never be logged or
- * shown to the model.
+ * guessed). No input is a secret, so the same string is shown and executed.
  */
 export function assembleCommand(
   target: TargetSpec,
   params: Record<string, unknown>,
-  opts: { mask?: boolean } = {},
 ): AssembleResult {
-  const mask = opts.mask ?? true;
   const provided = (spec: InputSpec): boolean => {
     const v = params[spec.key];
     return v !== undefined && v !== '' && v !== false;
@@ -282,36 +263,23 @@ export function assembleCommand(
   const missing = target.required.filter((spec) => !provided(spec));
 
   const parts: string[] = [`cd ${target.dir} && bash ${target.entrypoint}`];
-  const env: Record<string, string> = {};
   for (const spec of [...target.required, ...target.optional]) {
     if (!provided(spec)) continue;
-    if (spec.env) {
-      const value = String(params[spec.key]);
-      // Not interpolated into a shell, but a token with shell metacharacters is
-      // still a typo or a paste accident — refused the same way, never echoed.
-      assertShellSafe(value, `--${spec.flag}`, { redactValue: spec.secret });
-      env[spec.env] = spec.secret && mask ? '***' : value;
-      continue;
-    }
     if (spec.boolean) {
       parts.push(`--${spec.flag}`);
       continue;
     }
     const raw = String(params[spec.key]);
     // The assembled command is executed via a shell (runScript), so a param
-    // value carrying shell metacharacters would be command injection. Validate
-    // the REAL value even when masking for display — the executed command uses
-    // the unmasked value. Redact secrets so the error never echoes a token.
-    assertShellSafe(raw, `--${spec.flag}`, { redactValue: spec.secret });
+    // value carrying shell metacharacters would be command injection.
+    assertShellSafe(raw, `--${spec.flag}`);
     // assertShellSafe still permits spaces and quotes (e.g. --email-from-name
     // "Pipeline Builder", or O'Brien), which would word-split when emitted bare;
     // quote those so the value reaches the script as a single argument.
-    const value = spec.secret && mask ? '***' : shellQuoteIfNeeded(raw);
-    parts.push(`--${spec.flag} ${value}`);
+    parts.push(`--${spec.flag} ${shellQuoteIfNeeded(raw)}`);
   }
 
-  const shownEnv = mask ? Object.keys(env).map((name) => `${name}=${env[name]} `).join('') : '';
-  return { command: shownEnv + parts.join(' \\\n  '), env, missing };
+  return { command: parts.join(' \\\n  '), missing };
 }
 
 export interface TeardownResult {

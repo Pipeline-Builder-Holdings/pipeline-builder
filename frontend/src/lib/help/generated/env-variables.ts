@@ -1,6 +1,6 @@
 // GENERATED FROM docs/environment-variables.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 69894ea41ecbb9042707f641d0e8b70457ff389b1cb75996b083e9109be56529
+// SOURCE-SHA256: 5b4d4d520fe840de5843c33d202f36944da776bcdf77c435b09187315f4106ef
 // SPDX-License-Identifier: Apache-2.0
 import { FileCode } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -6184,11 +6184,6 @@ export const envVariablesTopic: HelpTopic = {
               "GRAFANA_ADMIN_USER / GRAFANA_ADMIN_PASSWORD",
               "admin / CHANGE_ME",
               "Grafana's initial admin login, delivered as the grafana-secret Secret. Grafana persists the password on first boot, so changing it here later does NOT rotate it — reset it in Grafana"
-            ],
-            [
-              "GHCR_USER / GHCR_TOKEN",
-              "—",
-              "Secret. GitHub PAT with read:packages, used to create the ghcr-secret image-pull Secret and to read image tags. Set GHCR_USER to the GitHub user that owns the token (the example files default it to pipeline-builder-holdings, the image owner). Unset falls back to the GitHub Packages token in the operator's ~/.npmrc, and if neither exists the secret is skipped — pulls then go out anonymous and hit ghcr.io's rate limits"
             ],
             [
               "RUSTFS_ROOT_ACCESS_KEY / RUSTFS_ROOT_SECRET_KEY",

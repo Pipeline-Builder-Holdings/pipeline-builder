@@ -222,7 +222,6 @@ describe('ec2 stack durability + boot secrets', () => {
 
   it('never interpolates a NoEcho parameter into UserData', () => {
     expect(userData.length).toBeGreaterThan(1000);
-    expect(userData).not.toContain('${GhcrToken}');
     expect(userData).not.toContain('${AdminPassword}');
     expect(userData).toContain('secretsmanager get-secret-value');
     expect(template).toContain('Type: AWS::SecretsManager::Secret');

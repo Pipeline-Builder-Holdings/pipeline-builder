@@ -14,12 +14,12 @@
 # propagate failure the portable way, by RETURNING non-zero, so they behave the
 # same whether or not the caller has errexit on.
 #
-#   pb_gen_env_secrets <env_file> [ghcr_user]
+#   pb_gen_env_secrets <env_file>
 #
 # Fills the secret CHANGE_ME placeholders common to EVERY target's .env.example with fresh
 # random values, in an .env the CALLER has already copied from .env.example. The values are
 # written into the file (the caller sources the file afterward); they are NOT exported.
-# Target-specific keys — domain, region, email/SES wiring, deploy-mode/VPC, GHCR_TOKEN — are
+# Target-specific keys — domain, region, email/SES wiring, deploy-mode/VPC — are
 # substituted by the caller, since they diverge across targets.
 #
 # Secrets are base64 with +/= stripped, so they contain no sed-delimiter or regex-special
@@ -480,7 +480,7 @@ pb_check_ai_env() {
 }
 
 pb_gen_env_secrets() {
-  local env_file="$1" ghcr_user="${2:-pipeline-builder-holdings}"
+  local env_file="$1"
   local pg pgapp pgreader mongo me pgadmin registry seckey rustfsroot s3msg s3reg s3loki s3thanos s3plugin rustfssse grafana kiali alerttoken
   local powsecret emailhash auditkey reghttp auditheads
   # No token secret is generated here any more: every token is asymmetrically
@@ -573,7 +573,6 @@ pb_gen_env_secrets() {
     -e "s|^AUDIT_HEAD_EXPORT_S3_SECRET_ACCESS_KEY=CHANGE_ME$|AUDIT_HEAD_EXPORT_S3_SECRET_ACCESS_KEY=${auditheads}|" \
     -e "s|^SUBMISSION_POW_SECRET=CHANGE_ME$|SUBMISSION_POW_SECRET=${powsecret}|" \
     -e "s|^SUBMISSION_EMAIL_HASH_SECRET=CHANGE_ME$|SUBMISSION_EMAIL_HASH_SECRET=${emailhash}|" \
-    -e "s|GHCR_USER=pipeline-builder-holdings|GHCR_USER=${ghcr_user}|" \
     "$env_file"
   rm -f "$env_file.bak"
 

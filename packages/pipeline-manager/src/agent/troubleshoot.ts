@@ -49,9 +49,9 @@ const RULES: ReadonlyArray<{ readonly match: RegExp; readonly issue: KnownIssue 
     match: /toomanyrequests|rate.?limit|HTTP 429|denied: requested access to the resource is denied/i,
     issue: {
       id: 'ghcr-rate-limit',
-      cause: 'ghcr.io anonymous pulls are rate-limited (60/hr) and tripped mid-deploy.',
-      suggestion: 'Pass --ghcr-token <GitHub PAT with read:packages>, then re-run.',
-      retryable: false, // needs a token value the agent does not hold
+      cause: 'ghcr.io rate-limited the anonymous image pulls mid-deploy.',
+      suggestion: 'Wait a few minutes for the limit to reset, then re-run.',
+      retryable: false, // a retry straight away hits the same limit
     },
   },
   {

@@ -7,6 +7,7 @@ import * as path from 'path';
 import * as ts from 'typescript';
 import { Eslint, NodePackageManager, NpmAccess, UpdateSnapshot } from 'projen/lib/javascript';
 import { TextFile } from 'projen';
+import { GithubWorkflow } from 'projen/lib/github';
 import { TypeScriptProject } from 'projen/lib/typescript';
 import { TS_JEST_DEP, TS_NATIVE_DEP } from './projenrc/shared-config';
 import { pnpmWorkspaceYamlOptions, setWorkspacePackages } from './projenrc/pnpm';
@@ -148,6 +149,9 @@ const root = new TypeScriptProject({
   jest: false,
   eslint: false,
   buildWorkflow: false,
+  // projen's pull-request-lint hands the run token to a third-party action; the
+  // token-free replacement is defined below.
+  githubOptions: { pullRequestLint: false },
   release: false,
   sampleCode: false,
   srcdir: 'projenrc',
@@ -164,10 +168,42 @@ const root = new TypeScriptProject({
   ],
 });
 root.addScripts({ 'npm-check': 'npx npm-check-updates' });
-// projen's own pull-request-lint workflow refers to its action by TAG
-// (projen >= 0.105); every workflow here pins actions to a commit SHA
-// (test/deploy-contracts hardening-contract), so pin it: v6.1.4.
-root.github?.actions.set('amannn/action-semantic-pull-request', 'amannn/action-semantic-pull-request@66e72920af32222769c386d81f89656ebcb6d6d5');
+// Conventional-commit PR title check, with no token: the title is already in
+// the event payload, so there is nothing to fetch. Same workflow and job names
+// as projen's version. `pull_request` (not `_target`): it needs no secrets.
+// The title goes through env, never interpolated into the script.
+const prLint = new GithubWorkflow(root.github!, 'pull-request-lint');
+prLint.on({
+  pullRequest: { types: ['labeled', 'opened', 'synchronize', 'reopened', 'ready_for_review', 'edited'] },
+  mergeGroup: {},
+});
+prLint.addJobs({
+  'validate': {
+    name: 'Validate PR title',
+    runsOn: ['ubuntu-latest'],
+    permissions: {},
+    if: "github.event_name == 'pull_request'",
+    env: { TITLE: '${{ github.event.pull_request.title }}' },
+    steps: [{
+      name: 'Title is a conventional commit (feat|fix|chore)',
+      run: [
+        'if [[ "$TITLE" =~ ^(feat|fix|chore)(\\([^\\)]+\\))?!?:\\ [^[:space:]] ]]; then echo "ok: $TITLE"; exit 0; fi',
+        'echo "::error::PR title must look like \'feat: ...\', \'fix(scope): ...\' or \'chore: ...\' (got: $TITLE)"',
+        'exit 1',
+      ].join('\n'),
+    }],
+  },
+  'pull-request-lint': {
+    needs: ['validate'],
+    runsOn: ['ubuntu-latest'],
+    permissions: {},
+    if: 'always()',
+    steps: [{
+      name: 'validate result',
+      run: 'echo ${{ needs.validate.result }}\n[ "${{ needs.validate.result }}" != failure ] && [ "${{ needs.validate.result }}" != cancelled ]',
+    }],
+  },
+});
 
 // Keep the `packageManager` field and `devEngines.packageManager` in lockstep on
 // the pinned workspace pnpm version. projen defaults `packageManager` to its

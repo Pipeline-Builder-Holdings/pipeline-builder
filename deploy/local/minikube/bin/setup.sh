@@ -385,10 +385,9 @@ rm -f "$CLEAN_ENV"
 # by pipeline, plugin and ask-agent only — never app-env.
 pb_platform_model_resources "$ENV_FILE" minikube
 
-# Application secrets + optional GHCR pull secret (shared creators — the same
-# Secret set, keys included, that ec2 and eks create).
+# Application secrets (shared creator — the same Secret set, keys included,
+# that ec2 and eks create).
 pb_create_app_secrets
-pb_create_ghcr_secret
 
 # -- TLS certificates --------------------------------------------------------
 
