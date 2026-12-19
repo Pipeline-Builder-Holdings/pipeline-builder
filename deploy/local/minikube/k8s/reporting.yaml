@@ -87,7 +87,7 @@ spec:
               echo "Dependencies ready"
       containers:
         - name: reporting
-          image: ghcr.io/pipeline-builder-holdings/reporting:6.8.12@sha256:3f0584a579b385643f9b29b1c68426fedc25faf1d474dcd933336a5d935a070b
+          image: ghcr.io/pipeline-builder-holdings/reporting:6.8.12@sha256:a4a9d042ee2571659a6fb1b7f9eea033fd9de6f9350b8eee9566964fa4a87740
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000

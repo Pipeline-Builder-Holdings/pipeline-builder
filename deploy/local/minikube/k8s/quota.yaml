@@ -87,7 +87,7 @@ spec:
               echo "MongoDB ready"
       containers:
         - name: quota
-          image: ghcr.io/pipeline-builder-holdings/quota:6.7.12@sha256:6c6d152ac1abe6c9dd1b77a646ef6dcc7f02f47dc333d469703d05abb9fe40c4
+          image: ghcr.io/pipeline-builder-holdings/quota:6.7.12@sha256:b3f3f64af578dc9e4c0bfcd4efce3196c0faf0ece0e70af1d82265823a1815e6
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000

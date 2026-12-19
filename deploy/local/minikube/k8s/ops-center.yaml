@@ -107,7 +107,7 @@ spec:
           # on the release that first publishes ops-center;
           # test/deploy-contracts/test/version-label-contract.test.ts allows the
           # tag-only form for this image ONLY while it is listed as unpublished.
-          image: ghcr.io/pipeline-builder-holdings/ops-center:0.2.68@sha256:d79be952f9bd22a3b58157246c8aad0e3184c4a6ce5ad8d8c7588d2cabf82302
+          image: ghcr.io/pipeline-builder-holdings/ops-center:0.2.68@sha256:2f906de311ff2a6c2a7b5b8c8ef832418abbef687f64aabdbd824d2c292f008c
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000

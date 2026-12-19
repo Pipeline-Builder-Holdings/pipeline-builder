@@ -186,7 +186,7 @@ spec:
             failureThreshold: 3
       containers:
         - name: plugin
-          image: ghcr.io/pipeline-builder-holdings/plugin:6.9.11@sha256:7473ef7ad87f967e51d46e3b396c3df0b8e69d643b95cb1bfdfb184d1d940741
+          image: ghcr.io/pipeline-builder-holdings/plugin:6.9.11@sha256:433be4f900aa48d478d6763765172c2ad7767df421dd631579cb1f276baa0f07
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000
