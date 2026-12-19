@@ -293,13 +293,16 @@ describe('what it reports about its own traffic', () => {
     upstream.mockResolvedValueOnce(new Response(new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(Uint8Array.from([0, 0, 0, 9]));
-        setTimeout(() => controller.error(new Error('connection reset by Bedrock')), 20);
+        setTimeout(() => controller.error(new Error('connection reset by Bedrock')), 0);
       },
     }), { status: 200, headers: { 'content-type': 'application/vnd.amazon.eventstream' } }));
     const before = await metrics();
     const count = (text: string, cls: string) => Number(new RegExp(`bedrock_proxy_requests_total\\{[^}]*caller="plugin"[^}]*operation="converse-stream"[^}]*status_class="${cls}"[^}]*\\} (\\d+)`).exec(text)?.[1] ?? 0);
-    const res = await call(`/model/${encodeURIComponent(PROFILE)}/converse-stream`, { auth: as('plugin') });
-    await res.arrayBuffer().catch(() => undefined);
+    // The stream breaks at once, so the client may see it as a rejected fetch
+    // (the socket closed before it read the headers) or as a failed body read.
+    // Either way only the proxy's own count matters here.
+    const res = await call(`/model/${encodeURIComponent(PROFILE)}/converse-stream`, { auth: as('plugin') }).catch(() => undefined);
+    await res?.arrayBuffer().catch(() => undefined);
     await new Promise((done) => setTimeout(done, 50));
     const after = await metrics();
     expect(count(after, 'stream_error') - count(before, 'stream_error')).toBe(1);
