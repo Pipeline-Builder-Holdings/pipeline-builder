@@ -7,7 +7,7 @@
     },
     {
       "name": "@stylistic/eslint-plugin",
-      "version": "6.0.1",
+      "version": "6.1.0",
       "type": "build"
     },
     {
@@ -52,7 +52,7 @@
     },
     {
       "name": "@typescript/native",
-      "version": "npm:typescript@7.1.0-beta",
+      "version": "npm:typescript@7.1.2",
       "type": "build"
     },
     {
@@ -95,7 +95,7 @@
     },
     {
       "name": "@aws-sdk/client-s3",
-      "version": "3.1183.0",
+      "version": "3.1194.0",
       "type": "runtime"
     },
     {
@@ -130,7 +130,7 @@
     },
     {
       "name": "bullmq",
-      "version": "6.7.10",
+      "version": "6.7.16",
       "type": "runtime"
     },
     {
@@ -145,7 +145,7 @@
     },
     {
       "name": "ioredis",
-      "version": "6.1.1",
+      "version": "6.2.0",
       "type": "runtime"
     },
     {

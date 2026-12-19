@@ -23,18 +23,18 @@
   },
   "devDependencies": {
     "@jest/globals": "30.5.2",
-    "@stylistic/eslint-plugin": "6.0.1",
+    "@stylistic/eslint-plugin": "6.1.0",
     "@types/compression": "1.8.1",
     "@types/cors": "2.8.19",
     "@types/express": "5.0.6",
-    "@types/express-serve-static-core": "5.1.3",
+    "@types/express-serve-static-core": "5.1.5",
     "@types/hast": "3.0.5",
     "@types/jsonwebtoken": "9.0.10",
     "@types/node": "^26",
     "@types/swagger-ui-express": "4.1.8",
     "@typescript-eslint/eslint-plugin": "^8",
     "@typescript-eslint/parser": "^8",
-    "@typescript/native": "npm:typescript@7.1.0-beta",
+    "@typescript/native": "npm:typescript@7.1.2",
     "eslint": "^9",
     "eslint-import-resolver-typescript": "^4.4.5",
     "eslint-plugin-import": "^2.32.0",
@@ -46,11 +46,11 @@
   },
   "dependencies": {
     "@opentelemetry/api": "1.10.0",
-    "@opentelemetry/auto-instrumentations-node": "0.83.1",
-    "@opentelemetry/exporter-trace-otlp-http": "0.301.2",
-    "@opentelemetry/instrumentation": "0.301.2",
-    "@opentelemetry/resources": "3.1.1",
-    "@opentelemetry/sdk-node": "0.301.2",
+    "@opentelemetry/auto-instrumentations-node": "0.85.0",
+    "@opentelemetry/exporter-trace-otlp-http": "0.303.0",
+    "@opentelemetry/instrumentation": "0.303.0",
+    "@opentelemetry/resources": "3.2.0",
+    "@opentelemetry/sdk-node": "0.303.0",
     "@pipeline-builder/api-core": "workspace:*",
     "@pipeline-builder/pipeline-core": "workspace:*",
     "@pipeline-builder/pipeline-data": "workspace:*",
@@ -58,8 +58,8 @@
     "compression": "1.8.2",
     "cors": "2.8.6",
     "express": "5.3.0",
-    "express-rate-limit": "8.7.5",
-    "helmet": "8.3.0",
+    "express-rate-limit": "8.7.6",
+    "helmet": "9.0.0",
     "rate-limit-redis": "6.0.2",
     "rehype-sanitize": "6.0.0",
     "rehype-stringify": "10.0.1",
@@ -116,7 +116,7 @@
   "devEngines": {
     "packageManager": {
       "name": "pnpm",
-      "version": "12.25.1",
+      "version": "12.30.1",
       "onFail": "ignore"
     }
   },
@@ -132,7 +132,7 @@
   "bugs": {
     "url": "https://github.com/pipeline-builder-holdings/pipeline-builder/issues"
   },
-  "packageManager": "pnpm@12.25.1",
+  "packageManager": "pnpm@12.30.1",
   "jest": {
     "coverageProvider": "v8",
     "testMatch": [

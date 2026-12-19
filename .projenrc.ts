@@ -23,7 +23,7 @@ import { PackageProject } from './projenrc/package';
 // =============================================================================
 
 const branch = 'main';
-const pnpmVersion = '12.25.1';
+const pnpmVersion = '12.30.1';
 const constructsVersion = '10.8.1';
 // The `constructs` range pipeline-core declares as a PEER dep. Kept equal to
 // aws-cdk-lib's own `constructs` peer range so a consumer that satisfies
@@ -44,20 +44,20 @@ const constructsPeerRange = '10.5.0';
 // This is not a stopgap for a lagging tool: it is how TS 7 is consumed until the
 // ecosystem moves to the `unstable` API.
 //
-// The native compiler tracks the 7.1 BETA (`TS_NATIVE_DEP`), pinned exactly. The
+// The native compiler is the 7.1 release (`TS_NATIVE_DEP`), pinned exactly. The
 // compat alias below stays on 6.x: it exists to serve the classic API to ts-jest
 // and typescript-eslint, whose peer ranges cap below 7 — moving it in step with
 // the compiler would defeat the split.
 const typescriptVersion = 'npm:@typescript/typescript6@^6.0.2';
-const cdkVersion = '2.278.0';
+const cdkVersion = '2.279.0';
 // The AWS SDK v3 clients, as ONE constant. These used to be hardcoded at every
 // call site (15 of them), which is why they drifted behind the rest of the
 // toolchain: a bump meant finding every copy.
-const awsSdkVersion = '3.1183.0';
+const awsSdkVersion = '3.1194.0';
 const expressVersion = '5.3.0';
 // @stylistic/eslint-plugin, the current major, for every project with ESLint
 // (projen's Eslint component would otherwise pin ^2).
-const stylisticDep = '@stylistic/eslint-plugin@6.0.1';
+const stylisticDep = '@stylistic/eslint-plugin@6.1.0';
 
 // jest version, applied to every project. There is no `@types/jest` ceiling to
 // work around here: every package is ESM and imports its test globals from
@@ -120,7 +120,7 @@ const pkg = {
 const root = new TypeScriptProject({
   name: 'root',
   defaultReleaseBranch: branch,
-  projenVersion: '0.105.19',
+  projenVersion: '0.105.40',
   // The FLOOR: `engines.node` for every package (`>= 26.14.0`, i.e. any 26.14
   // patch). The whole fleet is on node 26 now — images on `nodeRuntimeVersion`,
   // Lambda on the nodejs26.x preview — so the floor moves with it. It tracks the
@@ -604,7 +604,7 @@ const apiCore = new PackageProject({
   deps: [
     `express@${expressVersion}`,
     'jsonwebtoken@9.0.3', 'winston@3.19.0', 'zod@4.6.7',
-    '@asteasolutions/zod-to-openapi@9.1.0',
+    '@asteasolutions/zod-to-openapi@9.3.0',
     // AWS-KMS KeyProvider  bundled as a regular dep so the
     // KmsKeyProvider class can be imported without operator-side install
     // steps. Lazy-loaded at first use; envs that stick with the
@@ -619,7 +619,7 @@ const apiCore = new PackageProject({
     // (createEnvRedisTokenRevocationStore). Loaded via a guarded dynamic require
     // only when a service configures REDIS_URL/REDIS_SENTINELS, so it stays optional
     // at runtime; declared here so the require resolves in every consumer.
-    'ioredis@6.1.1',
+    'ioredis@6.2.0',
     // @aws-sdk/client-s3: the shared S3/MinIO client behind the `./s3` subpath.
     `@aws-sdk/client-s3@${awsSdkVersion}`,
   ],
@@ -751,7 +751,7 @@ const pipelineData = new PackageProject({
   deps: [`@pipeline-builder/api-core@${pkg.apiCore}`, 'pg@8.23.1', 'drizzle-orm@0.45.4'],
   // PGlite: in-process Postgres (WASM) for the RLS integration suite, which
   // applies the real postgres-init.sql — no Docker needed in CI.
-  devDeps: [typesNode, '@types/pg@8.23.1', 'drizzle-kit@0.31.11', `typescript@${typescriptVersion}`, '@electric-sql/pglite@0.6.1'],
+  devDeps: [typesNode, '@types/pg@8.23.1', 'drizzle-kit@0.31.11', `typescript@${typescriptVersion}`, '@electric-sql/pglite@0.6.3'],
 });
 pipelineData.eslint?.addRules(rules);
 publishToNpm(pipelineData);
@@ -783,7 +783,7 @@ const pipelineCore = new PackageProject({
   // the CLI that only want core.
   deps: [
     `@pipeline-builder/api-core@${pkg.apiCore}`,
-    'axios@1.21.1',
+    'axios@1.22.0',
   ],
   // `aws-cdk-lib` / `constructs` are PEER deps, not regular deps  the standard
   // shape for a published CDK construct library. As regular deps they were a
@@ -802,7 +802,7 @@ const pipelineCore = new PackageProject({
   peerDependencyOptions: { pinnedDevDependency: false },
   devDeps: [
     `constructs@${constructsVersion}`, `aws-cdk-lib@${cdkVersion}`,
-    typesNode, '@types/aws-lambda@8.10.164', '@types/jsonwebtoken@9.0.10',
+    typesNode, '@types/aws-lambda@8.10.165', '@types/jsonwebtoken@9.0.10',
     `@aws-sdk/client-secrets-manager@${awsSdkVersion}`,
   ],
 });
@@ -843,15 +843,15 @@ const apiServer = new PackageProject({
     `@pipeline-builder/pipeline-data@${pkg.pipelineData}`,
     `@pipeline-builder/pipeline-core@${pkg.pipelineCore}`,
     `express@${expressVersion}`,
-    'express-rate-limit@8.7.5', 'helmet@8.3.0', 'cors@2.8.6', 'compression@1.8.2',
+    'express-rate-limit@8.7.6', 'helmet@9.0.0', 'cors@2.8.6', 'compression@1.8.2',
     'uuid@14.0.3', '@prometheus-io/client@0.16.1',
     'swagger-ui-express@5.0.1', 'rate-limit-redis@6.0.2',
-    '@opentelemetry/sdk-node@0.301.2', '@opentelemetry/exporter-trace-otlp-http@0.301.2',
-    '@opentelemetry/resources@3.1.1', '@opentelemetry/auto-instrumentations-node@0.83.1',
+    '@opentelemetry/sdk-node@0.303.0', '@opentelemetry/exporter-trace-otlp-http@0.303.0',
+    '@opentelemetry/resources@3.2.0', '@opentelemetry/auto-instrumentations-node@0.85.0',
     // Direct dep so the ESM loader hook (hook.mjs) is resolvable from the
     // otel-bootstrap preload (it patches `import`ed modules; the CJS
     // require-in-the-middle path doesn't cover ESM services).
-    '@opentelemetry/instrumentation@0.301.2',
+    '@opentelemetry/instrumentation@0.303.0',
     '@opentelemetry/api@1.10.0',
     // Server-side untrusted-markdown renderer (the `./markdown` entry, plugin
     // READMEs / advisories / reviews).
@@ -861,7 +861,7 @@ const apiServer = new PackageProject({
   ],
   devDeps: [
     '@types/hast@3.0.5',
-    '@types/express@5.0.6', '@types/express-serve-static-core@5.1.3',
+    '@types/express@5.0.6', '@types/express-serve-static-core@5.1.5',
     '@types/compression@1.8.1', '@types/cors@2.8.19', 'jsonwebtoken@9.0.3', '@types/jsonwebtoken@9.0.10',
     '@types/swagger-ui-express@4.1.8', typesNode, `typescript@${typescriptVersion}`,
   ],
@@ -889,9 +889,9 @@ const aiCore = new PackageProject({
   outdir: './packages/ai-core',
   deps: [
     `@pipeline-builder/api-core@${pkg.apiCore}`,
-    'ai@7.0.187',
-    '@ai-sdk/anthropic@4.0.113', '@ai-sdk/openai@4.0.127', '@ai-sdk/google@4.0.130',
-    '@ai-sdk/xai@5.0.54', '@ai-sdk/amazon-bedrock@5.0.152',
+    'ai@7.1.15',
+    '@ai-sdk/anthropic@4.0.125', '@ai-sdk/openai@4.0.141', '@ai-sdk/google@4.0.146',
+    '@ai-sdk/xai@5.0.67', '@ai-sdk/amazon-bedrock@5.0.168',
     // The Platform model on Bedrock authenticates with the runtime's IAM role
     // (EKS Pod Identity / IRSA / EC2 instance profile / SSO / profiles): the
     // ai-sdk provider only reads static keys unless it is handed a credential
@@ -900,7 +900,7 @@ const aiCore = new PackageProject({
     // platformBedrockSignedFetch (ask-agent's Bedrock proxy): the AWS SDK's own
     // SigV4 signer and its Node SHA-256 (`@smithy/core/checksum`), at the versions
     // the @aws-sdk ${awsSdkVersion} tree already resolves.
-    '@smithy/signature-v4@5.7.5', '@smithy/core@3.41.1',
+    '@smithy/signature-v4@5.7.6', '@smithy/core@3.43.3',
   ],
   devDeps: [typesNode, `typescript@${typescriptVersion}`],
 });
@@ -920,7 +920,7 @@ const pipelineEvents = new PackageProject({
   outdir: './packages/pipeline-events',
   deps: [],
   devDeps: [
-    typesNode, '@types/aws-lambda@8.10.164',
+    typesNode, '@types/aws-lambda@8.10.165',
     `@aws-sdk/client-secrets-manager@${awsSdkVersion}`,
     // devDep only: the handler dynamic-imports the CodePipeline client at runtime
     // (AWS Lambda provides @aws-sdk v3); pinned to the same version as the other
@@ -1011,8 +1011,8 @@ const manager = new ManagerProject({
     // read once from the runner stack's results bucket and deleted
     // (src/lambda/runner-inspect-connection.ts).
     `@aws-sdk/client-s3@${awsSdkVersion}`,
-    'form-data@4.0.6', 'commander@15.1.0', 'figlet@1.13.0',
-    'axios@1.21.1', 'progress@2.0.3', 'picocolors@1.1.1', 'yaml@2.9.1', 'ora@10.0.0',
+    'form-data@4.0.7', 'commander@15.1.0', 'figlet@1.13.0',
+    'axios@1.22.0', 'progress@2.0.3', 'picocolors@1.1.1', 'yaml@2.9.1', 'ora@10.0.0',
     'zod@4.6.7',
   ],
   // pipeline-events: the tests import its built config (lib/config.js) to pin the
@@ -1088,8 +1088,8 @@ const platform = new FunctionProject({
     // Pulled in for the dashboards CRUD path (Postgres-backed); platform's
     // identity/auth/observability code remains Mongo-backed.
     `@pipeline-builder/pipeline-data@${pkg.pipelineData}`,
-    `express@${expressVersion}`, 'express-rate-limit@8.7.5',
-    'nodemailer@10.6.3', 'zod@4.6.7', `@aws-sdk/client-sesv2@${awsSdkVersion}`,
+    `express@${expressVersion}`, 'express-rate-limit@8.7.6',
+    'nodemailer@10.6.7', 'zod@4.6.7', `@aws-sdk/client-sesv2@${awsSdkVersion}`,
     // ES256 user-token signing with the private key held in KMS
     // (asymmetric ECC_NIST_P256, sign-only) on the AWS targets. Lazily
     // imported — a local-file-signer install never constructs a KMS client.
@@ -1098,13 +1098,13 @@ const platform = new FunctionProject({
     // WebAuthn/passkey ceremonies (registration, assertion, step-up). Dual
     // CJS/ESM, Node >= 20; the browser half is `@simplewebauthn/browser` in the
     // frontend and the two MUST stay on the same major (v14 response shapes).
-    '@simplewebauthn/server@14.1.0',
+    '@simplewebauthn/server@14.2.1',
     // SAML 2.0 sign-in (#4): XML-signature verification of IdP assertions.
     // Node's `crypto` cannot do this — XML-DSig needs canonicalization and
     // reference resolution — so a maintained library is the right call here.
     // CJS, but its named exports resolve cleanly from platform's ESM.
     '@node-saml/node-saml@5.2.0',
-    'mongoose@9.13.1', 'helmet@8.3.0', 'cors@2.8.6',
+    'mongoose@9.13.6', 'helmet@9.0.0', 'cors@2.8.6',
     // `drizzle-orm` only, with no `pg`: platform uses the SCHEMA half
     // (`drizzle-orm/pg-core`) and never builds a Pool or a drizzle instance — every
     // connection comes from pipeline-data, which owns the driver. `ioredis` is gone for
@@ -1114,13 +1114,13 @@ const platform = new FunctionProject({
     'drizzle-orm@0.45.4', 'yaml@2.9.1', '@prometheus-io/client@0.16.1',
   ],
   devDeps: [
-    '@types/express@5.0.6', '@types/express-serve-static-core@5.1.3',
+    '@types/express@5.0.6', '@types/express-serve-static-core@5.1.5',
     '@types/nodemailer@8.0.2', '@types/jsonwebtoken@9.0.10', '@types/cors@2.8.19',
     typesNode, 'copyfiles@2.4.1',
     // Real-Mongo integration test (organization-id-storage.integration.test.ts).
     // The test self-skips unless RUN_MONGO_INTEGRATION=1, so the default suite
     // never spins up mongod; this dep is only exercised on the opt-in path.
-    'mongodb-memory-server@11.4.0',
+    'mongodb-memory-server@12.1.0',
     // SAML test fixtures (#4): the suite SIGNS assertions with a throwaway key
     // generated per run, so the signature/audience/expiry/rotation cases are
     // real XML-DSig verifications rather than mocks — and no test key is checked
@@ -1189,11 +1189,11 @@ const frontend = new FrontEndProject({
     // imports its root, which carries server/CDK-side code.
     `@pipeline-builder/pipeline-core@${pkg.pipelineCore}`,
     'react@19.3.1', 'react-dom@19.3.1',
-    'lucide-react@1.86.0', 'tailwindcss@4.3.5',
+    'lucide-react@1.94.0', 'tailwindcss@4.3.5',
     // Browser half of the WebAuthn/passkey ceremonies (registration, assertion,
     // conditional-UI autofill). Must stay on the same major as platform's
     // `@simplewebauthn/server` — v14 changed the JSON response shapes.
-    '@simplewebauthn/browser@14.0.0',
+    '@simplewebauthn/browser@14.2.0',
     // QR encoding for the TOTP enrolment code (Reed-Solomon + masking is the one
     // part of that screen nobody should hand-roll). Chosen for having NO
     // transitive dependencies and shipping both CJS and ESM builds — `qrcode`,
@@ -1206,7 +1206,7 @@ const frontend = new FrontEndProject({
     // page (next/dynamic) so non-editor traffic doesn't pay the ~120 KB cost.
     // `react-resizable` is a transitive dep of react-grid-layout but must be
     // declared directly so pnpm strict mode lets the editor import its CSS.
-    'react-grid-layout@2.4.0', 'react-resizable@4.0.2',
+    'react-grid-layout@3.1.0', 'react-resizable@5.0.0',
     // Real-user monitoring: LCP, INP, CLS, FCP and TTFB from the browser,
     // reported by src/lib/telemetry/web-vitals.ts to ops-center. Dependency-free
     // (~2 KB gzip) and the reference implementation of the metrics' definitions.
@@ -1217,16 +1217,16 @@ const frontend = new FrontEndProject({
     // tests) runs ai-core's built `chunkMarkdown` so every help section's anchor
     // is the one Ask's citations use. Declared so nx builds ai-core first.
     `@pipeline-builder/ai-core@${pkg.aiCore}`,
-    typesNode, '@types/react@19.3.3', '@types/react-dom@19.3.0',
+    typesNode, '@types/react@19.3.4', '@types/react-dom@19.3.0',
     // No autoprefixer: Tailwind 4's @tailwindcss/postcss does the vendor
     // prefixing itself (postcss.config.mjs loads nothing else).
     '@tailwindcss/postcss@4.3.5',
-    'postcss@8.5.34', TS_JEST_DEP, `typescript@${typescriptVersion}`, TS_NATIVE_DEP,
-    // No @types/react-grid-layout: v2 ships its own types (Layout = readonly LayoutItem[]).
+    'postcss@8.5.35', TS_JEST_DEP, `typescript@${typescriptVersion}`, TS_NATIVE_DEP,
+    // No @types/react-grid-layout: it ships its own types (Layout = readonly LayoutItem[]).
     // RTL stack for component / page render tests.
     '@testing-library/react@16.3.3',
     '@testing-library/jest-dom@8.0.0',
-    '@testing-library/user-event@14.6.14',
+    '@testing-library/user-event@14.6.15',
     // Test globals are imported from `@jest/globals` (self-typed), like every
     // other package — there is no `@types/jest`. Same pin as configureEsmJest.
     '@jest/globals@30.5.2',
@@ -1247,8 +1247,8 @@ const frontend = new FrontEndProject({
     // drives Chrome through puppeteer-core for the sign-in step; the browser
     // is Playwright's Chromium (`chromePath` in lighthouserc.cjs), so there is
     // no second browser download.
-    '@lhci/cli@0.16.1',
-    'puppeteer-core@26.0.0',
+    '@lhci/cli@0.18.0',
+    'puppeteer-core@26.3.0',
   ],
 });
 // Not part of `test`/`build`: it needs a browser (`npx playwright install
@@ -1317,9 +1317,9 @@ frontend.testTask.prependSpawn(typecheckTests);
 // `catalog:build` runs in CI (test.yml → frontend catalog), so a broken story
 // fails the PR. Output goes to storybook-static/ (gitignored, never packed).
 frontend.addDevDeps(
-  'storybook@11.0.1', '@storybook/nextjs-vite@11.0.1',
-  '@storybook/addon-a11y@11.0.1', '@storybook/addon-themes@11.0.1',
-  'vite@8.4.1',
+  'storybook@11.0.7', '@storybook/nextjs-vite@11.0.7',
+  '@storybook/addon-a11y@11.0.7', '@storybook/addon-themes@11.0.7',
+  'vite@8.4.4',
 );
 const typecheckCatalog = frontend.addTask('typecheck:catalog', {
   description: 'Type-check the component catalogue (stories and .storybook config)',
@@ -1373,7 +1373,7 @@ const frontendEslint = new Eslint(frontend, {
 // was pinned here at the time and these two were missed.
 // Tell-tale: an entry in frontend/.projen/deps.json carrying a name and type
 // but NO version, while its neighbours have one.
-frontend.addDeps('next@16.4.6', 'react@19.3.1', 'react-dom@19.3.1');
+frontend.addDeps('next@16.5.3', 'react@19.3.1', 'react-dom@19.3.1');
 frontend.addDevDeps('eslint-plugin-react@7.37.5', 'eslint-plugin-react-hooks@7.1.1', 'eslint-plugin-jsx-a11y@6.10.2');
 frontendEslint.addPlugins('react', 'react-hooks', 'jsx-a11y');
 frontendEslint.addExtends('plugin:react/recommended', 'plugin:react/jsx-runtime', 'plugin:jsx-a11y/recommended');
@@ -1453,7 +1453,7 @@ frontendEslint.eslintTask.env('NODE_OPTIONS', ESLINT_NODE_OPTIONS);
 // the frontend runs — instead of piling up. Entry points are declared in the
 // config (Next pages, proxy, Storybook, e2e, jest, Lighthouse, scripts).
 // Run after eslint so a lint failure still reports first.
-frontend.addDevDeps('knip@6.50.0');
+frontend.addDevDeps('knip@6.56.2');
 const knipTask = frontend.addTask('knip', {
   description: 'Fail on unused files, exports, types and dependencies (config: knip.json)',
   exec: 'knip --no-progress',
@@ -1547,25 +1547,25 @@ const services: Array<{ name: string; deps: string[]; devDeps?: string[] }> = [
     name: 'quota',
     // HTTP middleware (cors/helmet/rate limit) and JWT/logging come from
     // api-server/api-core; a service lists only what its own code imports.
-    deps: ['mongoose@9.13.1', 'zod@4.6.7'],
+    deps: ['mongoose@9.13.6', 'zod@4.6.7'],
     // Real-Mongo integration suites (test/*.integration.test.ts), gated on
     // RUN_MONGO_INTEGRATION exactly like platform's — the default suite never
     // starts mongod. Same pin as platform.
-    devDeps: ['mongodb-memory-server@11.4.0'],
+    devDeps: ['mongodb-memory-server@12.1.0'],
   },
   {
     name: 'billing',
     // Real-Mongo integration suites (partial unique index, grace-period claim);
     // see quota above.
-    devDeps: ['mongodb-memory-server@11.4.0'],
+    devDeps: ['mongodb-memory-server@12.1.0'],
     deps: [
       `@pipeline-builder/pipeline-data@${pkg.pipelineData}`,
-      'mongoose@9.13.1', 'zod@4.6.7',
+      'mongoose@9.13.6', 'zod@4.6.7',
       `@aws-sdk/client-marketplace-metering@${awsSdkVersion}`, `@aws-sdk/client-marketplace-entitlement-service@${awsSdkVersion}`,
       // stripe v22's CJS type entry (`export = StripeConstructor`) doesn't expose
       // the `Stripe.Subscription` namespace to NodeNext+CJS — but billing is ESM,
       // so it resolves stripe's ESM types and uses `Stripe.Subscription` natively.
-      'stripe@23.2.0',
+      'stripe@23.4.0',
     ],
   },
   {
@@ -1581,7 +1581,7 @@ const services: Array<{ name: string; deps: string[]; devDeps?: string[] }> = [
       // `pg` removed: drizzle's schema/query-builder half only — pipeline-data owns the driver.
       'drizzle-orm@0.45.4', 'uuid@14.0.3', 'yaml@2.9.1',
       'adm-zip@0.6.1', 'yauzl@3.4.0', 'multer@2.5.0', `@pipeline-builder/ai-core@${pkg.aiCore}`, 'zod@4.6.7',
-      'bullmq@6.7.10', 'ioredis@6.1.1', `@aws-sdk/client-s3@${awsSdkVersion}`,
+      'bullmq@6.7.16', 'ioredis@6.2.0', `@aws-sdk/client-s3@${awsSdkVersion}`,
     ],
     devDeps: ['jsonwebtoken@9.0.3', '@types/jsonwebtoken@9.0.10', '@types/pg@8.23.1', '@types/yauzl@3.4.0', '@types/multer@2.3.0'],
   },
@@ -1594,7 +1594,7 @@ const services: Array<{ name: string; deps: string[]; devDeps?: string[] }> = [
       `@pipeline-builder/ai-core@${pkg.aiCore}`, 'zod@4.6.7',
       // Runner dispatch: the `runner-dispatch` BullMQ queue on the
       // service's Redis (same pins as the plugin build queue).
-      'bullmq@6.7.10', 'ioredis@6.1.1',
+      'bullmq@6.7.16', 'ioredis@6.2.0',
     ],
     devDeps: ['@types/pg@8.23.1'],
   },
@@ -1612,7 +1612,7 @@ const services: Array<{ name: string; deps: string[]; devDeps?: string[] }> = [
     // It lives here rather than in billing because this is where the text lives —
     // ticket bodies are the most PII-dense material in the product, and only a
     // boolean plus a confidence ever crosses the service boundary.
-    deps: [`@pipeline-builder/pipeline-data@${pkg.pipelineData}`, 'drizzle-orm@0.45.4', 'multer@2.5.0', `@aws-sdk/client-s3@${awsSdkVersion}`, 'jimp@2.2.2', `@pipeline-builder/ai-core@${pkg.aiCore}`, 'zod@4.6.7'],
+    deps: [`@pipeline-builder/pipeline-data@${pkg.pipelineData}`, 'drizzle-orm@0.45.4', 'multer@2.5.0', `@aws-sdk/client-s3@${awsSdkVersion}`, 'jimp@2.3.1', `@pipeline-builder/ai-core@${pkg.aiCore}`, 'zod@4.6.7'],
     devDeps: ['@types/pg@8.23.1', '@types/multer@2.3.0'],
   },
   {
@@ -1635,7 +1635,7 @@ const services: Array<{ name: string; deps: string[]; devDeps?: string[] }> = [
       // pointed at it
       // (REPORT_PDF_CHROMIUM_PATH). Imported lazily, so a reporting process that never
       // renders a PDF never loads it (services/report-pdf.ts).
-      'puppeteer-core@26.0.0',
+      'puppeteer-core@26.3.0',
     ],
   },
   {
@@ -1679,7 +1679,7 @@ const services: Array<{ name: string; deps: string[]; devDeps?: string[] }> = [
     // against platform JWTs, the build service account, or platform user
     // creds; signs outgoing registry tokens with RS256.
     name: 'image-registry',
-    deps: ['jsonwebtoken@9.0.3', 'zod@4.6.7', 'axios@1.21.1'],
+    deps: ['jsonwebtoken@9.0.3', 'zod@4.6.7', 'axios@1.22.0'],
     devDeps: ['@types/jsonwebtoken@9.0.10'],
   },
 ];

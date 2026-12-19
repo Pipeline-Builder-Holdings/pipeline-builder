@@ -7,7 +7,7 @@
     },
     {
       "name": "@stylistic/eslint-plugin",
-      "version": "6.0.1",
+      "version": "6.1.0",
       "type": "build"
     },
     {
@@ -27,7 +27,7 @@
     },
     {
       "name": "@typescript/native",
-      "version": "npm:typescript@7.1.0-beta",
+      "version": "npm:typescript@7.1.2",
       "type": "build"
     },
     {
@@ -65,32 +65,32 @@
     },
     {
       "name": "@ai-sdk/amazon-bedrock",
-      "version": "5.0.152",
+      "version": "5.0.168",
       "type": "runtime"
     },
     {
       "name": "@ai-sdk/anthropic",
-      "version": "4.0.113",
+      "version": "4.0.125",
       "type": "runtime"
     },
     {
       "name": "@ai-sdk/google",
-      "version": "4.0.130",
+      "version": "4.0.146",
       "type": "runtime"
     },
     {
       "name": "@ai-sdk/openai",
-      "version": "4.0.127",
+      "version": "4.0.141",
       "type": "runtime"
     },
     {
       "name": "@ai-sdk/xai",
-      "version": "5.0.54",
+      "version": "5.0.67",
       "type": "runtime"
     },
     {
       "name": "@aws-sdk/credential-providers",
-      "version": "3.1183.0",
+      "version": "3.1194.0",
       "type": "runtime"
     },
     {
@@ -100,17 +100,17 @@
     },
     {
       "name": "@smithy/core",
-      "version": "3.41.1",
+      "version": "3.43.3",
       "type": "runtime"
     },
     {
       "name": "@smithy/signature-v4",
-      "version": "5.7.5",
+      "version": "5.7.6",
       "type": "runtime"
     },
     {
       "name": "ai",
-      "version": "7.0.187",
+      "version": "7.1.15",
       "type": "runtime"
     }
   ],

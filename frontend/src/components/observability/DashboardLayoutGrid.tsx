@@ -18,7 +18,7 @@
  */
 
 import { useMemo } from 'react';
-// react-grid-layout v2 composable API: grid sizing lives in `gridConfig`, and
+// react-grid-layout composable API (v2+): grid sizing lives in `gridConfig`, and
 // drag/resize behaviour in `dragConfig`/`resizeConfig`. `Layout` is `readonly LayoutItem[]`; vertical compaction is the default.
 import GridLayout from 'react-grid-layout';
 import type { Layout } from 'react-grid-layout';

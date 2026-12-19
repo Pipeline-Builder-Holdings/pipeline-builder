@@ -39,10 +39,9 @@ import type { Tasks } from 'projen';
  * typechecks, installs, and is invisible until the two versions behave
  * differently.
  */
-// Pinned EXACTLY, not with a caret: this is a prerelease tag, and `^7.1.0-beta`
-// would float onto whatever the next beta publishes — a compiler change arriving
+// Pinned EXACTLY, not with a caret: a caret would let a compiler change arrive
 // unannounced in a `pnpm install`. Bump it deliberately.
-export const TS_NATIVE_DEP = '@typescript/native@npm:typescript@7.1.0-beta';
+export const TS_NATIVE_DEP = '@typescript/native@npm:typescript@7.1.2';
 /** ts-jest, pinned to the newest 29.4.x: 30.x does not exist and 29.x caps TS below 7. */
 export const TS_JEST_DEP = 'ts-jest@29.4.15';
 
