@@ -63,7 +63,7 @@ const STATUS_NOTE: Record<Exclude<SourceConnectionDto['status'], 'AVAILABLE'>, s
   ERROR: 'in error',
 };
 
-export interface SourceConnectionPickerProps {
+interface SourceConnectionPickerProps {
   /** The repository's URL ('' or unparseable: nothing to match connections against — the paste field). */
   gitUrl: string;
   /** A stored pipeline (the edit page): its own endpoint, defaulting to the runner it last deployed through. */

@@ -237,6 +237,28 @@ export interface AskProposalCommitRoute {
 }
 
 /**
+ * The per-org records a setting can live in: the service that owns each, the
+ * route that writes it (called by the BROWSER with the user's session) and the
+ * permission that route requires of the caller.
+ */
+const ORG_SETTING_SURFACES = {
+  reporting: {
+    service: 'reporting',
+    writes: { api: { method: 'PUT', path: '/reports/settings/incidents' }, permission: 'org_settings:write' },
+  },
+  complianceNotifications: {
+    service: 'compliance',
+    writes: { api: { method: 'PUT', path: '/compliance/notification-preferences' }, permission: 'compliance:write' },
+  },
+  pluginSecurityNotifications: {
+    service: 'plugin',
+    writes: { api: { method: 'PUT', path: '/plugins/security-notifications' }, permission: 'org_settings:write' },
+  },
+} as const satisfies Record<string, { service: AskProposalService; writes: Pick<OrgSettingSpec, 'api' | 'permission'> }>;
+/** Which per-org record (and therefore which API) a field belongs to. */
+export type OrgSettingSurface = keyof typeof ORG_SETTING_SURFACES;
+
+/**
  * Every route each proposal kind commits through: the ONE list behind ask-agent's
  * commit targets, the signed proposal token's routes and the `proposable`
  * verifier. A route that mounts `proposable` is in this table and every row here
@@ -253,11 +275,7 @@ export const ASK_PROPOSAL_COMMIT_ROUTES: Readonly<Record<AskProposalKind, readon
   'pipeline-edit': [{ service: 'pipeline', method: 'PUT', route: '/pipelines/:id', entityParam: 'id' }],
   'plugin-edit': [{ service: 'plugin', method: 'PUT', route: '/plugins/:id', entityParam: 'id' }],
   'template-edit': [{ service: 'pipeline', method: 'PUT', route: '/pipeline-templates/:id', entityParam: 'id' }],
-  'org-settings-edit': [
-    { service: 'reporting', method: 'PUT', route: '/reports/settings/incidents' },
-    { service: 'compliance', method: 'PUT', route: '/compliance/notification-preferences' },
-    { service: 'plugin', method: 'PUT', route: '/plugins/security-notifications' },
-  ],
+  'org-settings-edit': Object.values(ORG_SETTING_SURFACES).map(({ service, writes }) => ({ service, method: writes.api.method, route: writes.api.path })),
   'install-change-request': [
     { service: 'plugin', method: 'POST', route: '/plugins/installs/:id/change-requests', entityParam: 'id' },
     { service: 'plugin', method: 'PATCH', route: '/plugins/installs/:id', entityParam: 'id' },
@@ -284,12 +302,6 @@ export function isAskProposalKind(kind: unknown): kind is AskProposalKind {
 }
 
 export type OrgSettingValue = string | number | boolean;
-
-/** Which per-org record (and therefore which API) a field belongs to. */
-export type OrgSettingSurface =
-  | 'reporting'
-  | 'complianceNotifications'
-  | 'pluginSecurityNotifications';
 
 /**
  * Every proposable setting, as `<surface>.<field>`. Writing the union out by
@@ -340,8 +352,7 @@ export const ORG_SETTING_PROPOSAL_ALLOWLIST: readonly OrgSettingSpec[] = [
     surface: 'reporting',
     field: 'incidentWindowHours',
     shape: { kind: 'integer', min: 1, max: 720 },
-    api: { method: 'PUT', path: '/reports/settings/incidents' },
-    permission: 'org_settings:write',
+    ...ORG_SETTING_SURFACES.reporting.writes,
     label: 'Incident correlation window (hours)',
     why:
       'Analytics tuning only: it decides how long after a deploy an incident is '
@@ -356,8 +367,7 @@ export const ORG_SETTING_PROPOSAL_ALLOWLIST: readonly OrgSettingSpec[] = [
     surface: 'complianceNotifications',
     field: 'notifyOnBlock',
     shape: { kind: 'boolean' },
-    api: { method: 'PUT', path: '/compliance/notification-preferences' },
-    permission: 'compliance:write',
+    ...ORG_SETTING_SURFACES.complianceNotifications.writes,
     label: 'Notify when compliance blocks an action',
     why:
       'A delivery preference, not an enforcement control: the block happens either '
@@ -369,8 +379,7 @@ export const ORG_SETTING_PROPOSAL_ALLOWLIST: readonly OrgSettingSpec[] = [
     surface: 'complianceNotifications',
     field: 'notifyOnWarning',
     shape: { kind: 'boolean' },
-    api: { method: 'PUT', path: '/compliance/notification-preferences' },
-    permission: 'compliance:write',
+    ...ORG_SETTING_SURFACES.complianceNotifications.writes,
     label: 'Notify on compliance warnings',
     why: 'As notifyOnBlock — which non-blocking findings are announced, not what is enforced.',
   },
@@ -379,8 +388,7 @@ export const ORG_SETTING_PROPOSAL_ALLOWLIST: readonly OrgSettingSpec[] = [
     surface: 'complianceNotifications',
     field: 'emailEnabled',
     shape: { kind: 'boolean' },
-    api: { method: 'PUT', path: '/compliance/notification-preferences' },
-    permission: 'compliance:write',
+    ...ORG_SETTING_SURFACES.complianceNotifications.writes,
     label: 'Send compliance notices by email',
     why:
       'Chooses whether the existing notices go out by email. It does not name a '
@@ -392,8 +400,7 @@ export const ORG_SETTING_PROPOSAL_ALLOWLIST: readonly OrgSettingSpec[] = [
     surface: 'complianceNotifications',
     field: 'digestMode',
     shape: { kind: 'enum', values: PLUGIN_SECURITY_DIGEST_MODES },
-    api: { method: 'PUT', path: '/compliance/notification-preferences' },
-    permission: 'compliance:write',
+    ...ORG_SETTING_SURFACES.complianceNotifications.writes,
     label: 'Compliance notice cadence',
     why: 'Cadence of an existing notice to existing recipients. Closed enum, so the diff is one word.',
   },
@@ -402,8 +409,7 @@ export const ORG_SETTING_PROPOSAL_ALLOWLIST: readonly OrgSettingSpec[] = [
     surface: 'pluginSecurityNotifications',
     field: 'notifyRescan',
     shape: { kind: 'boolean' },
-    api: { method: 'PUT', path: '/plugins/security-notifications' },
-    permission: 'org_settings:write',
+    ...ORG_SETTING_SURFACES.pluginSecurityNotifications.writes,
     label: 'Notify on nightly rescan findings',
     why:
       'Governs the N31 rescan notice only. The scan GATES are untouched: a build that '
@@ -416,8 +422,7 @@ export const ORG_SETTING_PROPOSAL_ALLOWLIST: readonly OrgSettingSpec[] = [
     surface: 'pluginSecurityNotifications',
     field: 'digestMode',
     shape: { kind: 'enum', values: PLUGIN_SECURITY_DIGEST_MODES },
-    api: { method: 'PUT', path: '/plugins/security-notifications' },
-    permission: 'org_settings:write',
+    ...ORG_SETTING_SURFACES.pluginSecurityNotifications.writes,
     label: 'Plugin security notice cadence',
     why:
       'Cadence of the rescan notice. N30 ("version blocked") is always immediate and '
@@ -464,11 +469,6 @@ const BY_KEY: ReadonlyMap<string, OrgSettingSpec> =
 /** Every proposable key — the enum a propose tool's input schema is built from. */
 export const ORG_SETTING_PROPOSAL_KEYS: readonly OrgSettingKey[] =
   ORG_SETTING_PROPOSAL_ALLOWLIST.map((spec) => spec.key);
-
-/** Is `key` on the allowlist? */
-export function isProposableOrgSetting(key: string): key is OrgSettingKey {
-  return BY_KEY.has(key);
-}
 
 /** The spec for `key`, or undefined when it is not proposable. */
 export function orgSettingSpec(key: string): OrgSettingSpec | undefined {

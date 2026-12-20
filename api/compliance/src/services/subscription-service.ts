@@ -4,7 +4,7 @@
 import { SYSTEM_ACTOR_ID, COMPLIANCE_CONTENT_SETS, createLogger, ForbiddenError, isSystemOrgId, NotFoundError, ValidationError, logFields } from '@pipeline-builder/api-core';
 import { schema, withTenantTx, drizzleCount, runWithTenantContext } from '@pipeline-builder/pipeline-data';
 import type { CrudTx, RuleScope } from '@pipeline-builder/pipeline-data';
-import { eq, and, isNull, inArray, ne, sql } from 'drizzle-orm';
+import { asc, eq, and, isNotNull, isNull, inArray, ne, sql, type SQL } from 'drizzle-orm';
 import { complianceRuleService } from './compliance-rule-service.js';
 import { entitlementWatermarkStore } from './entitlement-watermark-store.js';
 import { hasSetTag, setNamesFromTags, setTagFor } from '../helpers/content-set-tags.js';
@@ -64,6 +64,20 @@ async function invalidateRulesFor(orgId: string): Promise<void> {
   }
 }
 
+/** The system org's own rules apply to it directly, so it holds no subscriptions. */
+function assertTenantOrg(orgId: string): void {
+  if (isSystemOrgId(orgId)) throw new SystemOrgSubscriptionError();
+}
+
+/** The org's live (not unsubscribed) subscription to a rule. */
+function liveSubscription(orgId: string, ruleId: string): SQL | undefined {
+  return and(
+    eq(schema.complianceRuleSubscription.orgId, orgId),
+    eq(schema.complianceRuleSubscription.ruleId, ruleId),
+    isNull(schema.complianceRuleSubscription.unsubscribedAt),
+  );
+}
+
 export type ComplianceRuleSubscription = typeof schema.complianceRuleSubscription.$inferSelect;
 
 /**
@@ -75,12 +89,11 @@ export class ComplianceRuleSubscriptionService {
   /**
    * Subscribe an org to a published rule.
    * Subscriptions start as inactive — the org must explicitly activate to enforce.
+   * One that is already live is returned as it stands, active or not.
    * Uses upsert (onConflictDoUpdate) to handle race conditions atomically.
    */
   async subscribe(orgId: string, ruleId: string, userId: string): Promise<ComplianceRuleSubscription> {
-    if (isSystemOrgId(orgId)) {
-      throw new SystemOrgSubscriptionError();
-    }
+    assertTenantOrg(orgId);
 
     const sub = await withTenantTx(async (tx) => {
       // Verify rule exists, is published, and not soft-deleted
@@ -98,7 +111,7 @@ export class ComplianceRuleSubscriptionService {
       if (!rule) throw new SubscriptionRuleNotFoundError();
       if (rule.scope !== 'published') throw new RuleNotPublishedError();
 
-      // Atomic upsert: insert (inactive) or re-subscribe on conflict
+      // Atomic upsert: insert (inactive) or re-subscribe after an unsubscribe.
       const [result] = await tx
         .insert(schema.complianceRuleSubscription)
         .values({ orgId, ruleId, subscribedBy: userId, isActive: false })
@@ -111,8 +124,19 @@ export class ComplianceRuleSubscriptionService {
             unsubscribedAt: null,
             unsubscribedBy: null,
           },
+          setWhere: isNotNull(schema.complianceRuleSubscription.unsubscribedAt),
         })
         .returning();
+      if (!result) {
+        // Already subscribed: switching an enforced rule off takes
+        // `compliance:write` (setActive), which a subscriber need not hold.
+        const [existing] = await tx
+          .select()
+          .from(schema.complianceRuleSubscription)
+          .where(liveSubscription(orgId, ruleId));
+        if (!existing) throw new SubscriptionNotFoundError();
+        return existing;
+      }
 
       logger.info('Org subscribed to published rule (inactive)', { orgId, ruleId, userId });
       return result;
@@ -126,19 +150,13 @@ export class ComplianceRuleSubscriptionService {
    * Only active subscriptions are enforced during validation.
    */
   async setActive(orgId: string, ruleId: string, isActive: boolean, userId: string): Promise<ComplianceRuleSubscription> {
-    if (isSystemOrgId(orgId)) {
-      throw new SystemOrgSubscriptionError();
-    }
+    assertTenantOrg(orgId);
 
     const updated = await withTenantTx(async (tx) => {
       const [existing] = await tx
         .select()
         .from(schema.complianceRuleSubscription)
-        .where(and(
-          eq(schema.complianceRuleSubscription.orgId, orgId),
-          eq(schema.complianceRuleSubscription.ruleId, ruleId),
-          isNull(schema.complianceRuleSubscription.unsubscribedAt),
-        ));
+        .where(liveSubscription(orgId, ruleId));
 
       if (!existing) throw new SubscriptionNotFoundError();
 
@@ -159,19 +177,13 @@ export class ComplianceRuleSubscriptionService {
    * Unsubscribe an org from a published rule (soft delete).
    */
   async unsubscribe(orgId: string, ruleId: string, userId: string): Promise<void> {
-    if (isSystemOrgId(orgId)) {
-      throw new SystemOrgSubscriptionError();
-    }
+    assertTenantOrg(orgId);
 
     await withTenantTx(async (tx) => {
       const [existing] = await tx
         .select({ id: schema.complianceRuleSubscription.id })
         .from(schema.complianceRuleSubscription)
-        .where(and(
-          eq(schema.complianceRuleSubscription.orgId, orgId),
-          eq(schema.complianceRuleSubscription.ruleId, ruleId),
-          isNull(schema.complianceRuleSubscription.unsubscribedAt),
-        ));
+        .where(liveSubscription(orgId, ruleId));
 
       if (!existing) throw new SubscriptionNotFoundError();
 
@@ -212,6 +224,9 @@ export class ComplianceRuleSubscriptionService {
         .from(schema.complianceRuleSubscription)
         .innerJoin(schema.complianceRule, eq(schema.complianceRuleSubscription.ruleId, schema.complianceRule.id))
         .where(whereClause)
+        // A total order: without it a row updated between two page reads could
+        // show on both pages or on neither.
+        .orderBy(asc(schema.complianceRuleSubscription.subscribedAt), asc(schema.complianceRuleSubscription.id))
         .limit(limit)
         .offset(offset);
 
@@ -297,9 +312,7 @@ export class ComplianceRuleSubscriptionService {
    * iterate the returned ids so events are emitted only for rules that changed.
    */
   async bulkSetActive(orgId: string, ruleIds: string[], isActive: boolean, inTx?: CrudTx): Promise<string[]> {
-    if (isSystemOrgId(orgId)) {
-      throw new SystemOrgSubscriptionError();
-    }
+    assertTenantOrg(orgId);
 
     // Single batch update instead of N individual queries. With `inTx` the caller
     // owns the transaction AND the post-commit cache invalidation.
@@ -325,20 +338,14 @@ export class ComplianceRuleSubscriptionService {
 
   /** Pin a subscription to a specific rule version snapshot. */
   async pinVersion(orgId: string, ruleId: string, userId: string): Promise<ComplianceRuleSubscription> {
-    if (isSystemOrgId(orgId)) {
-      throw new SystemOrgSubscriptionError();
-    }
+    assertTenantOrg(orgId);
 
     const updated = await withTenantTx(async (tx) => {
       // Fetch the subscription
       const [sub] = await tx
         .select()
         .from(schema.complianceRuleSubscription)
-        .where(and(
-          eq(schema.complianceRuleSubscription.orgId, orgId),
-          eq(schema.complianceRuleSubscription.ruleId, ruleId),
-          isNull(schema.complianceRuleSubscription.unsubscribedAt),
-        ));
+        .where(liveSubscription(orgId, ruleId));
       if (!sub) throw new SubscriptionNotFoundError();
 
       // Fetch current rule state as snapshot
@@ -372,18 +379,12 @@ export class ComplianceRuleSubscriptionService {
 
   /** Unpin a subscription (use latest rule version). */
   async unpinVersion(orgId: string, ruleId: string): Promise<ComplianceRuleSubscription> {
-    if (isSystemOrgId(orgId)) {
-      throw new SystemOrgSubscriptionError();
-    }
+    assertTenantOrg(orgId);
 
     const [updated] = await withTenantTx(async (tx) => tx
       .update(schema.complianceRuleSubscription)
       .set({ pinnedVersion: null })
-      .where(and(
-        eq(schema.complianceRuleSubscription.orgId, orgId),
-        eq(schema.complianceRuleSubscription.ruleId, ruleId),
-        isNull(schema.complianceRuleSubscription.unsubscribedAt),
-      ))
+      .where(liveSubscription(orgId, ruleId))
       .returning());
 
     if (!updated) throw new SubscriptionNotFoundError();
@@ -446,7 +447,7 @@ export class ComplianceRuleSubscriptionService {
    * `subscribe` would, and the rules cache is invalidated once for the batch.
    */
   async bulkSubscribeActive(orgId: string, ruleIds: string[], userId: string, inTx?: CrudTx): Promise<void> {
-    if (isSystemOrgId(orgId)) throw new SystemOrgSubscriptionError();
+    assertTenantOrg(orgId);
     if (ruleIds.length === 0) return;
 
     const now = new Date();

@@ -69,6 +69,30 @@ export function stepMetadataKey(namespace: MetadataNamespace, prop: string): str
   return `${CDK_METADATA_PREFIX}${namespace}:${prop}`.toLowerCase();
 }
 
+/** One metadata key whose object value sets a step's env variables. */
+export interface StepEnvDoor {
+  /** The construct that reads it: a ShellStep reads only `shell` doors, a CodeBuildStep only `codebuild` ones. */
+  readonly kind: 'shell' | 'codebuild';
+  readonly key: string;
+  /** The member of the value holding the variables; absent: the value is the map itself. */
+  readonly member?: 'environmentVariables';
+  /** `project`: the CodeBuild project's env (under Secrets Manager variables); `action`: the action env (over everything but the build's own). */
+  readonly level: 'project' | 'action';
+}
+
+/**
+ * Every metadata door that sets a step's env, in the order the builder applies
+ * them. THE list: the build (step-plan `metadataEnvDoors`) and the scan
+ * threshold floors (plugin-contract `stepEnvAssignments`) both read it, so a
+ * door can't set a value the floors never see.
+ */
+export const STEP_ENV_DOORS: readonly StepEnvDoor[] = [
+  { kind: 'codebuild', key: stepMetadataKey(NAMESPACE.CODE_BUILD_STEP, 'buildEnvironment'), member: 'environmentVariables', level: 'project' },
+  { kind: 'codebuild', key: stepMetadataKey(NAMESPACE.BUILD_ENVIRONMENT, 'environmentVariables'), level: 'project' },
+  { kind: 'codebuild', key: stepMetadataKey(NAMESPACE.CODE_BUILD_STEP, 'env'), level: 'action' },
+  { kind: 'shell', key: stepMetadataKey(NAMESPACE.SHELL_STEP, 'env'), level: 'action' },
+];
+
 /** A metadata value that may be a JSON object or a JSON string of one; undefined when absent. */
 export function metadataObject(raw: unknown, key: string, stepId: string): Record<string, unknown> | undefined {
   if (raw === undefined || raw === null || raw === '') return undefined;

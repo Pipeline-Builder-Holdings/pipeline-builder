@@ -15,6 +15,7 @@ import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import { ConcurrencyConflictAlert } from '@/components/ui/ConcurrencyConflictAlert';
 import { SuccessAlert } from '@/components/ui/SuccessAlert';
 import api from '@/lib/api';
+import { formatError } from '@/lib/constants';
 import { expectedUpdatedAtOf, isConcurrencyConflict } from '@/lib/api/concurrency';
 import type { PipelineTemplate, TemplateVisibility } from '@/types';
 import { VisibilitySelect, visibilityHint } from '@/components/ui/VisibilitySelect';
@@ -34,7 +35,7 @@ function ownFieldsKey(f: { name: string; category: string; visibility: TemplateV
 
 /** Props for {@link EditTemplateModal}. */
 interface EditTemplateModalProps {
-  /** The template record to edit (may be partial; full data is fetched on mount). */
+  /** The row to edit; the full record is fetched by id on mount. */
   template: PipelineTemplate;
   /** `templates:publish` — required to change access to/from PUBLIC. */
   canPublish: boolean;
@@ -72,6 +73,9 @@ export default function EditTemplateModal({ template, canPublish, onClose, onSav
   const { run: saveAsync, pending: loading, reset: clearError } = saveM;
   const error = conflict ? null : saveM.error;
   const [success, setSuccess] = useState<string | null>(null);
+  // The `updatedAt` a save left behind: a second save before the modal closes
+  // is based on THIS version, not the loaded one (which would be a conflict with itself).
+  const [savedUpdatedAt, setSavedUpdatedAt] = useState<string | undefined>(undefined);
 
   const formRef = useRef<FormBuilderTabRef>(null);
   const { currentStep, setCurrentStep, next: handleNext, prev: handlePrevious, reset: resetWizard, scrollRef, preview } = useBuilderWizard(formRef);
@@ -85,14 +89,18 @@ export default function EditTemplateModal({ template, canPublish, onClose, onSav
 
   const autoClose = useAutoCloseTimer();
 
-  // Fetch full template data by ID to ensure props/inputs are populated.
+  // Fetch full template data by ID to ensure props/inputs are populated. No
+  // list-row fallback: editing a row after a failed read would save stale or
+  // missing props over the template's real ones.
   // useEntityFetch only re-fetches when `id` changes, so stale re-mounts during
   // the 1.5s success-close window won't overwrite user edits.
   const fetchTemplate = useCallback(async (id: string): Promise<PipelineTemplate> => {
     const response = await api.getPipelineTemplate(id);
-    return response.data?.template ?? template;
-  }, [template]);
-  const { entity: fullTemplate, fetching, reload } = useEntityFetch<PipelineTemplate>(template.id, fetchTemplate, template);
+    if (!response.data?.template) throw new Error(response.message || 'Failed to load template');
+    return response.data.template;
+  }, []);
+  const { entity: t, fetching, error: fetchError, reload } = useEntityFetch<PipelineTemplate>(template.id, fetchTemplate);
+  const loadingRecord = fetching || !t;
 
   // Reset wizard/preview state when the fetched template changes (parent may keep
   // us mounted within the close window).
@@ -103,17 +111,15 @@ export default function EditTemplateModal({ template, canPublish, onClose, onSav
 
   // Seed editable fields from the fetched (full) record.
   useEffect(() => {
-    if (!fullTemplate) return;
-    setName(fullTemplate.name);
-    setCategory(fullTemplate.category);
-    setVisibility(fullTemplate.visibility ?? 'private');
-    const seededInputs = toEditableInputs(fullTemplate.inputs);
+    if (!t) return;
+    setSavedUpdatedAt(undefined);
+    setName(t.name);
+    setCategory(t.category);
+    setVisibility(t.visibility ?? 'private');
+    const seededInputs = toEditableInputs(t.inputs);
     setInputs(seededInputs);
-    setOwnBaseline(ownFieldsKey({ name: fullTemplate.name, category: fullTemplate.category, visibility: fullTemplate.visibility ?? 'private', inputs: seededInputs }));
-  }, [fullTemplate]);
-
-  // Resolved template data (fetched by ID, or fallback to list data).
-  const t = fullTemplate ?? template;
+    setOwnBaseline(ownFieldsKey({ name: t.name, category: t.category, visibility: t.visibility ?? 'private', inputs: seededInputs }));
+  }, [t]);
 
   // Re-read the record after a concurrency conflict; the builder remounts on the
   // new `updatedAt` (below) and the seed effect resets the template fields.
@@ -155,8 +161,8 @@ export default function EditTemplateModal({ template, canPublish, onClose, onSav
     if (!parsedProps) return;
 
     // Get description/keywords from form state.
-    const desc = formRef.current?.getDescription() ?? t.description ?? '';
-    const kw = formRef.current?.getKeywords() ?? t.keywords?.join(', ') ?? '';
+    const desc = formRef.current?.getDescription() ?? t?.description ?? '';
+    const kw = formRef.current?.getKeywords() ?? t?.keywords?.join(', ') ?? '';
 
     const response = await saveAsync({
       name: name.trim(),
@@ -167,7 +173,7 @@ export default function EditTemplateModal({ template, canPublish, onClose, onSav
       props: parsedProps,
       inputs: toTemplateInputs(inputs),
       // The version this edit was based on: a concurrent edit is a 412, not an overwrite.
-      expectedUpdatedAt: expectedUpdatedAtOf(t),
+      expectedUpdatedAt: savedUpdatedAt ?? expectedUpdatedAtOf(t),
     });
 
     if (response?.success) {
@@ -175,6 +181,7 @@ export default function EditTemplateModal({ template, canPublish, onClose, onSav
       formRef.current?.markPristine();
       setOwnBaseline(ownFieldsKey({ name, category, visibility, inputs }));
       setSuccess('Template updated successfully!');
+      setSavedUpdatedAt(expectedUpdatedAtOf(response.data?.template));
       onSaved();
       autoClose.schedule(onClose, 1500);
     }
@@ -230,7 +237,7 @@ export default function EditTemplateModal({ template, canPublish, onClose, onSav
       <Button
         variant="secondary"
         onClick={handlePreview}
-        disabled={loading || fetching}
+        disabled={loading || loadingRecord}
       >
         {preview.open ? 'Refresh JSON' : 'Edit JSON'}
       </Button>
@@ -241,19 +248,19 @@ export default function EditTemplateModal({ template, canPublish, onClose, onSav
         </Button>
 
         {currentStep > 0 && (
-          <Button variant="secondary" onClick={handlePrevious} disabled={loading || fetching}>
+          <Button variant="secondary" onClick={handlePrevious} disabled={loading || loadingRecord}>
             <ChevronLeft className="w-4 h-4 mr-1" />
             Previous
           </Button>
         )}
 
         {!isLastStep ? (
-          <Button onClick={handleNext} disabled={loading || fetching}>
+          <Button onClick={handleNext} disabled={loading || loadingRecord}>
             Next
             <ChevronRight className="w-4 h-4 ml-1" />
           </Button>
         ) : (
-          <Button onClick={handleSave} disabled={loading || fetching}>
+          <Button onClick={handleSave} disabled={loading || loadingRecord}>
             {loading ? (<><LoadingSpinner size="sm" className="mr-2" label={null} />Saving...</>) : 'Save Changes'}
           </Button>
         )}
@@ -271,12 +278,14 @@ export default function EditTemplateModal({ template, canPublish, onClose, onSav
       preFooter={jsonPreview}
       footer={footer}
       dirty={formDirty || ownFieldsDirty}
+      busy={loading}
     >
-      <ErrorAlert message={validationError ?? error} className="mb-4" />
+      {/* A failed read, or a failed reload after a conflict (the form below is then still the older version). */}
+      <ErrorAlert message={validationError ?? error ?? (fetchError ? formatError(fetchError, 'Failed to load template') : null)} className="mb-4" />
       <ConcurrencyConflictAlert show={conflict} onReload={handleReload} reloading={fetching} className="mb-4" />
       <SuccessAlert message={success} className="mb-4" />
 
-      {fetching ? (
+      {!t && fetchError ? null : loadingRecord || !t ? (
         <div className="flex justify-center py-12"><LoadingSpinner size="lg" /></div>
       ) : (
         <>

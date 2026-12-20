@@ -418,7 +418,11 @@ export default function AuditPage() {
                 role="button"
                 tabIndex={0}
                 onClick={() => setSelected(event)}
-                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelected(event); } }}
+                onKeyDown={(e) => {
+                  // A key pressed on a filter or copy button inside the row is that button's.
+                  if (e.target !== e.currentTarget) return;
+                  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelected(event); }
+                }}
                 aria-label={`View audit event: ${event.action}`}
                 className="group px-4 py-3 text-sm cursor-pointer hover:bg-surface-muted focus:bg-surface-muted focus:outline-none transition-colors"
               >

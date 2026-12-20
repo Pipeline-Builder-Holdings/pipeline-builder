@@ -27,11 +27,11 @@ export const PipelineKeywordsSchema = z.array(
  * create/update bodies (and the filter schema below). Mirror the shared types
  * in `types/catalog-metadata.ts`.
  */
-export const LifecycleSchema = z.enum(LIFECYCLE_STAGES);
-export const CriticalitySchema = z.enum(CRITICALITY_LEVELS);
-export const OwnerTypeSchema = z.enum(OWNER_TYPES);
+const LifecycleSchema = z.enum(LIFECYCLE_STAGES);
+const CriticalitySchema = z.enum(CRITICALITY_LEVELS);
+const OwnerTypeSchema = z.enum(OWNER_TYPES);
 
-export const EntityLinkSchema = z.object({
+const EntityLinkSchema = z.object({
   title: z.string().min(1).max(120),
   // `z.string().url()` accepts ANY scheme — `javascript:` and `data:` included —
   // and these links are handed back to every client that renders the entity.
@@ -40,7 +40,7 @@ export const EntityLinkSchema = z.object({
 });
 
 /** Typed classification labels: `{ team: 'payments', tier: 'gold' }`. */
-export const EntityLabelsSchema = z.record(z.string().min(1).max(63), z.string().max(255));
+const EntityLabelsSchema = z.record(z.string().min(1).max(63), z.string().max(255));
 
 /**
  * Catalog-metadata fields common to catalog entities. Spread into create/update
@@ -55,11 +55,6 @@ export const CatalogMetadataShape = {
   labels: EntityLabelsSchema.optional(),
   links: z.array(EntityLinkSchema).max(50).optional(),
 } as const;
-
-/**
- * Sort order schema
- */
-export const SortOrderSchema = z.enum(['asc', 'desc']);
 
 /**
  * Pagination parameters schema.

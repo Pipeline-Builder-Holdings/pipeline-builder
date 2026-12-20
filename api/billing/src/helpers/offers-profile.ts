@@ -33,6 +33,7 @@ import {
   type PlanTier,
   type Scheduler,
   type BillingInterval,
+  isDuplicateKeyError,
 } from '@pipeline-builder/api-core';
 import { runWithTenantContext } from '@pipeline-builder/pipeline-data';
 import { config } from '../config.js';
@@ -207,7 +208,7 @@ async function runProfileCycle(): Promise<ProfileCycleResult> {
       result.written += 1;
       if (!profile.complete) result.incomplete += 1;
     } catch (err) {
-      if (isDuplicateKey(err)) {
+      if (isDuplicateKeyError(err)) {
         // The append-only guarantee doing its job.
         result.duplicate += 1;
         continue;
@@ -221,10 +222,6 @@ async function runProfileCycle(): Promise<ProfileCycleResult> {
 
   logger.info('Profile cycle complete', { ...result });
   return result;
-}
-
-function isDuplicateKey(err: unknown): boolean {
-  return (err as { code?: number } | null)?.code === 11000;
 }
 
 // ---------------------------------------------------------------------------

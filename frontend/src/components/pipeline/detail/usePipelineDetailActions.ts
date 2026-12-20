@@ -22,7 +22,7 @@ import { MfaRequiredError } from '@/lib/api/errors';
 import type { PipelineWithRegistration } from './pipeline-detail-model';
 
 /** Why the Register deployment dialog is open on the pipeline page. */
-export type RegisterMode = 'register' | 'register-and-run';
+type RegisterMode = 'register' | 'register-and-run';
 
 /** How long after a write the execution list is re-read (see below). */
 const REFETCH_DELAY_MS = 2500;

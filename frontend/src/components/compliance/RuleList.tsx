@@ -9,6 +9,7 @@ import { invalidate } from '@/lib/api-cache';
 import { useCrudResource } from '@/hooks/useCrudResource';
 import { useDebounce } from '@/hooks/useDebounce';
 import { useDelete } from '@/hooks/useDelete';
+import { useMutation } from '@/hooks/useMutation';
 import { usePagination } from '@/hooks/usePagination';
 import type { ComplianceRule, ComplianceRuleCreate, ComplianceRuleUpdate, RuleTarget, RuleSeverity, RuleScope } from '@/types/compliance';
 import { SeverityBadge } from './SeverityBadge';
@@ -104,6 +105,11 @@ export default function RuleList({ onEdit, onCreateNew, onViewHistory }: RuleLis
   // Deleting a rule is confirmed via a modal. `deleteRule` never throws — a
   // failure lands in `mutationError` and renders inline above the list.
   const del = useDelete<ComplianceRule>((rule) => deleteRule(rule.id));
+  // One toggle at a time: a repeat carries the same "as shown" version and was
+  // refused as a conflict with the first.
+  const toggle = useMutation({
+    fn: (rule: ComplianceRule) => updateRule(rule.id, { isActive: !rule.isActive, expectedUpdatedAt: expectedUpdatedAtOf(rule) }),
+  });
 
   // useCrudResource doesn't auto-fetch on mount; trigger the initial load and
   // refetch when the server-forwarded filters change.
@@ -197,10 +203,10 @@ export default function RuleList({ onEdit, onCreateNew, onViewHistory }: RuleLis
           {canMutate && (
             <IconButton
               restTone={rule.isActive ? 'success' : 'default'}
-              disabled={locked}
+              disabled={locked || toggle.pending}
               className={locked ? 'opacity-40 cursor-not-allowed' : undefined}
               // Conditional on the row as shown: a rule changed meanwhile is a 412, not an overwrite.
-              onClick={() => updateRule(rule.id, { isActive: !rule.isActive, expectedUpdatedAt: expectedUpdatedAtOf(rule) })}
+              onClick={() => void toggle.run(rule)}
               title={lockReason ?? (rule.isActive ? 'Deactivate' : 'Activate')}
               aria-label={rule.isActive ? 'Deactivate rule' : 'Activate rule'}
               aria-describedby={locked ? `inherited-reason-${rule.id}` : undefined}

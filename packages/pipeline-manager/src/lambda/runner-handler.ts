@@ -83,9 +83,9 @@ import { SecretsManagerClient } from '@aws-sdk/client-secrets-manager';
 import { GetQueueAttributesCommand, SQSClient } from '@aws-sdk/client-sqs';
 import { GetParameterCommand, SSMClient } from '@aws-sdk/client-ssm';
 import {
-  claimRegion, DEPLOY_ACTION_CAPABILITY, DEPLOY_CAPABILITY, displayRunnerName, EVENTS_CAPABILITY, INSPECT_CONNECTION_ACTIONS, PIPELINE_ID_TAG, RUNNER_ERRORS, runnerJwksPath, SOURCE_ACTIONS,
-  UPGRADE_ACTION_CAPABILITY, UPGRADE_CAPABILITY,
-  type DeployBuildState, type DeployJobResultCode, type DeployStage, type RunnerCapability, type RunnerOutcome, type RunnerReplyErrorCode,
+  claimRegion, DEPLOY_CAPABILITY, displayRunnerName, EVENTS_CAPABILITY, PIPELINE_ID_TAG, RUNNER_ERRORS, runnerJwksPath,
+  UPGRADE_CAPABILITY,
+  type DeployBuildState, type DeployJobResultCode, type DeployStage, type RunnerAction, type RunnerCapability, type RunnerOutcome, type RunnerReplyErrorCode,
   type RunnerUpgradeResultCode, type RunnerUpgradeStage,
 } from '@pipeline-builder/api-core/pipeline-runners';
 import type { InspectionStatus, RepositoryReadResult } from '@pipeline-builder/api-core/pipeline-source';
@@ -100,6 +100,7 @@ import {
 } from './runner-jws.js';
 import { checkSource, listSources, type SourcesDetails } from './runner-sources.js';
 import { runUpgradeAction, upgradeConfigFromEnv, type UpgradeConfig } from './runner-upgrade.js';
+import { errName } from '../utils/aws-error.js';
 
 const MAX_BODY_BYTES = 16 * 1024;
 
@@ -257,41 +258,36 @@ function defaultLog(level: 'INFO' | 'WARN' | 'ERROR', msg: string, data?: Record
   if (level === 'ERROR') console.error(line); else console.log(line);
 }
 
+/** `make`'s client for a region, made on first use and kept. */
+function perRegion(make: (region: string) => Sender): (region: string) => Sender {
+  const clients = new Map<string, Sender>();
+  return (region) => {
+    let client = clients.get(region);
+    if (!client) clients.set(region, client = make(region));
+    return client;
+  };
+}
+
+/** `make`'s client, made on first use and kept. */
+function once(make: () => Sender): () => Sender {
+  let client: Sender | undefined;
+  return () => (client ??= make());
+}
+
 /** Real AWS / HTTP / clock dependencies (SDK clients cached per region for the container's life). */
 export function defaultDeps(): RunnerDeps {
-  const tagging = new Map<string, ResourceGroupsTaggingAPIClient>();
-  const cp = new Map<string, CodePipelineClient>();
-  let codebuild: CodeBuildClient | undefined;
-  let kms: KMSClient | undefined;
-  let s3: S3Client | undefined;
-  let sqs: SQSClient | undefined;
-  let ssm: SSMClient | undefined;
-  const cc = new Map<string, CodeConnectionsClient>();
-  const sm = new Map<string, SecretsManagerClient>();
   return {
     fetch: (url, init) => fetch(url, init as RequestInit),
     now: () => Date.now(),
-    tagging: (region) => {
-      if (!tagging.has(region)) tagging.set(region, new ResourceGroupsTaggingAPIClient({ region }));
-      return tagging.get(region)!;
-    },
-    codepipeline: (region) => {
-      if (!cp.has(region)) cp.set(region, new CodePipelineClient({ region }));
-      return cp.get(region)!;
-    },
-    codebuild: () => (codebuild ??= new CodeBuildClient({})),
-    kms: () => (kms ??= new KMSClient({})),
-    s3: () => (s3 ??= new S3Client({})),
-    codeconnections: (region) => {
-      if (!cc.has(region)) cc.set(region, new CodeConnectionsClient({ region }));
-      return cc.get(region)!;
-    },
-    secrets: (region) => {
-      if (!sm.has(region)) sm.set(region, new SecretsManagerClient({ region }));
-      return sm.get(region)!;
-    },
-    sqs: () => (sqs ??= new SQSClient({})),
-    ssm: () => (ssm ??= new SSMClient({})),
+    tagging: perRegion((region) => new ResourceGroupsTaggingAPIClient({ region })),
+    codepipeline: perRegion((region) => new CodePipelineClient({ region })),
+    codebuild: once(() => new CodeBuildClient({})),
+    kms: once(() => new KMSClient({})),
+    s3: once(() => new S3Client({})),
+    codeconnections: perRegion((region) => new CodeConnectionsClient({ region })),
+    secrets: perRegion((region) => new SecretsManagerClient({ region })),
+    sqs: once(() => new SQSClient({})),
+    ssm: once(() => new SSMClient({})),
     github: githubGet,
     log: defaultLog,
   };
@@ -331,7 +327,6 @@ export type Lookup =
   | { kind: 'mismatch' }
   | { kind: 'hint_refused' };
 
-const errName = (err: unknown): string => String((err as { name?: string })?.name ?? '');
 const errStatus = (err: unknown): number | undefined => (err as { $metadata?: { httpStatusCode?: number } })?.$metadata?.httpStatusCode;
 
 /** AWS refused the runner's role (or its permissions boundary / an SCP). */
@@ -419,6 +414,8 @@ export interface Runner {
   /** The Lambda entry point (a Function URL or API Gateway event). */
   handler(event: unknown, context?: { awsRequestId?: string; invokedFunctionArn?: string }): Promise<unknown>;
 }
+
+type ActionHandler = (claims: RunClaims, account: AccountContext | undefined) => Promise<RunnerResult>;
 
 /** The lookup refusals shared by start / stop / status (a probe answers `no_match` instead). */
 const LOOKUP_REFUSALS: Readonly<Record<Exclude<Lookup['kind'], 'found'>, RunnerErrorCode>> = {
@@ -611,35 +608,51 @@ export function createRunner(config: RunnerConfig, deps: RunnerDeps): Runner {
     }
   }
 
-  async function act(claims: RunClaims, account: AccountContext | undefined): Promise<RunnerResult> {
-    if (claims.action === 'ping') {
-      const capabilities: RunnerCapability[] = [
-        ...(config.deploy.enabled ? [DEPLOY_CAPABILITY] : []),
-        ...(config.reporting ? [EVENTS_CAPABILITY] : []),
-        ...(config.upgrade?.enabled ? [UPGRADE_CAPABILITY] : []),
-      ];
-      const reporting = await reportingHealth();
-      return ok('pong', { regions: [...config.allowedRegions], capabilities, pipelinePrefixes: [...config.allowedPrefixes], ...(reporting ? { reporting } : {}) });
-    }
-    if ((INSPECT_CONNECTION_ACTIONS as readonly string[]).includes(claims.action)) return inspectConnectionAction(claims, account);
-    if (Object.hasOwn(DEPLOY_ACTION_CAPABILITY, claims.action)) return deployAction(claims);
-    if (Object.hasOwn(UPGRADE_ACTION_CAPABILITY, claims.action)) return upgradeAction(claims);
-    if ((SOURCE_ACTIONS as readonly string[]).includes(claims.action)) return sourceAction(claims, account);
-    if (claims.action === 'inspect_repository') return inspectAction(claims);
+  async function ping(): Promise<RunnerResult> {
+    const capabilities: RunnerCapability[] = [
+      ...(config.deploy.enabled ? [DEPLOY_CAPABILITY] : []),
+      ...(config.reporting ? [EVENTS_CAPABILITY] : []),
+      ...(config.upgrade?.enabled ? [UPGRADE_CAPABILITY] : []),
+    ];
+    const reporting = await reportingHealth();
+    return ok('pong', { regions: [...config.allowedRegions], capabilities, pipelinePrefixes: [...config.allowedPrefixes], ...(reporting ? { reporting } : {}) });
+  }
 
+  /** probe: the lookup only, never acts. */
+  async function probe(claims: RunClaims, account: AccountContext | undefined): Promise<RunnerResult> {
     const found = await findPipeline(config, deps, account, claims.pipelineId!, claims.hint);
-    if (claims.action === 'probe') {
-      if (found.kind === 'ambiguous') return fail('AMBIGUOUS_PIPELINE');
-      return found.kind === 'found' && isAllowed(config, found.region, found.name) ? ok('match') : ok('no_match');
-    }
+    if (found.kind === 'ambiguous') return fail('AMBIGUOUS_PIPELINE');
+    return found.kind === 'found' && isAllowed(config, found.region, found.name) ? ok('match') : ok('no_match');
+  }
+
+  /** start / stop / status: `run` on the pipeline the request means, once it is found and inside the allowlist. */
+  const onPipeline = (run: (cp: Sender, name: string, claims: RunClaims) => Promise<RunnerResult>): ActionHandler => async (claims, account) => {
+    const found = await findPipeline(config, deps, account, claims.pipelineId!, claims.hint);
     if (found.kind !== 'found') return fail(LOOKUP_REFUSALS[found.kind]);
     if (!isAllowed(config, found.region, found.name)) return fail('RUNNER_REFUSED');
+    return run(deps.codepipeline(found.region), found.name, claims);
+  };
 
-    const cp = deps.codepipeline(found.region);
-    if (claims.action === 'start') return start(cp, found.name, claims);
-    if (claims.action === 'stop') return stop(cp, found.name, claims);
-    return executionStatus(cp, found.name, claims);
-  }
+  /** What runs each verified action: one added to the contract does not compile until it is handled here. */
+  const handlers: Readonly<Record<RunnerAction, ActionHandler>> = {
+    ping,
+    probe,
+    start: onPipeline(start),
+    stop: onPipeline(stop),
+    status: onPipeline(executionStatus),
+    deploy: deployAction,
+    deploy_status: deployAction,
+    deploy_cancel: deployAction,
+    undeploy: deployAction,
+    list_sources: sourceAction,
+    check_source: sourceAction,
+    inspect_repository: inspectAction,
+    inspect_connection_start: inspectConnectionAction,
+    inspect_connection_status: inspectConnectionAction,
+    inspect_connection_stop: inspectConnectionAction,
+    upgrade: upgradeAction,
+    upgrade_status: upgradeAction,
+  };
 
   async function handleRequest(jws: string, opts: { account?: AccountContext } = {}): Promise<RunnerResult> {
     return (await handle(jws, opts)).result;
@@ -693,7 +706,7 @@ export function createRunner(config: RunnerConfig, deps: RunnerDeps): Runner {
     };
     let result: RunnerResult;
     try {
-      result = await act(claims, opts.account);
+      result = await handlers[claims.action](claims, opts.account);
     } catch (err) {
       if (isAccessDenied(err)) {
         deps.log('ERROR', 'The connector\'s role (RunnerRole) was refused by AWS — redeploy the connector stack or fix its role', { ...logCtx, error: errName(err) });

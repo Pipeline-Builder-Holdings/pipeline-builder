@@ -380,6 +380,38 @@ describe('AuthService.findOrCreateOAuthUser — reserved system org', () => {
   });
 });
 
+describe('AuthService.findOrCreateOAuthUser — the new account\'s username', () => {
+  beforeEach(() => {
+    mockUserFindOne.mockReturnValue({ select: () => Promise.resolve(null) });
+    mockUserExists.mockResolvedValue(false);
+  });
+
+  // `username` is required, so an empty one fails validation and the person can
+  // never complete a first sign-in.
+  it.each([
+    ['李明', 'li.ming@example.com', 'liming'],
+    ['Анна', '李@example.com', 'user'],
+    ['', 'dev@example.com', 'dev'],
+  ])('display name %j with %s signs up as %j', async (name, email, expected) => {
+    await authService.findOrCreateOAuthUser('google', { id: 'oauth-3', email, name });
+    expect(lastUser.username).toBe(expected);
+    expect((mockOrgCreate.mock.calls[0] as any)[0][0].name).toBe(expected);
+  });
+
+  it('probes past a taken username', async () => {
+    mockUserExists.mockResolvedValueOnce(true).mockResolvedValueOnce(true).mockResolvedValue(false);
+    await authService.findOrCreateOAuthUser('google', { id: 'oauth-4', email: 'dev@example.com', name: 'Dev One' });
+    expect(lastUser.username).toBe('devone2');
+  });
+
+  it('stops counting upwards when a name is very common', async () => {
+    mockUserExists.mockImplementation(async (q: any) => /^user\d{0,2}$/.test(q.username));
+    await authService.findOrCreateOAuthUser('google', { id: 'oauth-5', email: '李@example.com' });
+    expect(lastUser.username).toMatch(/^user[0-9a-f]{8}$/);
+    expect(mockUserExists).toHaveBeenCalledTimes(22);
+  });
+});
+
 describe('AuthService.findOrCreateOAuthUser — SSO identities', () => {
   it('matches an SSO subject only together with the issuer that signed it', async () => {
     mockUserFindOne.mockReturnValue({ select: () => Promise.resolve(null) });

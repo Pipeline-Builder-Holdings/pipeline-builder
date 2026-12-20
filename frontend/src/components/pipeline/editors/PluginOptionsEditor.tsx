@@ -2,6 +2,7 @@ import { useCallback, useId } from 'react';
 import { managedToolchainRefName } from '@pipeline-builder/api-core/plugin-catalog';
 import { FormPluginOptions, FormPluginFilter, createEmptyPluginFilter } from '@/types/form-types';
 import type { PluginPick } from '@/lib/plugin-installs';
+import { pinsPluginRow } from '@/components/pipeline/plugin-pin';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { VISIBILITY_RUNGS_WIDEST_FIRST } from '@/components/ui/visibility-rungs';
@@ -38,6 +39,13 @@ export default function PluginOptionsEditor({
   const update = (fields: Partial<FormPluginOptions>) => onChange({ ...value, ...fields });
   const updateFilter = (fields: Partial<FormPluginFilter>) =>
     update({ filter: { ...value.filter, ...fields } });
+
+  // A typed name drops the filter that pinned the plugin picked before it: left
+  // in place, its name and id win over the new name and the step runs the old plugin.
+  const handleNameChange = (name: string) => {
+    const pinned = pinsPluginRow(value.name, value.filter);
+    update(pinned && name !== value.name ? { name, filter: createEmptyPluginFilter() } : { name });
+  };
 
   const handlePluginSelect = useCallback((pick: PluginPick) => {
     if (pick.kind === 'listing') {
@@ -91,7 +99,7 @@ export default function PluginOptionsEditor({
       <PluginNameCombobox
         value={value.name}
         publisher={value.publisher}
-        onChange={(name) => update({ name })}
+        onChange={handleNameChange}
         onSelectPlugin={handlePluginSelect}
         disabled={disabled}
         label={label}

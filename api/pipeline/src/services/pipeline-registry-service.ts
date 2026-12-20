@@ -167,7 +167,7 @@ interface ManifestPlugin {
 }
 
 /**
- * The LISTED versions among `ids` that the org actually reaches (see
+ * The LISTED versions the `steps` name that the org actually reaches (see
  * docs/plugin-installing.md): a listing version the synth resolved through an install —
  * explicit (the org's own, or its root org's for a team) or the implicit
  * Official one — and that the org's policy doesn't block. Attributed to the
@@ -175,8 +175,9 @@ interface ManifestPlugin {
  * ecosystem tables, and a team's root-org install rows), scoped by the
  * explicit org ids; everything else about the entry is the caller's own.
  */
-async function listedStepPlugins(ids: string[], orgId: string, parentOrgId?: string): Promise<Map<string, ManifestPlugin>> {
+async function listedStepPlugins(steps: RegistryUpsertInput['steps'], orgId: string, parentOrgId?: string): Promise<Map<string, ManifestPlugin>> {
   const out = new Map<string, ManifestPlugin>();
+  const ids = [...new Set((steps ?? []).map((s) => s.pluginId))];
   if (ids.length === 0) return out;
   return runWithTenantContext({ isSuperAdmin: true }, () => withTenantTx(async (tx) => {
     const V = schema.pluginListingVersion;
@@ -216,6 +217,18 @@ async function listedStepPlugins(ids: string[], orgId: string, parentOrgId?: str
     }
     return out;
   }));
+}
+
+/** Bring a pipeline's DEPLOYED exposures in line with the manifest plugins just recorded. */
+function reconcileDeployed(pipelineId: string, orgId: string, plugins: ManifestPlugin[]) {
+  return reconcilePipelineExposures({
+    orgId,
+    pipelineId,
+    source: 'deployed',
+    steps: plugins.map((p): ExposureStep => ({
+      pluginPublisher: p.publisher, pluginName: p.name, pluginVersion: p.version, imageDigest: p.imageDigest, scan: p.scan,
+    })),
+  });
 }
 
 /**
@@ -357,7 +370,7 @@ class PipelineRegistryService {
     const { pipelineId, orgId, region, steps, parentOrgId } = input;
     // Listed versions the steps name, resolved (elevated, read-only) BEFORE the
     // tenant transaction below.
-    const listed = steps ? await listedStepPlugins([...new Set(steps.map((s) => s.pluginId))], orgId, parentOrgId) : new Map<string, ManifestPlugin>();
+    const listed = await listedStepPlugins(steps, orgId, parentOrgId);
 
     // All operations run in one tx so an attacker can't race the gate checks
     // against the insert under a withdrawn pipeline binding.
@@ -433,17 +446,7 @@ class PipelineRegistryService {
     // an exposure for every step whose version has open fixable findings, close
     // the ones this deploy moved off. Never throws (reporting must not fail a
     // registration); a manual register without a manifest leaves them as they are.
-    let exposures: { opened: number; closed: number } | undefined;
-    if (deployed) {
-      exposures = await reconcilePipelineExposures({
-        orgId,
-        pipelineId,
-        source: 'deployed',
-        steps: deployed.map((p): ExposureStep => ({
-          pluginPublisher: p.publisher, pluginName: p.name, pluginVersion: p.version, imageDigest: p.imageDigest, scan: p.scan,
-        })),
-      });
-    }
+    const exposures = deployed ? await reconcileDeployed(pipelineId, orgId, deployed) : undefined;
     return { ...registered, exposures };
   }
 
@@ -467,7 +470,7 @@ class PipelineRegistryService {
    */
   async registerDeployment(input: DeploymentRegistration): Promise<DeploymentRegistrationResult> {
     const { pipelineId, orgId, steps } = input;
-    const listed = steps ? await listedStepPlugins([...new Set(steps.map((s) => s.pluginId))], orgId, input.parentOrgId) : new Map<string, ManifestPlugin>();
+    const listed = await listedStepPlugins(steps, orgId, input.parentOrgId);
     let deployed: ManifestPlugin[] | undefined;
     const result = await runWithTenantContext({ orgId, isSuperAdmin: false }, () => withTenantTx(async (tx) => {
       const out = await this.registerDeploymentTx(tx, input);
@@ -478,16 +481,7 @@ class PipelineRegistryService {
       }
       return out;
     }));
-    if (deployed) {
-      await reconcilePipelineExposures({
-        orgId,
-        pipelineId,
-        source: 'deployed',
-        steps: deployed.map((p): ExposureStep => ({
-          pluginPublisher: p.publisher, pluginName: p.name, pluginVersion: p.version, imageDigest: p.imageDigest, scan: p.scan,
-        })),
-      });
-    }
+    if (deployed) await reconcileDeployed(pipelineId, orgId, deployed);
     return result;
   }
 
@@ -801,7 +795,7 @@ class PipelineRegistryService {
     if (!deleted) return null;
     let exposuresClosed = 0;
     try {
-      exposuresClosed = await closePipelineExposures(deleted.pipelineId, 'removed', { source: 'deployed' });
+      exposuresClosed = await closePipelineExposures(deleted.pipelineId, { source: 'deployed' });
     } catch (err) {
       logger.warn('Deployed exposures of a deregistered pipeline not closed', { pipelineId: deleted.pipelineId, error: errorMessage(err) });
     }

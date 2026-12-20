@@ -17,6 +17,7 @@ import { buildPluginImage, hasTool, localImageTag, removeImage, spawnExec, type 
 import { SOURCE_LABELS, formatCatalogValue } from '../utils/plugin-package.js';
 import { scanPreview, type ScanPreview } from '../utils/plugin-scan.js';
 import { collectPluginFiles, writeZip } from '../utils/plugin-zip.js';
+import { unwrapData } from '../utils/response-utils.js';
 
 export interface PublishPluginOptions {
   dir: string;
@@ -36,9 +37,6 @@ export class PublishPreflightError extends Error {
   }
 }
 
-/** Unwrap the platform's `{ success, data }` envelope. */
-const dataOf = <T>(body: unknown): T => ((body as { data?: T })?.data ?? body) as T;
-
 interface PublisherState {
   publisher: { handle: string } | null;
   isRootOrg: boolean;
@@ -48,7 +46,7 @@ interface PublisherState {
 
 /** The server-side prerequisites a publish request needs: checked up front. */
 export async function assertCanPublish(client: ApiClient): Promise<string> {
-  const state = dataOf<PublisherState>(await client.get(`${client.getConfig().api.pluginUrl}/publisher`));
+  const state = unwrapData<PublisherState>(await client.get(`${client.getConfig().api.pluginUrl}/publisher`));
   if (!state.publishingEnabled) throw new PublishPreflightError('Publishing is turned off on this instance (PLUGIN_PUBLISHING_DISABLED)');
   if (!state.isRootOrg) throw new PublishPreflightError('Teams publish through their root organization: switch to it (PUBLISHER_ROOT_ORG_REQUIRED)');
   if (!state.publisher) throw new PublishPreflightError('Create your publisher profile first: dashboard → Build → Publisher (PUBLISHER_REQUIRED)');
@@ -183,7 +181,7 @@ export async function runPublish(
   form.append('publishRequest', 'true');
   if (Object.keys(edits).length) form.append('metadata', JSON.stringify(edits));
   printSection('Uploading', `as @${handle}`);
-  const response = dataOf<Record<string, unknown>>(await client.postForm(client.getConfig().api.pluginUploadUrl, form));
+  const response = unwrapData<Record<string, unknown>>(await client.postForm(client.getConfig().api.pluginUploadUrl, form));
   return { edits, response };
 }
 

@@ -1669,6 +1669,17 @@ describe('plugin-build-queue', () => {
       };
     }
 
+    it('REGRESSION: a failed remediation job is refused 409 before any quota slot is reserved', async () => {
+      const failedJob = makeFailedJob({ name: 'plugin-remediation', data: { kind: 'plugin-remediation', orgId: 'org-1', remediationId: 'rem-1' } });
+      mockQueueGetJob.mockResolvedValue(undefined);
+
+      await expect(requeueModule.retryFailedJob(failedJob as any, makeQuotaService(), SYSADMIN))
+        .rejects.toMatchObject({ statusCode: 409 });
+      expect(mockReserveQuota).not.toHaveBeenCalled();
+      expect(mockQueueAdd).not.toHaveBeenCalled();
+      expect(failedJob.remove).not.toHaveBeenCalled();
+    });
+
     it('releases the reserved slot and rethrows when add() throws (no orphan slot leak)', async () => {
       const quota = makeQuotaService();
       const failedJob = makeFailedJob();

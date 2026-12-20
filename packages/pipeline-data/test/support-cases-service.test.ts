@@ -167,8 +167,9 @@ describe('setCaseStatus', () => {
       tx.reset();
       tx.queue([{ id: 'c1' }]);
       await svc.setCaseStatus('c1', terminal, 'staff-1');
-      expect(set()).toMatchObject({ closedBy: 'staff-1' });
-      expect(set()!.closedAt).toBeInstanceOf(Date);
+      // COALESCE: closing a RESOLVED case keeps when, and by whom, it finished.
+      expect(renderSql(set()!.closedAt)).toMatch(/coalesce\(.*closed_at/i);
+      expect(renderSql(set()!.closedBy)).toMatch(/coalesce\(.*closed_by/i);
     }
     tx.reset();
     tx.queue([{ id: 'c1' }]);

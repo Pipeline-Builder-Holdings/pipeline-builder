@@ -35,7 +35,8 @@ function pluginsFromProps(props: BuilderProps | undefined | null): string[] {
 export function PipelineContextCard({ pipeline }: { pipeline: Pipeline }) {
   const plugins = useMemo(() => pluginsFromProps(pipeline.props), [pipeline.props]);
 
-  // Keyed on the id, not the `props` object identity, so a parent re-render
+  // Keyed on the id and version, not the `props` object identity, so an edit is
+  // checked again but a parent re-render
   // that rebuilds `pipeline` doesn't re-fire the dry-run network call. The
   // fetcher is stored in a ref by `useFetch`, so it always reads the latest
   // props without being a dependency.
@@ -44,7 +45,7 @@ export function PipelineContextCard({ pipeline }: { pipeline: Pipeline }) {
     const res = await api.dryRunPipelineCompliance(pipeline.props, { signal });
     if (!res.success || !res.data) throw new Error(res.message || 'Compliance dry-run failed');
     return res.data;
-  }, [pipeline.id]);
+  }, [pipeline.id, pipeline.updatedAt]);
   const compliance = check.data;
   const checking = !!pipeline.props && check.loading;
   const checkFailed = !!check.error;

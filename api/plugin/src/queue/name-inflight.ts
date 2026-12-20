@@ -15,14 +15,14 @@
  *   under the name lock (services/version-persist.ts), terminally.
  */
 
-import { createLogger, errorMessage, PLUGIN_REMEDIATION_JOB_NAME, type QuotaService } from '@pipeline-builder/api-core';
+import { createLogger, errorMessage, type QuotaService } from '@pipeline-builder/api-core';
 import type { Job, JobType, Queue } from 'bullmq';
 
 // Namespace imports: suites mocking these modules with only what they use still link.
 import * as buildQuota from './build-quota.js';
 import * as workspace from './build-workspace.js';
 import * as connections from './connections.js';
-import { dlqHandOffLanded, QUEUED_JOB_STATES, RUNNING_JOB_STATES } from './job-states.js';
+import { dlqHandOffLanded, isRemediationJob, QUEUED_JOB_STATES, RUNNING_JOB_STATES } from './job-states.js';
 import type { PluginBuildJobData } from '../helpers/plugin-helpers.js';
 
 const logger = createLogger('plugin-name-inflight');
@@ -33,18 +33,14 @@ const RUNNING: JobType[] = [...RUNNING_JOB_STATES];
 const INFLIGHT_POLL_MS = 2_000;
 
 /** Remediation job data (api-core `PluginRemediationJobData`) as it rides the build queue. */
-interface RemediationJobLike { kind?: unknown; orgId?: unknown; pluginName?: unknown }
+interface RemediationJobLike { orgId?: unknown; pluginName?: unknown }
 
 type AnyJob = Job<PluginBuildJobData | RemediationJobLike>;
-
-function isRemediation(job: AnyJob): boolean {
-  return job.name === PLUGIN_REMEDIATION_JOB_NAME || (job.data as RemediationJobLike)?.kind === 'plugin-remediation';
-}
 
 /** Whether `job` builds or remediates `name` in `orgId`. */
 function forName(job: AnyJob, orgId: string, name: string): boolean {
   const org = orgId.toLowerCase();
-  if (isRemediation(job)) {
+  if (isRemediationJob(job)) {
     const d = job.data as RemediationJobLike;
     return String(d.orgId ?? '').toLowerCase() === org && d.pluginName === name;
   }
@@ -68,7 +64,7 @@ async function jobsOf(types: JobType[], orgId: string, name: string): Promise<An
 /** Queued + running builds and remediations of `name` (the delete preview's `inFlight`). */
 export async function countInFlight(orgId: string, name: string): Promise<{ builds: number; remediations: number }> {
   const jobs = await jobsOf([...QUEUED, ...RUNNING], orgId, name);
-  const remediations = jobs.filter(isRemediation).length;
+  const remediations = jobs.filter(isRemediationJob).length;
   return { builds: jobs.length - remediations, remediations };
 }
 
@@ -79,7 +75,7 @@ export async function countInFlight(orgId: string, name: string): Promise<{ buil
  */
 async function unlandedHandOffs(jobs: AnyJob[]): Promise<Set<AnyJob>> {
   const out = new Set<AnyJob>();
-  const marked = jobs.filter((j) => !isRemediation(j) && (j.data as PluginBuildJobData).slotHandedOff && !(j.data as PluginBuildJobData).quotaReleased);
+  const marked = jobs.filter((j) => !isRemediationJob(j) && (j.data as PluginBuildJobData).slotHandedOff && !(j.data as PluginBuildJobData).quotaReleased);
   if (marked.length === 0) return out;
   const tiers = connections.getAllTierQueues().map((q) => q.queue);
   for (const j of marked) {
@@ -111,7 +107,7 @@ export async function cancelQueued(orgId: string, name: string, quotaService: Qu
       logger.warn('A queued job of a deleted plugin could not be removed (it may have started)', { jobId: job.id, error: errorMessage(err) });
       continue;
     }
-    if (isRemediation(job)) {
+    if (isRemediationJob(job)) {
       remediations++;
       continue;
     }

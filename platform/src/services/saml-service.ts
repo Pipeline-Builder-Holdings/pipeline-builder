@@ -66,7 +66,7 @@ import { parseDomFromString, xpath } from '@node-saml/node-saml/lib/xml.js';
 import { createLogger, errorMessage } from '@pipeline-builder/api-core';
 import { getSamlSpKeys } from './saml-sp-keys.js';
 import { config } from '../config/index.js';
-import { extractGroupClaim } from '../helpers/idp-claims.js';
+import { emailDomainAllowed, extractGroupClaim } from '../helpers/idp-claims.js';
 import { createPendingStateStore } from '../helpers/pending-state-store.js';
 import { isReservedIssuer } from '../helpers/reserved-issuers.js';
 
@@ -391,10 +391,12 @@ export async function buildSamlMetadata(orgId: string, opts: SamlMetadataOptions
     xml = xml.replace(/AuthnRequestsSigned="true"/, 'AuthnRequestsSigned="false"');
   }
   // node-saml only advertises the HTTP-POST SLO binding; our endpoint takes the
-  // HTTP-Redirect binding too, which is what most IdPs prefer.
+  // HTTP-Redirect binding too, which is what most IdPs prefer. The Location is
+  // copied from node-saml's own (escaped) element: this endpoint is public and
+  // `orgId` comes straight from the URL, so it must not be written in raw.
   xml = xml.replace(
-    /(<SingleLogoutService [^>]*\/>)/,
-    `$1<SingleLogoutService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" Location="${samlSloUrl(orgId)}"/>`,
+    /<SingleLogoutService Binding="[^"]*" (Location="[^"]*")\/>/,
+    '$&<SingleLogoutService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" $1/>',
   );
   return xml;
 }
@@ -570,13 +572,15 @@ function assertionRecipients(profile: Profile): string[] {
  *  to cover any sane `NotOnOrAfter`, short enough to bound the key space. */
 const MAX_REPLAY_WINDOW_MS = 12 * 60 * 60 * 1000;
 
-/** Claim an assertion id, or report that somebody already spent it. */
-async function claimAssertionId(assertionId: string, expiresAtMs: number): Promise<boolean> {
+/** Claim an assertion id, or report that somebody already spent it. Scoped by
+ *  org: ids are unique only within the IdP that issued them, and a tenant runs
+ *  its own IdP, so a shared key would let one org spend another's. */
+async function claimAssertionId(orgId: string, assertionId: string, expiresAtMs: number): Promise<boolean> {
   const ttl = Math.min(
     Math.max(expiresAtMs - Date.now(), config.oauth.samlAssertionReplayTtlMs),
     MAX_REPLAY_WINDOW_MS,
   );
-  return assertionIdCache.putIfAbsent(assertionId, Date.now(), ttl);
+  return assertionIdCache.putIfAbsent(`${orgId}:${assertionId}`, Date.now(), ttl);
 }
 
 /** The assertion's own id and expiry, read off the parsed assertion node-saml
@@ -677,7 +681,7 @@ export async function validateSamlResponse(
   // One assertion, one sign-in — claimed AFTER verification (an unverified
   // assertion must not be able to burn an id) and BEFORE any account is touched.
   const { id: assertionId, expiresAtMs } = assertionIdentity(profile);
-  if (!(await claimAssertionId(assertionId, expiresAtMs))) throw new Error('SAML_REPLAYED_ASSERTION');
+  if (!(await claimAssertionId(cfg.orgId, assertionId, expiresAtMs))) throw new Error('SAML_REPLAYED_ASSERTION');
 
   const email = firstString(attr(profile, cfg.attributes.email, EMAIL_FALLBACKS))
     // A NameID that IS an email address is the common Okta/Entra shape.
@@ -689,11 +693,7 @@ export async function validateSamlResponse(
   // over-broad corporate IdP must not be able to federate a foreign identity in.
   // (The stronger check — that the org has DNS-VERIFIED the domain — runs in
   // helpers/sso-enforcement on the identity this returns.)
-  if (cfg.allowedEmailDomains.length > 0) {
-    const domain = normalizedEmail.split('@').pop() ?? '';
-    const allowed = cfg.allowedEmailDomains.map((d) => d.toLowerCase().trim().replace(/^@/, ''));
-    if (!domain || !allowed.includes(domain)) throw new Error('SAML_EMAIL_DOMAIN_NOT_ALLOWED');
-  }
+  if (!emailDomainAllowed(normalizedEmail, cfg.allowedEmailDomains)) throw new Error('SAML_EMAIL_DOMAIN_NOT_ALLOWED');
 
   const subject = (typeof profile.nameID === 'string' && profile.nameID) || normalizedEmail;
   const name = firstString(attr(profile, cfg.attributes.name, NAME_FALLBACKS));

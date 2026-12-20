@@ -15,7 +15,7 @@
  * precede the tenant prefix so the relay never shares a tenant budget.
  */
 
-import express, { type Express, type RequestHandler } from 'express';
+import express, { type Express } from 'express';
 
 import { alertWebhookLimiter } from './middleware/limiters.js';
 import { opsApiCallsQuota } from './middleware/quota.js';
@@ -35,14 +35,7 @@ const ALERT_WEBHOOK_PATH = '/observability/alert-webhook';
  */
 export const ONCALL_ACK_PATH = '/observability/oncall-ack';
 
-/** Route dependencies (none yet beyond module singletons; kept for parity with siblings). */
-export interface OpsRouteDeps {
-  /** Override the apiCalls meter/check chain (tests). */
-  apiCallsQuota?: RequestHandler[];
-}
-
-export function mountRoutes(app: Express, deps: OpsRouteDeps = {}): void {
-  const quota = deps.apiCallsQuota ?? opsApiCallsQuota;
+export function mountRoutes(app: Express): void {
   app.use(ONCALL_ACK_PATH, express.raw({ type: 'application/json', limit: '1mb' }));
   app.use(ALERT_WEBHOOK_PATH, alertWebhookLimiter);
   // Browser telemetry, AHEAD of the tenant prefix so it never meters/checks
@@ -51,8 +44,8 @@ export function mountRoutes(app: Express, deps: OpsRouteDeps = {}): void {
   // `apiCalls` meters + gates the tenant surface (checked by each route's
   // requireAuth); service principals and the unauthenticated machine webhooks
   // are skipped by the middleware itself (docs/quotas.md).
-  app.use('/observability', ...quota, observabilityRoutes);
-  app.use('/dashboards', ...quota, dashboardRoutes);
+  app.use('/observability', ...opsApiCallsQuota, observabilityRoutes);
+  app.use('/dashboards', ...opsApiCallsQuota, dashboardRoutes);
   // platform's cascade outbox only (requireInternalService). Not proxied by nginx.
   app.use(OPS_INTERNAL_MOUNT, createInternalOrgPurgeRoutes());
 }

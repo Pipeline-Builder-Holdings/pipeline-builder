@@ -20,7 +20,7 @@
  * campaign budget and the aggregate floor in one place.
  */
 
-import { createLogger, errorMessage, OFFERS_AGENT_ACTOR_ID, type BillingInterval } from '@pipeline-builder/api-core';
+import { createLogger, errorMessage, OFFERS_AGENT_ACTOR_ID, type BillingInterval, isDuplicateKeyError } from '@pipeline-builder/api-core';
 import { config } from '../config.js';
 import { priceForInterval } from './combo-pricing.js';
 import {
@@ -241,7 +241,7 @@ export async function recordDecision(
     });
     return true;
   } catch (err) {
-    if ((err as { code?: number } | null)?.code === 11000) return false;
+    if (isDuplicateKeyError(err)) return false;
     logger.warn('Could not record an offer decision', { orgId: decision.orgId, error: errorMessage(err) });
     return false;
   }

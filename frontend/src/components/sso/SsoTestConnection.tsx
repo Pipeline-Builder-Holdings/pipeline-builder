@@ -6,6 +6,7 @@ import { CheckCircle2, FlaskConical, XCircle } from 'lucide-react';
 import type { SsoRefusalReason } from '@pipeline-builder/api-core/wire-vocabulary';
 import { Button } from '@/components/ui/Button';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
+import { useLatest } from '@/hooks/useLatest';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
 import { formatDateTime } from '@/lib/format';
@@ -62,6 +63,10 @@ export function SsoTestConnection({
   // that was already there is — so the outcome has to arrive as a text update.
   const [announcement, setAnnouncement] = useState('');
   const abort = useRef<AbortController | null>(null);
+  // A run outlives many renders (the person is signing in at the IdP). The
+  // report must go to the NEWEST handler: the one from the click closes over
+  // the config as it was then, and would undo a switch flipped meanwhile.
+  const latestOnReport = useLatest(onReport);
   useEffect(() => () => abort.current?.abort(), []);
 
   const run = async () => {
@@ -90,7 +95,7 @@ export function SsoTestConnection({
       if (!r) throw new Error('The test returned no report.');
       setReport(r);
       setAnnouncement(describeReport(r));
-      onReport?.(r);
+      latestOnReport.current?.(r);
     } catch (err) {
       const message = formatError(err, 'The test connection failed to run.');
       setError(message);

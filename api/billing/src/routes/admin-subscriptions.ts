@@ -19,14 +19,16 @@ import {
   parsePage,
   recordAudit,
   SYSTEM_ORG_ID,
+  isDuplicateKeyError,
 } from '@pipeline-builder/api-core';
 import { withRoute } from '@pipeline-builder/api-server';
 import { Router } from 'express';
 import type { RequestHandler } from 'express';
 import { isValidObjectId } from 'mongoose';
 import { applyPlanTierChange, applyTierIncludedAddonPrune, syncProviderAddons } from '../helpers/addon-prune.js';
-import { billingServiceAuth, createBillingEvent, isVersionConflict, recordReactivatePlanMissing, restartPeriod } from '../helpers/billing-helpers.js';
+import { billingServiceAuth, createBillingEvent, recordReactivatePlanMissing, restartPeriod } from '../helpers/billing-helpers.js';
 import { syncEntitlements } from '../helpers/entitlement-sync.js';
+import { isVersionConflict } from '../helpers/mongo-errors.js';
 import { purgeOrgBilling } from '../helpers/org-purge.js';
 import { buildSubscriptionResponse } from '../helpers/subscription-response.js';
 import { MANAGEABLE_SUBSCRIPTION_STATUSES, isManageableStatus } from '../helpers/subscription-status.js';
@@ -37,9 +39,13 @@ import { Subscription } from '../models/subscription.js';
 import { getPaymentProvider } from '../providers/provider-factory.js';
 import { AdminSubscriptionUpdateSchema } from '../validation/schemas.js';
 
+/** Lets a system admin call these routes for another org (`x-org-id`). Kept a literal in each
+ *  route file: api-core's org-header-override-allowlist test reviews its use per file. */
+const AUTH_OPTS = { allowOrgHeaderOverride: true } as const;
+
 const logger = createLogger('billing-admin-subscriptions');
 
-const AUTH_OPTS = { allowOrgHeaderOverride: true } as const;
+const SECOND_LIVE_SUBSCRIPTION = 'The organization already has another live subscription — cancel it before reviving this one';
 
 /**
  * Ceiling on a negotiated MONTHLY support floor: $10M. A fat-finger guard, not
@@ -296,6 +302,15 @@ export function createAdminSubscriptionRoutes(): Router {
       if (planId && !plan) {
         return sendError(res, 404, 'Plan not found', ErrorCode.NOT_FOUND);
       }
+      // Reviving a row is refused while the org has another live subscription (one
+      // per org, by unique index) — here, not at save(), because the provider push
+      // below would already have re-priced the old subscription.
+      const revives = !!(status && isManageableStatus(status) && !isManageableStatus(prevStatus));
+      if (revives && await Subscription.exists({
+        _id: { $ne: subscription._id }, orgId, status: { $in: [...MANAGEABLE_SUBSCRIPTION_STATUSES] },
+      })) {
+        return sendError(res, 409, SECOND_LIVE_SUBSCRIPTION, ErrorCode.CONFLICT);
+      }
       const intervalChanged = !!(interval && interval !== subscription.interval);
       // An override that ALSO moves the sub into a terminal status ends on the
       // baseline tier, synced by the status block below. Every sync after the one
@@ -471,6 +486,7 @@ export function createAdminSubscriptionRoutes(): Router {
         if (isVersionConflict(err)) {
           return sendError(res, 409, 'The subscription changed while the override was being applied — reload and try again', ErrorCode.CONFLICT);
         }
+        if (isDuplicateKeyError(err)) return sendError(res, 409, SECOND_LIVE_SUBSCRIPTION, ErrorCode.CONFLICT);
         throw err;
       }
 

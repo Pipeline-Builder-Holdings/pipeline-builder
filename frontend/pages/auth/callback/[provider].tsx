@@ -15,9 +15,8 @@ import { Input } from '@/components/ui/Input';
 import api from '@/lib/api';
 import { startOAuthLogin, takeOAuthIntent } from '@/lib/oauth-intent';
 import { isReauthState, publishReauthResult } from '@/lib/step-up-reauth';
-import { formatError } from '@/lib/constants';
 import { PasswordChangeStep } from '@/components/auth/SignInCard/PasswordChangeStep';
-import { useRequiredPasswordChange } from '@/components/auth/SignInCard/useRequiredPasswordChange';
+import { signInError, useRequiredPasswordChange } from '@/components/auth/SignInCard/useRequiredPasswordChange';
 
 /**
  * OAuth / SSO callback landing page.
@@ -70,14 +69,19 @@ export default function OAuthCallbackPage() {
     // Handled exactly as the sign-in card's MFA leg: a result that owes a new
     // password swaps the code form for that step.
     fn: (challengeId: string, code: string) => completeMfaLogin(challengeId, code),
-    errorFallback: 'That code did not work. Try again.',
+    formatError: (err) => signInError(err, 'That code did not work. Try again.'),
     onSuccess: (result) => {
       if (takeLoginResult(result)) {
         setMfaChallenge(null);
         setMfaCode('');
       }
     },
-    onError: (_err, message) => setError(message),
+    onError: (err, message) => {
+      // The challenge is spent or expired: no code will ever be accepted, so
+      // drop to the failure view and its way back to sign in.
+      if ((err as { code?: string } | null)?.code === 'TOTP_INVALID_CHALLENGE') setMfaChallenge(null);
+      setError(message);
+    },
   });
   const mfaBusy = mfa.pending;
 
@@ -171,7 +175,7 @@ export default function OAuthCallbackPage() {
         await refreshUser();
         void router.replace(takeReturnPath(intent.kind === 'login' ? intent.returnUrl : undefined));
       } catch (err) {
-        setError(formatError(err, 'Sign-in failed. Please try again.'));
+        setError(signInError(err, 'Sign-in failed. Please try again.'));
       }
     };
 

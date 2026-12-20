@@ -32,16 +32,12 @@
  */
 
 import crypto from 'crypto';
-import { createLogger } from '@pipeline-builder/api-core';
+import { createLogger, isDuplicateKeyError } from '@pipeline-builder/api-core';
 import { createSelfSignedCertificate } from '../helpers/x509-self-signed.js';
-import SamlSpKey, { type SamlSpKeyPurpose } from '../models/saml-sp-key.js';
-import { isDuplicateKeyError } from '../utils/mongo-errors.js';
+import SamlSpKey, { SAML_SP_SECRET_CONTEXT, type SamlSpKeyPurpose } from '../models/saml-sp-key.js';
 import { unwrapEncrypted, wrapEncrypted } from '../utils/secret-blob.js';
 
 const logger = createLogger('saml-sp-keys');
-
-/** Encryption context for the private halves (a deployment key, not an org's). */
-const SECRET_CONTEXT = 'saml-sp-keys';
 
 /** An RSA private key (PKCS#8 PEM) and its self-signed certificate (PEM). */
 export interface SpKeyPair {
@@ -65,7 +61,7 @@ async function readPair(purpose: 'signing' | 'encryption'): Promise<SpKeyPair | 
   const doc = await SamlSpKey.findById(purpose).lean();
   if (!doc?.certificate) return null;
   return {
-    privateKey: await unwrapEncrypted(doc.privateKeyEncrypted, SECRET_CONTEXT, `saml-sp.${purpose}`),
+    privateKey: await unwrapEncrypted(doc.privateKeyEncrypted, SAML_SP_SECRET_CONTEXT, `saml-sp.${purpose}`),
     certificate: doc.certificate,
   };
 }
@@ -78,7 +74,7 @@ async function loadOrCreatePair(purpose: 'signing' | 'encryption'): Promise<SpKe
   const pem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
   const certificate = createSelfSignedCertificate({ privateKey, publicKey, commonName: CERT_COMMON_NAME[purpose] });
   try {
-    await SamlSpKey.create({ _id: purpose, privateKeyEncrypted: await wrapEncrypted(pem, SECRET_CONTEXT), certificate });
+    await SamlSpKey.create({ _id: purpose, privateKeyEncrypted: await wrapEncrypted(pem, SAML_SP_SECRET_CONTEXT), certificate });
     logger.info('Generated SAML service-provider key', { purpose });
     return { privateKey: pem, certificate };
   } catch (err) {
@@ -92,13 +88,13 @@ async function loadOrCreatePair(purpose: 'signing' | 'encryption'): Promise<SpKe
 async function loadOrCreateSecret(purpose: Extract<SamlSpKeyPurpose, 'test-marker'>): Promise<Buffer> {
   const read = async (): Promise<Buffer | null> => {
     const doc = await SamlSpKey.findById(purpose).lean();
-    return doc ? Buffer.from(await unwrapEncrypted(doc.privateKeyEncrypted, SECRET_CONTEXT, `saml-sp.${purpose}`), 'hex') : null;
+    return doc ? Buffer.from(await unwrapEncrypted(doc.privateKeyEncrypted, SAML_SP_SECRET_CONTEXT, `saml-sp.${purpose}`), 'hex') : null;
   };
   const existing = await read();
   if (existing) return existing;
   const secret = crypto.randomBytes(32);
   try {
-    await SamlSpKey.create({ _id: purpose, privateKeyEncrypted: await wrapEncrypted(secret.toString('hex'), SECRET_CONTEXT) });
+    await SamlSpKey.create({ _id: purpose, privateKeyEncrypted: await wrapEncrypted(secret.toString('hex'), SAML_SP_SECRET_CONTEXT) });
     return secret;
   } catch (err) {
     if (!isDuplicateKeyError(err)) throw err;

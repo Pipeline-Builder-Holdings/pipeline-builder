@@ -281,6 +281,9 @@ export default function ExemptionManager({ readOnly = false, sessionReadOnly = f
     }
   };
 
+  // One file at a time: a second one picked meanwhile would be imported twice over.
+  const bulkImport = useMutation({ fn: handleBulkImport });
+
   const openExtend = (id: string) => {
     setExtendingId(id);
     setExtendDay('');
@@ -345,7 +348,7 @@ export default function ExemptionManager({ readOnly = false, sessionReadOnly = f
                 accept=".csv,text/csv"
                 onChange={(e) => {
                   const f = e.target.files?.[0];
-                  if (f) void handleBulkImport(f);
+                  if (f) void bulkImport.run(f);
                 }}
                 className="hidden"
               />
@@ -353,6 +356,7 @@ export default function ExemptionManager({ readOnly = false, sessionReadOnly = f
                 variant="secondary"
                 size="sm"
                 onClick={() => fileInputRef.current?.click()}
+                loading={bulkImport.pending}
                 title="Import exemptions from a CSV (columns: ruleId, entityType, entityId, reason; optional: entityName, expiresAt)"
               >
                 <Upload className="h-4 w-4" /> Import CSV
@@ -433,16 +437,16 @@ export default function ExemptionManager({ readOnly = false, sessionReadOnly = f
                     <div className="flex items-center gap-1">
                       {ex.status === 'pending' && (
                         <>
-                          <IconButton restTone="success" onClick={() => handleApprove(ex.id)} disabled={reviewingId === ex.id} title="Approve" aria-label="Approve">
+                          <IconButton restTone="success" onClick={() => handleApprove(ex.id)} disabled={reviewingId !== null} title="Approve" aria-label="Approve">
                             <Check className="h-4 w-4" />
                           </IconButton>
-                          <IconButton restTone="danger" onClick={() => openReject(ex.id)} disabled={reviewingId === ex.id} title="Reject" aria-label="Reject">
+                          <IconButton restTone="danger" onClick={() => openReject(ex.id)} disabled={reviewingId !== null} title="Reject" aria-label="Reject">
                             <X className="h-4 w-4" />
                           </IconButton>
                         </>
                       )}
                       {extendable && (
-                        <IconButton onClick={() => openExtend(ex.id)} title="Extend expiry" aria-label="Extend expiry">
+                        <IconButton onClick={() => openExtend(ex.id)} disabled={extending} title="Extend expiry" aria-label="Extend expiry">
                           <CalendarClock className="h-4 w-4" />
                         </IconButton>
                       )}
@@ -466,12 +470,13 @@ export default function ExemptionManager({ readOnly = false, sessionReadOnly = f
                         value={extendDay}
                         min={localDay(new Date(ex.expiresAt!))}
                         onChange={e => setExtendDay(e.target.value)}
+                        disabled={extending}
                         className="flex-1"
                       />
                       <Button variant="primary" size="xs" onClick={() => void handleExtend(ex.id)} loading={extending} disabled={!extendDay}>
                         Save expiry
                       </Button>
-                      <Button variant="secondary" size="xs" onClick={closeExtend}>
+                      <Button variant="secondary" size="xs" onClick={closeExtend} disabled={extending}>
                         Cancel
                       </Button>
                     </div>
@@ -484,12 +489,14 @@ export default function ExemptionManager({ readOnly = false, sessionReadOnly = f
                       value={rejectionReason}
                       onChange={e => setRejectionReason(e.target.value)}
                       placeholder="Reason for rejection (optional)"
+                      aria-label="Reason for rejection (optional)"
+                      disabled={reviewingId === ex.id}
                       className="flex-1"
                     />
                     <Button variant="danger" size="xs" onClick={() => handleReject(ex.id)} loading={reviewingId === ex.id}>
                       Confirm Reject
                     </Button>
-                    <Button variant="secondary" size="xs" onClick={() => { setRejectingId(null); setRejectionReason(''); }}>
+                    <Button variant="secondary" size="xs" onClick={() => { setRejectingId(null); setRejectionReason(''); }} disabled={reviewingId === ex.id}>
                       Cancel
                     </Button>
                   </div>

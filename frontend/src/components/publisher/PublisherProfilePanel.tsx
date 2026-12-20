@@ -156,6 +156,8 @@ export function PublisherProfilePanel({ ctx, canManage, onChanged }: Props) {
     onError: (_err, message) => setSaveError(message),
   });
   const saving = saveMutation.pending;
+  // What a request dialog collected goes with it: the next one opens empty.
+  const closeDialog = () => { setDialog(null); setNewHandle(''); setNewDisplayName(''); setDomain(''); };
   const acceptTermsMutation = useMutation({
     fn: (version: string) => api.acceptPublisherTerms(version),
     errorFallback: 'Could not accept the terms',
@@ -297,6 +299,7 @@ export function PublisherProfilePanel({ ctx, canManage, onChanged }: Props) {
               </FormField>
             </>
           )}
+          detailsDirty={!!newHandle.trim() || !!newDisplayName.trim()}
           reasonLabel="Reason (optional)"
           stepUp={false}
           confirmLabel="Submit request"
@@ -308,7 +311,7 @@ export function PublisherProfilePanel({ ctx, canManage, onChanged }: Props) {
             if (!target.handle && !target.displayName) throw new Error('Enter a new handle or display name.');
             await api.submitPublishRequest({ kind: 'profile_change', target, ...(reason ? { reason } : {}) });
           }, 'Profile change')}
-          onClose={() => setDialog(null)}
+          onClose={closeDialog}
         />
       )}
 
@@ -321,6 +324,7 @@ export function PublisherProfilePanel({ ctx, canManage, onChanged }: Props) {
               <Input value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="example.com" />
             </FormField>
           )}
+          detailsDirty={!!domain.trim()}
           reasonLabel="Notes for the reviewers (optional)"
           stepUp={false}
           confirmLabel="Submit application"
@@ -339,7 +343,7 @@ export function PublisherProfilePanel({ ctx, canManage, onChanged }: Props) {
               throw err;
             }
           }, 'Verified status')}
-          onClose={() => setDialog(null)}
+          onClose={closeDialog}
         />
       )}
     </div>

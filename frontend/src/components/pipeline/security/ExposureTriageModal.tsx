@@ -12,6 +12,7 @@ import { Callout } from '@/components/ui/Callout';
 import { useToast } from '@/components/ui/Toast';
 import api from '@/lib/api';
 import { useMutation } from '@/hooks/useMutation';
+import { useIsDirty } from '@/hooks/useIsDirty';
 import type { ExposureTriageBody, PipelineExposureView } from '@/lib/api/pipeline-security-types';
 import { RISK_ACCEPTANCE_MAX_DAYS, acceptanceWindow, triageBody, triageProblem } from '@/lib/pipeline-security';
 
@@ -43,6 +44,7 @@ export function ExposureTriageModal({ pipelineId, exposure, action, needsKev, on
   const [day, setDay] = useState(range.defaultValue);
   const [kevAck, setKevAck] = useState(false);
 
+  const dirty = useIsDirty({ reason, day, kevAck });
   const draft = { action, reason, day, kevAck };
   const problem = triageProblem(draft, needsKev);
 
@@ -70,11 +72,13 @@ export function ExposureTriageModal({ pipelineId, exposure, action, needsKev, on
   return (
     <Modal
       title={ACTION_COPY[action].title}
-      onClose={() => { if (!busy) onClose(); }}
+      onClose={onClose}
+      dirty={dirty}
+      busy={busy}
       maxWidth="max-w-lg"
-      footer={(
+      footer={(requestClose) => (
         <ModalFooter
-          onCancel={onClose}
+          onCancel={requestClose}
           onConfirm={() => void submit()}
           confirmLabel={ACTION_COPY[action].confirm}
           loading={busy}

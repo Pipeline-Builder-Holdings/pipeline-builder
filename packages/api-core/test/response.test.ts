@@ -148,6 +148,12 @@ describe('sendQuotaExceeded', () => {
     expect(res.body.message).toBe('Pipeline creation quota reached (5/5); resets 2026-11-05. Upgrade at /dashboard/usage?tab=billing.');
   });
 
+  it('gives no reset date for a quota that never resets', () => {
+    const res = mockRes();
+    sendQuotaExceeded(res, 'dashboards', { type: 'dashboards' as any, limit: 5, used: 5, remaining: 0 }, '2026-11-05T12:00:00.000Z');
+    expect(res.body.message).toMatch(/ quota reached \(5\/5\)\. Upgrade at /);
+  });
+
   it('omits the reset clause when the reset time is unknown', () => {
     const res = mockRes();
     sendQuotaExceeded(res, 'automationCalls', { type: 'automationCalls' as any, limit: 9, used: 9, remaining: 0 });

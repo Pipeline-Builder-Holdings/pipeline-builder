@@ -86,9 +86,9 @@ function readPropsFile(file: string): Record<string, unknown> {
     throw new ValidationError('Properties file must contain valid JSON', 'file');
   }
 
-  if (typeof props !== 'object' || props === null) {
+  if (typeof props !== 'object' || props === null || Array.isArray(props)) {
     printError('Invalid properties format', {
-      type: typeof props,
+      type: Array.isArray(props) ? 'array' : typeof props,
       hint: 'Properties must be a JSON object',
     });
     throw new ValidationError('Properties must be a valid object', 'file');

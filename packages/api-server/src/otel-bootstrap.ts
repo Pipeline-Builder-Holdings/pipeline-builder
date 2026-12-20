@@ -75,17 +75,14 @@ if (envBool('OTEL_TRACING_ENABLED', false)) {
   // eslint-disable-next-line no-console
   console.log(`[otel] tracing initialized for ${serviceName} -> ${endpoint}`);
 
-  // ONE shutdown, shared by the signal handlers here and by api-server's
-  // `shutdownTracing()` (published under a global symbol, since this preload
-  // must not import the package barrel). The signal handlers only START the
-  // flush; `runServer`'s shutdown awaits it before `process.exit(0)`, which
-  // otherwise killed the in-flight OTLP export and dropped the last spans.
+  // ONE memoized shutdown, published under a global symbol (this preload must not
+  // import the package barrel) for api-server's `shutdownTracing()`, which the
+  // graceful shutdown awaits LAST. No signal handler here: a span that ends after
+  // the SDK's shutdown began is dropped, so flushing on SIGTERM itself lost
+  // every request finished while the server drained.
   let flushed: Promise<void> | undefined;
-  const shutdown = (): Promise<void> => {
+  (globalThis as Record<symbol, unknown>)[Symbol.for('pipeline-builder.otel.shutdown')] = (): Promise<void> => {
     flushed ??= sdk.shutdown().catch(() => undefined);
     return flushed;
   };
-  (globalThis as Record<symbol, unknown>)[Symbol.for('pipeline-builder.otel.shutdown')] = shutdown;
-  process.once('SIGTERM', () => void shutdown());
-  process.once('SIGINT', () => void shutdown());
 }

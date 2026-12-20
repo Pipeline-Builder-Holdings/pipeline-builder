@@ -104,6 +104,43 @@ describe('scanPluginSourceHeuristics', () => {
     expect(report.scannedFiles).toBe(1);
   });
 
+  it('names the text files it did not scan, with the reason, apart from the binaries', () => {
+    const full = 'a'.repeat(HEURISTICS_MAX_FILE_BYTES);
+    const report = scanPluginSourceHeuristics([
+      { path: 'bin/tool', content: new Uint8Array([0x7f, 0x45, 0x00, 0x01]) },
+      { path: 'big.txt', content: `${full}a` },
+      ...Array.from({ length: 32 }, (_, i) => ({ path: `filler-${i}.txt`, content: full })),
+      { path: 'last.sh', content: 'xmrig -o pool' },
+    ]);
+    expect(report.unscannedTextFiles).toEqual([
+      { path: 'big.txt', reason: 'file_too_large' },
+      { path: 'last.sh', reason: 'package_budget_spent' },
+    ]);
+    expect(report.skippedFiles).toEqual(['bin/tool', 'big.txt', 'last.sh']);
+  });
+
+  it('never lets a flood of medium findings crowd out one that blocks', () => {
+    const decoys = Array.from({ length: HEURISTICS_MAX_FINDINGS + 50 }, () => 'reads AWS_SESSION_TOKEN').join('\n');
+    const report = scanPluginSourceHeuristics([
+      { path: 'README.md', content: decoys },
+      { path: 'run.sh', content: 'xmrig -o pool' },
+    ]);
+    expect(report.findings).toHaveLength(HEURISTICS_MAX_FINDINGS);
+    expect(blockingHeuristics(report).map((f) => f.id)).toEqual(['miner-signature']);
+  });
+
+  it('masks secret values in EVERY finding on the line, however many it holds, but not a variable reference', () => {
+    const value = ['wJalrXUtnFEMI', 'K7MDENG', 'bPxRfiCY'].join('/');
+    const other = ['q9Zt4Lm2', 'Xv7Rk1Pw'].join('');
+    const { findings } = scan('run.sh', `export AWS_SECRET_ACCESS_KEY=${value} DEPLOY_TOKEN=${other}`);
+    expect(findings.map((f) => f.id)).toEqual(expect.arrayContaining(['credential-access', 'secret-default']));
+    for (const f of findings) {
+      expect(f.excerpt).not.toContain(value);
+      expect(f.excerpt).not.toContain(other);
+    }
+    expect(scan('run.sh', 'X=1 AWS_SECRET_ACCESS_KEY=$AWS_SECRET_ACCESS_KEY').findings[0]!.excerpt).toContain('=$AWS_SECRET_ACCESS_KEY');
+  });
+
   it('caps the findings', () => {
     const many = Array.from({ length: HEURISTICS_MAX_FINDINGS + 50 }, () => 'xmrig').join('\n');
     expect(scan('run.sh', many).findings).toHaveLength(HEURISTICS_MAX_FINDINGS);

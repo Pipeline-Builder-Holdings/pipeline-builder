@@ -31,8 +31,16 @@ import { checkBlocksCreate, PipelineCheckPanel } from './PipelineCheckPanel';
 import { CreateTemplateModal } from './CreateTemplateModal';
 import { deploySummary, type SourceSummary } from '@/lib/source-options';
 
-/** The four create modes (tabs). */
-export type CreatePipelineTab = 'ai' | 'prompt' | 'upload' | 'form';
+/** The create modes, in tab order. `ai`: the mode generates with AI, so it needs the entitlement. */
+const CREATE_TABS = {
+  ai: { label: 'Git URL', ai: true },
+  prompt: { label: 'From prompt', ai: true },
+  upload: { label: 'Upload', ai: false },
+  form: { label: 'Wizard', ai: false },
+} as const satisfies Record<string, { label: string; ai: boolean }>;
+export type CreatePipelineTab = keyof typeof CREATE_TABS;
+const CREATE_TAB_IDS = Object.keys(CREATE_TABS) as CreatePipelineTab[];
+const CREATE_TAB_ITEMS: readonly TabBarItem[] = CREATE_TAB_IDS.map((id) => ({ id, label: CREATE_TABS[id].label }));
 
 /** Props for {@link CreatePipelineModal}. */
 interface CreatePipelineModalProps {
@@ -218,7 +226,7 @@ export default function CreatePipelineModal({
       deployPick: (p: DeployWithPick) => setDeployPicks((prev) => ({ ...prev, [tab]: p })),
       deployRunner: (r: { runnerId: string; region: string } | null) => setDeployRunners((prev) => ({ ...prev, [tab]: r })),
     });
-    return { ai: forTab('ai'), prompt: forTab('prompt'), upload: forTab('upload'), form: forTab('form') } satisfies Record<CreatePipelineTab, unknown>;
+    return Object.fromEntries(CREATE_TAB_IDS.map((tab) => [tab, forTab(tab)])) as Record<CreatePipelineTab, ReturnType<typeof forTab>>;
   }, []);
 
   // Each (re)open is a new session. The component is rendered unconditionally
@@ -353,7 +361,7 @@ export default function CreatePipelineModal({
 
   // AI tab selected without the entitlement — show the upsell, block submit/preview
   // (they would 403 server-side), and skip the AI tab's generation calls.
-  const aiGated = (activeTab === 'ai' || activeTab === 'prompt') && !aiEnabled;
+  const aiGated = CREATE_TABS[activeTab].ai && !aiEnabled;
   // Create waits while the Check says the create would be refused (a check
   // still running, or one that could not run, does not hold it: the create
   // itself re-runs every check).
@@ -389,17 +397,10 @@ export default function CreatePipelineModal({
     </div>
   );
 
-  const tabItems: TabBarItem[] = [
-    { id: 'ai', label: 'Git URL' },
-    { id: 'prompt', label: 'From prompt' },
-    { id: 'upload', label: 'Upload' },
-    { id: 'form', label: 'Wizard' },
-  ];
-
   const tabs = (
     <div className="px-6">
       <TabBar ariaLabel="Ways to create a pipeline"
-        items={tabItems}
+        items={CREATE_TAB_ITEMS}
         activeId={activeTab}
         onSelect={(id) => setActiveTab(id as CreatePipelineTab)}
         className="!mb-0"

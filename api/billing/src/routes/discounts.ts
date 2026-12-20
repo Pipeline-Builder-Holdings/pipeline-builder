@@ -4,7 +4,6 @@
 import {
   audited,
   requireAuth,
-  requireOrgAdminAssurance,
   requirePermission,
   requireSystemOrgPermission,
   sendPaginatedNested,
@@ -19,6 +18,7 @@ import {
   actorId,
   parsePage,
   recordAudit,
+  isDuplicateKeyError,
 } from '@pipeline-builder/api-core';
 import { rateLimitByOrg, withRoute } from '@pipeline-builder/api-server';
 import { Router } from 'express';
@@ -38,26 +38,18 @@ import {
   loadManageableSubscription,
   subscriptionIdMatches,
 } from '../helpers/discount-helpers.js';
-import { refuseTeamBilling } from '../helpers/root-org-guard.js';
+import { ADMIN_MFA, ROOT_ONLY } from '../helpers/route-guards.js';
 import { Campaign } from '../models/campaign.js';
 import { Discount } from '../models/discount.js';
 import type { DiscountDocument } from '../models/discount.js';
 import { Subscription } from '../models/subscription.js';
 import { DiscountMintSchema, DiscountUpdateSchema, DiscountApplySchema, DiscountRedeemSchema } from '../validation/schemas.js';
 
-const logger = createLogger('billing-discounts');
+/** Lets a system admin call these routes for another org (`x-org-id`). Kept a literal in each
+ *  route file: api-core's org-header-override-allowlist test reviews its use per file. */
 const AUTH_OPTS = { allowOrgHeaderOverride: true } as const;
 
-/**
- * The org policy "administrative actions require MFA" (the `org_admin_aal`
- * claim). Changing what the org pays for is an administrative action; billing
- * automation (API keys, service accounts) is legitimate, so machines pass and a
- * person needs an `aal: 2` session while the policy is on.
- */
-const ADMIN_MFA = requireOrgAdminAssurance({ machines: 'allow' }) as RequestHandler;
-
-/** Billing is owned by the account ROOT — a team org can't mutate it (see refuseTeamBilling). */
-const ROOT_ONLY = refuseTeamBilling as RequestHandler;
+const logger = createLogger('billing-discounts');
 
 /** Public shape of a discount record (nothing sensitive — tokens are separate). */
 function toDiscountResponse(d: DiscountDocument): Record<string, unknown> {
@@ -184,7 +176,7 @@ export function createDiscountRoutes(): Router {
       // The alias is the public redemption handle and is UNIQUE (sparse index).
       // A reused alias tripped it as an unhandled 11000 — a 500 that told the
       // admin nothing about which field was wrong.
-      if ((err as { code?: number }).code === 11000) {
+      if (isDuplicateKeyError(err)) {
         return sendError(res, 409, `The alias '${body.alias?.toUpperCase()}' is already in use`, ErrorCode.DUPLICATE_ENTRY);
       }
       throw err;

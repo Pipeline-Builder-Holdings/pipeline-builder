@@ -31,7 +31,7 @@ import { describe, it, expect } from '@jest/globals';
 import { PLAN_TIERS, VALID_TIERS, type PlanTier, type PlanTierLimits } from '@pipeline-builder/api-core';
 import { loadBillingConfig } from '../src/config/billing-config.js';
 import type { BundleConfig } from '../src/config/billing-types.js';
-import { volumeDiscountPct } from '../src/helpers/combo-pricing.js';
+import { volumeDiscountPct } from '../src/helpers/price-rounding.js';
 
 /** The countable limits a pack could plausibly top up. */
 const DIMS: (keyof PlanTierLimits)[] = [

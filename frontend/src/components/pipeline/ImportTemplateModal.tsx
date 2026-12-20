@@ -116,9 +116,10 @@ export function ImportTemplateModal({ canPublish, onClose, onImported }: ImportT
     }, note);
   };
 
-  const footer = (
+  // Cancel takes Modal's guarded close: it asks before discarding pasted JSON.
+  const footer = (requestClose: () => void) => (
     <ModalFooter
-      onCancel={onClose}
+      onCancel={requestClose}
       onConfirm={handleImport}
       loading={saving}
       confirmDisabled={!text.trim()}
@@ -127,7 +128,7 @@ export function ImportTemplateModal({ canPublish, onClose, onImported }: ImportT
   );
 
   return (
-    <Modal title="Import template" onClose={onClose} maxWidth="max-w-lg" tall footer={footer}>
+    <Modal title="Import template" onClose={onClose} maxWidth="max-w-lg" tall footer={footer} dirty={!!text.trim() && !imported} busy={importM.pending}>
       <div className="space-y-4">
         <p className="text-sm text-fg-muted">
           Paste a template JSON (or upload a <code>.json</code> file). Expected shape: <code>{'{ name, category?, description?, keywords?, props, inputs? }'}</code>. A full exported template also works — extra fields are ignored.

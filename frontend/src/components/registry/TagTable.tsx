@@ -15,6 +15,7 @@ import { ResourceList } from '@/components/ui/ResourceList';
 import { useRowSelection, allSelected } from '@/components/dashboard/BulkActionBar';
 import type { TagMetadata } from '@/hooks/useTagsWithMetadata';
 import { formatBytes } from '@/lib/format';
+import { isAppendOnlyRepo } from './append-only';
 
 interface TagTableProps {
   repo: string;
@@ -70,8 +71,10 @@ const ROW_CAP = 500;
  */
 export function TagTable({
   repo, tags, loading, enrichingMetadata, error, selectedTag,
-  onSelect, onCopy, onDelete, onBulkDelete, onRefresh, metadata, canCopy, canPurge,
+  onSelect, onCopy, onDelete, onBulkDelete, onRefresh, metadata, canCopy, canPurge: holdsPurge,
 }: TagTableProps) {
+  // A published plugin's images are append-only: a delete there is always refused.
+  const canPurge = holdsPurge && !isAppendOnlyRepo(repo);
   const [filter, setFilter] = useState('');
   const { selectedIds: selected, toggle: toggleSelect, toggleAll, clear: clearSelection, replace: replaceSelection } = useRowSelection();
 

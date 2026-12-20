@@ -372,14 +372,14 @@ interface DeploymentListProps {
  */
 function DeploymentList({ deployments, pipelineSelected, markEnvironment, canMark, readOnly, onMarkOutcome }: DeploymentListProps) {
   // Per-row in-flight guard so a double-click can't fire two outcome writes.
-  const [pending, setPending] = useState<string | null>(null);
+  const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
 
   const mark = async (executionId: string, outcome: 'failed' | 'restored') => {
-    setPending(executionId);
+    setPending((prev) => new Set(prev).add(executionId));
     try {
       await onMarkOutcome(executionId, outcome);
     } finally {
-      setPending(null);
+      setPending((prev) => new Set([...prev].filter((id) => id !== executionId)));
     }
   };
 
@@ -431,7 +431,7 @@ function DeploymentList({ deployments, pipelineSelected, markEnvironment, canMar
                           variant="ghost"
                           size="xs"
                           readOnly={readOnly}
-                          disabled={pending === d.execution_id}
+                          disabled={pending.has(d.execution_id)}
                           onClick={() => mark(d.execution_id, 'failed')}
                           className={`max-sm:flex-1 max-sm:border max-sm:border-default ${TAP_TARGET}`}
                           title='Mark this deployment as failed in production (post-deploy failure)'
@@ -442,7 +442,7 @@ function DeploymentList({ deployments, pipelineSelected, markEnvironment, canMar
                           variant="ghost"
                           size="xs"
                           readOnly={readOnly}
-                          disabled={pending === d.execution_id}
+                          disabled={pending.has(d.execution_id)}
                           onClick={() => mark(d.execution_id, 'restored')}
                           className={`max-sm:flex-1 max-sm:border max-sm:border-default ${TAP_TARGET}`}
                           title='Mark this deployment as restored (recovery — feeds median time to restore)'

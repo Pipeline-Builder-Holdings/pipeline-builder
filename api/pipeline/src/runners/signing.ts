@@ -104,6 +104,11 @@ export interface ResolvedSigner {
   versionOrgIds: string[];
   /** Their `runner_key_version` when it was resolved. */
   version: number;
+  /**
+   * When (ms) another key signs for this org without any row changing: a
+   * transition's `switch_at`. The entry is dropped then, whatever the version says.
+   */
+  validUntil?: number;
 }
 
 export interface OrgSignerCacheOptions {
@@ -131,7 +136,8 @@ interface Entry extends ResolvedSigner { checkedAt: number }
 
 /**
  * The per-replica signer cache. A hit younger than `ttlMs` is served as is; an
- * older one re-reads the version and is kept only if it is unchanged.
+ * older one re-reads the version and is kept only if it is unchanged. Neither
+ * outlives the entry's `validUntil`.
  * Concurrent first calls for one org share one resolution.
  */
 export function createOrgSignerCache(opts: OrgSignerCacheOptions): OrgSignerCache {
@@ -161,11 +167,13 @@ export function createOrgSignerCache(opts: OrgSignerCacheOptions): OrgSignerCach
       const key = orgId.toLowerCase();
       const hit = entries.get(key);
       if (hit) {
-        if (now() - hit.checkedAt < ttl) return hit.signer;
-        const v = await opts.version(hit.versionOrgIds);
-        if (v === hit.version && entries.get(key) === hit) {
-          hit.checkedAt = now();
-          return hit.signer;
+        if (now() < (hit.validUntil ?? Number.POSITIVE_INFINITY)) {
+          if (now() - hit.checkedAt < ttl) return hit.signer;
+          const v = await opts.version(hit.versionOrgIds);
+          if (v === hit.version && entries.get(key) === hit) {
+            hit.checkedAt = now();
+            return hit.signer;
+          }
         }
         if (entries.get(key) === hit) {
           entries.delete(key);

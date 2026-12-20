@@ -25,6 +25,11 @@ import { Schema, model } from 'mongoose';
 
 export type SamlSpKeyPurpose = 'signing' | 'encryption' | 'test-marker';
 
+/** Encryption context the private halves are wrapped under (a deployment key, not
+ *  an org's). One constant: a re-encryption under any other context would make
+ *  every SAML connection's key unreadable. */
+export const SAML_SP_SECRET_CONTEXT = 'saml-sp-keys';
+
 export interface SamlSpKeyData {
   _id: SamlSpKeyPurpose;
   /** JSON EncryptedBlob of the PEM private key (or the HMAC secret). */

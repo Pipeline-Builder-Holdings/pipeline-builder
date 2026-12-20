@@ -118,7 +118,7 @@ export function register(program: Command): void {
         // ── Explicit registration ──
         if (options.id) {
           printSection('Re-registering pipeline');
-          const pipelineRes = await client.get<PipelineResponse>(`${pipelineUrl}/${options.id}`);
+          const pipelineRes = await client.get<PipelineResponse>(`${pipelineUrl}/${encodeURIComponent(options.id)}`);
           const pipeline = extractSingleResponse<Pipeline>(pipelineRes, 'pipeline', 'id');
           if (!pipeline) {
             printError('Pipeline not found in platform');

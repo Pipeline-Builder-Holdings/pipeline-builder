@@ -19,6 +19,7 @@ import { type AIProviderStatus, type OrgAIInherited } from '@/types';
 import { BEDROCK_BYOK_REGIONS, bedrockKeyProblem, isAIKeyProviderId } from '@pipeline-builder/api-core/ai-catalog';
 import { AI_PROVIDER_NAMES, PLATFORM_MODEL_NAME, isBedrockByok } from '@/lib/ai-constants';
 import api, { ApiError } from '@/lib/api';
+import { continueAfterStepUp } from '@/lib/api/errors';
 import type { OrgAIConfigUpdate, OrgAIKeyTest } from '@/lib/api/domains/organizations-settings';
 import { formatError } from '@/lib/constants';
 import { useResetOnChange } from '@/hooks/useResetOnChange';
@@ -333,9 +334,7 @@ export function AIProviderConfig({ canEdit }: AIProviderConfigProps) {
     if (!op) return;
     const { body, success: done, failure } = describeOp(op);
     const org = orgId;
-    setOpBusy(op, true);
-    try {
-      const response = await api.updateOrgAIConfig(body, stepUpToken);
+    const landed = (response: Awaited<ReturnType<typeof api.updateOrgAIConfig>>) => {
       if (currentOrg.current !== org) return;
       if (op.type === 'toggle') setAiEnabled(response.data?.aiEnabled ?? op.enabled);
       if (response.data?.providers) setProviders(response.data.providers);
@@ -348,8 +347,17 @@ export function AIProviderConfig({ canEdit }: AIProviderConfigProps) {
       } else if (op.type === 'update' || op.type === 'region' || (op.type === 'remove' && editingProvider === op.id)) {
         closeEdit();
       }
-    } catch (err) {
+    };
+    const failed = (err: unknown) => {
       if (currentOrg.current === org) setError(formatError(err, failure));
+    };
+    setOpBusy(op, true);
+    try {
+      landed(await api.updateOrgAIConfig(body, stepUpToken));
+    } catch (err) {
+      // A token that raced its expiry is refused again and the global dialog
+      // replays the write: finish on the replay, not with an error under it.
+      if (!continueAfterStepUp(err, landed, failed)) failed(err);
     } finally {
       if (currentOrg.current === org) setOpBusy(op, false);
     }

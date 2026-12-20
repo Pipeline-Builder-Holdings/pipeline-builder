@@ -39,12 +39,37 @@ jest.unstable_mockModule('../src/models/audit-chain-head.js', () => ({
     updateOne: (...a: [never, never]) => mockHeadUpdateOne(...a),
   },
 }));
-jest.unstable_mockModule('../src/models/audit-event.js', () => ({ __esModule: true, default: {} }));
+/** Stored events the exporter compares the published head with: `<chain>:<seq>` → hash. */
+let events = new Map<string, string>();
+jest.unstable_mockModule('../src/models/audit-event.js', () => ({
+  __esModule: true,
+  default: {
+    findOne: (f: { affectedOrgId: string; seq: number }) => ({
+      select: () => ({
+        lean: async () => {
+          const hash = events.get(`${f.affectedOrgId}:${f.seq}`);
+          return hash ? { hash } : null;
+        },
+      }),
+    }),
+  },
+}));
+/** Retention watermarks, as `recordRetentionWatermark` signed them. */
+let checkpoints: Array<{ chainKey: string; seq: number }> = [];
+jest.unstable_mockModule('../src/models/audit-chain-checkpoint.js', () => ({
+  __esModule: true,
+  default: {
+    create: async (doc: { chainKey: string; seq: number }) => { checkpoints.push(doc); return doc; },
+    findOne: (f: { chainKey: string }) => ({
+      sort: () => ({ lean: async () => checkpoints.filter((c) => c.chainKey === f.chainKey).sort((a, b) => b.seq - a.seq)[0] ?? null }),
+    }),
+  },
+}));
 const mockIncCounter = jest.fn();
 jest.unstable_mockModule('../src/observability/metrics.js', () => ({ incCounter: (...a: unknown[]) => mockIncCounter(...a), setGauge: jest.fn() }));
 
 const { exportAuditChainHeads, fetchPublishedHead, runAuditHeadExportSweep, signHead } = await import('../src/services/audit-head-export.js');
-const { PublishedHeadInvalidError } = await import('../src/helpers/audit-chain.js');
+const { PublishedHeadInvalidError, recordRetentionWatermark } = await import('../src/helpers/audit-chain.js');
 const { signV4 } = await import('../src/utils/s3-sigv4.js');
 
 /** A fake S3 (path-style) keeping every PUT; GET serves the latest body. */
@@ -52,6 +77,8 @@ let objects = new Map<string, { body: string; headers: Record<string, string> }>
 const realFetch = globalThis.fetch;
 beforeEach(() => {
   heads = [];
+  events = new Map();
+  checkpoints = [];
   objects = new Map();
   mockHeadUpdateOne.mockClear();
   globalThis.fetch = (async (url: string, init: { method: string; headers: Record<string, string>; body?: Buffer }) => {
@@ -153,6 +180,67 @@ describe('exportAuditChainHeads', () => {
     heads = [{ _id: 'org-1', seq: 2, hash: 'c'.repeat(64), headCreatedAt: new Date() }];
     expect(await exportAuditChainHeads({ ...headCfg, endpoint: '' })).toEqual({ exported: 0, failed: 0 });
     expect(objects.size).toBe(0);
+  });
+});
+
+// Someone with database write access deletes the newest rows and rewinds the
+// head. The chain then grows back past the published seq by itself; publishing
+// the regrown head over `latest.json` would erase the one record that exposes it.
+describe('exportAuditChainHeads — a published head the chain no longer holds', () => {
+  const LATEST = '/audit-heads/audit-heads/org-1/latest.json';
+  const at = (seq: number, hash: string, headCreatedAt = new Date()) => {
+    heads = [{ _id: 'org-1', seq, hash: hash.repeat(64), headCreatedAt, exportedSeq: heads[0]?.exportedSeq }];
+    events.set(`org-1:${seq}`, hash.repeat(64));
+  };
+  beforeEach(async () => {
+    at(5, 'a');
+    expect(await exportAuditChainHeads(headCfg)).toEqual({ exported: 1, failed: 0 });
+  });
+
+  it('publishes normally while the chain still holds it', async () => {
+    at(8, 'b');
+    expect(await exportAuditChainHeads(headCfg)).toEqual({ exported: 1, failed: 0 });
+    expect(JSON.parse(objects.get(LATEST)!.body).seq).toBe(8);
+  });
+
+  it('refuses to overwrite it when another event now sits at that seq', async () => {
+    at(8, 'b');
+    events.set('org-1:5', 'f'.repeat(64));
+    expect(await exportAuditChainHeads(headCfg)).toEqual({ exported: 0, failed: 1 });
+    expect(JSON.parse(objects.get(LATEST)!.body).seq).toBe(5);
+    expect(mockIncCounter).toHaveBeenCalledWith('audit_head_export_total', { result: 'failed' });
+  });
+
+  it('refuses when the event is gone and no prune accounts for it', async () => {
+    at(3, 'c');
+    events.delete('org-1:5');
+    heads[0].exportedSeq = 0; // the attacker can rewrite this too
+    expect(await exportAuditChainHeads(headCfg)).toEqual({ exported: 0, failed: 1 });
+    expect(JSON.parse(objects.get(LATEST)!.body).seq).toBe(5);
+  });
+
+  it('publishes when a signed retention watermark accounts for the missing event', async () => {
+    at(8, 'b');
+    events.delete('org-1:5');
+    await recordRetentionWatermark('org-1', { seq: 6, hash: 'e'.repeat(64), createdAt: new Date() });
+    expect(await exportAuditChainHeads(headCfg)).toEqual({ exported: 1, failed: 0 });
+  });
+
+  it('never replaces a newer published head with an older one (a concurrent exporter got further)', async () => {
+    at(8, 'b');
+    await exportAuditChainHeads(headCfg);
+    heads = [{ _id: 'org-1', seq: 7, hash: 'd'.repeat(64), headCreatedAt: new Date() }];
+    expect((await exportAuditChainHeads(headCfg)).failed).toBe(0);
+    expect(JSON.parse(objects.get(LATEST)!.body).seq).toBe(8);
+  });
+
+  it('publishes a first head when the store answers 403 for a missing key (no list permission)', async () => {
+    heads = [{ _id: 'org-new', seq: 1, hash: 'a'.repeat(64), headCreatedAt: new Date() }];
+    const store = globalThis.fetch;
+    globalThis.fetch = (async (url: string, init: { method: string }) => (init.method === 'GET'
+      ? new Response('AccessDenied', { status: 403 })
+      : store(url, init as never))) as unknown as typeof fetch;
+    expect(await exportAuditChainHeads(headCfg)).toEqual({ exported: 1, failed: 0 });
   });
 });
 

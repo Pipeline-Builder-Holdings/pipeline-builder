@@ -33,35 +33,29 @@ function retentionEnvDays(name: string, fallback: number): number {
 export const REPORTING_EVENT_RETENTION_DAYS = retentionEnvDays('REPORTING_EVENT_RETENTION_DAYS', 30);
 export const REPORTING_DORA_RETENTION_DAYS = retentionEnvDays('REPORTING_DORA_RETENTION_DAYS', 180);
 
-/** Effective standard-event retention (days): a valid per-org override wins,
- *  else the global env default. Shared by the sweep + the settings surface so
- *  they can't drift. The `-1` unlimited sentinel passes straight
- *  through — the sweep reads it as "keep forever, skip this org's standard
- *  events". A positive override clamps to [1, RETENTION_MAX_DAYS]; a `null`, a
- *  non-integer, or any other out-of-range value (e.g. 0, -2) falls back to the
- *  env default. */
-export function resolveEventRetentionDays(override?: number | null): number {
+/**
+ * Effective retention (days): a valid per-org override wins, else the global env
+ * `fallback`. The `-1` unlimited sentinel passes straight through — the sweep
+ * reads it as "keep forever". A positive override clamps to
+ * [1, RETENTION_MAX_DAYS]; a `null`, a non-integer, or any other out-of-range
+ * value (e.g. 0, -2) falls back.
+ */
+function resolveRetentionDays(override: number | null | undefined, fallback: number): number {
   if (override === -1) return -1;
   return override != null && Number.isInteger(override) && override >= RETENTION_MIN_DAYS
-    ? Math.min(override, RETENTION_MAX_DAYS) : REPORTING_EVENT_RETENTION_DAYS;
+    ? Math.min(override, RETENTION_MAX_DAYS) : fallback;
 }
 
-/** Effective DORA-source retention (days): a valid per-org override wins, else
- *  the global env default. The `-1` unlimited sentinel passes straight
- *  through — the sweep reads it as "keep forever, skip this org's DORA-source
- *  windows". A positive override clamps to [1, RETENTION_MAX_DAYS]; a `null`, a
- *  non-integer, or any other out-of-range value (e.g. 0, -2) falls back to the
- *  env default. */
-export function resolveDoraRetentionDays(override?: number | null): number {
-  if (override === -1) return -1;
-  return override != null && Number.isInteger(override) && override >= RETENTION_MIN_DAYS
-    ? Math.min(override, RETENTION_MAX_DAYS) : REPORTING_DORA_RETENTION_DAYS;
-}
+/** Effective standard-event retention (see {@link resolveRetentionDays}), shared by the sweep and the settings surface. */
+export const resolveEventRetentionDays = (override?: number | null): number =>
+  resolveRetentionDays(override, REPORTING_EVENT_RETENTION_DAYS);
+
+/** Effective DORA-source retention (see {@link resolveRetentionDays}), shared by the sweep and the settings surface. */
+export const resolveDoraRetentionDays = (override?: number | null): number =>
+  resolveRetentionDays(override, REPORTING_DORA_RETENTION_DAYS);
 
 /** The cutoff instant for a retention window: rows with `created_at` strictly
  *  before this (`< cutoff`) are expired. Deterministic for a fixed `now`. */
 export function retentionCutoff(now: Date, days: number): Date {
   return new Date(now.getTime() - days * 86_400_000);
 }
-
-/** Per-org retention override row. Both nullable ⇒ global defaults. */

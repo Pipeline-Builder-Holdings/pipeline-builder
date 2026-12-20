@@ -38,17 +38,17 @@ export const HEALTH_WEIGHTS: Readonly<Record<HealthComponent, number>> = {
 };
 
 /** Fewer available components than this ⇒ no score. */
-export const HEALTH_MIN_COMPONENTS = 3;
+const HEALTH_MIN_COMPONENTS = 3;
 /** Runs needed in the window before the success rate counts. */
-export const HEALTH_MIN_RUNS = 20;
+const HEALTH_MIN_RUNS = 20;
 /** Ratings needed before the rating counts. */
-export const HEALTH_MIN_RATINGS = 3;
+const HEALTH_MIN_RATINGS = 3;
 /** Release age: full marks up to this many days, zero at {@link HEALTH_RELEASE_ZERO_DAYS}. */
-export const HEALTH_RELEASE_FULL_DAYS = 90;
-export const HEALTH_RELEASE_ZERO_DAYS = 540;
+const HEALTH_RELEASE_FULL_DAYS = 90;
+const HEALTH_RELEASE_ZERO_DAYS = 540;
 /** Base-image age: full marks up to this many days, zero at {@link HEALTH_BASE_IMAGE_ZERO_DAYS}. */
-export const HEALTH_BASE_IMAGE_FULL_DAYS = 60;
-export const HEALTH_BASE_IMAGE_ZERO_DAYS = 365;
+const HEALTH_BASE_IMAGE_FULL_DAYS = 60;
+const HEALTH_BASE_IMAGE_ZERO_DAYS = 365;
 
 /** One component's contribution: its 0..1 score (null = missing, dropped) and its nominal weight. */
 export interface HealthComponentScore {

@@ -1,11 +1,10 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { createLogger, isSystemAdmin, isSystemOrgId, normalizeOrgId, recordAuthzDenial, sendError, userHasPermission, type Permission } from '@pipeline-builder/api-core';
+import { createLogger, isSystemAdmin, isSystemOrgId, normalizeOrgId, recordAuthzDenial, sendError, userHasPermission, type Permission, isDuplicateKeyError } from '@pipeline-builder/api-core';
 import type { Request, Response } from 'express';
 import { PENDING_STATE_FULL, PENDING_STATE_UNAVAILABLE } from './pending-state-errors.js';
 import type { RoleAssignmentActor } from '../services/role-authority.js';
-import { isDuplicateKeyError } from '../utils/mongo-errors.js';
 
 const logger = createLogger('platform-api');
 

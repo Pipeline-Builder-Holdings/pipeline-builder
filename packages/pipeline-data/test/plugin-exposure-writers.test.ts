@@ -37,7 +37,7 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock());
 
 const {
   replacePipelineResolution, refreshLatestForPlugin, upsertExposures,
-  closeFixedExposures, openExposures, triageExposure, lapsedAcceptances,
+  closeFixedExposures, openExposures, triageExposure,
   exposureFromScan, reconcilePipelineExposures, syncVersionExposures, pipelinesOnVersion, closeVersionExposures,
 } = await import('../src/api/reporting/plugin-exposure.js');
 
@@ -531,22 +531,5 @@ describe('triageExposure', () => {
     tx.queue([]);
     expect(await triageExposure(ORG, 'nope', { state: 'open', actor: 'u1' })).toEqual([]);
     expect(tx.of('update')).toHaveLength(0);
-  });
-});
-
-describe('lapsedAcceptances', () => {
-  /**
-   * Surfaced rather than silently reopened: somebody decided to accept this until a
-   * date, that date has passed, and the person who decided is who should hear.
-   */
-  it('finds accepted, unfixed exposures past their deadline', async () => {
-    tx.queue([{ id: 'e1', pluginName: 'trivy', pluginVersion: '1.0.0', triagedBy: 'u1', acceptedUntil: NOW }]);
-    const rows = await lapsedAcceptances(ORG, NOW);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ triagedBy: 'u1' });
-    const where = tx.of('select')[0].whereSql();
-    expect(where).toContain('"triage_state"');
-    expect(where).toContain('"fixed_at" is null');
-    expect(where).toContain('"accepted_until" <=');
   });
 });

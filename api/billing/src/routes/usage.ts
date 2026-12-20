@@ -11,9 +11,11 @@ import { buildUsageRollupFor } from '../helpers/usage-helpers.js';
 import { Plan } from '../models/plan.js';
 import { Subscription } from '../models/subscription.js';
 
-const logger = createLogger('billing-usage');
-
+/** Lets a system admin call these routes for another org (`x-org-id`). Kept a literal in each
+ *  route file: api-core's org-header-override-allowlist test reviews its use per file. */
 const AUTH_OPTS = { allowOrgHeaderOverride: true } as const;
+
+const logger = createLogger('billing-usage');
 
 /**
  * Cost-and-usage rollup for the active org.

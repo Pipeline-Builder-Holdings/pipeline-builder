@@ -15,28 +15,11 @@
  * No key material crosses this call; failures carry org id, kid and a message.
  */
 
-import {
-  PIPELINE_INTERNAL,
-  SYSTEM_ORG_ID,
-  callInternal,
-  createSafeClient,
-  errorMessage,
-  getServiceAuthHeader,
-} from '@pipeline-builder/api-core';
+import { callInternal, PIPELINE_INTERNAL } from '@pipeline-builder/api-core';
+import { runRemoteReencrypt, type RemoteReencryptResult } from './remote-reencrypt.js';
 import { config } from '../config/index.js';
 
-const REENCRYPT = PIPELINE_INTERNAL.reencryptRunnerSigningKeys;
-
-export interface RunnerKeyReencryptCounts {
-  scanned: number;
-  reencrypted: number;
-  failures: Array<{ orgId: string; kid: string; error: string }>;
-}
-
-/** `ok: false` = the job did not run or some rows stayed unreadable; `error` says which. */
-export type RunnerKeyReencryptResult =
-  | { ok: true; counts: RunnerKeyReencryptCounts }
-  | { ok: false; error: string; counts?: RunnerKeyReencryptCounts };
+export type RunnerKeyReencryptResult = RemoteReencryptResult<{ orgId: string; kid: string; error: string }>;
 
 /**
  * Ask the pipeline service to re-encrypt its runner signing keys.
@@ -45,39 +28,22 @@ export type RunnerKeyReencryptResult =
  *  - `orgId` + `previousKmsConfig`: one org after its per-org KMS config changed
  *    (`null` = the rows were under the shared provider).
  */
-export async function reencryptRunnerSigningKeys(
+export function reencryptRunnerSigningKeys(
   input: { orgId?: string; previousKmsConfig?: { keyId: string; ciphertextBase64: string } | null } = {},
 ): Promise<RunnerKeyReencryptResult> {
   const body = input.orgId
     ? { orgId: input.orgId, previousKmsConfig: input.previousKmsConfig ?? null }
     : {};
-  try {
-    const client = createSafeClient({
+  return runRemoteReencrypt({
+    service: 'pipeline',
+    subject: 'Runner signing key',
+    unit: 'key',
+    endpoint: () => ({
       host: config.pipeline.serviceHost,
       port: config.pipeline.servicePort,
       timeout: config.pipeline.runnerKeyReencryptTimeoutMs,
-    });
-    const result = await callInternal(client, REENCRYPT, {
-      body,
-      options: { headers: { Authorization: getServiceAuthHeader({ serviceName: 'platform', orgId: SYSTEM_ORG_ID, role: 'owner' }) } },
-    });
-    if (!result.ok) {
-      const why = result.reason === 'unreachable' ? 'pipeline service unreachable'
-        : result.reason === 'status' ? `pipeline service responded HTTP ${result.status}`
-          : `unreadable pipeline response (${result.error})`;
-      return { ok: false, error: `Runner signing key re-encryption failed: ${why}` };
-    }
-    const counts = result.data;
-    if (counts.failures.length > 0) {
-      return {
-        ok: false,
-        counts,
-        error: `Runner signing key re-encryption left ${counts.failures.length} key(s) unreadable: `
-          + counts.failures.map((f) => `${f.orgId}/${f.kid}`).join(', '),
-      };
-    }
-    return { ok: true, counts };
-  } catch (err) {
-    return { ok: false, error: `Runner signing key re-encryption failed: ${errorMessage(err)}` };
-  }
+    }),
+    call: (client, options) => callInternal(client, PIPELINE_INTERNAL.reencryptRunnerSigningKeys, { body, options }),
+    rowName: (f) => `${f.orgId}/${f.kid}`,
+  });
 }

@@ -68,7 +68,7 @@ export async function fetchWithTimeout(
 }
 
 /** A header's value, whatever its case (undefined when absent). */
-function headerValue(headers: Record<string, string> | undefined, name: string): string | undefined {
+export function headerValue(headers: Record<string, string> | undefined, name: string): string | undefined {
   if (!headers) return undefined;
   const key = Object.keys(headers).find((k) => k.toLowerCase() === name);
   return key === undefined ? undefined : headers[key];

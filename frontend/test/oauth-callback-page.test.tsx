@@ -152,3 +152,15 @@ it('after MFA, a password below the org policy opens the new-password step inste
   fireEvent.click(screen.getByRole('button', { name: /change password and sign in/i }));
   await waitFor(() => expect(mockCompleteRequiredPasswordChange).toHaveBeenCalledWith('pw-1', 'a-much-longer-password'));
 });
+
+it('a spent two-factor challenge goes back to sign in instead of asking for codes nothing accepts', async () => {
+  stash({ state: 's1', kind: 'login', returnUrl: '/dashboard' });
+  mockApi.completeOAuthCallback.mockResolvedValue({ success: true, data: { mfaRequired: true, challengeId: 'chal-1' } });
+  mockCompleteMfaLogin.mockRejectedValueOnce(Object.assign(new Error('This sign-in has expired. Sign in again.'), { code: 'TOTP_INVALID_CHALLENGE' }));
+  render(<OAuthCallbackPage />);
+  fireEvent.change(await screen.findByLabelText(/authentication code/i), { target: { value: '123456' } });
+  fireEvent.click(screen.getByRole('button', { name: /verify/i }));
+  expect(await screen.findByText('This sign-in has expired. Sign in again.')).toBeInTheDocument();
+  expect(screen.queryByLabelText(/authentication code/i)).not.toBeInTheDocument();
+  expect(screen.getByText(/back to sign in/i)).toBeInTheDocument();
+});

@@ -42,6 +42,7 @@ import { notifyDecision, titleOfRequest } from './notify.js';
 import { RegistryPublicationError } from './registry.js';
 import { onRemediationRequestPublished } from './remediation-fixes.js';
 import { publishers, requests, versions } from './store.js';
+import { payloadOf } from './util.js';
 import { config } from '../../config.js';
 import { DAY_MS } from '../../helpers/time.js';
 import { getHealthRedisConnection } from '../../queue/connections.js';
@@ -95,7 +96,6 @@ type ExecutionOutcome =
   | { status: 'refused'; error: unknown }
   | { status: 'busy' };
 
-const payloadOf = (r: Req) => (r.payload ?? {}) as Record<string, unknown>;
 
 /** The claim's recorded state (an approved request always has one; a default guards a hand-written row). */
 function executionStateOf(r: Req): ExecutionState {

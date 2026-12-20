@@ -27,6 +27,7 @@ import {
   type ComplianceViolation,
   recordAudit,
   toolchainReleasePin,
+  VISIBILITIES,
   withProposalProvenance,
 } from '@pipeline-builder/api-core';
 import { deployedPipelineNames, describeOperationsMetadata, replaceNonAlphanumeric, resolvePipelineProps } from '@pipeline-builder/pipeline-core';
@@ -157,7 +158,7 @@ export function pluginWarningsField(warnings: readonly PluginWarning[] | undefin
 
 /** A stored visibility column value the resolver's type accepts. */
 function isVisibility(value: unknown): value is ReturnType<typeof resolveVisibility> {
-  return value === 'private' || value === 'org' || value === 'public';
+  return (VISIBILITIES as readonly unknown[]).includes(value);
 }
 
 /** Normalized identity of a pipeline about to be created. */

@@ -31,7 +31,11 @@ export function withController(
     try {
       await handler(req, res);
     } catch (err) {
-      if (!res.headersSent) handleControllerError(res, err, `[${label}] Error`);
+      if (res.headersSent) {
+        logger.error(`[${label}] Error after the response started`, { error: safeErrorForLog(err) });
+        return;
+      }
+      handleControllerError(res, err, `[${label}] Error`);
     }
   };
 }

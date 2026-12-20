@@ -6,6 +6,8 @@
  * an uploaded plugin and its pushed image, derived from the stored plugin row.
  */
 
+import { SHA256_DIGEST_PATTERN } from '../types/image-digest.js';
+
 /**
  * The attributes the plugin service sends to `/compliance/validate/plugin`.
  *
@@ -92,8 +94,6 @@ export interface PluginImageRow {
   labels?: unknown;
 }
 
-const SIGNED_DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
-
 /**
  * Whether a plugin runs on its own image: `metadata_only` builds none and a
  * `ManualApprovalStep` never runs one. Same rule as the plugin worker's skip.
@@ -150,7 +150,7 @@ export function derivePluginImageCompliance(
   const scanned = row.scannedAt !== null && row.scannedAt !== undefined;
   const attributes: PluginComplianceAttributes = {
     tags,
-    signed: typeof row.imageDigest === 'string' && SIGNED_DIGEST_RE.test(row.imageDigest),
+    signed: typeof row.imageDigest === 'string' && SHA256_DIGEST_PATTERN.test(row.imageDigest),
     scanned,
   };
   if (scanned) {

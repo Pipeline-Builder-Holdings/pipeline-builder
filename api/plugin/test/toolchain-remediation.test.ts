@@ -179,6 +179,7 @@ function ports(o: { labels?: Record<string, string>; smokeFails?: boolean; gateR
     imageConfig: async (r: { name: string }) => ({ user: r.name === 'cdk-synth' ? '1000:1000' : '', entrypoint: null, cmd: ['bash'], workingDir: '/app' }),
     imageLabels: async () => o.labels ?? LABELS,
     layerIds: async () => [],
+    imageUser: async () => '',
     smokeTest: async (r: { name: string }, command: string) => { smokes.push({ name: r.name, command }); if (o.smokeFails) throw new Error('synth failed'); },
     resolveDigest: async (ref: string) => (ref.startsWith('node:') ? D('e') : null),
     runTool: async () => undefined,
@@ -458,6 +459,14 @@ describe('the decision routes (system org + plugins:write; approve / reject step
     expect(res.body.details).toMatchObject({ reason: 'GATE_REFUSED', half: 'pipeline-bootstrap' });
     expect(persisted).toEqual([]);
     expect((await getRemediation(row.id))!).toMatchObject({ stage: 'awaiting_approval', decidedAt: null });
+  });
+
+  it('REGRESSION: a re-scan that cannot run releases the publish lease, so the approver can try again at once', async () => {
+    const { row } = await awaiting();
+    const down = { ...ports(), scan: async () => { throw new Error('registry unreachable'); } };
+    expect((await call(routes(down).router, 'post', '/toolchain-fixes/:id/approve', { params: { id: row.id } })).statusCode).toBe(500);
+    expect(counters).toContainEqual(['toolchain_fix_failures_total', { stage: 'publish' }]);
+    expect((await call(routes().router, 'post', '/toolchain-fixes/:id/approve', { params: { id: row.id } })).statusCode).toBe(200);
   });
 
   it('reject discards the candidate images and publishes nothing', async () => {

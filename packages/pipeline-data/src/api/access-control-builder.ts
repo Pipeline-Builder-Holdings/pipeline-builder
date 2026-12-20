@@ -133,7 +133,7 @@ export interface BaseAccessFilter {
 }
 
 /** Fail-closed predicate: matches no rows. */
-const NO_ROWS: SQL = sql`false`;
+export const NO_ROWS: SQL = sql`false`;
 
 /** Per-entity tuning of {@link AccessControlQueryBuilder}. */
 export interface AccessControlOptions {

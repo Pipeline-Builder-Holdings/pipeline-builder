@@ -79,7 +79,7 @@ import {
   reportDefinitionPatch,
   WEEK_STARTS,
 } from '@pipeline-builder/api-core';
-import type { FeatureFlag, ReportDefinitionDraft, ReportEditField, ReportEditState, ReportPauseReason, ReportSectionId } from '@pipeline-builder/api-core';
+import type { FeatureFlag, ReportDefinitionDraft, ReportEditField, ReportEditState, ReportPauseReason, ReportRunStatus, ReportSectionId } from '@pipeline-builder/api-core';
 import type { AskToolName } from '@pipeline-builder/api-core/ai-catalog';
 import { z } from 'zod';
 
@@ -87,7 +87,7 @@ import type { CommitTarget, DeclinedProposal, ProposalKind, ReportEditProposal, 
 import { ASK_PROVENANCE, commitTargetFor, declined } from '../proposals.js';
 import { ResourceId } from '../tool-deps.js';
 import type { AgentToolDeps, ToolMeta } from '../tool-deps.js';
-import { asArray, asRecord, asUntrusted, listPage, schemaProblems, settleRead, unwrap } from '../tool-helpers.js';
+import { asArray, asRecord, asUntrusted, isoTimestampOf, listPage, schemaProblems, settleRead, unwrap } from '../tool-helpers.js';
 import type { Unavailable } from '../tool-helpers.js';
 import { CAP, LINK, MAX_ROWS, noAddress, ownerOf, unavailableText } from './shapes.js';
 
@@ -246,28 +246,16 @@ function resolveReport(rows: ReadonlyArray<Record<string, unknown>>, report: str
  * otherwise; an entitlement pause is also billing's to lift (its resume path looks
  * for that exact reason, which a manual resume would erase).
  */
-function systemPauseRefusal(reason: ReportPauseReason, id: string): string {
-  switch (reason) {
-    case 'entitlement':
-      return 'This report was paused because the organization\'s Stakeholder Reports plan lapsed. It needs that plan again, and then '
-        + `resumes on its own; Ask cannot resume it. See ${LINK.billing}.`;
-    case 'owner_inactive':
-      return 'This report was paused because its owner is no longer an active member. Transfer it to an active member on the Reports page '
-        + `(${LINK.report(id)}); that resumes it. Ask cannot resume it or change its owner.`;
-    case 'permission_lost':
-      return 'This report was paused because its owner no longer holds a permission it needs. Transfer it to someone who does on the Reports '
-        + `page (${LINK.report(id)}), or restore the owner's permission; Ask cannot resume it or change its owner.`;
-  }
-}
+const SYSTEM_PAUSE_REFUSALS: Readonly<Record<ReportPauseReason, (id: string) => string>> = {
+  entitlement: () => 'This report was paused because the organization\'s Stakeholder Reports plan lapsed. It needs that plan again, and then '
+    + `resumes on its own; Ask cannot resume it. See ${LINK.billing}.`,
+  owner_inactive: (id) => 'This report was paused because its owner is no longer an active member. Transfer it to an active member on the Reports page '
+    + `(${LINK.report(id)}); that resumes it. Ask cannot resume it or change its owner.`,
+  permission_lost: (id) => 'This report was paused because its owner no longer holds a permission it needs. Transfer it to someone who does on the Reports '
+    + `page (${LINK.report(id)}), or restore the owner's permission; Ask cannot resume it or change its owner.`,
+};
 
 const isSystemPause = (v: unknown): v is ReportPauseReason => typeof v === 'string' && Object.hasOwn(REPORT_PAUSE_REASON_LABELS, v);
-
-/** The read's `updatedAt` as the update route compares it (ISO, milliseconds), or null when it has none. */
-function baseUpdatedAtOf(definition: Record<string, unknown>): string | null {
-  const v = definition.updatedAt;
-  const d = typeof v === 'string' ? new Date(v) : null;
-  return d && !Number.isNaN(d.getTime()) ? d.toISOString() : null;
-}
 
 /** The refusal for recipients named both to add and to remove, as the user named them (no address, capped). */
 const bothAddedAndRemoved = (names: readonly string[]): string =>
@@ -420,6 +408,15 @@ function explainSection(raw: Record<string, unknown>) {
 /** The newer version that replaced a run: its link, and whether it is published (null when unknown). */
 interface NewerVersion { link: string; published: boolean | null }
 
+type UnpublishedStatus = Exclude<ReportRunStatus, 'published'>;
+
+/** What each status short of published means for the reader. */
+const RUN_STATUS_NOTICES: Readonly<Record<UnpublishedStatus, string>> = {
+  ready_for_review: 'Not yet published: the report lead has not sent this run, and it can still be regenerated.',
+  drafting: 'Still being composed: it has no sections yet.',
+  failed: 'This run failed, so it has no report. Open it for the reason, or generate the period again on the Reports page.',
+};
+
 /** What a run's status means for reading it, when it is not simply the published report. */
 function runNotices(d: Record<string, unknown>, newer: NewerVersion | null): string[] {
   const notices: string[] = [];
@@ -428,19 +425,7 @@ function runNotices(d: Record<string, unknown>, newer: NewerVersion | null): str
   } else if (newer) {
     notices.push(`Superseded: a newer version of this period's report replaced it; read that one (${newer.link}).`);
   }
-  switch (d.status) {
-    case 'ready_for_review':
-      notices.push('Not yet published: the report lead has not sent this run, and it can still be regenerated.');
-      break;
-    case 'drafting':
-      notices.push('Still being composed: it has no sections yet.');
-      break;
-    case 'failed':
-      notices.push('This run failed, so it has no report. Open it for the reason, or generate the period again on the Reports page.');
-      break;
-    default:
-      break;
-  }
+  if (typeof d.status === 'string' && Object.hasOwn(RUN_STATUS_NOTICES, d.status)) notices.push(RUN_STATUS_NOTICES[d.status as UnpublishedStatus]);
   return notices;
 }
 
@@ -689,7 +674,7 @@ export function reportTools(deps: AgentToolDeps): ToolSet {
         const id = String(definition.id);
         const current = readReportEditState(definition);
         // Without the read's updatedAt, Apply could not be refused when the report changed since.
-        const baseUpdatedAt = baseUpdatedAtOf(definition);
+        const baseUpdatedAt = isoTimestampOf(definition.updatedAt);
         if (!current || baseUpdatedAt === null) {
           return declined(kind, `This report's stored settings are not ones Ask can edit. Edit it on the Reports page (${LINK.report(id)}).`);
         }
@@ -702,7 +687,7 @@ export function reportTools(deps: AgentToolDeps): ToolSet {
 
         // A report the platform paused resumes when its cause is fixed, not by an edit.
         if (changes.active === true && !current.isActive && isSystemPause(definition.pausedReason)) {
-          return declined(kind, systemPauseRefusal(definition.pausedReason, id));
+          return declined(kind, SYSTEM_PAUSE_REFUSALS[definition.pausedReason](id));
         }
         // A rename to a name another of the org's reports has (the report itself excluded).
         if (changes.name !== undefined && definitionRead.value.some((d) => String(d.id) !== id && fold(d.name) === fold(changes.name))) {

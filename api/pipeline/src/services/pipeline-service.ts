@@ -43,7 +43,7 @@ export async function withClosedExposureTally<T>(fn: () => Promise<T>): Promise<
  */
 async function closeRemovedExposures(pipelineId: string, source?: 'declared' | 'deployed'): Promise<void> {
   try {
-    const closed = await closePipelineExposures(pipelineId, 'removed', source ? { source } : {});
+    const closed = await closePipelineExposures(pipelineId, source ? { source } : {});
     const tally = closedExposureTally.getStore();
     if (tally) tally.closed += closed;
   } catch (err) {

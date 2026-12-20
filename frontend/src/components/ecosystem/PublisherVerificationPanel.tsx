@@ -24,7 +24,7 @@ import { formatDate } from '@/lib/format';
 import { PUBLISHER_TIER_LABELS } from '@/lib/plugin-installs';
 import { PUBLISHER_TIERS } from '@pipeline-builder/api-core/wire-vocabulary';
 import type { EcosystemPublisher, PublisherTier } from '@/types/ecosystem';
-import { EcosystemActionDialog } from './EcosystemActionDialog';
+import { EcosystemActionDialog, type EcosystemActionDialogProps } from './EcosystemActionDialog';
 import { APPROVER_ROLE, VerifiedEligibilityChecks } from './EcosystemEligibility';
 import { QueueItemDetail } from './PublishQueuePanel';
 
@@ -38,6 +38,39 @@ type Action =
   | { kind: 'suspend'; publisher: EcosystemPublisher }
   | { kind: 'unsuspend'; publisher: EcosystemPublisher }
   | { kind: 'tier'; publisher: EcosystemPublisher; tier: 'verified' | 'community' };
+
+type ActionCopy = Pick<EcosystemActionDialogProps, 'title' | 'action' | 'details' | 'reasonLabel' | 'reasonRequired'>;
+
+/** What each action's dialog asks, for the publisher `handle`. */
+const ACTION_COPY = {
+  suspend: (handle) => ({
+    title: `Suspend ${handle}?`,
+    action: `Suspend publisher ${handle}`,
+    details: <p>The publisher&apos;s new requests are refused at once. Lifting a suspension takes two approvers.</p>,
+    reasonLabel: 'Reason',
+    reasonRequired: true,
+  }),
+  unsuspend: (handle) => ({
+    title: `Lift the suspension of ${handle}?`,
+    action: `Request lifting the suspension of ${handle}`,
+    details: <p>Two-person action: this creates a request that a second {APPROVER_ROLE['publishers:verify'].holder} or a superadmin must approve.</p>,
+    reasonLabel: 'Reason (optional)',
+  }),
+  verified: (handle) => ({
+    title: `Make ${handle} Verified?`,
+    action: `Request Verified status for ${handle}`,
+    details: <p>Two-person action: a second approver must confirm before the badge appears.</p>,
+    reasonLabel: 'Reason',
+    reasonRequired: true,
+  }),
+  community: (handle) => ({
+    title: `Set ${handle} to Community?`,
+    action: `Remove Verified status from ${handle}`,
+    details: <p>The Verified badge is removed from every listing at once.</p>,
+    reasonLabel: 'Reason',
+    reasonRequired: true,
+  }),
+} as const satisfies Record<'suspend' | 'unsuspend' | 'verified' | 'community', (handle: string) => ActionCopy>;
 
 /**
  * Ecosystem console → Publisher verification (`publishers:verify`):
@@ -207,38 +240,9 @@ export function PublisherVerificationPanel({ can, holds }: Props) {
         </div>
       </SectionCard>
 
-      {action?.kind === 'suspend' && (
+      {action && (
         <EcosystemActionDialog
-          title={`Suspend ${action.publisher.handle}?`}
-          action={`Suspend publisher ${action.publisher.handle}`}
-          details={<p>The publisher&apos;s new requests are refused at once. Lifting a suspension takes two approvers.</p>}
-          reasonLabel="Reason"
-          reasonRequired
-          stepUp
-          onSubmit={run}
-          onClose={() => setAction(null)}
-        />
-      )}
-      {action?.kind === 'unsuspend' && (
-        <EcosystemActionDialog
-          title={`Lift the suspension of ${action.publisher.handle}?`}
-          action={`Request lifting the suspension of ${action.publisher.handle}`}
-          details={<p>Two-person action: this creates a request that a second {APPROVER_ROLE['publishers:verify'].holder} or a superadmin must approve.</p>}
-          reasonLabel="Reason (optional)"
-          stepUp
-          onSubmit={run}
-          onClose={() => setAction(null)}
-        />
-      )}
-      {action?.kind === 'tier' && (
-        <EcosystemActionDialog
-          title={action.tier === 'verified' ? `Make ${action.publisher.handle} Verified?` : `Set ${action.publisher.handle} to Community?`}
-          action={action.tier === 'verified' ? `Request Verified status for ${action.publisher.handle}` : `Remove Verified status from ${action.publisher.handle}`}
-          details={action.tier === 'verified'
-            ? <p>Two-person action: a second approver must confirm before the badge appears.</p>
-            : <p>The Verified badge is removed from every listing at once.</p>}
-          reasonLabel="Reason"
-          reasonRequired
+          {...ACTION_COPY[action.kind === 'tier' ? action.tier : action.kind](action.publisher.handle)}
           stepUp
           onSubmit={run}
           onClose={() => setAction(null)}

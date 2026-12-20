@@ -4,6 +4,7 @@
 import { useRef } from 'react';
 import Link from 'next/link';
 import { BookOpen, Send, Square, Trash2 } from 'lucide-react';
+import { isSendKey } from '@/components/message/send-key';
 import { AIQuotaHint } from '@/components/ui/AIQuotaHint';
 import { ReadOnlyNotice, READ_ONLY_REASON } from '@/components/ui/ReadOnlyNotice';
 import type { AIQuota } from '@/hooks/useAIQuota';
@@ -64,11 +65,7 @@ export function AskComposer({
           aria-label="Ask a question"
           onChange={(e) => onInputChange(e.target.value)}
           onKeyDown={(e) => {
-            // Enter while an IME is composing confirms the CANDIDATE (Japanese,
-            // Chinese, Korean input); sending then would send half a word.
-            // keyCode 229 covers browsers that report the composing key that way.
-            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-            if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); }
+            if (isSendKey(e)) { e.preventDefault(); submit(); }
           }}
           rows={2}
           placeholder={isReadOnly ? 'Unavailable in a read-only session' : 'Ask a question…'}

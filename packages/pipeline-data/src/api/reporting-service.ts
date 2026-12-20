@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createLogger, errorMessage, isManagedToolchainPlugin, isoOrNull, scrubAwsIdentifiersFromString } from '@pipeline-builder/api-core';
-import { and, eq, sql, type SQL } from 'drizzle-orm';
+import { and, eq, sql, type GetColumnData, type SQL } from 'drizzle-orm';
+import type { PgColumn } from 'drizzle-orm/pg-core';
 import { drizzleRows } from './crud-service.js';
 import { schema } from '../database/drizzle-schema.js';
 import { resultRows } from '../database/pg-result.js';
@@ -182,6 +183,13 @@ export class ReportingService {
     await invalidateOrgReports(orgId);
   }
 
+  /** {@link invalidateOrg} after a committed write: a cache failure is logged, never the caller's error. */
+  async #dropCachedReports(orgId: string): Promise<void> {
+    await this.invalidateOrg(orgId).catch((err) => {
+      logger.warn('Reporting cache invalidation failed', { orgId, error: errorMessage(err) });
+    });
+  }
+
   /**
    * Resolve incoming events against the pipeline registry, batch-insert the
    * matched ones, and invalidate reporting caches for affected orgs.
@@ -265,6 +273,7 @@ export class ReportingService {
     limit: number = 50,
   ): Promise<PipelineExecution[]> {
     const rangeClause = optionalStartedAtRange(range);
+    const firstFirst = sql`ORDER BY COALESCE(e.completed_at, e.started_at, e.created_at), e.id`;
     return report<PipelineExecution>(`pipeline-executions:${pipelineId}:${range?.from ?? ''}:${range?.to ?? ''}:${limit}`, orgId, orgIds, (pred) => sql`
         SELECT
           e.execution_id,
@@ -292,18 +301,19 @@ export class ReportingService {
           -- event. An overtaken FAILED measured only up to the failure.
           MAX(e.duration_ms) FILTER (WHERE e.event_type = 'PIPELINE' AND ${notOvertaken})::int AS duration_ms,
           -- Only failures nothing overtook: a stage that failed and then passed on
-          -- retry did not fail the execution.
-          (ARRAY_AGG(e.stage_name) FILTER (WHERE e.event_type = 'STAGE' AND e.status = 'FAILED' AND ${notOvertaken}))[1] AS failing_stage,
-          (ARRAY_AGG(e.action_name) FILTER (WHERE e.event_type = 'ACTION' AND e.status = 'FAILED' AND ${notOvertaken}))[1] AS failing_action,
+          -- retry did not fail the execution. The EARLIEST one is named: what broke
+          -- first is the cause, and an unordered aggregate picked any of them.
+          (ARRAY_AGG(e.stage_name ${firstFirst}) FILTER (WHERE e.event_type = 'STAGE' AND e.status = 'FAILED' AND ${notOvertaken}))[1] AS failing_stage,
+          (ARRAY_AGG(e.action_name ${firstFirst}) FILTER (WHERE e.event_type = 'ACTION' AND e.status = 'FAILED' AND ${notOvertaken}))[1] AS failing_action,
           -- The reason, most structured first. CodePipeline events carry no
           -- top-level failure, so detail.failure is rare: a synth refusal comes
           -- as detail.pbFailure (events Lambda), and a plain build failure only
           -- as the failed action's error_message + failure_category. Reading
           -- detail.failure alone left every real run's reason blank.
           COALESCE(
-            (ARRAY_AGG(e.detail->'failure') FILTER (WHERE e.detail ? 'failure' AND ${notOvertaken}))[1],
-            (ARRAY_AGG(e.detail->'pbFailure') FILTER (WHERE e.detail ? 'pbFailure' AND ${notOvertaken}))[1],
-            (ARRAY_AGG(jsonb_strip_nulls(jsonb_build_object('code', e.failure_category, 'message', e.error_message)))
+            (ARRAY_AGG(e.detail->'failure' ${firstFirst}) FILTER (WHERE e.detail ? 'failure' AND ${notOvertaken}))[1],
+            (ARRAY_AGG(e.detail->'pbFailure' ${firstFirst}) FILTER (WHERE e.detail ? 'pbFailure' AND ${notOvertaken}))[1],
+            (ARRAY_AGG(jsonb_strip_nulls(jsonb_build_object('code', e.failure_category, 'message', e.error_message)) ${firstFirst})
               FILTER (WHERE e.event_type = 'ACTION' AND e.status = 'FAILED' AND e.error_message IS NOT NULL AND ${notOvertaken}))[1]
           ) AS failure
         FROM ${schema.pipelineEvent} e
@@ -767,9 +777,7 @@ export class ReportingService {
       }),
     );
     // Outcome changes the DORA aggregate — drop the org's cached reports.
-    await this.invalidateOrg(orgId).catch((err) => {
-      logger.warn('Reporting cache invalidation failed', { orgId, error: errorMessage(err) });
-    });
+    await this.#dropCachedReports(orgId);
     return { previous };
   }
 
@@ -831,9 +839,7 @@ export class ReportingService {
       }),
     );
     // A new/updated incident changes the DORA aggregate — drop cached reports.
-    await this.invalidateOrg(orgId).catch((err) => {
-      logger.warn('Reporting cache invalidation failed', { orgId, error: errorMessage(err) });
-    });
+    await this.#dropCachedReports(orgId);
     const after = {
       environment,
       openedAt: openedAt.toISOString(),
@@ -937,9 +943,7 @@ export class ReportingService {
         set,
       })),
     );
-    await this.invalidateOrg(orgId).catch((err) => {
-      logger.warn('Reporting cache invalidation failed', { orgId, error: errorMessage(err) });
-    });
+    await this.#dropCachedReports(orgId);
   }
 
   /**
@@ -1215,12 +1219,7 @@ export class ReportingService {
    * silently disabling four rules by setting one.
    */
   private async attentionThresholds(orgId: string): Promise<Record<string, number>> {
-    const rows = await runWithTenantContext({ orgId, isSuperAdmin: false }, () =>
-      withTenantTx((tx) => tx.select({ t: schema.doraSettings.reportAttentionThresholds })
-        .from(schema.doraSettings)
-        .where(eq(schema.doraSettings.orgId, orgId))
-        .limit(1)));
-    const stored = (rows as Array<{ t: Record<string, number> | null }>)[0]?.t;
+    const stored = await orgSetting(orgId, schema.doraSettings.reportAttentionThresholds);
     return stored && typeof stored === 'object' ? stored : {};
   }
 
@@ -1232,13 +1231,18 @@ export class ReportingService {
    * picked it, and `null` renders as "not estimated" rather than as zero.
    */
   private async timeSavedAssumption(orgId: string): Promise<number | null> {
-    const rows = await runWithTenantContext({ orgId, isSuperAdmin: false }, () =>
-      withTenantTx((tx) => tx.select({ minutes: schema.doraSettings.timeSavedMinutesPerPipeline })
-        .from(schema.doraSettings)
-        .where(eq(schema.doraSettings.orgId, orgId))
-        .limit(1)));
-    return (rows as Array<{ minutes: number | null }>)[0]?.minutes ?? null;
+    return await orgSetting(orgId, schema.doraSettings.timeSavedMinutesPerPipeline) ?? null;
   }
+}
+
+/** One column of the org's own `dora_settings` row; undefined when it has none. */
+async function orgSetting<C extends PgColumn>(orgId: string, column: C): Promise<GetColumnData<C> | undefined> {
+  const rows = await runWithTenantContext({ orgId, isSuperAdmin: false }, () =>
+    withTenantTx((tx) => tx.select({ value: column })
+      .from(schema.doraSettings)
+      .where(eq(schema.doraSettings.orgId, orgId))
+      .limit(1)));
+  return (rows as Array<{ value: GetColumnData<C> }>)[0]?.value;
 }
 
 /**

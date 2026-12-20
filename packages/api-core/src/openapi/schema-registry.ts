@@ -3,7 +3,7 @@
 
 import { z } from 'zod';
 
-import { registry } from './registry.js';
+import { registry } from './operations.js';
 import {
   AIGenerateBodySchema,
   PluginDeployGeneratedSchema,
@@ -30,14 +30,14 @@ import {
 } from '../validation/plugin-schemas.js';
 
 // Response schemas (exported for type usage)
-export const SuccessResponseSchema = z.object({
+const SuccessResponseSchema = z.object({
   success: z.literal(true),
   statusCode: z.number(),
   data: z.unknown().optional(),
   message: z.string().optional(),
 });
 
-export const ErrorResponseSchema = z.object({
+const ErrorResponseSchema = z.object({
   success: z.literal(false),
   statusCode: z.number(),
   message: z.string(),
@@ -45,7 +45,7 @@ export const ErrorResponseSchema = z.object({
   details: z.unknown().optional(),
 });
 
-export const PaginatedResponseSchema = z.object({
+const PaginatedResponseSchema = z.object({
   success: z.literal(true),
   statusCode: z.number(),
   data: z.array(z.unknown()),

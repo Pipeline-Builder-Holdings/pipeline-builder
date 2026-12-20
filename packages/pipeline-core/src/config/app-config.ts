@@ -18,9 +18,6 @@ import {
 } from './server-config.js';
 
 /**
- * Core constants — configurable via environment variables with sensible defaults.
- */
-/**
  * Re-exported from api-core so the API schema and {@link PipelineBuilder} refuse
  * the SAME tag keys; see `types/reserved-tags.ts` for why both checks exist.
  */
@@ -33,6 +30,9 @@ export { RESERVED_TAG_KEYS, RESERVED_TAG_PREFIXES, isReservedTagKey } from '@pip
  */
 export { RESERVED_SECRET_NAMES, isReservedSecretName } from '@pipeline-builder/api-core';
 
+/**
+ * Core constants — configurable via environment variables with sensible defaults.
+ */
 export class CoreConstants {
   static readonly NAME_PATTERN = /^[a-z0-9-]+$/;
 

@@ -105,7 +105,9 @@ export function LogVolumeChart({ data, loading, error, onSelectBucket }: LogVolu
         </div>
       </div>
 
-      <div className="flex h-24 items-end gap-px" role="img" aria-label={`Log volume, ${total} lines across ${buckets.length} buckets`}>
+      {/* `img` hides its children from assistive tech, so it is only for the
+          read-only chart: with zoom on, the bars are buttons people must reach. */}
+      <div className="flex h-24 items-end gap-px" role={onSelectBucket ? 'group' : 'img'} aria-label={`Log volume, ${total} lines across ${buckets.length} buckets`}>
         {buckets.map((bucket) => {
           const heightPct = peak > 0 ? (bucket.total / peak) * 100 : 0;
           const label = `${new Date(bucket.time * 1000).toLocaleString([], { hour12: false })} — ${bucket.total} lines`;

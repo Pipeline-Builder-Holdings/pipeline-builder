@@ -14,7 +14,7 @@ import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import type { AnyFn } from './helpers/mock-fn';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { mockAuthGuard, mockRouter } from './helpers/pageMocks';
-import { ApiError } from '../src/lib/api/errors';
+import { ApiError, StepUpRequiredError } from '../src/lib/api/errors';
 import { OrgSupportIncidentsCard } from '../src/components/admin/org-detail/OrgSupportIncidentsCard';
 import OrgDetailPage from '../pages/dashboard/admin/orgs/[orgId]';
 
@@ -206,4 +206,16 @@ describe('Org drill-down', () => {
     expect(await screen.findByRole('button', { name: 'Rotate / clear' })).toBeInTheDocument();
     expect(screen.queryByText('Runner-key re-wrap pending')).toBeNull();
   });
+});
+
+it('a grant the global step-up dialog replayed shows the new balance and clears the form', async () => {
+  // Refused again (the token raced its expiry); the global dialog replays it.
+  const refusal = new StepUpRequiredError('Confirm it is you', 'STEP_UP_REQUIRED');
+  refusal.attachResume(Promise.resolve({ success: true, data: { balance: 7, accountOrgId: 'org-2' } }));
+  api.grantSupportIncidents.mockRejectedValue(refusal);
+  render(<OrgSupportIncidentsCard org={ORG} />);
+  fill('2');
+  fireEvent.click(await screen.findByRole('button', { name: 'Confirm step-up' }));
+  expect(await screen.findByText(/granted 2 incidents\. balance is now 7\./i)).toBeInTheDocument();
+  expect((screen.getByLabelText(/^incidents$/i) as HTMLInputElement).value).toBe('1');
 });

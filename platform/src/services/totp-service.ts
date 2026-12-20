@@ -36,7 +36,7 @@
  * them to HTTP.
  */
 
-import { createLogger } from '@pipeline-builder/api-core';
+import { createLogger, isDuplicateKeyError } from '@pipeline-builder/api-core';
 import {
   getRecoveryCodeStatus,
   issueRecoveryCodesIfAbsent,
@@ -56,7 +56,6 @@ import { ACTIVE_TOTP, hasActiveTotp } from '../helpers/auth-factors.js';
 import { removeUnlessLastSignInMethod } from '../helpers/sign-in-methods.js';
 import { findSsoEnforcementForEmail } from '../helpers/sso-enforcement.js';
 import { User, UserTotp } from '../models/index.js';
-import { isDuplicateKeyError } from '../utils/mongo-errors.js';
 import { unwrapEncrypted, wrapEncrypted } from '../utils/secret-blob.js';
 import { generateTotpSecret, totpAuthUri, verifyTotp } from '../utils/totp.js';
 

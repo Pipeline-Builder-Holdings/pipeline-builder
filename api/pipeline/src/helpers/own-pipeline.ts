@@ -15,5 +15,5 @@ import { pipelineService } from '../services/pipeline-service.js';
  */
 export async function findOwnPipeline(id: string, orgId: string) {
   const pipeline = await pipelineService.findById(id, orgId);
-  return pipeline && pipeline.orgId === orgId ? pipeline : null;
+  return pipeline && pipeline.orgId.toLowerCase() === orgId.toLowerCase() ? pipeline : null;
 }

@@ -58,7 +58,7 @@ export function useReportRetention(): ReportRetention {
 // ─── Ingestion freshness ────────────────────────────────
 
 /** State of the ingest-health read backing the freshness strip. */
-export interface IngestHealthState {
+interface IngestHealthState {
   data: IngestHealthResponse | null | undefined;
   loading: boolean;
   error: string | null;
@@ -92,7 +92,7 @@ export function useIngestHealth(): IngestHealthState {
 // ─── Bucketing timezone ─────────────────────────────────
 
 /** The timezone + week start a time-bucketed report is grouped in. */
-export interface ReportBucketing {
+interface ReportBucketing {
   tz: string;
   /** Sent only when the org set one; absent ⇒ the backend's Monday default. */
   weekStart?: WeekStart;
@@ -283,7 +283,7 @@ function quiet(slice: SliceStatus): SliceStatus {
 
 export type PipelineSubTab = 'overview' | 'performance' | 'failures';
 
-export interface PipelinesData extends TabDataStatus {
+interface PipelinesData extends TabDataStatus {
   executions: ExecutionCountRow[];
   timeline: TimelineEntry[];
   durations: DurationStat[];
@@ -299,7 +299,7 @@ export interface PipelinesData extends TabDataStatus {
   flakyTrend: FlakyTrendPoint[];
 }
 
-export interface PipelinesDataOptions {
+interface PipelinesDataOptions {
   /** `advanced_reporting` is entitled: the flake-rate trend is read (no pointless 403 otherwise). */
   advancedReporting?: boolean;
 }
@@ -366,7 +366,7 @@ export function usePipelinesData(subTab: PipelineSubTab, filters: SharedFilters,
 
 export type PluginSubTab = 'overview' | 'builds' | 'runs' | 'versions';
 
-export interface PluginsData extends TabDataStatus {
+interface PluginsData extends TabDataStatus {
   pluginSummary: PluginSummary | null;
   distribution: PluginDistribution[];
   buildTimeline: BuildSuccessEntry[];
@@ -444,7 +444,7 @@ export function usePluginsData(subTab: PluginSubTab, filters: SharedFilters): Pl
 
 // ─── DORA tab ───────────────────────────────────────────
 
-export interface DoraFilters extends SharedFilters {
+interface DoraFilters extends SharedFilters {
   /** Whether `advanced_reporting` is entitled — gates the fetch (no pointless 403). */
   enabled: boolean;
   /** Scoped pipeline id (''=org-wide). */
@@ -453,7 +453,7 @@ export interface DoraFilters extends SharedFilters {
   environmentApplied: string;
 }
 
-export interface DoraData extends TabDataStatus {
+interface DoraData extends TabDataStatus {
   dora: DoraMetrics | null;
   doraTrend: DoraTrendPoint[];
   executions: ExecutionCountRow[];

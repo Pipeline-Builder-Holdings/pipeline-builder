@@ -13,10 +13,7 @@
  */
 
 import type { AIRequestCredentials } from '@/hooks/useAIProviders';
-import type { QuotaSummary, PlanTier } from '@/types';
-
-/** Whose key serves an AI call — mirrors ai-core's `ModelSelection.keySource`. */
-export type AIKeySource = 'platform' | 'org' | 'request';
+import type { AIKeySource, QuotaSummary, PlanTier } from '@/types';
 
 /**
  * The key source a call WILL use, from the picker state the AI surfaces share

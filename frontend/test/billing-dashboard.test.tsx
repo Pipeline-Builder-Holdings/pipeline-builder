@@ -114,6 +114,14 @@ describe('BillingDashboard', () => {
     expect(listBillingInvoices).not.toHaveBeenCalled();
   });
 
+  it('a first read that fails offers a retry instead of looking like an account with no history', async () => {
+    getBillingSummary.mockRejectedValueOnce(new Error('ledger down')).mockResolvedValue(summary(1));
+    render(<BillingDashboard />);
+    expect(await screen.findByText('Failed to load billing history')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /retry/i }));
+    expect(await screen.findByText('Billed by period')).toBeInTheDocument();
+  });
+
   it('shows the invoice table loading, not "No invoices", while the first page loads', async () => {
     getBillingSummary.mockResolvedValue(summary(1));
     listBillingInvoices.mockReturnValue(new Promise(() => {}));

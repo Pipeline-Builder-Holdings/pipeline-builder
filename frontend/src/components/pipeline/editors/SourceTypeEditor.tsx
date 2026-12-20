@@ -1,3 +1,4 @@
+import { PIPELINE_SOURCE_TRIGGERS, type PipelineSourceTrigger } from '@pipeline-builder/api-core/pipeline-source';
 import { FormBuilderState } from '@/types/form-types';
 import { FormField } from '@/components/ui/FormField';
 import { Input } from '@/components/ui/Input';
@@ -41,6 +42,51 @@ interface SourceTypeEditorProps {
   connectionPicker?: { pipelineId: string };
 }
 
+/** The sources the selector offers, in order. */
+const SOURCE_TYPE_LABELS = {
+  github: 'GitHub',
+  s3: 'S3',
+  codestar: 'CodeStar',
+  codecommit: 'CodeCommit',
+} as const satisfies Record<FormBuilderState['synth']['sourceType'], string>;
+
+const SOURCE_TYPES = Object.keys(SOURCE_TYPE_LABELS) as FormBuilderState['synth']['sourceType'][];
+
+/** What starts a run, as every source's Trigger selector names it. */
+const TRIGGER_LABELS = {
+  NONE: 'None (Manual)',
+  AUTO: 'Auto',
+  SCHEDULE: 'On schedule',
+} as const satisfies Record<PipelineSourceTrigger, string>;
+
+/** A source's trigger, and its schedule when that is what starts it: the same two fields on every source. */
+function TriggerFields({ source, onChange, disabled }: {
+  source: { trigger: string; schedule: string };
+  onChange: (field: 'trigger' | 'schedule', value: string) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <>
+      <FormField label="Trigger">
+        <Select value={source.trigger} onChange={(e) => onChange('trigger', e.target.value)} disabled={disabled}>
+          {PIPELINE_SOURCE_TRIGGERS.map((t) => <option key={t} value={t}>{TRIGGER_LABELS[t]}</option>)}
+        </Select>
+      </FormField>
+      {source.trigger === 'SCHEDULE' && (
+        <FormField label="Schedule expression" hint="Use rate() or cron() syntax. Example: rate(1 day), cron(0 8 * * ? *)">
+          <Input
+            type="text"
+            placeholder="rate(1 day) or cron(0 0 * * ? *)"
+            value={source.schedule || ''}
+            onChange={(e) => onChange('schedule', e.target.value)}
+            disabled={disabled}
+          />
+        </FormField>
+      )}
+    </>
+  );
+}
+
 /**
  * Editor for configuring the pipeline source type and its provider-specific options.
  *
@@ -74,10 +120,7 @@ export default function SourceTypeEditor({
           onChange={(e) => onSourceTypeChange(e.target.value as FormBuilderState['synth']['sourceType'])}
           disabled={disabled}
         >
-          <option value="github">GitHub</option>
-          <option value="s3">S3</option>
-          <option value="codestar">CodeStar</option>
-          <option value="codecommit">CodeCommit</option>
+          {SOURCE_TYPES.map((type) => <option key={type} value={type}>{SOURCE_TYPE_LABELS[type]}</option>)}
         </Select>
       </FormField>
 
@@ -101,28 +144,7 @@ export default function SourceTypeEditor({
               disabled={disabled}
             />
           </FormField>
-          <FormField label="Trigger">
-            <Select
-              value={s3.trigger}
-              onChange={(e) => onS3Change('trigger', e.target.value)}
-              disabled={disabled}
-            >
-              <option value="NONE">None (Manual)</option>
-              <option value="AUTO">Auto</option>
-              <option value="SCHEDULE">On schedule</option>
-            </Select>
-          </FormField>
-          {s3.trigger === 'SCHEDULE' && (
-            <FormField label="Schedule expression" hint="Use rate() or cron() syntax. Example: rate(1 day), cron(0 8 * * ? *)">
-              <Input
-                type="text"
-                placeholder="rate(1 day) or cron(0 0 * * ? *)"
-                value={s3.schedule || ''}
-                onChange={(e) => onS3Change('schedule', e.target.value)}
-                disabled={disabled}
-              />
-            </FormField>
-          )}
+          <TriggerFields source={s3} onChange={onS3Change} disabled={disabled} />
         </div>
       )}
 
@@ -157,28 +179,7 @@ export default function SourceTypeEditor({
               style={{ WebkitTextSecurity: 'disc' } as React.CSSProperties}
             />
           </FormField>
-          <FormField label="Trigger">
-            <Select
-              value={github.trigger}
-              onChange={(e) => onGithubChange('trigger', e.target.value)}
-              disabled={disabled}
-            >
-              <option value="NONE">None (Manual)</option>
-              <option value="AUTO">Auto</option>
-              <option value="SCHEDULE">On schedule</option>
-            </Select>
-          </FormField>
-          {github.trigger === 'SCHEDULE' && (
-            <FormField label="Schedule expression" hint="Use rate() or cron() syntax. Example: rate(1 day), cron(0 8 * * ? *)">
-              <Input
-                type="text"
-                placeholder="rate(1 day) or cron(0 0 * * ? *)"
-                value={github.schedule || ''}
-                onChange={(e) => onGithubChange('schedule', e.target.value)}
-                disabled={disabled}
-              />
-            </FormField>
-          )}
+          <TriggerFields source={github} onChange={onGithubChange} disabled={disabled} />
         </div>
       )}
 
@@ -220,28 +221,7 @@ export default function SourceTypeEditor({
               disabled={disabled}
             />
           )}
-          <FormField label="Trigger">
-            <Select
-              value={codestar.trigger}
-              onChange={(e) => onCodestarChange('trigger', e.target.value)}
-              disabled={disabled}
-            >
-              <option value="NONE">None (Manual)</option>
-              <option value="AUTO">Auto</option>
-              <option value="SCHEDULE">On schedule</option>
-            </Select>
-          </FormField>
-          {codestar.trigger === 'SCHEDULE' && (
-            <FormField label="Schedule expression" hint="Use rate() or cron() syntax. Example: rate(1 day), cron(0 8 * * ? *)">
-              <Input
-                type="text"
-                placeholder="rate(1 day) or cron(0 0 * * ? *)"
-                value={codestar.schedule || ''}
-                onChange={(e) => onCodestarChange('schedule', e.target.value)}
-                disabled={disabled}
-              />
-            </FormField>
-          )}
+          <TriggerFields source={codestar} onChange={onCodestarChange} disabled={disabled} />
           <div className="flex items-center">
             <Checkbox
               id="codeBuildCloneOutput"
@@ -277,28 +257,7 @@ export default function SourceTypeEditor({
               disabled={disabled}
             />
           </FormField>
-          <FormField label="Trigger">
-            <Select
-              value={codecommit.trigger}
-              onChange={(e) => onCodecommitChange('trigger', e.target.value)}
-              disabled={disabled}
-            >
-              <option value="NONE">None (Manual)</option>
-              <option value="AUTO">Auto</option>
-              <option value="SCHEDULE">On schedule</option>
-            </Select>
-          </FormField>
-          {codecommit.trigger === 'SCHEDULE' && (
-            <FormField label="Schedule expression" hint="Use rate() or cron() syntax. Example: rate(1 day), cron(0 8 * * ? *)">
-              <Input
-                type="text"
-                placeholder="rate(1 day) or cron(0 0 * * ? *)"
-                value={codecommit.schedule || ''}
-                onChange={(e) => onCodecommitChange('schedule', e.target.value)}
-                disabled={disabled}
-              />
-            </FormField>
-          )}
+          <TriggerFields source={codecommit} onChange={onCodecommitChange} disabled={disabled} />
         </div>
       )}
     </div>

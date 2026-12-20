@@ -3,7 +3,7 @@
 
 import type { ApiCore } from '../core';
 import { buildQuery, type ProposedByOptions } from '../util';
-import type { ApiResponse, BuilderProps } from '@/types';
+import type { ApiResponse, PageInfo, BuilderProps } from '@/types';
 import type { ComplianceScanTrigger } from '@pipeline-builder/api-core/wire-vocabulary';
 import type { CompliancePolicy, ComplianceRule, ComplianceRuleHistoryEntry, ComplianceCheckResult, ComplianceRuleCreate, ComplianceRuleUpdate, ComplianceAuditEntry, ComplianceRuleSubscription, PublishedRuleCatalogEntry, ComplianceExemption, ComplianceScan, RuleTemplate, ExemptionCreate, ScanSchedule } from '@/types/compliance';
 
@@ -35,7 +35,7 @@ export function complianceApi(core: ApiCore) {
 
     /** List compliance rules with optional filters */
     getComplianceRules: async (params?: { target?: string; severity?: string; policyId?: string; scope?: string; tag?: string; limit?: number; offset?: number; sortBy?: string; sortOrder?: string }, opts?: { signal?: AbortSignal }) => {
-      return core.request<ApiResponse<{ rules: ComplianceRule[]; pagination?: { total: number; limit: number; offset: number; hasMore: boolean } }>>(`/api/compliance/rules${buildQuery(params)}`, { signal: opts?.signal });
+      return core.request<ApiResponse<{ rules: ComplianceRule[]; pagination?: PageInfo }>>(`/api/compliance/rules${buildQuery(params)}`, { signal: opts?.signal });
     },
 
     /** Get rule change history */
@@ -68,7 +68,7 @@ export function complianceApi(core: ApiCore) {
 
     /** Delete a compliance rule */
     deleteComplianceRule: async (id: string) => {
-      return core.request<ApiResponse<{ message: string }>>(`/api/compliance/rules/${encodeURIComponent(id)}`, {
+      return core.request<ApiResponse<undefined>>(`/api/compliance/rules/${encodeURIComponent(id)}`, {
         method: 'DELETE',
       });
     },
@@ -134,7 +134,7 @@ export function complianceApi(core: ApiCore) {
 
     /** Get compliance audit log */
     getComplianceAuditLog: async (params?: { target?: string; result?: string; action?: string; scanId?: string; dateFrom?: string; dateTo?: string; limit?: number; offset?: number }, opts?: { signal?: AbortSignal }) => {
-      return core.request<ApiResponse<{ entries: ComplianceAuditEntry[]; pagination?: { total: number; limit: number; offset: number; hasMore: boolean } }>>(`/api/compliance/audit${buildQuery(params)}`, { signal: opts?.signal });
+      return core.request<ApiResponse<{ entries: ComplianceAuditEntry[]; pagination?: PageInfo }>>(`/api/compliance/audit${buildQuery(params)}`, { signal: opts?.signal });
     },
 
     // ============================================
@@ -143,7 +143,7 @@ export function complianceApi(core: ApiCore) {
 
     /** List compliance policies with optional filters */
     getCompliancePolicies: async (params?: { name?: string; isTemplate?: boolean; limit?: number; offset?: number }) => {
-      return core.request<ApiResponse<{ policies: CompliancePolicy[]; pagination?: { total: number; limit: number; offset: number; hasMore: boolean } }>>(`/api/compliance/policies${buildQuery(params)}`);
+      return core.request<ApiResponse<{ policies: CompliancePolicy[]; pagination?: PageInfo }>>(`/api/compliance/policies${buildQuery(params)}`);
     },
 
     /** Create a compliance policy. `rules` names the rules to link to it (the
@@ -167,7 +167,7 @@ export function complianceApi(core: ApiCore) {
 
     /** Delete a compliance policy */
     deleteCompliancePolicy: async (id: string) => {
-      return core.request<ApiResponse<{ message: string }>>(`/api/compliance/policies/${encodeURIComponent(id)}`, {
+      return core.request<ApiResponse<undefined>>(`/api/compliance/policies/${encodeURIComponent(id)}`, {
         method: 'DELETE',
       });
     },
@@ -204,12 +204,12 @@ export function complianceApi(core: ApiCore) {
 
     /** Browse published rules catalog */
     getPublishedRules: async (params?: { target?: string; severity?: string; tag?: string; limit?: number; offset?: number }) => {
-      return core.request<ApiResponse<{ rules: PublishedRuleCatalogEntry[]; pagination?: { total: number; limit: number; offset: number; hasMore: boolean } }>>(`/api/compliance/published-rules${buildQuery(params)}`);
+      return core.request<ApiResponse<{ rules: PublishedRuleCatalogEntry[]; pagination?: PageInfo }>>(`/api/compliance/published-rules${buildQuery(params)}`);
     },
 
     /** List org's subscriptions (active + inactive) */
     getComplianceSubscriptions: async (params?: { limit?: number; offset?: number }) => {
-      return core.request<ApiResponse<{ subscriptions: (ComplianceRuleSubscription & { rule: ComplianceRule | null })[]; pagination?: { total: number; limit: number; offset: number; hasMore: boolean } }>>(`/api/compliance/subscriptions${buildQuery(params)}`);
+      return core.request<ApiResponse<{ subscriptions: (ComplianceRuleSubscription & { rule: ComplianceRule | null })[]; pagination?: PageInfo }>>(`/api/compliance/subscriptions${buildQuery(params)}`);
     },
 
     /** Subscribe to a published rule (starts inactive) */
@@ -311,7 +311,7 @@ export function complianceApi(core: ApiCore) {
       params?: { ruleId?: string; entityType?: string; entityId?: string; status?: string; limit?: number; offset?: number },
       opts?: { signal?: AbortSignal },
     ) => {
-      return core.request<ApiResponse<{ exemptions: ComplianceExemption[]; pagination?: { total: number; limit: number; offset: number; hasMore: boolean } }>>(`/api/compliance/exemptions${buildQuery(params)}`, { signal: opts?.signal });
+      return core.request<ApiResponse<{ exemptions: ComplianceExemption[]; pagination?: PageInfo }>>(`/api/compliance/exemptions${buildQuery(params)}`, { signal: opts?.signal });
     },
 
     /**
@@ -355,7 +355,7 @@ export function complianceApi(core: ApiCore) {
 
     /** Delete an exemption */
     deleteExemption: async (id: string) => {
-      return core.request<ApiResponse<{ message: string }>>(`/api/compliance/exemptions/${encodeURIComponent(id)}`, {
+      return core.request<ApiResponse<undefined>>(`/api/compliance/exemptions/${encodeURIComponent(id)}`, {
         method: 'DELETE',
       });
     },
@@ -369,7 +369,7 @@ export function complianceApi(core: ApiCore) {
       params?: { target?: string; status?: string; triggeredBy?: ComplianceScanTrigger; limit?: number; offset?: number },
       opts?: { signal?: AbortSignal },
     ) => {
-      return core.request<ApiResponse<{ scans: ComplianceScan[]; pagination?: { total: number; limit: number; offset: number; hasMore: boolean } }>>(`/api/compliance/scans${buildQuery(params)}`, { signal: opts?.signal });
+      return core.request<ApiResponse<{ scans: ComplianceScan[]; pagination?: PageInfo }>>(`/api/compliance/scans${buildQuery(params)}`, { signal: opts?.signal });
     },
 
     /** Get scan by ID */

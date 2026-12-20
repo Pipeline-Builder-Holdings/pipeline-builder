@@ -117,7 +117,8 @@ const ALERT_RULE_EXPR_MAX = REQUEST_LIMITS.alertRuleExprMaxChars;
 const alertRuleExpr = z.string({ message: 'is required' }).max(ALERT_RULE_EXPR_MAX, `must be <= ${ALERT_RULE_EXPR_MAX} chars`);
 
 const alertRuleFields = {
-  forDuration: z.string().max(32).optional(),
+  /** Capped at the `for_duration` column's width. */
+  forDuration: z.string().max(20).optional(),
   severity: alertSeveritySchema.optional(),
   description: z.string().optional(),
   enabled: z.boolean().optional(),

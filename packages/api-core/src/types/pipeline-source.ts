@@ -101,7 +101,7 @@ export function githubTokenStoreCommand(owner?: string, region = '<region>'): st
 export const GITHUB_TOKEN_STORE_COMMAND = githubTokenStoreCommand();
 
 /** The source types a pipeline may use. */
-export const PIPELINE_SOURCE_TYPES = ['codestar', 'github', 's3', 'codecommit'] as const;
+const PIPELINE_SOURCE_TYPES = ['codestar', 'github', 's3', 'codecommit'] as const;
 export type PipelineSourceType = (typeof PIPELINE_SOURCE_TYPES)[number];
 
 /** The source trigger values (pipeline-core `TriggerType`). */
@@ -182,7 +182,7 @@ export function pipelineSourceProblem(source: unknown): PipelineSourceProblem | 
 }
 
 /** Longest branch / subdirectory a from-URL generation accepts. */
-export const GIT_REF_MAX_LENGTH = 200;
+const GIT_REF_MAX_LENGTH = 200;
 
 /**
  * Why `branch` is not a branch name a generation may read and a source may

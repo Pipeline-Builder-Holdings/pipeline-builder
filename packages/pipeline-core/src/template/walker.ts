@@ -17,6 +17,17 @@ export interface WalkEntry {
 export type FieldPredicate = (field: string) => boolean;
 
 /**
+ * A JSON-style object (from any realm), as opposed to a class instance. A CDK
+ * construct given as metadata is the latter: it holds no templates, and walking
+ * into its construct tree never ends.
+ */
+export function isPlainObject(node: unknown): node is Record<string, unknown> {
+  if (node === null || typeof node !== 'object' || Array.isArray(node)) return false;
+  const proto: unknown = Object.getPrototypeOf(node);
+  return proto === null || Object.getPrototypeOf(proto) === null;
+}
+
+/**
  * Visit every templatable string leaf under `root`. Calls `handler(field, source)`
  * for each string whose field path satisfies `isTemplatable` and contains `{{`.
  * Does NOT tokenize — callers decide whether to throw or collect errors.
@@ -40,8 +51,8 @@ function step(
     node.forEach((child, idx) => step(child, `${field}[${idx}]`, [...keyPath, idx], isTemplatable, handler));
     return;
   }
-  if (node !== null && typeof node === 'object') {
-    for (const [key, child] of Object.entries(node as Record<string, unknown>)) {
+  if (isPlainObject(node)) {
+    for (const [key, child] of Object.entries(node)) {
       step(child, field ? `${field}.${key}` : key, [...keyPath, key], isTemplatable, handler);
     }
     return;

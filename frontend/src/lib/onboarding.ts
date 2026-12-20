@@ -71,7 +71,7 @@ export function buildSteps(signals: OnboardingSignals): OnboardingStep[] {
     {
       id: 'explore-plugins',
       title: 'Explore the plugin catalog',
-      description: '119 pre-built plugins for builds, tests, security scans, and deploys.',
+      description: '118 pre-built plugins for builds, tests, security scans, and deploys.',
       href: '/dashboard/plugins',
       done: signals.visitedPlugins,
     },

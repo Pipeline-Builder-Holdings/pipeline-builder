@@ -87,6 +87,18 @@ export const startDeviceCode = withController('Device authorization start', asyn
   });
 });
 
+/** What a poll that issues nothing answers (RFC 8628 §3.5), and the result it is
+ *  counted under. `expired_token` is ONE answer for an unknown code, a lapsed
+ *  one, one that blew the poll ceiling and one already redeemed —
+ *  indistinguishable to a legitimate client, and collapsing them denies an
+ *  enumeration oracle. */
+const POLL_REFUSALS: Record<Exclude<Awaited<ReturnType<typeof poll>>['outcome'], 'approved'>, { description: string; counted?: string }> = {
+  authorization_pending: { description: 'The user has not yet approved this device.' },
+  slow_down: { description: 'Polling too frequently — wait for the interval before retrying.', counted: 'slow_down' },
+  access_denied: { description: 'The request was denied.', counted: 'denied_poll' },
+  expired_token: { description: 'The device code has expired or is no longer valid.' },
+};
+
 /**
  * POST /auth/device/token — the CLI's poll.
  *
@@ -99,31 +111,16 @@ export const startDeviceCode = withController('Device authorization start', asyn
 export const deviceToken = withController('Device authorization token', async (req, res) => {
   const result = await poll(req.body?.device_code);
 
-  if (result.outcome === 'authorization_pending') {
-    rfcError(res, 'authorization_pending', 'The user has not yet approved this device.');
-    return;
-  }
-  if (result.outcome === 'slow_down') {
-    incCounter('platform_device_authorizations_total', { result: 'slow_down' });
-    rfcError(res, 'slow_down', 'Polling too frequently — wait for the interval before retrying.', { interval: result.interval });
-    return;
-  }
-  if (result.outcome === 'access_denied') {
-    incCounter('platform_device_authorizations_total', { result: 'denied_poll' });
-    rfcError(res, 'access_denied', 'The request was denied.');
-    return;
-  }
-  if (result.outcome === 'expired_token') {
-    // One answer for an unknown code, a lapsed one, one that blew the poll
-    // ceiling and one already redeemed — indistinguishable to a legitimate
-    // client, and collapsing them denies an enumeration oracle. Only a flow that
-    // REALLY existed is audited/counted, so repeating a guessed code can't flood
-    // the audit log.
-    if (result.existed) {
+  if (result.outcome !== 'approved') {
+    // Only a flow that REALLY existed is audited/counted as expired, so repeating
+    // a guessed code can't flood the audit log.
+    if (result.outcome === 'expired_token' && result.existed) {
       audit(req, 'device.authorize.expire', { targetType: 'device-authorization', targetId: result.deviceRequestId });
       incCounter('platform_device_authorizations_total', { result: 'expired' });
     }
-    rfcError(res, 'expired_token', 'The device code has expired or is no longer valid.');
+    const { description, counted } = POLL_REFUSALS[result.outcome];
+    if (counted) incCounter('platform_device_authorizations_total', { result: counted });
+    rfcError(res, result.outcome, description, result.outcome === 'slow_down' ? { interval: result.interval } : {});
     return;
   }
 
@@ -208,17 +205,16 @@ function requestView(record: DeviceAuthRecord) {
   };
 }
 
-/** Turn a lookup/decision miss into the caller-facing response. */
-function decisionError(res: Response, outcome: 'not_found' | 'expired' | 'already_decided'): void {
-  if (outcome === 'expired') {
-    sendError(res, 410, 'That code has expired. Start the sign-in again on your device.');
-    return;
-  }
-  if (outcome === 'already_decided') {
-    sendError(res, 409, 'That code has already been used.');
-    return;
-  }
-  sendError(res, 404, 'That code was not recognised. Check it and try again.');
+/** The caller-facing response to each lookup/decision miss. */
+const DECISION_ERRORS = {
+  not_found: { status: 404, message: 'That code was not recognised. Check it and try again.' },
+  expired: { status: 410, message: 'That code has expired. Start the sign-in again on your device.' },
+  already_decided: { status: 409, message: 'That code has already been used.' },
+} as const satisfies Record<Exclude<Awaited<ReturnType<typeof decide>>, 'ok'>, { status: number; message: string }>;
+
+function decisionError(res: Response, outcome: keyof typeof DECISION_ERRORS): void {
+  const { status, message } = DECISION_ERRORS[outcome];
+  sendError(res, status, message);
 }
 
 /**

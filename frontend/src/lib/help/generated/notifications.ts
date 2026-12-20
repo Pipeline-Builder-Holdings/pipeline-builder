@@ -1,6 +1,6 @@
 // GENERATED FROM docs/notifications.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 26438259f7519a5f3b643b604c8bbc167df234ff95b93b13c9f6a61618661fcc
+// SOURCE-SHA256: fb0818e177d01ddf42637d9093cf065277a1a88130947877f9f526c89f13b390
 // SPDX-License-Identifier: Apache-2.0
 import { Bell } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -645,7 +645,7 @@ export const notificationsTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Be aware of the gap: those authored rules are rendered by GET /observability/alert-rules/materialized.yml (platform:read), and no shipped deploy target fetches that document into Prometheus. Every target's prometheus.yml lists exactly one rule_files entry, /etc/prometheus/alert-rules.yml. Until an operator wires the materialized document in, org-authored rules are stored and previewable but never evaluated."
+          "content": "Be aware of the gap: those authored rules are rendered by GET /observability/alert-rules/materialized.yml (platform:read), and no shipped deploy target fetches that document into Prometheus. Every target's prometheus.yml lists exactly one rule_files entry, /etc/prometheus/alert-rules.yml. Until an operator wires the materialized document in, org-authored rules are stored and previewable but never evaluated. If you do wire it in, run promtool check rules on each update before Prometheus loads it: the API does not check PromQL types or the number of function arguments."
         }
       ],
       "anchor": "organization-alert-destinations",

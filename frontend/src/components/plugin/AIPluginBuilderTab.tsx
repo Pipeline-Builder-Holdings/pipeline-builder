@@ -7,6 +7,7 @@ import { LoadingSpinner } from '@/components/ui/Loading';
 import { FormField } from '@/components/ui/FormField';
 import { VisibilitySelect, visibilityHint } from '@/components/ui/VisibilitySelect';
 import { BuildShapeFields } from './BuildShapeFields';
+import { ReplaceDraftDialog } from '@/components/pipeline/ReplaceDraftDialog';
 import { BuildCostHint, buildCreditsBlocked } from '@/components/ui/BuildCostHint';
 import { useOwnQuota } from '@/hooks/useOwnQuota';
 import type { BuildClass, BuildSize } from '@pipeline-builder/api-core/build-catalog';
@@ -43,6 +44,8 @@ interface AIPluginBuilderTabProps {
   /** Told when a deploy (its request, then its build) starts and stops running,
    *  so the parent keeps this tab — and the build's SSE subscription — mounted. */
   onBuildingChange?: (building: boolean) => void;
+  /** Told when the tab starts and stops holding work a close would lose (a prompt or a draft). */
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 /** Shape of the AI-generated plugin configuration (without Dockerfile). */
@@ -109,7 +112,7 @@ export function DockerfileViolationsNotice({ violations }: { violations: string[
 }
 
 /** AI-powered plugin builder that generates config and Dockerfile from a natural language prompt. */
-export default function AIPluginBuilderTab({ canPublish, onCreated, onClose, onBuildingChange }: AIPluginBuilderTabProps) {
+export default function AIPluginBuilderTab({ canPublish, onCreated, onClose, onBuildingChange, onDirtyChange }: AIPluginBuilderTabProps) {
   const uid = useId();
   const [prompt, setPrompt] = useState('');
   const [deploying, setDeploying] = useState(false);
@@ -160,7 +163,11 @@ export default function AIPluginBuilderTab({ canPublish, onCreated, onClose, onB
     if (buildStatus === 'completed') completeBuild();
   }, [buildStatus]);
 
-  const handleGenerate = async () => {
+  // A regeneration over an edited Dockerfile asks first.
+  const [confirmRegenerate, setConfirmRegenerate] = useState(false);
+  const handleGenerate = () => { if (dockerfileEdited) setConfirmRegenerate(true); else void runGenerate(); };
+
+  const runGenerate = async () => {
     if (!prompt.trim()) {
       setError('Please enter a description of your plugin.');
       return;
@@ -170,6 +177,9 @@ export default function AIPluginBuilderTab({ canPublish, onCreated, onClose, onB
       return;
     }
     setSuccess(null);
+    // What the run replaces, put back if it produces no draft.
+    const before = { generatedConfig, generatedDockerfile, similarPlugins, dockerfileViolations, dockerfileEdited, served };
+    let produced = false;
     // A new draft starts over: the last deploy's build (its log, its failure) is not this one's.
     setRequestId(null);
     setGeneratedConfig(null);
@@ -182,6 +192,7 @@ export default function AIPluginBuilderTab({ canPublish, onCreated, onClose, onB
     await generate<PluginGenerationDone<GeneratedConfig>>({
       stream: (signal) => api.streamPluginGeneration(prompt.trim(), ai.selectedProvider, ai.selectedModel, { ...ai.credentials, signal }),
       onDone: (data) => {
+        produced = true;
         setGeneratedConfig(data.config);
         setGeneratedDockerfile(data.dockerfile);
         setSimilarPlugins(data.similarPlugins ?? []);
@@ -190,7 +201,16 @@ export default function AIPluginBuilderTab({ canPublish, onCreated, onClose, onB
         setStreamPreview(null);
         draftOutcome.offered('plugin-generate', { config: data.config, dockerfile: data.dockerfile }, data.draftId);
       },
-      onSettled: () => setStreamPreview(null),
+      onSettled: () => {
+        setStreamPreview(null);
+        if (produced || !before.generatedConfig) return;
+        setGeneratedConfig(before.generatedConfig);
+        setGeneratedDockerfile(before.generatedDockerfile);
+        setSimilarPlugins(before.similarPlugins);
+        setDockerfileViolations(before.dockerfileViolations);
+        setDockerfileEdited(before.dockerfileEdited);
+        setServed(before.served);
+      },
     });
   };
 
@@ -247,6 +267,10 @@ export default function AIPluginBuilderTab({ canPublish, onCreated, onClose, onB
   const deployRunning = deploying || isBuilding;
   const reportBuilding = useEffectEvent((building: boolean) => onBuildingChange?.(building));
   useEffect(() => { reportBuilding(deployRunning); }, [deployRunning]);
+
+  const dirty = !success && (!!prompt.trim() || generating || !!generatedConfig);
+  const reportDirty = useEffectEvent((value: boolean) => onDirtyChange?.(value));
+  useEffect(() => { reportDirty(dirty); }, [dirty]);
 
   if (ai.loading) {
     return (
@@ -417,6 +441,14 @@ export default function AIPluginBuilderTab({ canPublish, onCreated, onClose, onB
             </p>
           </div>
         </div>
+      )}
+      {confirmRegenerate && (
+        <ReplaceDraftDialog
+          onConfirm={() => { setConfirmRegenerate(false); void runGenerate(); }}
+          onCancel={() => setConfirmRegenerate(false)}
+        >
+          Regenerating replaces this draft with a new one, and the changes you made to its Dockerfile go with it.
+        </ReplaceDraftDialog>
       )}
     </div>
   );

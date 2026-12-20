@@ -56,6 +56,12 @@ describe('applyAwsProfile', () => {
     expect(process.env.AWS_PROFILE).toBe('ambient');
     expect(printWarning).toHaveBeenCalledTimes(1);
   });
+  it('applied again (every secrets client applies it), says nothing: the profile in the environment is the one asked for', () => {
+    applyAwsProfile('prod');
+    applyAwsProfile('prod');
+    expect(process.env.AWS_PROFILE).toBe('prod');
+    expect(printWarning).not.toHaveBeenCalled();
+  });
   it('yields to ambient env credentials (AWS_ACCESS_KEY_ID wins)', () => {
     process.env.AWS_ACCESS_KEY_ID = 'AKIA...';
     applyAwsProfile('prod');

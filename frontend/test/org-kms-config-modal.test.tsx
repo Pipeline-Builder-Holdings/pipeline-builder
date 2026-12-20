@@ -12,7 +12,7 @@ import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import type { AnyFn } from './helpers/mock-fn';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { OrgKmsConfigModal } from '../src/components/admin/OrgKmsConfigModal';
-import { ApiError } from '../src/lib/api/errors';
+import { ApiError, StepUpRequiredError } from '../src/lib/api/errors';
 
 const getOrgKmsConfig = jest.fn<AnyFn>();
 const putOrgKmsConfig = jest.fn<AnyFn>();
@@ -189,4 +189,17 @@ describe('OrgKmsConfigModal: a pending runner-key re-wrap', () => {
     await save();
     expect(await screen.findByRole('button', { name: /retry runner-key re-wrap/i })).toBeTruthy();
   });
+});
+
+it('a rotation the global step-up dialog replayed finishes like a direct one', async () => {
+  // Refused again (the token raced its expiry); the global dialog replays it.
+  const refusal = new StepUpRequiredError('Confirm it is you', 'STEP_UP_REQUIRED');
+  refusal.attachResume(Promise.resolve({ success: true, data: { configured: true, keyId: 'alias/new', concurrentlyChanged: [], unreadableConcurrentWrites: [] } }));
+  putOrgKmsConfig.mockRejectedValue(refusal);
+  const onClose = jest.fn<AnyFn>();
+  const onSaved = jest.fn<AnyFn>();
+  render(<OrgKmsConfigModal org={ORG} onClose={onClose} onSaved={onSaved} />);
+  await save();
+  await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  expect(onSaved).toHaveBeenCalledTimes(1);
 });

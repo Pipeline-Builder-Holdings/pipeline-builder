@@ -66,7 +66,7 @@ jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipelin
 
 const { buildAgentTools, commitPermissions, hiddenTools, unmetRequirement } = await import('../src/services/agent-tools.js');
 const { buildCallerProfile, callerProfileBlock, readServiceSwitches, resetServiceSwitches } = await import('../src/services/caller-profile.js');
-const { DownstreamError } = await import('../src/services/downstream-error.js');
+const { DownstreamError, PeerTransportError } = await import('../src/services/downstream-error.js');
 /** The options a DELEGATED generation is posted with (the generation timeout). */
 const GEN = { generation: true };
 // The SHARED allowlist — the same module the browser's confirm handler reads.
@@ -285,6 +285,15 @@ describe('diagnosis — inspect_pipeline_run', () => {
     expect(out.summary).toEqual({ read: 3, failed: 2, mostCommonFailingStage: 'Test', mostCommonFailingAction: 'unit', mostCommonFailureCode: null });
     expect(out.executions).toEqual(expect.arrayContaining([expect.objectContaining({ executionId: 'e1', failingStage: 'Test', durationMs: 10 })]));
     expect(postedPaths()).toEqual([]);
+  });
+
+  it('counts a stage named like an Object.prototype member', async () => {
+    const run = (failing_stage: string) => ({ status: 'failed', failing_stage });
+    reporting.get.mockImplementation(async (path: string) => (path.startsWith('/reports/execution/list')
+      ? { data: { executions: [run('Test'), run('constructor'), run('constructor')] } }
+      : { data: {} }));
+    const out = await call('inspect_pipeline_run', { pipelineId: 'p1' });
+    expect(out.summary).toMatchObject({ failed: 3, mostCommonFailingStage: 'constructor' });
   });
 
   it('narrows to one execution when the user named it', async () => {
@@ -582,6 +591,23 @@ describe('diagnosis — diagnose_installs', () => {
     });
     const out = await call('diagnose_installs', {});
     expect((out.installs as Array<{ clearedBy: string }>)[0].clearedBy).toBe('1.0.0');
+  });
+
+  it('names no clearing version while one advisory has no fix, however many others do', async () => {
+    plugin.get.mockResolvedValue({
+      data: {
+        installs: [{
+          id: 'i1',
+          publisherHandle: 'acme',
+          name: 'scan',
+          resolvedVersion: '1.0.0',
+          advisories: [{ id: 'a1', severity: 'high', fixedVersion: '1.3.0' }, { id: 'a2', severity: 'critical' }],
+        }],
+      },
+    });
+    const out = await call('diagnose_installs', {});
+    expect((out.installs as Array<{ clearedBy: string | null }>)[0].clearedBy).toBeNull();
+    expect(out.recommendation).toEqual(['acme/scan: 1.0.0 → no published version clears every advisory']);
   });
 
   it('falls back to string order when no fix is a version', async () => {
@@ -2025,7 +2051,7 @@ describe('a delegated generation the peer KEPT is reported with how it settled',
   it.each([
     ['a 2xx', async () => ({ data: { props: { project: 'p' } } }), 'answered'],
     ['a 502 AI_OUTPUT_INVALID', async () => { throw new DownstreamError('POST /pipelines/generate -> 502', 502, 'AI_OUTPUT_INVALID'); }, 'unusable'],
-    ['a timeout after the send', async () => { throw new Error('POST /pipelines/generate -> timeout'); }, 'cut-off'],
+    ['a timeout after the send', async () => { throw new PeerTransportError('POST /pipelines/generate -> timeout', 'timeout'); }, 'cut-off'],
   ])('%s → delegated(tool, %s)', async (_label, answer, settled) => {
     pipeline.post.mockImplementation(async (path: string) => (path === '/pipelines/generate' ? answer() : { data: { valid: true, problems: [] } }));
     await call('propose_pipeline', { prompt: 'ci' }).catch(() => undefined);

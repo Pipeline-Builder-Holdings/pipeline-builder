@@ -43,6 +43,14 @@ function token(v: unknown): string | undefined {
   return s && s.length <= MAX_TOKEN && TOKEN_RE.test(s) ? s : undefined;
 }
 
+/** The name the license and compute type facets give the rows that declare neither. */
+const FACET_NONE = '(none)';
+
+/** A license / compute type filter: a token, or exactly {@link FACET_NONE}. */
+function facetToken(v: unknown): string | undefined {
+  return first(v) === FACET_NONE ? FACET_NONE : token(v);
+}
+
 /** Parse a Next.js `query` (or any record of strings/arrays) into a safe {@link DirectoryQuery}. */
 export function parseDirectoryQuery(raw: Record<string, unknown>): DirectoryQuery {
   const out: DirectoryQuery = {};
@@ -52,9 +60,9 @@ export function parseDirectoryQuery(raw: Record<string, unknown>): DirectoryQuer
   if (category && /^[a-z]+$/.test(category)) out.category = category;
   const tier = first(raw.tier);
   if (tier && (PUBLISHER_TIERS as readonly string[]).includes(tier)) out.tier = tier as PublisherTier;
-  const license = token(raw.license);
+  const license = facetToken(raw.license);
   if (license) out.license = license;
-  const computeType = token(raw.computeType);
+  const computeType = facetToken(raw.computeType);
   if (computeType) out.computeType = computeType;
   const needsSecrets = first(raw.needsSecrets);
   if (needsSecrets === 'true' || needsSecrets === 'false') out.needsSecrets = needsSecrets;

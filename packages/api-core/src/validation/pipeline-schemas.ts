@@ -50,7 +50,7 @@ export const TOOLCHAIN_RELEASE_VERSION_PATTERN = /^\d+\.\d+\.\d+$/;
  * pipeline service when the pin changes, not here. Never carried by a pipeline
  * TEMPLATE.
  */
-export const PipelineToolchainPinSchema = z.object({
+const PipelineToolchainPinSchema = z.object({
   release: z.string().regex(TOOLCHAIN_RELEASE_VERSION_PATTERN, 'toolchain.release must be a release version (MAJOR.MINOR.PATCH, e.g. 1.4.2)'),
 }).strict();
 
@@ -183,7 +183,7 @@ const StageSchema = z.object({
  * principal that can do anything in the account" — including minting more of
  * itself (IAMFullAccess is admin by one CreatePolicy away).
  */
-export const BROAD_AWS_MANAGED_POLICY_NAMES = ['AdministratorAccess', 'PowerUserAccess', 'IAMFullAccess'] as const;
+const BROAD_AWS_MANAGED_POLICY_NAMES = ['AdministratorAccess', 'PowerUserAccess', 'IAMFullAccess'] as const;
 
 const BROAD_MANAGED_POLICY_ARN = new RegExp(
   `^arn:[^:]+:iam::aws:policy/(?:[^/]+/)*(?:${BROAD_AWS_MANAGED_POLICY_NAMES.join('|')})$`,

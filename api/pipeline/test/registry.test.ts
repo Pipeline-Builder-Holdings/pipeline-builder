@@ -894,7 +894,7 @@ describe('POST /pipelines/registry', () => {
       await stack[stack.length - 1].handle({ params: { id: '44444444-4444-4444-8444-444444444444' } }, res);
       expect(manifestWhere).toHaveBeenCalledWith(expect.objectContaining({ _kind: 'and' }));
       // Nothing runs any more: its DEPLOYED exposures close as `removed`.
-      expect(mockCloseExposures).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111', 'removed', { source: 'deployed' });
+      expect(mockCloseExposures).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111', { source: 'deployed' });
       // …and the audit says how many it closed.
       expect(mockEmitPipelineAudit).toHaveBeenCalledWith(expect.objectContaining({
         action: 'pipeline.registry.deregister', details: { registryId: 'reg-1', exposuresClosed: 2 },

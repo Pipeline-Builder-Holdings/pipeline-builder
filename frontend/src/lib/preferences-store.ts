@@ -12,7 +12,8 @@
  * - **localStorage is the synchronous cache**, keyed by user AND org, so two
  *   people sharing a browser never see each other's state. When localStorage is
  *   unavailable (Safari private mode) an in-memory copy stands in.
- * - **One server read per scope per page load**, shared by every consumer.
+ * - **One successful server read per scope per page load**, shared by every
+ *   consumer; a failed one is retried by the next consumer to mount.
  * - **A load never clobbers a newer local write.** Each slice carries a
  *   revision, bumped by every local write and persisted with the record (so the
  *   guard holds across tabs too). A load captures the revisions when it starts
@@ -180,7 +181,7 @@ function loadPreferences(userId: string | undefined, orgId: string | undefined):
     const startRev = readRecord(key).rev;
     load = api.getPreferences()
       .then((res) => {
-        if (!res.success || !res.data) return;
+        if (!res.success || !res.data) throw new Error('Preferences could not be read');
         const server = res.data.preferences;
         const current = readRecord(key);
         let prefs = current.prefs;
@@ -197,7 +198,11 @@ function loadPreferences(userId: string | undefined, orgId: string | undefined):
         // Server values are not local writes: revisions stay as they are.
         if (prefs !== current.prefs) writeRecord(key, { prefs, rev: current.rev });
       })
-      .catch(() => { /* offline / preferences endpoint unavailable — keep the cache */ });
+      .catch(() => {
+        // Offline / endpoint unavailable: keep the cache, and let the next
+        // reader try again rather than show an unread list for the whole page load.
+        if (loads.get(key) === load) loads.delete(key);
+      });
     loads.set(key, load);
   }
   return load;

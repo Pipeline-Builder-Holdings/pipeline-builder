@@ -380,7 +380,7 @@ export const PER_ORG_KMS_CACHE_TTL_MS = 5 * 60_000;
 const PER_ORG_KMS_REFRESH_RETRY_MS = 30_000;
 
 /** The namespace per-org KMS evictions use on the shared cache-invalidation bus. */
-export const PER_ORG_KMS_INVALIDATION_PREFIX = 'per-org-kms:';
+const PER_ORG_KMS_INVALIDATION_PREFIX = 'per-org-kms:';
 
 const kmsLogger = createLogger('per-org-kms');
 

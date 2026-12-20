@@ -4,10 +4,11 @@
 import {
   STEP_EXEMPTION_MAX_DAYS, STEP_EXEMPTION_REASON_MAX, STEP_EXEMPTION_REASON_MIN, type StepExemptionView,
 } from '@pipeline-builder/api-core';
-import { Command } from 'commander';
+import { Command, Option } from 'commander';
+import { OUTPUT_FORMATS } from '../config/cli.constants.js';
 import { createAuthenticatedClientAsync, printCommandHeader, printSslWarning, validateEntityId, withSslOptions } from '../utils/command-utils.js';
 import { ERROR_CODES, handleError, ValidationError } from '../utils/error-handler.js';
-import { formatTable, outputData, printInfo, printSuccess, printWarning } from '../utils/output-utils.js';
+import { formatTable, outputData, printInfo, printSuccess, printWarning, setMachineOutput } from '../utils/output-utils.js';
 import { extractSingleResponse } from '../utils/response-utils.js';
 
 /** The body `POST /api/pipelines/:id/step-exemptions` takes, checked as the server checks it. */
@@ -54,9 +55,12 @@ export function stepExemption(program: Command): void {
     .description('List a pipeline\'s scan-step exemptions (newest first)')
     .requiredOption('-p, --pipeline-id <id>', 'Pipeline ID')
     .option('--active', 'Only the approved, unexpired ones (what synth applies)', false)
-    .option('--format <format>', 'Output format (table, json, yaml, csv)', 'table'))
+    .addOption(new Option('--format <format>', 'Output format').choices(OUTPUT_FORMATS).default('table')))
     .action(async (options) => {
-      const executionId = printCommandHeader('List Scan-Step Exemptions');
+      // A json/yaml/csv document is the whole of stdout, so it can be piped.
+      const machine = options.format !== 'table';
+      if (machine) setMachineOutput(true);
+      const executionId = printCommandHeader('List Scan-Step Exemptions', undefined, { quiet: machine });
       try {
         printSslWarning(options.verifySsl);
         const pipelineId = validateEntityId(options.pipelineId, 'Pipeline');
@@ -64,7 +68,7 @@ export function stepExemption(program: Command): void {
         const res = await client.get<{ data?: { exemptions?: StepExemptionView[] } }>(
           `${exemptionsUrl(client.getConfig().api.pipelineUrl, pipelineId)}${options.active ? '?active=true' : ''}`);
         const rows = res?.data?.exemptions ?? [];
-        if (options.format === 'table') {
+        if (!machine) {
           console.log(formatTable(rows.map((e) => ({
             id: e.id,
             step: e.stepKey,

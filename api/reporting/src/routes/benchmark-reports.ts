@@ -30,12 +30,12 @@
  * the windows (and therefore the numbers) are the dashboard's.
  */
 
-import { ErrorCode, fetchOrgNames, parseReportInterval, requireFeature, requirePermission, sendBadRequest, sendError, sendSuccess, SYSTEM_ORG_ID, createLogger, logFields } from '@pipeline-builder/api-core';
+import { ErrorCode, fetchOrgNames, parseReportInterval, requireFeature, requirePermission, sendBadRequest, sendError, sendSuccess, SYSTEM_ORG_ID, createLogger, logFields, orgRetentionWindowFromSettings, retentionOrgIdFor } from '@pipeline-builder/api-core';
 import { withRoute } from '@pipeline-builder/api-server';
 import { computeTeamBenchmark, reportingService } from '@pipeline-builder/pipeline-data';
 import { Router } from 'express';
 import { parseReportBucket, REPORTING_HTTP_TIMEOUT_MS, resolveOrgSubtree } from '../helpers/report-helpers.js';
-import { cutRange, orgRetentionWindowFromSettings, retentionOrgIdFor } from '../helpers/retention-cap.js';
+import { cutRange } from '../helpers/retention-cap.js';
 
 const logger = createLogger('reporting-benchmark');
 

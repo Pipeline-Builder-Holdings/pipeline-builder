@@ -91,6 +91,24 @@ export async function loadSdk<T>(pkg: string): Promise<T> {
   return (await import(pkg)) as T;
 }
 
+/** The one call this package makes on any AWS SDK client. */
+export interface SdkClient { send(command: unknown): Promise<unknown> }
+
+/** A lazily loaded SDK module with one client per region, both kept for the container's life. */
+export function regionalSdk<M>(pkg: string, create: (mod: M, region: string) => SdkClient): (region: string) => Promise<{ client: SdkClient; mod: M }> {
+  let mod: M | undefined;
+  const clients = new Map<string, SdkClient>();
+  return async (region) => {
+    mod ??= await loadSdk<M>(pkg);
+    let client = clients.get(region);
+    if (!client) {
+      client = create(mod, region);
+      clients.set(region, client);
+    }
+    return { client, mod };
+  };
+}
+
 /**
  * `fetch` with a deadline.
  *

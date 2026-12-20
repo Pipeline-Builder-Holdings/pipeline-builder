@@ -5,31 +5,33 @@ import mongoose, { Schema, Document } from 'mongoose';
 
 // Types
 
-export type BillingEventType =
-  | 'subscription_created'
-  | 'subscription_updated'
-  | 'subscription_canceled'
-  | 'subscription_reactivated'
-  | 'plan_changed'
-  | 'interval_changed'
-  | 'payment_succeeded'
-  | 'payment_failed'
-  | 'discount_generated'
-  | 'discount_issued'
-  | 'discount_applied'
-  | 'discount_removed'
-  | 'discount_expired'
-  | 'discount_revoked'
+export const BILLING_EVENT_TYPES = [
+  'subscription_created',
+  'subscription_updated',
+  'subscription_canceled',
+  'subscription_reactivated',
+  'plan_changed',
+  'interval_changed',
+  'payment_succeeded',
+  'payment_failed',
+  'discount_generated',
+  'discount_issued',
+  'discount_applied',
+  'discount_removed',
+  'discount_expired',
+  'discount_revoked',
   /** A per-period recurring grant was reduced to stay above the aggregate discount floor. */
-  | 'discount_floor_clamped'
-  | 'credit_applied'
-  | 'credit_exhausted'
-  | 'credit_consumed'
-  | 'combo_expired'
-  | 'promotion_granted'
+  'discount_floor_clamped',
+  'credit_applied',
+  'credit_exhausted',
+  'credit_consumed',
+  'combo_expired',
+  'promotion_granted',
   /** A promotion grant was refused to stay above the aggregate credit floor. */
-  | 'promotion_floor_refused'
-  | 'promotion_clawback';
+  'promotion_floor_refused',
+  'promotion_clawback',
+] as const;
+export type BillingEventType = (typeof BILLING_EVENT_TYPES)[number];
 
 export interface BillingEventDocument extends Document {
   orgId: string;
@@ -55,30 +57,7 @@ const billingEventSchema = new Schema<BillingEventDocument>(
     actorId: { type: String, default: undefined },
     type: {
       type: String,
-      enum: [
-        'subscription_created',
-        'subscription_updated',
-        'subscription_canceled',
-        'subscription_reactivated',
-        'plan_changed',
-        'interval_changed',
-        'payment_succeeded',
-        'payment_failed',
-        'discount_generated',
-        'discount_issued',
-        'discount_applied',
-        'discount_removed',
-        'discount_expired',
-        'discount_revoked',
-        'discount_floor_clamped',
-        'credit_applied',
-        'credit_exhausted',
-        'credit_consumed',
-        'combo_expired',
-        'promotion_granted',
-        'promotion_floor_refused',
-        'promotion_clawback',
-      ],
+      enum: BILLING_EVENT_TYPES,
       required: true,
     },
     // Free-form change context (old/new values, reasons). MUST NEVER carry

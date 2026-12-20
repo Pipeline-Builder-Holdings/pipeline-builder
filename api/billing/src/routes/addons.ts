@@ -5,7 +5,6 @@ import {
   SYSTEM_ACTOR_ID,
   audited,
   requireAuth,
-  requireOrgAdminAssurance,
   requirePermission,
   sendSuccess,
   sendError,
@@ -48,7 +47,7 @@ import { addonsNetCents, evaluateCrossover } from '../helpers/crossover.js';
 import { noLiveApplyClaim } from '../helpers/discount-apply-claim.js';
 import { checkEntitlementOvercap, syncEntitlements } from '../helpers/entitlement-sync.js';
 import { attributeConversion } from '../helpers/offers-outcome.js';
-import { refuseTeamBilling } from '../helpers/root-org-guard.js';
+import { ADMIN_MFA, ROOT_ONLY } from '../helpers/route-guards.js';
 import { buildSubscriptionResponse } from '../helpers/subscription-response.js';
 import { MANAGEABLE_SUBSCRIPTION_STATUSES, isGraceDowngraded } from '../helpers/subscription-status.js';
 import { Plan } from '../models/plan.js';
@@ -56,19 +55,11 @@ import { Subscription, type BillingInterval, type SubscriptionDocument } from '.
 import { getPaymentProvider } from '../providers/provider-factory.js';
 import { AddonBasketSchema, AddonMutateSchema } from '../validation/schemas.js';
 
-const logger = createLogger('billing-addons');
+/** Lets a system admin call these routes for another org (`x-org-id`). Kept a literal in each
+ *  route file: api-core's org-header-override-allowlist test reviews its use per file. */
 const AUTH_OPTS = { allowOrgHeaderOverride: true } as const;
 
-/**
- * The org policy "administrative actions require MFA" (the `org_admin_aal`
- * claim). Changing what the org pays for is an administrative action; billing
- * automation (API keys, service accounts) is legitimate, so machines pass and a
- * person needs an `aal: 2` session while the policy is on.
- */
-const ADMIN_MFA = requireOrgAdminAssurance({ machines: 'allow' }) as RequestHandler;
-
-/** Billing is owned by the account ROOT — a team org can't mutate it (see refuseTeamBilling). */
-const ROOT_ONLY = refuseTeamBilling as RequestHandler;
+const logger = createLogger('billing-addons');
 
 /** {@link priceBreakdown}, naming the currency its amounts are in. */
 function chargedBreakdown(...args: Parameters<typeof priceBreakdown>): ReturnType<typeof priceBreakdown> & { currency: string } {

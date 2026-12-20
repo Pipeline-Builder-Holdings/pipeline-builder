@@ -119,4 +119,27 @@ describe('parseDockerfile', () => {
     expect(parseDockerfile('FROM scratch').baseImage).toBeNull();
     expect(parseDockerfile('ARG V=1\nFROM node:${V}').baseImage).toBeNull();
   });
+
+  it('reads nothing from a heredoc body: its lines are script or file content, not instructions', () => {
+    const facts = parseDockerfile([
+      'FROM alpine',
+      'USER root',
+      'RUN <<EOF',
+      'USER 1000:1000',
+      'LABEL fake=1',
+      'EOF',
+      'COPY <<-"A" <<B /etc/',
+      'USER app',
+      '\tA',
+      'USER app',
+      'B',
+      'LABEL real=1',
+    ].join('\n'));
+    expect(facts.finalUser).toBe('root');
+    expect(facts.labels).toEqual({ real: '1' });
+  });
+
+  it('treats a shift or a here-string as ordinary text', () => {
+    expect(parseDockerfile('FROM alpine\nRUN echo $((1 << 2)) && cat <<<word\nUSER app').finalUser).toBe('app');
+  });
 });

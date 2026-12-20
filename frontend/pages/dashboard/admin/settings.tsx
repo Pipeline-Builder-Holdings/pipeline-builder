@@ -33,6 +33,7 @@ import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { RetryError } from '@/components/ui/RetryError';
 import api from '@/lib/api';
+import { RlsModeBadge, type AdminSummary } from '@/components/admin/admin-summary';
 import { AdminConsoleLinks } from '@/components/admin/AdminConsoleLinks';
 import { OnCallPagingPanel } from '@/components/admin/OnCallPagingPanel';
 import { PlatformStaffingPanel } from '@/components/admin/PlatformStaffingPanel';
@@ -50,19 +51,6 @@ const SETTINGS_TABS = [
 ] as const;
 type SettingsTab = (typeof SETTINGS_TABS)[number]['id'];
 const SETTINGS_TAB_IDS = SETTINGS_TABS.map((t) => t.id);
-
-interface AdminSummary {
-  orgs: { total: number; perOrgKms: number; ssoEnabled: number };
-  users: { total: number; sysadmins: number };
-  encryption: { perOrgKmsEnabled: boolean };
-  rls: { contextMode: 'warn' | 'strict' | 'silent' };
-}
-
-function ModeBadge({ mode }: { mode: 'warn' | 'strict' | 'silent' }) {
-  if (mode === 'strict') return <Badge color="green">strict</Badge>;
-  if (mode === 'warn') return <Badge color="yellow">warn</Badge>;
-  return <Badge color="gray">silent</Badge>;
-}
 
 interface SettingRow {
   icon: React.ComponentType<{ className?: string }>;
@@ -109,7 +97,7 @@ export default function PlatformSettingsPage() {
       icon: Shield,
       envVar: 'RLS_CONTEXT_MODE',
       label: 'Postgres RLS context enforcement',
-      currentValue: summary.rls ? <ModeBadge mode={summary.rls.contextMode} /> : <span className="text-fg-muted">—</span>,
+      currentValue: summary.rls ? <RlsModeBadge mode={summary.rls.contextMode} /> : <span className="text-fg-muted">—</span>,
       hint: 'strict = reject queries without tenant context; warn = log + allow; silent = do nothing. Production should be strict after log-soaking warn.',
     },
     {

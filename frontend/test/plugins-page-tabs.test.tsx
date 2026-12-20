@@ -179,3 +179,15 @@ it('a version not yet listed offers "Publish to ecosystem"', async () => {
   await screen.findByRole('link', { name: /View public page/ });
   expect(api.listPublisherListings).toHaveBeenCalledTimes(1);
 });
+
+it.each([['u1', 1], ['someone-else', 0]])('a writer viewing a private plugin created by %s gets %d delete-all buttons', async (createdBy, buttons) => {
+  api.listPlugins.mockReturnValue(ok({
+    plugins: [{ id: 'p1', orgId: 'org-1', name: 'trivy', version: '1.0.0', visibility: 'private', isActive: true, isDefault: true, createdBy }],
+    pagination: { total: 1, limit: 25, offset: 0, hasMore: false },
+  }));
+  mockAuthGuard({ user: { id: 'u1', organizationId: 'org-1' }, can: (p: string) => ['plugins:read', 'plugins:write'].includes(p) });
+  render(<PluginsPage />);
+  fireEvent.click(await screen.findByRole('button', { name: 'trivy' }));
+  await screen.findByTestId('shadowing-notice');
+  expect(screen.queryAllByRole('button', { name: /Delete plugin \(all versions\)/ })).toHaveLength(buttons);
+});

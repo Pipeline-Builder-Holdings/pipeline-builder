@@ -97,13 +97,20 @@ export default function PolicyManager({ readOnly = false }: PolicyManagerProps) 
       // Conditional on the version the form opened: a concurrent edit is a 412, not an overwrite.
       ? updatePolicy(target.id, { ...data, expectedUpdatedAt: target.updatedAt })
       : createPolicy(data)),
+    // A save that settles after another policy was opened leaves that form alone.
+    scopeKey: editingId,
     onSuccess: (result) => { if (result) closeForm(); },
+  });
+  // One toggle at a time: a repeat carries the same "as shown" version and was
+  // refused as a conflict with the first.
+  const toggle = useMutation({
+    fn: (policy: CompliancePolicy) => updatePolicy(policy.id, { isActive: !policy.isActive, expectedUpdatedAt: expectedUpdatedAtOf(policy) }),
   });
   const saving = save.pending;
 
   const handleSubmit = async () => {
-    if (!form.name) return;
-    await save.run(editing, form);
+    if (!form.name.trim()) return;
+    await save.run(editing, { ...form, name: form.name.trim() });
   };
 
   const handleEdit = (policy: CompliancePolicy) => {
@@ -124,11 +131,14 @@ export default function PolicyManager({ readOnly = false }: PolicyManagerProps) 
     if (!reseedPending) return;
     setReseedPending(false);
     const fresh = editingId ? policies.find((p) => p.id === editingId) : undefined;
-    if (!fresh) return;
+    if (!fresh) {
+      // Deleted, or on another page now: its stale version could only conflict again.
+      closeForm();
+      return;
+    }
     setEditing({ id: fresh.id, updatedAt: expectedUpdatedAtOf(fresh) });
     setForm({ name: fresh.name, description: fresh.description || '', version: fresh.version });
   }, [reseedPending, editingId, policies]);
-
 
   const columns: Column<CompliancePolicy>[] = [
     {
@@ -161,7 +171,8 @@ export default function PolicyManager({ readOnly = false }: PolicyManagerProps) 
         <div className="flex items-center justify-end gap-1">
           <IconButton
             restTone={policy.isActive ? 'success' : 'default'}
-            onClick={() => updatePolicy(policy.id, { isActive: !policy.isActive, expectedUpdatedAt: expectedUpdatedAtOf(policy) })}
+            disabled={toggle.pending}
+            onClick={() => void toggle.run(policy)}
             title={policy.isActive ? 'Deactivate' : 'Activate'}
             aria-label={policy.isActive ? 'Deactivate policy' : 'Activate policy'}
           >
@@ -204,17 +215,23 @@ export default function PolicyManager({ readOnly = false }: PolicyManagerProps) 
           <div className="grid grid-cols-2 gap-3">
             <Input
               placeholder="Policy name"
+              aria-label="Policy name"
+              disabled={saving}
               value={form.name}
               onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
             />
             <Input
               placeholder="Version (e.g. 1.0.0)"
+              aria-label="Version"
+              disabled={saving}
               value={form.version}
               onChange={e => setForm(f => ({ ...f, version: e.target.value }))}
             />
           </div>
           <Textarea
             placeholder="Description (optional)"
+            aria-label="Description"
+            disabled={saving}
             value={form.description}
             onChange={e => setForm(f => ({ ...f, description: e.target.value }))}
             rows={2}

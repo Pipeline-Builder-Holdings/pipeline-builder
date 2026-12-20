@@ -83,13 +83,10 @@ export {
   type PluginPolicyEnvRule,
   type PluginPolicyEnv,
   policyEnvProblem,
-  SCANNER_HINT_WORDS,
   scannerCategoryHint,
   HEALTH_COMPONENTS,
   type HealthComponent,
   type HealthBand,
-  HEALTH_BAND_GOOD,
-  HEALTH_BAND_FAIR,
   healthBand,
 } from './plugin-catalog.js';
 export {
@@ -201,7 +198,6 @@ export {
   ORG_SETTING_PROPOSAL_ALLOWLIST,
   ORG_SETTING_PROPOSAL_EXCLUSIONS,
   ORG_SETTING_PROPOSAL_KEYS,
-  isProposableOrgSetting,
   isValidOrgSettingValue,
   orgSettingSpec,
   pickAllowed,

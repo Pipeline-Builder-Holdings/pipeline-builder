@@ -33,7 +33,6 @@ const FRONTEND_URL = envHttpUrl('PLATFORM_FRONTEND_URL', DEFAULT_PLATFORM_URL, {
 
 /** The targets the deploy trees set as `DEPLOY_TARGET`; `local` is the dev default. */
 const DEPLOY_TARGETS = ['local', 'docker', 'minikube', 'aws-ec2', 'aws-eks'] as const;
-export type DeployTarget = (typeof DEPLOY_TARGETS)[number];
 
 /**
  * Each social sign-in provider as DATA: its env-var prefix and default

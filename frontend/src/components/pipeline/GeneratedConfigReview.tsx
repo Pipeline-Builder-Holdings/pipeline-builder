@@ -20,6 +20,7 @@ import { FormField } from '@/components/ui/FormField';
 import { Input } from '@/components/ui/Input';
 import PluginNameCombobox from '@/components/pipeline/editors/PluginNameCombobox';
 import { applyPluginPick, pickName, type PluginPick } from '@/lib/plugin-installs';
+import { pinsPluginRow } from '@/components/pipeline/plugin-pin';
 import { AI_MAX_PROMPT_LENGTH, formatJSON } from '@/lib/constants';
 import { Button } from '@/components/ui/Button';
 import { PipelineCheckPanel, SlotStatusLine, slotStatusOf } from '@/components/pipeline/PipelineCheckPanel';
@@ -86,6 +87,7 @@ export function useGeneratedProps({
       target = stages[si].steps[stepI].plugin;
     }
 
+    if (pluginName !== target.name && pinsPluginRow(target.name, target.filter)) delete target.filter;
     target.name = pluginName;
     if (pick) applyPluginPick(target, pick);
 

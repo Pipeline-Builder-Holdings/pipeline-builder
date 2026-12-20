@@ -85,7 +85,8 @@ export function RegistryGcModal({ open, onClose, onRealRunComplete }: RegistryGc
       {open && (
         <Modal
           title="Run registry garbage collection"
-          onClose={() => !gcRunning && onClose()}
+          onClose={onClose}
+          busy={gcRunning}
           footer={
             <ModalFooter
               onCancel={onClose}

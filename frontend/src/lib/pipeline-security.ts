@@ -7,6 +7,7 @@
  * components so the rules are unit-testable.
  */
 
+import type { ToolchainResolvedVia } from '@pipeline-builder/api-core/plugin-catalog';
 import { localDay, localDayStartIso } from './local-day';
 import type { ExposureTriageBody, PipelineExposureView, PipelineSecurity } from './api/pipeline-security-types';
 import { SEVERITY_LABELS, asVulnSeverity, sortBySeverity } from './plugin-vulns';
@@ -128,4 +129,4 @@ export const RESOLVED_VIA_LABELS: Record<string, string> = {
   'org-default': 'Organization default',
   canary: 'Canary',
   default: 'Platform default',
-};
+} satisfies Record<ToolchainResolvedVia, string>;

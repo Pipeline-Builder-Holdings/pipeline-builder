@@ -28,6 +28,7 @@
 import { callInternal, contractRoute, createLogger, createSafeClient, emitCounter, getServiceAuthHeader, IMAGE_REGISTRY_INTERNAL, serviceEndpoint } from '@pipeline-builder/api-core';
 import { tunables } from '../config/tunables.js';
 import { config } from '../config.js';
+import { evictOldestAtCap } from '../helpers/evict-oldest.js';
 
 const logger = createLogger('storage-usage');
 
@@ -68,10 +69,7 @@ export async function fetchOrgStorageBytes(orgId: string): Promise<number | null
     logger.debug('Registry storage usage unavailable', { orgId, error: String(err) });
   }
 
-  if (cache.size >= tunables.cacheMaxEntries) {
-    const oldest = cache.keys().next();
-    if (!oldest.done) cache.delete(oldest.value);
-  }
+  evictOldestAtCap(cache);
   cache.set(orgId, { bytes, expires: now + config.quota.storageUsageCacheTtlMs });
   return bytes;
 }

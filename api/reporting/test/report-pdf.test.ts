@@ -30,6 +30,7 @@
  */
 
 import { existsSync, readdirSync } from 'node:fs';
+import * as realFs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it, expect, jest, beforeEach, afterEach } from '@jest/globals';
@@ -47,6 +48,16 @@ const saved: Record<string, string | undefined> = {};
 // real rather than mocked away — the probe is the thing that decides whether a manager
 // gets a PDF or a 503, so a test that stubbed it would pin nothing.
 const REAL_EXECUTABLE = process.execPath;
+
+// `mkdtemp` is the real one, held back when a test sets a gate.
+let mkdtempGate: Promise<void> | null = null;
+jest.unstable_mockModule('node:fs/promises', () => ({
+  ...realFs,
+  mkdtemp: async (prefix: string) => {
+    if (mkdtempGate) await mkdtempGate;
+    return realFs.mkdtemp(prefix);
+  },
+}));
 
 const {
   renderPdf, pdfAvailable, pdfEnabled, chromiumPath, chromiumArgs,
@@ -372,6 +383,24 @@ describe('failures', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(browser.closed).toBe(1);
     expect(browser.newPage).not.toHaveBeenCalled();
+  }, 15_000);
+
+  it('removes a profile directory that was still being created at the deadline', async () => {
+    process.env.REPORT_PDF_TIMEOUT_MS = '1000';
+    const launches = useBrowser(fakeBrowser()).options;
+    let open: () => void = () => undefined;
+    mkdtempGate = new Promise((resolve) => { open = resolve; });
+    try {
+      const result = await renderPdf('<html></html>', { source: 'member' });
+      expect(result).toMatchObject({ ok: false, reason: 'timeout' });
+      expect(pdfQueueDepth().active).toBe(0);
+    } finally {
+      open();
+      mkdtempGate = null;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(readdirSync(SCRATCH)).toEqual([]);
+    expect(launches).toEqual([]);
   }, 15_000);
 
   it('does not kill a browser that closed cleanly', async () => {

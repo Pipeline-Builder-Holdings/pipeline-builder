@@ -129,6 +129,8 @@ describe('review moderation races', () => {
     staleRead(review, 'published');
     expect(await code(reviewsSvc.updateReview(REVIEWER(), review.id as string, { rating: 1, body: 'see https://a https://b https://c https://d' }))).toBe('CONFLICT');
     expect(review).toMatchObject({ status: 'removed', rating: 4 });
+    // The edit never landed, so it leaves no history entry either.
+    expect(db.tables.plugin_review_history ?? []).toEqual([]);
   });
 
   it('a publisher reply that loses the first-reply insert race becomes an edit, not a 500', async () => {
@@ -141,6 +143,16 @@ describe('review moderation races', () => {
     const out = await reviewsSvc.putReply(manager, review.id as string, { body: 'second' });
     expect(out.reply.bodyMd).toBe('second');
     expect(h.audit).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'plugin.review.reply.update' }));
+  });
+
+  it('editing a publisher reply that was deleted meanwhile writes it again, not a 500', async () => {
+    const review = seedReview('published');
+    // The read saw the reply; its delete committed before this update.
+    jest.spyOn(store.replies, 'byReview').mockResolvedValueOnce({ reviewId: review.id, publisherId: 'p', bodyMd: 'first', bodyHtml: '<p>first</p>', authorUserId: 'u-acme' } as any);
+    const manager = tenant({ userId: 'u-acme', orgId: 'org-acme', permissions: ['plugins:read', 'publishers:manage'] }) as any;
+    const out = await reviewsSvc.putReply(manager, review.id as string, { body: 'second' });
+    expect(out.reply.bodyMd).toBe('second');
+    expect(h.audit).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'plugin.review.reply.create' }));
   });
 
   it('an uncontended decision still goes through', async () => {

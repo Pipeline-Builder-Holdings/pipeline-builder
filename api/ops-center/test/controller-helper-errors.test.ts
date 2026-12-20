@@ -66,4 +66,13 @@ describe('handleControllerError', () => {
     await withController('Delete dashboard', async () => { throw drizzleError('22P02'); })({} as any, res);
     expect(res.statusCode).toBe(400);
   });
+
+  it('withController logs an error thrown after the response started, without answering twice', async () => {
+    const res = mockRes();
+    res.headersSent = true;
+    await withController('Log export', async () => { throw drizzleError('57014'); })({} as any, res);
+    expect(res.status).not.toHaveBeenCalled();
+    expect(logged.error).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(logged.error.mock.calls)).not.toContain('secret-param-value');
+  });
 });

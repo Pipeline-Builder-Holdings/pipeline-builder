@@ -28,7 +28,7 @@ import { createLogger, errorMessage } from '@pipeline-builder/api-core';
 import { sql } from 'drizzle-orm';
 import { SUCCEEDED_EVENT_STATUSES } from './sql-helpers.js';
 import { schema } from '../../database/drizzle-schema.js';
-import type { LeadTimeGap } from '../../database/schema/reporting-analytics.js';
+import { leadTimeGap, type LeadTimeGap } from '../../database/schema/reporting-analytics.js';
 import { withTenantTx } from '../../database/tenancy.js';
 
 const logger = createLogger('deploy-rollup');
@@ -85,9 +85,7 @@ export function isDeployEvent(row: DeployCandidate): boolean {
  */
 export function leadTimeGapOf(row: DeployCandidate & { detail?: Record<string, unknown> | null }): LeadTimeGap | null {
   if (row.commitTimestamp) return null;
-  const reported = row.detail?.leadTimeGap;
-  if (reported === 'no_token' || reported === 'rate_limited' || reported === 'unsupported_source') return reported;
-  return 'no_commit_data';
+  return leadTimeGap(row.detail?.leadTimeGap);
 }
 
 /** When the deploy finished. Falls back through the event's own timestamps. */

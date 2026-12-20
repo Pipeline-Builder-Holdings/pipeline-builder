@@ -11,7 +11,7 @@
  * provider-driven events.
  */
 
-import { createLogger, logFields } from '@pipeline-builder/api-core';
+import { createLogger, logFields, isDuplicateKeyError } from '@pipeline-builder/api-core';
 import { incCounter } from '@pipeline-builder/api-server';
 import { isValidObjectId } from 'mongoose';
 import type Stripe from 'stripe';
@@ -24,8 +24,10 @@ import { prepareLapseReconcile } from './lapse-reconcile.js';
 import { runSignupPromotions } from './signup-promotions.js';
 import { claimStripeEventOrder, findSubscriptionByStripeId, mapStripeStatus, type StripeEventMeta } from './stripe-helpers.js';
 import { stripeSubscriptionPeriod } from './stripe-period.js';
+import { skuOfStripePrice, splitStripeItems } from './stripe-price-map.js';
 import { setMetadataKey } from './subscription-metadata.js';
 import { MANAGEABLE_SUBSCRIPTION_STATUSES, isEntitledStatus, isManageableStatus } from './subscription-status.js';
+import { getBillingConfig } from '../config/billing-config.js';
 import { config } from '../config.js';
 import { Plan, type PlanDocument } from '../models/plan.js';
 import { Subscription, type SubscriptionDocument, type BillingInterval } from '../models/subscription.js';
@@ -35,22 +37,14 @@ import { StripeProvider } from '../providers/stripe-provider.js';
 const logger = createLogger('billing-stripe-webhook');
 
 /**
- * Reverse the configured `{planId}_{interval}` → Stripe-price-id map to recover
- * the plan + interval a Stripe price belongs to. Used to detect a plan change
- * made directly in Stripe (dashboard/API) from a `customer.subscription.updated`
- * webhook. Returns null for an unknown price (e.g. a bundle price — bundles are
- * reconciled separately) or a malformed map key.
+ * The catalog plan + interval a Stripe price sells, to detect a plan change made
+ * directly in Stripe (dashboard/API). Null for an unmapped price, and for a
+ * bundle's price — bundles are reconciled separately.
  */
-export function planFromStripePrice(priceId: string): { planId: string; interval: BillingInterval } | null {
-  for (const [key, id] of Object.entries(config.stripe?.priceToPlanMap ?? {})) {
-    if (id !== priceId) continue;
-    const idx = key.lastIndexOf('_');
-    if (idx <= 0) continue;
-    const planId = key.slice(0, idx);
-    const interval = key.slice(idx + 1);
-    if (interval === 'monthly' || interval === 'annual') return { planId, interval };
-  }
-  return null;
+export function planFromStripePrice(priceId: string | undefined): { planId: string; interval: BillingInterval } | null {
+  const sku = skuOfStripePrice(config.stripe?.priceToPlanMap ?? {}, priceId);
+  if (!sku || !getBillingConfig().plans.some((p) => p.id === sku.skuId)) return null;
+  return { planId: sku.skuId, interval: sku.interval };
 }
 
 /**
@@ -183,7 +177,7 @@ export async function handleSubscriptionCreated(stripeSubscription: Stripe.Subsc
     // delegate to update, which would find no row for THIS externalId and no-op,
     // orphaning a billing sub). The index now covers active/trialing/past_due, so
     // this fires for a `trialing` collision too, not just `active`.
-    if ((err as { code?: number }).code === 11000) {
+    if (isDuplicateKeyError(err)) {
       await cancelDuplicateStripeSub(externalId, orgId);
       return;
     }
@@ -405,11 +399,11 @@ export async function handleSubscriptionUpdated(payload: Stripe.Subscription, ev
     dirty = true;
   }
 
-  // Plan/interval change made directly in Stripe: the base line item (item[0])
-  // carries the plan price; reverse it to the local planId/interval and, if it
-  // moved, update the record + re-sync the tier's entitlements (with add-ons).
-  const basePriceId = stripeSubscription.items?.data?.[0]?.price?.id;
-  const mapped = basePriceId ? planFromStripePrice(basePriceId) : null;
+  // Plan/interval change made directly in Stripe: reverse the plan line item's
+  // price to the local planId/interval and, if it moved, update the record and
+  // re-sync the tier's entitlements (with add-ons).
+  const { planItem } = splitStripeItems(stripeSubscription.items?.data ?? [], config.stripe?.priceToPlanMap ?? {});
+  const mapped = planFromStripePrice(planItem?.price?.id);
   const oldPlanId = subscription.planId;
   const oldInterval = subscription.interval;
   let syncedPlan: PlanDocument | null = null;

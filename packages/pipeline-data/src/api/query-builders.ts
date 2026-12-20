@@ -10,6 +10,7 @@ import {
   escapeLikeWildcards,
   normalizeStringFilter,
   parseBooleanFilter,
+  NO_ROWS,
 } from './access-control-builder.js';
 import { isVersionRange, semverOrderBy, versionSpecCondition } from './semver-range.js';
 import type {
@@ -45,12 +46,12 @@ const pipelineTemplateBuilder = new AccessControlQueryBuilder(schema.pipelineTem
  * Equality predicate for a filter's `id` (a single string, or the first id of a
  * list). An EMPTY list carries no valid id, so instead of producing a malformed
  * `eq(col, undefined)` (which Postgres would reject / treat unpredictably) it
- * yields the fail-closed IMPOSSIBLE predicate — an empty id filter matches no
+ * yields the fail-closed NO_ROWS predicate — an empty id filter matches no
  * rows, consistent with "no id given ⇒ nothing selected".
  */
 function idEquals(col: AnyColumn, id: string | string[]): SQL {
   if (Array.isArray(id)) {
-    return id.length > 0 ? eq(col, id[0]) : IMPOSSIBLE;
+    return id.length > 0 ? eq(col, id[0]) : NO_ROWS;
   }
   return eq(col, id);
 }
@@ -69,14 +70,6 @@ function activeDefault(conditions: SQL[], col: AnyColumn, isActive: unknown, has
     conditions.push(eq(col, true));
   }
 }
-
-/**
- * Fail-closed org guard for compliance builders whose only tenancy gate is the
- * app-layer `orgId` predicate. When `orgId` is absent we emit an impossible
- * predicate so the query returns zero rows rather than leaking across tenants
- * (mirrors the anonymous fallback in access-control-builder.ts).
- */
-const IMPOSSIBLE: SQL = sql`false`;
 
 /**
  * Build SQL conditions for pipeline queries
@@ -465,14 +458,14 @@ export function buildMessageConditions(
   // Explicit selection. An EMPTY list matches nothing (never "no filter"), so a
   // caller that lost its selection can't turn a bulk action into "everything".
   if (filter.ids !== undefined) {
-    conditions.push(filter.ids.length > 0 ? inArray(schema.message.id, [...filter.ids]) : IMPOSSIBLE);
+    conditions.push(filter.ids.length > 0 ? inArray(schema.message.id, [...filter.ids]) : NO_ROWS);
   }
 
   // Sender, relative to the viewer. `org_id` is stored lowercase (see the
   // visibility branch above), `created_by` is the raw user id.
   if (filter.sentBy !== undefined) {
     if (filter.sentBy === 'me') {
-      conditions.push(filter.viewerUserId ? eq(schema.message.createdBy, filter.viewerUserId) : IMPOSSIBLE);
+      conditions.push(filter.viewerUserId ? eq(schema.message.createdBy, filter.viewerUserId) : NO_ROWS);
     } else if (filter.sentBy === 'org') {
       conditions.push(eq(schema.message.orgId, normalizedOrgId));
     } else {
@@ -544,7 +537,7 @@ export function buildCompliancePolicyConditions(
     }
   } else {
     // Fail-closed: no org context ⇒ no rows (never leak every tenant's policies).
-    conditions.push(IMPOSSIBLE);
+    conditions.push(NO_ROWS);
   }
 
   if (filter.id !== undefined) {
@@ -596,7 +589,7 @@ export function buildComplianceRuleConditions(
     }
   } else {
     // Fail-closed: no org context ⇒ no rows (never leak every tenant's rules).
-    conditions.push(IMPOSSIBLE);
+    conditions.push(NO_ROWS);
   }
 
   if (filter.id !== undefined) {
@@ -684,7 +677,7 @@ export function buildComplianceExemptionConditions(
   if (orgId) {
     conditions.push(eq(schema.complianceExemption.orgId, orgId.toLowerCase()));
   } else {
-    conditions.push(IMPOSSIBLE);
+    conditions.push(NO_ROWS);
   }
 
   if (filter.ruleId !== undefined) {
@@ -718,7 +711,7 @@ export function buildComplianceAuditConditions(
   if (orgId) {
     conditions.push(eq(schema.complianceAuditLog.orgId, orgId.toLowerCase()));
   } else {
-    conditions.push(IMPOSSIBLE);
+    conditions.push(NO_ROWS);
   }
 
   if (filter.target !== undefined) {
@@ -760,7 +753,7 @@ export function buildComplianceScanConditions(
   if (orgId) {
     conditions.push(eq(schema.complianceScan.orgId, orgId.toLowerCase()));
   } else {
-    conditions.push(IMPOSSIBLE);
+    conditions.push(NO_ROWS);
   }
 
   if (filter.target !== undefined) {

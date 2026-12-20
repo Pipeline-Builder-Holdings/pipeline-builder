@@ -196,6 +196,12 @@ describe('verification', () => {
     expect(verifyCandidate({ ...base, smoke: 'failed' }).detail).toBe('SMOKE_TEST_FAILED');
     expect(verifyCandidate({ ...base, scope: { ok: false, detail: 'LINE_OUTSIDE_PACKAGES' } }).failure).toBe('patch_out_of_scope');
   });
+  it('REGRESSION: an image that declared no user and one that says root are the same user (an overlay ends in USER root)', () => {
+    for (const user of ['', '0', '0:0', 'root']) {
+      expect(verifyCandidate({ ...base, config: { before: { ...cfg, user }, after: { ...cfg, user: 'root' } } })).toMatchObject({ ok: true });
+    }
+    expect(verifyCandidate({ ...base, config: { before: { ...cfg, user: '' }, after: cfg } }).detail).toBe('IMAGE_CONFIG_CHANGED');
+  });
   it('the same advisory on the patched package at a new version is still present, not new', () => {
     const still = { ...f, packageVersion: '9.9' };
     expect(verifyCandidate({ ...base, scan: { ...base.scan, findings: [still] } })).toMatchObject({ ok: false, failure: 'still_present', newFindings: [] });

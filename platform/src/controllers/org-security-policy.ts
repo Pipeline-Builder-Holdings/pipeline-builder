@@ -27,10 +27,12 @@
  * `services/session/refresh-sessions.ts` (every refresh and switch-org).
  */
 
-import { createLogger, getParam, refuseWeakSession, sendError, sendSuccess } from '@pipeline-builder/api-core';
+import { createLogger, refuseWeakSession, sendError, sendSuccess } from '@pipeline-builder/api-core';
+import type { Request, Response } from 'express';
+import { administeredOrgId } from '../helpers/administered-org.js';
 import { audit } from '../helpers/audit.js';
 import { normalizeAaguid } from '../helpers/authenticator-policy.js';
-import { canManageOrgScope, ensureAuthenticated, forbid, withController } from '../helpers/controller-helper.js';
+import { withController } from '../helpers/controller-helper.js';
 import { resolveEffectiveMfaPolicy } from '../helpers/mfa-policy.js';
 import { incCounter } from '../observability/metrics.js';
 import {
@@ -53,19 +55,10 @@ import { updateAuthenticatorPolicySchema, updatePasswordPolicySchema, updateSess
 
 const logger = createLogger('org-security-policy');
 
-/** Shared front half: authenticated, administers the org, org exists. */
-async function administeredOrgId(
-  req: Parameters<Parameters<typeof withController>[1]>[0],
-  res: Parameters<Parameters<typeof withController>[1]>[1],
-  verb: 'view' | 'change',
-): Promise<string | null> {
-  if (!ensureAuthenticated(req, res)) return null;
-  const id = getParam(req.params, 'id')!;
-  if (!(await canManageOrgScope(req, id))) {
-    forbid(req, res, 'org-admin', `You can only ${verb} the policy of an organization you administer`);
-    return null;
-  }
-  if (!(await orgExists(id))) {
+/** Shared front half: the caller administers the org, and it exists. */
+async function existingAdministeredOrgId(req: Request, res: Response, verb: 'view' | 'change'): Promise<string | null> {
+  const id = await administeredOrgId(req, res, `${verb} the policy of an organization you administer`);
+  if (id && !(await orgExists(id))) {
     sendError(res, 404, 'Organization not found');
     return null;
   }
@@ -75,13 +68,13 @@ async function administeredOrgId(
 // -- Password policy ------------------------------------------------------------
 
 export const getPasswordPolicy = withController('Get password policy', async (req, res) => {
-  const id = await administeredOrgId(req, res, 'view');
+  const id = await existingAdministeredOrgId(req, res, 'view');
   if (!id) return;
   sendSuccess(res, 200, await passwordPolicyView(id));
 });
 
 export const updatePasswordPolicy = withController('Update password policy', async (req, res) => {
-  const id = await administeredOrgId(req, res, 'change');
+  const id = await existingAdministeredOrgId(req, res, 'change');
   if (!id) return;
   const body = validateBody(updatePasswordPolicySchema, req.body, res);
   if (!body) return;
@@ -108,13 +101,13 @@ export const updatePasswordPolicy = withController('Update password policy', asy
 // -- Authenticator (AAGUID) policy ---------------------------------------------
 
 export const getAuthenticatorPolicy = withController('Get authenticator policy', async (req, res) => {
-  const id = await administeredOrgId(req, res, 'view');
+  const id = await existingAdministeredOrgId(req, res, 'view');
   if (!id) return;
   sendSuccess(res, 200, await authenticatorPolicyView(id));
 });
 
 export const updateAuthenticatorPolicy = withController('Update authenticator policy', async (req, res) => {
-  const id = await administeredOrgId(req, res, 'change');
+  const id = await existingAdministeredOrgId(req, res, 'change');
   if (!id) return;
   const body = validateBody(updateAuthenticatorPolicySchema, req.body, res);
   if (!body) return;
@@ -168,13 +161,13 @@ export const updateAuthenticatorPolicy = withController('Update authenticator po
 // -- Session-lifetime policy ------------------------------------------------------
 
 export const getSessionPolicy = withController('Get session policy', async (req, res) => {
-  const id = await administeredOrgId(req, res, 'view');
+  const id = await existingAdministeredOrgId(req, res, 'view');
   if (!id) return;
   sendSuccess(res, 200, await sessionPolicyView(id));
 });
 
 export const updateSessionPolicy = withController('Update session policy', async (req, res) => {
-  const id = await administeredOrgId(req, res, 'change');
+  const id = await existingAdministeredOrgId(req, res, 'change');
   if (!id) return;
   const body = validateBody(updateSessionPolicySchema, req.body, res);
   if (!body) return;

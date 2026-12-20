@@ -90,30 +90,9 @@ export interface OrgIdpConfigDto {
   updatedAt: string;
 }
 
-export interface OrgIdpConfigCreate {
-  orgId: string;
-  /** Omitted leaves an existing config's protocol alone (and means `oidc` on a
-   *  fresh create) — the OIDC editor doesn't know about the selector. */
-  protocol?: IdpProtocol;
-  provider?: IdpProvider;
-  clientId?: string;
-  clientSecret?: string;
-  samlEntityId?: string;
-  samlSsoUrl?: string;
-  samlCertificates?: string[];
-  samlAttributes?: SamlAttributeMapping;
-  samlSloUrl?: string;
-  samlSignAuthnRequests?: boolean;
-  samlEncryptAssertions?: boolean;
-  discoveryUrl?: string;
-  region?: string;
-  userPoolId?: string;
-  groupsClaim?: string;
-  allowedEmailDomains?: string[];
-  enabled?: boolean;
-}
-
 export interface OrgIdpConfigUpdate {
+  /** Omitted leaves the existing protocol alone (and means `oidc` on a fresh
+   *  create) — the OIDC editor doesn't know about the selector. */
   protocol?: IdpProtocol;
   provider?: IdpProvider;
   clientId?: string;
@@ -135,6 +114,9 @@ export interface OrgIdpConfigUpdate {
   /** Org policy "SSO required" — see {@link IDP_SSO_REQUIRED_UNTESTED}. */
   ssoRequired?: boolean;
 }
+
+/** A create cannot set the "SSO required" policy: nothing has been tested yet. */
+export type OrgIdpConfigCreate = Omit<OrgIdpConfigUpdate, 'ssoRequired'> & { orgId: string };
 
 /** Normalize email domains to lowercase so the login-time domain gate (which
  *  lowercases the caller's email domain) matches regardless of the case an
@@ -319,6 +301,56 @@ function toDto(doc: OrgIdpConfigDocument): OrgIdpConfigDto {
   };
 }
 
+/** Fields copied onto the document exactly as sent. */
+const COPIED_FIELDS = [
+  'protocol', 'provider', 'clientId', 'samlSignAuthnRequests', 'samlEncryptAssertions',
+  'discoveryUrl', 'region', 'userPoolId', 'enabled', 'ssoRequired',
+] as const satisfies ReadonlyArray<keyof OrgIdpConfigUpdate>;
+
+/** Copy `source[key]` onto `target` when the caller supplied it. */
+function copyIfSent<K extends PropertyKey, V>(target: Partial<Record<K, V>>, source: Partial<Record<K, V>>, key: K): void {
+  if (source[key] !== undefined) target[key] = source[key];
+}
+
+/**
+ * Apply an edit to a stored config, check what results, and save it. An omitted
+ * field keeps its value — `enabled` included, so saving one editor cannot turn a
+ * connection an admin DISABLED back on — and a blank `clientSecret` leaves the
+ * stored one untouched.
+ */
+async function applyEdit(doc: OrgIdpConfigDocument, orgId: string, actor: string, input: OrgIdpConfigUpdate): Promise<void> {
+  const before = { fingerprint: connectionFingerprint(doc), ssoRequired: !!doc.ssoRequired };
+
+  for (const field of COPIED_FIELDS) copyIfSent<typeof field, unknown>(doc, input, field);
+  if (input.clientSecret) doc.clientSecretEncrypted = await secretBlobFor(orgId, input.clientSecret, doc.clientSecretEncrypted);
+  if (input.samlEntityId !== undefined) doc.samlEntityId = input.samlEntityId.trim();
+  if (input.samlSsoUrl !== undefined) doc.samlSsoUrl = input.samlSsoUrl.trim();
+  if (input.samlCertificates !== undefined) doc.samlCertificates = normalizeCertificates(input.samlCertificates);
+  if (input.samlAttributes !== undefined) doc.samlAttributes = normalizeSamlAttributes(input.samlAttributes);
+  if (input.samlSloUrl !== undefined) doc.samlSloUrl = input.samlSloUrl.trim() || undefined;
+  if (input.allowedEmailDomains !== undefined) doc.allowedEmailDomains = normalizeDomains(input.allowedEmailDomains);
+  // Google always resolves from its hard-coded discovery document; a URL
+  // left over from another provider is dropped rather than refused.
+  if (doc.provider === 'google' && input.discoveryUrl === undefined) doc.discoveryUrl = undefined;
+  // Validated against the RESULTING provider (an edit may change both at once),
+  // and re-validated when only the provider moves — switching an org with a
+  // groups claim onto Google must fail loudly, not silently disable mapping.
+  // A SAML config has no OIDC provider, and its groups come from an ATTRIBUTE,
+  // so the Google carve-out simply doesn't apply there.
+  if (input.groupsClaim !== undefined || input.provider !== undefined) {
+    doc.groupsClaim = normalizeGroupsClaim(
+      doc.protocol === 'saml' ? undefined : doc.provider,
+      input.groupsClaim !== undefined ? input.groupsClaim : doc.groupsClaim,
+    );
+  }
+  doc.updatedBy = actor;
+
+  assertProtocolComplete(doc);
+  assertNoReservedIssuer(doc);
+  applyInvariants(doc, before);
+  await doc.save();
+}
+
 export class OrgIdpService {
   /** List every configured IdP, across all orgs (operator surface only). */
   async listAll(): Promise<OrgIdpConfigDto[]> {
@@ -345,41 +377,7 @@ export class OrgIdpService {
   async upsert(actor: string, input: OrgIdpConfigCreate): Promise<OrgIdpConfigDto> {
     const existing = await OrgIdpConfig.findOne({ organizationId: { $eq: input.orgId } }).select(WITH_SECRET);
     if (existing) {
-      const before = { fingerprint: connectionFingerprint(existing), ssoRequired: !!existing.ssoRequired };
-      if (input.protocol !== undefined) existing.protocol = input.protocol;
-      if (input.provider !== undefined) existing.provider = input.provider;
-      if (input.clientId !== undefined) existing.clientId = input.clientId;
-      if (input.clientSecret) {
-        existing.clientSecretEncrypted = await secretBlobFor(input.orgId, input.clientSecret, existing.clientSecretEncrypted);
-      }
-      if (input.samlEntityId !== undefined) existing.samlEntityId = input.samlEntityId.trim();
-      if (input.samlSsoUrl !== undefined) existing.samlSsoUrl = input.samlSsoUrl.trim();
-      if (input.samlCertificates !== undefined) existing.samlCertificates = normalizeCertificates(input.samlCertificates);
-      if (input.samlAttributes !== undefined) existing.samlAttributes = normalizeSamlAttributes(input.samlAttributes);
-      if (input.samlSloUrl !== undefined) existing.samlSloUrl = input.samlSloUrl.trim() || undefined;
-      if (input.samlSignAuthnRequests !== undefined) existing.samlSignAuthnRequests = input.samlSignAuthnRequests;
-      if (input.samlEncryptAssertions !== undefined) existing.samlEncryptAssertions = input.samlEncryptAssertions;
-      if (input.discoveryUrl !== undefined) existing.discoveryUrl = input.discoveryUrl;
-      // Google always resolves from its hard-coded discovery document; a URL
-      // left over from another provider is dropped rather than refused.
-      if (existing.provider === 'google' && input.discoveryUrl === undefined) existing.discoveryUrl = undefined;
-      if (input.region !== undefined) existing.region = input.region;
-      if (input.userPoolId !== undefined) existing.userPoolId = input.userPoolId;
-      if (input.groupsClaim !== undefined || input.provider !== undefined) {
-        existing.groupsClaim = normalizeGroupsClaim(
-          existing.protocol === 'saml' ? undefined : existing.provider,
-          input.groupsClaim !== undefined ? input.groupsClaim : existing.groupsClaim,
-        );
-      }
-      if (input.allowedEmailDomains !== undefined) existing.allowedEmailDomains = normalizeDomains(input.allowedEmailDomains);
-      // Omitted = keep, like every other field: saving one editor must not turn
-      // a connection an admin DISABLED back on.
-      if (input.enabled !== undefined) existing.enabled = input.enabled;
-      existing.updatedBy = actor;
-      assertProtocolComplete(existing);
-      assertNoReservedIssuer(existing);
-      applyInvariants(existing, before);
-      await existing.save();
+      await applyEdit(existing, input.orgId, actor, input);
       logger.info('OrgIdpConfig updated', { orgId: input.orgId, protocol: existing.protocol, provider: existing.provider });
       return toDto(existing);
     }
@@ -418,44 +416,7 @@ export class OrgIdpService {
   async patch(orgId: string, actor: string, input: OrgIdpConfigUpdate): Promise<OrgIdpConfigDto | null> {
     const existing = await OrgIdpConfig.findOne({ organizationId: orgId }).select(WITH_SECRET);
     if (!existing) return null;
-    const before = { fingerprint: connectionFingerprint(existing), ssoRequired: !!existing.ssoRequired };
-
-    if (input.protocol !== undefined) existing.protocol = input.protocol;
-    if (input.provider !== undefined) existing.provider = input.provider;
-    if (input.clientId !== undefined) existing.clientId = input.clientId;
-    if (input.clientSecret !== undefined && input.clientSecret.length > 0) {
-      existing.clientSecretEncrypted = await secretBlobFor(orgId, input.clientSecret, existing.clientSecretEncrypted);
-    }
-    if (input.samlEntityId !== undefined) existing.samlEntityId = input.samlEntityId.trim();
-    if (input.samlSsoUrl !== undefined) existing.samlSsoUrl = input.samlSsoUrl.trim();
-    if (input.samlCertificates !== undefined) existing.samlCertificates = normalizeCertificates(input.samlCertificates);
-    if (input.samlAttributes !== undefined) existing.samlAttributes = normalizeSamlAttributes(input.samlAttributes);
-    if (input.samlSloUrl !== undefined) existing.samlSloUrl = input.samlSloUrl.trim() || undefined;
-    if (input.samlSignAuthnRequests !== undefined) existing.samlSignAuthnRequests = input.samlSignAuthnRequests;
-    if (input.samlEncryptAssertions !== undefined) existing.samlEncryptAssertions = input.samlEncryptAssertions;
-    if (input.discoveryUrl !== undefined) existing.discoveryUrl = input.discoveryUrl;
-    if (existing.provider === 'google' && input.discoveryUrl === undefined) existing.discoveryUrl = undefined;
-    if (input.region !== undefined) existing.region = input.region;
-    if (input.userPoolId !== undefined) existing.userPoolId = input.userPoolId;
-    // Validated against the RESULTING provider (a patch may change both at once),
-    // and re-validated when only the provider moves — switching an org with a
-    // groups claim onto Google must fail loudly, not silently disable mapping.
-    // A SAML config has no OIDC provider, and its groups come from an ATTRIBUTE,
-    // so the Google carve-out simply doesn't apply there.
-    if (input.groupsClaim !== undefined || input.provider !== undefined) {
-      existing.groupsClaim = normalizeGroupsClaim(
-        existing.protocol === 'saml' ? undefined : existing.provider,
-        input.groupsClaim !== undefined ? input.groupsClaim : existing.groupsClaim,
-      );
-    }
-    if (input.allowedEmailDomains !== undefined) existing.allowedEmailDomains = normalizeDomains(input.allowedEmailDomains);
-    if (input.enabled !== undefined) existing.enabled = input.enabled;
-    if (input.ssoRequired !== undefined) existing.ssoRequired = input.ssoRequired;
-    existing.updatedBy = actor;
-    assertProtocolComplete(existing);
-    assertNoReservedIssuer(existing);
-    applyInvariants(existing, before);
-    await existing.save();
+    await applyEdit(existing, orgId, actor, input);
     return toDto(existing);
   }
 

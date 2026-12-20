@@ -305,8 +305,10 @@ export default function EditPipelineModal({ pipeline, canPublish, onClose, onSav
       preFooter={jsonPreview}
       footer={footer}
       dirty={formDirty || ownFieldsDirty}
+      busy={loading}
     >
-      <ErrorAlert message={error} className="mb-4" />
+      {/* A failed read, or a failed reload after a conflict (the form below is then still the older version). */}
+      <ErrorAlert message={error ?? (fetchError ? formatError(fetchError, 'Failed to load pipeline') : null)} className="mb-4" />
       <ConcurrencyConflictAlert show={conflict} onReload={handleReload} reloading={fetching} className="mb-4" />
       <SuccessAlert message={success} className="mb-4" />
       {pluginWarnings.length > 0 && (
@@ -319,9 +321,7 @@ export default function EditPipelineModal({ pipeline, canPublish, onClose, onSav
         </div>
       )}
 
-      {!p && fetchError ? (
-        <ErrorAlert message={formatError(fetchError, 'Failed to load pipeline')} />
-      ) : loadingRecord || !p ? (
+      {!p && fetchError ? null : loadingRecord || !p ? (
         <div className="flex justify-center py-12"><LoadingSpinner size="lg" /></div>
       ) : (
         <>

@@ -25,7 +25,7 @@
 import { ErrorCode, ValidationError } from '@pipeline-builder/api-core';
 import { resolveSelfReferencing, resolveTemplates } from './index.js';
 import { allowedScopeRoots, detectCycles, validateTemplates, type TemplateError } from './validate.js';
-import { visitStrings } from './walker.js';
+import { isPlainObject, visitStrings } from './walker.js';
 import { pipelineScopeMetadata } from '../core/plugin-contract.js';
 
 /** The scope roots a pipeline self-reference may address. */
@@ -58,9 +58,21 @@ function asRecord(v: unknown): Record<string, unknown> | undefined {
   return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : undefined;
 }
 
-/** Plain-JSON deep copy (props are JSON documents; the copy keeps the input untouched). */
+/**
+ * Deep copy of the JSON parts of `v`, so resolving the copy leaves the input
+ * untouched. Anything else is kept by reference: a CDK app may pass a construct
+ * or a Duration as an `aws:cdk:*` metadata value, and a JSON round trip threw on
+ * the first and turned the second into a plain object.
+ */
 function clone<T>(v: T): T {
-  return v === undefined ? v : JSON.parse(JSON.stringify(v)) as T;
+  if (Array.isArray(v)) return v.map(clone) as T;
+  if (!isPlainObject(v)) return v;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(v)) {
+    // defineProperty: a JSON document can carry an own `__proto__` key.
+    if (value !== undefined) Object.defineProperty(out, key, { value: clone(value), writable: true, enumerable: true, configurable: true });
+  }
+  return out as T;
 }
 
 /**

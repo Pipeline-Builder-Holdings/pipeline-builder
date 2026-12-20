@@ -18,7 +18,6 @@ jest.unstable_mockModule('../src/config.js', () => ({
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   isSystemAdmin: jest.fn(),
   isServicePrincipal: jest.fn(),
-  requireSystemAdmin: jest.fn(),
   sendError: jest.fn(),
   getParam: jest.fn((params: Record<string, string>, key: string) => params[key]),
   DEFAULT_TIER: 'developer',
@@ -167,7 +166,7 @@ describe('authorizeOrg', () => {
     });
   });
 
-  // The requireSystemAdmin option delegates to api-core's real gate — covered
+  // The `permission` option delegates to api-core's real gate — covered
   // (including the authz.denied audit) in authorize-org-audit.test.ts.
 });
 

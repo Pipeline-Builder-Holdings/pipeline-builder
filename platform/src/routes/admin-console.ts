@@ -15,7 +15,7 @@
  * The gate is the admin surface's own, plus one condition specific to the
  * consoles: an access token for a live session (requireAuth: signature, type,
  * tokenVersion) holding the CONSOLE CLASS's own permission — see
- * `CONSOLE_PERMISSION` below, where `observability` / `database` /
+ * `CONSOLES` below, where `observability` / `database` /
  * `objectstore` each map to one system-org-only permission and only an
  * UNRECOGNISED class falls back to `requireSystemAdmin` — whose ACTIVE ORG is
  * the system org (requireSystemOrg) and whose session reached AAL2 (a second
@@ -54,10 +54,6 @@ import { requireAuth, requireSystemAdmin } from '../middleware/index.js';
 import { countBestEffort } from '../observability/count.js';
 
 const router: Router = Router();
-/** Built once — `requirePermission` returns a middleware. */
-const requireObservabilityConsole = requirePermission('observability_console:open');
-const requireDatabaseConsole = requirePermission('database_console:open');
-const requireObjectStoreConsole = requirePermission('objectstore_console:open');
 const logger = createLogger('admin-console');
 
 /** Shared with the dashboard (frontend/src/lib/admin-console.ts). */
@@ -155,71 +151,68 @@ function logRefusal(req: Request, res: Response, next: NextFunction): void {
  * itself the other two. The split keeps the default grant small and makes each
  * refusal legible; Object Lock is what defends the heads.
  */
-const OBSERVABILITY_CONSOLE = /^\/(?:grafana|kiali)\//;
-const DATABASE_CONSOLE = /^\/(?:pgadmin|mongo-express)\//;
+const CONSOLES = {
+  observability: { mounts: ['grafana', 'kiali'], gate: requirePermission('observability_console:open') },
+  database: { mounts: ['pgadmin', 'mongo-express'], gate: requirePermission('database_console:open') },
+  // No mount: it owns a whole server, so the gateway names it in `X-PB-Console`.
+  objectstore: { mounts: [], gate: requirePermission('objectstore_console:open') },
+} as const satisfies Record<string, { mounts: readonly string[]; gate: RequestHandler }>;
 
 /**
- * The classes the gateway may NAME, and the permission each requires.
- *
- * Keep in step with `X-PB-Console` in `deploy/aws/<target>/nginx/*.conf`. An
- * unrecognised value is not in this map and falls through to the flag below,
- * which fails safe.
+ * A class with a permission of its own, or `unrecognised`: a console added to
+ * nginx and named nowhere here, or a request whose path and stated class
+ * disagree. Those fall to the superadmin flag, the safe direction for a default.
  */
-const STATED_CONSOLE: Record<string, ConsoleClass> = {
-  observability: 'observability',
-  database: 'database',
-  objectstore: 'objectstore',
-};
+type NamedConsole = keyof typeof CONSOLES;
+type ConsoleClass = NamedConsole | 'unrecognised';
+
+/** Path mount → its class, derived from {@link CONSOLES}. */
+const CLASS_BY_MOUNT = new Map<string, NamedConsole>(
+  (Object.keys(CONSOLES) as NamedConsole[]).flatMap((name) => CONSOLES[name].mounts.map((mount) => [mount, name] as const)),
+);
 
 /**
- * Which console a request is for.
- *
- * SEPARATED from the permission it needs, so the class is a VALUE rather than
- * only a branch into a middleware. Two things need it: the gate below, and the
- * access metric/log on the success path — which previously could not say which
- * console had been entered because the class existed only as control flow.
- *
- * `unrecognised` is not an error: a console added to nginx and named neither
- * here nor in `X-PB-Console` is deliberately treated as the most dangerous
- * thing it could be.
+ * The first segment of the path as NGINX routes it. `X-Original-URI` is the raw
+ * request line, while `location` matches the decoded path with dot segments
+ * resolved and slashes merged — so `/grafana/../pgadmin/` is served by pgAdmin,
+ * and reading the raw prefix would gate it as Grafana.
  */
-type ConsoleClass = 'observability' | 'database' | 'objectstore' | 'unrecognised';
+function routedMount(rawUri: string): string | undefined {
+  const path = rawUri
+    .replace(/[?#].*$/s, '')
+    .replace(/%([0-9a-f]{2})/gi, (_m, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)));
+  const segments: string[] = [];
+  for (const segment of path.split('/')) {
+    if (segment === '..') segments.pop();
+    else if (segment !== '' && segment !== '.') segments.push(segment);
+  }
+  return segments[0];
+}
 
-/** The authority each class requires. Keyed, so a new class cannot be added
- *  without stating one. */
-const CONSOLE_PERMISSION: Record<ConsoleClass, RequestHandler> = {
-  observability: requireObservabilityConsole,
-  database: requireDatabaseConsole,
-  objectstore: requireObjectStoreConsole,
-  // UNRECOGNISED PATHS FALL TO THE FLAG, deliberately — the safe direction for
-  // a default, and how the RustFS console was protected before it was named.
-  unrecognised: requireSystemAdmin,
-};
-
-/** Pure: reads only the headers the gateway sets, so both the gate and the
- *  success handler can call it without sharing state through the request. */
+/**
+ * Which console a request is for. Pure: reads only the headers the gateway
+ * sends, so the gate and the success handler agree without sharing state.
+ *
+ * The PATH decides wherever it names a console. The stated class
+ * (`X-PB-Console`) is for the object store, whose S3 client calls bare paths
+ * (`GET /` is ListBuckets), and for the session route, which has no console
+ * path. It never overrides the path: nginx passes the browser's own headers on
+ * the auth subrequest, so on the path-mounted server it is the CLIENT's word,
+ * and believing it would open pgAdmin to a telemetry-only operator.
+ */
 function consoleClassOf(req: Request): ConsoleClass {
-  // The gateway STATES the class wherever a URI cannot carry it. The RustFS
-  // console owns a whole server on :9001 and its own S3 client calls bare paths
-  // — `GET /` is ListBuckets, objects are `/<bucket>/...` — so URI matching
-  // alone would have admitted the console's UI and then refused every call it
-  // makes. Checked FIRST, so a gateway that names its class is believed over any
-  // path coincidence.
-  // Own keys only: a stated `constructor` would otherwise resolve to
-  // Object.prototype's and reach the gate table as a non-class (a 500, not the
-  // fail-safe `unrecognised`).
-  const statedName = req.header('X-PB-Console') ?? '';
-  if (Object.hasOwn(STATED_CONSOLE, statedName)) return STATED_CONSOLE[statedName];
-  // The four path-mounted consoles share one server, where the prefix is exact
-  // and needs no header.
-  const uri = req.header('X-Original-URI') ?? '';
-  if (OBSERVABILITY_CONSOLE.test(uri)) return 'observability';
-  if (DATABASE_CONSOLE.test(uri)) return 'database';
-  return 'unrecognised';
+  const routed = CLASS_BY_MOUNT.get(routedMount(req.header('X-Original-URI') ?? '') ?? '');
+  const statedName = req.header('X-PB-Console');
+  if (!statedName) return routed ?? 'unrecognised';
+  // Own keys only: `constructor` must be an unknown class, not Object.prototype's.
+  const stated = Object.hasOwn(CONSOLES, statedName) ? statedName as NamedConsole : 'unrecognised';
+  return routed === undefined || routed === stated ? stated : 'unrecognised';
 }
 
 function consoleGate(req: Request, res: Response, next: NextFunction): void {
-  CONSOLE_PERMISSION[consoleClassOf(req)](req, res, next);
+  const consoleClass = consoleClassOf(req);
+  const gate = consoleClass === 'unrecognised' ? requireSystemAdmin : CONSOLES[consoleClass].gate;
+  gate(req, res, next);
 }
 
 // The gate runs BEFORE `requireSystemOrg` deliberately: a tenant user who

@@ -405,6 +405,20 @@ describe('handleCallback (OAUTH_ERROR_MAP wiring)', () => {
     expect(mockIncCounter).toHaveBeenCalledWith('platform_logins_failed_total');
   });
 
+  it('records an account-link refusal as a failed sign-in too', async () => {
+    const state = await mintState('google');
+    global.fetch = jest.fn<AnyFn>()
+      .mockResolvedValueOnce(okJson({ access_token: 'tok' }))
+      .mockResolvedValueOnce(okJson({ sub: 'g-1', email: 'a@x.com', email_verified: true })) as any;
+    mockFindOrCreate.mockRejectedValueOnce(new Error('ACCOUNT_EMAIL_UNVERIFIED'));
+    const res = makeRes();
+    await (handleCallback as any)({ ...browser(), params: { provider: 'google' }, body: { code: 'c', state } }, res);
+    expect(res.status).toHaveBeenCalledWith(409);
+    const failed = mockAudit.mock.calls.find((c) => c[1] === 'user.login.failed');
+    expect(failed?.[2]).toMatchObject({ outcome: 'failure', details: { provider: 'google', method: 'oauth' } });
+    expect(mockIncCounter).toHaveBeenCalledWith('platform_logins_failed_total');
+  });
+
   it('rejects (400) a body missing code/state before any exchange', async () => {
     const res = makeRes();
     await (handleCallback as any)({ ...browser(), params: { provider: 'google' }, body: {} }, res);

@@ -33,7 +33,7 @@ import {
 import type { RunnerDeps } from './deps.js';
 import { RunnerRouteError } from './routing.js';
 import type { DeployRequestPair } from './store.js';
-import { runnerSettings } from './vocabulary.js';
+import { isDeployAction, runnerSettings } from './vocabulary.js';
 
 /** A fresh grant or session token. */
 export function mintDeployToken(prefix: typeof DEPLOY_GRANT_PREFIX | typeof DEPLOY_SESSION_PREFIX): string {
@@ -71,7 +71,7 @@ function grantInvalid(reason: DeployGrantRejectionReason): RunnerRouteError {
 export async function loadDeploy(deps: RunnerDeps, requestId: string): Promise<DeployRequestPair | null> {
   if (!/^[0-9a-f-]{36}$/i.test(requestId)) return null;
   const [request, deploy] = await Promise.all([deps.store.getRequest(requestId), deps.store.getDeploy(requestId)]);
-  if (!request || !deploy || (request.action !== 'deploy' && request.action !== 'undeploy')) return null;
+  if (!request || !deploy || !isDeployAction(request.action)) return null;
   return { request, deploy };
 }
 

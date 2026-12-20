@@ -26,61 +26,42 @@ import { pluginReviewsApi } from './api/domains/plugin-reviews';
 import { toolchainApi } from './api/domains/toolchain';
 import { pluginRetentionApi } from './api/domains/plugin-retention';
 
+/** Every domain the session client does not carry itself: added to it here, and typed from this list. */
+const DOMAINS = [
+  organizationsApi,
+  adminApi,
+  billingApi,
+  pluginsApi,
+  pipelinesApi,
+  pipelineTemplatesApi,
+  registryApi,
+  observabilityApi,
+  messagesApi,
+  reportingApi,
+  reportingSecurityApi,
+  reportingInsightsApi,
+  reportingFlowApi,
+  reportingBenchmarkApi,
+  reportingDeliveryApi,
+  stakeholderReportsApi,
+  complianceApi,
+  askApi,
+  ecosystemApi,
+  pluginInstallsApi,
+  pluginReviewsApi,
+  toolchainApi,
+  pluginRetentionApi,
+] as const;
+
+/** `A | B` → `A & B`, so the client is typed with every domain's methods at once. */
+type Intersect<U> = (U extends unknown ? (value: U) => void : never) extends (value: infer I) => void ? I : never;
+
 /**
  * The whole api client: the session client (core + auth + the shell's calls)
  * with every other domain added to the SAME instance, so there is one session.
  */
-const core = sessionApi;
-
-const api = Object.assign(
-  core,
-  organizationsApi(core),
-  adminApi(core),
-  billingApi(core),
-  pluginsApi(core),
-  pipelinesApi(core),
-  pipelineTemplatesApi(core),
-  registryApi(core),
-  observabilityApi(core),
-  messagesApi(core),
-  reportingApi(core),
-  reportingSecurityApi(core),
-  reportingInsightsApi(core),
-  reportingFlowApi(core),
-  reportingBenchmarkApi(core),
-  reportingDeliveryApi(core),
-  stakeholderReportsApi(core),
-  complianceApi(core),
-  askApi(core),
-  ecosystemApi(core),
-  pluginInstallsApi(core),
-  pluginReviewsApi(core),
-  toolchainApi(core),
-  pluginRetentionApi(core),
-) as typeof sessionApi
-  & ReturnType<typeof organizationsApi>
-  & ReturnType<typeof adminApi>
-  & ReturnType<typeof billingApi>
-  & ReturnType<typeof pluginsApi>
-  & ReturnType<typeof pipelinesApi>
-  & ReturnType<typeof pipelineTemplatesApi>
-  & ReturnType<typeof registryApi>
-  & ReturnType<typeof observabilityApi>
-  & ReturnType<typeof messagesApi>
-  & ReturnType<typeof reportingApi>
-  & ReturnType<typeof reportingSecurityApi>
-  & ReturnType<typeof reportingInsightsApi>
-  & ReturnType<typeof reportingFlowApi>
-  & ReturnType<typeof reportingBenchmarkApi>
-  & ReturnType<typeof reportingDeliveryApi>
-  & ReturnType<typeof stakeholderReportsApi>
-  & ReturnType<typeof complianceApi>
-  & ReturnType<typeof askApi>
-  & ReturnType<typeof ecosystemApi>
-  & ReturnType<typeof pluginInstallsApi>
-  & ReturnType<typeof pluginReviewsApi>
-  & ReturnType<typeof toolchainApi>
-  & ReturnType<typeof pluginRetentionApi>;
+const api = Object.assign(sessionApi, ...DOMAINS.map((domain) => domain(sessionApi))) as
+  typeof sessionApi & Intersect<ReturnType<(typeof DOMAINS)[number]>>;
 
 export default api;
 

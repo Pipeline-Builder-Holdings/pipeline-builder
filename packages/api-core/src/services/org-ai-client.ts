@@ -81,7 +81,7 @@ export interface OrgAIKey {
  * The org's change counter, written by platform ({@link publishOrgAIChange}) and
  * read here. Publisher and readers share this one prefix.
  */
-export const ORG_AI_VERSION_KEY_PREFIX = 'orgai:v:';
+const ORG_AI_VERSION_KEY_PREFIX = 'orgai:v:';
 
 /** The change-counter key of one org. */
 export function orgAIVersionKey(orgId: string): string {

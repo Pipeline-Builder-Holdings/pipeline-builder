@@ -5,7 +5,6 @@ import {
   VALID_TIERS,
   audited,
   requireAuth,
-  requireOrgAdminAssurance,
   requirePermission,
   requireStepUp,
   sendSuccess,
@@ -18,6 +17,7 @@ import {
   validateBody,
   actorId,
   recordAudit,
+  isDuplicateKeyError,
 } from '@pipeline-builder/api-core';
 import { idempotencyMiddleware, incCounter, withRoute } from '@pipeline-builder/api-server';
 import { Router } from 'express';
@@ -25,14 +25,14 @@ import type { Request, RequestHandler, Response } from 'express';
 import { isValidObjectId } from 'mongoose';
 import { config } from '../config.js';
 import { billingReturnUrl } from './billing-return-url.js';
-import { applyPlanTierChange, applyTierIncludedAddonPrune } from '../helpers/addon-prune.js';
-import { syncProviderAddons, type PrunedAddon } from '../helpers/addon-prune.js';
-import { billingServiceAuth, calculatePeriodEnd, createBillingEvent, isVersionConflict, restartPeriod } from '../helpers/billing-helpers.js';
+import { applyPlanTierChange, applyTierIncludedAddonPrune, syncProviderAddons, type PrunedAddon } from '../helpers/addon-prune.js';
+import { billingServiceAuth, calculatePeriodEnd, createBillingEvent, restartPeriod } from '../helpers/billing-helpers.js';
 import { checkEntitlementOvercap, syncEntitlements } from '../helpers/entitlement-sync.js';
+import { isVersionConflict } from '../helpers/mongo-errors.js';
 import { attributeConversion } from '../helpers/offers-outcome.js';
 import { evaluatePromotions, clawbackRecentPromotions } from '../helpers/promotion-engine.js';
 import { clearProviderReconcilePending, markProviderReconcilePending } from '../helpers/provider-reconcile.js';
-import { refuseTeamBilling } from '../helpers/root-org-guard.js';
+import { ADMIN_MFA, ROOT_ONLY } from '../helpers/route-guards.js';
 import { runSignupPromotions } from '../helpers/signup-promotions.js';
 import { mapStripeStatus } from '../helpers/stripe-helpers.js';
 import { setMetadataKey } from '../helpers/subscription-metadata.js';
@@ -43,6 +43,10 @@ import { Subscription, type SubscriptionDocument } from '../models/subscription.
 import { isProviderOutcomeUnknown } from '../providers/payment-provider.js';
 import { getPaymentProvider } from '../providers/provider-factory.js';
 import { SubscriptionCreateSchema, SubscriptionUpdateSchema } from '../validation/schemas.js';
+
+/** Lets a system admin call these routes for another org (`x-org-id`). Kept a literal in each
+ *  route file: api-core's org-header-override-allowlist test reviews its use per file. */
+const AUTH_OPTS = { allowOrgHeaderOverride: true } as const;
 
 const logger = createLogger('billing-subscriptions');
 
@@ -100,19 +104,6 @@ async function compensateUnboundProviderSubscription(
     incCounter('billing_unbound_provider_subscription_total', { reason: 'compensation_failed' });
   }
 }
-
-const AUTH_OPTS = { allowOrgHeaderOverride: true } as const;
-
-/**
- * The org policy "administrative actions require MFA" (the `org_admin_aal`
- * claim). Changing what the org pays for is an administrative action; billing
- * automation (API keys, service accounts) is legitimate, so machines pass and a
- * person needs an `aal: 2` session while the policy is on.
- */
-const ADMIN_MFA = requireOrgAdminAssurance({ machines: 'allow' }) as RequestHandler;
-
-/** Billing is owned by the account ROOT — a team org can't mutate it (see refuseTeamBilling). */
-const ROOT_ONLY = refuseTeamBilling as RequestHandler;
 
 /**
  * `Idempotency-Key` support for subscription create. Platform's signup
@@ -224,6 +215,73 @@ async function setCancelAtPeriodEnd(
   if (res.modifiedCount === 0) return false;
   subscription.cancelAtPeriodEnd = value;
   subscription.unmarkModified?.('cancelAtPeriodEnd');
+  return true;
+}
+
+/** The two period-end flips: what each sets, asks of the provider, and answers. */
+const CANCEL_FLIPS = {
+  cancel: {
+    to: true,
+    callProvider: (externalId) => getPaymentProvider().cancelSubscription(externalId),
+    conflict: 'This subscription is already scheduled to cancel',
+    unknown: 'The payment provider did not confirm the cancellation in time. It may still have been applied; '
+      + 'it will be reconciled automatically on the next billing reconcile pass, and retrying is safe.',
+  },
+  reactivate: {
+    to: false,
+    callProvider: (externalId) => getPaymentProvider().reactivateSubscription(externalId),
+    conflict: 'This subscription is no longer scheduled to cancel',
+    unknown: 'The payment provider did not confirm the reactivation in time. It may still have been applied; '
+      + 'it will be reconciled automatically on the next billing reconcile pass.',
+  },
+} as const satisfies Record<string, { to: boolean; callProvider: (externalId: string) => Promise<unknown>; conflict: string; unknown: string }>;
+
+/**
+ * Local flip, then the provider, rolled back on provider failure: left
+ * persisted, cancelAtPeriodEnd=true would tell the customer "canceled" while
+ * Stripe/etc. keeps billing them (and the reverse for a reactivate).
+ *
+ * EXCEPT on an UNKNOWN outcome (timeout / connection loss / provider 5xx): the
+ * provider may well have applied the change, so reverting would tell the
+ * customer the opposite of what it does. Keep the intent, mark the row, and let
+ * the lifecycle reconcile adopt the provider's real state.
+ *
+ * The flip is ONE conditional write guarded on the row not already being there —
+ * a read-then-save let two concurrent cancels (a double-click, a retried
+ * request) both pass, both run the clawback and both write a
+ * `subscription_canceled` row, and let a cancel racing a reactivate persist
+ * whichever saved last regardless of what the provider applied.
+ *
+ * Returns false when it has already answered (409 / 503); throws on a definite
+ * provider failure.
+ */
+async function flipCancelAtPeriodEnd(
+  req: Request,
+  res: Response,
+  action: keyof typeof CANCEL_FLIPS,
+  { subscription, externalId, orgId }: { subscription: SubscriptionDocument; externalId: string; orgId: string },
+): Promise<boolean> {
+  const flip = CANCEL_FLIPS[action];
+  if (!(await setCancelAtPeriodEnd(subscription, flip.to))) {
+    sendError(res, 409, flip.conflict, ErrorCode.CONFLICT);
+    return false;
+  }
+  try {
+    await flip.callProvider(externalId);
+  } catch (err) {
+    if (isProviderOutcomeUnknown(err)) {
+      await markProviderReconcilePending(subscription, action, flip.to, err, req.user?.sub);
+      sendError(res, 503, flip.unknown, ErrorCode.SERVICE_UNAVAILABLE, { outcome: 'unknown', reconcilePending: true });
+      return false;
+    }
+    await setCancelAtPeriodEnd(subscription, !flip.to);
+    logger.error(`Provider ${action} failed; reverted local cancelAtPeriodEnd`, {
+      orgId, subscriptionId: subscription._id.toString(), error: errorMessage(err),
+    });
+    throw err;
+  }
+  // A confirmed write supersedes any earlier unknown-outcome marker.
+  await clearProviderReconcilePending(subscription);
   return true;
 }
 
@@ -343,7 +401,7 @@ export function createSubscriptionRoutes(): Router {
       // Concurrent create lost the unique-index race — the org already has (or
       // is mid-creating) an active subscription. Return the same 409 the
       // pre-check returns rather than a 500.
-      if ((err as { code?: number }).code === 11000) {
+      if (isDuplicateKeyError(err)) {
         return sendError(res, 409,
           'Organization already has an active subscription. Use PUT to change plans.',
           ErrorCode.DUPLICATE_ENTRY,
@@ -694,42 +752,7 @@ export function createSubscriptionRoutes(): Router {
     const externalId = boundExternalIdOr409(res, subscription);
     if (!externalId) return;
 
-    // Local flip, then the provider, rolled back on provider failure: left
-    // persisted, cancelAtPeriodEnd=true would tell the customer "canceled" while
-    // Stripe/etc. keeps billing them.
-    //
-    // EXCEPT on an UNKNOWN outcome (timeout / connection loss / provider 5xx):
-    // the provider may well have applied the cancel, so reverting would tell the
-    // customer "still renewing" while the provider ends it. Keep the intent, mark
-    // the row, and let the lifecycle reconcile adopt the provider's real state.
-    //
-    // The flip is ONE conditional write guarded on the row not already being
-    // scheduled to cancel — a read-then-save let two concurrent cancels (a
-    // double-click, a retried request) both pass, both run the clawback and both
-    // write a `subscription_canceled` row, and let a cancel racing a reactivate
-    // persist whichever saved last regardless of what the provider applied.
-    if (!(await setCancelAtPeriodEnd(subscription, true))) {
-      return sendError(res, 409, 'This subscription is already scheduled to cancel', ErrorCode.CONFLICT);
-    }
-    try {
-      await getPaymentProvider().cancelSubscription(externalId);
-    } catch (err) {
-      if (isProviderOutcomeUnknown(err)) {
-        await markProviderReconcilePending(subscription, 'cancel', true, err, req.user?.sub);
-        return sendError(res, 503,
-          'The payment provider did not confirm the cancellation in time. It may still have been applied; '
-          + 'it will be reconciled automatically on the next billing reconcile pass, and retrying is safe.',
-          ErrorCode.SERVICE_UNAVAILABLE, { outcome: 'unknown', reconcilePending: true });
-      }
-      await setCancelAtPeriodEnd(subscription, false);
-      logger.error('Provider cancel failed; reverted local cancelAtPeriodEnd', {
-        orgId, subscriptionId, error: errorMessage(err),
-      });
-      throw err;
-    }
-
-    // A confirmed write supersedes any earlier unknown-outcome marker.
-    await clearProviderReconcilePending(subscription);
+    if (!(await flipCancelAtPeriodEnd(req, res, 'cancel', { subscription, externalId, orgId }))) return;
 
     await createBillingEvent(orgId, 'subscription_canceled', {
       planId: subscription.planId,
@@ -790,33 +813,7 @@ export function createSubscriptionRoutes(): Router {
     const externalId = boundExternalIdOr409(res, subscription);
     if (!externalId) return;
 
-    // Mirror cancel: keep local + provider state in sync by reverting the
-    // local flip if the upstream reactivate fails (otherwise the user thinks
-    // they're active but the provider will still terminate at period end).
-    // An UNKNOWN provider outcome is not reverted (see cancel above).
-    // Claimed with the same guarded write as cancel, so a concurrent cancel or a
-    // second reactivate cannot both act on one read.
-    if (!(await setCancelAtPeriodEnd(subscription, false))) {
-      return sendError(res, 409, 'This subscription is no longer scheduled to cancel', ErrorCode.CONFLICT);
-    }
-    try {
-      await getPaymentProvider().reactivateSubscription(externalId);
-    } catch (err) {
-      if (isProviderOutcomeUnknown(err)) {
-        await markProviderReconcilePending(subscription, 'reactivate', false, err, req.user?.sub);
-        return sendError(res, 503,
-          'The payment provider did not confirm the reactivation in time. It may still have been applied; '
-          + 'it will be reconciled automatically on the next billing reconcile pass.',
-          ErrorCode.SERVICE_UNAVAILABLE, { outcome: 'unknown', reconcilePending: true });
-      }
-      await setCancelAtPeriodEnd(subscription, true);
-      logger.error('Provider reactivate failed; reverted local cancelAtPeriodEnd', {
-        orgId, subscriptionId, error: errorMessage(err),
-      });
-      throw err;
-    }
-
-    await clearProviderReconcilePending(subscription);
+    if (!(await flipCancelAtPeriodEnd(req, res, 'reactivate', { subscription, externalId, orgId }))) return;
 
     await createBillingEvent(orgId, 'subscription_reactivated', {
       planId: subscription.planId,

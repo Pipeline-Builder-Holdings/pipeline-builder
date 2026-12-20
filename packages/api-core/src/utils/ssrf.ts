@@ -207,9 +207,9 @@ export async function assertSafeUrl(rawUrl: string, opts: SafeUrlOptions = {}): 
 }
 
 /** Default wall-clock cap for one {@link safeFetch} request. */
-export const SAFE_FETCH_TIMEOUT_MS = 10_000;
+const SAFE_FETCH_TIMEOUT_MS = 10_000;
 /** Default response-body cap for {@link safeFetch} (5 MiB). */
-export const SAFE_FETCH_MAX_BYTES = 5 * 1024 * 1024;
+const SAFE_FETCH_MAX_BYTES = 5 * 1024 * 1024;
 
 /** Options for {@link safeFetch}. */
 export interface SafeFetchOptions extends SafeUrlOptions {

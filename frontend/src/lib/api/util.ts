@@ -1,6 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { ErrorCode } from '@pipeline-builder/api-core';
 import { serverConfig } from '@/lib/config';
 
 /** Relative in the browser (requests go through the gateway), the absolute gateway origin for SSR. */
@@ -56,6 +57,25 @@ export function decodeTokenClaims(token: string): Record<string, unknown> {
 }
 
 /**
+ * The backend error codes the client answers with something other than "show
+ * the error". Type-checked against api-core's `ErrorCode`, which a client
+ * bundle may not import at runtime.
+ */
+const ACCESS_TOKEN_REFUSAL_CODES = ['TOKEN_EXPIRED', 'TOKEN_INVALID', 'TOKEN_MISSING', 'TOKEN_REVOKED'] as const satisfies readonly `${ErrorCode}`[];
+const STEP_UP_ERROR_CODES = [
+  'STEP_UP_REQUIRED', 'STEP_UP_INVALID', 'STEP_UP_MISMATCH', 'STEP_UP_REPLAY',
+  // The confirmation was real but earned by the wrong factor: the route
+  // demands a passkey or an authenticator code. Same handling — re-prompt —
+  // with the modal restricted to those two.
+  'STEP_UP_METHOD_REQUIRED',
+] as const satisfies readonly `${ErrorCode}`[];
+const MFA_ERROR_CODES = ['MFA_REQUIRED', 'REAUTH_REQUIRED'] as const satisfies readonly `${ErrorCode}`[];
+
+function isOneOf(codes: readonly string[], code: string | undefined): boolean {
+  return code !== undefined && codes.includes(code);
+}
+
+/**
  * True iff a 401 says the ACCESS TOKEN itself is no good — expired, invalid,
  * missing or revoked (api-core `requireAuth` and platform's auth middleware
  * answer with exactly these codes). Only such a 401 is worth a token refresh
@@ -66,22 +86,12 @@ export function decodeTokenClaims(token: string): Record<string, unknown> {
  * count it twice toward the lockout).
  */
 export function isAccessTokenRefusal(code?: string): boolean {
-  return code === 'TOKEN_EXPIRED'
-    || code === 'TOKEN_INVALID'
-    || code === 'TOKEN_MISSING'
-    || code === 'TOKEN_REVOKED';
+  return isOneOf(ACCESS_TOKEN_REFUSAL_CODES, code);
 }
 
 /** True iff the backend error code indicates the request needs a fresh step-up. */
 export function isStepUpErrorCode(code?: string): boolean {
-  return code === 'STEP_UP_REQUIRED'
-    || code === 'STEP_UP_INVALID'
-    || code === 'STEP_UP_MISMATCH'
-    || code === 'STEP_UP_REPLAY'
-    // The confirmation was real but earned by the wrong factor: the route
-    // demands a passkey or an authenticator code. Same handling — re-prompt —
-    // with the modal restricted to those two.
-    || code === 'STEP_UP_METHOD_REQUIRED';
+  return isOneOf(STEP_UP_ERROR_CODES, code);
 }
 
 /**
@@ -96,7 +106,7 @@ export function isStepUpErrorCode(code?: string): boolean {
  * to enrol.
  */
 export function isMfaErrorCode(code?: string): boolean {
-  return code === 'MFA_REQUIRED' || code === 'REAUTH_REQUIRED';
+  return isOneOf(MFA_ERROR_CODES, code);
 }
 
 /**

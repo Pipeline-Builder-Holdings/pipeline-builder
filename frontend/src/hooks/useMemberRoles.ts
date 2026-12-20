@@ -7,7 +7,7 @@ import { useFetch } from '@/hooks/useFetch';
 import { useMutation } from '@/hooks/useMutation';
 import api from '@/lib/api';
 import type { OrganizationMember, OrganizationRole } from '@/types';
-import { formatError, settledFailureMessage } from '@/lib/constants';
+import { formatError, partialSaveMessage, settledFailureMessage } from '@/lib/constants';
 import { settleEach } from '@/lib/settle-each';
 
 const NO_ROLES: OrganizationRole[] = [];
@@ -113,12 +113,7 @@ export function useMemberRoles({ orgId, canManageRoles, isAuthenticated, onRoles
       // re-attempts only the failures (never a role that was already added/removed).
       const nextRoles = [...nextRoleIds].map((id) => ({ id, name: roleDisplayById(id) }));
       setRolesTarget({ ...member, roles: nextRoles });
-      const applied = ops.length - failures.length;
-      setRolesError(
-        `${applied} change${applied === 1 ? '' : 's'} applied, ${failures.length} failed:\n`
-        + failures.join('\n')
-        + `\nRe-save to retry just the failed change${failures.length === 1 ? '' : 's'}.`,
-      );
+      setRolesError(partialSaveMessage(ops.length - failures.length, failures));
     },
   });
   const rolesSaving = saveRoles.pending;

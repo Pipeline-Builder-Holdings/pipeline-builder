@@ -73,6 +73,12 @@ describe('prefixAllowlistFix', () => {
       .toBe(`${DEPLOY_SETUP_COMMAND} --region us-east-1 --no-reporting --account ${RUNNER} --allowed-prefixes acme-shop,acme-`);
   });
 
+  it('keeps self-upgrade on a connector that has it (upgrade:1): the re-run would otherwise turn it off', () => {
+    const fix = prefixAllowlistFix({ ...base, capabilities: ['deploy:1', 'events:1', 'upgrade:1'] });
+    expect(fix!.kind === 'widen' && fix!.command)
+      .toBe(`${DEPLOY_SETUP_COMMAND} --region us-east-1 --account ${RUNNER} --allowed-prefixes acme-shop,acme- --self-upgrade`);
+  });
+
   it('a team identity under the runner organization: the name itself, never the team\'s whole namespace', () => {
     // The pipeline is the caller's own, so a name carrying one of its teams'
     // identities was set by hand: admit that pipeline, not every pipeline of the team.

@@ -3,6 +3,8 @@
 
 import { useFetch } from '@/hooks/useFetch';
 import api from '@/lib/api';
+import { formatError } from '@/lib/constants';
+import { RetryError } from '@/components/ui/RetryError';
 import { formatBytes } from '@/lib/format';
 import { PluginTidyControls } from '@/components/plugin/PluginTidyControls';
 import type { TidyPreviewView } from '@/types/plugin-tidy';
@@ -10,7 +12,7 @@ import type { Plugin } from '@/types';
 import type { StorageReclaimPlan } from '@/types/storage-reclaim';
 
 /** One version's storage, as the section lists it. */
-export interface VersionStorageRow {
+interface VersionStorageRow {
   id: string;
   version: string;
   /** Kept build-source bytes; null when the version keeps none. */
@@ -59,7 +61,7 @@ export function PluginStorageSection({ name, orgId, canWrite }: {
   /** `plugins:write` in a writable session (the page's `can('plugins:write')`): Keep and Never tidy. */
   canWrite: boolean;
 }) {
-  const { data: versions, loading } = useFetch<VersionFacts[]>(async () => {
+  const { data: versions, loading, error, refetch } = useFetch<VersionFacts[]>(async () => {
     const res = await api.listPlugins({ name, orgId, fields: STORAGE_FIELDS, limit: '100' });
     return (res.data?.plugins ?? []);
   }, [name, orgId]);
@@ -90,6 +92,8 @@ export function PluginStorageSection({ name, orgId, canWrite }: {
       <p className="text-xs font-medium text-fg-muted mb-1">Storage</p>
       {loading && rows.length === 0 ? (
         <p role="status" className="text-xs text-fg-subtle">Loading storage…</p>
+      ) : error && !versions ? (
+        <RetryError message={formatError(error, 'Failed to load storage')} onRetry={refetch} />
       ) : rows.length === 0 ? (
         <p className="text-xs text-fg-subtle">No stored versions.</p>
       ) : (

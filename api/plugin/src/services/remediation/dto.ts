@@ -1,11 +1,23 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { PluginRemediationDto, RemediationRolloutStart, RemediationRolloutSummary } from '@pipeline-builder/api-core';
+import type { PluginRemediationDto, PluginRemediationJobData, RemediationRolloutStart, RemediationRolloutSummary } from '@pipeline-builder/api-core';
 import type { PluginRemediation } from '@pipeline-builder/pipeline-data';
 
 /** The wire shape (the rolled-back pipeline ids included: the remediation card lists them). */
 export type RemediationDtoOut = PluginRemediationDto;
+
+/** The queue job of a remediation row (its build, or its approved run — the job id tells them apart). */
+export function remediationJobData(row: PluginRemediation): PluginRemediationJobData {
+  return {
+    kind: 'plugin-remediation',
+    remediationId: row.id,
+    orgId: row.orgId,
+    pluginId: row.pluginId,
+    pluginName: row.pluginName,
+    fromVersion: row.fromVersion,
+  };
+}
 
 const iso = (d: Date | null | undefined): string | null => (d ? d.toISOString() : null);
 

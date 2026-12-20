@@ -11,33 +11,29 @@ import { InlineLoading } from '@/components/ui/Loading';
 import { RetryError } from '@/components/ui/RetryError';
 import { ToggleRow } from '@/components/ui/SettingRow';
 import { StepUpModal } from '@/components/admin/StepUpModal';
-import { useToast } from '@/components/ui/Toast';
 import { useFetch } from '@/hooks/useFetch';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
 import type { EffectiveImpersonationPolicyDto, ImpersonationPolicy } from '@/lib/api/domains/organizations-policies';
 import { useResetOnChange } from '@/hooks/useResetOnChange';
+import { useStepUpSave } from './useStepUpSave';
 
-/** Plain-language options, from most to least permissive. */
-const OPTIONS: { value: ImpersonationPolicy; label: string; description: string }[] = [
-  {
-    value: 'open',
+/** Each policy in plain language, from most to least permissive (the picker's order). */
+const POLICIES = {
+  open: {
     label: 'Open',
     description: 'Platform administrators can view a member\'s account without asking. Every view is still logged.',
   },
-  {
-    value: 'consent',
+  consent: {
     label: 'Ask first',
     description: 'Someone must approve each request before an administrator can view an account.',
   },
-  {
-    value: 'denied',
+  denied: {
     label: 'Emergencies only',
     description: 'No normal access. Emergency access needs a second platform administrator and notifies every admin here.',
   },
-];
-
-const LABEL: Record<ImpersonationPolicy, string> = { open: 'Open', consent: 'Ask first', denied: 'Emergencies only' };
+} as const satisfies Record<ImpersonationPolicy, { label: string; description: string }>;
+const POLICY_IDS = Object.keys(POLICIES) as ImpersonationPolicy[];
 
 /**
  * Whether platform administrators may view this organization's accounts.
@@ -50,11 +46,8 @@ const LABEL: Record<ImpersonationPolicy, string> = { open: 'Open', consent: 'Ask
  * the organization's data.
  */
 export function ImpersonationPolicySettings({ orgId, readOnly }: { orgId: string; readOnly: boolean }) {
-  const toast = useToast();
   const [policy, setPolicy] = useState<EffectiveImpersonationPolicyDto | null>(null);
   const [draft, setDraft] = useState<{ impersonationPolicy: ImpersonationPolicy; allowSelfApproval: boolean } | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [confirmingSave, setConfirmingSave] = useState(false);
   // The page stays mounted across an org switch, so a new `orgId` arrives in
   // place: drop the previous org's policy and draft at once, rather than show
   // (and offer to save) them as this org's until — or, if its read fails,
@@ -62,8 +55,6 @@ export function ImpersonationPolicySettings({ orgId, readOnly }: { orgId: string
   useResetOnChange(orgId, () => {
     setPolicy(null);
     setDraft(null);
-    setError(null);
-    setConfirmingSave(false);
   });
 
   const read = useFetch(
@@ -83,24 +74,22 @@ export function ImpersonationPolicySettings({ orgId, readOnly }: { orgId: string
     draft.impersonationPolicy !== policy.own.policy || draft.allowSelfApproval !== policy.own.allowSelfApproval
   );
 
-  const save = async (stepUpToken: string) => {
-    if (!draft) return;
-    try {
-      const res = await api.updateImpersonationPolicy(orgId, draft, stepUpToken);
-      if (res.success && res.data) {
-        setPolicy(res.data);
-        setDraft({ impersonationPolicy: res.data.own.policy, allowSelfApproval: res.data.own.allowSelfApproval });
-        // The server says when a parent overrides the new setting; pass that on.
-        toast.success(res.message || 'Access policy saved');
-      }
-      setError(null);
-    } catch (e) {
-      // e.g. "Emergencies only" on a deployment with a single platform administrator.
-      setError(formatError(e, 'Could not save the access policy'));
-    } finally {
-      setConfirmingSave(false);
-    }
-  };
+  const saving = useStepUpSave({
+    orgId,
+    save: (stepUpToken) => {
+      if (!draft) throw new Error('Could not save the access policy');
+      return api.updateImpersonationPolicy(orgId, draft, stepUpToken);
+    },
+    // e.g. "Emergencies only" on a deployment with a single platform administrator.
+    errorFallback: 'Could not save the access policy',
+    // The server's message says when a parent overrides the new setting.
+    successMessage: 'Access policy saved',
+    onSaved: (res) => {
+      if (!res.data) return;
+      setPolicy(res.data);
+      setDraft({ impersonationPolicy: res.data.own.policy, allowSelfApproval: res.data.own.allowSelfApproval });
+    },
+  });
 
   return (
     <SectionCard
@@ -108,7 +97,7 @@ export function ImpersonationPolicySettings({ orgId, readOnly }: { orgId: string
       title="Administrator access"
       description="Whether platform administrators can view your members' accounts, for support and incidents. Every view is read-only and appears in the audit log."
     >
-      {error && <div className="mb-3"><ErrorAlert message={error} /></div>}
+      {saving.error && <div className="mb-3"><ErrorAlert message={saving.error} /></div>}
 
       {read.error && !policy ? (
         <RetryError message={formatError(read.error, 'Could not load the access policy')} onRetry={read.refetch} />
@@ -126,29 +115,29 @@ export function ImpersonationPolicySettings({ orgId, readOnly }: { orgId: string
               {policy.inheritedFromName
                 ? <>The parent organization <strong>{policy.inheritedFromName}</strong> requires</>
                 : 'Your parent organization requires'}{' '}
-              a stricter policy, so <strong>{LABEL[policy.policy]}</strong> applies here
-              {policy.policy !== policy.own.policy ? ` even though this organization is set to ${LABEL[policy.own.policy]}` : ''}.
+              a stricter policy, so <strong>{POLICIES[policy.policy].label}</strong> applies here
+              {policy.policy !== policy.own.policy ? ` even though this organization is set to ${POLICIES[policy.own.policy].label}` : ''}.
             </Callout>
           )}
 
           <fieldset disabled={readOnly} className="space-y-2">
             <legend className="sr-only">Access policy</legend>
-            {OPTIONS.map((o) => (
+            {POLICY_IDS.map((id) => (
               <label
-                key={o.value}
+                key={id}
                 className="flex cursor-pointer items-start gap-3 rounded-lg border border-default p-3 has-[:checked]:border-accent"
               >
                 <input
                   type="radio"
                   name="impersonation-policy"
-                  value={o.value}
+                  value={id}
                   className="mt-1"
-                  checked={draft.impersonationPolicy === o.value}
-                  onChange={() => setDraft({ ...draft, impersonationPolicy: o.value })}
+                  checked={draft.impersonationPolicy === id}
+                  onChange={() => setDraft({ ...draft, impersonationPolicy: id })}
                 />
                 <span>
-                  <span className="block text-sm font-medium">{o.label}</span>
-                  <span className="block text-xs text-fg-muted">{o.description}</span>
+                  <span className="block text-sm font-medium">{POLICIES[id].label}</span>
+                  <span className="block text-xs text-fg-muted">{POLICIES[id].description}</span>
                 </span>
               </label>
             ))}
@@ -163,18 +152,18 @@ export function ImpersonationPolicySettings({ orgId, readOnly }: { orgId: string
           />
 
           <div className="flex justify-end">
-            <Button type="button" readOnly={readOnly} disabled={!dirty} onClick={() => setConfirmingSave(true)}>
+            <Button type="button" readOnly={readOnly} disabled={!dirty} loading={saving.pending} onClick={saving.request}>
               Save
             </Button>
           </div>
         </div>
       )}
 
-      {confirmingSave && (
+      {saving.confirming && (
         <StepUpModal
           action="Change who can view this organization's accounts"
-          onConfirmed={save}
-          onClose={() => setConfirmingSave(false)}
+          onConfirmed={saving.confirm}
+          onClose={saving.cancel}
         />
       )}
     </SectionCard>

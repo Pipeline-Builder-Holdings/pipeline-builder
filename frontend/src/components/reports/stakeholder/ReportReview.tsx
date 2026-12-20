@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { REPORT_RUN_STATUS_LABELS, REPORT_SHARE_LINK_TTL_DAYS, type ReportRunStatus } from '@pipeline-builder/api-core/report-catalog';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { AlertTriangle, ArrowDown, ArrowRight, ArrowUp, Download, Link2, Lock, Sparkles, Trash2 } from 'lucide-react';
 import { AIDisabledNotice } from '@/components/ui/AIServedBy';
@@ -328,6 +328,8 @@ export function ReportReview({ run, canAuthor, canShare, externalSharing, readOn
   // The STORED draft (a scheduled run's, or a manual one never saved into the notes)
   // is offered until the lead uses it, dismisses it, or drafts a new one here.
   const [storedDraftHandled, setStoredDraftHandled] = useState(false);
+  // A draft made here while the box held an unsaved summary: offered, never pasted over it.
+  const [freshDraft, setFreshDraft] = useState<string | null>(null);
   const dismiss = useFormState();
   const published = run.status === 'published';
 
@@ -354,6 +356,8 @@ export function ReportReview({ run, canAuthor, canShare, externalSharing, readOn
   const { quota } = useAIQuota(drafting);
 
   /** Ask the AI for a first version of the summary — it fills the box; the lead still edits and saves. */
+  const notesRef = useRef(notes);
+  notesRef.current = notes;
   const draftWithAI = async () => {
     setDraftNotice(null);
     setDrafting(true);
@@ -361,6 +365,11 @@ export function ReportReview({ run, canAuthor, canShare, externalSharing, readOn
       const res = await api.draftReportSummary(run.id, draftProvider);
       const data = res.data;
       if (data?.drafted) {
+        if (notesRef.current.trim() && notesRef.current !== (run.leadNotes ?? '')) {
+          setFreshDraft(data.aiDraft);
+          setStoredDraftHandled(false);
+          return;
+        }
         setNotes(data.aiDraft);
         setStoredDraftHandled(true);
         setDraftNotice('Drafted by AI — review it against the numbers, edit, then save.');
@@ -385,12 +394,14 @@ export function ReportReview({ run, canAuthor, canShare, externalSharing, readOn
 
   useEffect(() => { setNotes(run.leadNotes ?? ''); }, [run.id, run.leadNotes]);
   useEffect(() => { setStoredDraftHandled(false); }, [run.id, run.aiDraft]);
+  useEffect(() => { setFreshDraft(null); }, [run.id]);
 
   // A stored draft that is not already what the notes say. Shown as its own block, never
   // pasted into the box unasked: the lead's saved words are the approved narrative.
-  const storedDraft = !published && canAuthor && !storedDraftHandled && run.aiDraft
-    && run.aiDraft !== (run.leadNotes ?? '') && run.aiDraft !== notes
-    ? run.aiDraft
+  const aiDraft = freshDraft ?? run.aiDraft;
+  const storedDraft = !published && canAuthor && !storedDraftHandled && aiDraft
+    && aiDraft !== (run.leadNotes ?? '') && aiDraft !== notes
+    ? aiDraft
     : null;
   // Why there is no draft, when the last attempt (often a scheduled one nobody watched)
   // was refused. The org-switch and no-key reasons have their own notices below.
@@ -400,8 +411,8 @@ export function ReportReview({ run, canAuthor, canShare, externalSharing, readOn
     : null;
 
   const applyStoredDraft = () => {
-    if (!run.aiDraft) return;
-    setNotes(run.aiDraft);
+    if (!aiDraft) return;
+    setNotes(aiDraft);
     setStoredDraftHandled(true);
     setDraftNotice('Drafted by AI — review it against the numbers, edit, then save.');
   };

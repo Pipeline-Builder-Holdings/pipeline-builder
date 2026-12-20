@@ -14,9 +14,10 @@ import {
   ACTIVE_DEPLOY_STATUSES, IN_FLIGHT_RUNNER_UPGRADE_STATES, IN_PROGRESS_RUN_REQUEST_STATUSES,
   type RunnerFleetQuery, type RunnerFleetSummaryDto, type RunnerLinkDetail, type RunnerLinkStatus,
 } from '@pipeline-builder/api-core/pipeline-runners';
-import { isUniqueViolation, runWithTenantContext, schema, withTenantTx, type RunRequestStatus } from '@pipeline-builder/pipeline-data';
+import { isUniqueViolation, schema, type RunRequestStatus } from '@pipeline-builder/pipeline-data';
 import { and, asc, count, desc, eq, inArray, isNotNull, isNull, lt, lte, ne, or, sql, type SQL } from 'drizzle-orm';
 import { PENDING_STATUSES } from './vocabulary.js';
+import { asSystem as elevated, rowsOf } from '../helpers/system-sql.js';
 
 export type RunnerRow = typeof schema.pipelineRunner.$inferSelect;
 type RunnerInsert = typeof schema.pipelineRunner.$inferInsert;
@@ -210,9 +211,6 @@ interface RunnerDefault {
   setAt: Date;
 }
 
-const elevated = <T>(fn: Parameters<typeof withTenantTx<T>>[0]): Promise<T> =>
-  runWithTenantContext({ isSuperAdmin: true }, () => withTenantTx(fn));
-
 const R = schema.pipelineRunner;
 const Q = schema.pipelineRunRequest;
 const G = schema.pipelineRegistry;
@@ -223,8 +221,6 @@ const U = schema.pipelineRunnerUpgrade;
 const IN_PROGRESS = [...IN_PROGRESS_RUN_REQUEST_STATUSES];
 const IN_FLIGHT_UPGRADE = [...IN_FLIGHT_RUNNER_UPGRADE_STATES];
 const IN_FLIGHT_DEPLOY = [...new Set([...ACTIVE_DEPLOY_STATUSES, ...IN_PROGRESS_RUN_REQUEST_STATUSES])];
-
-const rowsOf = <T>(result: unknown): T[] => (Array.isArray(result) ? result : ((result as { rows?: unknown[] })?.rows ?? [])) as T[];
 
 /** api-core STABLE_SEMVER_PATTERN as a Postgres regex (a version that does not match is never compared). */
 const STABLE_SEMVER_SQL = '^(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})$';

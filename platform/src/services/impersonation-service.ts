@@ -22,6 +22,7 @@ import { envLite } from '../config/env-lite.js';
 import { IMPERSONATION_REQUEST_TTL_MS, IMPERSONATION_SESSION_TTL_MS } from '../constants/impersonation.js';
 import { IMPERSONATION_OPEN_STATUSES, type ImpersonationApprovalReason, type ImpersonationApproverMode, type ImpersonationPolicy } from '../constants/vocabulary.js';
 import { toOrgId } from '../helpers/org-id.js';
+import { personName } from '../helpers/person-name.js';
 import {
   ImpersonationRequest,
   User,
@@ -443,10 +444,7 @@ class ImpersonationService {
     const users = userIds.length
       ? await User.find({ _id: { $in: userIds } }).select('username email').lean()
       : [];
-    const nameOf = new Map(users.map((u) => [
-      String((u as { _id: unknown })._id),
-      (u as { username?: string }).username ?? (u as { email?: string }).email ?? 'unknown',
-    ]));
+    const nameOf = new Map(users.map((u) => [String((u as { _id: unknown })._id), personName(u, 'unknown')]));
 
     const requests = docs.map((d) => ({
       id: String(d._id),

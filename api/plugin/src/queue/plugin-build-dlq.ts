@@ -8,7 +8,7 @@ import type { QuotaService } from '@pipeline-builder/api-core';
 import { Worker } from 'bullmq';
 import type { Job, ConnectionOptions } from 'bullmq';
 
-import { isFinalAttempt, recordTerminalFailedBuildEvent } from './build-failures.js';
+import { isFinalAttempt, isTimeoutMessage, recordTerminalFailedBuildEvent } from './build-failures.js';
 import { releasePluginQuota } from './build-quota.js';
 import { BuildContextMissingError, cleanupBuildArtifacts, markBuildContextCleaned } from './build-workspace.js';
 import {
@@ -21,7 +21,7 @@ import {
   getTierQueue,
   totalAttemptBudget,
 } from './connections.js';
-import { dlqHandOffJobId, dlqHandOffLanded } from './job-states.js';
+import { DLQ_JOB_STATES, dlqHandOffJobId, dlqHandOffLanded } from './job-states.js';
 import { config } from '../config.js';
 import type { PluginBuildJobData } from '../helpers/plugin-helpers.js';
 
@@ -64,7 +64,7 @@ function isAbandonedDlqRecord(state: string, job: Pick<Job<PluginBuildJobData>, 
 export function emitTerminalBuildFailure(job: Job<PluginBuildJobData>, causeMessage: string | undefined): void {
   const { orgId, userId, pluginRecord } = job.data;
   const causeText = causeMessage ?? 'Build failed after exhausting all retries';
-  const isTimeout = /timed out|timeout/i.test(causeText);
+  const isTimeout = isTimeoutMessage(causeText);
   recordAudit({
     action: isTimeout ? 'plugin.build.timeout' : 'plugin.build.failed',
     actorId: userId ?? SYSTEM_ACTOR_ID,
@@ -137,7 +137,7 @@ export async function enforceDlqMaxSize(quotaService: QuotaService): Promise<voi
 
   const cfg = getBuildCfg();
   const q = getDeadLetterQueue();
-  const counts = await q.getJobCounts('waiting', 'delayed', 'active', 'completed', 'failed');
+  const counts = await q.getJobCounts(...DLQ_JOB_STATES);
   const total = Object.values(counts).reduce((a, b) => a + b, 0);
   if (total < cfg.dlqMaxSize) return;
 

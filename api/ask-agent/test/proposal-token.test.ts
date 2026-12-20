@@ -13,8 +13,9 @@
 import { describe, it, expect } from '@jest/globals';
 import { ASK_PROPOSAL_COMMIT_ROUTES, askProposalRouteKey, verifyAskProposalToken } from '@pipeline-builder/api-core';
 import { proposalTokenFor } from '../src/services/proposal-token.js';
-import { EDIT_COMMITS } from '../src/services/tools/edits.js';
+import { commitTargetFor } from '../src/services/proposals.js';
 
+const PIPELINE_EDIT = commitTargetFor('pipeline-edit', 'PUT', 'pipelines:write');
 const WHO = { orgId: 'org-1', userId: 'u-1', draftId: 'd-1' };
 /** The token's payload, decoded without verifying (the verify cases call the real verifier). */
 const claims = (token: string | undefined): Record<string, unknown> | null =>
@@ -22,7 +23,7 @@ const claims = (token: string | undefined): Record<string, unknown> | null =>
 
 describe('proposalTokenFor', () => {
   it('signs an edit for its own commit route and entity, verifiable for exactly that request', () => {
-    const token = proposalTokenFor({ kind: 'pipeline-edit', id: 'p-1', commit: EDIT_COMMITS['pipeline-edit'] }, WHO);
+    const token = proposalTokenFor({ kind: 'pipeline-edit', id: 'p-1', commit: PIPELINE_EDIT }, WHO);
     expect(claims(token)).toMatchObject({ kind: 'pipeline-edit', org: 'org-1', uid: 'u-1', routes: ['PUT /pipelines/:id'], entityId: 'p-1', draftId: 'd-1' });
     expect(verifyAskProposalToken(token!, { method: 'PUT', route: '/pipelines/:id', org: 'org-1', uid: 'u-1', params: { id: 'p-1' } }).ok).toBe(true);
   });
@@ -61,7 +62,7 @@ describe('proposalTokenFor', () => {
 
   it('mints nothing for a target outside the commit table, an entity route without an id, or an unknown kind', () => {
     expect(proposalTokenFor({ kind: 'pipeline-edit', id: 'p-1', commit: { service: 'pipeline', method: 'POST', path: '/pipelines/bulk/create', permission: 'pipelines:write' } }, WHO)).toBeUndefined();
-    expect(proposalTokenFor({ kind: 'pipeline-edit', commit: EDIT_COMMITS['pipeline-edit'] }, WHO)).toBeUndefined();
+    expect(proposalTokenFor({ kind: 'pipeline-edit', commit: PIPELINE_EDIT }, WHO)).toBeUndefined();
     expect(proposalTokenFor({ kind: 'org-settings-edit', requests: [] }, WHO)).toBeUndefined();
     expect(proposalTokenFor({ kind: 'nope' }, WHO)).toBeUndefined();
     expect(proposalTokenFor(undefined, WHO)).toBeUndefined();

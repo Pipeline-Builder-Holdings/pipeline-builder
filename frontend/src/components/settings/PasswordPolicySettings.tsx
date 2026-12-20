@@ -12,12 +12,12 @@ import { Input } from '@/components/ui/Input';
 import { InlineLoading } from '@/components/ui/Loading';
 import { RetryError } from '@/components/ui/RetryError';
 import { SectionCard } from '@/components/ui/SectionCard';
-import { useToast } from '@/components/ui/Toast';
 import { useFetch } from '@/hooks/useFetch';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
 import type { OrgPasswordPolicy } from '@/types';
 import { useResetOnChange } from '@/hooks/useResetOnChange';
+import { useStepUpSave } from './useStepUpSave';
 
 /**
  * The org's minimum password length (at or above the platform minimum, at most
@@ -34,18 +34,10 @@ import { useResetOnChange } from '@/hooks/useResetOnChange';
  * a second factor (the server says so if it isn't).
  */
 export function PasswordPolicySettings({ orgId, readOnly }: { orgId: string; readOnly: boolean }) {
-  const toast = useToast();
   const [draft, setDraft] = useState<string>('');
-  const [error, setError] = useState<string | null>(null);
-  const [confirmingSave, setConfirmingSave] = useState(false);
   // The settings page stays mounted across an org switch, so a new `orgId`
-  // arrives in place: drop the previous org's draft, error and open
-  // confirmation at once — confirming that would save its draft to this org.
-  useResetOnChange(orgId, () => {
-    setDraft('');
-    setError(null);
-    setConfirmingSave(false);
-  });
+  // arrives in place: the previous org's draft is not an edit of this one.
+  useResetOnChange(orgId, () => setDraft(''));
 
   const read = useFetch(
     async (signal): Promise<OrgPasswordPolicy | null> => (await api.getPasswordPolicy(orgId, { signal })).data ?? null,
@@ -63,20 +55,13 @@ export function PasswordPolicySettings({ orgId, readOnly }: { orgId: string; rea
   const dirty = !!policy && next !== policy.own;
   const loosening = !!policy && policy.own !== null && (next === null || next < policy.own);
 
-  const save = async (stepUpToken: string) => {
-    try {
-      const res = await api.updatePasswordPolicy(orgId, { minLength: next }, stepUpToken);
-      if (res.success) {
-        toast.success(res.message || 'Password policy saved');
-        void read.refetch();
-      }
-      setError(null);
-    } catch (e) {
-      setError(formatError(e, 'Could not save the password policy'));
-    } finally {
-      setConfirmingSave(false);
-    }
-  };
+  const saving = useStepUpSave({
+    orgId,
+    save: (stepUpToken) => api.updatePasswordPolicy(orgId, { minLength: next }, stepUpToken),
+    errorFallback: 'Could not save the password policy',
+    successMessage: 'Password policy saved',
+    onSaved: () => { void read.refetch(); },
+  });
 
   return (
     <SectionCard
@@ -84,7 +69,7 @@ export function PasswordPolicySettings({ orgId, readOnly }: { orgId: string; rea
       title="Password policy"
       description="The minimum password length for members."
     >
-      {error && <div className="mb-3"><ErrorAlert message={error} /></div>}
+      {saving.error && <div className="mb-3"><ErrorAlert message={saving.error} /></div>}
 
       {read.error && !policy ? (
         <RetryError message={formatError(read.error, 'Could not load the password policy')} onRetry={read.refetch} />
@@ -137,14 +122,14 @@ export function PasswordPolicySettings({ orgId, readOnly }: { orgId: string; rea
           )}
 
           <div className="flex justify-end">
-            <Button type="button" readOnly={readOnly} disabled={!dirty || invalid} onClick={() => setConfirmingSave(true)}>
+            <Button type="button" readOnly={readOnly} disabled={!dirty || invalid} loading={saving.pending} onClick={saving.request}>
               Save
             </Button>
           </div>
         </div>
       )}
 
-      {confirmingSave && (
+      {saving.confirming && (
         <StepUpModal
           title={loosening ? 'Lower the password minimum?' : 'Save the password policy?'}
           action={next === null ? 'Use the platform minimum password length' : `Require passwords of at least ${next} characters`}
@@ -155,8 +140,8 @@ export function PasswordPolicySettings({ orgId, readOnly }: { orgId: string; rea
                 : `Members whose password is shorter than ${next} characters will be asked to change it at their next password sign-in.`}
             </p>
           )}
-          onConfirmed={save}
-          onClose={() => setConfirmingSave(false)}
+          onConfirmed={saving.confirm}
+          onClose={saving.cancel}
         />
       )}
     </SectionCard>

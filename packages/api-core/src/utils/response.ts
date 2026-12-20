@@ -8,6 +8,7 @@ import { listPage } from './params.js';
 import { REDACTED } from './sensitive-patterns.js';
 import { PermissionDeniedError } from '../errors/app-errors.js';
 import { isValidQuotaType, QUOTA_TYPE_LABELS, QUOTA_UPGRADE_PATH, type QuotaInfo } from '../types/common.js';
+import { quotaAccrual } from '../types/quota-catalog.js';
 import { ErrorCode } from '../types/error-codes.js';
 import type { Permission } from '../types/permissions.js';
 
@@ -141,7 +142,8 @@ function resetDateLabel(resetAt: string | undefined): string | undefined {
  */
 function quotaExceededMessage(quotaType: string, quota: Pick<QuotaInfo, 'limit' | 'used'>, resetAt?: string): string {
   const label = isValidQuotaType(quotaType) ? QUOTA_TYPE_LABELS[quotaType] : quotaType;
-  const when = resetDateLabel(resetAt);
+  // A `stock` quota (storage, dashboards…) only frees up when something is removed.
+  const when = quotaAccrual(quotaType) === 'stock' ? undefined : resetDateLabel(resetAt);
   return `${label} quota reached (${quota.used}/${quota.limit})${when ? `; resets ${when}` : ''}. Upgrade at ${QUOTA_UPGRADE_PATH}.`;
 }
 
@@ -460,7 +462,7 @@ export interface SortParams {
 }
 
 /** Parse `?sortBy=&sortOrder=`; defaults to `createdAt` descending. */
-export function parseSort(query: Record<string, unknown>): SortParams {
+function parseSort(query: Record<string, unknown>): SortParams {
   const sortBy = String(query.sortBy || 'createdAt');
   const sortOrder: 'asc' | 'desc' =
     String(query.sortOrder || 'desc').toLowerCase() === 'asc' ? 'asc' : 'desc';

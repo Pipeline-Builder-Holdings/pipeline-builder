@@ -268,6 +268,27 @@ describe('on mode: deactivate at N, retire at N+30, purge deadline N+60', () => 
     expect(counted('plugin_tidy_versions_total', { outcome: 'retired' })).toBe(2);
   });
 
+  it('REGRESSION: does not deactivate a version a use cleared the warning of after the pass read it', async () => {
+    const id = ids['1.0.0']!;
+    await run(0);
+    const blockers = jest.spyOn(pluginService, 'deleteBlockers');
+    let used = false;
+    blockers.mockImplementation((async (row: { id: string }) => {
+      if (!used && row.id === id) {
+        used = true;
+        resetUseThrottleForTests();
+        await recordPluginUse({ id, tidyWarnedAt: at(0) } as any, at(7));
+      }
+      return { frozen: false, inUse: 0, listed: false };
+    }) as never);
+    try {
+      expect(entryOf(orgReport(await run(7)), id)).toMatchObject({ action: 'refused' });
+    } finally {
+      blockers.mockRestore();
+    }
+    expect(await rowOf(id)).toMatchObject({ is_active: true, tidy_deactivated_at: null });
+  });
+
   it('does not retire a version a use reactivated after the pass read it', async () => {
     const id = ids['1.0.0']!;
     await run(0);

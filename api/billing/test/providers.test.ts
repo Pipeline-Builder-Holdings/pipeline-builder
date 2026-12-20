@@ -564,9 +564,36 @@ describe('StripeProvider', () => {
   });
 
   describe('syncAddons', () => {
-    // items.data[0] is the base plan line created at subscribe time; bundle items
-    // are rebuilt after it on every sync.
+    // Only the plan line; bundle items are rebuilt on every sync.
     const baseSub = { items: { data: [{ id: 'si_base' }] } };
+
+    // The Stripe SDK types state no order for a subscription's items. Given this
+    // order, taking items[0] as the base keeps the seat pack and deletes the plan
+    // line, so the account would stop paying for its plan.
+    it('keeps the plan item when a bundle item is listed before it', async () => {
+      const p = new StripeProvider({ ...stripeConfig, priceToPlanMap: { ...stripeConfig.priceToPlanMap, seat_monthly: 'price_seat_mo' } });
+      mockStripeSubscriptionsRetrieve.mockResolvedValue({
+        items: { data: [{ id: 'si_seat', price: { id: 'price_seat_mo' }, quantity: 3 }, { id: 'si_plan', price: { id: 'price_pro_mo' } }] },
+      });
+
+      await p.syncAddons('sub_1', [{ bundleId: 'seat', quantity: 2 }], 'monthly');
+
+      const { items } = mockStripeSubscriptionsUpdate.mock.calls[0][1] as { items: unknown[] };
+      expect(items).toEqual([{ id: 'si_plan' }, { id: 'si_seat', deleted: true }, { price: 'price_seat_mo', quantity: 2 }]);
+    });
+
+    // A negotiated plan price is in no map; the bundle in front of it still is.
+    it('keeps an unmapped plan item over a known bundle item', async () => {
+      const p = new StripeProvider({ ...stripeConfig, priceToPlanMap: { ...stripeConfig.priceToPlanMap, seat_monthly: 'price_seat_mo' } });
+      mockStripeSubscriptionsRetrieve.mockResolvedValue({
+        items: { data: [{ id: 'si_seat', price: { id: 'price_seat_mo' }, quantity: 1 }, { id: 'si_custom', price: { id: 'price_negotiated' } }] },
+      });
+
+      await p.syncAddons('sub_1', [], 'monthly');
+
+      const { items } = mockStripeSubscriptionsUpdate.mock.calls[0][1] as { items: unknown[] };
+      expect(items).toEqual([{ id: 'si_custom' }, { id: 'si_seat', deleted: true }]);
+    });
 
     it('adds a line item for a mapped bundle and skips an unmapped one', async () => {
       const withSeat = new StripeProvider({
@@ -919,6 +946,19 @@ describe('StripeProvider', () => {
       expect(mockStripeSubscriptionsUpdate).toHaveBeenCalledTimes(1);
       expect(mockStripeSubscriptionsUpdate).toHaveBeenCalledWith('sub_stripe_789', expect.objectContaining({
         items: [{ id: 'si_base', price: 'price_pro_yr' }, { id: 'si_seat', price: 'price_seat_yr', quantity: 3 }],
+      }));
+    });
+
+    it('re-prices the plan item when a bundle item is listed before it', async () => {
+      const p = new StripeProvider({ ...stripeConfig, priceToPlanMap: { ...stripeConfig.priceToPlanMap, seat_monthly: 'price_seat_mo' } });
+      mockStripeSubscriptionsRetrieve.mockResolvedValue({
+        items: { data: [{ id: 'si_seat', price: { id: 'price_seat_mo' }, quantity: 3 }, { id: 'si_plan', price: { id: 'price_dev_mo' } }] },
+      });
+      mockStripeSubscriptionsUpdate.mockResolvedValue({});
+
+      await p.updateSubscription('sub_stripe_789', 'pro', 'monthly');
+      expect(mockStripeSubscriptionsUpdate).toHaveBeenCalledWith('sub_stripe_789', expect.objectContaining({
+        items: [{ id: 'si_plan', price: 'price_pro_mo' }],
       }));
     });
 

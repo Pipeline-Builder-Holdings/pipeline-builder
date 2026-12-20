@@ -7,6 +7,7 @@ import { Upload, CheckCircle } from 'lucide-react';
 import { LoadingSpinner } from '@/components/ui/Loading';
 import { formatBytes } from '@/lib/format';
 import { Modal } from '@/components/ui/Modal';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { FormField } from '@/components/ui/FormField';
 import { VisibilitySelect, visibilityHint } from '@/components/ui/VisibilitySelect';
 import { TabBar, type TabBarItem } from '@/components/ui/TabBar';
@@ -32,12 +33,12 @@ import type { PluginCatalogEdits, Visibility } from '@/types';
 import { useAutoCloseTimer } from '@/hooks/useAutoCloseTimer';
 
 /** The ways to create a plugin, in tab order. */
-const CREATE_TABS: TabBarItem[] = [
+const CREATE_TABS = [
   { id: 'ai', label: 'AI Builder' },
   { id: 'wizard', label: 'Wizard' },
   { id: 'upload', label: 'Upload' },
-];
-type CreateTab = 'upload' | 'ai' | 'wizard';
+] as const satisfies readonly TabBarItem[];
+type CreateTab = (typeof CREATE_TABS)[number]['id'];
 
 /** Props for the CreatePluginModal component. */
 interface CreatePluginModalProps {
@@ -216,6 +217,18 @@ export default function CreatePluginModal({ canPublish, onClose, onCreated, init
   // are still streaming in — on whichever tab.
   const tabDisabled = loading || isBuilding || tabBuilding;
 
+  // Work a close or a tab switch would lose: what the AI / Wizard tab reports, or a picked file.
+  const [tabDirty, setTabDirty] = useState(false);
+  const dirty = activeTab === 'upload' ? !!file : tabDirty;
+  /** The tab picked while the current one holds unsaved work: switching waits for the answer. */
+  const [switchTo, setSwitchTo] = useState<CreateTab | null>(null);
+  const switchTab = (tab: CreateTab) => {
+    setSwitchTo(null);
+    setTabDirty(false);
+    setActiveTab(tab);
+    resetUploadState();
+  };
+
   const tabs = (
     <div className="px-6">
       <TabBar ariaLabel="Ways to create a plugin"
@@ -223,16 +236,20 @@ export default function CreatePluginModal({ canPublish, onClose, onCreated, init
         activeId={activeTab}
         // Lock tab-switching mid-build so the SSE subscription isn't torn down.
         disabledIds={tabDisabled ? CREATE_TABS.map((t) => t.id) : undefined}
-        onSelect={(id) => { setActiveTab(id as CreateTab); resetUploadState(); }}
+        onSelect={(id) => {
+          const tab = id as CreateTab;
+          if (dirty && tab !== activeTab) setSwitchTo(tab);
+          else switchTab(tab);
+        }}
         className="!mb-0"
       />
     </div>
   );
 
   const uploadDisabled = loading || isBuilding;
-  const uploadFooter = (
+  const uploadFooter = (requestClose: () => void) => (
     <div className="flex justify-end space-x-3">
-      <Button variant="secondary" onClick={onClose} disabled={uploadDisabled}>
+      <Button variant="secondary" onClick={requestClose} disabled={uploadDisabled}>
         {isComplete ? 'Close' : 'Cancel'}
       </Button>
       {isFailed && (
@@ -254,9 +271,9 @@ export default function CreatePluginModal({ canPublish, onClose, onCreated, init
     </div>
   );
 
-  const aiFooter = (
+  const aiFooter = (requestClose: () => void) => (
     <div className="flex justify-end">
-      <Button variant="secondary" onClick={onClose} disabled={tabBuilding}>
+      <Button variant="secondary" onClick={requestClose} disabled={tabBuilding}>
         Cancel
       </Button>
     </div>
@@ -270,6 +287,7 @@ export default function CreatePluginModal({ canPublish, onClose, onCreated, init
       tall
       // Escape / the backdrop / the X are refused like Cancel while a build runs.
       busy={tabDisabled}
+      dirty={dirty}
       subHeader={tabs}
       footer={activeTab === 'upload' ? uploadFooter : aiFooter}
     >
@@ -355,6 +373,7 @@ export default function CreatePluginModal({ canPublish, onClose, onCreated, init
           onCreated={onCreated}
           onClose={onClose}
           onBuildingChange={setTabBuilding}
+          onDirtyChange={setTabDirty}
         />
       ) : !aiEntitled ? (
         // The plugin service puts `requireFeature('ai_generation')` on
@@ -375,7 +394,20 @@ export default function CreatePluginModal({ canPublish, onClose, onCreated, init
           onCreated={onCreated}
           onClose={onClose}
           onBuildingChange={setTabBuilding}
+          onDirtyChange={setTabDirty}
         />
+      )}
+      {switchTo && (
+        <ConfirmDialog
+          title="Discard changes?"
+          confirmLabel="Discard"
+          cancelLabel="Keep editing"
+          tone="danger"
+          onConfirm={() => switchTab(switchTo)}
+          onCancel={() => setSwitchTo(null)}
+        >
+          <p className="text-sm text-fg-muted">Switching tabs discards what you entered on this one.</p>
+        </ConfirmDialog>
       )}
     </Modal>
   );

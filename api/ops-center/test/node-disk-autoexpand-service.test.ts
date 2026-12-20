@@ -56,7 +56,8 @@ jest.unstable_mockModule('../src/observability/metrics.js', () => ({
   observe: jest.fn(),
 }));
 
-const { expandNodeDisk, nextVolumeGi, ORIGINAL_TAG, FS_PENDING_TAG } = await import('../src/services/node-disk-autoexpand.js');
+const { expandNodeDisk, ORIGINAL_TAG, FS_PENDING_TAG } = await import('../src/services/node-disk-autoexpand.js');
+const { nextStepGi } = await import('../src/services/stepped-growth.js');
 
 const CFG = {
   enabled: true,
@@ -94,16 +95,16 @@ afterAll(() => { global.fetch = realFetch; });
 
 const result = () => mockIncCounter.mock.calls.map((c) => (c[1] as { result: string }).result);
 
-describe('nextVolumeGi', () => {
+describe('nextStepGi', () => {
   it('steps by the factor, clamps to the ceiling, and refuses at/over it', () => {
-    expect(nextVolumeGi(100, 100, CFG)).toEqual({ toGi: 150 });
-    expect(nextVolumeGi(350, 100, CFG)).toEqual({ toGi: 400 });
-    expect(nextVolumeGi(400, 100, CFG)).toEqual({ atCeiling: true, ceilingGi: 400 });
+    expect(nextStepGi(100, 100, CFG)).toEqual({ toGi: 150 });
+    expect(nextStepGi(350, 100, CFG)).toEqual({ toGi: 400 });
+    expect(nextStepGi(400, 100, CFG)).toEqual({ atCeiling: true, ceilingGi: 400 });
     // maxGi binds before ceilingFactor does.
-    expect(nextVolumeGi(900, 500, CFG)).toEqual({ toGi: 1000 });
-    expect(nextVolumeGi(1000, 500, CFG)).toEqual({ atCeiling: true, ceilingGi: 1000 });
+    expect(nextStepGi(900, 500, CFG)).toEqual({ toGi: 1000 });
+    expect(nextStepGi(1000, 500, CFG)).toEqual({ atCeiling: true, ceilingGi: 1000 });
     // A step too small to reach the next whole GiB is no growth at all.
-    expect(nextVolumeGi(10, 10, { ...CFG, stepFactor: 1.0 })).toEqual({ atCeiling: true, ceilingGi: 40 });
+    expect(nextStepGi(10, 10, { ...CFG, stepFactor: 1.0 })).toEqual({ atCeiling: true, ceilingGi: 40 });
   });
 });
 

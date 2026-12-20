@@ -10,6 +10,7 @@ import {
   parseQueryIntClamped,
   requireFeature,
   requireSystemOrgPermission,
+  orgRetentionWindowFromSettings, retentionOrgIdFor,
 } from '@pipeline-builder/api-core';
 import { withRoute } from '@pipeline-builder/api-server';
 import { previousDashboardWindow, reportingService } from '@pipeline-builder/pipeline-data';
@@ -17,7 +18,7 @@ import { Router } from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import { MAX_REPORT_LIMIT, MAX_REPORT_RANGE_MS, parseReportBucket, scrubField, rollupIds } from '../helpers/report-helpers.js';
 import { resolveReportScope } from '../helpers/report-scope.js';
-import { cutRange, orgRetentionWindowFromSettings, retentionOrgIdFor } from '../helpers/retention-cap.js';
+import { cutRange } from '../helpers/retention-cap.js';
 
 /**
  * `?compare=previous` on the dashboard headline routes (/dora, /success-rate):

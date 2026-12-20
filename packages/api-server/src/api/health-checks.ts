@@ -3,15 +3,8 @@
 
 import { withTimeout } from '@pipeline-builder/api-core';
 import { getConnection } from '@pipeline-builder/pipeline-data';
+import type { DependencyCheck, DependencyStatuses } from './readiness.js';
 import { apiServerConfig } from '../config.js';
-
-type HealthStatus = 'connected' | 'disconnected' | 'unknown';
-type HealthResult = Record<string, HealthStatus>;
-
-// Every probe is time-boxed with api-core's `withTimeout`: a health/readiness
-// probe must never hang the `/ready` response — a down datastore (or a BullMQ
-// ioredis client with `maxRetriesPerRequest: null` + an offline queue) can
-// leave a `ping()`/query pending indefinitely.
 
 /**
  * Postgres health probe: returns `{ postgres: 'connected' }` when the pool's
@@ -20,7 +13,7 @@ type HealthResult = Record<string, HealthStatus>;
  * `checkDependencies` option of `createApp()` for any service backed by the
  * shared pipeline-data Drizzle connection.
  */
-export async function postgresHealthCheck(timeoutMs = apiServerConfig.health.postgresTimeoutMs): Promise<HealthResult> {
+export async function postgresHealthCheck(timeoutMs = apiServerConfig.health.postgresTimeoutMs): Promise<DependencyStatuses> {
   try {
     await withTimeout(getConnection().testConnection(), timeoutMs, 'postgres testConnection');
     return { postgres: 'connected' };
@@ -50,7 +43,7 @@ type RedisClientSource = RedisLike | (() => RedisLike | Promise<RedisLike>);
  * The PING is time-boxed so a down redis (whose offline queue would otherwise
  * buffer the command) reports `disconnected` quickly instead of hanging.
  */
-export function redisHealthCheck(source: RedisClientSource, timeoutMs = apiServerConfig.health.redisTimeoutMs): () => Promise<HealthResult> {
+export function redisHealthCheck(source: RedisClientSource, timeoutMs = apiServerConfig.health.redisTimeoutMs): DependencyCheck {
   return async () => {
     try {
       const client = typeof source === 'function' ? await source() : source;
@@ -74,12 +67,12 @@ export function redisHealthCheck(source: RedisClientSource, timeoutMs = apiServe
  * `/ready` 200 for a dependency whose check failed.
  */
 export function combineHealthChecks(
-  ...checks: Array<() => Promise<HealthResult>>
-): () => Promise<HealthResult> {
+  ...checks: DependencyCheck[]
+): DependencyCheck {
   return async () => {
     const results = await Promise.all(checks.map((check, i) =>
-      Promise.resolve().then(check).catch((): HealthResult => ({ [`probe${i + 1}`]: 'disconnected' }))));
-    return Object.assign({}, ...results) as HealthResult;
+      Promise.resolve().then(check).catch((): DependencyStatuses => ({ [`probe${i + 1}`]: 'disconnected' }))));
+    return Object.assign({}, ...results) as DependencyStatuses;
   };
 }
 
@@ -92,6 +85,9 @@ interface MongooseConnectionLike {
   readyState: number;
 }
 
+/** Mongoose readyState → status: 1 is connected, 2 connecting (transient); the rest are down. */
+const MONGOOSE_STATES: Readonly<Record<number, DependencyStatuses[string]>> = { 1: 'connected', 2: 'unknown' };
+
 /**
  * MongoDB health probe factory: pass `mongoose.connection` and get back a
  * `checkDependencies` callback that reports based on mongoose's readyState.
@@ -100,10 +96,8 @@ interface MongooseConnectionLike {
  * any other value (0=disconnected, 99=uninitialized) is treated as
  * 'disconnected' so `/health` returns 503.
  */
-export function mongoHealthCheck(connection: MongooseConnectionLike): () => Promise<HealthResult> {
+export function mongoHealthCheck(connection: MongooseConnectionLike): DependencyCheck {
   return async () => ({
-    mongodb: connection.readyState === 1 ? 'connected'
-      : connection.readyState === 2 ? 'unknown' // connecting; treat as transient
-        : 'disconnected',
+    mongodb: MONGOOSE_STATES[connection.readyState] ?? 'disconnected',
   });
 }

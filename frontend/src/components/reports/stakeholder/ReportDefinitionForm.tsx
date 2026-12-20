@@ -6,7 +6,7 @@ import {
   isValidTimezone, type ReportCadence, type ReportScopeKind, type ReportSectionId, type ReportTemplateId, type WeekStart,
 } from '@pipeline-builder/api-core/report-catalog';
 import { permissionLabel } from '@pipeline-builder/api-core/permissions';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
@@ -16,6 +16,7 @@ import { FormField } from '@/components/ui/FormField';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { useFormState } from '@/hooks/useFormState';
+import { useIsDirty } from '@/hooks/useIsDirty';
 import { useOrgKeyProviders } from '@/hooks/useOrgKeyProviders';
 import { AI_PROVIDER_NAMES } from '@/lib/ai-constants';
 import { orgSettingsHref } from '@/lib/org-settings-sections';
@@ -97,6 +98,8 @@ interface ReportDefinitionFormProps {
   readOnly?: boolean;
   onSaved: (definition: ReportDefinition) => void;
   onCancel: () => void;
+  /** Told whenever the form gains or loses unsaved edits, so the host can ask before replacing it. */
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 /**
@@ -109,7 +112,7 @@ interface ReportDefinitionFormProps {
  * saying they never got it.
  */
 export function ReportDefinitionForm({
-  definition, recipients, orgDefaults, canRollup, canPublish, emailAvailable = true, readOnly = false, onSaved, onCancel,
+  definition, recipients, orgDefaults, canRollup, canPublish, emailAvailable = true, readOnly = false, onSaved, onCancel, onDirtyChange,
 }: ReportDefinitionFormProps) {
   const form = useFormState();
   const [name, setName] = useState(definition?.name ?? '');
@@ -139,6 +142,12 @@ export function ReportDefinitionForm({
   // A provider saved on the report whose org key has gone since: kept (and shown)
   // until the lead changes it, so a save never silently drops it — but said.
   const staleProvider = aiProvider && orgKeys.data?.loaded && !savedKeys.some((p) => p.id === aiProvider) ? aiProvider : null;
+
+  const dirty = useIsDirty({ name, template, sections, cadence, timezone, weekStart, scopeKind, projects, autoSend, selected, aiProvider });
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+    return () => onDirtyChange?.(false);
+  }, [dirty, onDirtyChange]);
 
   // The seeded zone is always an option, even one outside the short list (a
   // report saved in, or an org default of, `America/Phoenix`).

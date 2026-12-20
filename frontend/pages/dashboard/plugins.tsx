@@ -14,7 +14,7 @@ import { DashboardLayout } from '@/components/ui/DashboardLayout';
 import { RoleBanner } from '@/components/ui/RoleBanner';
 import { DeleteConfirmModal } from '@/components/ui/DeleteConfirmModal';
 import { Button } from '@/components/ui/Button';
-import type { PluginLifecycleAction } from '@/components/plugin/plugin-lifecycle';
+import { isManagedToolchainVersion, type PluginLifecycleAction } from '@/components/plugin/plugin-lifecycle';
 import { usePluginColumns } from '@/components/plugin/usePluginColumns';
 import { BulkActionBar } from '@/components/dashboard/BulkActionBar';
 import api from '@/lib/api';
@@ -358,7 +358,7 @@ export default function PluginsPage() {
           onClose={() => setViewPlugin(null)}
           remediation={{ canWrite, isSystemOrg: isSystemOrgActive(user), onOpenPlugin: openPluginById }}
           showStorage={{ canWrite }}
-          onDeleteAll={canWrite ? () => setDeleteAllName(viewPlugin.name) : undefined}
+          onDeleteAll={canWriteRow(viewPlugin) && !isManagedToolchainVersion(viewPlugin) ? () => setDeleteAllName(viewPlugin.name) : undefined}
           publicUrl={viewPublicUrl}
           publishHref={viewPublishHref}
         />

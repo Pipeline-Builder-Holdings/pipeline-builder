@@ -96,7 +96,7 @@ describe('GET /:id/scorecard', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    mockFindById.mockResolvedValue({ id: 'p1', name: 'P1' });
+    mockFindById.mockResolvedValue({ id: 'p1', pipelineName: 'P1' });
     mockGetDoraMetrics.mockResolvedValue(sampleDora);
     router = createScorecardRoutes();
   });
@@ -121,7 +121,7 @@ describe('GET /:id/scorecard', () => {
 
   it('scores security against the ROW id, so a mixed-case path id still sees its exposures', async () => {
     const lower = 'abcdef00-0000-4000-8000-0000000000ab';
-    mockFindById.mockResolvedValue({ id: lower, name: 'P1' });
+    mockFindById.mockResolvedValue({ id: lower, pipelineName: 'P1' });
     mockGetIncidentSettings.mockResolvedValue(settings({ incidentWindowHours: null }));
     mockOpenExposures.mockResolvedValueOnce([{ pipelineId: lower, criticalCount: 2, highCount: 1, topFindings: [] }]);
     await handler()({ params: { id: lower.toUpperCase() } }, res());
@@ -156,7 +156,7 @@ describe('GET /scorecard (org-wide roll-up)', () => {
 
   it('scores every org pipeline and returns a ranked leaderboard + aggregate stats', async () => {
     mockFindPaginated.mockResolvedValue({
-      data: [{ id: 'p1', name: 'P1' }, { id: 'p2', name: 'P2' }],
+      data: [{ id: 'p1', pipelineName: 'P1' }, { id: 'p2', pipelineName: 'P2' }],
       hasMore: false,
       limit: 51,
       offset: 0,
@@ -182,7 +182,7 @@ describe('GET /scorecard (org-wide roll-up)', () => {
     // was unguarded, so a single bad pipeline rejected the entire roll-up and the
     // Scorecard tab rendered "Internal server error" with nothing at all.
     mockFindPaginated.mockResolvedValue({
-      data: [{ id: 'p1', name: 'P1' }, { id: 'bad', name: 'Bad' }, { id: 'p3', name: 'P3' }],
+      data: [{ id: 'p1', pipelineName: 'P1' }, { id: 'bad', pipelineName: 'Bad' }, { id: 'p3', pipelineName: 'P3' }],
       hasMore: false,
       limit: 51,
       offset: 0,
@@ -204,7 +204,7 @@ describe('GET /scorecard (org-wide roll-up)', () => {
 
   it('marks the failed pipeline unavailable and counts it, rather than scoring it F', async () => {
     mockFindPaginated.mockResolvedValue({
-      data: [{ id: 'p1', name: 'P1' }, { id: 'bad', name: 'Bad' }],
+      data: [{ id: 'p1', pipelineName: 'P1' }, { id: 'bad', pipelineName: 'Bad' }],
       hasMore: false,
       limit: 51,
       offset: 0,
@@ -229,7 +229,7 @@ describe('GET /scorecard (org-wide roll-up)', () => {
 
   it('excludes an unscorable pipeline from the average', async () => {
     mockFindPaginated.mockResolvedValue({
-      data: [{ id: 'p1', name: 'P1' }, { id: 'bad', name: 'Bad' }],
+      data: [{ id: 'p1', pipelineName: 'P1' }, { id: 'bad', pipelineName: 'Bad' }],
       hasMore: false,
       limit: 51,
       offset: 0,
@@ -263,7 +263,7 @@ describe('GET /scorecard (org-wide roll-up)', () => {
 
   it('flags truncation when the org has more pipelines than the cap', async () => {
     // hasMore true ⇒ the org exceeds the per-roll-up cap.
-    mockFindPaginated.mockResolvedValue({ data: [{ id: 'p1', name: 'P1' }], hasMore: true, limit: 51, offset: 0 });
+    mockFindPaginated.mockResolvedValue({ data: [{ id: 'p1', pipelineName: 'P1' }], hasMore: true, limit: 51, offset: 0 });
     await handler()({ params: {} }, res());
     const [, , payload] = mockSendSuccess.mock.calls[0];
     expect(payload.rollup.truncated).toBe(true);
@@ -374,7 +374,7 @@ describe('scorecard range (?from&to&tz)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     rollupCacheStore.clear();
-    mockFindById.mockResolvedValue({ id: 'p1', name: 'P1' });
+    mockFindById.mockResolvedValue({ id: 'p1', pipelineName: 'P1' });
     mockGetDoraMetrics.mockResolvedValue(sampleDora);
     mockGetIncidentSettings.mockResolvedValue(settings());
     router = createScorecardRoutes();
@@ -435,7 +435,7 @@ describe('scorecard range (?from&to&tz)', () => {
   });
 
   it('the roll-up scores the requested window, cached apart from the default', async () => {
-    mockFindPaginated.mockResolvedValue({ data: [{ id: 'p1', name: 'P1' }], hasMore: false, total: 1 });
+    mockFindPaginated.mockResolvedValue({ data: [{ id: 'p1', pipelineName: 'P1' }], hasMore: false, total: 1 });
     await routeHandler(router, '/scorecard')({ params: {}, query: {} }, resStub());
     const from = new Date(Date.now() - 7 * DAY).toISOString();
     const to = new Date(Date.now() - DAY).toISOString();
@@ -453,7 +453,7 @@ describe('grade history', () => {
     jest.clearAllMocks();
     rollupCacheStore.clear();
     viewer = 'user-1';
-    mockFindById.mockResolvedValue({ id: 'p1', name: 'P1' });
+    mockFindById.mockResolvedValue({ id: 'p1', pipelineName: 'P1' });
     mockGetIncidentSettings.mockResolvedValue(settings());
     mockGetDoraMetrics.mockImplementation(async (_o: string, from: string) => doraFor(from));
     mockDryRun.mockResolvedValue({ rulesEvaluated: 4, violations: [{}], warnings: [] });
@@ -511,7 +511,7 @@ describe('grade history', () => {
   });
 
   it('org-wide: each window\'s average equals the roll-up\'s average for that window, per pipeline too', async () => {
-    mockFindPaginated.mockResolvedValue({ data: [{ id: 'p1', name: 'P1' }, { id: 'p2', name: 'P2' }], hasMore: false, total: 2 });
+    mockFindPaginated.mockResolvedValue({ data: [{ id: 'p1', pipelineName: 'P1' }, { id: 'p2', pipelineName: 'P2' }], hasMore: false, total: 2 });
     mockGetDoraMetrics.mockImplementation(async (_o: string, from: string, _t: string, _i: string[], opts: any) => (
       opts.pipelineId === 'p2' ? sampleDora : doraFor(from)
     ));

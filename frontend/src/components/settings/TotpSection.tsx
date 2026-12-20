@@ -31,6 +31,8 @@ const OFF: TotpStatus = {
   recoveryCodesRemaining: 0, recoveryCodesTotal: 0, recoveryGeneratedAt: null, lockedUntil: null,
 };
 
+const TURNED_OFF = 'Two-factor authentication is off';
+
 /**
  * Authenticator-app (TOTP) management — where a person turns two-factor
  * authentication on, off, and re-keys their recovery codes.
@@ -138,8 +140,13 @@ export function TotpSection({ readOnly }: { readOnly: boolean }) {
     },
     // Includes the server's "this is the only way you can sign in" refusal.
     errorFallback: 'Could not turn two-factor off',
-    toast: { success: 'Two-factor authentication is off', error: true },
+    toast: { success: TURNED_OFF, error: true },
     onSuccess: () => { void reload(); },
+    // Refused again and replayed by the global dialog: it is off all the same.
+    onStepUpResumed: () => {
+      toast.success(TURNED_OFF);
+      void reload();
+    },
   });
   const disable = disableM.run;
 

@@ -533,6 +533,16 @@ describe('adoption and coverage', () => {
     expect(await adoption()).toMatchObject({ activePipelines: 2, deployTrackedPipelines: 1 });
   });
 
+  /** Shown as "N of M pipelines", so a deleted one can be in neither number. */
+  it('never counts more active or tracked pipelines than exist', async () => {
+    const gone = randomUUID();
+    await seedRollup({ pipelineId: PIPE_A, runs: 5 });
+    await seedRollup({ pipelineId: PIPE_B, runs: 5 });
+    await seedRollup({ pipelineId: gone, runs: 5 });
+    await seedDeploy({ pipeline_id: gone });
+    expect(await adoption()).toMatchObject({ totalPipelines: 2, activePipelines: 2, deployTrackedPipelines: 0 });
+  });
+
   it('counts the teams that had activity in a rollup', async () => {
     await seedRollup({ orgId: ORG, pipelineId: PIPE_A, runs: 1 });
     await seedRollup({ orgId: TEAM, pipelineId: PIPE_TEAM, runs: 1 });

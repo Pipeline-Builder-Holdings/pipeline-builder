@@ -91,7 +91,7 @@ interface Pep440 {
 
 const PRE_RANK: Record<string, number> = { alpha: 0, a: 0, beta: 1, b: 1, preview: 2, pre: 2, c: 2, rc: 2 };
 
-export function parsePep440(v: string): Pep440 | null {
+function parsePep440(v: string): Pep440 | null {
   const m = PEP440.exec(v.trim().toLowerCase());
   if (!m) return null;
   const release = m[2]!.split('.');

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useState } from 'react';
+import { WEEK_START_LABELS, WEEK_STARTS } from '@pipeline-builder/api-core/report-catalog';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Checkbox } from '@/components/ui/Checkbox';
@@ -31,6 +32,8 @@ interface ReportPolicyCardProps {
  */
 export function ReportPolicyCard({ policy, canEdit, readOnly = false, onChanged }: ReportPolicyCardProps) {
   const form = useFormState();
+  // Until the policy is read the fields hold defaults, and a save would overwrite it with them.
+  const locked = !canEdit || policy === null;
   const [externalSharing, setExternalSharing] = useState(policy?.externalSharing ?? false);
   const [requireApproval, setRequireApproval] = useState(policy?.requireApproval ?? true);
   const [domains, setDomains] = useState((policy?.recipientDomains ?? []).join(', '));
@@ -87,13 +90,13 @@ export function ReportPolicyCard({ policy, canEdit, readOnly = false, onChanged 
           label="Allowed external domains"
           hint="Comma-separated, e.g. partner.test. Leave empty to deliver only to members of this organization."
         >
-          <Input value={domains} onChange={(e) => setDomains(e.target.value)} disabled={!canEdit} placeholder="partner.test" />
+          <Input value={domains} onChange={(e) => setDomains(e.target.value)} disabled={locked} placeholder="partner.test" />
         </FormField>
 
         <label className="flex items-start gap-2 text-sm">
           <Checkbox
             checked={requireApproval}
-            disabled={!canEdit}
+            disabled={locked}
             onChange={(e) => setRequireApproval(e.target.checked)}
             className="mt-1"
           />
@@ -108,7 +111,7 @@ export function ReportPolicyCard({ policy, canEdit, readOnly = false, onChanged 
         <label className="flex items-start gap-2 text-sm">
           <Checkbox
             checked={externalSharing}
-            disabled={!canEdit}
+            disabled={locked}
             onChange={(e) => setExternalSharing(e.target.checked)}
             className="mt-1"
           />
@@ -134,7 +137,7 @@ export function ReportPolicyCard({ policy, canEdit, readOnly = false, onChanged 
           <Input
             value={defaultTimezone}
             onChange={(e) => setDefaultTimezone(e.target.value)}
-            disabled={!canEdit}
+            disabled={locked}
             placeholder="America/Chicago"
           />
         </FormField>
@@ -146,16 +149,15 @@ export function ReportPolicyCard({ policy, canEdit, readOnly = false, onChanged 
           <Select
             value={defaultWeekStart}
             onChange={(e) => setDefaultWeekStart(e.target.value)}
-            disabled={!canEdit}
+            disabled={locked}
           >
             <option value="">No organization default (Monday)</option>
-            <option value="monday">Monday</option>
-            <option value="sunday">Sunday</option>
+            {WEEK_STARTS.map((w) => <option key={w} value={w}>{WEEK_START_LABELS[w]}</option>)}
           </Select>
         </FormField>
 
         {canEdit && (
-          <Button type="submit" size="sm" loading={form.loading} readOnly={readOnly}>Save policy</Button>
+          <Button type="submit" size="sm" loading={form.loading} disabled={locked} readOnly={readOnly}>Save policy</Button>
         )}
       </form>
     </Card>

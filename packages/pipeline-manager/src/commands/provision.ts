@@ -114,7 +114,7 @@ export function provision(program: Command): void {
     .option('--admin-password-stdin', 'Read the admin password for register from the first line of stdin', false)
     .option('--json', 'Print the plan as JSON and exit WITHOUT running (the only non-executing mode — for tooling/CI inspection)', false)
     .action(async (options) => {
-      const executionId = printCommandHeader('Provision');
+      const executionId = printCommandHeader('Provision', undefined, { quiet: options.json });
 
       try {
         // Resolve the single post-deploy init mode (auto|manual|skip) from --init. Two internal signals derive from it: whether init happens at

@@ -13,7 +13,7 @@
 
 import type { ApiCore } from '../core';
 import { buildQuery } from '../util';
-import type { ReportBucketParams } from './reporting';
+import type { ReportWindowParams } from './reporting';
 import type { ApiResponse } from '@/types';
 
 /** A wait distribution in whole seconds; null figures when nothing was measured. */
@@ -98,18 +98,10 @@ export interface QueueTrendPoint {
   startToFirstStageP90Seconds: number | null;
 }
 
-/** The query every Flow read takes. */
-export type FlowReportParams = {
-  from?: string;
-  to?: string;
-  interval?: 'day' | 'week' | 'month';
-  includeDescendants?: boolean;
-} & ReportBucketParams;
-
 export function reportingFlowApi(core: ApiCore) {
   return {
     /** Manual approval waits. `advanced_reporting`. */
-    getApprovalWaits: async (params?: FlowReportParams, opts?: { signal?: AbortSignal }) => {
+    getApprovalWaits: async (params?: ReportWindowParams, opts?: { signal?: AbortSignal }) => {
       const res = await core.request<ApiResponse<{ approvals: ApprovalWaitReport }>>(
         `/api/reports/flow/approvals${buildQuery(params)}`, { signal: opts?.signal },
       );
@@ -117,7 +109,7 @@ export function reportingFlowApi(core: ApiCore) {
     },
 
     /** Queue / provisioning time and pipeline start → first stage, current figures. Free. */
-    getQueueWaits: async (params?: FlowReportParams, opts?: { signal?: AbortSignal }) => {
+    getQueueWaits: async (params?: ReportWindowParams, opts?: { signal?: AbortSignal }) => {
       const res = await core.request<ApiResponse<{ queue: QueueWaitReport }>>(
         `/api/reports/flow/queue${buildQuery(params)}`, { signal: opts?.signal },
       );
@@ -125,7 +117,7 @@ export function reportingFlowApi(core: ApiCore) {
     },
 
     /** The queue-time series per bucket. `advanced_reporting`. */
-    getQueueWaitTrend: async (params?: FlowReportParams, opts?: { signal?: AbortSignal }) => {
+    getQueueWaitTrend: async (params?: ReportWindowParams, opts?: { signal?: AbortSignal }) => {
       const res = await core.request<ApiResponse<{ trend: QueueTrendPoint[] }>>(
         `/api/reports/flow/queue/trend${buildQuery(params)}`, { signal: opts?.signal },
       );

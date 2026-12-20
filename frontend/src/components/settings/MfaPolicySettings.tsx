@@ -13,7 +13,6 @@ import { InlineLoading } from '@/components/ui/Loading';
 import { RetryError } from '@/components/ui/RetryError';
 import { SectionCard } from '@/components/ui/SectionCard';
 import { ToggleRow } from '@/components/ui/SettingRow';
-import { useToast } from '@/components/ui/Toast';
 import { useFetch } from '@/hooks/useFetch';
 import api from '@/lib/api';
 import { MfaRequiredError } from '@/lib/api/errors';
@@ -21,6 +20,7 @@ import { formatError } from '@/lib/constants';
 import { formatDateLong } from '@/lib/format';
 import type { OrgMfaPolicy } from '@/types';
 import { useResetOnChange } from '@/hooks/useResetOnChange';
+import { useStepUpSave } from './useStepUpSave';
 
 /** What the admin is editing, before it is saved. */
 interface Draft {
@@ -53,18 +53,10 @@ interface Draft {
  * Tightening never does, so an admin without MFA can still adopt it.
  */
 export function MfaPolicySettings({ orgId, readOnly }: { orgId: string; readOnly: boolean }) {
-  const toast = useToast();
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [confirmingSave, setConfirmingSave] = useState(false);
   // The settings page stays mounted across an org switch, so a new `orgId`
-  // arrives in place: drop the previous org's draft, error and open
-  // confirmation at once — confirming that would save its draft to this org.
-  useResetOnChange(orgId, () => {
-    setDraft(null);
-    setError(null);
-    setConfirmingSave(false);
-  });
+  // arrives in place: the previous org's draft is not an edit of this one.
+  useResetOnChange(orgId, () => setDraft(null));
 
   const read = useFetch(
     async (signal): Promise<OrgMfaPolicy | null> => (await api.getMfaPolicy(orgId, { signal })).data ?? null,
@@ -106,10 +98,11 @@ export function MfaPolicySettings({ orgId, readOnly }: { orgId: string; readOnly
    *  only thing that will — which is precisely what this panel is deciding. */
   const declined = policy?.enrolment?.declined ?? 0;
 
-  const save = async (stepUpToken: string) => {
-    if (!draft) return;
-    try {
-      const res = await api.updateMfaPolicy(
+  const saving = useStepUpSave({
+    orgId,
+    save: (stepUpToken) => {
+      if (!draft) throw new Error('Could not save the two-factor policy');
+      return api.updateMfaPolicy(
         orgId,
         {
           requireMfa: draft.requireMfa,
@@ -121,31 +114,25 @@ export function MfaPolicySettings({ orgId, readOnly }: { orgId: string; readOnly
         },
         stepUpToken,
       );
-      if (res.success && res.data) {
-        const refreshed = res.data.sessionsRefreshed ?? 0;
-        toast.success(refreshed > 0
-          ? `${res.message || 'Two-factor policy saved'} — ${refreshed} ${refreshed === 1 ? 'member was' : 'members were'} signed out to pick up the change.`
-          : res.message || 'Two-factor policy saved');
-        // Re-read rather than adopting the write's response: the READ is what
-        // carries the enrolment counts, and enrolment moves on its own anyway.
-        void read.refetch();
-      }
-      setError(null);
-    } catch (e) {
-      // A weakening save from a single-factor session: the shell already shows
-      // the "two-factor authentication required" dialog with the way to enrol,
-      // so a second, generic error here would only repeat it less helpfully.
-      if (e instanceof MfaRequiredError) {
-        setError(null);
-        return;
-      }
-      // e.g. the bootstrap administrator has not enrolled a factor yet, which
-      // this refuses rather than lock the install's only admin out.
-      setError(formatError(e, 'Could not save the two-factor policy'));
-    } finally {
-      setConfirmingSave(false);
-    }
-  };
+    },
+    // e.g. the bootstrap administrator has not enrolled a factor yet, which
+    // the server refuses rather than lock the install's only admin out.
+    errorFallback: 'Could not save the two-factor policy',
+    successMessage: (res) => {
+      const saved = res.message || 'Two-factor policy saved';
+      const refreshed = res.data?.sessionsRefreshed ?? 0;
+      return refreshed > 0
+        ? `${saved} — ${refreshed} ${refreshed === 1 ? 'member was' : 'members were'} signed out to pick up the change.`
+        : saved;
+    },
+    // Re-read rather than adopting the write's response: the READ is what
+    // carries the enrolment counts, and enrolment moves on its own anyway.
+    onSaved: () => { void read.refetch(); },
+    // A weakening save from a single-factor session: the shell already shows
+    // the "two-factor authentication required" dialog with the way to enrol,
+    // so a second, generic error here would only repeat it less helpfully.
+    isExplainedElsewhere: (err) => err instanceof MfaRequiredError,
+  });
 
   return (
     <SectionCard
@@ -153,7 +140,7 @@ export function MfaPolicySettings({ orgId, readOnly }: { orgId: string; readOnly
       title="Two-factor authentication"
       description="Require every member to sign in with a passkey or an authenticator app, not a password alone."
     >
-      {error && <div className="mb-3"><ErrorAlert message={error} /></div>}
+      {saving.error && <div className="mb-3"><ErrorAlert message={saving.error} /></div>}
 
       {read.error && !policy ? (
         <RetryError message={formatError(read.error, 'Could not load the two-factor policy')} onRetry={read.refetch} />
@@ -272,14 +259,14 @@ export function MfaPolicySettings({ orgId, readOnly }: { orgId: string; readOnly
           )}
 
           <div className="flex justify-end">
-            <Button type="button" readOnly={readOnly} disabled={!dirty} onClick={() => setConfirmingSave(true)}>
+            <Button type="button" readOnly={readOnly} disabled={!dirty} loading={saving.pending} onClick={saving.request}>
               Save
             </Button>
           </div>
         </div>
       )}
 
-      {confirmingSave && (
+      {saving.confirming && (
         <StepUpModal
           title={loosening ? 'Weaken the two-factor policy?' : 'Save the two-factor policy?'}
           action={loosening ? 'Weaken this organization\'s two-factor policy' : 'Save this organization\'s two-factor policy'}
@@ -309,8 +296,8 @@ export function MfaPolicySettings({ orgId, readOnly }: { orgId: string; readOnly
               ))}
             </div>
           )}
-          onConfirmed={save}
-          onClose={() => setConfirmingSave(false)}
+          onConfirmed={saving.confirm}
+          onClose={saving.cancel}
         />
       )}
     </SectionCard>

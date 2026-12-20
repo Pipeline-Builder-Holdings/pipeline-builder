@@ -14,6 +14,7 @@
  */
 
 import { createLogger, getParam, isServicePrincipal, isServicePrincipalNamed, isValidFeatureFlag, logFields, sendError, sendSuccess, userHasPermission, VALID_TIERS } from '@pipeline-builder/api-core';
+import type { Request, Response } from 'express';
 import { audit } from '../helpers/audit.js';
 import { canAdministerOrg, ensureAuthenticated, forbid, withController } from '../helpers/controller-helper.js';
 import { pooledFeatureEntitlements, pooledSeatUsage } from '../helpers/seats.js';
@@ -102,6 +103,14 @@ const ENTITLEMENT_SERVICE = 'billing';
  */
 function isEntitlementService(req: Parameters<typeof isServicePrincipal>[0]): boolean {
   return isServicePrincipal(req) && isServicePrincipalNamed(req, ENTITLEMENT_SERVICE);
+}
+
+/** Billing's service token, or an admin reading their OWN account (their org or
+ *  a team beneath it). False once the 403 is sent. */
+async function mayReadAccountUsage(req: Request, res: Response, orgId: string): Promise<boolean> {
+  if (isServicePrincipal(req) ? isEntitlementService(req) : await canAdministerOrg(req, orgId)) return true;
+  forbid(req, res, 'internal-service (billing) or org-admin', 'Forbidden: billing service or organization-admin only');
+  return false;
 }
 
 /**
@@ -262,12 +271,7 @@ export const updateOrganizationSeatLimit = withController('Update organization s
 export const getOrganizationSeatUsage = withController('Get organization seat usage', async (req, res) => {
   if (!ensureAuthenticated(req, res)) return;
   const id = getParam(req.params, 'id')!;
-  // Billing's over-cap gate calls this with a service token; an account admin
-  // (or an ancestor-org admin) may also read their OWN pooled seat usage — it's
-  // their own data. pooledSeatUsage resolves `id` to its root internally.
-  if (isServicePrincipal(req) ? !isEntitlementService(req) : !(await canAdministerOrg(req, id))) {
-    return forbid(req, res, 'internal-service (billing) or org-admin', 'Forbidden: billing service or organization-admin only');
-  }
+  if (!(await mayReadAccountUsage(req, res, id))) return;
   const usage = await pooledSeatUsage(id);
   sendSuccess(res, 200, usage);
 });
@@ -283,9 +287,7 @@ export const getOrganizationSeatUsage = withController('Get organization seat us
 export const getOrganizationSupportUsage = withController('Get organization support usage', async (req, res) => {
   if (!ensureAuthenticated(req, res)) return;
   const id = getParam(req.params, 'id')!;
-  if (isServicePrincipal(req) ? !isEntitlementService(req) : !(await canAdministerOrg(req, id))) {
-    return forbid(req, res, 'internal-service (billing) or org-admin', 'Forbidden: billing service or organization-admin only');
-  }
+  if (!(await mayReadAccountUsage(req, res, id))) return;
   const { pooledSupportUsage } = await import('../helpers/support-entitlement.js');
   sendSuccess(res, 200, await pooledSupportUsage(id));
 });
@@ -302,12 +304,7 @@ export const getOrganizationSupportUsage = withController('Get organization supp
 export const getOrganizationFeatureEntitlements = withController('Get organization feature entitlements', async (req, res) => {
   if (!ensureAuthenticated(req, res)) return;
   const id = getParam(req.params, 'id')!;
-  // Mirror the seat-usage gate exactly: billing calls with a service token; an
-  // account (or ancestor-org) admin may also read their OWN entitlements.
-  // pooledFeatureEntitlements resolves `id` to its root internally.
-  if (isServicePrincipal(req) ? !isEntitlementService(req) : !(await canAdministerOrg(req, id))) {
-    return forbid(req, res, 'internal-service (billing) or org-admin', 'Forbidden: billing service or organization-admin only');
-  }
+  if (!(await mayReadAccountUsage(req, res, id))) return;
   const featureEntitlements = await pooledFeatureEntitlements(id);
   sendSuccess(res, 200, { featureEntitlements });
 });

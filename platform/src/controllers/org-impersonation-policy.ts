@@ -17,9 +17,10 @@
  * is checked here (`refuseWeakSession`) rather than on the route.
  */
 
-import { createLogger, getParam, refuseWeakSession, sendError, sendSuccess } from '@pipeline-builder/api-core';
+import { createLogger, refuseWeakSession, sendError, sendSuccess } from '@pipeline-builder/api-core';
+import { administeredOrgId } from '../helpers/administered-org.js';
 import { audit } from '../helpers/audit.js';
-import { canManageOrgScope, ensureAuthenticated, forbid, withController } from '../helpers/controller-helper.js';
+import { withController } from '../helpers/controller-helper.js';
 import { canSelectDeniedPolicy, MIN_SYSADMINS_FOR_DENIED, resolveEffectiveImpersonationPolicy, resolveImpersonationPolicy } from '../helpers/impersonation-policy.js';
 import { isLooseningImpersonation, orgExists, previousResolvedAsDoc, readImpersonationPolicy, withInheritedFromName, writeImpersonationPolicy } from '../services/org-policy-service.js';
 import { updateImpersonationPolicySchema, validateBody } from '../utils/validation.js';
@@ -33,11 +34,8 @@ const logger = createLogger('org-impersonation-policy');
  * account, and a team cannot use it to fence off its own parent.
  */
 export const getImpersonationPolicy = withController('Get impersonation policy', async (req, res) => {
-  if (!ensureAuthenticated(req, res)) return;
-  const id = getParam(req.params, 'id')!;
-  if (!(await canManageOrgScope(req, id))) {
-    return forbid(req, res, 'org-admin', 'You can only view the policy of an organization you administer');
-  }
+  const id = await administeredOrgId(req, res, 'view the policy of an organization you administer');
+  if (!id) return;
 
   if (!(await orgExists(id))) return sendError(res, 404, 'Organization not found');
 
@@ -49,11 +47,8 @@ export const getImpersonationPolicy = withController('Get impersonation policy',
 });
 
 export const updateImpersonationPolicy = withController('Update impersonation policy', async (req, res) => {
-  if (!ensureAuthenticated(req, res)) return;
-  const id = getParam(req.params, 'id')!;
-  if (!(await canManageOrgScope(req, id))) {
-    return forbid(req, res, 'org-admin', 'You can only change the policy of an organization you administer');
-  }
+  const id = await administeredOrgId(req, res, 'change the policy of an organization you administer');
+  if (!id) return;
 
   const body = validateBody(updateImpersonationPolicySchema, req.body, res);
   if (!body) return;

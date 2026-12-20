@@ -18,7 +18,7 @@ import {
   Building2, Users, KeyRound, ShieldCheck, Activity, AlertTriangle, History,
 } from 'lucide-react';
 import { LoadingSpinner } from '@/components/ui/Loading';
-import { Badge, type BadgeColor } from '@/components/ui/Badge';
+import { Badge } from '@/components/ui/Badge';
 import { Card } from '@/components/ui/Card';
 import { StatCard } from '@/components/ui/StatCard';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
@@ -30,26 +30,13 @@ import type { AuditLogEvent } from '@/types/audit';
 import api from '@/lib/api';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { USAGE_QUOTAS_HREF } from '@/lib/tabbed-pages';
-
-/** Badge colour per RLS context mode: only `strict` is the production posture. */
-const RLS_MODE_COLOR = {
-  strict: 'green',
-  warn: 'yellow',
-  silent: 'gray',
-} as const satisfies Record<string, BadgeColor>;
-
-interface AdminSummary {
-  orgs: { total: number; perOrgKms: number; ssoEnabled: number };
-  users: { total: number; sysadmins: number };
-  encryption: { perOrgKmsEnabled: boolean };
-  rls: { contextMode: keyof typeof RLS_MODE_COLOR };
-}
+import { RlsModeBadge, type AdminSummary } from '@/components/admin/admin-summary';
 
 export function SysadminHome() {
   // Two independent reads in parallel. Each tolerates the other's failure — if
   // the audit feed is down, the fleet stats still render — so both are folded
   // into ONE `useFetch` result rather than two sets of loading/error state.
-  const home = useFetch<{ summary: AdminSummary | null; events: AuditLogEvent[]; error: string | null }>(
+  const home = useFetch<{ summary: AdminSummary | null; events: AuditLogEvent[] | null; error: string | null }>(
     async (signal) => {
       const [summaryRes, auditRes] = await Promise.allSettled([
         api.getAdminSummary({ signal }),
@@ -66,13 +53,14 @@ export function SysadminHome() {
       }
       const events = auditRes.status === 'fulfilled' && auditRes.value.success && auditRes.value.data
         ? auditRes.value.data.events
-        : [];
+        : null;
       return { summary, events, error };
     },
     [],
   );
   const summary = home.data?.summary ?? null;
-  const events = home.data?.events ?? [];
+  // Null = the audit read failed, which is not the same as "nothing recorded".
+  const events = home.data?.events ?? null;
   const error = home.data?.error ?? (home.error ? formatError(home.error, 'Failed to load summary') : null);
   const loading = home.loading;
 
@@ -141,7 +129,7 @@ export function SysadminHome() {
                 <div className="flex items-center justify-between rounded-md bg-surface-muted px-2.5 py-1.5">
                   <dt className="text-fg-muted">RLS context</dt>
                   <dd>
-                    <Badge color={RLS_MODE_COLOR[summary.rls.contextMode]}>{summary.rls.contextMode}</Badge>
+                    <RlsModeBadge mode={summary.rls.contextMode} />
                   </dd>
                 </div>
                 <div className="flex items-center justify-between rounded-md bg-surface-muted px-2.5 py-1.5">
@@ -177,7 +165,9 @@ export function SysadminHome() {
                 </h3>
                 <Link href="/dashboard/audit" className="action-link text-xs">View all →</Link>
               </div>
-              {events.length === 0 ? (
+              {events === null ? (
+                <p className="text-sm text-fg-muted">Couldn&apos;t load recent fleet activity.</p>
+              ) : events.length === 0 ? (
                 <EmptyState compact title="No audit events recorded yet" />
               ) : (
                 <ul className="divide-y divide-default">

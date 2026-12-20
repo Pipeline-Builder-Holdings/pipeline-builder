@@ -7,7 +7,7 @@
  * `roleIds`; see `scim-users.ts` for the model as a whole.
  */
 
-import { createLogger } from '@pipeline-builder/api-core';
+import { createLogger, isDuplicateKeyError } from '@pipeline-builder/api-core';
 import { Types } from 'mongoose';
 import { MAX_MAPPINGS_PER_ORG } from './idp-mapping-errors.js';
 import { scimInvalidSyntax, scimInvalidValue, scimNotFound, scimUniqueness } from './scim-errors.js';
@@ -20,7 +20,6 @@ import { toOrgId } from '../helpers/org-id.js';
 import IdpGroupMapping, { type IdpGroupMappingDocument } from '../models/idp-group-mapping.js';
 import UserOrganization from '../models/user-organization.js';
 import User from '../models/user.js';
-import { isDuplicateKeyError } from '../utils/mongo-errors.js';
 import { withMongoTransaction } from '../utils/mongo-tx.js';
 
 const logger = createLogger('scim-service');

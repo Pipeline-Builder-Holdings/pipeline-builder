@@ -34,6 +34,7 @@ import {
   type ContractHttpClient,
   type ContractResponse,
   type InternalCallResult,
+  runConcurrent,
   SYSTEM_ACTOR_ID,
 } from '@pipeline-builder/api-core';
 import { Config } from '@pipeline-builder/pipeline-core';
@@ -132,6 +133,9 @@ export interface ReclaimPlan {
 }
 
 const TIMEOUT_MS = config.storage.reclaimTimeoutMs;
+
+/** Versions whose references are read at once: each read takes a database connection, and one org's view must not take the whole pool. */
+const REFERENCE_READ_CONCURRENCY = 8;
 
 type RegistryHttp = Pick<InternalHttpClient, 'get'> & Partial<Pick<InternalHttpClient, 'delete'>>;
 let clientOverride: RegistryHttp | null = null;
@@ -258,7 +262,7 @@ async function computePlan(orgId: string): Promise<{ plan: ReclaimPlan; owned: M
   if (targets.length > 0) {
     try {
       const refs = await runWithTenantContext({ isSuperAdmin: true }, () =>
-        Promise.all(targets.map(async (t) => ({ key: `${t.pluginName}:${t.pluginVersion}`, refs: await findVersionReferences(t) }))));
+        runConcurrent(targets, REFERENCE_READ_CONCURRENCY, async (t) => ({ key: `${t.pluginName}:${t.pluginVersion}`, refs: await findVersionReferences(t) })));
       for (const { key, refs: found } of refs) {
         const pipelines = distinctPipelines(found);
         if (pipelines.length > 0) referenced.set(key, pipelines.map((p) => ({ id: p.pipelineId, name: p.pipelineName })));
@@ -323,8 +327,11 @@ export interface PruneOutcome {
   tag: string;
   /** Bytes the breakdown said this would free, recorded at decision time. */
   freedBytes: number;
-  reason: IneligibleReason | 'registry_unavailable' | null;
+  reason: PruneRefusal | null;
 }
+
+/** Why a prune deleted nothing. */
+export type PruneRefusal = IneligibleReason | 'registry_unavailable';
 
 /**
  * Drop one version's registry tag so its layers leave the org's storage total.

@@ -89,7 +89,7 @@ export function ReportTransferDialog({
   );
 
   return (
-    <Modal title={`Transfer “${definition.name}”`} onClose={onClose} maxWidth="max-w-md" footer={footer}>
+    <Modal title={`Transfer “${definition.name}”`} onClose={onClose} maxWidth="max-w-md" footer={footer} busy={form.loading}>
       <div className="space-y-3">
         <p className="text-sm text-fg-muted">
           Scheduled runs are authorized as the report&apos;s owner, so the new owner decides what the
@@ -121,7 +121,6 @@ export function ReportTransferDialog({
           </p>
         )}
       </div>
-
     </Modal>
   );
 }

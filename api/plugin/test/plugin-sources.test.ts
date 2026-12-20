@@ -273,7 +273,6 @@ describe('listing copies, remediation artifacts and storage accounting', () => {
     }
     await owner((q) => q.query('UPDATE plugins SET deleted_at = now(), is_active = false WHERE id = $1', [b]));
     const { runWithTenantContext } = await import('@pipeline-builder/pipeline-data');
-    expect(await runWithTenantContext({ orgId: ORG, isSuperAdmin: false }, () => src.orgSourceBytes(ORG))).toBe(150);
     const per = await runWithTenantContext({ orgId: ORG, isSuperAdmin: false }, () => src.sourceBytesByVersion(ORG));
     expect([...per.values()].map((v) => v.bytes).sort()).toEqual([100, 50]);
   });

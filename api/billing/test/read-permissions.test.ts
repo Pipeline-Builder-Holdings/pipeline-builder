@@ -94,7 +94,6 @@ jest.unstable_mockModule('../src/helpers/billing-helpers.js', () => ({
   billingServiceAuth: () => 'Bearer service-token',
   createBillingEvent: async () => undefined,
   calculatePeriodEnd: () => new Date(),
-  isVersionConflict: () => false,
   restartPeriod: () => undefined,
 }));
 jest.unstable_mockModule('../src/helpers/entitlement-sync.js', () => ({
@@ -131,7 +130,6 @@ jest.unstable_mockModule('../src/helpers/combo-pricing.js', () => ({
   getComboDiscounts: () => [],
   activeComboCredits: () => [],
   comboBasisCents: () => 0,
-  volumeDiscountPct: () => 0,
   priceForInterval: (prices: { monthly: number; annual: number }, interval: 'monthly' | 'annual') =>
     (interval === 'annual' ? prices.annual : prices.monthly),
   volumeCredits: () => [],

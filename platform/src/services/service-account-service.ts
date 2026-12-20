@@ -31,7 +31,7 @@
  */
 
 import { BlockList, isIPv4, isIPv6 } from 'net';
-import { createLogger, isoOrNull, TOKEN_SCOPES } from '@pipeline-builder/api-core';
+import { createLogger, isoOrNull, TOKEN_SCOPES, isDuplicateKeyError } from '@pipeline-builder/api-core';
 import type { PlanTier, TokenScope } from '@pipeline-builder/api-core';
 import type { OrgRole } from '@pipeline-builder/api-core/wire-vocabulary';
 import { Types, type ClientSession } from 'mongoose';
@@ -75,7 +75,6 @@ import ServiceAccount from '../models/service-account.js';
 import type { ServiceAccountData } from '../models/service-account.js';
 import { withMongoTransaction } from '../utils/mongo-tx.js';
 import type { ServiceAccountTokenContext } from './session/access-tokens.js';
-import { isDuplicateKeyError } from '../utils/mongo-errors.js';
 
 const logger = createLogger('service-account-service');
 

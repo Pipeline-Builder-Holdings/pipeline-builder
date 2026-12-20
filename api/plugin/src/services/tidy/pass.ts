@@ -42,7 +42,7 @@ import {
 } from '@pipeline-builder/api-core';
 import { incCounter } from '@pipeline-builder/api-server';
 import { executeRows, runWithTenantContext, schema, type Plugin } from '@pipeline-builder/pipeline-data';
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 
 import { TIDY_DIGEST_INTERVAL_DAYS, tidyOperatorEnabled } from './config.js';
 import { decideTidy, type TidyDecision, type TidySkipReason, type TidyState } from './decide.js';
@@ -356,9 +356,10 @@ async function actOnOrg(orgId: string, settings: TidySettings, now: Date, planne
   // Deactivate (on mode): nothing deleted; an exact pin still resolves it.
   for (const p of planned.filter((x) => x.decision.state === 'deactivate')) {
     try {
+      // Only while its warning stands: a use or a Keep since the plan cleared it.
       const rows = await elevated((tx) => tx.update(P)
         .set({ isActive: false, tidyDeactivatedAt: now, updatedBy: SYSTEM_ACTOR_ID })
-        .where(and(eq(P.id, p.facts.row.id), eq(P.isActive, true), isNull(P.tidyDeactivatedAt), isNull(P.deletedAt)))
+        .where(and(eq(P.id, p.facts.row.id), eq(P.isActive, true), eq(P.isDefault, false), isNotNull(P.tidyWarnedAt), isNull(P.tidyDeactivatedAt), isNull(P.deletedAt)))
         .returning()) as Plugin[];
       if (rows.length === 0) { set(p, 'refused', 'changed since it was read'); continue; }
       await pluginService.afterManagedWrite(rows, SYSTEM_ACTOR_ID);

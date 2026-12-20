@@ -40,6 +40,8 @@ const logger = createLogger('attachment-routes');
 // live with the other message limits, not only inline here.
 const upload = multer({
   storage: multer.memoryStorage(),
+  // Browsers send the filename as UTF-8; multer's latin1 default garbles it.
+  defParamCharset: 'utf8',
   limits: { files: 1, fileSize: MESSAGE_ATTACHMENT_MAX_BYTES },
   fileFilter: (_req, file, cb) => {
     // Accept by MIME allow-list, or by safe extension when the browser reports the

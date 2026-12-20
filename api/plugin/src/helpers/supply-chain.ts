@@ -404,6 +404,22 @@ export async function verifyImageSignature(plugin: PluginImageRef, registry: Reg
   return check;
 }
 
+/** Verify `ref`'s signed SBOM attestation (with the pull credential in `env`) and return its SPDX document. */
+async function verifiedSbom(ref: string, name: string, registry: RegistryInfo, env: Record<string, string>): Promise<Record<string, unknown>> {
+  let out: string;
+  try {
+    out = await run('cosign', [
+      'verify-attestation', '--key', verificationKey(), '--type', 'spdxjson', ...COSIGN_VERIFY_FLAGS,
+      ...cosignRegistryFlags(registry),
+      ref,
+    ], getBuildCfg().pushTimeoutMs, env, { captureStdout: true });
+  } catch (err) {
+    if (isCosignRejection(err)) throw new ImageVerificationError(`Plugin "${name}" has no verified SBOM attestation`);
+    throw err;
+  }
+  return extractSpdxPredicate(out, name);
+}
+
 /**
  * Fetch the plugin image's SBOM (SPDX JSON) — from the signed attestation, so
  * what is returned is exactly what the platform generated and signed. Throws
@@ -411,22 +427,7 @@ export async function verifyImageSignature(plugin: PluginImageRef, registry: Reg
  */
 export async function fetchImageSbom(plugin: PluginImageRef, registry: RegistryInfo): Promise<Record<string, unknown>> {
   const ref = refFor(plugin, registry);
-  const key = verificationKey();
-  const out = await withPullCredential(plugin, registry, async (env) => {
-    try {
-      return await run('cosign', [
-        'verify-attestation', '--key', key, '--type', 'spdxjson', ...COSIGN_VERIFY_FLAGS,
-        ...cosignRegistryFlags(registry),
-        ref,
-      ], getBuildCfg().pushTimeoutMs, env, { captureStdout: true });
-    } catch (err) {
-      if (isCosignRejection(err)) {
-        throw new ImageVerificationError(`Plugin "${plugin.name}" has no verified SBOM attestation`);
-      }
-      throw err;
-    }
-  });
-  return extractSpdxPredicate(out, plugin.name);
+  return withPullCredential(plugin, registry, (env) => verifiedSbom(ref, plugin.name, registry, env));
 }
 
 /** `public/<publisherHandle>/<name>` — the public plugin namespace (same shape as image-registry's plugin-signing). */
@@ -477,24 +478,15 @@ export async function fetchPublicImageSbom(
   if (publicSbomInFlight.size >= PUBLIC_SBOM_MAX_CONCURRENT) throw new SbomBusyError();
 
   const name = publicRepository.split('/').pop() as string;
-  const key = verificationKey();
   const cfg = getBuildCfg();
   const fetchSbom = (async () => {
     const dockerConfigDir = writeAuthConfig(registry, SYSTEM_ORG_ID, Math.ceil(cfg.pushTimeoutMs / 1000), 'pull');
-    let out: string;
+    let sbom: Record<string, unknown>;
     try {
-      out = await run('cosign', [
-        'verify-attestation', '--key', key, '--type', 'spdxjson', ...COSIGN_VERIFY_FLAGS,
-        ...cosignRegistryFlags(registry),
-        ref,
-      ], cfg.pushTimeoutMs, { DOCKER_CONFIG: dockerConfigDir, ...cosignEnv() }, { captureStdout: true });
-    } catch (err) {
-      if (isCosignRejection(err)) throw new ImageVerificationError(`Plugin "${name}" has no verified SBOM attestation`);
-      throw err;
+      sbom = await verifiedSbom(ref, name, registry, { DOCKER_CONFIG: dockerConfigDir, ...cosignEnv() });
     } finally {
       fs.rmSync(dockerConfigDir, { recursive: true, force: true });
     }
-    const sbom = extractSpdxPredicate(out, name);
     if (publicSboms.size >= PUBLIC_SBOM_CACHE_MAX) publicSboms.delete(publicSboms.keys().next().value as string);
     publicSboms.set(ref, sbom);
     return sbom;

@@ -19,12 +19,21 @@ const realPipelineData = await import('@pipeline-builder/pipeline-data');
 const { bootTestDb } = await import('./helpers/pglite-db.js');
 const testDb = await bootTestDb(() => realPipelineData.getTenantContext());
 const raw = testDb.raw;
+/** Runs once, right after the next tenant transaction: a write that lands between a read and the write it decided. */
+let afterNextTx: (() => Promise<unknown>) | null = null;
+const withTenantTx: typeof testDb.withTenantTx = async (fn) => {
+  const out = await testDb.withTenantTx(fn);
+  const then = afterNextTx;
+  afterNextTx = null;
+  await then?.();
+  return out;
+};
 const audits = bindTestAuditService('plugin');
 
 const pipelinesOnVersion = jest.fn<AnyFn>(async () => []);
 jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@pipeline-builder/pipeline-data', {
   // findVersionReferences opens its own pool: no pipeline references anything here (a purge's guard).
-  ...realPipelineData, withTenantTx: testDb.withTenantTx, pipelinesOnVersion, findVersionReferences: async () => [],
+  ...realPipelineData, withTenantTx, pipelinesOnVersion, findVersionReferences: async () => [],
 }));
 const counters: Array<[string, Record<string, string>]> = [];
 jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', {
@@ -96,7 +105,7 @@ const { createRemediationRoutes, setRemediationArtifactReaderForTests } = await 
 const { getRemediation } = await import('../src/services/remediation/store.js');
 const { canaryPluginName } = await import('../src/services/remediation/canary.js');
 const { buildSpendsCredits } = await import('../src/queue/build-credits.js');
-const { pluginQuotaExempt } = await import('../src/queue/build-quota.js');
+const { isRemediationJob } = await import('../src/queue/job-states.js');
 
 const ORG = 'aaaaaaaaaaaaaaaaaaaaaaa1';
 const OTHER = 'bbbbbbbbbbbbbbbbbbbbbbb1';
@@ -395,6 +404,7 @@ function ports(opts: { clears?: boolean } = {}): any {
     scan: async () => ({ scan: { findings: opts.clears === false ? [finding()] : [], waivedKeys: new Set(), refusal: null }, facts: { scannedAt: new Date() }, summary: summary([]) }),
     imageConfig: async () => ({ user: '1000', entrypoint: null, cmd: null, workingDir: '/' }),
     layerIds: async () => [],
+    imageUser: async () => '',
     smokeTest: async () => undefined,
     resolveDigest: async () => null,
     runTool: async () => undefined,
@@ -503,6 +513,38 @@ describe('the remediation job', () => {
     expect(rollout.startTenantRollout).toHaveBeenCalledTimes(1);
     const versions = (await raw.query<{ version: string }>("SELECT version FROM plugins WHERE org_id = $1 AND name = 'lint' ORDER BY version", [ORG])).rows.map((r) => r.version);
     expect(versions).toEqual(['1.0.0', '1.0.1']);
+  });
+
+  it('REGRESSION: a resumed publish still asks the owner about the findings the fix left', async () => {
+    await settings(ORG, 'apply');
+    const row = await queued(ORG, 'lint', '1.0.0');
+    await raw.query("UPDATE plugin_remediations SET stage = 'rebuild', remaining = $2 WHERE id = $1", [row.id, JSON.stringify([{ ...finding(), reason: 'no_fix' }])]);
+    await raw.query(
+      `INSERT INTO plugins (org_id, name, version, created_by, updated_by, plugin_type, image_digest, is_active, remediation_id)
+       VALUES ($1, 'lint', '1.0.1', $2, $2, 'CodeBuildStep', $3, true, $4)`,
+      [ORG, realApiCore.SYSTEM_PLUGIN_REMEDIATION, DIGEST, row.id]);
+    expect(await runRemediation((await getRemediation(row.id))!, { ports: ports() })).toBe('rolling_out');
+    expect(notices.filter((n) => n.code === 'N39')).toEqual([expect.objectContaining({ remediationId: row.id, uploaderId: 'uploader' })]);
+  });
+
+  it('REGRESSION: a publish that fails AFTER its fix version was stored keeps the version\'s image and finishes the publish', async () => {
+    await settings(ORG, 'apply');
+    const row = await queued(ORG, 'lint', '1.0.0');
+    // The row's first move to `published` is refused, once the version exists.
+    await raw.exec(`
+      CREATE SEQUENCE test_publish_tries;
+      CREATE OR REPLACE FUNCTION test_refuse_first_publish() RETURNS trigger AS $$
+      BEGIN IF NEW.stage = 'published' AND nextval('test_publish_tries') = 1 THEN RAISE EXCEPTION 'connection reset'; END IF; RETURN NEW; END $$ LANGUAGE plpgsql SECURITY DEFINER;
+      CREATE TRIGGER test_refuse_first_publish BEFORE UPDATE ON plugin_remediations FOR EACH ROW EXECUTE FUNCTION test_refuse_first_publish();`);
+    const p = ports();
+    try {
+      expect(await runRemediation(row, { ports: p })).toBe('rolling_out');
+    } finally {
+      await raw.exec('DROP TRIGGER test_refuse_first_publish ON plugin_remediations; DROP FUNCTION test_refuse_first_publish(); DROP SEQUENCE test_publish_tries;');
+    }
+    expect(p.discarded).toEqual([]);
+    expect(persisted).toHaveLength(1);
+    expect((await getRemediation(row.id))!).toMatchObject({ stage: 'rolling_out', toVersion: '1.0.1' });
   });
 
   it('another remediation\'s fix version is not mistaken for this one\'s', async () => {
@@ -632,8 +674,8 @@ describe('the remediation job', () => {
   it('spends no build credits and holds no plugins-quota slot', () => {
     expect(buildSpendsCredits({ orgId: ORG, kind: 'plugin-remediation' })).toBe(false);
     expect(buildSpendsCredits({ orgId: ORG })).toBe(true);
-    expect(pluginQuotaExempt({ name: 'plugin-remediation', data: {} })).toBe(true);
-    expect(pluginQuotaExempt({ name: 'lint:1.0.0', data: {} })).toBe(false);
+    expect(isRemediationJob({ name: 'plugin-remediation', data: {} })).toBe(true);
+    expect(isRemediationJob({ name: 'lint:1.0.0', data: {} })).toBe(false);
   });
 });
 
@@ -683,7 +725,7 @@ describe('org checks on remediation rows', () => {
   });
 
   it('refuses an insert whose plugin_id or to_plugin_id is another org\'s (or missing); writes nothing', async () => {
-    const { insertRemediation, insertRemediationUnderCap } = await import('../src/services/remediation/store.js');
+    const { insertRemediationUnderCap } = await import('../src/services/remediation/store.js');
     const mine = await plugin(ORG, 'lint', '1.0.0');
     const theirs = await plugin(OTHER, 'lint', '1.0.0');
     const official = await plugin(SYSTEM, 'lint', '1.0.0');
@@ -693,13 +735,11 @@ describe('org checks on remediation rows', () => {
     expect(await insertRemediationUnderCap(base(ORG, '00000000-0000-4000-8000-00000000dead'), 20)).toEqual({ status: 'refused' });
     // plugin_id is nullable only so a fix record outlives its version's purge: an insert always names one.
     expect(await insertRemediationUnderCap(base(ORG, null), 20)).toEqual({ status: 'refused' });
-    expect(await insertRemediation(base(ORG, null))).toBeNull();
-    expect(await insertRemediation(base(ORG, theirs))).toBeNull();
     expect((await raw.query('SELECT id FROM plugin_remediations')).rows).toEqual([]);
     // The row's own org: inserted (case-insensitively), the system org's Official rows included.
     expect((await insertRemediationUnderCap(base(ORG.toUpperCase(), mine), 20)).status).toBe('inserted');
     expect((await insertRemediationUnderCap(base(SYSTEM, official), 20)).status).toBe('inserted');
-    expect(await insertRemediation(base(OTHER, theirs))).not.toBeNull();
+    expect((await insertRemediationUnderCap(base(OTHER, theirs), 20)).status).toBe('inserted');
   });
 
   it('a fix version of another org is never written as to_plugin_id', async () => {
@@ -1081,6 +1121,14 @@ describe('routes', () => {
     await raw.query("UPDATE plugin_remediations SET stage = 'awaiting_approval', decided_at = now() WHERE id = $1", [other.id]);
     expect((await call('post', '/remediations/:id/reject', { params: { id: other.id } })).statusCode).toBe(409);
     expect((await call('post', '/remediations/:id/approve', { params: { id: other.id } })).body).toMatchObject({ code: 'REMEDIATION_STAGE_CONFLICT', details: { stage: 'approved and publishing' } });
+  });
+
+  it('REGRESSION: a reject that read the proposal before someone approved it does not undo the approval', async () => {
+    const row = await queued(ORG, 'lint', '1.0.0');
+    await raw.query("UPDATE plugin_remediations SET stage = 'awaiting_approval' WHERE id = $1", [row.id]);
+    afterNextTx = () => raw.query("UPDATE plugin_remediations SET decided_at = now(), decided_by = 'u-2' WHERE id = $1", [row.id]);
+    expect((await call('post', '/remediations/:id/reject', { params: { id: row.id } })).statusCode).toBe(409);
+    expect(await getRemediation(row.id)).toMatchObject({ stage: 'awaiting_approval', decidedBy: 'u-2' });
   });
 
   it('retry: only from failed / needs_owner / needs_review; refused while the operator knob is off; a paused rollout\'s row closes', async () => {

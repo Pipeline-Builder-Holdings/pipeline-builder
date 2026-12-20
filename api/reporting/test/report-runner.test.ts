@@ -65,7 +65,6 @@ jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@p
 
 jest.unstable_mockModule('../src/helpers/retention-cap.js', () => ({
   resolveOrgRetentionWindow: (...a: unknown[]) => mockRetention(...a),
-  retentionOrgIdFor: () => 'acme',
 }));
 
 jest.unstable_mockModule('../src/services/report-posture.js', () => ({

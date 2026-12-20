@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useEffectEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useState, useRef, useEffect, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useRouter } from 'next/router';
 import { ChevronsUpDown, Building2, Check, Users, ShieldCheck } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
@@ -11,7 +11,7 @@ import { useToast } from '@/components/ui/Toast';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { OrgReauthDialog } from '@/components/ui/OrgReauthDialog';
 import { isSessionPolicyReauth } from '@/lib/sign-in-reason';
-import type { UserOrgMembership } from '@/types';
+import type { User, UserOrgMembership } from '@/types';
 import { formatError } from '@/lib/constants';
 import { handleMenuKey } from './menu-keys';
 
@@ -100,8 +100,6 @@ export function OrgSwitcher({ className = '', collapsed = false, variant = 'side
   // SESSION_POLICY_REAUTH_REQUIRED): a prompt to sign in again, not an error.
   const [reauthFor, setReauthFor] = useState<string | null>(null);
   const ref = useRef<HTMLDivElement>(null);
-  /** The switch awaiting its new identity — see the landing effect below. */
-  const pendingSwitchRef = useRef<{ orgId: string; orgName: string } | null>(null);
 
   /**
    * Keyboard behaviour a `role="menu"` owes the user: Escape, arrow keys, and
@@ -127,46 +125,6 @@ export function OrgSwitcher({ className = '', collapsed = false, variant = 'side
     if (!open || organizations.length <= 1) return;
     menuItems()[0]?.focus();
   }, [open, organizations.length]);
-
-  /**
-   * Land the switch, once the new identity has arrived.
-   *
-   * Permissions are per-organization, so the page's gate is re-evaluated
-   * against the POST-switch identity: when it no longer holds (an org whose
-   * Role lacks `billing:read`, switched into from the Billing tab), the person
-   * goes to the dashboard with a toast saying why, rather than an
-   * `<AccessDenied>` their own click produced. When it holds, the page
-   * re-renders in place.
-   *
-   * Keyed on the user object: `switchOrganization` resolves only after a forced
-   * refresh, so the first render carrying the new `organizationId` is the one
-   * with the new permissions. The landing is an Effect Event so the router and
-   * toast it uses are current without a navigation re-triggering it.
-   */
-  const landSwitch = useEffectEvent(() => {
-    const pending = pendingSwitchRef.current;
-    if (!pending || !user || user.organizationId !== pending.orgId) return;
-    pendingSwitchRef.current = null;
-    setSwitching(false);
-
-    const refused = pageGateRefuses(router.pathname, {
-      isSuperAdmin: isSystemAdmin(user),
-      isOrgAdmin: isOrgAdmin(user),
-      hasPermission: (permission) => hasPermission(user, permission),
-      billingEnabled,
-      isSystemOrg: isSystemOrgActive(user),
-    });
-    if (refused) {
-      toast.info(`Switched to ${pending.orgName}. This page isn't available there, so you're on the dashboard.`);
-      void router.replace('/dashboard');
-      return;
-    }
-    toast.success(`Switched to ${pending.orgName}`);
-    void router.replace(router.asPath);
-  });
-  useEffect(() => {
-    landSwitch();
-  }, [user]);
 
   // Close on outside click
   useEffect(() => {
@@ -200,24 +158,46 @@ export function OrgSwitcher({ className = '', collapsed = false, variant = 'side
     ? `Admin access through ${activeOrg?.parentOrgName ?? 'the parent organization'} — you are not a member of this team`
     : undefined;
 
+  /**
+   * Say where the switch landed, and leave a page it made unreadable.
+   *
+   * Permissions are per-organization, so the page's gate is re-evaluated
+   * against the POST-switch identity: when it no longer holds (an org whose
+   * Role lacks `billing:read`, switched into from the Billing tab), the person
+   * goes to the dashboard with a toast saying why, rather than an
+   * `<AccessDenied>` their own click produced. When it holds, the page
+   * re-renders in place.
+   */
+  const landSwitch = (next: User, orgName: string) => {
+    const refused = pageGateRefuses(router.pathname, {
+      isSuperAdmin: isSystemAdmin(next),
+      isOrgAdmin: isOrgAdmin(next),
+      hasPermission: (permission) => hasPermission(next, permission),
+      billingEnabled,
+      isSystemOrg: isSystemOrgActive(next),
+    });
+    if (refused) {
+      toast.info(`Switched to ${orgName}. This page isn't available there, so you're on the dashboard.`);
+      void router.replace('/dashboard');
+      return;
+    }
+    toast.success(`Switched to ${orgName}`);
+    void router.replace(router.asPath);
+  };
+
   const handleSwitch = async (orgId: string) => {
     if (switching) return;
     // Already here: a choice, not a switch — answer it by closing the menu.
     if (orgId === user.organizationId) { closeMenu(); return; }
     setSwitching(true);
-    // Recorded BEFORE the await, not after. `switchOrganization` resolves only
-    // once a forced profile refresh has applied, and that refresh re-renders —
-    // so a ref set afterwards can be set too late: the render carrying the new
-    // identity has already run the landing effect, found no pending switch, and
-    // the effect will not re-run because its dependency has not changed again.
-    // Set first, and let the effect's own `organizationId` check be what decides.
     const orgName = organizations.find(o => o.id === orgId)?.name || orgId;
-    pendingSwitchRef.current = { orgId, orgName };
     try {
-      await switchOrganization(orgId);
+      // The new identity is taken from the answer, not awaited in an effect:
+      // the app shell remounts this component the moment that identity arrives.
+      const next = await switchOrganization(orgId);
       setOpen(false);
+      if (next?.organizationId === orgId) landSwitch(next, orgName);
     } catch (err) {
-      pendingSwitchRef.current = null;
       // Nothing moved: the session is still in the current org. Entering this
       // one needs a fresh sign-in, which refreshing can't give — so offer it.
       if (isSessionPolicyReauth(err)) {
@@ -226,6 +206,7 @@ export function OrgSwitcher({ className = '', collapsed = false, variant = 'side
       } else {
         toast.error(formatError(err, 'Failed to switch organization'));
       }
+    } finally {
       setSwitching(false);
     }
   };

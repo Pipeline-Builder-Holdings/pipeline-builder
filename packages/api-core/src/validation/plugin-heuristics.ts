@@ -49,6 +49,17 @@ export interface HeuristicsReport {
   scannedFiles: number;
   /** Files skipped (binary, over the size cap, or past the total budget). */
   skippedFiles: string[];
+  /**
+   * The skipped files that are TEXT, with the reason: source the rules could
+   * have read and did not, which a binary is not. A subset of `skippedFiles`.
+   */
+  unscannedTextFiles: UnscannedTextFile[];
+}
+
+/** A text file left unscanned: over the per-file cap, or past the package's total budget. */
+export interface UnscannedTextFile {
+  path: string;
+  reason: 'file_too_large' | 'package_budget_spent';
 }
 
 export interface HeuristicsInputFile {
@@ -59,8 +70,8 @@ export interface HeuristicsInputFile {
 /** A single file larger than this is not scanned (listed in `skippedFiles`). */
 export const HEURISTICS_MAX_FILE_BYTES = 512 * 1024;
 /** Total bytes scanned per package. */
-export const HEURISTICS_MAX_TOTAL_BYTES = 16 * 1024 * 1024;
-/** Findings kept per package. */
+const HEURISTICS_MAX_TOTAL_BYTES = 16 * 1024 * 1024;
+/** Findings kept per package. A `high` one displaces a `medium` one once full, so decoys cannot hide what blocks. */
 export const HEURISTICS_MAX_FINDINGS = 200;
 const EXCERPT_MAX = 160;
 /** A line longer than this is scanned only for the encoded-blob rule (and truncated for the rest). */
@@ -73,8 +84,6 @@ interface LineRule {
   test: RegExp;
   /** Severity in documentation files (README, *.md), where mentioning a name isn't using it. */
   docSeverity?: HeuristicSeverity | null;
-  /** Mask secret-looking values in the excerpt. */
-  secret?: boolean;
   /** Only on code lines: a `#` / `//` comment that MENTIONS the pattern isn't using it. */
   codeOnly?: boolean;
 }
@@ -120,13 +129,16 @@ const LINE_RULES: readonly LineRule[] = [
     id: 'secret-literal',
     severity: 'high',
     message: 'Secret-looking literal',
-    secret: true,
     test: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{36,}\b|\bgithub_pat_[A-Za-z0-9_]{40,}\b|\bxox[bap]-[A-Za-z0-9-]{10,}|-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----|\bglpat-[A-Za-z0-9_-]{20,}\b|\bsk_live_[A-Za-z0-9]{16,}\b/,
   },
 ];
 
 /** `NAME=value` / `NAME: value` / `ENV NAME value` assignments to a secret-looking name. */
 const SECRET_ASSIGNMENT = /\b([A-Za-z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|PRIVATE_KEY|ACCESS_KEY|_KEY))\b["']?\s*(?:[:=]|\s)\s*["']?([^\s"'`,;)]{16,})/i;
+/** The same, for masking every assignment on a line. */
+const SECRET_ASSIGNMENTS = new RegExp(SECRET_ASSIGNMENT.source, 'gi');
+/** A value that only names a variable: nothing to mask. */
+const VARIABLE_REFERENCE = /^\$\{?\w+\}?$/;
 /** A long single-token base64 or hex run (an embedded payload). */
 const ENCODED_BLOB = /[A-Za-z0-9+/]{240,}={0,2}|\b[0-9a-fA-F]{240,}\b/;
 
@@ -157,11 +169,13 @@ function mask(line: string): string {
   return line
     .replace(/\b((?:AKIA|ASIA)[0-9A-Z]{4})[0-9A-Z]{12}\b/g, '$1…')
     .replace(/\b(gh[pousr]_|github_pat_|xox[bap]-|glpat-|sk_live_)[A-Za-z0-9_-]+/g, '$1…')
-    .replace(SECRET_ASSIGNMENT, (m, _name: string, value: string) => m.replace(value, `${value.slice(0, 4)}…`));
+    .replace(SECRET_ASSIGNMENTS, (m, _name: string, value: string) =>
+      (VARIABLE_REFERENCE.test(value) ? m : `${m.slice(0, -value.length)}${value.slice(0, 4)}…`));
 }
 
-function excerptOf(line: string, secret: boolean): string {
-  const t = (secret ? mask(line) : line).trim();
+/** The offending line for display. Always masked: any rule can match a line that also holds a secret. */
+function excerptOf(line: string): string {
+  const t = mask(line).trim();
   return t.length > EXCERPT_MAX ? `${t.slice(0, EXCERPT_MAX - 1)}…` : t;
 }
 
@@ -186,13 +200,19 @@ function asText(content: string | Uint8Array): { text: string | null; bytes: num
 export function scanPluginSourceHeuristics(files: readonly HeuristicsInputFile[]): HeuristicsReport {
   const findings: HeuristicFinding[] = [];
   const skippedFiles: string[] = [];
+  const unscannedTextFiles: UnscannedTextFile[] = [];
   const seen = new Set<string>();
   let scannedFiles = 0;
   let budget = HEURISTICS_MAX_TOTAL_BYTES;
 
   const add = (f: HeuristicFinding): void => {
     const key = `${f.id}|${f.path}|${f.line}`;
-    if (seen.has(key) || findings.length >= HEURISTICS_MAX_FINDINGS) return;
+    if (seen.has(key)) return;
+    if (findings.length >= HEURISTICS_MAX_FINDINGS) {
+      const displaced = f.severity === 'high' ? findings.findLastIndex((kept) => kept.severity === 'medium') : -1;
+      if (displaced < 0) return;
+      findings.splice(displaced, 1);
+    }
     seen.add(key);
     findings.push(f);
   };
@@ -201,6 +221,9 @@ export function scanPluginSourceHeuristics(files: readonly HeuristicsInputFile[]
     const { text, bytes } = asText(file.content);
     if (text === null || bytes > HEURISTICS_MAX_FILE_BYTES || bytes > budget) {
       skippedFiles.push(file.path);
+      if (text !== null) {
+        unscannedTextFiles.push({ path: file.path, reason: bytes > HEURISTICS_MAX_FILE_BYTES ? 'file_too_large' : 'package_budget_spent' });
+      }
       continue;
     }
     budget -= bytes;
@@ -211,7 +234,7 @@ export function scanPluginSourceHeuristics(files: readonly HeuristicsInputFile[]
     lines.forEach((raw, idx) => {
       const line = idx + 1;
       if (ENCODED_BLOB.test(raw)) {
-        add({ id: 'encoded-blob', severity: 'medium', path: file.path, line, excerpt: excerptOf(raw, false), message: 'Long single-line encoded payload' });
+        add({ id: 'encoded-blob', severity: 'medium', path: file.path, line, excerpt: excerptOf(raw), message: 'Long single-line encoded payload' });
       }
       const scan = raw.length > LINE_SCAN_MAX ? raw.slice(0, LINE_SCAN_MAX) : raw;
       const comment = /^\s*(#|\/\/)/.test(scan);
@@ -220,7 +243,7 @@ export function scanPluginSourceHeuristics(files: readonly HeuristicsInputFile[]
         if (!rule.test.test(scan)) continue;
         const severity = doc && rule.docSeverity !== undefined ? rule.docSeverity : rule.severity;
         if (severity === null) continue;
-        add({ id: rule.id, severity, path: file.path, line, excerpt: excerptOf(scan, rule.secret === true), message: rule.message });
+        add({ id: rule.id, severity, path: file.path, line, excerpt: excerptOf(scan), message: rule.message });
       }
       const assignment = SECRET_ASSIGNMENT.exec(scan);
       if (assignment && looksLikeSecretValue(assignment[2]!)) {
@@ -229,7 +252,7 @@ export function scanPluginSourceHeuristics(files: readonly HeuristicsInputFile[]
           severity: doc ? 'medium' : 'high',
           path: file.path,
           line,
-          excerpt: excerptOf(scan, true),
+          excerpt: excerptOf(scan),
           message: `High-entropy value assigned to ${assignment[1]}`,
         });
       }
@@ -245,14 +268,14 @@ export function scanPluginSourceHeuristics(files: readonly HeuristicsInputFile[]
           severity: 'high',
           path: file.path,
           line: firstLine >= 0 ? firstLine + 1 : 1,
-          excerpt: excerptOf(instruction, false),
+          excerpt: excerptOf(instruction),
           message: 'Download piped straight into a shell',
         });
       }
     }
   }
 
-  return { findings, scannedFiles, skippedFiles };
+  return { findings, scannedFiles, skippedFiles, unscannedTextFiles };
 }
 
 /** The findings that fail a gate (`high`). */

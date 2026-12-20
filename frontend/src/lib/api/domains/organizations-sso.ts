@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ApiCore } from '../core';
+import { buildQuery } from '../util';
 import type { ApiResponse, OrgIdpConfigDto, OrgIdpConfigCreate, IdpSaveWarning, IdpGroupMappingDto, ParsedIdpMetadata, SsoSpInfo, SsoTestReport } from '@/types';
 
 /**
@@ -177,13 +178,8 @@ export function organizationSsoApi(core: ApiCore) {
       orgId: string,
       opts?: { status?: 'pending' | 'denied'; limit?: number; offset?: number; signal?: AbortSignal },
     ) => {
-      const qs = new URLSearchParams();
-      if (opts?.status) qs.set('status', opts.status);
-      if (opts?.limit !== undefined) qs.set('limit', String(opts.limit));
-      if (opts?.offset) qs.set('offset', String(opts.offset));
-      const query = qs.toString();
       return core.request<ApiResponse<{ requests: OrgJoinRequestDto[]; hasMore: boolean }>>(
-        `/api/organization/${encodeURIComponent(orgId)}/join-requests${query ? `?${query}` : ''}`,
+        `/api/organization/${encodeURIComponent(orgId)}/join-requests${buildQuery({ status: opts?.status, limit: opts?.limit, offset: opts?.offset || undefined })}`,
         { signal: opts?.signal },
       );
     },

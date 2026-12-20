@@ -204,6 +204,25 @@ describe('POST /attachments (upload)', () => {
     expect(mockPutAttachment).not.toHaveBeenCalled();
   });
 
+  it('keeps a non-ASCII filename intact through the real multipart parser', async () => {
+    // Browsers send the filename as UTF-8 bytes; multer decodes part headers as
+    // latin1 unless told otherwise, which stored `résumé.pdf` as mojibake.
+    const boundary = 'b1';
+    const raw = Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="résumé.pdf"\r\n`
+      + `Content-Type: application/pdf\r\n\r\nhi\r\n--${boundary}--\r\n`, 'utf8');
+    const req: any = Readable.from([raw]);
+    req.headers = { 'content-type': `multipart/form-data; boundary=${boundary}`, 'content-length': String(raw.length) };
+    const stack = router.stack.find((l: any) => l.route?.path === '/attachments').route.stack;
+    const parser = stack.find((l: any) => l.handle.name === 'multerMiddleware').handle;
+    await new Promise<void>((resolve, reject) => parser(req, mockRes(), (err?: unknown) => (err ? reject(err) : resolve())));
+
+    mockPutAttachment.mockResolvedValue(undefined);
+    mockCreatePending.mockResolvedValue({ id: 'att-1', filename: 'x', contentType: 'application/pdf', sizeBytes: 2 });
+    await handler(req, mockRes());
+    expect(mockCreatePending).toHaveBeenCalledWith(expect.objectContaining({ filename: 'résumé.pdf' }));
+  });
+
   it('reclaims the blob if the metadata insert fails', async () => {
     mockPutAttachment.mockResolvedValue(undefined);
     mockCreatePending.mockRejectedValue(new Error('db down'));

@@ -34,7 +34,6 @@ import {
   getParam,
   isFailOnlyCategory,
   isHumanPrincipal,
-  PluginFilterSchema,
   recordAudit,
   requireAssurance,
   requirePermission,
@@ -57,6 +56,7 @@ import type { PipelineStepExemption } from '@pipeline-builder/pipeline-data';
 import { Router, type RequestHandler } from 'express';
 import { findOwnPipeline } from '../helpers/own-pipeline.js';
 import { resolveContractPlugin, type ResolvedContractPlugin } from '../helpers/plugin-contract-check.js';
+import { parseStepPluginFilter } from '../helpers/step-plugin-filter.js';
 import { DAY_MS } from '../helpers/time.js';
 import {
   activeStepExemptions, approvalContext, notifyDecided, notifyRequested, notifyRevoked, recheckSoleMemberApprovals, stepExemptionMetrics,
@@ -82,8 +82,8 @@ async function resolveSecurityStep(
 ): Promise<{ plugin: ResolvedContractPlugin } | { problem: string }> {
   const step = collectPluginSteps(pipeline.props).find((s) => s.path !== 'synth' && s.label === stepKey);
   if (!step) return { problem: `This pipeline has no step "${stepKey}".` };
-  const filter = PluginFilterSchema.safeParse(pluginLookupFilter(step));
-  const resolution = filter.success ? await resolveContractPlugin(filter.data as never, orgId, parentOrgId) : null;
+  const filter = parseStepPluginFilter(pluginLookupFilter(step));
+  const resolution = filter ? await resolveContractPlugin(filter, orgId, parentOrgId) : null;
   const plugin = resolution && 'plugin' in resolution ? resolution.plugin : null;
   if (!plugin || !isFailOnlyCategory(plugin.category)) {
     return { problem: `Step "${stepKey}" is not a security scan step, so it can't be exempted: only a security step always stops the pipeline.` };

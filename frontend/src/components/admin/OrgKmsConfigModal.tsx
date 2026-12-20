@@ -105,6 +105,15 @@ export function OrgKmsConfigModal({ org, onClose, onSaved }: Props) {
     onClose();
   };
 
+  const saved = (res: Awaited<ReturnType<typeof api.putOrgKmsConfig>>) => {
+    setWritten({ configured: true, keyId: res.data?.keyId });
+    setKeyId('');
+    setCiphertextBase64('');
+    finishChange(res.data);
+  };
+  // Each of the three changes below: a token that raced its expiry is refused
+  // again and the global dialog replays the request, so `onStepUpResumed`
+  // finishes here exactly as a direct answer does.
   const saveM = useMutation({
     fn: async (stepUpToken: string) => {
       startChange();
@@ -113,12 +122,8 @@ export function OrgKmsConfigModal({ org, onClose, onSaved }: Props) {
       return res;
     },
     scopeKey: org.id,
-    onSuccess: (res) => {
-      setWritten({ configured: true, keyId: res.data?.keyId });
-      setKeyId('');
-      setCiphertextBase64('');
-      finishChange(res.data);
-    },
+    onSuccess: saved,
+    onStepUpResumed: (replay) => saved(replay as Parameters<typeof saved>[0]),
     onError: failChange,
   });
 
@@ -139,6 +144,10 @@ export function OrgKmsConfigModal({ org, onClose, onSaved }: Props) {
     onError: showError,
   });
 
+  const cleared = (res: Awaited<ReturnType<typeof api.deleteOrgKmsConfig>>) => {
+    setWritten({ configured: false });
+    finishChange(res.data);
+  };
   const clearM = useMutation({
     fn: async (stepUpToken: string) => {
       startChange();
@@ -147,13 +156,18 @@ export function OrgKmsConfigModal({ org, onClose, onSaved }: Props) {
       return res;
     },
     scopeKey: org.id,
-    onSuccess: (res) => {
-      setWritten({ configured: false });
-      finishChange(res.data);
-    },
+    onSuccess: cleared,
+    onStepUpResumed: (replay) => cleared(replay as Parameters<typeof cleared>[0]),
     onError: failChange,
   });
 
+  const rewrapped = ({ data }: Awaited<ReturnType<typeof api.retryRunnerKeyReencrypt>>) => {
+    setRetryNotice(data
+      ? `Re-wrapped ${data.runnerKeysReencrypted} of ${data.runnerKeysScanned} runner signing keys. KMS changes are allowed again.`
+      : 'Runner signing keys re-wrapped. KMS changes are allowed again.');
+    void reloadBinding();
+    onSaved?.();
+  };
   /** Retry the pending runner-key re-wrap. A 409 means nothing was pending (a
    *  retry elsewhere finished it); a 500 means the cause is still there and the
    *  record is kept. Either way the binding is re-read for the pending flag. */
@@ -162,16 +176,11 @@ export function OrgKmsConfigModal({ org, onClose, onSaved }: Props) {
       startChange();
       const res = await api.retryRunnerKeyReencrypt(org.id, stepUpToken);
       if (!res.success) throw new Error(res.message || 'Runner-key re-wrap failed');
-      return res.data;
+      return res;
     },
     scopeKey: org.id,
-    onSuccess: (data) => {
-      setRetryNotice(data
-        ? `Re-wrapped ${data.runnerKeysReencrypted} of ${data.runnerKeysScanned} runner signing keys. KMS changes are allowed again.`
-        : 'Runner signing keys re-wrapped. KMS changes are allowed again.');
-      void reloadBinding();
-      onSaved?.();
-    },
+    onSuccess: rewrapped,
+    onStepUpResumed: (replay) => rewrapped(replay as Parameters<typeof rewrapped>[0]),
     onError: (err, message) => {
       if (err instanceof ApiError && err.statusCode === 409) {
         setRetryNotice('Nothing to retry: no runner-key re-wrap is pending for this organization.');

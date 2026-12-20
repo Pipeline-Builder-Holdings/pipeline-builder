@@ -297,6 +297,7 @@ export function PublisherListingsPanel({ canPublish, canManage }: Props) {
               </FormField>
             </>
           )}
+          detailsDirty={!!targetHandle.trim()}
           reasonLabel="Reason (optional)"
           stepUp={false}
           confirmLabel="Submit request"

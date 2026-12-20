@@ -23,7 +23,7 @@ import { actorId, audited, recordAudit, requirePermission, sendError, sendSucces
 import { withRoute } from '@pipeline-builder/api-server';
 import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
-import { pruneVersion, reclaimPlan } from '../services/storage-reclaim.js';
+import { pruneVersion, reclaimPlan, type PruneRefusal } from '../services/storage-reclaim.js';
 
 const pruneSchema = z.object({
   repo: z.string().min(1).max(255),
@@ -35,7 +35,7 @@ const pruneSchema = z.object({
  * used to be VALIDATION_ERROR for all four), so a client can tell "a pipeline
  * still uses it" from "try again later" without parsing the message.
  */
-const REFUSAL: Record<string, { status: number; code: ErrorCode; message: string }> = {
+const REFUSAL: Record<PruneRefusal, { status: number; code: ErrorCode; message: string }> = {
   in_use: {
     status: 409,
     code: ErrorCode.PLUGIN_VERSION_IN_USE,
@@ -71,7 +71,7 @@ export function createStorageRoutes(): Router {
   router.get('/storage', requirePermission('plugins:read') as RequestHandler, withRoute(async ({ res, ctx, orgId }) => {
     const plan = await reclaimPlan(orgId);
     if (!plan) {
-      return sendError(res, 503, REFUSAL.registry_unavailable!.message, REFUSAL.registry_unavailable!.code);
+      return sendError(res, 503, REFUSAL.registry_unavailable.message, REFUSAL.registry_unavailable.code);
     }
     ctx.log('COMPLETED', 'Read storage reclaim plan', {
       orgId, bytes: plan.bytes, candidates: plan.candidates.length, incomplete: plan.incomplete,
@@ -109,7 +109,7 @@ export function createStorageRoutes(): Router {
       const { repo, tag } = parsed.data;
       const outcome = await pruneVersion(orgId, repo, tag, userId);
       if (!outcome.pruned) {
-        const refusal = REFUSAL[outcome.reason ?? 'unknown_version'] ?? REFUSAL.unknown_version!;
+        const refusal = REFUSAL[outcome.reason ?? 'unknown_version'];
         // The refusal is audited as a failed prune, naming the reason: "why
         // can't I free this space?" is exactly what gets asked afterwards.
         recordAudit({

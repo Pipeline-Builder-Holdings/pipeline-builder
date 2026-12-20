@@ -146,6 +146,21 @@ describe('useFavorites', () => {
     expect(updatePreferences).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['rejected', () => Promise.reject(new Error('offline'))],
+    ['refused', () => Promise.resolve({ success: false, message: 'down' })],
+  ])('retries a %s load at the next use instead of keeping the empty list for the page', async (_how, fail) => {
+    getPreferences.mockImplementationOnce(fail);
+    const first = renderHook(() => useFavorites('alice', 'org-a'));
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(first.result.current.favorites.size).toBe(0);
+    first.unmount();
+
+    getPreferences.mockResolvedValue(serverPrefs(['plugin-9']));
+    const second = renderHook(() => useFavorites('alice', 'org-a'));
+    await waitFor(() => expect(second.result.current.favorites.has('plugin-9')).toBe(true));
+  });
+
   it('shares one server read per (user, org) with notification prefs', async () => {
     renderHook(() => {
       useFavorites('alice', 'org-a');

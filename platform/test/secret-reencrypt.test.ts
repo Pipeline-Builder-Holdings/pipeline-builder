@@ -55,6 +55,7 @@ jest.unstable_mockModule('../src/models/index.js', () => ({
 }));
 
 jest.unstable_mockModule('../src/models/saml-sp-key.js', () => ({
+  SAML_SP_SECRET_CONTEXT: 'saml-sp-keys',
   __esModule: true,
   default: {
     find: (...a: unknown[]) => mockSamlFind(...a),

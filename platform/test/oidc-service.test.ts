@@ -375,6 +375,28 @@ describe('PKCE', () => {
   });
 });
 
+describe('an IdP that answers 200 with a body that is not the document', () => {
+  const notJson = () => ({ ...okJson(null), json: () => { throw new SyntaxError('Unexpected token <'); } });
+
+  it.each([['an HTML page', notJson], ['null', () => okJson(null)]])('discovery returning %s is OIDC_DISCOVERY_FAILED', async (_what, body) => {
+    mockSafeFetch.mockImplementation(async () => body());
+    await expect(buildAuthorizeUrl(cfg, 's', 'n')).rejects.toThrow('OIDC_DISCOVERY_FAILED');
+    expect(mockIncCounter).toHaveBeenCalledWith('platform_oidc_discovery_failed_total', { stage: 'discovery', reason: 'invalid' });
+  });
+
+  it.each([['an HTML page', notJson], ['null', () => okJson(null)]])('JWKS returning %s is OIDC_DISCOVERY_FAILED', async (_what, body) => {
+    const served = stubFetch(signIdToken(goodPem));
+    mockSafeFetch.mockImplementation(async (url) => (url === DISCOVERY.jwks_uri ? body() : served(url)));
+    await expect(exchange(cfg, 'c', 'nonce-1')).rejects.toThrow('OIDC_DISCOVERY_FAILED');
+  });
+
+  it('a token endpoint returning null is a failed exchange', async () => {
+    const served = stubFetch();
+    mockSafeFetch.mockImplementation(async (url) => (url === DISCOVERY.token_endpoint ? okJson(null) : served(url)));
+    await expect(exchange(cfg, 'c', 'nonce-1')).rejects.toThrow('OIDC_TOKEN_EXCHANGE_FAILED');
+  });
+});
+
 describe('platform_oidc_discovery_failed_total{stage,reason}', () => {
   const failed = (stage: string, reason: string) =>
     expect(mockIncCounter).toHaveBeenCalledWith('platform_oidc_discovery_failed_total', { stage, reason });

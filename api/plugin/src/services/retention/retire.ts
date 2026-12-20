@@ -257,7 +257,6 @@ async function actOn(
     logger.warn('Plugin refused by the retention pass: its declared-resolution refresh did not finish', { plugin: plan.name, reason: plan.decision.refusedReason });
   }
   for (const d of plan.decision.decisions) {
-    const target = { name: plan.name, d };
     try {
       if (d.state === 'reverse') {
         await reverse(plan, d);
@@ -299,7 +298,7 @@ async function actOn(
       const stage = d.state === 'reverse' ? 'reverse' : d.state;
       incCounter(FAILED_COUNTER, { stage });
       actions.set(d.pluginId, { action: 'failed', error: errorMessage(err) });
-      logger.warn('Retention stage failed', { plugin: target.name, version: d.version, stage, error: errorMessage(err) });
+      logger.warn('Retention stage failed', { plugin: plan.name, version: d.version, stage, error: errorMessage(err) });
     }
   }
   return budget;

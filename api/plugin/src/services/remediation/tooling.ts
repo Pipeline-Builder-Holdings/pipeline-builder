@@ -214,6 +214,7 @@ export function liveRemediationPorts(): RemediationPorts {
       return { user: cfg.User ?? '', entrypoint: cfg.Entrypoint ?? null, cmd: cfg.Cmd ?? null, workingDir: cfg.WorkingDir ?? '' };
     },
     layerIds: (imageRef) => firstOk(resolvable(imageRef), async (r) => (await imageConfigOf(r, SYSTEM_ORG_ID)).rootfs?.diff_ids ?? []),
+    imageUser: (imageRef) => firstOk(resolvable(imageRef), async (r) => (await imageConfigOf(r, SYSTEM_ORG_ID)).config?.User ?? ''),
     smokeTest,
     resolveDigest: (imageWithTag) => firstOk(resolvable(imageWithTag), async (r) => (await crane(['digest', '--platform', PUBLISH_PLATFORM, r], SYSTEM_ORG_ID)).trim())
       .catch((err) => { logger.debug('Base digest not resolvable', { error: errorMessage(err) }); return null; }),

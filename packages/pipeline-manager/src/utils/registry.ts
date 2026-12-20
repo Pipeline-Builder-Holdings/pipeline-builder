@@ -24,8 +24,8 @@ import { printInfo } from './output-utils.js';
  *      `pipeline-manager pipeline register` drains them.
  *
  *   2. User explicitly invokes `pipeline-manager pipeline register --id <pipelineId>`
- *      after a successful deploy that didn't register. Same path: rebuilds
- *      the ARN from STS, POSTs to the platform.
+ *      after a successful deploy that didn't register. Same path: POSTs the
+ *      registration to the platform.
  *
  * Pending intents store ONLY the registration payload — never tokens or URLs.
  * Auth is supplied by whichever command drains the intent (deploy or register),

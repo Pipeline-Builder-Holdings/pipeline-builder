@@ -337,9 +337,11 @@ export default function ScanDetail({ scanId, onBack, readOnly = false, sessionRe
         <Modal
           title="Request exemption"
           onClose={() => setExemptTarget(null)}
-          footer={
+          dirty={!!exemptForm.reason.trim() || !!exemptForm.expiresAt || exemptForm.ruleId !== exemptTarget.rules[0]?.ruleId}
+          busy={exemptSubmitting}
+          footer={(requestClose) => (
             <div className="flex justify-end gap-2">
-              <Button variant="secondary" size="sm" onClick={() => setExemptTarget(null)}>Cancel</Button>
+              <Button variant="secondary" size="sm" onClick={requestClose} disabled={exemptSubmitting}>Cancel</Button>
               <Button
                 variant="primary"
                 size="sm"
@@ -349,7 +351,7 @@ export default function ScanDetail({ scanId, onBack, readOnly = false, sessionRe
                 {exemptSubmitting ? 'Submitting...' : 'Submit Request'}
               </Button>
             </div>
-          }
+          )}
         >
           <div className="space-y-3">
             <div className="grid grid-cols-2 gap-3">
@@ -369,6 +371,7 @@ export default function ScanDetail({ scanId, onBack, readOnly = false, sessionRe
             <div>
               <label className="block text-xs font-medium text-fg-muted mb-1" htmlFor={`${uid}-rule`}>Rule *</label>
               <Select id={`${uid}-rule`}
+                disabled={exemptSubmitting}
                 value={exemptForm.ruleId}
                 onChange={e => setExemptForm(f => ({ ...f, ruleId: e.target.value }))}
               >
@@ -380,6 +383,7 @@ export default function ScanDetail({ scanId, onBack, readOnly = false, sessionRe
             <div>
               <label className="block text-xs font-medium text-fg-muted mb-1" htmlFor={`${uid}-reason`}>Reason *</label>
               <Textarea id={`${uid}-reason`}
+                disabled={exemptSubmitting}
                 value={exemptForm.reason}
                 onChange={e => setExemptForm(f => ({ ...f, reason: e.target.value }))}
                 rows={3}
@@ -390,6 +394,7 @@ export default function ScanDetail({ scanId, onBack, readOnly = false, sessionRe
               <label className="block text-xs font-medium text-fg-muted mb-1" htmlFor={`${uid}-expires-optional`}>Expires (optional)</label>
               <Input id={`${uid}-expires-optional`}
                 type="date"
+                disabled={exemptSubmitting}
                 value={exemptForm.expiresAt}
                 onChange={e => setExemptForm(f => ({ ...f, expiresAt: e.target.value }))}
               />
@@ -401,7 +406,8 @@ export default function ScanDetail({ scanId, onBack, readOnly = false, sessionRe
       {confirmCancel && (
         <Modal
           title="Cancel scan"
-          onClose={() => !cancelling && setConfirmCancel(false)}
+          onClose={() => setConfirmCancel(false)}
+          busy={cancelling}
           maxWidth="max-w-md"
           footer={
             <div className="flex justify-end gap-2">

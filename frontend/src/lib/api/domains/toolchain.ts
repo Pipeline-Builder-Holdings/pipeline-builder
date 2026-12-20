@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ApiCore } from '../core';
+import { buildQuery } from '../util';
 import type { ApiResponse } from '@/types';
 import type {
   ToolchainAdoptionView, ToolchainAffectedView, ToolchainCanaryView, ToolchainCleanupCandidate,
@@ -11,7 +12,6 @@ import type {
 } from '@/types/toolchain';
 
 /** `?n=&m=&t=`: the canary-gate thresholds the console is evaluating with (omitted = the server's defaults). */
-const thresholdQuery = (t?: ToolchainGateThresholds) => (t ? `?n=${t.n}&m=${t.m}&t=${t.t}` : '');
 
 /**
  * The managed pipeline toolchain, from the caller's own org (plugin service;
@@ -67,7 +67,7 @@ export function toolchainApi(core: ApiCore) {
 
     /** The release's canary members and its canary gate, judged with `thresholds` when given. */
     getToolchainCanary: async (releaseVersion: string, opts?: { signal?: AbortSignal; thresholds?: ToolchainGateThresholds }) =>
-      core.request<ApiResponse<ToolchainCanaryView>>(`/api/plugins/toolchain/releases/${encodeURIComponent(releaseVersion)}/canary${thresholdQuery(opts?.thresholds)}`, { signal: opts?.signal }),
+      core.request<ApiResponse<ToolchainCanaryView>>(`/api/plugins/toolchain/releases/${encodeURIComponent(releaseVersion)}/canary${buildQuery({ ...opts?.thresholds })}`, { signal: opts?.signal }),
 
     /**
      * Replace the release's canary membership with `orgIds`, made from the set
@@ -83,7 +83,7 @@ export function toolchainApi(core: ApiCore) {
 
     /** What "Set as platform default" would do: the promotion guards and the blast radius. */
     getToolchainDefaultPreview: async (releaseVersion: string, opts?: { signal?: AbortSignal; thresholds?: ToolchainGateThresholds }) =>
-      core.request<ApiResponse<ToolchainDefaultPreview>>(`/api/plugins/toolchain/releases/${encodeURIComponent(releaseVersion)}/default-preview${thresholdQuery(opts?.thresholds)}`, { signal: opts?.signal }),
+      core.request<ApiResponse<ToolchainDefaultPreview>>(`/api/plugins/toolchain/releases/${encodeURIComponent(releaseVersion)}/default-preview${buildQuery({ ...opts?.thresholds })}`, { signal: opts?.signal }),
 
     /** Promote a release. Refusals: 409 `TOOLCHAIN_DEFAULT_CHANGED`, 4xx `TOOLCHAIN_GUARD_*` (details carry the gate). */
     setToolchainPlatformDefault: async (releaseVersion: string, body: ToolchainSetDefaultBody, stepUpToken?: string) =>

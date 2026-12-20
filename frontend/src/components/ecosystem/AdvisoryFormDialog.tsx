@@ -13,6 +13,7 @@ import { Textarea } from '@/components/ui/Textarea';
 import { ADVISORY_SEVERITIES } from '@pipeline-builder/api-core/wire-vocabulary';
 import { ADVISORY_SEVERITY_META, ADVISORY_SUMMARY_MAX, advisoryRangeProblem, isSemverVersion, parseCveIds, vulnIdsProblem } from '@/lib/advisories';
 import { useMutation } from '@/hooks/useMutation';
+import { useIsDirty } from '@/hooks/useIsDirty';
 import type { AdvisoryInput, AdvisorySeverity, AdvisoryView } from '@/types/ecosystem';
 
 export interface AdvisoryFormValue {
@@ -62,6 +63,8 @@ export function AdvisoryFormDialog({
   const [detailsMd, setDetailsMd] = useState((d && 'detailsMd' in d ? d.detailsMd : initial?.detailsMd) ?? '');
   const [cves, setCves] = useState((d && 'cveIds' in d ? d.cveIds?.join(', ') : initial?.cveIds.join(', ')) ?? '');
   const [fixedVersion, setFixedVersion] = useState((d && 'fixedVersion' in d ? d.fixedVersion : initial?.fixedVersion) ?? '');
+  // A form sent back by a refusal holds typed work from the start.
+  const dirty = useIsDirty({ listingId, affectedRange, severity, summary, detailsMd, cves, fixedVersion }) || !!draft;
   // The refusal that sent the person back here, until they act on the form.
   const [priorError, setPriorError] = useState<string | null>(initialError);
   const save = useMutation({
@@ -102,11 +105,13 @@ export function AdvisoryFormDialog({
   return (
     <Modal
       title={title}
-      onClose={() => { if (!busy) onClose(); }}
+      onClose={onClose}
+      dirty={dirty}
+      busy={busy}
       maxWidth="max-w-2xl"
-      footer={(
+      footer={(requestClose) => (
         <ModalFooter
-          onCancel={onClose}
+          onCancel={requestClose}
           onConfirm={() => void submit()}
           confirmLabel={confirmLabel}
           loading={busy}

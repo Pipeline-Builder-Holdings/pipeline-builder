@@ -5,6 +5,26 @@ import { LinkButton } from '@/components/ui/LinkButton';
 import { ShieldOff } from 'lucide-react';
 import type { AccessDenial } from '@/hooks/useAuthGuard';
 
+const ASK_AN_ADMIN = 'Ask an owner or admin of your organization to grant it, then reload this page.';
+
+/** What each refusal says is missing, and what to do about it. A `permission` refusal names the permission id itself. */
+const DENIALS: Record<AccessDenial['kind'], { requirement: string | null; remedy: string }> = {
+  systemAdmin: {
+    requirement: 'system administrator access',
+    remedy: 'This is a Pipeline Builder operator surface. If you need it, ask an operator — an org role can\'t grant it.',
+  },
+  systemOrg: {
+    requirement: 'the system organization: it is only available there',
+    remedy: 'Only available in the system organization. If you are an operator, switch to it with the organization switcher.',
+  },
+  admin: { requirement: 'organization admin or owner access', remedy: ASK_AN_ADMIN },
+  permission: { requirement: null, remedy: ASK_AN_ADMIN },
+  billingDisabled: {
+    requirement: 'the billing service, which is not enabled in this deployment',
+    remedy: 'An operator turns billing on for the whole deployment; no role or plan changes this.',
+  },
+};
+
 /**
  * The single "you don't have access to this page" state.
  *
@@ -23,21 +43,7 @@ import type { AccessDenial } from '@/hooks/useAuthGuard';
  * invites the "click around until something loads" loop this exists to end.
  */
 export function AccessDenied({ denial }: { denial: AccessDenial }) {
-  const requirement = {
-    systemAdmin: 'system administrator access',
-    systemOrg: 'the system organization: it is only available there',
-    admin: 'organization admin or owner access',
-    permission: '',
-    billingDisabled: 'the billing service, which is not enabled in this deployment',
-  }[denial.kind];
-
-  const remedy = {
-    systemAdmin: 'This is a Pipeline Builder operator surface. If you need it, ask an operator — an org role can\'t grant it.',
-    systemOrg: 'Only available in the system organization. If you are an operator, switch to it with the organization switcher.',
-    admin: 'Ask an owner or admin of your organization to grant it, then reload this page.',
-    permission: 'Ask an owner or admin of your organization to grant it, then reload this page.',
-    billingDisabled: 'An operator turns billing on for the whole deployment; no role or plan changes this.',
-  }[denial.kind];
+  const { requirement, remedy } = DENIALS[denial.kind];
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-canvas px-4">

@@ -15,58 +15,24 @@
  * secret crosses this call; failures carry table, row id, column and a reason.
  */
 
-import {
-  PLUGIN_INTERNAL,
-  SYSTEM_ORG_ID,
-  callInternal,
-  createSafeClient,
-  errorMessage,
-  getServiceAuthHeader,
-} from '@pipeline-builder/api-core';
+import { callInternal, PLUGIN_INTERNAL } from '@pipeline-builder/api-core';
+import { runRemoteReencrypt, type RemoteReencryptResult } from './remote-reencrypt.js';
 import { config } from '../config/index.js';
 
-const REENCRYPT = PLUGIN_INTERNAL.reencryptSecrets;
-
-export interface PluginSecretReencryptCounts {
-  scanned: number;
-  reencrypted: number;
-  failures: Array<{ table: string; rowId: string; column: string; error: string }>;
-}
-
-/** `ok: false` = the job did not run or some values stayed unreadable; `error` says which. */
-export type PluginSecretReencryptResult =
-  | { ok: true; counts: PluginSecretReencryptCounts }
-  | { ok: false; error: string; counts?: PluginSecretReencryptCounts };
+export type PluginSecretReencryptResult = RemoteReencryptResult<{ table: string; rowId: string; column: string; error: string }>;
 
 /** Ask the plugin service to re-encrypt every secret it stores. */
-export async function reencryptPluginSecrets(): Promise<PluginSecretReencryptResult> {
-  try {
-    const client = createSafeClient({
+export function reencryptPluginSecrets(): Promise<PluginSecretReencryptResult> {
+  return runRemoteReencrypt({
+    service: 'plugin',
+    subject: 'Plugin secret',
+    unit: 'value',
+    endpoint: () => ({
       host: config.plugin.serviceHost,
       port: config.plugin.servicePort,
       timeout: config.plugin.secretReencryptTimeoutMs,
-    });
-    const result = await callInternal(client, REENCRYPT, {
-      body: {},
-      options: { headers: { Authorization: getServiceAuthHeader({ serviceName: 'platform', orgId: SYSTEM_ORG_ID, role: 'owner' }) } },
-    });
-    if (!result.ok) {
-      const why = result.reason === 'unreachable' ? 'plugin service unreachable'
-        : result.reason === 'status' ? `plugin service responded HTTP ${result.status}`
-          : `unreadable plugin response (${result.error})`;
-      return { ok: false, error: `Plugin secret re-encryption failed: ${why}` };
-    }
-    const counts = result.data;
-    if (counts.failures.length > 0) {
-      return {
-        ok: false,
-        counts,
-        error: `Plugin secret re-encryption left ${counts.failures.length} value(s) unreadable: `
-          + counts.failures.map((f) => `${f.table}/${f.rowId}/${f.column}`).join(', '),
-      };
-    }
-    return { ok: true, counts };
-  } catch (err) {
-    return { ok: false, error: `Plugin secret re-encryption failed: ${errorMessage(err)}` };
-  }
+    }),
+    call: (client, options) => callInternal(client, PLUGIN_INTERNAL.reencryptSecrets, { body: {}, options }),
+    rowName: (f) => `${f.table}/${f.rowId}/${f.column}`,
+  });
 }

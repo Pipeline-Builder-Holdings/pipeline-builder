@@ -15,7 +15,6 @@ export const StepExemptionRequestSchema = z.object({
     .max(STEP_EXEMPTION_REASON_MAX, `reason must be at most ${STEP_EXEMPTION_REASON_MAX} characters`),
   days: z.number().int().min(1).max(STEP_EXEMPTION_MAX_DAYS, `days must be at most ${STEP_EXEMPTION_MAX_DAYS}`),
 }).strict();
-export type StepExemptionRequest = z.infer<typeof StepExemptionRequestSchema>;
 
 /** Approve or reject a pending request. */
 export const StepExemptionReviewSchema = z.object({

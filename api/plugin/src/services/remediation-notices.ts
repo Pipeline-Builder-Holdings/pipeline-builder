@@ -339,7 +339,6 @@ async function sendFixPublished(n: FixPublishedNotice, claims: Claims): Promise<
   await sendWebhook(prefs, {
     ...webhookBase(n, prefs, content),
     event: 'N36',
-    type: 'plugin.remediation.published',
     remediation: {
       id: n.remediationId,
       fromVersion: n.fromVersion,
@@ -370,7 +369,6 @@ async function sendRollout(n: RolloutNotice, claims: Claims): Promise<void> {
   await sendWebhook(prefs, {
     ...webhookBase(n, prefs, content),
     event: 'N37',
-    type: 'plugin.remediation.rollout',
     remediation: { id: n.remediationId, fromVersion: n.fromVersion, toVersion: n.summary.toVersion, rolloutStatus: n.summary.status },
   });
   incCounter('plugin_security_notifications_total', { event: 'N37' });
@@ -385,7 +383,6 @@ async function sendRollback(n: RollbackNotice, claims: Claims): Promise<void> {
   await sendWebhook(prefs, {
     ...webhookBase(n, prefs, content),
     event: 'N38',
-    type: 'pipeline.remediation.rolled_back',
     pipeline: { id: n.pipelineId, name: n.pipelineName ?? null },
     remediation: { id: n.remediationId, fromVersion: n.fromVersion, toVersion: n.toVersion ?? null, stage: n.kind },
   });
@@ -401,7 +398,6 @@ async function sendOwnerRequest(n: OwnerRequestNotice, claims: Claims): Promise<
   await sendWebhook(prefs, {
     ...webhookBase(n, prefs, content),
     event: 'N39',
-    type: 'plugin.remediation.owner_request',
     remediation: {
       id: n.remediationId,
       fromVersion: n.fromVersion,

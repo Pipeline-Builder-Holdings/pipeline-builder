@@ -117,6 +117,11 @@ function resolveSubnetSelection(
   // DEFAULT type applies only when no group is named. An explicit subnetType
   // alongside a group is still passed through, and CDK reports the conflict.
   const subnetType = options.subnetType ?? (options.subnetGroupName ? undefined : DEFAULT_SUBNET_TYPE);
+  // The type arrives as pipeline JSON or metadata: an unknown one used to select
+  // CDK's default (private) subnets without a word.
+  if (subnetType && !Object.hasOwn(SUBNET_TYPE_MAP, subnetType)) {
+    throw new Error(`Unknown subnet type "${subnetType}": use ${Object.keys(SUBNET_TYPE_MAP).join(', ')}`);
+  }
   return {
     ...(subnetType && { subnetType: SUBNET_TYPE_MAP[subnetType] }),
     ...(options.availabilityZones && { availabilityZones: options.availabilityZones }),

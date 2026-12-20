@@ -25,7 +25,7 @@ import type {
   DeployRow, OutcomeRow, MttrPairRow, IncidentRow, CoverageRow, LeadGapRow,
 } from './types.js';
 import { schema } from '../../database/drizzle-schema.js';
-import { LEAD_TIME_GAPS, type LeadTimeGap } from '../../database/schema/reporting-analytics.js';
+import { leadTimeGap, type LeadTimeGap } from '../../database/schema/reporting-analytics.js';
 import { withTenantTxRead } from '../../database/tenancy.js';
 import { drizzleRows } from '../crud-service.js';
 
@@ -63,54 +63,25 @@ export async function getDoraMetrics(
   const { pipelineId, environment } = opts;
   const pipelineClause = pipelineId ? sql`AND e.pipeline_id = ${pipelineId}` : sql``;
   const pipelineClauseR = pipelineId ? sql`AND r.pipeline_id = ${pipelineId}` : sql``;
-  // Post-deploy outcomes carry no pipeline id, only the execution that
-  // produced them, so a per-pipeline view has to scope them THROUGH the
-  // execution. Without it the outcome and MTTR scans read every pipeline in the
-  // org: another pipeline's `failed` marker counted against this one's change
-  // failure rate (ten clean deploys could drop from elite to high) and its
-  // recoveries fed this one's MTTR.
-  const outcomePipelineClause = pipelineId
-    ? sql`AND o.execution_id IN (SELECT pe.execution_id FROM ${schema.pipelineEvent} pe WHERE pe.pipeline_id = ${pipelineId})`
-    : sql``;
-  // `envClause` is the STRICT filter (coverage, and the output). The deploy and
-  // incident SCANS use the widened `scanEnvClause`/`scanIncidentEnvClause`
-  // instead, which always admit production: MTTR is production-only and
-  // documented as independent of the environment filter, but incident-sourced
-  // MTTR correlates each production incident against production DEPLOY rows.
-  // Filtering both scans to `?environment=staging` removed every production
-  // incident and every production deploy, so incident recovery silently dropped
-  // out of MTTR the moment anyone looked at a non-production environment.
-  // `shapeDora` narrows the reported environments back to the requested one.
   const envClause = environment ? sql`AND e.environment = ${environment}` : sql``;
-  const scanEnvClause = environment ? sql`AND e.environment IN (${environment}, ${HEADLINE_ENV})` : sql``;
-  const outcomeEnvClause = environment ? sql`AND o.environment = ${environment}` : sql``;
-  const scanIncidentEnvClause = environment ? sql`AND i.environment IN (${environment}, ${HEADLINE_ENV})` : sql``;
 
   // Effective incident-correlation window (per-org override or the global
-  // default). Computed here (not just in shapeDora) because the deploy scan
-  // needs it for BOTH the correlation look-back lower bound AND the cache key.
+  // default): the scans, the correlation and the cache key all depend on it.
   const effectiveWindowHours = resolveIncidentWindowHours(opts.incidentWindowHours);
-  // Correlation look-back: incidents opened just inside `from` can attribute to
-  // a deploy that completed up to `windowHours` BEFORE `from` (mirrors the
-  // LATERAL look-back in listIncidents). Widen the deploy scan's lower bound to
-  // `from − windowHours`; DF/CFR/lead still count only the in-`from`..`to`
-  // subset (flagged by `in_window`), while correlation sees the wider set.
-  const fromMs = Date.parse(from);
-  const lookbackFrom = Number.isFinite(fromMs)
-    ? new Date(fromMs - effectiveWindowHours * 3600 * 1000).toISOString()
-    : from;
-
   const { deploySql, outcomeSql, incidentSql } = doraScans({
     pred,
     from,
     to,
-    lookbackFrom,
     windowHours: effectiveWindowHours,
-    pipelineClause,
-    deployEnvClause: scanEnvClause,
-    outcomeEnvClause,
-    outcomePipelineClause,
-    incidentEnvClause: scanIncidentEnvClause,
+    pipelineId,
+    environment,
+    // MTTR is production-only and documented as independent of the environment
+    // filter, but incident-sourced MTTR correlates each production incident
+    // against production DEPLOY rows. Filtering both scans to
+    // `?environment=staging` dropped incident recovery out of MTTR the moment
+    // anyone looked at a non-production environment. `shapeDora` narrows the
+    // reported environments back to the requested one.
+    alwaysProduction: true,
   });
 
   // (3) MTTR — PRODUCTION-ONLY, independent of the env filter. Every production
@@ -141,7 +112,7 @@ export async function getDoraMetrics(
              AND e.event_type = 'STAGE' AND e.environment = ${HEADLINE_ENV}
              AND e.status = 'FAILED' AND ${notOvertaken}) AS deploy_failed
       FROM ${schema.deploymentOutcome} o
-      WHERE o.org_id ${pred} AND o.environment = ${HEADLINE_ENV} ${outcomePipelineClause}
+      WHERE o.org_id ${pred} AND o.environment = ${HEADLINE_ENV} ${outcomeInPipeline(pipelineId)}
         AND o.at >= ${from}::timestamptz AND o.at <= ${to}::timestamptz`;
 
   // (4) Coverage: registered pipelines vs those that actually deployed in-window.
@@ -191,21 +162,36 @@ export async function getDoraMetrics(
   return runReport(key, multi, exec);
 }
 
-/** What {@link doraScans} needs: the org predicate, the window, and the scoping clauses. */
+/** What {@link doraScans} needs: the org predicate, the window, and the filters. */
 interface DoraScanInput {
   pred: ReturnType<typeof orgScope>['pred'];
   from: string;
   to: string;
-  /** `from − windowHours`: deploys this far back are kept for incident correlation. */
-  lookbackFrom: string;
   windowHours: number;
-  pipelineClause: SQL;
-  deployEnvClause: SQL;
-  outcomeEnvClause: SQL;
-  outcomePipelineClause: SQL;
-  incidentEnvClause: SQL;
+  pipelineId?: string;
+  environment?: string;
+  /** Keep production deploys and incidents beside a requested environment (MTTR needs them). */
+  alwaysProduction?: boolean;
   /** When set, each deploy row also carries its time bucket (the trend). */
   bucket?: { interval: string; tz: string; weekStart: WeekStart };
+}
+
+/** `iso` moved by `hours`; an unparseable instant is returned unchanged. */
+function shiftHours(iso: string, hours: number): string {
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? new Date(ms + hours * 3600 * 1000).toISOString() : iso;
+}
+
+/**
+ * Scope `deployment_outcomes o` to one pipeline. An outcome carries no pipeline
+ * id, only the execution that produced it, so it is scoped THROUGH the execution:
+ * without it another pipeline's `failed` marker counted against this one's
+ * change failure rate and its recoveries fed this one's MTTR.
+ */
+function outcomeInPipeline(pipelineId: string | undefined): SQL {
+  return pipelineId
+    ? sql`AND o.execution_id IN (SELECT pe.execution_id FROM ${schema.pipelineEvent} pe WHERE pe.pipeline_id = ${pipelineId})`
+    : sql``;
 }
 
 /**
@@ -224,8 +210,14 @@ interface DoraScanInput {
  * enrichment rides the PIPELINE/source event where environment IS NULL, never
  * the deploy STAGE row), joined by execution_id. `in_window` marks whether the
  * deploy completed inside [from,to] (vs. a look-back-only row kept solely for
- * incident correlation). execution_id is projected so post-deploy failures
- * (manual outcomes + correlated incidents) can dedup against their deploy.
+ * incident correlation: an incident opened just inside `from` can follow a deploy
+ * completed up to `windowHours` before it). execution_id is projected so
+ * post-deploy failures (manual outcomes + correlated incidents) can dedup against
+ * their deploy. A `pipelineId` MARKS the rows (`in_scope`) rather than filtering
+ * them: an incident belongs to the deploy it followed, whichever pipeline that
+ * was, and with the other pipelines' deploys missing it would be pinned on an
+ * earlier deploy of this one. `org_id` keeps a rollup from attributing one org's
+ * incident to another org's deploy.
  *
  * (2) Manual `failed` outcome markers, ANCHORED TO THEIR DEPLOY: an outcome
  * counts in the window its deploy completed in, whenever the marker was
@@ -240,9 +232,14 @@ interface DoraScanInput {
  * incidents actually opened in the window.
  */
 function doraScans(input: DoraScanInput): { deploySql: SQL; outcomeSql: SQL; incidentSql: SQL } {
-  const { pred, from, to, lookbackFrom, windowHours, pipelineClause, deployEnvClause, bucket } = input;
-  const toMs = Date.parse(to);
-  const incidentTo = Number.isFinite(toMs) ? new Date(toMs + windowHours * 3600 * 1000).toISOString() : to;
+  const { pred, from, to, windowHours, pipelineId, environment, alwaysProduction, bucket } = input;
+  const lookbackFrom = shiftHours(from, -windowHours);
+  const incidentTo = shiftHours(to, windowHours);
+  const scanEnv = (column: SQL): SQL => {
+    if (!environment) return sql``;
+    return alwaysProduction ? sql`AND ${column} IN (${environment}, ${HEADLINE_ENV})` : sql`AND ${column} = ${environment}`;
+  };
+  const inScope = pipelineId ? sql`bool_or(e.pipeline_id = ${pipelineId})` : sql`true`;
   const periodCol = bucket
     ? sql`, ${periodBucket(bucket.interval, sql`ds.completed_at`, bucket.tz, bucket.weekStart)}::text AS period`
     : sql``;
@@ -252,13 +249,15 @@ function doraScans(input: DoraScanInput): { deploySql: SQL; outcomeSql: SQL; inc
         SELECT
           e.environment AS environment,
           e.execution_id AS execution_id,
+          MIN(p.org_id) AS org_id,
+          ${inScope} AS in_scope,
           ${terminalStatusRollup} AS status,
           MAX(e.completed_at) AS completed_at
         FROM ${schema.pipelineEvent} e
         JOIN ${schema.pipeline} p ON p.id = e.pipeline_id
         WHERE p.org_id ${pred} AND e.event_type = 'STAGE' AND e.environment IS NOT NULL
           AND ${notOvertaken}
-          ${pipelineClause} ${deployEnvClause}
+          ${scanEnv(sql`e.environment`)}
           AND e.completed_at >= ${lookbackFrom}::timestamptz AND e.completed_at <= ${to}::timestamptz
         GROUP BY e.environment, e.execution_id
       ),
@@ -273,6 +272,8 @@ function doraScans(input: DoraScanInput): { deploySql: SQL; outcomeSql: SQL; inc
       SELECT
         ds.environment AS environment,
         ds.execution_id AS execution_id,
+        ds.org_id AS org_id,
+        ds.in_scope AS in_scope,
         ds.status AS status,
         ds.completed_at::text AS completed_at,
         (ds.completed_at >= ${from}::timestamptz) AS in_window,
@@ -284,21 +285,21 @@ function doraScans(input: DoraScanInput): { deploySql: SQL; outcomeSql: SQL; inc
   const outcomeSql = sql`
       SELECT o.environment AS environment, o.outcome AS outcome, o.execution_id AS execution_id
       FROM ${schema.deploymentOutcome} o
-      WHERE o.org_id ${pred} ${input.outcomeEnvClause} ${input.outcomePipelineClause}
+      WHERE o.org_id ${pred} ${environment ? sql`AND o.environment = ${environment}` : sql``} ${outcomeInPipeline(pipelineId)}
         AND o.outcome = 'failed'
         AND o.execution_id IN (
           SELECT e.execution_id FROM ${schema.pipelineEvent} e
           JOIN ${schema.pipeline} p ON p.id = e.pipeline_id
           WHERE p.org_id ${pred} AND e.event_type = 'STAGE' AND e.environment IS NOT NULL
-            ${pipelineClause}
+            ${pipelineId ? sql`AND e.pipeline_id = ${pipelineId}` : sql``}
             AND e.completed_at >= ${from}::timestamptz AND e.completed_at <= ${to}::timestamptz
         )`;
 
   const incidentSql = sql`
-      SELECT i.environment AS environment, i.opened_at::text AS opened_at, i.resolved_at::text AS resolved_at,
+      SELECT i.org_id AS org_id, i.environment AS environment, i.opened_at::text AS opened_at, i.resolved_at::text AS resolved_at,
         (i.opened_at <= ${to}::timestamptz) AS opened_in_window
       FROM ${schema.incident} i
-      WHERE i.org_id ${pred} ${input.incidentEnvClause}
+      WHERE i.org_id ${pred} ${scanEnv(sql`i.environment`)}
         AND i.opened_at >= ${from}::timestamptz AND i.opened_at <= ${incidentTo}::timestamptz`;
 
   return { deploySql, outcomeSql, incidentSql };
@@ -317,8 +318,8 @@ interface CorrelatedIncident {
   environment: string;
   exec: string;
   resolvedGap: number | null;
-  /** The deploy it follows completed inside [from,to] — it then counts in this window's CFR. */
-  deployInWindow: boolean;
+  /** The deploy it follows is a counted one ({@link isCounted}) — it then counts in this window's CFR. */
+  deployCounted: boolean;
   /** The incident was opened inside [from,to] — it then counts in this window's MTTR. */
   openedInWindow: boolean;
 }
@@ -336,12 +337,11 @@ function flag(value: boolean | string | null | undefined): boolean {
 }
 
 /**
- * A deploy row counts toward DF/CFR/lead only if it completed inside [from,to].
- * Look-back-only rows (in_window=false, kept for incident correlation) are
- * skipped. Absent in a fixture ⇒ in-window (unit tests omit the flag).
+ * A deploy row counts toward DF/CFR/lead only if it completed inside [from,to]
+ * and is of the requested pipeline. The others are kept for incident correlation.
  */
-function isInWindow(row: DeployRow): boolean {
-  return flag(row.in_window);
+function isCounted(row: DeployRow): boolean {
+  return flag(row.in_window) && flag(row.in_scope);
 }
 
 /** The dedup key of one deployment: one execution reaching one environment. */
@@ -353,7 +353,7 @@ function accumulateDeploys(deployRows: DeployRow[]): Map<string, EnvAcc> {
   for (const row of deployRows) {
     const env = row.environment;
     if (!env) continue;
-    if (!isInWindow(row)) continue; // look-back-only row → correlation, not DF/CFR
+    if (!isCounted(row)) continue; // kept for correlation, not DF/CFR
     const a = accFor(envs, env);
     if (row.status === 'SUCCEEDED') {
       a.deployments++;
@@ -380,8 +380,9 @@ function accumulateDeploys(deployRows: DeployRow[]): Map<string, EnvAcc> {
 
 /**
  * Incident→deploy correlation. Each incident is attributed to the most recent
- * SUCCESSFUL deploy to its environment with `completed_at ≤ opened_at` within
- * `windowHours`; an uncorrelated incident is dropped. A resolution after the
+ * SUCCESSFUL deploy of its org to its environment with `completed_at ≤ opened_at`
+ * within `windowHours`; an incident that followed no deploy, or the deploy of a
+ * pipeline outside the requested scope, is dropped. A resolution after the
  * window end (`toMs`) is right-censored: the incident still counts, unresolved.
  */
 function correlateIncidents(
@@ -390,36 +391,31 @@ function correlateIncidents(
   windowHours: number,
   toMs: number,
 ): CorrelatedIncident[] {
-  // Index the SUCCESSFUL deploys per env (execution id + completion instant),
-  // newest first.
+  // Index the SUCCESSFUL deploys per org and env, newest first.
   const windowMs = windowHours * 3600 * 1000;
-  const successfulByEnv = new Map<string, Array<{ exec: string; completedMs: number; inWindow: boolean }>>();
+  const targetKey = (row: { org_id?: string | null; environment: string }): string => `${(row.org_id ?? '').toLowerCase()}\u0000${row.environment}`;
+  const successfulByTarget = new Map<string, Array<{ exec: string; completedMs: number; inScope: boolean; counted: boolean }>>();
   for (const row of deployRows) {
     if (row.status !== 'SUCCEEDED' || !row.environment || row.execution_id == null || row.completed_at == null) continue;
     const ms = Date.parse(row.completed_at);
     if (!Number.isFinite(ms)) continue;
-    const list = successfulByEnv.get(row.environment) ?? [];
-    list.push({ exec: row.execution_id, completedMs: ms, inWindow: isInWindow(row) });
-    successfulByEnv.set(row.environment, list);
+    const key = targetKey(row);
+    const list = successfulByTarget.get(key) ?? [];
+    list.push({ exec: row.execution_id, completedMs: ms, inScope: flag(row.in_scope), counted: isCounted(row) });
+    successfulByTarget.set(key, list);
   }
-  for (const list of successfulByEnv.values()) list.sort((a, b) => b.completedMs - a.completedMs);
+  for (const list of successfulByTarget.values()) list.sort((a, b) => b.completedMs - a.completedMs);
 
-  const correlate = (env: string, openedMs: number) => {
-    const list = successfulByEnv.get(env);
-    if (!list) return null;
-    for (const d of list) {
-      if (d.completedMs <= openedMs && openedMs - d.completedMs <= windowMs) return d;
-    }
-    return null;
-  };
+  const correlate = (inc: IncidentRow, openedMs: number) => successfulByTarget.get(targetKey(inc))
+    ?.find((d) => d.completedMs <= openedMs && openedMs - d.completedMs <= windowMs);
 
   const correlated: CorrelatedIncident[] = [];
   for (const inc of incidentRows) {
     if (!inc.environment || inc.opened_at == null) continue;
     const openedMs = Date.parse(inc.opened_at);
     if (!Number.isFinite(openedMs)) continue;
-    const deploy = correlate(inc.environment, openedMs);
-    if (deploy == null) continue; // uncorrelated → not attributable to a deploy
+    const deploy = correlate(inc, openedMs);
+    if (!deploy?.inScope) continue; // followed no deploy, or another pipeline's
     let resolvedGap: number | null = null;
     if (inc.resolved_at != null) {
       const resolvedMs = Date.parse(inc.resolved_at);
@@ -436,7 +432,7 @@ function correlateIncidents(
       environment: inc.environment,
       exec: deploy.exec,
       resolvedGap,
-      deployInWindow: deploy.inWindow,
+      deployCounted: deploy.counted,
       openedInWindow: flag(inc.opened_in_window),
     });
   }
@@ -460,7 +456,7 @@ function postDeployFailedKeys(
 ): Set<string> {
   const inWindowSuccess = new Set<string>();
   for (const row of deployRows) {
-    if (row.status === 'SUCCEEDED' && row.environment && row.execution_id != null && isInWindow(row)) {
+    if (row.status === 'SUCCEEDED' && row.environment && row.execution_id != null && isCounted(row)) {
       inWindowSuccess.add(deployKey(row.environment, row.execution_id));
     }
   }
@@ -471,7 +467,7 @@ function postDeployFailedKeys(
     if (inWindowSuccess.has(key)) flagged.add(key);
   }
   for (const ci of correlated) {
-    if (ci.deployInWindow) flagged.add(deployKey(ci.environment, ci.exec));
+    if (ci.deployCounted) flagged.add(deployKey(ci.environment, ci.exec));
   }
   return flagged;
 }
@@ -497,7 +493,7 @@ function buildEnvMetrics(
   return [...envs.entries()]
     // The deploy and incident scans admit PRODUCTION alongside a requested
     // environment so MTTR can correlate production incidents (see
-    // `scanEnvClause`). That production row is plumbing for MTTR, not something
+    // `alwaysProduction`). That production row is plumbing for MTTR, not something
     // the caller asked to see — report only the environment that was requested.
     .filter(([environment]) => !requestedEnv || environment === requestedEnv)
     .map(([environment, a]) => {
@@ -618,13 +614,12 @@ function computeMttr(
  * the honest default, rather than reaching the UI as an unknown key.
  */
 function leadGapsByEnvironment(rows: LeadGapRow[]): Map<string, Partial<Record<LeadTimeGap, number>>> {
-  const known = new Set<string>(LEAD_TIME_GAPS);
   const byEnv = new Map<string, Partial<Record<LeadTimeGap, number>>>();
   for (const row of rows) {
     if (!row.environment) continue;
     const n = Number(row.n) || 0;
     if (n <= 0) continue;
-    const reason = (known.has(row.reason) ? row.reason : 'no_commit_data') as LeadTimeGap;
+    const reason = leadTimeGap(row.reason);
     const counts = byEnv.get(row.environment) ?? {};
     counts[reason] = (counts[reason] ?? 0) + n;
     byEnv.set(row.environment, counts);
@@ -705,7 +700,7 @@ function shapeTrend(
   const flagged = postDeployFailedKeys(deployRows, outcomeRows, correlated);
   const buckets = new Map<string, DoraTrendPoint>();
   for (const row of deployRows) {
-    if (!row.environment || !isInWindow(row) || row.period == null) continue;
+    if (!row.environment || !isCounted(row) || row.period == null) continue;
     if (row.status !== 'SUCCEEDED' && row.status !== 'FAILED') continue;
     let b = buckets.get(row.period);
     if (!b) {
@@ -747,25 +742,15 @@ export async function getDoraTrend(
   const { pred, multi } = orgScope(orgId, orgIds);
   const { pipelineId, environment, tz = 'UTC', weekStart = 'monday' } = opts;
   const windowHours = resolveIncidentWindowHours(opts.incidentWindowHours);
-  const pipelineClause = pipelineId ? sql`AND e.pipeline_id = ${pipelineId}` : sql``;
-  const outcomePipelineClause = pipelineId
-    ? sql`AND o.execution_id IN (SELECT pe.execution_id FROM ${schema.pipelineEvent} pe WHERE pe.pipeline_id = ${pipelineId})`
-    : sql``;
-  const fromMs = Date.parse(from);
-  const lookbackFrom = Number.isFinite(fromMs) ? new Date(fromMs - windowHours * 3600 * 1000).toISOString() : from;
   const { deploySql, outcomeSql, incidentSql } = doraScans({
     pred,
     from,
     to,
-    lookbackFrom,
     windowHours,
-    pipelineClause,
     // The trend reports only the requested environment, so — unlike the headline,
     // which widens to production for MTTR — every scan is strict.
-    deployEnvClause: environment ? sql`AND e.environment = ${environment}` : sql``,
-    outcomeEnvClause: environment ? sql`AND o.environment = ${environment}` : sql``,
-    outcomePipelineClause,
-    incidentEnvClause: environment ? sql`AND i.environment = ${environment}` : sql``,
+    pipelineId,
+    environment,
     bucket: { interval, tz, weekStart },
   });
   const exec = () => withTenantTxRead(async (tx) => {
@@ -838,10 +823,3 @@ export async function getBuildHealth(
   });
   return runReport(`${orgId}:build-health:${pipelineId}:${from}:${to}`, multi, exec);
 }
-
-// ── Category 2: Plugin Inventory & Builds ──
-
-/** Plugin summary — counts and breakdowns.
- *  INTENTIONALLY SINGLE-ORG (no rollup): plugin inventory is an org-owned
- *  asset count, not an execution/build activity report, so a parent's view is
- *  its own plugins — teams manage their own inventory. Single `= $org` scope. */

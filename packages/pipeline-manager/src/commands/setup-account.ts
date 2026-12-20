@@ -48,39 +48,27 @@
  * deliberately kept. The endpoint URL is a secret: sent to the platform, never printed.
  */
 
-import { execFile, execFileSync } from 'child_process';
-import { createHash } from 'crypto';
 import * as fs from 'fs';
-import * as readline from 'node:readline/promises';
-import { fileURLToPath } from 'node:url';
-import * as os from 'os';
-import path from 'path';
 import {
-  CloudFormationClient, DeleteStackCommand, DescribeStacksCommand, ListStackResourcesCommand, ListStacksCommand, SetStackPolicyCommand, type Stack, type StackStatus,
-  waitUntilStackDeleteComplete,
-} from '@aws-sdk/client-cloudformation';
-import { LambdaClient, UpdateFunctionCodeCommand, waitUntilFunctionUpdatedV2 } from '@aws-sdk/client-lambda';
-import { DescribeSecretCommand, GetSecretValueCommand, SecretsManagerClient } from '@aws-sdk/client-secrets-manager';
-import { GetCallerIdentityCommand, STSClient } from '@aws-sdk/client-sts';
-import {
-  AWS_REGION_PATTERN, cdkBootstrapCommand, DEPLOY_BUILD_TIMEOUT_MINUTES, derivedPipelineIdentity, MIN_CDK_BOOTSTRAP_VERSION, normalizeRunnerLabel, PIPELINE_PREFIX_PATTERN, registryPullCredentialCommand, reportingStackName,
-  RUNNER_ERRORS, runnerJwksPath, runnerLabelError, RUNNER_STACK_PREFIX, runnerStackName, upgradeProjectName,
-  type RunnerErrorCode, type RunnerHealth, type RunnerOutcome, type RunnerSigningKeyDto, type RunnersUnavailableReason, type RunnerStatus,
+  cdkBootstrapCommand, DEPLOY_BUILD_TIMEOUT_MINUTES, MIN_CDK_BOOTSTRAP_VERSION, registryPullCredentialCommand, reportingStackName, RUNNER_ERRORS,
+  runnerJwksPath, runnerStackName, upgradeProjectName, type RunnerErrorCode, type RunnerOutcome, type RunnerSigningKeyDto,
+  type RunnersUnavailableReason,
 } from '@pipeline-builder/api-core/pipeline-runners';
 import { Command } from 'commander';
-import { buildBootstrapCommand } from './bootstrap.js';
-import { buildStepUpProvider, chooseStepUp, STORE_TOKEN_SCOPES } from './store-token.js';
-import { APP_VERSION, cliEnv } from '../config/cli.constants.js';
+import { bundlePath, realAwsDeps, sha256OfFile, type AccountDeps, type InheritedRunnerDto, type RunnerDto, type RunnerList, type RunnerStackInfo } from './setup-account-deps.js';
 import {
-  accountStackParameters, accountStackPolicy, buildAccountTemplate, connectorBoundaryOverflow, restrictStackPolicy, buildForwarderTemplate, CDK_BOOTSTRAP_ROLE_KINDS, connectorNameSuffix,
-  DEFAULT_CDK_QUALIFIER, DEFAULT_WAF_RATE_LIMIT, DEPLOY_CONCURRENCY, DEPLOY_TIMEOUT_MAX_MINUTES, forwarderStackName, pipelineActionResources,
-  reportingEventPattern, RUNNER_PIPELINE_ACTIONS, SELF_UPGRADE_MIN_RELEASE_AGE_HOURS, SELF_UPGRADE_PROTECTED, UPGRADE_JOB_BUNDLE, upgradeJobKey,
-  WAF_RATE_LIMIT_MAX, WAF_RATE_LIMIT_MIN,
+  assertSelfUpgradePrefixesFit, describePlan, forwarderRegions, JWKS_PATH_PATTERN, planAccount, prefixesFromPipelineNames, STACK_NAME_PATTERN,
+  type AccountPlan, type RunnerDeployPlan,
+} from './setup-account-plan.js';
+import { buildStepUpProvider, chooseStepUp, STORE_TOKEN_SCOPES } from './store-token.js';
+import { APP_VERSION, cliEnv, RUNNERS_ROUTE, SIGNING_KEY_ROUTE } from '../config/cli.constants.js';
+import {
+  accountStackParameters, accountStackPolicy, buildAccountTemplate, buildForwarderTemplate, connectorNameSuffix,
+  DEFAULT_CDK_QUALIFIER, DEFAULT_WAF_RATE_LIMIT, DEPLOY_CONCURRENCY, DEPLOY_TIMEOUT_MAX_MINUTES, forwarderStackName,
+  SELF_UPGRADE_MIN_RELEASE_AGE_HOURS, upgradeJobKey,
 } from '../utils/account-template.js';
 import { auditLog } from '../utils/audit-log.js';
 import { applyAwsProfile, resolveAwsRegion, resolveDeployRegion } from '../utils/aws-env.js';
-import { readBootstrapVersion } from '../utils/cdk-bootstrap.js';
-import { executeCdkShellCommand } from '../utils/cdk-utils.js';
 import { createAuthenticatedClientAsync, printCommandHeader, printSslWarning, withProfileOption, withSslOptions } from '../utils/command-utils.js';
 import { getApiConfig } from '../utils/config-loader.js';
 import { ERROR_CODES, handleError, ValidationError } from '../utils/error-handler.js';
@@ -88,500 +76,9 @@ import { printInfo, printKeyValue, printSection, printSuccess, printWarning, set
 import { ensurePlatformToken, scopeSecretLeaf } from '../utils/platform-secret.js';
 import { registryOverrideFromBaseUrl } from '../utils/registry.js';
 import { apiRefusal, extractListPage, unwrapData } from '../utils/response-utils.js';
-import { resolveOrganizationId, revokeServiceAccountKey, STEP_UP_HEADER, type StepUpProvider } from '../utils/service-account.js';
+import { resolveOrganizationId, revokeServiceAccountKey, STEP_UP_HEADER } from '../utils/service-account.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-
-const RUNNERS_ROUTE = '/api/pipelines/runners';
-const SIGNING_KEY_ROUTE = `${RUNNERS_ROUTE}/signing-key`;
 const RUNNERS_PANEL = 'Organization → Account connectors';
-
-// ─── Plan (pure, offline) ────────────────────────────────────────────────────
-
-export interface AccountPlanInput {
-  /** `--name`: the connector's free-text name (a new connector: default `<account id> · <home region>`). */
-  name?: string;
-  /** `--account <id or name>`: the connector to update (default: this organization's connector in the account). */
-  account?: string;
-  /** `--region`: the home region (the stack's). */
-  region: string;
-  regions?: string;
-  /** `--allowed-prefixes`. */
-  allowedPrefixes?: string;
-  /** commander's `--no-runner` (true unless given). */
-  runner?: boolean;
-  /** commander's `--no-reporting` (true unless given). */
-  reporting?: boolean;
-  /** `--dora`: DORA lead time in-account (reporting). */
-  dora?: boolean;
-  apiGateway?: boolean;
-  allowIp?: string[];
-  /** commander's `--no-waf` (true unless given). */
-  waf?: boolean;
-  /** `--waf-rate-limit <n>` as typed. */
-  wafRateLimit?: string | number;
-  /** `--generate-key`: create the org's signing key (step-up) when it has none. */
-  generateKey?: boolean;
-  /** `--default`: make this connector the organization's default (step-up) once it is set up. */
-  default?: boolean;
-  yes?: boolean;
-  /** `--permissions-boundary`: an IAM permissions boundary for EVERY role. */
-  permissionsBoundary?: string;
-  /** `--alarm-topic`: the SNS topic the reporting alarms notify. */
-  alarmTopic?: string;
-  /** `--bootstrap`: `cdk bootstrap` the home region (the template bucket) and, with --deploy, every allowlisted region that needs it. */
-  bootstrap?: boolean;
-  /** `--deploy` and its options (each needs it). */
-  deploy?: boolean;
-  requireBootstrap?: boolean;
-  cdkQualifier?: string;
-  deployTimeout?: string | number;
-  deployConcurrency?: string | number;
-  registryPullHost?: string;
-  /** `--self-upgrade`: platform-triggered upgrades of this connector (needs the runner). */
-  selfUpgrade?: boolean;
-  /** `--self-upgrade-min-release-age <hours>` as typed (needs --self-upgrade). */
-  selfUpgradeMinReleaseAge?: string | number;
-}
-
-/** The self-upgrade half of a plan (`--self-upgrade`). */
-export interface SelfUpgradePlan {
-  minReleaseAgeHours: number;
-}
-
-/** The deploy half of a plan (`--deploy`). */
-export interface RunnerDeployPlan {
-  qualifier: string;
-  timeoutMinutes: number;
-  concurrency: number;
-  requireBootstrap: boolean;
-  bootstrap: boolean;
-  registryPullHost?: string;
-}
-
-const QUALIFIER_RE = /^[A-Za-z0-9]{1,10}$/;
-const BOUNDARY_RE = /^arn:[a-z-]+:iam::\d{12}:policy\/.+$/;
-/** An SNS topic ARN, as the account stack's AlarmTopicArn parameter accepts it. */
-const SNS_TOPIC_RE = /^arn:[a-z-]+:sns:[a-z0-9-]+:\d{12}:[A-Za-z0-9_-]{1,256}$/;
-const PULL_HOST_RE = /^[A-Za-z0-9.-]+(:[0-9]{1,5})?$/;
-
-export interface AccountPlan {
-  /** The typed name (trimmed), or undefined = keep / default. */
-  name?: string;
-  /** `--account`: the connector to update, by id or name. */
-  account?: string;
-  /** Where the stack lives (the home region). */
-  region: string;
-  /** Where the runner may act and reporting covers. */
-  regions: string[];
-  /**
-   * The regions the account scan MUST cover (the home region, then every
-   * --regions region): listed first, and an unreadable one fails the scan.
-   */
-  scanRegions: string[];
-  /** Explicit prefixes, or undefined = derive from the org's registered pipeline names. */
-  prefixes?: string[];
-  runner: boolean;
-  reporting: boolean;
-  dora: boolean;
-  apiGateway: boolean;
-  allowIps: string[];
-  waf: boolean;
-  wafRateLimit: number;
-  generateKey: boolean;
-  /** --default: make the connector the org's default once it is set up. */
-  makeDefault: boolean;
-  /** --yes: confirms '*' prefixes, installing beside a parent organization's shared runner, and an update changing settings it does not name. */
-  yes: boolean;
-  /** '' = none. */
-  permissionsBoundaryArn: string;
-  /** The SNS topic the reporting alarms notify; '' = none. */
-  alarmTopicArn: string;
-  /** --bootstrap. */
-  bootstrap: boolean;
-  /** The CDK bootstrap qualifier of the home region's template bucket (and the deploy regions'). */
-  qualifier: string;
-  deploy?: RunnerDeployPlan;
-  selfUpgrade?: SelfUpgradePlan;
-}
-
-const IPV4_CIDR_RE = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}\/(3[0-2]|[12]?\d)$/;
-const IPV6_CIDR_RE = /^[0-9a-fA-F:]{2,39}\/(12[0-8]|1[01]\d|[1-9]?\d)$/;
-
-const csv = (v: string | undefined): string[] => (v ?? '').split(',').map((s) => s.trim()).filter(Boolean);
-
-/** Validate the flags into a plan. Throws ValidationError naming the flag. */
-export function planAccount(input: AccountPlanInput): AccountPlan {
-  let name: string | undefined;
-  if (input.name !== undefined) {
-    if (runnerLabelError(input.name)) throw new ValidationError(`--name ${runnerLabelError(input.name)!.replace(/^name /, '')}`, 'name');
-    name = normalizeRunnerLabel(input.name);
-  }
-  if (!AWS_REGION_PATTERN.test(input.region)) throw new ValidationError(`--region "${input.region}" is not an AWS region`, 'region');
-  const regions = input.regions ? csv(input.regions) : [input.region];
-  if (regions.length === 0) throw new ValidationError('--regions needs at least one region', 'regions');
-  for (const r of regions) if (!AWS_REGION_PATTERN.test(r)) throw new ValidationError(`--regions: "${r}" is not an AWS region`, 'regions');
-  // The home region leads: it holds the stack, the reporting queue and the template bucket.
-  const ordered = [input.region, ...regions.filter((r) => r !== input.region)];
-
-  const runner = input.runner !== false;
-  const reporting = input.reporting !== false;
-  if (!runner && !reporting) throw new ValidationError('--no-runner and --no-reporting leave nothing to set up', 'runner');
-
-  let prefixes: string[] | undefined;
-  if (input.allowedPrefixes !== undefined) {
-    prefixes = csv(input.allowedPrefixes);
-    if (prefixes.length === 0) throw new ValidationError('--allowed-prefixes needs at least one prefix', 'allowed-prefixes');
-    if (prefixes.includes('*')) {
-      if (!input.yes) {
-        throw new ValidationError(
-          "--allowed-prefixes '*' lets the connector act on (and report) EVERY pipeline in the allowed regions — confirm with --yes", 'yes');
-      }
-      prefixes = ['*'];
-    } else {
-      for (const p of prefixes) if (p === '*' || !PIPELINE_PREFIX_PATTERN.test(p)) throw new ValidationError(`--allowed-prefixes "${p}" is not a valid CodePipeline name prefix`, 'allowed-prefixes');
-    }
-  }
-
-  const allowIps = input.allowIp ?? [];
-  const apiGateway = !!input.apiGateway;
-  if (!runner) {
-    const stray: Array<[string, unknown]> = [
-      ['--api-gateway', apiGateway || undefined], ['--allow-ip', allowIps.length || undefined], ['--waf-rate-limit', input.wafRateLimit],
-      ['--generate-key', input.generateKey || undefined], ['--deploy', input.deploy || undefined], ['--name', input.name], ['--account', input.account],
-      ['--default', input.default || undefined], ['--self-upgrade', input.selfUpgrade || undefined],
-    ];
-    const s = stray.find(([, v]) => v !== undefined);
-    if (s) throw new ValidationError(`${s[0]} needs the request handler (it applies to a registered connector; drop --no-runner)`, 'runner');
-  }
-  if (apiGateway && allowIps.length === 0) throw new ValidationError('--api-gateway needs at least one --allow-ip <cidr> (the platform\'s egress IPs)', 'allow-ip');
-  if (!apiGateway && allowIps.length > 0) throw new ValidationError('--allow-ip applies only with --api-gateway', 'allow-ip');
-  for (const ip of allowIps) if (!IPV4_CIDR_RE.test(ip) && !IPV6_CIDR_RE.test(ip)) throw new ValidationError(`--allow-ip "${ip}" is not a CIDR`, 'allow-ip');
-
-  const wafWanted = input.waf !== false;
-  let wafRateLimit = DEFAULT_WAF_RATE_LIMIT;
-  if (input.wafRateLimit !== undefined) {
-    if (!apiGateway) throw new ValidationError('--waf-rate-limit applies only with --api-gateway (a Function URL has no WAF)', 'waf-rate-limit');
-    if (!wafWanted) throw new ValidationError('--waf-rate-limit and --no-waf contradict each other', 'waf-rate-limit');
-    const raw = String(input.wafRateLimit).trim();
-    const n = Number(raw);
-    if (!/^\d+$/.test(raw) || n < WAF_RATE_LIMIT_MIN || n > WAF_RATE_LIMIT_MAX) {
-      throw new ValidationError(`--waf-rate-limit "${input.wafRateLimit}" must be a whole number of requests per 5 minutes per IP, ${WAF_RATE_LIMIT_MIN}-${WAF_RATE_LIMIT_MAX}`, 'waf-rate-limit');
-    }
-    wafRateLimit = n;
-  }
-  const boundary = input.permissionsBoundary ?? '';
-  if (boundary && !BOUNDARY_RE.test(boundary)) throw new ValidationError(`--permissions-boundary "${boundary}" is not an IAM policy ARN`, 'permissions-boundary');
-  if (input.dora && !reporting) throw new ValidationError('--dora needs reporting (drop --no-reporting)', 'dora');
-  const alarmTopic = (input.alarmTopic ?? '').trim();
-  if (alarmTopic && !reporting) throw new ValidationError('--alarm-topic needs reporting (drop --no-reporting)', 'alarm-topic');
-  if (alarmTopic && !SNS_TOPIC_RE.test(alarmTopic)) throw new ValidationError(`--alarm-topic "${alarmTopic}" is not an SNS topic ARN`, 'alarm-topic');
-  const qualifier = input.cdkQualifier ?? DEFAULT_CDK_QUALIFIER;
-  if (!QUALIFIER_RE.test(qualifier)) throw new ValidationError(`--cdk-qualifier "${qualifier}" must be 1-10 letters or digits (cdk bootstrap --qualifier)`, 'cdk-qualifier');
-  const deploy = planDeploy(input, qualifier);
-  if (input.selfUpgradeMinReleaseAge !== undefined && !input.selfUpgrade) {
-    throw new ValidationError('--self-upgrade-min-release-age applies only with --self-upgrade', 'self-upgrade');
-  }
-  const selfUpgrade: SelfUpgradePlan | undefined = input.selfUpgrade ? {
-    minReleaseAgeHours: wholeNumber(input.selfUpgradeMinReleaseAge, '--self-upgrade-min-release-age',
-      SELF_UPGRADE_MIN_RELEASE_AGE_HOURS.min, SELF_UPGRADE_MIN_RELEASE_AGE_HOURS.max, SELF_UPGRADE_MIN_RELEASE_AGE_HOURS.default),
-  } : undefined;
-  if (selfUpgrade && prefixes) assertSelfUpgradePrefixesFit(prefixes);
-
-  return {
-    ...(name !== undefined ? { name } : {}),
-    ...(input.account !== undefined ? { account: input.account.trim() } : {}),
-    region: input.region,
-    regions: ordered,
-    scanRegions: ordered,
-    ...(prefixes ? { prefixes } : {}),
-    runner,
-    reporting,
-    dora: !!input.dora,
-    apiGateway,
-    allowIps,
-    waf: apiGateway && wafWanted,
-    wafRateLimit,
-    generateKey: !!input.generateKey,
-    makeDefault: !!input.default,
-    yes: !!input.yes,
-    permissionsBoundaryArn: boundary,
-    alarmTopicArn: alarmTopic,
-    bootstrap: !!input.bootstrap,
-    qualifier,
-    ...(deploy ? { deploy } : {}),
-    ...(selfUpgrade ? { selfUpgrade } : {}),
-  };
-}
-
-const wholeNumber = (raw: string | number | undefined, flag: string, min: number, max: number, fallback: number): number => {
-  if (raw === undefined) return fallback;
-  const t = String(raw).trim();
-  const n = Number(t);
-  if (!/^\d+$/.test(t) || n < min || n > max) throw new ValidationError(`${flag} "${raw}" must be a whole number, ${min}-${max}`, flag.slice(2));
-  return n;
-};
-
-function planDeploy(input: AccountPlanInput, qualifier: string): RunnerDeployPlan | undefined {
-  const given: Array<[string, unknown]> = [
-    ['--require-bootstrap', input.requireBootstrap || undefined],
-    ['--deploy-timeout', input.deployTimeout], ['--deploy-concurrency', input.deployConcurrency], ['--registry-pull-host', input.registryPullHost],
-  ];
-  if (!input.deploy) {
-    const stray = given.find(([, v]) => v !== undefined);
-    if (stray) throw new ValidationError(`${stray[0]} applies only with --deploy`, 'deploy');
-    return undefined;
-  }
-  if (input.registryPullHost !== undefined && !PULL_HOST_RE.test(input.registryPullHost)) {
-    throw new ValidationError(`--registry-pull-host "${input.registryPullHost}" must be a host or host:port`, 'registry-pull-host');
-  }
-  return {
-    qualifier,
-    timeoutMinutes: wholeNumber(input.deployTimeout, '--deploy-timeout', DEPLOY_BUILD_TIMEOUT_MINUTES.min, DEPLOY_TIMEOUT_MAX_MINUTES, DEPLOY_BUILD_TIMEOUT_MINUTES.default),
-    concurrency: wholeNumber(input.deployConcurrency, '--deploy-concurrency', DEPLOY_CONCURRENCY.min, DEPLOY_CONCURRENCY.max, DEPLOY_CONCURRENCY.default),
-    requireBootstrap: !!input.requireBootstrap,
-    bootstrap: !!input.bootstrap,
-    ...(input.registryPullHost !== undefined ? { registryPullHost: input.registryPullHost } : {}),
-  };
-}
-
-/**
- * The org's default pipeline-name prefix, from its registered pipeline names:
- * its pipeline ORGANIZATION IDENTITY + `-`.
- *  - A top-level org's runner gets `<root>-`, which every team identity
- *    (`<root>-<team>`) also starts with — so a runner the root SHARES with its
- *    teams admits their pipelines. No other root's names start with it (slugs
- *    hold no `-`: `acme-` never matches `acmecorp-…`).
- *  - A team's own runner gets `<root>-<team>-`: that team's pipelines only
- *    (`acme-front-` never matches `acme-frontend-…`).
- *
- * Only DERIVED names count. A custom name (`pipelineName` set by hand) says
- * nothing reliable about the org, so it is ignored — it can never widen the
- * prefix (a team's custom `acme-x-pipeline` does not turn its runner into the
- * root's). When names of a team and of its root both appear, the team's (more
- * specific) wins, for the same reason. Two different identities at the same
- * level cannot both be one org's: refused, asking for `--allowed-prefixes`.
- * Returns [] when no registered name is a derived one.
- */
-export function prefixesFromPipelineNames(names: string[]): string[] {
-  const identities = new Set<string>();
-  for (const n of names) {
-    const identity = derivedPipelineIdentity(n);
-    if (identity) identities.add(identity);
-  }
-  if (identities.size === 0) return [];
-  const level = Math.max(...[...identities].map((i) => i.split('-').length));
-  const candidates = [...identities].filter((i) => i.split('-').length === level).sort();
-  if (candidates.length > 1) {
-    throw new ValidationError(
-      `Could not derive a pipeline-name prefix: your registered pipelines name more than one organization identity (${candidates.join(', ')}). `
-      + 'Pass --allowed-prefixes <prefix>.', 'allowed-prefixes');
-  }
-  return [`${candidates[0]}-`];
-}
-
-/** The stack name and JWKS path before the runner id is known (dry run, help). */
-const STACK_NAME_PATTERN = runnerStackName('<connectorId>');
-const JWKS_PATH_PATTERN = runnerJwksPath('RUNNER_ID').replace('RUNNER_ID', '<connectorId>');
-
-/** Where the account scan looks, as the dry run says it. */
-const scanScope = (plan: AccountPlan): string =>
-  `every enabled region of the account (EC2 DescribeRegions; ${plan.scanRegions.join(', ')} always)`;
-
-/** The extra regions that get a reporting forwarder. */
-const forwarderRegions = (plan: AccountPlan): string[] => (plan.reporting ? plan.regions.filter((r) => r !== plan.region) : []);
-
-/** What a dry run prints. No call of any kind is made to build it. */
-export function describePlan(plan: AccountPlan, bundleSha256?: string): Record<string, unknown> {
-  const stackName = plan.runner ? STACK_NAME_PATTERN : reportingStackName('<orgId>');
-  const steps = [
-    ...(plan.runner ? [`list the account's connector stacks in ${scanScope(plan)}: one connector per AWS account per organization`] : []),
-    ...(plan.deploy ? [
-      `check the organization's registry-push secret (pipeline-builder/<orgId>/registry-push) in ${plan.region}: refused without it`,
-      `check the CDK bootstrap (qualifier ${plan.deploy.qualifier}, version ${MIN_CDK_BOOTSTRAP_VERSION}+) in ${plan.regions.join(', ')}: `
-        + (plan.deploy.bootstrap ? 'bootstrap the regions that need it' : plan.deploy.requireBootstrap ? 'refused when one is missing' : 'warned when one is missing'),
-    ] : []),
-    ...(plan.reporting ? [`check the organization's reporting-ingest secret (pipeline-builder/<orgId>/reporting-ingest) in ${plan.region}: refused without it`] : []),
-    `find the CDK bootstrap bucket in ${plan.region} to upload the template to${plan.bootstrap ? ' (bootstrap the region if it has none)' : ''}`,
-    ...(plan.runner ? [
-      ...(plan.generateKey ? ['generate the organization\'s connector signing key if it has none (step-up)'] : []),
-      'register a pending connector with the platform (step-up), or find this organization\'s connector in the account',
-    ] : []),
-    ...(plan.selfUpgrade ? [`upload the upgrade job script (${UPGRADE_JOB_BUNDLE}, pinned by its sha256) to the template bucket`] : []),
-    `set the stack policy, then deploy stack ${stackName}`,
-    ...[plan.runner ? 'the request handler' : null, plan.reporting ? 'the events handler' : null, 'the key renewal (when a credential exists)']
-      .filter((x): x is string => x !== null).map((x) => `upload ${x}`),
-    ...(plan.selfUpgrade ? [`lock the stack policy: no update of ${SELF_UPGRADE_PROTECTED.join(', ')} until a person re-runs setup-account`] : []),
-    ...forwarderRegions(plan).map((r) => `deploy the reporting forwarder ${forwarderStackName('<suffix>')} in ${r}`),
-    ...(plan.reporting ? ['delete the forwarders of regions no longer in --regions'] : []),
-    ...(plan.runner ? [
-      `read the ${plan.apiGateway ? 'API Gateway' : 'Function URL'} endpoint from the stack (never printed)`,
-      'send the endpoint to the platform (step-up) — it pings the connector, and a pong makes it active — or test-ping it when unchanged',
-      ...(plan.makeDefault ? ["make it the organization's default connector (step-up)"] : []),
-    ] : []),
-  ];
-  return {
-    stackName,
-    ...(plan.name ? { name: plan.name } : plan.runner ? { name: '(kept, or <account id> · <home region> for a new connector)' } : {}),
-    region: plan.region,
-    regions: plan.regions,
-    pipelinePrefixes: plan.prefixes ?? '(derived from your org\'s registered pipeline names at setup)',
-    runner: plan.runner,
-    reporting: plan.reporting ? { dora: plan.dora, alarmTopic: plan.alarmTopicArn || '(none: the alarms show in the CloudWatch console only)', eventPattern: plan.prefixes ? reportingEventPattern(plan.prefixes) : '(filtered to the derived prefixes)', forwarders: forwarderRegions(plan) } : false,
-    permissionsBoundary: plan.permissionsBoundaryArn || '(none)',
-    ...(plan.runner ? {
-      entryPoint: plan.apiGateway ? 'api-gateway' : 'function-url',
-      ...(plan.apiGateway ? { allowIps: plan.allowIps } : {}),
-      ...(plan.apiGateway ? { waf: plan.waf ? { rateLimit: plan.wafRateLimit, per: '5 minutes per source IP', action: 'block' } : 'disabled (--no-waf)' } : {}),
-      iam: {
-        'tag:GetResources': '*',
-        [RUNNER_PIPELINE_ACTIONS.join(', ')]: plan.prefixes
-          ? pipelineActionResources(plan.regions, plan.prefixes).map((r) => r['Fn::Sub'])
-          : '(one ARN per region x derived prefix)',
-      },
-      jwksUrl: `<platform>${JWKS_PATH_PATTERN}`,
-    } : {}),
-    ...(bundleSha256 ? { bundleSha256 } : {}),
-    ...(plan.deploy ? { deploy: describeDeploy(plan, plan.deploy) } : {}),
-    ...(plan.runner ? { selfUpgrade: plan.selfUpgrade ? describeSelfUpgrade(plan.selfUpgrade) : false } : {}),
-    steps,
-  };
-}
-
-/** The self-upgrade half of a dry run. */
-function describeSelfUpgrade(su: SelfUpgradePlan): Record<string, unknown> {
-  return {
-    enabled: true,
-    project: upgradeProjectName('<connectorId>'),
-    minReleaseAgeHours: su.minReleaseAgeHours,
-    protected: [...SELF_UPGRADE_PROTECTED],
-    jobScript: `s3://<template bucket>/${upgradeJobKey('<connectorId>', '<sha256>')}`,
-    trigger: 'an org admin\'s Upgrade click (step-up) on the platform: the connector starts the project; it installs only a newer, signed, provenance-attested release',
-  };
-}
-
-/** The deploy half of a dry run: the project's settings and its role's exact IAM. */
-function describeDeploy(plan: AccountPlan, d: RunnerDeployPlan): Record<string, unknown> {
-  const sub = (s: string) => s.replace('${CdkQualifier}', d.qualifier);
-  return {
-    enabled: true,
-    project: 'pipeline-builder-runner-deploy-<connectorId>',
-    cdkQualifier: d.qualifier,
-    timeoutMinutes: d.timeoutMinutes,
-    concurrency: d.concurrency,
-    registryPullHost: d.registryPullHost ?? '(the platform URL\'s host)',
-    privileged: false,
-    iam: {
-      'sts:AssumeRole': plan.regions.flatMap((r) => CDK_BOOTSTRAP_ROLE_KINDS.map((k) => `arn:\${AWS::Partition}:iam::\${AWS::AccountId}:role/cdk-${sub('${CdkQualifier}')}-${k}-role-\${AWS::AccountId}-${r}`)),
-      'ssm:GetParameter': plan.regions.map((r) => `arn:\${AWS::Partition}:ssm:${r}:\${AWS::AccountId}:parameter/cdk-bootstrap/${d.qualifier}/version`),
-      'secretsmanager:DescribeSecret': plan.regions.map((r) => `arn:\${AWS::Partition}:secretsmanager:${r}:\${AWS::AccountId}:secret:pipeline-builder/*`),
-      'secretsmanager:GetSecretValue': `arn:\${AWS::Partition}:secretsmanager:${plan.region}:\${AWS::AccountId}:secret:pipeline-builder/<orgId>/registry-push-??????`,
-      'kms:Decrypt': 'the grant key only, under {runnerId, purpose: deploy-grant, requestId} — each ciphertext for its own request only (the request handler\'s role may only Encrypt)',
-    },
-  };
-}
-
-// ─── Dependencies (all injectable) ───────────────────────────────────────────
-
-export interface PlatformApi {
-  get<T = unknown>(url: string, params?: Record<string, unknown>, headers?: Record<string, string>): Promise<T>;
-  post<T = unknown>(url: string, data?: unknown, headers?: Record<string, string>): Promise<T>;
-  put<T = unknown>(url: string, data?: unknown, headers?: Record<string, string>): Promise<T>;
-  patch<T = unknown>(url: string, data?: unknown, headers?: Record<string, string>): Promise<T>;
-  delete<T = unknown>(url: string, headers?: Record<string, string>): Promise<T>;
-}
-
-export interface RunnerDto {
-  id: string;
-  orgId?: string;
-  label: string;
-  /** pending (registered, endpoint not yet verified) | active | revoked. */
-  status?: RunnerStatus;
-  health?: RunnerHealth;
-  /** Own org admins only. Compared, never printed. */
-  functionUrl?: string | null;
-}
-
-/** A parent organization's runner shared with this team (`inherited` on the runner list). */
-export interface InheritedRunnerDto extends RunnerDto {
-  fromOrgId?: string;
-  fromOrgName?: string;
-}
-
-/** What `GET /pipelines/runners` tells setup-account. */
-export interface RunnerList {
-  own: RunnerDto[];
-  inherited: InheritedRunnerDto[];
-  signingKey: RunnerSigningKeyDto | null;
-}
-
-/** One `pipeline-builder-runner-*` stack in the account (read with the operator's credentials, never sent to the platform). */
-export interface RunnerStackInfo {
-  stackName: string;
-  region: string;
-  /** Its RunnerId parameter (the function's RUNNER_ID): the connector id. */
-  runnerId?: string;
-  /** Its AllowedPipelinePrefixes parameter. */
-  prefixes: string[];
-  /** Every parameter as the last run left it (key → value). */
-  parameters?: Record<string, string>;
-}
-
-export interface AccountDeps {
-  platform: PlatformApi;
-  platformBaseUrl: string;
-  stepUp: StepUpProvider;
-  /** `aws cloudformation deploy` of the given template, uploaded to `s3Bucket` (written to a temp file). */
-  deployStack(a: { stackName: string; template: Record<string, unknown>; parameters: string[]; region: string; s3Bucket: string }): Promise<void>;
-  /** Set the stack's policy (before an update; after a create). */
-  setStackPolicy(stackName: string, policy: Record<string, unknown>, region: string): Promise<void>;
-  /** The stack's outputs and parameters, or undefined when it does not exist. */
-  describeStack(stackName: string, region: string): Promise<{ status: string; outputs: Record<string, string>; parameters: Record<string, string> } | undefined>;
-  /** The account's enabled regions (EC2 DescribeRegions, AllRegions=false), asked in `region`. */
-  enabledRegions(region: string): Promise<string[]>;
-  /**
-   * Every connector stack with a runner (`pipeline-builder-runner-*`) in these
-   * regions of the account. An unreadable region in `required` fails the call;
-   * any other is warned about and skipped.
-   */
-  listRunnerStacks(regions: string[], required: string[]): Promise<RunnerStackInfo[]>;
-  /** The regions (of `regions`) holding a forwarder stack of this name. */
-  forwarderRegions(stackName: string, regions: string[]): Promise<string[]>;
-  deleteStack(stackName: string, region: string): Promise<void>;
-  /** Upload one bundled Lambda handler and wait until the function is updated. */
-  uploadCode(functionName: string, region: string, bundle: LambdaBundle): Promise<void>;
-  /** SHA-256 (hex) of the upgrade job script this CLI installs (dist/lambda/runner-upgrade-job.js). */
-  upgradeJobSha256(): string;
-  /** --self-upgrade: put that script at `key` in the template bucket. */
-  uploadUpgradeJob(a: { bucket: string; key: string; region: string }): Promise<void>;
-  /** The org's registered pipeline names (for the default prefix). */
-  registeredPipelineNames(): Promise<string[]>;
-  /** SHA-256 (hex) of the runner bundle this CLI deploys. */
-  bundleSha256(): string;
-  /** A y/N question; false when nobody can answer (not a terminal, --json). */
-  confirm(question: string): Promise<boolean>;
-  warn(message: string): void;
-  /** The org the operator's token acts for (secret names, OrgId). */
-  organizationId(): Promise<string>;
-  /** This AWS account's id (sts:GetCallerIdentity): the default name. */
-  accountId(): Promise<string>;
-  /** A region's CDK bootstrap version (undefined = not bootstrapped with that qualifier). */
-  bootstrapVersion(region: string, qualifier: string): Promise<number | undefined>;
-  /** The home region's CDK bootstrap bucket (the template goes there), or undefined when there is none. */
-  bootstrapBucket(region: string, qualifier: string): Promise<string | undefined>;
-  /** --bootstrap: `cdk bootstrap` the region with these credentials. */
-  runBootstrap(region: string, qualifier: string): Promise<void>;
-  /** Whether a Secrets Manager secret exists. */
-  secretExists(name: string, region: string): Promise<boolean>;
-  /**
-   * remove-account: the ids of the key a secret holds (never the key itself),
-   * or undefined when the secret carries none.
-   */
-  readStoredKey(secretName: string, region: string): Promise<{ keyId: string; serviceAccountId: string } | undefined>;
-}
-
-/** The connector's bundled Lambda handlers (dist/lambda/*). */
-export type LambdaBundle = 'runner' | 'events' | 'renew';
 
 async function stepUpHeaders(deps: AccountDeps): Promise<Record<string, string>> {
   return { [STEP_UP_HEADER]: await deps.stepUp() };
@@ -668,12 +165,6 @@ async function testRunner(deps: AccountDeps, runnerId: string): Promise<{ ok: bo
   } catch (err) {
     return { ok: false, errorCode: apiRefusal(err).code ?? 'TEST_FAILED' };
   }
-}
-
-/** --self-upgrade creates the connector boundary, an IAM managed policy rendered from the allowlist: it must fit IAM's quota. */
-function assertSelfUpgradePrefixesFit(prefixes: string[]): void {
-  const overflow = connectorBoundaryOverflow(prefixes);
-  if (overflow) throw new ValidationError(`--self-upgrade: ${overflow} (--allowed-prefixes).`, 'allowed-prefixes');
 }
 
 async function resolvePrefixes(plan: AccountPlan, deps: AccountDeps): Promise<string[]> {
@@ -783,44 +274,15 @@ export async function accountRunnerStacks(plan: AccountPlan, deps: AccountDeps):
   return { stacks: await deps.listRunnerStacks(regions, plan.scanRegions), regions };
 }
 
-/**
- * Read each region's runner stacks IN PARALLEL with `listOne`, in `regions`
- * order. A failed region in `required` fails the scan (naming it); any other
- * failed region is warned about and skipped.
- */
-export async function scanRegionStacks(
-  regions: string[],
-  required: string[],
-  listOne: (region: string) => Promise<RunnerStackInfo[]>,
-  warn: (message: string) => void,
-): Promise<RunnerStackInfo[]> {
-  const settled = await Promise.allSettled(regions.map((r) => listOne(r)));
-  const out: RunnerStackInfo[] = [];
-  settled.forEach((res, i) => {
-    const region = regions[i]!;
-    if (res.status === 'fulfilled') { out.push(...res.value); return; }
-    const why = res.reason instanceof Error ? res.reason.message : String(res.reason);
-    if (required.includes(region)) {
-      throw new ValidationError(`Could not list the connector stacks in ${region}: ${why}`, 'region');
-    }
-    warn(`Could not list the connector stacks in ${region} (${why}); the one-connector-per-account check skipped that region.`);
-  });
-  return out;
-}
-
-/**
- * Enforce the rule against what is in the account, before anything is created:
- * the runner to update (this org's, same label), or nothing (install a new one).
- * Refuses a second runner of this org; warns about other orgs' runners and asks
- * before installing beside a parent organization's shared runner.
- */
 /** A connector named by `--account`: its id, or its name ignoring case. */
 const named = (r: RunnerDto, account: string): boolean => r.id.toLowerCase() === account.toLowerCase() || r.label.toLowerCase() === account.toLowerCase();
 
 /**
- * This organization's connector in the account, if any — one connector per
- * account per organization, so an update finds it whatever its name. With
- * `--account`, it must be the one named (by id or name).
+ * Enforce one connector per account per organization, before anything is
+ * created: this organization's connector in the account (the one to update,
+ * whatever its name; with `--account` it must be the one named), or undefined
+ * (install a new one). Warns about other organizations' connectors and asks
+ * before installing beside a parent organization's shared one.
  */
 async function checkAccount(plan: AccountPlan, deps: AccountDeps, account: AccountRunners, prefixes: string[]): Promise<{ stack: RunnerStackInfo; runner: RunnerDto } | undefined> {
   const live = account.own.filter((o) => o.runner.status !== 'revoked');
@@ -1146,7 +608,7 @@ export async function setupAccountFlow(plan: AccountPlan, deps: AccountDeps): Pr
     // resumed (--name, else "<this account id> · <home region>"): a pending
     // connector of an install in ANOTHER account must never be taken over —
     // both stacks would then answer for one connector id.
-    const name = existing ? undefined : (plan.name ?? `${await deps.accountId()} · ${plan.region}`);
+    const name = existing ? undefined : (plan.name ?? await defaultConnectorName(plan, deps));
     const pending = name === undefined ? undefined : list.own.find((r) => r.status === 'pending' && r.label === name);
     const bound = existing?.runner ?? pending;
     signingKey = await ensureSigningKey(plan, deps, list.signingKey, !bound);
@@ -1172,7 +634,9 @@ export async function setupAccountFlow(plan: AccountPlan, deps: AccountDeps): Pr
 
   const policyParts = { runner: plan.runner, reporting: plan.reporting, apiGateway: plan.apiGateway, deploy: !!plan.deploy, selfUpgrade: !!selfUpgrade };
   const policy = accountStackPolicy(policyParts);
-  const isUpdate = !!(await deps.describeStack(stackName, plan.region));
+  // REVIEW_IN_PROGRESS: its first change set never ran, so it holds no resources yet and this run creates them.
+  const current = await deps.describeStack(stackName, plan.region);
+  const isUpdate = !!current && current.status !== 'REVIEW_IN_PROGRESS';
   // An update obeys the policy as it is set BEFORE the update: always the UNLOCKED one, so this
   // (human) run may change the self-upgrade machinery an upgrade never may.
   if (isUpdate) await deps.setStackPolicy(stackName, policy, plan.region);
@@ -1196,12 +660,12 @@ export async function setupAccountFlow(plan: AccountPlan, deps: AccountDeps): Pr
   const forwarder = forwarderStackName(nameSuffix);
   const wanted = forwarderRegions(plan);
   for (const region of wanted) {
+    // No s3Bucket: CloudFormation in `region` cannot read the home region's, and this template fits inline.
     await deps.deployStack({
       stackName: forwarder,
       template: buildForwarderTemplate(prefixes),
       parameters: [`HomeRegion=${plan.region}`, `NameSuffix=${nameSuffix}`, `PermissionsBoundaryArn=${plan.permissionsBoundaryArn}`],
       region,
-      s3Bucket: bucket,
     });
   }
   const present = await deps.forwarderRegions(forwarder, (await deps.enabledRegions(plan.region)).filter((r) => r !== plan.region));
@@ -1246,6 +710,28 @@ export const RETAINED_RESOURCES = [
   'the CDK bootstrap stack and its bucket (other CDK apps use them)',
 ];
 
+/** The name a connector gets when nothing names it: `<this account id> · <home region>`. */
+async function defaultConnectorName(plan: AccountPlan, deps: AccountDeps): Promise<string> {
+  return `${await deps.accountId(plan.region)} · ${plan.region}`;
+}
+
+/**
+ * The pending connector to remove when the account has no stack of it: the one
+ * `--account` names, else the one this account's interrupted install would have
+ * registered. The platform does not know which AWS account a pending connector
+ * is for, so any other is refused, not revoked: another install may be running.
+ */
+async function pendingToRemove(plan: AccountPlan, deps: AccountDeps, own: RunnerDto[]): Promise<RunnerDto | undefined> {
+  const pending = own.filter((r) => r.status === 'pending');
+  if (plan.account) return pending.find((r) => named(r, plan.account!));
+  if (pending.length === 0) return undefined;
+  const name = await defaultConnectorName(plan, deps);
+  const mine = pending.find((r) => r.label === name);
+  if (mine) return mine;
+  throw new ValidationError(`No connector stack of your organization in this AWS account. It has pending connectors (${pending.map((r) => `"${r.label}"`).join(', ')}), `
+    + 'which may be being installed elsewhere: name the one to remove with --account <id or name>.', 'account');
+}
+
 /**
  * remove-account: revoke the connector on the platform FIRST (step-up; a stack
  * whose connector the platform still has is never deleted), revoke the
@@ -1268,7 +754,7 @@ export async function removeAccountFlow(plan: AccountPlan, deps: AccountDeps): P
       throw new ValidationError(`Your connector "${found.runner.label}" lives in ${where(found.stack)}: re-run remove-account with --region ${found.stack.region}.`, 'region');
     }
     if (!found) {
-      const pending = list.own.find((r) => r.status === 'pending' && (!plan.account || named(r, plan.account)));
+      const pending = await pendingToRemove(plan, deps, list.own);
       if (!pending) {
         throw new ValidationError(`No connector of your organization${plan.account ? ` named "${plan.account}"` : ''} in this AWS account (no stack of it in any of its ${scan.regions.length} enabled regions with these credentials). `
           + `If it is installed in another account, run remove-account there (--profile), or revoke it under ${RUNNERS_PANEL}.`, 'account');
@@ -1325,229 +811,6 @@ export async function removeAccountFlow(plan: AccountPlan, deps: AccountDeps): P
     regions: plan.regions,
     reporting: { enabled: false },
     retained: [...RETAINED_RESOURCES],
-  };
-}
-
-// ─── Real dependencies ───────────────────────────────────────────────────────
-
-/** A bundled handler `uploadCode` ships (dist/lambda/<name>.js once built). */
-function bundlePath(bundle: LambdaBundle): string {
-  const file = { runner: 'runner-handler.js', events: 'events-handler.js', renew: 'token-renew-handler.js' }[bundle];
-  return path.join(__dirname, '../lambda', file);
-}
-
-/** The upgrade job script --self-upgrade installs (dist/lambda/runner-upgrade-job.js once built). */
-function upgradeJobPath(): string {
-  return path.join(__dirname, '../lambda', UPGRADE_JOB_BUNDLE);
-}
-
-/** SHA-256 of the runner bundle: what release notes list, so an operator can check what runs in their account. */
-export function sha256OfFile(file: string): string {
-  return createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-}
-
-type RealDeps = 'deployStack' | 'setStackPolicy' | 'describeStack' | 'enabledRegions' | 'listRunnerStacks' | 'forwarderRegions' | 'deleteStack' | 'uploadCode'
-  | 'upgradeJobSha256' | 'uploadUpgradeJob' | 'bundleSha256' | 'confirm' | 'warn' | 'accountId' | 'bootstrapVersion' | 'bootstrapBucket' | 'runBootstrap' | 'secretExists' | 'readStoredKey';
-
-/** Every stack status but DELETE_COMPLETE: the ListStacks filter for stacks that still exist. */
-const LIVE_STACK_STATUSES: StackStatus[] = [
-  'CREATE_IN_PROGRESS', 'CREATE_FAILED', 'CREATE_COMPLETE', 'ROLLBACK_IN_PROGRESS', 'ROLLBACK_FAILED', 'ROLLBACK_COMPLETE',
-  'DELETE_IN_PROGRESS', 'DELETE_FAILED', 'UPDATE_IN_PROGRESS', 'UPDATE_COMPLETE_CLEANUP_IN_PROGRESS', 'UPDATE_COMPLETE',
-  'UPDATE_FAILED', 'UPDATE_ROLLBACK_IN_PROGRESS', 'UPDATE_ROLLBACK_FAILED', 'UPDATE_ROLLBACK_COMPLETE_CLEANUP_IN_PROGRESS',
-  'UPDATE_ROLLBACK_COMPLETE', 'REVIEW_IN_PROGRESS', 'IMPORT_IN_PROGRESS', 'IMPORT_COMPLETE', 'IMPORT_ROLLBACK_IN_PROGRESS',
-  'IMPORT_ROLLBACK_FAILED', 'IMPORT_ROLLBACK_COMPLETE',
-];
-
-/** One region's connector stacks with a runner: list the summaries, keep the runner-prefixed names, describe only those. */
-export async function listRegionRunnerStacks(region: string): Promise<RunnerStackInfo[]> {
-  const cfn = new CloudFormationClient({ region });
-  const names: string[] = [];
-  let next: string | undefined;
-  do {
-    const page = await cfn.send(new ListStacksCommand({ StackStatusFilter: LIVE_STACK_STATUSES, ...(next ? { NextToken: next } : {}) }));
-    for (const s of page.StackSummaries ?? []) if (s.StackName?.startsWith(RUNNER_STACK_PREFIX)) names.push(s.StackName);
-    next = page.NextToken;
-  } while (next);
-  const described = await Promise.all(names.map(async (name) => (await cfn.send(new DescribeStacksCommand({ StackName: name }))).Stacks?.[0]));
-  return described.flatMap((s) => { const info = s ? runnerStackInfo(s, region) : undefined; return info ? [info] : []; });
-}
-
-/** A DescribeStacks entry as {@link RunnerStackInfo}, or undefined when it is not a connector stack with a runner. */
-export function runnerStackInfo(s: Stack, region: string): RunnerStackInfo | undefined {
-  if (!s.StackName?.startsWith(RUNNER_STACK_PREFIX) || s.StackStatus === 'DELETE_COMPLETE') return undefined;
-  const params = Object.fromEntries((s.Parameters ?? []).map((p) => [p.ParameterKey ?? '', p.ParameterValue ?? '']));
-  return {
-    stackName: s.StackName,
-    region,
-    ...(params.RunnerId ? { runnerId: params.RunnerId } : {}),
-    prefixes: csv(params.AllowedPipelinePrefixes),
-    parameters: params,
-  };
-}
-
-/** The account's enabled regions (`aws ec2 describe-regions --no-all-regions`), asked in `region`. */
-export async function awsEnabledRegions(region: string, profile: string | undefined): Promise<string[]> {
-  const args = ['ec2', 'describe-regions', '--no-all-regions', '--query', 'Regions[].RegionName', '--output', 'json', '--region', region,
-    ...(profile ? ['--profile', profile] : [])];
-  const stdout = await new Promise<string>((resolve, reject) => {
-    execFile('aws', args, { encoding: 'utf-8' }, (err, out, errOut) => (err ? reject(new Error(String(errOut || err.message).trim())) : resolve(out)));
-  });
-  const regions: unknown = JSON.parse(stdout);
-  if (!Array.isArray(regions) || !regions.every((r) => typeof r === 'string' && AWS_REGION_PATTERN.test(r))) {
-    throw new Error('describe-regions answered no region list');
-  }
-  return regions as string[];
-}
-
-const notFound = (err: unknown): boolean => /does not exist|ResourceNotFound|NoSuchBucket/i.test(`${(err as { name?: string })?.name ?? ''} ${(err as Error)?.message ?? ''}`);
-
-function realAwsDeps(profile: string | undefined, interactive: boolean): Pick<AccountDeps, RealDeps> {
-  const aws = (args: string[]): void => {
-    // Progress to stderr: stdout stays clean for --json (and never carries outputs).
-    execFileSync('aws', [...args, ...(profile ? ['--profile', profile] : [])], { stdio: ['ignore', 2, 2] });
-  };
-  return {
-    async accountId() {
-      const id = await new STSClient({}).send(new GetCallerIdentityCommand({}));
-      if (!id.Account) throw new Error('Could not read this AWS account\'s id (sts:GetCallerIdentity)');
-      return id.Account;
-    },
-    bootstrapVersion: (region, qualifier) => readBootstrapVersion(region, qualifier),
-    async bootstrapBucket(region, qualifier) {
-      // The CDK bootstrap stack names its bucket in the BucketName output.
-      try {
-        const out = await new CloudFormationClient({ region }).send(new DescribeStacksCommand({ StackName: 'CDKToolkit' }));
-        const stack = out.Stacks?.[0];
-        const params = Object.fromEntries((stack?.Parameters ?? []).map((p) => [p.ParameterKey ?? '', p.ParameterValue ?? '']));
-        if ((params.Qualifier || DEFAULT_CDK_QUALIFIER) !== qualifier) return undefined;
-        return stack?.Outputs?.find((o) => o.OutputKey === 'BucketName')?.OutputValue || undefined;
-      } catch (err) {
-        if (notFound(err)) return undefined;
-        throw err;
-      }
-    },
-    async runBootstrap(region, qualifier) {
-      const id = await new STSClient({ region }).send(new GetCallerIdentityCommand({}));
-      if (!id.Account) throw new Error('Could not read this AWS account\'s id (sts:GetCallerIdentity) to bootstrap it');
-      const command = buildBootstrapCommand({ account: id.Account, region, profile, ...(qualifier !== DEFAULT_CDK_QUALIFIER ? { qualifier } : {}) });
-      printInfo(`Bootstrapping CDK in ${region}`, { qualifier });
-      executeCdkShellCommand(command, { showOutput: false });
-    },
-    async secretExists(name, region) {
-      try {
-        const out = await new SecretsManagerClient({ region }).send(new DescribeSecretCommand({ SecretId: name }));
-        return !out.DeletedDate;
-      } catch (err) {
-        if ((err as { name?: string })?.name === 'ResourceNotFoundException') return false;
-        throw err;
-      }
-    },
-    async readStoredKey(secretName, region) {
-      const out = await new SecretsManagerClient({ region }).send(new GetSecretValueCommand({ SecretId: secretName }));
-      const stored = JSON.parse(out.SecretString ?? '{}') as { keyId?: unknown; serviceAccountId?: unknown };
-      return typeof stored.keyId === 'string' && stored.keyId && typeof stored.serviceAccountId === 'string' && stored.serviceAccountId
-        ? { keyId: stored.keyId, serviceAccountId: stored.serviceAccountId }
-        : undefined;
-    },
-    bundleSha256: () => sha256OfFile(bundlePath('runner')),
-    upgradeJobSha256: () => {
-      const file = upgradeJobPath();
-      if (!fs.existsSync(file)) throw new Error(`The upgrade job script was not found at ${file} — was the package built?`);
-      return sha256OfFile(file);
-    },
-    async uploadUpgradeJob({ bucket, key, region }) {
-      // Content-addressed: the key carries the sha256 the stack pins, so an existing object is the same bytes.
-      aws(['s3', 'cp', '--only-show-errors', upgradeJobPath(), `s3://${bucket}/${key}`, '--region', region]);
-    },
-    warn: (m) => printWarning(m),
-    async confirm(question) {
-      if (!interactive) return false;
-      const rl = readline.createInterface({ input: process.stdin, output: process.stderr });
-      try {
-        return /^y(es)?$/i.test((await rl.question(`${question} [y/N] `)).trim());
-      } finally {
-        rl.close();
-      }
-    },
-    enabledRegions: (region) => awsEnabledRegions(region, profile),
-    async listRunnerStacks(regions, required) {
-      return scanRegionStacks(regions, required, listRegionRunnerStacks, (m) => printWarning(m));
-    },
-    async forwarderRegions(stackName, regions) {
-      const found = await Promise.all(regions.map(async (region) => {
-        try {
-          const out = await new CloudFormationClient({ region }).send(new DescribeStacksCommand({ StackName: stackName }));
-          return out.Stacks?.[0] && out.Stacks[0].StackStatus !== 'DELETE_COMPLETE' ? region : undefined;
-        } catch (err) {
-          if (notFound(err)) return undefined;
-          printWarning(`Could not read ${region} for a reporting forwarder (${(err as Error)?.message ?? err}) — skipped`);
-          return undefined;
-        }
-      }));
-      return found.filter((r): r is string => !!r);
-    },
-    async deployStack({ stackName, template, parameters, region, s3Bucket }) {
-      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'account-stack-'));
-      try {
-        const file = path.join(tmp, 'template.json');
-        fs.writeFileSync(file, JSON.stringify(template));
-        // --s3-bucket: the template is over CloudFormation's 51,200-byte inline limit.
-        aws(['cloudformation', 'deploy', '--stack-name', stackName, '--template-file', file, '--s3-bucket', s3Bucket, '--s3-prefix', 'pipeline-builder-account',
-          '--parameter-overrides', ...parameters, '--capabilities', 'CAPABILITY_NAMED_IAM', '--no-fail-on-empty-changeset', '--region', region]);
-      } finally {
-        fs.rmSync(tmp, { recursive: true, force: true });
-      }
-    },
-    async setStackPolicy(stackName, policy, region) {
-      const cfn = new CloudFormationClient({ region });
-      // Only the resources the stack has: CloudFormation refuses a policy naming any other.
-      const present: string[] = [];
-      let NextToken: string | undefined;
-      do {
-        const page = await cfn.send(new ListStackResourcesCommand({ StackName: stackName, NextToken }));
-        for (const r of page.StackResourceSummaries ?? []) if (r.LogicalResourceId) present.push(r.LogicalResourceId);
-        NextToken = page.NextToken;
-      } while (NextToken);
-      const narrowed = restrictStackPolicy(policy as { Statement: Array<Record<string, unknown>> }, present);
-      await cfn.send(new SetStackPolicyCommand({ StackName: stackName, StackPolicyBody: JSON.stringify(narrowed) }));
-    },
-    async describeStack(stackName, region) {
-      const cfn = new CloudFormationClient({ region });
-      try {
-        const out = await cfn.send(new DescribeStacksCommand({ StackName: stackName }));
-        const s = out.Stacks?.[0];
-        if (!s) return undefined;
-        return {
-          status: s.StackStatus ?? '',
-          outputs: Object.fromEntries((s.Outputs ?? []).map((o) => [o.OutputKey ?? '', o.OutputValue ?? ''])),
-          parameters: Object.fromEntries((s.Parameters ?? []).map((p) => [p.ParameterKey ?? '', p.ParameterValue ?? ''])),
-        };
-      } catch (err) {
-        if (/does not exist/i.test((err as Error)?.message ?? '')) return undefined;
-        throw err;
-      }
-    },
-    async deleteStack(stackName, region) {
-      const cfn = new CloudFormationClient({ region });
-      await cfn.send(new DeleteStackCommand({ StackName: stackName }));
-      await waitUntilStackDeleteComplete({ client: cfn, maxWaitTime: 900 }, { StackName: stackName });
-    },
-    async uploadCode(functionName, region, bundle) {
-      const handlerSrc = bundlePath(bundle);
-      if (!fs.existsSync(handlerSrc)) throw new Error(`Bundled ${bundle} handler not found at ${handlerSrc} — was the package built?`);
-      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'account-code-'));
-      try {
-        // ESM bundle: the zip entry must be index.mjs (Handler stays index.handler).
-        fs.copyFileSync(handlerSrc, path.join(tmp, 'index.mjs'));
-        const zipPath = path.join(tmp, 'index.zip');
-        execFileSync('zip', ['-j', zipPath, 'index.mjs'], { cwd: tmp, stdio: 'pipe' });
-        const lambda = new LambdaClient({ region });
-        await lambda.send(new UpdateFunctionCodeCommand({ FunctionName: functionName, ZipFile: fs.readFileSync(zipPath) }));
-        await waitUntilFunctionUpdatedV2({ client: lambda, maxWaitTime: 300 }, { FunctionName: functionName });
-      } finally {
-        fs.rmSync(tmp, { recursive: true, force: true });
-      }
-    },
   };
 }
 
@@ -1727,7 +990,7 @@ async function runConnector(kind: keyof typeof READY_COMMANDS, options: Record<s
     });
     const client = await createAuthenticatedClientAsync(options);
     const deps: AccountDeps = {
-      ...realAwsDeps(options.profile, !!process.stdin.isTTY && !options.json),
+      ...realAwsDeps(!!process.stdin.isTTY && !options.json),
       organizationId: () => resolveOrganizationId(client),
       platform: client,
       platformBaseUrl: client.getBaseUrl() || getApiConfig().api.baseUrl,

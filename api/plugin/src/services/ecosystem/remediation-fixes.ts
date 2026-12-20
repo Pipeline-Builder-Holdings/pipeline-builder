@@ -51,7 +51,7 @@ import {
 import { incCounter } from '@pipeline-builder/api-server';
 import { Config } from '@pipeline-builder/pipeline-core';
 import { OFFICIAL_PUBLISHER_HANDLE, schema, type PluginPublishRequest, type PluginRemediation } from '@pipeline-builder/pipeline-data';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 
 import { type Caller } from './context.js';
 import { submitRemediationFix } from './requests.js';
@@ -219,7 +219,9 @@ async function startOfficialFixRollout(remediationId: string): Promise<boolean> 
       logger.warn('Official fix rollout not started', { remediationId: row.id, reason: res.reason, ...(res.reason === 'status' ? { status: res.status } : {}) });
       return false;
     }
-    if (row.stage === 'published') await updateRemediation(row.id, { stage: 'rolling_out' });
+    // Only from `published`: the rollout's own report may have moved the row (even to `done`) before this answer arrived.
+    await elevated((tx) => tx.update(R()).set({ stage: 'rolling_out', updatedAt: new Date() })
+      .where(and(eq(R().id, row.id), eq(R().stage, 'published'))));
     return true;
   } catch (err) {
     incCounter('plugin_remediation_listing_fixes_total', { outcome: 'rollout_not_started' });

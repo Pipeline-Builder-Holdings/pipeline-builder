@@ -189,7 +189,7 @@ describe('PipelineToolchainSettings', () => {
       { releaseVersion: '1.4.1', reason: 'hold for CDK upgrade' }, 'step-up-token',
     ));
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Organization default set to 1.4.1'));
-    expect(getToolchainOrgDefault).toHaveBeenCalledTimes(2); // refreshed after the write
+    await waitFor(() => expect(getToolchainOrgDefault).toHaveBeenCalledTimes(2)); // refreshed after the write
   });
 
   it('passes the write\'s warnings on', async () => {

@@ -1,12 +1,11 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { sendSuccess, sendBadRequest, ErrorCode, validateBody, requirePermission, audited, actorId, proposable, recordAudit, withProposalProvenance } from '@pipeline-builder/api-core';
+import { sendSuccess, sendBadRequest, ErrorCode, validateBody, requirePermission, audited, actorId, proposable, recordAudit, withProposalProvenance, retentionOrgIdFor } from '@pipeline-builder/api-core';
 import { withRoute } from '@pipeline-builder/api-server';
 import { reportingService } from '@pipeline-builder/pipeline-data';
 import { Router } from 'express';
 import { z } from 'zod';
-import { retentionOrgIdFor } from '../helpers/retention-cap.js';
 
 /**
  * Per-org reporting configuration. Mounted under `/reports/settings`

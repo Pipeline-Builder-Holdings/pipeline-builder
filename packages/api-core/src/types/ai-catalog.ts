@@ -178,7 +178,7 @@ export const BEDROCK_BYOK_REGIONS: readonly string[] = [
 ].sort();
 
 /** The cross-region inference geography of an AWS region (`us`, `eu`, `apac`), or null for any other. */
-export function bedrockGeographyOf(region: string): 'us' | 'eu' | 'apac' | null {
+function bedrockGeographyOf(region: string): 'us' | 'eu' | 'apac' | null {
   if (/^us-(?:east|west)-\d+$/.test(region)) return 'us';
   if (/^eu-[a-z]+-\d+$/.test(region)) return 'eu';
   if (/^ap-[a-z]+-\d+$/.test(region)) return 'apac';
@@ -334,7 +334,7 @@ export const AI_CALLER_TYPE_LABELS: Record<AiCallerType, string> = {
  *  - `ask-scheduled-off` — outside Ask's own window (`ASK_AGENT_SCHEDULE_*`);
  *  - `scheduled-off` — outside the Platform model's window (`PLATFORM_MODEL_SCHEDULE_*`).
  */
-export const ASK_UNAVAILABLE_REASONS = {
+const ASK_UNAVAILABLE_REASONS = {
   'disabled-by-deployment': { temporary: false },
   'platform-model-disabled': { temporary: false },
   'disabled': { temporary: false },

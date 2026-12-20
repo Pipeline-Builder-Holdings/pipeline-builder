@@ -70,7 +70,3 @@ export function findConfusableName(candidate: string, names: Iterable<string>): 
   return null;
 }
 
-/** Whether `candidate` is confusable with any of `names`. */
-export function isConfusableName(candidate: string, names: Iterable<string>): boolean {
-  return findConfusableName(candidate, names) !== null;
-}

@@ -168,7 +168,7 @@ export function mayPushBaseImages(decoded: Pick<PlatformJwtPayload, 'principalTy
  *  - a USER: `plugins:write` or an admin role. A `registry:push` scope on a
  *    person's key grants nothing here: that scope is the machine credential's.
  */
-export function mayPushPlugins(decoded: Pick<PlatformJwtPayload, 'principalType' | 'isAdmin' | 'permissions' | 'scope'>, serviceName: string | undefined): boolean {
+function mayPushPlugins(decoded: Pick<PlatformJwtPayload, 'principalType' | 'isAdmin' | 'permissions' | 'scope'>, serviceName: string | undefined): boolean {
   const holdsWrite = !!decoded.isAdmin || (decoded.permissions?.includes('plugins:write') ?? false);
   if (decoded.principalType === 'service') return serviceName === PLUGIN_PUSH_SERVICE && holdsWrite;
   if (decoded.principalType === 'service_account') return holdsWrite || decoded.scope === REGISTRY_PUSH_SCOPE;

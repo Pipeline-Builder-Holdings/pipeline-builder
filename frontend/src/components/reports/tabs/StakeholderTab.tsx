@@ -119,6 +119,15 @@ export function StakeholderTab({
   const setSelectedId = useCallback((id: string | null) => selectInUrl(id, null), [selectInUrl]);
   const setSelectedRunId = useCallback((id: string | null) => selectInUrl(selectedId, id), [selectInUrl, selectedId]);
   const [editing, setEditing] = useState<ReportDefinition | null>(null);
+  /** The open form has unsaved edits. */
+  const [formDirty, setFormDirty] = useState(false);
+  /** The report Edit was pressed on while the open form had unsaved edits: asked about first. */
+  const [editNext, setEditNext] = useState<ReportDefinition | null>(null);
+  const openEditor = (definition: ReportDefinition) => {
+    if (editing?.id === definition.id) return;
+    if (formDirty) setEditNext(definition);
+    else setEditing(definition);
+  };
   /** The definition whose ownership is being handed over, if any. */
   const [transferring, setTransferring] = useState<ReportDefinition | null>(null);
   const [draftingNew, setDraftingNew] = useState(false);
@@ -339,8 +348,22 @@ export function StakeholderTab({
                   setSelectedId(saved.id);
                   invalidate.reportDefinitions();
                 }}
+                onDirtyChange={setFormDirty}
                 onCancel={() => { setDraftingNew(false); setEditing(null); }}
               />
+            )}
+
+            {editNext && (
+              <ConfirmDialog
+                title="Discard your unsaved changes?"
+                confirmLabel="Discard changes"
+                cancelLabel="Keep editing"
+                tone="danger"
+                onConfirm={() => { setEditing(editNext); setEditNext(null); }}
+                onCancel={() => setEditNext(null)}
+              >
+                <p className="text-sm text-fg-muted">{`Opening ${editNext.name} replaces the report you are editing, and what you changed is lost.`}</p>
+              </ConfirmDialog>
             )}
 
             {!loading && list.length === 0 && !draftingNew && (
@@ -381,7 +404,7 @@ export function StakeholderTab({
                         <Button size="xs" variant="secondary" onClick={() => generate(definition.id)} loading={action.loading} readOnly={readOnly}>
                           <RefreshCw className="w-3 h-3" aria-hidden="true" /> Generate
                         </Button>
-                        <Button size="xs" variant="secondary" onClick={() => setEditing(definition)} readOnly={readOnly}>Edit</Button>
+                        <Button size="xs" variant="secondary" onClick={() => openEditor(definition)} readOnly={readOnly}>Edit</Button>
                         {/* Ownership decides what a scheduled run can SEE, and two of the three
                             pause reasons are fixed by transferring — so this has to be reachable
                             from the row that shows the pause, not buried in an edit form. */}

@@ -56,9 +56,10 @@ export type AlertRuleValidationResult =
 // Validation
 // ---------------------------------------------------------------------------
 
-/** Prometheus duration syntax. Loose by design  Prometheus rejects malformed
- * durations on reload so we only need to catch the obvious garbage. */
-const DURATION_RE = /^(\d+(?:y|w|d|h|m|s|ms))+$/;
+/** Prometheus duration syntax: each unit at most once, largest first. Exact,
+ * because every org's rules share ONE materialized file: a duration Prometheus
+ * refuses makes it refuse the whole file, not just this rule. */
+const DURATION_RE = /^(?=.)(?:\d+y)?(?:\d+w)?(?:\d+d)?(?:\d+h)?(?:\d+m)?(?:\d+s)?(?:\d+ms)?$/;
 /** Alert name must match `^[a-zA-Z_:][a-zA-Z0-9_:]*$` after slugification. */
 const NAME_RE = /^[a-zA-Z0-9 _-]+$/;
 

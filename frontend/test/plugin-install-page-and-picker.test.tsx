@@ -97,6 +97,27 @@ describe('pipeline editor plugin picker', () => {
     api.getPluginShadowing.mockReturnValue(ok({ shadowing: [{ name: 'my-build', pluginIds: ['p1'], listing: { publisherHandle: 'pipeline-builder', name: 'my-build', publisherTier: 'official' } }] }));
   });
 
+  it('typing another name drops the pin of the plugin picked before it', async () => {
+    const onValue = jest.fn<AnyFn>();
+    render(<Harness initial={createEmptyPlugin()} onValue={onValue} />);
+    const input = screen.getByPlaceholderText('plugin-name (type or select)');
+    fireEvent.focus(input);
+    fireEvent.click(await screen.findByRole('option', { name: /my-build/ }));
+    await waitFor(() => expect((onValue.mock.calls.at(-1)![0] as FormPluginOptions).filter).toMatchObject({ id: 'p1', name: 'my-build', version: '1.0.0' }));
+    fireEvent.change(input, { target: { value: 'other-build' } });
+    const last = onValue.mock.calls.at(-1)![0] as FormPluginOptions;
+    expect(last.name).toBe('other-build');
+    expect(last.filter).toEqual(createEmptyPlugin().filter);
+  });
+
+  it('typing a name keeps filters set by hand', () => {
+    const onValue = jest.fn<AnyFn>();
+    const initial = { ...createEmptyPlugin(), name: 'lint', filter: { ...createEmptyPlugin().filter, version: '2.0.0' } };
+    render(<Harness initial={initial} onValue={onValue} />);
+    fireEvent.change(screen.getByPlaceholderText('plugin-name (type or select)'), { target: { value: 'lint-js' } });
+    expect((onValue.mock.calls.at(-1)![0] as FormPluginOptions).filter.version).toBe('2.0.0');
+  });
+
   it('offers own plugins and resolvable listings; picking a listing writes publisher + name', async () => {
     const onValue = jest.fn<AnyFn>();
     render(<Harness initial={createEmptyPlugin()} onValue={onValue} />);

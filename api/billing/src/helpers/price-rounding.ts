@@ -97,6 +97,22 @@ export function snapNetCharge(grossCents: number, rawCreditCents: number): { net
 }
 
 /**
+ * The volume-discount percent that applies to `quantity` units of `bundle` — the
+ * highest `volumeTiers` entry whose `minQuantity ≤ quantity`, else 0. Config sorts
+ * tiers ascending, so the last one that qualifies wins.
+ */
+export function volumeDiscountPct(
+  bundle: { volumeTiers?: ReadonlyArray<{ minQuantity: number; discountPercent: number }> } | undefined,
+  quantity: number,
+): number {
+  let pct = 0;
+  for (const t of bundle?.volumeTiers ?? []) {
+    if (quantity >= t.minQuantity) pct = t.discountPercent;
+  }
+  return pct;
+}
+
+/**
  * The volume credit a line of `grossCents` earns at `pct` percent: the raw
  * percentage rounded ONCE over the whole line, then net-snapped
  * ({@link snapNetCharge}). `0` when the snap leaves nothing to credit — the

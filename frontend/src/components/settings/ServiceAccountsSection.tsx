@@ -20,7 +20,7 @@ import { ServiceAccountDrawer } from '@/components/settings/ServiceAccountDrawer
 import { CreateServiceAccountForm } from '@/components/settings/CreateServiceAccountForm';
 import { ServiceAccountDetails } from '@/components/settings/ServiceAccountDetails';
 import { ServiceAccountKeys } from '@/components/settings/ServiceAccountKeys';
-import type { ServiceAccountAction } from '@/components/settings/service-account-actions';
+import { ACTION_OUTCOME, type ServiceAccountAction } from '@/components/settings/service-account-actions';
 import { useFetch } from '@/hooks/useFetch';
 import { useMutation } from '@/hooks/useMutation';
 import { formatError } from '@/lib/constants';
@@ -120,65 +120,75 @@ export function ServiceAccountsSection({ orgId, readOnly }: { orgId: string; rea
     });
   };
 
-  /** Run the held action with the freshly-minted step-up token. */
-  const executeM = useMutation({
-    fn: async (action: ServiceAccountAction, stepUpToken: string) => {
-      if (action.kind === 'create') {
-        const res = await api.createServiceAccount(orgId, {
+  /** Send the held action with the freshly-minted step-up token. */
+  const send = (action: ServiceAccountAction, stepUpToken: string) => {
+    switch (action.kind) {
+      case 'create':
+        return api.createServiceAccount(orgId, {
           name: action.name,
           ...(action.description ? { description: action.description } : {}),
           roleIds: action.roleIds,
           tokenBudget: action.tokenBudget,
         }, stepUpToken);
-        if (res.success) {
-          toast.success('Service account created');
-          setCreateFormKey((k) => k + 1);
-        } else {toast.error('Failed to create service account');}
-      } else if (action.kind === 'details') {
-        const res = await api.updateServiceAccount(orgId, action.accountId, action.changes, stepUpToken);
-        if (res.success) {
-          toast.success('Service account updated');
-          setDetailsEditor(null);
-        } else {toast.error('Failed to update service account');}
-      } else if (action.kind === 'key') {
-        setNewKey(null);
-        const res = await api.createServiceAccountKey(orgId, action.accountId, {
+      case 'details':
+        return api.updateServiceAccount(orgId, action.accountId, action.changes, stepUpToken);
+      case 'key':
+        return api.createServiceAccountKey(orgId, action.accountId, {
           name: action.name,
           expiresIn: action.expiresIn,
           ...(action.ipAllowlist.length > 0 ? { ipAllowlist: action.ipAllowlist } : {}),
           ...(action.scope ? { scope: action.scope } : {}),
         }, stepUpToken);
-        if (res.success && res.data) {
-          setNewKey(res.data.key);
-          setKeyForm(null);
-          toast.success(`Key created for ${action.accountName}`);
-        } else {toast.error('Failed to create key');}
-      } else if (action.kind === 'toggle') {
-        const res = await api.updateServiceAccount(orgId, action.accountId, { disabled: action.disabled }, stepUpToken);
-        if (res.success) toast.success(action.disabled ? 'Service account disabled' : 'Service account enabled');
-        else toast.error('Failed to update service account');
-      } else if (action.kind === 'roles') {
-        const res = await api.updateServiceAccount(orgId, action.accountId, { roleIds: action.roleIds }, stepUpToken);
-        if (res.success) {
-          toast.success('Roles updated');
-          // The saved set is the stored set; drop the draft so the Save
-          // button goes away instead of offering to re-send what just landed.
-          setRoleDrafts((prev) => {
-            const next = { ...prev };
-            delete next[action.accountId];
-            return next;
-          });
-        } else {toast.error('Failed to update roles');}
-      } else {
-        const res = await api.deleteServiceAccount(orgId, action.accountId, stepUpToken);
-        if (res.success) toast.success(`${action.name} deleted`);
-        else toast.error('Failed to delete service account');
-      }
-      await reload();
+      case 'toggle':
+        return api.updateServiceAccount(orgId, action.accountId, { disabled: action.disabled }, stepUpToken);
+      case 'roles':
+        return api.updateServiceAccount(orgId, action.accountId, { roleIds: action.roleIds }, stepUpToken);
+      case 'delete':
+        return api.deleteServiceAccount(orgId, action.accountId, stepUpToken);
+    }
+  };
+
+  /** The action went through: say so and close the form it came from. */
+  const landed = (action: ServiceAccountAction) => {
+    toast.success(ACTION_OUTCOME[action.kind].done(action as never));
+    if (action.kind === 'create') {
+      setCreateFormKey((k) => k + 1);
+    } else if (action.kind === 'details') {
+      setDetailsEditor(null);
+    } else if (action.kind === 'key') {
+      setKeyForm(null);
+    } else if (action.kind === 'roles') {
+      // The saved set is the stored set; drop the draft so the Save
+      // button goes away instead of offering to re-send what just landed.
+      setRoleDrafts((prev) => {
+        const next = { ...prev };
+        delete next[action.accountId];
+        return next;
+      });
+    }
+  };
+
+  const executeM = useMutation({
+    fn: async (action: ServiceAccountAction, stepUpToken: string) => {
+      if (action.kind === 'key') setNewKey(null);
+      const res = await send(action, stepUpToken);
+      if (!res.success) throw new Error(ACTION_OUTCOME[action.kind].failed);
+      return res;
     },
     scopeKey: orgId,
     errorFallback: 'Action failed',
     toast: { error: true },
+    onSuccess: async (res, action) => {
+      if (res.data && 'key' in res.data) setNewKey(res.data.key);
+      landed(action);
+      await reload();
+    },
+    // A token that raced its expiry is refused again and the global dialog
+    // replays the action (never a key mint): it is done all the same.
+    onStepUpResumed: (_replay, action) => {
+      landed(action);
+      void reload();
+    },
   });
   const execute = async (stepUpToken: string) => {
     if (!pending) return;

@@ -152,6 +152,12 @@ export async function refreshLatestForPlugin(
   owner: { publisher: string } | { orgId: string },
   latestVersion: string,
 ): Promise<number> {
+  const resolved = schema.pipelinePluginResolution.resolvedVersion;
+  // The leading digits of one component: a prerelease or build tag (`3-beta`,
+  // `4+meta`) would throw on the cast and fail the refresh for every pipeline.
+  const component = (version: SQL, part: number): SQL => sql`substring(split_part(${version}, '.', ${sql.raw(String(part))}) from '^[0-9]+')::int`;
+  const latest = (part: number): SQL => component(sql`${latestVersion}::text`, part);
+  const current = (part: number): SQL => component(sql`${resolved}`, part);
   const rows = await withTenantTx((tx) => tx.update(schema.pipelinePluginResolution)
     .set({
       latestVersion,
@@ -161,12 +167,12 @@ export async function refreshLatestForPlugin(
       // inconsistent types for the same parameter (varchar for the assignment,
       // text for `split_part`) and refuses to plan the statement.
       versionGap: sql`CASE
-        WHEN ${schema.pipelinePluginResolution.resolvedVersion} IS NULL THEN NULL
-        WHEN split_part(${latestVersion}::text, '.', 1)::int > split_part(${schema.pipelinePluginResolution.resolvedVersion}, '.', 1)::int THEN 'major'
-        WHEN split_part(${latestVersion}::text, '.', 1)::int < split_part(${schema.pipelinePluginResolution.resolvedVersion}, '.', 1)::int THEN 'none'
-        WHEN split_part(${latestVersion}::text, '.', 2)::int > split_part(${schema.pipelinePluginResolution.resolvedVersion}, '.', 2)::int THEN 'minor'
-        WHEN split_part(${latestVersion}::text, '.', 2)::int < split_part(${schema.pipelinePluginResolution.resolvedVersion}, '.', 2)::int THEN 'none'
-        WHEN split_part(${latestVersion}::text, '.', 3)::int > split_part(${schema.pipelinePluginResolution.resolvedVersion}, '.', 3)::int THEN 'patch'
+        WHEN ${resolved} IS NULL THEN NULL
+        WHEN ${latest(1)} > ${current(1)} THEN 'major'
+        WHEN ${latest(1)} < ${current(1)} THEN 'none'
+        WHEN ${latest(2)} > ${current(2)} THEN 'minor'
+        WHEN ${latest(2)} < ${current(2)} THEN 'none'
+        WHEN ${latest(3)} > ${current(3)} THEN 'patch'
         ELSE 'none' END`,
       computedAt: new Date(),
     })
@@ -177,7 +183,7 @@ export async function refreshLatestForPlugin(
         : [isNull(schema.pipelinePluginResolution.pluginPublisher), eq(schema.pipelinePluginResolution.orgId, owner.orgId)]),
       // Only rows whose resolved version parses as semver; anything else has no
       // gap to compute and the CASE would throw on the cast.
-      sql`${schema.pipelinePluginResolution.resolvedVersion} ~ '^[0-9]+\\.[0-9]+\\.[0-9]+'`,
+      sql`${resolved} ~ '^[0-9]+\\.[0-9]+\\.[0-9]+'`,
     ))
     .returning({ pipelineId: schema.pipelinePluginResolution.pipelineId }));
   return (rows as unknown[]).length;
@@ -272,6 +278,9 @@ export function exposureFromScan(state: ScanState): ExposureCounts | null {
   return { criticalCount: flag.gated, highCount: flag.high, topFindings: flag.findings.slice(0, EXPOSURE_TOP_FINDINGS), findingKeys: keysOf(flag.findings) };
 }
 
+/** Rows per exposure INSERT: 14 binds a row against Postgres' 65535 per statement. */
+const UPSERT_CHUNK_ROWS = 1000;
+
 /**
  * Open or refresh exposures.
  *
@@ -305,53 +314,59 @@ export async function upsertExposures(inputs: readonly ExposureInput[], now = ne
   }));
 
   try {
-    const landed = await withTenantTx((tx) => tx.insert(schema.pluginVulnExposure).values(values)
-      .onConflictDoUpdate({
-        target: [
-          schema.pluginVulnExposure.pipelineId,
-          schema.pluginVulnExposure.pluginName,
-          schema.pluginVulnExposure.pluginVersion,
-          schema.pluginVulnExposure.imageDigest,
-          schema.pluginVulnExposure.source,
-        ],
-        set: {
-          criticalCount: sql`excluded.critical_count`,
-          highCount: sql`excluded.high_count`,
-          topFindings: sql`excluded.top_findings`,
-          findingKeys: sql`excluded.finding_keys`,
-          // Still exposed, so the fix marker is cleared: a row that was closed by a
-          // deploy and is flagged again is a regression, and leaving `fixed_at` set
-          // would hide it.
-          fixedAt: null,
-          // An acceptance past its deadline stops being an acceptance. That is the
-          // entire point of time-boxing it, and it is enforced HERE rather than at
-          // read time so the stored state is the truth.
-          // An acceptance covers the findings it was made over, never ones found
-          // since: a refresh carrying a finding key the acceptance did not freeze
-          // reopens the row, so the decision is made again about what is there now.
-          triageState: sql`CASE
-            WHEN ${schema.pluginVulnExposure.triageState} = 'accepted'
-             AND ${schema.pluginVulnExposure.acceptedUntil} IS NOT NULL
-             AND ${schema.pluginVulnExposure.acceptedUntil} <= ${now}
-            THEN 'open'
-            WHEN ${schema.pluginVulnExposure.triageState} = 'accepted'
-             AND NOT (excluded.finding_keys <@ ${schema.pluginVulnExposure.acceptedFindingKeys})
-            THEN 'open'
-            WHEN ${schema.pluginVulnExposure.triageState} = 'fixed' THEN 'open'
-            -- A REMOVED step / pipeline back on the same version: its acceptance
-            -- returns if still in force and it covers what the version carries now.
-            WHEN ${schema.pluginVulnExposure.triageState} = 'removed'
-             AND ${schema.pluginVulnExposure.acceptedUntil} IS NOT NULL
-             AND ${schema.pluginVulnExposure.acceptedUntil} > ${now}
-             AND excluded.finding_keys <@ ${schema.pluginVulnExposure.acceptedFindingKeys}
-            THEN 'accepted'
-            WHEN ${schema.pluginVulnExposure.triageState} = 'removed' THEN 'open'
-            ELSE ${schema.pluginVulnExposure.triageState} END`,
-          updatedAt: now,
-        },
-      })
-      .returning({ id: schema.pluginVulnExposure.id }));
-    return (landed as unknown[]).length;
+    return await withTenantTx(async (tx) => {
+      let landed = 0;
+      for (let i = 0; i < values.length; i += UPSERT_CHUNK_ROWS) {
+        const rows = await tx.insert(schema.pluginVulnExposure).values(values.slice(i, i + UPSERT_CHUNK_ROWS))
+          .onConflictDoUpdate({
+            target: [
+              schema.pluginVulnExposure.pipelineId,
+              schema.pluginVulnExposure.pluginName,
+              schema.pluginVulnExposure.pluginVersion,
+              schema.pluginVulnExposure.imageDigest,
+              schema.pluginVulnExposure.source,
+            ],
+            set: {
+              criticalCount: sql`excluded.critical_count`,
+              highCount: sql`excluded.high_count`,
+              topFindings: sql`excluded.top_findings`,
+              findingKeys: sql`excluded.finding_keys`,
+              // Still exposed, so the fix marker is cleared: a row that was closed by a
+              // deploy and is flagged again is a regression, and leaving `fixed_at` set
+              // would hide it.
+              fixedAt: null,
+              // An acceptance past its deadline stops being an acceptance. That is the
+              // entire point of time-boxing it, and it is enforced HERE rather than at
+              // read time so the stored state is the truth.
+              // An acceptance covers the findings it was made over, never ones found
+              // since: a refresh carrying a finding key the acceptance did not freeze
+              // reopens the row, so the decision is made again about what is there now.
+              triageState: sql`CASE
+                WHEN ${schema.pluginVulnExposure.triageState} = 'accepted'
+                 AND ${schema.pluginVulnExposure.acceptedUntil} IS NOT NULL
+                 AND ${schema.pluginVulnExposure.acceptedUntil} <= ${now}
+                THEN 'open'
+                WHEN ${schema.pluginVulnExposure.triageState} = 'accepted'
+                 AND NOT (excluded.finding_keys <@ ${schema.pluginVulnExposure.acceptedFindingKeys})
+                THEN 'open'
+                WHEN ${schema.pluginVulnExposure.triageState} = 'fixed' THEN 'open'
+                -- A REMOVED step / pipeline back on the same version: its acceptance
+                -- returns if still in force and it covers what the version carries now.
+                WHEN ${schema.pluginVulnExposure.triageState} = 'removed'
+                 AND ${schema.pluginVulnExposure.acceptedUntil} IS NOT NULL
+                 AND ${schema.pluginVulnExposure.acceptedUntil} > ${now}
+                 AND excluded.finding_keys <@ ${schema.pluginVulnExposure.acceptedFindingKeys}
+                THEN 'accepted'
+                WHEN ${schema.pluginVulnExposure.triageState} = 'removed' THEN 'open'
+                ELSE ${schema.pluginVulnExposure.triageState} END`,
+              updatedAt: now,
+            },
+          })
+          .returning({ id: schema.pluginVulnExposure.id });
+        landed += (rows as unknown[]).length;
+      }
+      return landed;
+    });
   } catch (err) {
     logger.warn('Plugin exposure upsert failed', { count: values.length, error: errorMessage(err) });
     return 0;
@@ -428,12 +443,11 @@ export async function closeFixedExposures(
  */
 export async function closePipelineExposures(
   pipelineId: string,
-  state: 'removed',
   opts: { source?: ExposureSource } = {},
   now = new Date(),
 ): Promise<number> {
   const rows = await withTenantTx((tx) => tx.update(schema.pluginVulnExposure)
-    .set({ fixedAt: now, triageState: state, updatedAt: now })
+    .set({ fixedAt: now, triageState: 'removed', updatedAt: now })
     .where(and(
       eq(schema.pluginVulnExposure.pipelineId, pipelineId),
       isNull(schema.pluginVulnExposure.fixedAt),
@@ -927,34 +941,4 @@ export async function reopenLapsedAcceptances(now = new Date()): Promise<LapsedA
     logger.warn('Lapsed acceptances not reopened', { error: errorMessage(err) });
     return [];
   }
-}
-
-/**
- * Exposures whose acceptance has lapsed, for the org's security notifications.
- *
- * Surfaced rather than silently reopened: somebody decided to accept this until a
- * date, that date has passed, and the person who decided is the one who should
- * hear about it.
- */
-export async function lapsedAcceptances(orgId: string, now = new Date()): Promise<Array<{
-  id: string;
-  pluginName: string;
-  pluginVersion: string;
-  triagedBy: string | null;
-  acceptedUntil: Date | null;
-}>> {
-  const rows = await withTenantTx((tx) => tx.select({
-    id: schema.pluginVulnExposure.id,
-    pluginName: schema.pluginVulnExposure.pluginName,
-    pluginVersion: schema.pluginVulnExposure.pluginVersion,
-    triagedBy: schema.pluginVulnExposure.triagedBy,
-    acceptedUntil: schema.pluginVulnExposure.acceptedUntil,
-  }).from(schema.pluginVulnExposure)
-    .where(and(
-      eq(schema.pluginVulnExposure.orgId, orgId),
-      eq(schema.pluginVulnExposure.triageState, 'accepted'),
-      isNull(schema.pluginVulnExposure.fixedAt),
-      lte(schema.pluginVulnExposure.acceptedUntil, now),
-    )));
-  return rows as Array<{ id: string; pluginName: string; pluginVersion: string; triagedBy: string | null; acceptedUntil: Date | null }>;
 }

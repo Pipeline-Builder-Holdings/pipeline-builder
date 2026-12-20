@@ -152,7 +152,6 @@ jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@p
 
 jest.unstable_mockModule('../src/helpers/retention-cap.js', () => ({
   resolveOrgRetentionWindow: (...a: unknown[]) => mockRetentionWindow(...a),
-  retentionOrgIdFor: () => 'acme',
 }));
 
 // Delivery itself is report-delivery's suite; here only WHETHER the routes hand a run

@@ -15,13 +15,13 @@ import { tunables } from '../config/tunables.js';
 import type { StripeConfig } from '../config.js';
 import { mapStripeStatus } from '../helpers/stripe-helpers.js';
 import { stripeSubscriptionPeriod } from '../helpers/stripe-period.js';
+import { skuOfStripePrice, splitStripeItems, stripePriceKey } from '../helpers/stripe-price-map.js';
 import type { BillingInterval } from '../models/subscription.js';
 
 const logger = createLogger('stripe-provider');
 
 /** The Stripe API version every call is made at. */
 export const STRIPE_API_VERSION = '2026-12-16.endive';
-
 
 /** Metric names for every Stripe call this provider makes. */
 const PROVIDER_CALLS_METRIC = 'billing_provider_calls_total';
@@ -118,6 +118,19 @@ export class StripeProvider implements PaymentProvider {
     return customer.id;
   }
 
+  /** The configured Stripe Price for a plan at an interval. Throws when `STRIPE_PRICE_MAP` has none. */
+  private planPriceId(planId: string, interval: BillingInterval): string {
+    const priceKey = stripePriceKey(planId, interval);
+    const priceId = this.stripeConfig.priceToPlanMap[priceKey];
+    if (!priceId) {
+      throw new Error(
+        `No Stripe Price ID configured for plan "${planId}" with interval "${interval}". `
+        + `Expected key "${priceKey}" in STRIPE_PRICE_MAP.`,
+      );
+    }
+    return priceId;
+  }
+
   /**
    * Create a Stripe subscription for the customer.
    * Looks up the Stripe Price ID from config using the "{planId}_{interval}" key.
@@ -129,15 +142,7 @@ export class StripeProvider implements PaymentProvider {
     idempotencyKey?: string,
     subscriptionRef?: string,
   ): Promise<ExternalSubscriptionResult> {
-    const priceKey = `${planId}_${interval}`;
-    const priceId = this.stripeConfig.priceToPlanMap[priceKey];
-
-    if (!priceId) {
-      throw new Error(
-        `No Stripe Price ID configured for plan "${planId}" with interval "${interval}". `
-        + `Expected key "${priceKey}" in STRIPE_PRICE_MAP.`,
-      );
-    }
+    const priceId = this.planPriceId(planId, interval);
 
     logger.info('Creating Stripe subscription', { customerId, planId, interval, priceId });
 
@@ -183,14 +188,7 @@ export class StripeProvider implements PaymentProvider {
     interval: BillingInterval,
     opts: { orgId: string; successUrl: string; cancelUrl: string; referralCode?: string },
   ): Promise<string> {
-    const priceKey = `${planId}_${interval}`;
-    const priceId = this.stripeConfig.priceToPlanMap[priceKey];
-    if (!priceId) {
-      throw new Error(
-        `No Stripe Price ID configured for plan "${planId}" with interval "${interval}". `
-        + `Expected key "${priceKey}" in STRIPE_PRICE_MAP.`,
-      );
-    }
+    const priceId = this.planPriceId(planId, interval);
     const metadata: Record<string, string> = { orgId: opts.orgId, planId, interval };
     // Carry the referral/promo code so the webhook can grant signup credit on
     // completion (parity with the in-app create path).
@@ -298,37 +296,28 @@ export class StripeProvider implements PaymentProvider {
     logger.info('Updating Stripe subscription plan', { externalId, planId, interval });
 
     const subscription = await tracked('subscriptions.retrieve', () => this.stripe.subscriptions.retrieve(externalId));
-    const currentItem = subscription.items.data[0];
+    const { planItem, otherItems } = splitStripeItems(subscription.items.data, this.stripeConfig.priceToPlanMap);
 
-    if (!currentItem) {
+    if (!planItem) {
       throw new Error(`Stripe subscription ${externalId} has no items`);
     }
 
     // Look up the target price via the same `{planId}_{interval}` reverse the
     // webhook + createSubscription use — the caller-supplied interval is
     // authoritative, so plan and cadence changes both land on the right price.
-    const priceKey = `${planId}_${interval}`;
-    const priceId = this.stripeConfig.priceToPlanMap[priceKey];
-
-    if (!priceId) {
-      throw new Error(
-        `No Stripe Price ID configured for plan "${planId}" with interval "${interval}".`,
-      );
-    }
+    const priceId = this.planPriceId(planId, interval);
 
     // Stripe refuses a subscription whose items bill at different intervals, so
     // an interval change moves the BUNDLE line items too, in this same update:
     // swapping only the base item was refused for every account holding a priced
     // add-on. Each is re-priced to its own `{bundleId}_{interval}` at its current
     // quantity; the caller's add-on sync then reconciles the set (prunes etc.).
-    const items: Stripe.SubscriptionUpdateParams.Item[] = [{ id: currentItem.id, price: priceId }];
-    const keyOfPrice = new Map(Object.entries(this.stripeConfig.priceToPlanMap).map(([key, id]) => [id, key]));
-    for (const it of subscription.items.data.slice(1)) {
-      const key = it.price?.id ? keyOfPrice.get(it.price.id) : undefined;
-      const idx = key ? key.lastIndexOf('_') : -1;
-      if (!key || idx <= 0 || key.slice(idx + 1) === interval) continue;
-      const bundleId = key.slice(0, idx);
-      const target = this.stripeConfig.priceToPlanMap[`${bundleId}_${interval}`];
+    const items: Stripe.SubscriptionUpdateParams.Item[] = [{ id: planItem.id, price: priceId }];
+    for (const it of otherItems) {
+      const sku = skuOfStripePrice(this.stripeConfig.priceToPlanMap, it.price?.id);
+      if (!sku || sku.interval === interval) continue;
+      const bundleId = sku.skuId;
+      const target = this.stripeConfig.priceToPlanMap[stripePriceKey(bundleId, interval)];
       if (target) {
         items.push({ id: it.id, price: target, quantity: it.quantity ?? 1 });
       } else {
@@ -397,9 +386,9 @@ export class StripeProvider implements PaymentProvider {
   }
 
   /**
-   * Reconcile add-on line items on the Stripe subscription: keep the base plan
-   * item (item[0], created at subscribe time), delete any prior bundle items,
-   * and add the current bundles (price `<bundleId>_<interval>` × quantity).
+   * Reconcile add-on line items on the Stripe subscription: keep the plan
+   * item (see `splitStripeItems`), delete any prior bundle items, and add the
+   * current bundles (price `<bundleId>_<interval>` × quantity).
    * Stripe prorates the change. A bundle with no configured price is skipped —
    * silently when the CATALOG price is 0 (deliberately free, so there is nothing
    * to charge), and loudly otherwise, because that is a revenue leak.
@@ -410,15 +399,15 @@ export class StripeProvider implements PaymentProvider {
     interval: BillingInterval,
   ): Promise<void> {
     const subscription = await tracked('subscriptions.retrieve', () => this.stripe.subscriptions.retrieve(externalId));
-    const [baseItem, ...bundleItems] = subscription.items.data;
-    if (!baseItem) throw new Error(`Stripe subscription ${externalId} has no items`);
+    const { planItem, otherItems } = splitStripeItems(subscription.items.data, this.stripeConfig.priceToPlanMap);
+    if (!planItem) throw new Error(`Stripe subscription ${externalId} has no items`);
 
-    const items: Stripe.SubscriptionUpdateParams.Item[] = [{ id: baseItem.id }];
+    const items: Stripe.SubscriptionUpdateParams.Item[] = [{ id: planItem.id }];
     // Remove all previously-added bundle line items (rebuilt below).
-    for (const it of bundleItems) items.push({ id: it.id, deleted: true });
+    for (const it of otherItems) items.push({ id: it.id, deleted: true });
     // Add the current bundles.
     for (const { bundleId, quantity } of addons) {
-      const priceId = this.stripeConfig.priceToPlanMap[`${bundleId}_${interval}`];
+      const priceId = this.stripeConfig.priceToPlanMap[stripePriceKey(bundleId, interval)];
       if (!priceId) {
         // A FREE bundle has no Stripe Price by design — there is nothing to
         // charge, so dropping its line item is correct and not a leak. Without

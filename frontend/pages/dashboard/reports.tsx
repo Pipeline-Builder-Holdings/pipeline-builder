@@ -68,6 +68,19 @@ const SECTION_LABELS: Record<ReportsSection, string> = {
   scorecard: 'Scorecard',
   insights: 'Insights',
 };
+/** The feature whose verdict a report waits for before it renders; null = nothing on it is gated. */
+const REPORT_GATE = {
+  pipelines: null,
+  plugins: null,
+  teams: 'advanced_reporting',
+  delivery: 'advanced_reporting',
+  dora: 'advanced_reporting',
+  flow: 'advanced_reporting',
+  scorecard: 'advanced_reporting',
+  insights: 'advanced_reporting',
+  security: 'advanced_reporting',
+  stakeholder: 'stakeholder_reports',
+} as const satisfies Record<ReportId, 'advanced_reporting' | 'stakeholder_reports' | null>;
 
 // Quick date-range presets. Each maps to a rolling window ending today; the
 // bounds are computed client-side as `YYYY-MM-DD` (the format the native date
@@ -240,6 +253,10 @@ export default function ReportsPage() {
     };
   });
 
+  const gates = { advanced_reporting: doraGate, stakeholder_reports: stakeholderGate };
+  const gateFlag = REPORT_GATE[topTab];
+  const waiting = gateFlag !== null && !gates[gateFlag].isLoaded;
+
   const tabNoun = topTab === 'dora' ? 'DORA' : topTab === 'plugins' ? 'plugin' : 'pipeline';
   // The Scorecard roll-up is a fixed server-side 30-day window and the
   // Stakeholder tab's saved reports carry their own window and scope — neither
@@ -347,54 +364,43 @@ export default function ReportsPage() {
             <RetryError message={status.error} onRetry={status.refetch} />
           )}
 
+          {/* A gated report waits for the entitlement verdict, so an entitled org
+              never sees a flash of the upsell. */}
+          {waiting ? <TwoColumnSkeleton /> : (<>
           {topTab === 'pipelines' && <PipelinesTab filters={filters} onStatus={onStatus} />}
           {topTab === 'plugins' && <PluginsTab filters={filters} onStatus={onStatus} />}
-          {/* The entitled tabs wait for the entitlement verdict, so an entitled org
-              never sees a flash of the upsell. */}
-          {(topTab === 'dora' || topTab === 'scorecard') && !doraGate.isLoaded && <TwoColumnSkeleton />}
-          {topTab === 'dora' && doraGate.isLoaded && (
+          {topTab === 'dora' && (
             // Marking an outcome is a write gated on `pipelines:write`. Checked with
             // `hasPermission` (not `can()`, which folds in read-only impersonation) so
             // a read-only session still SEES the controls, disabled with the reason.
             <DoraTab filters={filters} enabled={doraEnabled} canMark={hasPermission(user, 'pipelines:write')} markReadOnly={isReadOnly} onStatus={onStatus} />
           )}
-          {topTab === 'scorecard' && doraGate.isLoaded && (
+          {topTab === 'scorecard' && (
             <ScorecardTab enabled={doraEnabled} onStatus={onStatus} />
           )}
-          {/* Insights: the stakeholder report's analytics sections on demand —
-              advanced_reporting, waiting on the verdict like the DORA tab. */}
-          {topTab === 'insights' && !doraGate.isLoaded && <TwoColumnSkeleton />}
-          {topTab === 'insights' && doraGate.isLoaded && (
+          {/* Insights: the stakeholder report's analytics sections on demand. */}
+          {topTab === 'insights' && (
             <InsightsTab filters={filters} enabled={doraEnabled} onStatus={onStatus} />
           )}
           {/* Flow: queue / provisioning time (free) plus its trend and approval wait
-              (advanced_reporting — locked, and never requested, without it). Waits on
-              the verdict so an entitled org never sees a flash of the lock. */}
-          {topTab === 'flow' && !doraGate.isLoaded && <TwoColumnSkeleton />}
-          {topTab === 'flow' && doraGate.isLoaded && (
+              (advanced_reporting — locked, and never requested, without it). */}
+          {topTab === 'flow' && (
             <FlowTab filters={filters} advancedEnabled={doraEnabled} onStatus={onStatus} />
           )}
-          {/* Security: vulnerability exposure / time to fix and the compliance trend —
-              advanced_reporting, waiting on the verdict like the DORA tab. */}
-          {topTab === 'security' && !doraGate.isLoaded && <TwoColumnSkeleton />}
-          {topTab === 'security' && doraGate.isLoaded && (
+          {/* Security: vulnerability exposure / time to fix and the compliance trend. */}
+          {topTab === 'security' && (
             <SecurityTab filters={filters} enabled={doraEnabled} onStatus={onStatus} />
           )}
           {/* Delivery: runner reliability (free) and the deployment calendar
-              (advanced_reporting — locked, and never requested, without it). Waits
-              on the verdict so an entitled org never sees a flash of the lock. */}
-          {topTab === 'delivery' && !doraGate.isLoaded && <TwoColumnSkeleton />}
-          {topTab === 'delivery' && doraGate.isLoaded && (
+              (advanced_reporting — locked, and never requested, without it). */}
+          {topTab === 'delivery' && (
             <DeliveryTab filters={filters} advancedEnabled={doraEnabled} onStatus={onStatus} />
           )}
-          {/* Teams: one row per team + this org (advanced_reporting + reports:rollup),
-              waiting on the verdict like the DORA tab. */}
-          {topTab === 'teams' && !doraGate.isLoaded && <TwoColumnSkeleton />}
-          {topTab === 'teams' && doraGate.isLoaded && (
+          {/* Teams: one row per team + this org (advanced_reporting + reports:rollup). */}
+          {topTab === 'teams' && (
             <TeamsTab filters={filters} enabled={doraEnabled} canRollup={canRollup} onStatus={onStatus} />
           )}
-          {topTab === 'stakeholder' && !stakeholderGate.isLoaded && <TwoColumnSkeleton />}
-          {topTab === 'stakeholder' && stakeholderGate.isLoaded && (
+          {topTab === 'stakeholder' && (
             // The write permissions are read with `hasPermission` (not `can()`, which
             // folds in read-only impersonation) so a read-only session still SEES the
             // controls, disabled with the reason — the same rule the DORA tab follows.
@@ -410,6 +416,7 @@ export default function ReportsPage() {
               onStatus={onStatus}
             />
           )}
+          </>)}
 
         </div>
         </GroupedTabs>

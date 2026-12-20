@@ -11,6 +11,7 @@
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import type { AnyFn } from './helpers/mock-fn';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { StepUpRequiredError } from '../src/lib/api/errors';
 import { mockAuthGuard, pageToast } from './helpers/pageMocks';
 import { READ_ONLY_REASON } from '../src/components/ui/ReadOnlyNotice';
 import { resolvePageGate } from '../src/lib/page-access';
@@ -128,5 +129,19 @@ describe('Runner signing keys (operators)', () => {
     expect(pause).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getAllByText(READ_ONLY_REASON).length).toBeGreaterThanOrEqual(2);
     expect(screen.queryByText('Requires orgs:manage')).not.toBeInTheDocument();
+  });
+});
+
+describe('Runner signing keys: a pause the global step-up dialog replayed', () => {
+  it('says runs are paused and re-reads the state', async () => {
+    // Refused again (the token raced its expiry); the global dialog replays it.
+    const refusal = new StepUpRequiredError('Confirm it is you', 'STEP_UP_REQUIRED');
+    refusal.attachResume(Promise.resolve(ok({ paused: true })));
+    api.setRunnerDeliveriesPaused.mockRejectedValue(refusal);
+    render(<RunnerSigningKeysPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Pause all pipeline runs' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm step-up' }));
+    await waitFor(() => expect(pageToast.success).toHaveBeenCalledWith('All pipeline runs are paused'));
+    await waitFor(() => expect(api.getRunnerDeliveries).toHaveBeenCalledTimes(2));
   });
 });

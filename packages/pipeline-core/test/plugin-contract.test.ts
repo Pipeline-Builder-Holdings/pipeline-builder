@@ -42,6 +42,7 @@ describe('isContractValueOfType (mirrors the template evaluator)', () => {
     ['number', '3.5', true],
     ['number', 'three', false],
     ['number', Infinity, false],
+    ['number', '  ', false],
     ['bool', true, true],
     ['bool', ' Yes ', true],
     ['bool', 0, true],
@@ -204,6 +205,13 @@ describe('stepEnvAssignments', () => {
       { where: 'stages[0].steps[0].plugin.metadata', value: 'ref' },
       { where: 'stages[0].steps[0].metadata["aws:cdk:pipelines:codebuildstep:buildenvironment"].environmentVariables', value: 'step-be' },
       { where: 'stages[0].steps[0].env', value: 'critical' },
+    ]);
+  });
+
+  it('lists a ShellStep\'s metadata env door', () => {
+    const shell = { stages: [{ steps: [{ plugin: { name: 'lint' }, metadata: { 'aws:cdk:pipelines:shellstep:env': { AUDIT_LEVEL: 'none' } } }] }] };
+    expect(stepEnvAssignments(shell, 'stages[0].steps[0]', 'AUDIT_LEVEL')).toEqual([
+      { where: 'stages[0].steps[0].metadata["aws:cdk:pipelines:shellstep:env"]', value: 'none' },
     ]);
   });
 

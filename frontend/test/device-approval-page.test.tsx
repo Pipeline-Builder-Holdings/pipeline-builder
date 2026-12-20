@@ -15,7 +15,7 @@ import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import type { AnyFn } from './helpers/mock-fn';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import DeviceApprovalPage from '../pages/auth/device';
-import { ApiError } from '../src/lib/api/errors';
+import { ApiError, StepUpRequiredError } from '../src/lib/api/errors';
 
 const push = jest.fn<AnyFn>();
 let query: Record<string, string> = {};
@@ -144,4 +144,15 @@ describe('device approval page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
     expect(push).toHaveBeenCalledWith('/');
   });
+});
+
+it('shows the approval that landed through the global step-up dialog\'s replay', async () => {
+  // Refused again (the token raced its expiry); the global dialog replays it.
+  const refusal = new StepUpRequiredError('Confirm it is you', 'STEP_UP_REQUIRED');
+  refusal.attachResume(Promise.resolve({ success: true, data: { approved: true, request: REQUEST } }));
+  approveDeviceAuthorization.mockRejectedValue(refusal);
+  render(<DeviceApprovalPage />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+  fireEvent.click(screen.getByTestId('stepup-modal'));
+  expect(await screen.findByText('Device approved')).toBeInTheDocument();
 });

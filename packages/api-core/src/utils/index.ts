@@ -37,7 +37,6 @@ export {
   parseQueryInt,
   parseQueryString,
   parseOptionalDate,
-  parsePositiveInt,
   parseQueryIntClamped,
   parsePage,
   listPage,
@@ -101,7 +100,6 @@ export {
   type PerOrgKmsResolver,
   PerOrgKmsKeyProvider,
   PER_ORG_KMS_CACHE_TTL_MS,
-  PER_ORG_KMS_INVALIDATION_PREFIX,
   mintSigningSecret,
   readSigningSecret,
   HASHED_TOKEN_PATTERN,
@@ -137,6 +135,7 @@ export {
 } from './ssrf.js';
 export * from './env.js';
 export * from './service-registry.js';
+export * from './mongo-errors.js';
 export * from './retention.js';
 export * from './compliance-attributes.js';
 export {

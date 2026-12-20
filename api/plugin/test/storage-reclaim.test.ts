@@ -30,6 +30,8 @@ let versions: Array<{ name: string; version: string; imageDigest: string | null 
 /** `name:version` → the pipelines referencing it. */
 let references: Record<string, Array<{ pipelineId: string; pipelineName: string | null }>> = {};
 let referencesThrow = false;
+/** Reference reads in flight, and the most there ever were at once. */
+const reads = { now: 0, peak: 0 };
 
 jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@pipeline-builder/pipeline-data', {
   schema: { plugin: { name: 'name', version: 'version', imageDigest: 'imageDigest', orgId: 'orgId', deletedAt: 'deletedAt' } },
@@ -37,6 +39,9 @@ jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@p
   runWithTenantContext: (_ctx: unknown, fn: () => unknown) => fn(),
   findVersionReferences: async (t: { pluginName: string; pluginVersion: string }) => {
     if (referencesThrow) throw new Error('references unreadable');
+    reads.peak = Math.max(reads.peak, ++reads.now);
+    await new Promise((r) => setImmediate(r));
+    reads.now--;
     return references[`${t.pluginName}:${t.pluginVersion}`] ?? [];
   },
   distinctPipelines: (refs: Array<{ pipelineId: string; pipelineName: string | null }>) => refs,
@@ -115,6 +120,16 @@ describe('reclaimPlan', () => {
       { pluginId: 'id-1', pluginName: 'app', version: '1.0.0', bytes: 3 * MB },
     ]);
     expect(plan.incomplete).toBe(false);
+  });
+
+  it('REGRESSION: reads the references of a large org a few versions at a time, not all at once', async () => {
+    reads.peak = 0;
+    versions = Array.from({ length: 60 }, (_, i) => ({ name: 'app', version: `1.0.${i}`, imageDigest: `sha256:${i}` }));
+    references = { 'app:1.0.59': [{ pipelineId: 'p-1', pipelineName: 'web' }] };
+    breakdown([{ repo: 'org-acme/app', tag: '1.0.59', totalBytes: 9, marginalBytes: 7, published: false }]);
+    const plan = (await reclaimPlan('acme'))!;
+    expect(plan.candidates[0]).toMatchObject({ eligible: false, reason: 'in_use', blockedBy: [{ id: 'p-1', name: 'web' }] });
+    expect(reads.peak).toBeLessThanOrEqual(8);
   });
 
   it('an unreadable kept-source figure reads as 0 and marks the plan incomplete', async () => {

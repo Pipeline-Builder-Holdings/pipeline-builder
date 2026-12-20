@@ -254,6 +254,21 @@ describe('handleSsoCallback (state lifecycle + org binding)', () => {
     );
   });
 
+  it('records an account-link refusal as a failed sign-in, like every other refusal', async () => {
+    const state = await mintState('org-1');
+    mockExchangeAndValidate.mockResolvedValue({ subject: 's', issuer: 'https://idp.test', email: 'u@x.com', groups: [] });
+    mockFindOrCreate.mockRejectedValue(new Error('SSO_SUPERADMIN_REFUSED'));
+
+    await (handleSsoCallback as any)({ ...browser(), params: { orgId: 'org-1' }, body: { code: 'c', state } }, makeRes());
+
+    expect(mockAudit).toHaveBeenCalledWith(expect.anything(), 'user.login.failed', expect.objectContaining({
+      outcome: 'failure',
+      affectedOrgId: 'org-1',
+      details: expect.objectContaining({ method: 'sso', reason: 'platform_admin' }),
+    }));
+    expect(mockIssueTokens).not.toHaveBeenCalled();
+  });
+
   it('provisions the membership from the token\'s groups, and audits it', async () => {
     const state = await mintState('org-1');
     mockGetEnforcedLoginConfig.mockResolvedValue({ provider: 'generic-oidc' });

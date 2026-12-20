@@ -15,6 +15,7 @@ import { isAdminOrgRole, type OrgRole } from '@pipeline-builder/api-core/wire-vo
 import { resolveOrgMembership, type MembershipContext } from './membership-context.js';
 import { config } from '../../config/index.js';
 import { IMPERSONATION_SESSION_TTL_MS } from '../../constants/impersonation.js';
+import { serviceAccountAddress } from '../../constants/service-account-address.js';
 import { accessTokenVersion } from '../../helpers/access-version.js';
 import { applyAuthenticatorPolicy } from '../../helpers/authenticator-policy.js';
 import { isAncestorOrg } from '../../helpers/org-hierarchy.js';
@@ -397,9 +398,7 @@ export async function signServiceAccountToken(
     aal: 1,
     auth_time: Math.floor(Date.now() / 1000),
     username: account.name,
-    // RFC 2606 reserved TLD: a service account has no mailbox, and this address
-    // can never collide with (or be mistaken for) a person's.
-    email: `${account.name}@service-account.invalid`,
+    email: serviceAccountAddress(account.name),
     organizationId: account.organizationId,
     ...(account.organizationName ? { organizationName: account.organizationName } : {}),
     ...(account.parentOrganizationId ? { parentOrganizationId: account.parentOrganizationId } : {}),

@@ -16,11 +16,13 @@ import type { Message } from '../src/types';
 
 const getThread = jest.fn<AnyFn>();
 const replyToMessage = jest.fn<AnyFn>();
+const uploadAttachment = jest.fn<AnyFn>();
 jest.mock('@/lib/api', () => ({
   __esModule: true,
   default: {
     getThread: (...a: unknown[]) => getThread(...a),
     replyToMessage: (...a: unknown[]) => replyToMessage(...a),
+    uploadAttachment: (...a: unknown[]) => uploadAttachment(...a),
   },
 }));
 jest.mock('@/hooks/useAuth', () => require('./helpers/pageMocks').authModule(() => ({ organizations: [{ id: 'org-1', name: 'Acme' }] })));
@@ -137,5 +139,43 @@ describe('ThreadView — live replies', () => {
 
     expect(await screen.findByText('down at 9')).toBeInTheDocument();
     expect(screen.getAllByText('fast reply')).toHaveLength(1);
+  });
+});
+
+describe('ThreadView — failures and half-typed replies', () => {
+  it('says the rest of the conversation is missing when the read fails, and can retry', async () => {
+    getThread.mockRejectedValueOnce(new Error('down'));
+    getThread.mockResolvedValue({ data: { messages: [ROOT, { ...ROOT, id: 'm2', content: 'all clear' }] } });
+    render(thread(null));
+    expect(await screen.findByText('down at 9')).toBeInTheDocument();
+    expect(await screen.findByText(/could not be loaded/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('all clear')).toBeInTheDocument();
+    expect(screen.getAllByText('down at 9')).toHaveLength(1);
+    expect(screen.queryByText(/could not be loaded/i)).not.toBeInTheDocument();
+  });
+
+  it('does not send on the Enter that confirms an IME candidate', async () => {
+    render(thread(null));
+    await screen.findByText('down at 9');
+    const box = screen.getByLabelText('Reply to conversation');
+    fireEvent.change(box, { target: { value: 'こんに' } });
+    fireEvent.keyDown(box, { key: 'Enter', isComposing: true });
+    expect(replyToMessage).not.toHaveBeenCalled();
+    expect(box).toHaveValue('こんに');
+  });
+
+  it('dismissing a failed reply puts back its files as well as its text', async () => {
+    uploadAttachment.mockResolvedValue({ data: { attachment: { id: 'a1', filename: 'log.txt', mimeType: 'text/plain', sizeBytes: 3 } } });
+    replyToMessage.mockRejectedValue(new Error('down'));
+    render(thread(null));
+    await screen.findByText('down at 9');
+    fireEvent.change(screen.getByLabelText('Attach files to reply'), { target: { files: [new File(['abc'], 'log.txt', { type: 'text/plain' })] } });
+    await screen.findByText('log.txt');
+    fireEvent.change(screen.getByLabelText('Reply to conversation'), { target: { value: 'see the log' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send reply' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss failed reply' }));
+    expect(screen.getByLabelText('Reply to conversation')).toHaveValue('see the log');
+    expect(screen.getByText('log.txt')).toBeInTheDocument();
   });
 });

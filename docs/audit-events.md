@@ -112,6 +112,12 @@ Every event is linked into a **per-tenant HMAC hash chain** (chain key =
   newest rows and rewinding the in-DB head leaves an internally consistent,
   shorter chain that only an external anchor can contradict.
 
+  An export never overwrites a published head that the chain no longer holds. It
+  fails on every pass, and the sweep reports stale, until the cause is resolved.
+  After a deliberate database restore or reset, remove
+  `<prefix>/<chainKey>/latest.json` (this adds a delete marker; the locked
+  versions stay) before exports can resume.
+
 - **Verify** — `GET /audit/verify?orgId=<id>` (`audit:read`) walks a tenant's
   chain in `seq` order and returns `{ ok, brokenAt?, reason?, count, lastSeq,
   unverifiable, publishedHead? }`. `reason` is one of `hash-mismatch` (a field

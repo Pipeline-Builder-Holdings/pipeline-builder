@@ -140,7 +140,7 @@ export function DeployedPipelinesPanel({ canWrite = false }: { canWrite?: boolea
             {open && (
               <IconButton
                 onClick={(e) => { e.preventDefault(); e.stopPropagation(); void fetchRegistry(); }}
-                disabled={loading}
+                disabled={loading || loadingMore}
                 title="Refresh"
                 aria-label="Refresh deployed pipelines"
                 className="ml-auto disabled:opacity-50"
@@ -207,7 +207,7 @@ export function DeployedPipelinesPanel({ canWrite = false }: { canWrite?: boolea
               <button
                 type="button"
                 onClick={() => void loadMore()}
-                disabled={loadingMore}
+                disabled={loading || loadingMore}
                 className="action-link disabled:opacity-50"
               >
                 {loadingMore ? 'Loading…' : 'Load more'}

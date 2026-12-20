@@ -44,7 +44,7 @@ import { instantOfCivil, isUsableTimeZone, type WeekStart } from '@pipeline-buil
 import { sql, type SQL } from 'drizzle-orm';
 import { elevateRollup, orgScope } from './query-scope.js';
 import { periodBucket, assertReportInterval } from './sql-helpers.js';
-import { anyText, resultRows } from '../../database/pg-result.js';
+import { anyText, isoOrNull, num, resultRows } from '../../database/pg-result.js';
 import { withTenantTxRead } from '../../database/tenancy.js';
 
 /** The org + window every security read takes (the analytics scope shape). */
@@ -108,18 +108,7 @@ export function securityRead<T>(scope: SecurityScope, fn: (org: SQL, tx: ReadTx)
   return elevateRollup(multi, () => withTenantTxRead((tx) => fn(org, tx)));
 }
 
-export const num = (v: unknown): number => {
-  const n = typeof v === 'number' ? v : Number(v ?? 0);
-  return Number.isFinite(n) ? n : 0;
-};
-
 const numOrNull = (v: unknown): number | null => (v === null || v === undefined ? null : num(v));
-
-const isoOrNull = (v: unknown): string | null => {
-  if (!v) return null;
-  const d = v instanceof Date ? v : new Date(String(v));
-  return Number.isNaN(d.getTime()) ? null : d.toISOString();
-};
 
 const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
 
@@ -226,15 +215,20 @@ export interface VulnerabilityExposureReport {
 const EXPIRING_LIST_LIMIT = 50;
 const EXPIRY_HORIZON_DAYS = 30;
 
+/** Exposure `v` was open at `asOf`: flagged, not yet fixed, and neither a false positive nor under an acceptance. */
+function openExposureAt(asOf: Date): SQL {
+  return sql`(v.flagged_at <= ${asOf}
+      AND (v.fixed_at IS NULL OR v.fixed_at > ${asOf})
+      AND v.triage_state <> 'false_positive'
+      AND NOT (v.triage_state = 'accepted' AND (v.accepted_until IS NULL OR v.accepted_until > ${asOf})))`;
+}
+
 /**
  * Exposure rows grouped one per (pipeline, plugin, version, digest), with what
  * each group was at `asOf`. The CTE every part of the report reads.
  */
 function exposureGroups(org: SQL, asOf: Date): SQL {
-  const openAt = sql`(v.flagged_at <= ${asOf}
-      AND (v.fixed_at IS NULL OR v.fixed_at > ${asOf})
-      AND v.triage_state <> 'false_positive'
-      AND NOT (v.triage_state = 'accepted' AND (v.accepted_until IS NULL OR v.accepted_until > ${asOf})))`;
+  const openAt = openExposureAt(asOf);
   return sql`
     SELECT
       v.pipeline_id,
@@ -285,10 +279,7 @@ export async function getVulnerabilityExposure(scope: SecurityScope, bucket: Sec
         WHERE v.org_id ${org}
           AND jsonb_typeof(v.top_findings) = 'array'
           AND f->>'kev' = 'true'
-          AND v.flagged_at <= ${asOf}
-          AND (v.fixed_at IS NULL OR v.fixed_at > ${asOf})
-          AND v.triage_state <> 'false_positive'
-          AND NOT (v.triage_state = 'accepted' AND (v.accepted_until IS NULL OR v.accepted_until > ${asOf}))`),
+          AND ${openExposureAt(asOf)}`),
       // Scoped to pipelines still in use: a deleted pipeline's last report is not
       // exposure anybody carries.
       await tx.execute(sql`

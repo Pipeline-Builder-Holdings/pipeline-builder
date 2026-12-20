@@ -340,19 +340,6 @@ export interface LookupWarning {
   acceptedUntil?: string | null;
 }
 
-/** The lookup warning for a version a rescan flagged (gated Criticals over the platform floor). */
-const VULN_FLAGGED = 'VULN_FLAGGED';
-/** A finding on the CISA Known Exploited Vulnerabilities list. */
-const VULN_KEV = 'VULN_KEV';
-/** Critical findings that already have a fix. */
-const VULN_CRITICAL_FIXABLE = 'VULN_CRITICAL_FIXABLE';
-/** Fixable High findings (a `warning` over the org's `warnFixableHigh`, else `info`). */
-const VULN_HIGH_FIXABLE = 'VULN_HIGH_FIXABLE';
-/** The pipeline accepted these findings until a date (downgraded to info). */
-const VULN_ACCEPTED = 'VULN_ACCEPTED';
-/** The pin keeps the pipeline on a flagged version; `suggestedVersion` is the way out. */
-const VULN_UPGRADE_AVAILABLE = 'VULN_UPGRADE_AVAILABLE';
-
 // ---------------------------------------------------------------------------
 // Scan freshness and the new lookup outcomes
 // ---------------------------------------------------------------------------
@@ -372,34 +359,41 @@ export function scanAgeHours(scannedAt: string | null | undefined, now: number =
   return Math.max(0, Math.floor((now - t) / 3_600_000));
 }
 
-/** The lookup warning for a version that was stored without any scan. */
-const UNSCANNED = 'UNSCANNED';
-/** The lookup warning for a version whose last scan is older than the stale window. */
-const SCAN_STALE = 'SCAN_STALE';
-/** The lookup warning for a version an org compliance vulnerability rule objects to. */
-const COMPLIANCE_VULN_RULE = 'COMPLIANCE_VULN_RULE';
-/** The lookup warning when the compliance check could not be reached. */
-const COMPLIANCE_UNAVAILABLE = 'COMPLIANCE_UNAVAILABLE';
+/**
+ * Every vulnerability warning code `POST /plugins/lookup` returns, with the short
+ * heading the server's `message` follows. The order is the tie-break within a
+ * severity (see the sort below).
+ */
+const LOOKUP_WARNINGS = [
+  // A finding on the CISA Known Exploited Vulnerabilities list.
+  { code: 'VULN_KEV', title: 'Known exploited' },
+  // A version a rescan flagged (gated Criticals over the platform floor).
+  { code: 'VULN_FLAGGED', title: 'Flagged by rescan' },
+  // Critical findings that already have a fix.
+  { code: 'VULN_CRITICAL_FIXABLE', title: 'Fixable Critical findings' },
+  // An org compliance vulnerability rule objects to the version.
+  { code: 'COMPLIANCE_VULN_RULE', title: 'Compliance rule' },
+  // Fixable High findings (a `warning` over the org's `warnFixableHigh`, else `info`).
+  { code: 'VULN_HIGH_FIXABLE', title: 'Fixable High findings' },
+  // Stored without any scan.
+  { code: 'UNSCANNED', title: 'Never scanned' },
+  // The last scan is older than the stale window.
+  { code: 'SCAN_STALE', title: 'Scan out of date' },
+  // The pin keeps the pipeline on a flagged version; `suggestedVersion` is the way out.
+  { code: 'VULN_UPGRADE_AVAILABLE', title: 'Upgrade available' },
+  // The pipeline accepted these findings until a date (downgraded to info).
+  { code: 'VULN_ACCEPTED', title: 'Risk accepted' },
+  // The compliance check could not be reached.
+  { code: 'COMPLIANCE_UNAVAILABLE', title: 'Compliance check unavailable' },
+] as const;
 
-/** Every vulnerability warning code the editor previews (tie-break order within a severity). */
-export const VULN_LOOKUP_WARNING_CODES: readonly string[] = [
-  VULN_KEV, VULN_FLAGGED, VULN_CRITICAL_FIXABLE, COMPLIANCE_VULN_RULE, VULN_HIGH_FIXABLE,
-  UNSCANNED, SCAN_STALE, VULN_UPGRADE_AVAILABLE, VULN_ACCEPTED, COMPLIANCE_UNAVAILABLE,
-];
+/** Every vulnerability warning code the editor previews, in tie-break order. */
+export const VULN_LOOKUP_WARNING_CODES: readonly string[] = LOOKUP_WARNINGS.map((w) => w.code);
 
-/** A short heading per warning code (the server's `message` follows it). */
-export const LOOKUP_WARNING_TITLES: Record<string, string> = {
-  [VULN_KEV]: 'Known exploited',
-  [VULN_FLAGGED]: 'Flagged by rescan',
-  [VULN_CRITICAL_FIXABLE]: 'Fixable Critical findings',
-  [VULN_HIGH_FIXABLE]: 'Fixable High findings',
-  [VULN_ACCEPTED]: 'Risk accepted',
-  [VULN_UPGRADE_AVAILABLE]: 'Upgrade available',
-  [COMPLIANCE_VULN_RULE]: 'Compliance rule',
-  [UNSCANNED]: 'Never scanned',
-  [SCAN_STALE]: 'Scan out of date',
-  [COMPLIANCE_UNAVAILABLE]: 'Compliance check unavailable',
-};
+/** A short heading per warning code. */
+export const LOOKUP_WARNING_TITLES: Record<string, string> = Object.fromEntries(
+  LOOKUP_WARNINGS.map((w) => [w.code, w.title]),
+);
 
 /** Human label per severity. */
 export const SEVERITY_LABELS: Record<VulnGrade, string> = {

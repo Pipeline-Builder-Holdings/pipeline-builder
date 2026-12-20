@@ -22,25 +22,26 @@ import {
   failureBehaviorProblem, isManagedToolchainPlugin, policyEnvProblem,
 } from '../types/plugin-catalog.js';
 import { isReservedSecretName } from '../types/reserved-secrets.js';
+import { EXACT_SEMVER_PATTERN } from '../utils/semver.js';
 
 // -----------------------------------------------------------------------------
 // Vocabularies
 // -----------------------------------------------------------------------------
 
-export const PLUGIN_BUILD_TYPES = ['build_image', 'prebuilt', 'metadata_only'] as const;
+const PLUGIN_BUILD_TYPES = ['build_image', 'prebuilt', 'metadata_only'] as const;
 export type PluginBuildType = typeof PLUGIN_BUILD_TYPES[number];
 
 /** Plugin name: lowercase letters, digits and hyphens. */
 export const PLUGIN_NAME_PATTERN = /^[a-z0-9-]+$/;
 /** Plugin version: semver, with optional `-prerelease` and `+build` metadata. */
-export const PLUGIN_VERSION_PATTERN = /^\d+\.\d+\.\d+(-[a-zA-Z0-9.-]+)?(\+[a-zA-Z0-9.-]+)?$/;
+export const PLUGIN_VERSION_PATTERN = EXACT_SEMVER_PATTERN;
 
 // -----------------------------------------------------------------------------
 // network.egress (spec-only trust metadata)
 // -----------------------------------------------------------------------------
 
 /** Max declared `network.egress` hostnames. */
-export const EGRESS_MAX_HOSTS = 50;
+const EGRESS_MAX_HOSTS = 50;
 
 /**
  * A bare DNS hostname, optionally with ONE leading `*.` wildcard label. No
@@ -58,8 +59,6 @@ export function isValidEgressHost(host: string): boolean {
 // Managed toolchain metadata (BuildImage specs)
 // -----------------------------------------------------------------------------
 
-/** An EXACT semver (no range): `1.2.3`, optionally `-pre` / `+build`. */
-const EXACT_SEMVER_PATTERN = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/;
 const exactSemver = z.string().regex(EXACT_SEMVER_PATTERN, { message: 'must be an exact semver version (e.g. 1.2.3)' });
 
 /**
@@ -96,7 +95,7 @@ export function toolchainFromMetadata(metadata: unknown): PluginToolchain | null
 }
 
 /** A build-input hash: 64 lowercase hex characters (sha256), optionally `sha256:`-prefixed. */
-export const PLUGIN_SOURCE_DIGEST_PATTERN = /^(sha256:)?[a-f0-9]{64}$/;
+const PLUGIN_SOURCE_DIGEST_PATTERN = /^(sha256:)?[a-f0-9]{64}$/;
 
 // -----------------------------------------------------------------------------
 // config.yaml

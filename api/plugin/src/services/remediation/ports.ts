@@ -49,6 +49,8 @@ export interface RemediationPorts {
   imageConfig(ref: ImageRef): Promise<ImageConfigFacts>;
   /** The image's layer ids (rootfs diff_ids), to tell a base layer's packages apart. */
   layerIds(imageRef: string): Promise<string[]>;
+  /** The `User` an image (`name:tag`) declares ('' = unset); throws when unreadable. */
+  imageUser(imageRef: string): Promise<string>;
   smokeTest(ref: ImageRef, command: string): Promise<void>;
   /** The current digest of `image:tag` in the same registry, or null. */
   resolveDigest(imageWithTag: string): Promise<string | null>;

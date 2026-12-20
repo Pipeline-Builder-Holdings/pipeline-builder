@@ -28,6 +28,14 @@ import type { BillingEvent } from '@/types';
  * event still reads rather than rendering blank.
  */
 const EVENT_LABELS: Record<string, { label: string; color: BadgeColor }> = {
+  subscription_created: { label: 'Subscription started', color: 'green' },
+  subscription_updated: { label: 'Subscription updated', color: 'blue' },
+  subscription_canceled: { label: 'Subscription canceled', color: 'gray' },
+  subscription_reactivated: { label: 'Subscription reactivated', color: 'green' },
+  plan_changed: { label: 'Plan changed', color: 'blue' },
+  interval_changed: { label: 'Billing interval changed', color: 'blue' },
+  payment_succeeded: { label: 'Payment succeeded', color: 'green' },
+  payment_failed: { label: 'Payment failed', color: 'red' },
   credit_applied: { label: 'Credit applied', color: 'green' },
   credit_consumed: { label: 'Credit consumed', color: 'blue' },
   credit_exhausted: { label: 'Credit exhausted', color: 'gray' },
@@ -43,6 +51,7 @@ const EVENT_LABELS: Record<string, { label: string; color: BadgeColor }> = {
   discount_floor_clamped: { label: 'Discount reduced (discount floor)', color: 'yellow' },
   promotion_floor_refused: { label: 'Promotion refused (discount floor)', color: 'yellow' },
   promotion_granted: { label: 'Promotion granted', color: 'green' },
+  promotion_clawback: { label: 'Promotion reversed', color: 'yellow' },
   combo_expired: { label: 'Bundle combo expired', color: 'gray' },
 };
 

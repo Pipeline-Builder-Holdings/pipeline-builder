@@ -107,6 +107,9 @@ export default function DeviceApprovalPage() {
     scopeKey: code,
     errorFallback: 'That did not go through. Try again.',
     onSuccess: (d) => setOutcome(d),
+    // A token that raced its expiry is refused again and the global dialog
+    // replays the write: finish here as a direct one does.
+    onStepUpResumed: (_replay, d, _stepUpToken) => setOutcome(d),
     onError: (_err, message) => setError(message),
   });
   const submitting = decision.pending;

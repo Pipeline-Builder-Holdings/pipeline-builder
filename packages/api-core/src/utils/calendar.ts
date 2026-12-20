@@ -41,7 +41,7 @@ export interface CivilDateTime extends CivilDate {
 }
 
 /** The units a period can be measured in. */
-export const CALENDAR_UNITS = ['day', 'week', 'month', 'quarter', 'year'] as const;
+const CALENDAR_UNITS = ['day', 'week', 'month', 'quarter', 'year'] as const;
 export type CalendarUnit = (typeof CALENDAR_UNITS)[number];
 
 const DAY_MS = 86_400_000;
@@ -319,15 +319,6 @@ export interface ZoneOptions {
 export function startOf(instant: Date, unit: CalendarUnit, opts: ZoneOptions = {}): Date {
   const tz = opts.timeZone ?? 'UTC';
   return instantOfCivil(startOfUnit(civilIn(instant, tz), unit, opts.weekStart), tz);
-}
-
-/**
- * The instant the `unit` containing `instant` ends (exclusive), which is the next
- * one's start. Strictly after `instant`, even when `instant` sits on a boundary.
- */
-export function endOf(instant: Date, unit: CalendarUnit, opts: ZoneOptions = {}): Date {
-  const tz = opts.timeZone ?? 'UTC';
-  return instantOfCivil(shiftUnit(startOfUnit(civilIn(instant, tz), unit, opts.weekStart), unit, 1), tz);
 }
 
 /** The {@link unitLabel} of the `unit` containing `instant`, read in the given zone. */

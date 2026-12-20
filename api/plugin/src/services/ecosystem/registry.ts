@@ -17,6 +17,8 @@
 import {
   callInternal,
   ContractRequestError,
+  createLogger,
+  errorMessage,
   getServiceAuthHeader,
   IMAGE_REGISTRY_INTERNAL,
   InternalHttpClient,
@@ -27,7 +29,10 @@ import {
   type InternalEndpointContract,
   type PublisherTier,
 } from '@pipeline-builder/api-core';
+import { incCounter } from '@pipeline-builder/api-server';
 import { Config } from '@pipeline-builder/pipeline-core';
+
+const logger = createLogger('ecosystem-registry');
 
 /** A registry call was refused or failed; `status` is the HTTP status (0 = transport). */
 export class RegistryPublicationError extends Error {
@@ -163,6 +168,14 @@ export async function verifyPublication(imageRepository: string, digest: string)
 /** Drop image-registry's verify cache for one repository/digest, or all of it. */
 export function invalidateVerifyCache(p: { imageRepository?: string; digest?: string } = {}): Promise<unknown> {
   return call(C.invalidateVerifyCache, '/verify-cache/invalidate', { body: p }, true);
+}
+
+/** {@link invalidateVerifyCache}, best effort: a failure is counted and logged, never the caller's (the entries expire on their own). */
+export async function dropTrustCache(p: { imageRepository?: string; digest?: string } = {}): Promise<void> {
+  await invalidateVerifyCache(p).catch((err) => {
+    incCounter('ecosystem_trust_cache_invalidate_failed_total', {});
+    logger.warn('Trust-cache invalidation failed (positive-only cache, 60s TTL — it expires on its own)', { error: errorMessage(err) });
+  });
 }
 
 /**

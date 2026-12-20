@@ -87,3 +87,13 @@ export function extractGroupClaim(
   }
   return out;
 }
+
+/**
+ * Whether an IdP config's `allowedEmailDomains` lets `email` in. An empty list
+ * restricts nothing. Entries compare case-insensitively, with or without `@`.
+ */
+export function emailDomainAllowed(email: string, allowedDomains: readonly string[]): boolean {
+  if (allowedDomains.length === 0) return true;
+  const domain = email.split('@').pop()?.toLowerCase();
+  return !!domain && allowedDomains.some((d) => d.toLowerCase().trim().replace(/^@/, '') === domain);
+}

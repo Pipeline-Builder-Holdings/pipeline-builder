@@ -246,8 +246,8 @@ describe('describePublishError', () => {
     expect(describePublishError(new Error('boom')).message).toBe('boom');
   });
 
-  it('QUOTA_EXCEEDED keeps the server\'s sentence (quota, reset date, upgrade page)', () => {
-    const msg = 'Plugin listing quota reached (10/10); resets 2026-11-05. Upgrade at /dashboard/billing.';
+  it('QUOTA_EXCEEDED keeps the server\'s sentence (quota, upgrade page)', () => {
+    const msg = 'Plugin listing quota reached (10/10). Upgrade at /dashboard/billing.';
     expect(describePublishError(new ApiError(msg, 429, 'QUOTA_EXCEEDED')).message).toBe(`${msg} You can also retire a listing first.`);
   });
 

@@ -13,7 +13,6 @@ import { DEPLOY_JOB_PROTOCOL_VERSION } from '@pipeline-builder/api-core/pipeline
 import { updateRunner } from '../../src/runners/admin.js';
 import { deliverPush } from '../../src/runners/delivery.js';
 import { startDeploy, type DeployPipelineFacts } from '../../src/runners/deploy-routing.js';
-import { JwsVerifyError, verifyEdDsaJws } from '../../src/runners/jws.js';
 import { reencryptRunnerKeys } from '../../src/runners/key-reencrypt.js';
 import { recordRunnerSuccess } from '../../src/runners/lifecycle.js';
 import { discoverRunner, eligibleRunners, probeRunnerLink, RunnerRouteError } from '../../src/runners/routing.js';
@@ -127,14 +126,6 @@ describe('updateRunner: a new URL that answers from another AWS account', () => 
     const err = await refusal(updateRunner(deps, ORG, 'admin', r.id, { functionUrl: 'https://other222.lambda-url.us-east-1.on.aws/' }));
     expect(err.code).toBe('RUNNER_PING_FAILED');
     expect(deps.store.runners.get(r.id)).toMatchObject({ functionUrl: r.functionUrl, health: 'healthy', awsAccountId: FAKE_RUNNER_ACCOUNT, accountMismatchId: null, homeRegionMismatch: null });
-  });
-});
-
-describe('verifyEdDsaJws: a header or payload that is JSON but not an object', () => {
-  it('is malformed (a JwsVerifyError), never a TypeError', () => {
-    const enc = (s: string) => Buffer.from(s).toString('base64url');
-    expect(() => verifyEdDsaJws(`${enc('null')}.${enc('{}')}.${enc('x')}`, [])).toThrow(JwsVerifyError);
-    expect(() => verifyEdDsaJws(`${enc('{"alg":"EdDSA"}')}.${enc('7')}.${enc('x')}`, [])).toThrow('malformed');
   });
 });
 

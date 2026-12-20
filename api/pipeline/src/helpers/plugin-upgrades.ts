@@ -31,7 +31,7 @@
  * pipeline's `toolchain.release`.
  */
 
-import { managedToolchainRefName, PluginFilterSchema, scanFreshness, versionScanFacts, compareSemverLenient, isVersionRange, satisfiesVersionSpec } from '@pipeline-builder/api-core';
+import { managedToolchainRefName, scanFreshness, versionScanFacts, compareSemverLenient, isVersionRange, satisfiesVersionSpec } from '@pipeline-builder/api-core';
 import { collectPluginSteps, pluginLookupFilter, type PluginStepRef } from '@pipeline-builder/pipeline-core';
 import {
   buildPluginConditions,
@@ -46,6 +46,7 @@ import {
 } from '@pipeline-builder/pipeline-data';
 import { and, isNull } from 'drizzle-orm';
 import { resolveContractPlugin } from './plugin-contract-check.js';
+import { parseStepPluginFilter } from './step-plugin-filter.js';
 
 /** Why a step needs an upgrade (what its resolved version's scan says).
  * @public Paired with its frontend copy in frontend/test/wire-type-drift.test.ts. */
@@ -189,9 +190,9 @@ export async function previewPluginUpgrades(props: unknown, orgId: string, paren
   const candidatesMemo = new Map<string, Promise<Candidate[]>>();
   for (const step of collectPluginSteps(props)) {
     if (managedToolchainRefName(step)) continue;
-    const parsed = PluginFilterSchema.safeParse(pluginLookupFilter(step));
-    if (!parsed.success) continue;
-    const resolution = await resolveContractPlugin(parsed.data as Partial<PluginFilter>, orgId, parentOrgId);
+    const filter = parseStepPluginFilter(pluginLookupFilter(step));
+    if (!filter) continue;
+    const resolution = await resolveContractPlugin(filter, orgId, parentOrgId);
     if (!resolution || !('plugin' in resolution)) continue;
     const plugin = resolution.plugin;
     const reason = reasonOf({ name: plugin.name, version: plugin.version, ...plugin.scan });

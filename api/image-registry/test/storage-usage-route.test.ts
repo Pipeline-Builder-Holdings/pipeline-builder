@@ -80,7 +80,7 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
 }));
 
 const express = (await import('express')).default;
-const { createInternalRoutes, STORAGE_USAGE_PATH } = await import('../src/routes/internal.js');
+const { createInternalRoutes } = await import('../src/routes/internal.js');
 
 const ORG = '6650f0c3a1b2c3d4e5f60718';
 const OTHER_ORG = 'deadbeefdeadbeefdeadbeef';
@@ -127,11 +127,6 @@ const get = async (orgId: string, headers: Record<string, string> = {}) => {
 };
 
 describe('GET /internal/storage-usage/:orgId', () => {
-  it('is mounted at the exact path the quota client calls', () => {
-    // api/quota REGISTRY_STORAGE_USAGE_PATH = '/internal/storage-usage'.
-    expect(`/internal${STORAGE_USAGE_PATH}`).toBe('/internal/storage-usage');
-  });
-
   it('answers the quota service with { data: { bytes } } and nothing else', async () => {
     const { status, body } = await get(ORG);
     expect(status).toBe(200);

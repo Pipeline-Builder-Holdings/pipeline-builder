@@ -27,6 +27,7 @@ jest.unstable_mockModule('../src/agent/troubleshoot.js', () => ({
 }));
 // Keep AI deterministically OFF (no SDK load, no diagnosis branch).
 jest.unstable_mockModule('../src/agent/ai.js', () => ({
+  aiProviderProblem: () => null,
   isAiConfigured: () => false,
   diagnoseFailure: jest.fn<AnyFn>(),
   parseGoal: jest.fn<AnyFn>(),
@@ -41,7 +42,9 @@ const {
   runPostSteps, bootstrapAndLocate, runDeployWithRetry, preflightPorts, runTeardown, resolveLoadsInteractively,
   buildParams, printPlan, offerToolFetch, runDiagnose,
 } = await import('../src/commands/provision-steps.js');
+const { provision } = await import('../src/commands/provision.js');
 const { TARGETS } = await import('../src/agent/targets.js');
+const { Command } = await import('commander');
 
 const step = (id: string, command: string): PostStep => ({ id, label: id, command });
 
@@ -57,6 +60,21 @@ beforeEach(() => {
 });
 afterEach(() => {
   process.exitCode = undefined; // don't leak a failure exit code into jest
+});
+
+describe('provision --json', () => {
+  it('prints only the plan on stdout', async () => {
+    const out: string[] = [];
+    const log = jest.spyOn(console, 'log').mockImplementation((...a: unknown[]) => { out.push(a.map(String).join(' ')); });
+    try {
+      const program = new Command();
+      provision(program);
+      await program.parseAsync(['node', 'pm', 'provision', '--target', 'docker', '--json']);
+    } finally {
+      log.mockRestore();
+    }
+    expect(JSON.parse(out.join('\n'))).toEqual(expect.objectContaining({ target: 'docker' }));
+  });
 });
 
 describe('runPostSteps — local execution vs AWS surfacing', () => {

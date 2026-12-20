@@ -55,7 +55,6 @@ import type { FleetRunnerRow, RunnerRow, RunnerUpgradeRow } from './store.js';
 import { SYSTEM_RUNNER_UPGRADE } from './vocabulary.js';
 import { HOUR_MS } from '../helpers/time.js';
 
-export { upgradeDto } from './admin.js';
 
 const logger = createLogger('runner-upgrades');
 

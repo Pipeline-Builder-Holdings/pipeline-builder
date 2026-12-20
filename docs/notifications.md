@@ -406,6 +406,8 @@ shipped deploy target fetches that document into Prometheus**. Every target's
 `prometheus.yml` lists exactly one `rule_files` entry,
 `/etc/prometheus/alert-rules.yml`. Until an operator wires the materialized
 document in, org-authored rules are stored and previewable but never evaluated.
+If you do wire it in, run `promtool check rules` on each update before Prometheus
+loads it: the API does not check PromQL types or the number of function arguments.
 
 ---
 

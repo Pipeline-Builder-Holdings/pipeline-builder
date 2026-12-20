@@ -514,26 +514,28 @@ async function applyEntitlements(
 
   // Every leg carries the same change moment so a receiver that keeps a
   // watermark (compliance today) can refuse an out-of-order push.
-  const [quotaOk, seatOk, retentionOk, complianceOk, reportEntitlementOk] = await Promise.all([
-    syncTierToQuotaService(orgId, tier, authHeader, subscriptionId, tracked, occurredAt),
-    pushPlatformLimits(
+  // Keyed by the `leg` label the failure metric and log carry.
+  const legs = {
+    quota: syncTierToQuotaService(orgId, tier, authHeader, subscriptionId, tracked, occurredAt),
+    seat: pushPlatformLimits(
       orgId, limits.seats, limits.supportContacts, limits.supportPremiumContacts,
       features, authHeader, subscriptionId, tier, occurredAt,
     ),
-    pushRetentionToReporting(
+    reporting: pushRetentionToReporting(
       orgId,
       { eventRetentionDays: limits.eventRetentionDays, doraRetentionDays: limits.doraRetentionDays },
       authHeader,
       subscriptionId,
       occurredAt,
     ),
-    pushComplianceSetsToCompliance(orgId, effectiveFeatures, authHeader, subscriptionId, occurredAt),
+    compliance: pushComplianceSetsToCompliance(orgId, effectiveFeatures, authHeader, subscriptionId, occurredAt),
     // The reports add-on pauses/resumes an account's scheduled reports, so it rides the
     // EFFECTIVE feature set (a tier that includes the flag counts as entitled).
-    pushReportEntitlementToReporting(orgId, effectiveFeatures, authHeader, subscriptionId, occurredAt),
-  ]);
-
-  const ok = quotaOk && seatOk && retentionOk && complianceOk && reportEntitlementOk;
+    report_entitlement: pushReportEntitlementToReporting(orgId, effectiveFeatures, authHeader, subscriptionId, occurredAt),
+  };
+  const results = await Promise.all(Object.entries(legs).map(async ([leg, pushed]) => ({ leg, ok: await pushed })));
+  const failed = results.filter((r) => !r.ok).map((r) => r.leg);
+  const ok = failed.length === 0;
   if (!ok) {
     // Every caller fires-and-forgets this result — the user's subscription
     // mutation succeeds regardless (by design). Centralise the failure
@@ -544,15 +546,9 @@ async function applyEntitlements(
     // compliance_sync_failed / report_entitlement_sync_failed) via the shared
     // entitlement leg, so the drift is both
     // metered and auditable without failing the request.
-    const leg = [
-      !quotaOk ? 'quota' : null,
-      !seatOk ? 'seat' : null,
-      !retentionOk ? 'reporting' : null,
-      !complianceOk ? 'compliance' : null,
-      !reportEntitlementOk ? 'report_entitlement' : null,
-    ].filter(Boolean).join('+');
+    const leg = failed.join('+');
     logger.error('Entitlement sync incomplete — local billing state may have drifted from quota/platform/reporting/compliance', {
-      orgId, tier, subscriptionId, quotaOk, seatOk, retentionOk, complianceOk, reportEntitlementOk, leg,
+      orgId, tier, subscriptionId, leg,
     });
     incCounter('billing_quota_sync_failed_total', { leg });
   }

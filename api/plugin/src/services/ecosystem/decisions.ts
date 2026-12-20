@@ -21,7 +21,7 @@
  * are auto-approval.ts.
  */
 
-import { actorId, ConflictError, ErrorCode } from '@pipeline-builder/api-core';
+import { actorId, ConflictError, ErrorCode, type PublishRequestKind } from '@pipeline-builder/api-core';
 import { incCounter } from '@pipeline-builder/api-server';
 import { type PluginPublishRequest, type Publisher } from '@pipeline-builder/pipeline-data';
 
@@ -37,14 +37,20 @@ import {
 import { needsTwoPerson, requiredDecisionPermission } from './policy.js';
 import { OPEN_STATUSES, plugins, publishers, requests, versions } from './store.js';
 import { rejectSubmission } from './submission-moderation.js';
-import { isOfficialPublisher } from './util.js';
+import { isOfficialPublisher, payloadOf } from './util.js';
 import { assertVerifiedEligible, checkVerifiedEligibility } from './verified-eligibility.js';
 
 /** Why a manager decision closes the bootstrap exception. */
 const REVIEWED_DECISION = 'first_reviewed_decision';
 
 type Req = PluginPublishRequest;
-const payloadOf = (r: Req) => (r.payload ?? {}) as Record<string, unknown>;
+
+/** The kinds whose rejection is also audited on the publisher, beside `plugin.request.reject`. */
+const REJECT_AUDIT: Partial<Record<PublishRequestKind, PluginAuditAction>> = {
+  verify: 'publisher.verify.reject',
+  transfer: 'publisher.transfer.reject',
+  profile_change: 'publisher.profile-change.reject',
+};
 
 // -----------------------------------------------------------------------------
 // Manager decisions
@@ -177,10 +183,8 @@ export async function reject(moderator: Caller, id: string, reason: string): Pro
   await closeBootstrap(REVIEWED_DECISION, actor);
   ecosystemAudit({ action: 'plugin.request.reject', actor, affectedOrgId: publisher.ownerOrgId, targetType: 'plugin-publish-request', targetId: r.id, details: { kind: r.kind, reason: reason.slice(0, 200) } });
   if (r.kind === 'submission') await rejectSubmission(r, reason, actor);
-  const extra: Record<string, PluginAuditAction> = {
-    verify: 'publisher.verify.reject', transfer: 'publisher.transfer.reject', profile_change: 'publisher.profile-change.reject',
-  };
-  if (extra[r.kind]) ecosystemAudit({ action: extra[r.kind]!, actor, affectedOrgId: publisher.ownerOrgId, targetType: 'publisher', targetId: publisher.id, details: { requestId: r.id } });
+  const extra = REJECT_AUDIT[r.kind];
+  if (extra) ecosystemAudit({ action: extra, actor, affectedOrgId: publisher.ownerOrgId, targetType: 'publisher', targetId: publisher.id, details: { requestId: r.id } });
   const title = await titleOfRequest(r, publisher);
   if (r.kind === 'transfer') {
     const t = payloadOf(r).transfer as { targetOrgId?: string } | undefined;

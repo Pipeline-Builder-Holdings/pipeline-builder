@@ -50,9 +50,6 @@ export function inheritedFlag(command: Command | undefined, name: string): boole
   return false;
 }
 
-/** Attach the standard `--verify-ssl` / `--no-verify-ssl` pair. The two together
- *  give Commander an explicit tri-state `options.verifySsl` (true/false/undefined).
- *  Returns the command so it composes: `withSslOptions(program.command('x'))…`. */
 /**
  * The `-f, --format` option limited to `formats` (a subset of OUTPUT_FORMATS):
  * Commander refuses anything else before the command runs, instead of an
@@ -62,6 +59,9 @@ export function formatOption(formats: readonly OutputFormat[], defaultFormat: Ou
   return new Option('-f, --format <format>', 'Output format').choices(formats).default(defaultFormat);
 }
 
+/** Attach the standard `--verify-ssl` / `--no-verify-ssl` pair. The two together
+ *  give Commander an explicit tri-state `options.verifySsl` (true/false/undefined).
+ *  Returns the command so it composes: `withSslOptions(program.command('x'))…`. */
 export function withSslOptions<T extends Command>(cmd: T): T {
   return cmd
     .option('--verify-ssl', 'Enable SSL certificate verification')
@@ -69,7 +69,7 @@ export function withSslOptions<T extends Command>(cmd: T): T {
 }
 
 /** Attach the standard `--region <region>` option (one canonical description).
- *  Region resolution (flag → AWS_REGION → CDK_DEFAULT_REGION → us-east-1) lives in
+ *  Region resolution (flag → AWS_REGION → AWS_DEFAULT_REGION → CDK_DEFAULT_REGION → us-east-1) lives in
  *  aws-env.resolveAwsRegion. */
 export function withRegionOption<T extends Command>(cmd: T): T {
   return cmd.option('--region <region>', 'AWS region (defaults to AWS_REGION / CDK_DEFAULT_REGION / us-east-1)') as T;

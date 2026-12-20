@@ -62,7 +62,8 @@ export interface PluginGenerationCall {
   /** The selection serving this call (`resolveOrgModelSelection`). */
   selection: ResolvedModelSelection;
   /** The request's own signal (client disconnect); the per-call timeout is added to it. */
-  signal?: AbortSignal; /**
+  signal?: AbortSignal;
+  /**
    * Handed the call's usage promise as soon as the call starts, so a failure or
    * an abort still settles with the tokens spent (`AiGenerationRun.trackUsage`).
    */

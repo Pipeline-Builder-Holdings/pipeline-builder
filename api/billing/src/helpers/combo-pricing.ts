@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createLogger } from '@pipeline-builder/api-core';
-import { snapNetCharge, volumeLineCreditCents } from './price-rounding.js';
+import { snapNetCharge, volumeDiscountPct, volumeLineCreditCents } from './price-rounding.js';
 import { getBillingConfig } from '../config/billing-config.js';
 import type { BundleConfig, ComboDiscountConfig } from '../config/billing-types.js';
 import type { BillingInterval } from '../models/subscription.js';
@@ -32,20 +32,6 @@ export interface ActiveComboCredit {
 /** A combo member's minimum required quantity (default 1 — a boolean feature bundle). */
 function minQty(combo: ComboDiscountConfig, bundleId: string): number {
   return combo.minQuantities?.[bundleId] ?? 1;
-}
-
-/**
- * The volume-discount percent that applies to `quantity` units of `bundle` — the
- * highest `volumeTiers` entry whose `minQuantity ≤ quantity`, else 0. Config sorts
- * tiers ascending, so we scan for the last one that qualifies.
- */
-export function volumeDiscountPct(bundle: BundleConfig, quantity: number): number {
-  if (!bundle.volumeTiers?.length) return 0;
-  let pct = 0;
-  for (const t of bundle.volumeTiers) {
-    if (quantity >= t.minQuantity) pct = t.discountPercent;
-  }
-  return pct;
 }
 
 /**

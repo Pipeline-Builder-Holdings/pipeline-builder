@@ -284,16 +284,20 @@ export async function handleEntitlementUpdate(licenseArn: string): Promise<void>
   });
 }
 
+/** The EventBridge detail types that change a license, and what each one does. */
+const LICENSE_EVENT_HANDLERS: Record<string, { handle: (licenseArn: string) => Promise<void>; dropsPending?: true }> = {
+  'License Updated - Manufacturer': { handle: handleEntitlementUpdate },
+  'License Deprovisioned - Manufacturer': { handle: handleLicenseDeprovisioned, dropsPending: true },
+};
+
 /**
  * Process an AWS Marketplace EventBridge event (delivered through SNS).
  * @param event - The EventBridge event from the SNS Message body
  */
 export async function processMarketplaceEvent(event: MarketplaceEvent): Promise<void> {
   const detailType = event['detail-type'];
-  const handler = detailType === 'License Updated - Manufacturer' ? handleEntitlementUpdate
-    : detailType === 'License Deprovisioned - Manufacturer' ? handleLicenseDeprovisioned
-      : undefined;
-  if (!handler) {
+  const licenseEvent = Object.hasOwn(LICENSE_EVENT_HANDLERS, detailType) ? LICENSE_EVENT_HANDLERS[detailType] : undefined;
+  if (!licenseEvent) {
     logger.info('Marketplace event needs no action', { detailType });
     return;
   }
@@ -316,7 +320,7 @@ export async function processMarketplaceEvent(event: MarketplaceEvent): Promise<
     return;
   }
 
-  if (handler === handleLicenseDeprovisioned) await dropPendingRegistrations(licenseId);
+  if (licenseEvent.dropsPending) await dropPendingRegistrations(licenseId);
 
   const licenseArn = await storedLicenseArn(licenseId);
   if (!licenseArn) {
@@ -327,7 +331,7 @@ export async function processMarketplaceEvent(event: MarketplaceEvent): Promise<
   }
 
   logger.info('Processing marketplace license event', { detailType, licenseId });
-  await handler(licenseArn);
+  await licenseEvent.handle(licenseArn);
 }
 
 /**

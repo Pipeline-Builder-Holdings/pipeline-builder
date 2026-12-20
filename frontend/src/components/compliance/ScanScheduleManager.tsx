@@ -119,7 +119,7 @@ export default function ScanScheduleManager({ readOnly = false }: ScanScheduleMa
       render: (s) => (
         <button
           onClick={() => handleToggle(s)}
-          disabled={readOnly || togglingId === s.id}
+          disabled={readOnly || togglingId !== null}
           className="focus:outline-none disabled:opacity-50"
           title={s.isActive ? 'Deactivate' : 'Activate'}
           aria-label={s.isActive ? 'Deactivate schedule' : 'Activate schedule'}
@@ -139,7 +139,7 @@ export default function ScanScheduleManager({ readOnly = false }: ScanScheduleMa
       cellClassName: 'text-right',
       render: (s) => (!readOnly ? (
         <div className="flex items-center justify-end gap-1">
-          <Button variant="ghost" size="xs" onClick={() => openEdit(s)} title="Edit schedule" aria-label="Edit schedule">
+          <Button variant="ghost" size="xs" onClick={() => openEdit(s)} disabled={submitting} title="Edit schedule" aria-label="Edit schedule">
             <Pencil className="w-4 h-4" />
           </Button>
           <Button variant="danger" size="xs" onClick={() => del.open(s)} disabled={deletingId === s.id} title="Delete schedule" aria-label="Delete schedule">
@@ -158,7 +158,7 @@ export default function ScanScheduleManager({ readOnly = false }: ScanScheduleMa
           <h2 className="text-lg font-semibold text-fg">Scan schedules</h2>
         </div>
         {!readOnly && (
-          <Button onClick={openCreate}>
+          <Button onClick={openCreate} disabled={submitting}>
             <Plus className="w-4 h-4" /> New Schedule
           </Button>
         )}
@@ -171,7 +171,7 @@ export default function ScanScheduleManager({ readOnly = false }: ScanScheduleMa
             <h3 className="text-sm font-semibold text-fg">
               {editingId ? 'Edit Schedule' : 'Create Schedule'}
             </h3>
-            <button onClick={closeForm} aria-label="Close" className="p-1 rounded-lg text-fg-subtle hover:text-fg">
+            <button onClick={closeForm} disabled={submitting} aria-label="Close" className="p-1 rounded-lg text-fg-subtle hover:text-fg">
               <X className="w-4 h-4" />
             </button>
           </div>
@@ -181,6 +181,7 @@ export default function ScanScheduleManager({ readOnly = false }: ScanScheduleMa
               <FilterSelect
                 id="scan-schedule-target"
                 value={formData.target}
+                disabled={submitting}
                 onChange={e => setFormData(prev => ({ ...prev, target: e.target.value }))}
               >
                 <option value="all">All</option>
@@ -193,6 +194,7 @@ export default function ScanScheduleManager({ readOnly = false }: ScanScheduleMa
                 id="scan-schedule-cron"
                 type="text"
                 value={formData.cronExpression}
+                disabled={submitting}
                 onChange={e => setFormData(prev => ({ ...prev, cronExpression: e.target.value }))}
                 placeholder="0 0 * * *"
                 aria-label="Cron expression (UTC)"
@@ -200,7 +202,7 @@ export default function ScanScheduleManager({ readOnly = false }: ScanScheduleMa
               />
             </div>
             <div className="flex gap-2">
-              <Button type="button" variant="secondary" onClick={closeForm}>
+              <Button type="button" variant="secondary" onClick={closeForm} disabled={submitting}>
                 Cancel
               </Button>
               <Button type="submit" loading={submitting}>

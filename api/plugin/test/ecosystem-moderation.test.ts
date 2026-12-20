@@ -773,6 +773,21 @@ describe('re-sign job', () => {
     expect(await resign.pendingResignJobs()).toEqual([]);
   });
 
+  it('REGRESSION: suspending a publisher drops the grace its open re-sign jobs still held; an operator re-sign keeps it', async () => {
+    const { acme } = seedPublishers(db, { tenantTier: 'verified' });
+    const { listing } = listed(acme, 'lint', '1.0.0');
+    await resign.enqueueResign('publisher', acme.id, 'tier_change', 'mod-a', { tier: 'verified', handle: 'acme' });
+    await resign.enqueueResign('listing', listing.id, 'transfer', 'mod-a', { tier: 'official', handle: 'old-owner' });
+    // A key-rotation re-sign changes no annotation: what is not re-signed yet must keep resolving.
+    await resign.enqueueResign('publisher', acme.id, 'operator', 'mod-a');
+    expect(await resign.resignGrace(acme.id, listing.id)).toHaveLength(2);
+
+    await consoleSvc.suspendPublisher(MOD_A, acme.id, { reason: 'malware' });
+    expect(await resign.resignGrace(acme.id, listing.id)).toEqual([]);
+    // Both jobs are still queued: the images are still re-signed.
+    expect((await resign.pendingResignJobs()).map((j) => j.scope).sort()).toEqual(['listing', 'publisher']);
+  });
+
   it('re-signs every published image with the CURRENT annotations, resumes after a failure, then invalidates the verify cache', async () => {
     const { acme } = seedPublishers(db, { tenantTier: 'verified' });
     const { listing } = listed(acme, 'lint', '1.0.0');

@@ -29,6 +29,19 @@ export function resultRows<T>(res: unknown): T[] {
   return Array.isArray(rows) ? (rows as T[]) : [];
 }
 
+/** A number from a driver that may hand back a string for a bigint / numeric; 0 when absent. */
+export function num(v: unknown): number {
+  const n = typeof v === 'number' ? v : Number(v ?? 0);
+  return Number.isFinite(n) ? n : 0;
+}
+
+/** A timestamp column (a Date or its text) as ISO-8601, or null when absent or unparseable. */
+export function isoOrNull(v: unknown): string | null {
+  if (!v) return null;
+  const d = v instanceof Date ? v : new Date(String(v));
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
 /**
  * Rows a write touched. node-postgres reports `rowCount`; PGlite (the test
  * substrate) `affectedRows`.

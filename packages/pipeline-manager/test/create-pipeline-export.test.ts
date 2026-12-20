@@ -98,6 +98,12 @@ describe('pipeline create — input validation (exits non-zero, sends nothing)',
     expect((err as ExitError).code).toBeGreaterThan(0);
     expect(requests).toHaveLength(0);
   });
+
+  it('a JSON array, even when -p supplies the project', async () => {
+    const err = await run(createPipeline, 'pipeline', ['create', '-f', props('list.json', '[{"stages":[]}]'), '-p', 'web']);
+    expect(err).toBeInstanceOf(ExitError);
+    expect(requests).toHaveLength(0);
+  });
 });
 
 /**

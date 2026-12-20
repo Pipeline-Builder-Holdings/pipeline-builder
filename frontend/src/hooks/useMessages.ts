@@ -318,10 +318,17 @@ export function useMessages(orgId?: string | null, search = '', view: MessageVie
     }
   }, [fetchUnreadCount]);
 
+  /**
+   * Take a deleted message out of the view, and off its total — once, and only
+   * if it was listed. Both the delete's own response and the live frame report
+   * the same deletion, in either order, and the frame is org-wide, so it may
+   * name a message from another tab (a miss self-corrects on the next fetch).
+   * The ref is updated here, not at the next render, so the second report sees it.
+   */
   const applyDeleted = useCallback((id: string) => {
+    if (!messagesRef.current.some(m => m.id === id)) return;
+    messagesRef.current = messagesRef.current.filter(m => m.id !== id);
     setMessages(prev => prev.filter(m => m.id !== id));
-    // Keep the view's count honest without a refetch — the row is gone from
-    // the server's total too.
     setTotal(prev => (prev == null ? prev : Math.max(0, prev - 1)));
   }, []);
 
@@ -388,23 +395,14 @@ export function useMessages(orgId?: string | null, search = '', view: MessageVie
           break;
         }
         case 'MESSAGE_DELETED':
-          if (notification.data.messageId) {
-            const goneId = notification.data.messageId;
-            // Decrement the view's total only when the row was actually part of
-            // it (the notification is org-wide, so it may name a message from a
-            // different tab). A miss self-corrects on the next page fetch.
-            if (messagesRef.current.some(m => m.id === goneId)) {
-              setTotal(prev => (prev == null ? prev : Math.max(0, prev - 1)));
-            }
-            setMessages(prev => prev.filter(m => m.id !== goneId));
-          }
+          if (notification.data.messageId) applyDeleted(notification.data.messageId);
           void fetchUnreadCount();
           break;
       }
     });
 
     return unsub;
-  }, [connected, onNotification, fetchMessages, fetchUnreadCount]);
+  }, [connected, onNotification, fetchMessages, fetchUnreadCount, applyDeleted]);
 
   // This hook keeps the shared unread count current (SSE, or the fallback poll
   // below), so the sidebar badge doesn't poll it separately while we're mounted.

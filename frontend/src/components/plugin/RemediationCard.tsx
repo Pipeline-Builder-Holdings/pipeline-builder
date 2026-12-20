@@ -34,9 +34,9 @@ const RETRYABLE: ReadonlySet<PluginRemediationDto['stage']> = new Set(['failed',
 const rolloutStartGivenUp = (r: Pick<PluginRemediationDto, 'stage' | 'error'>): boolean =>
   r.stage === 'published' && r.error === REMEDIATION_ROLLOUT_START_FAILED;
 
-/** The stage as a badge, in the shared status colours. */
-export function RemediationStageBadge({ stage }: { stage: PluginRemediationDto['stage'] }) {
-  return <Badge color={REMEDIATION_STAGE_COLORS[stage] ?? 'gray'}>{PLUGIN_REMEDIATION_STAGE_LABELS[stage] ?? stage}</Badge>;
+/** The stage as a badge, in the shared status colours; `prefix` says what it is the stage of where the list does not. */
+export function RemediationStageBadge({ stage, prefix }: { stage: PluginRemediationDto['stage']; prefix?: string }) {
+  return <Badge color={REMEDIATION_STAGE_COLORS[stage] ?? 'gray'}>{prefix}{PLUGIN_REMEDIATION_STAGE_LABELS[stage] ?? stage}</Badge>;
 }
 
 /**

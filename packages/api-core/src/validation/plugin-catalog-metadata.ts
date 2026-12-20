@@ -39,7 +39,7 @@ import {
  * as SPDX spells them. `LicenseRef-Proprietary` is the SPDX-sanctioned
  * spelling for "not open source".
  */
-export const SPDX_LICENSE_IDS: ReadonlySet<string> = new Set([
+const SPDX_LICENSE_IDS: ReadonlySet<string> = new Set([
   'Apache-2.0', 'MIT', 'MIT-0', 'ISC', '0BSD', 'Unlicense', 'CC0-1.0', 'Zlib', 'BSL-1.0',
   'BSD-2-Clause', 'BSD-3-Clause',
   'MPL-2.0', 'EPL-1.0', 'EPL-2.0',
@@ -60,7 +60,7 @@ export function isAllowedSpdxId(id: string): boolean {
  * URL shorteners refused in project links: a shortener hides the destination
  * from the reviewer and can be re-pointed after approval.
  */
-export const URL_SHORTENER_HOSTS: ReadonlySet<string> = new Set([
+const URL_SHORTENER_HOSTS: ReadonlySet<string> = new Set([
   'bit.ly', 't.co', 'tinyurl.com', 'goo.gl', 'ow.ly', 'is.gd', 'buff.ly', 'rebrand.ly', 'cutt.ly', 'shorturl.at',
 ]);
 
@@ -109,7 +109,7 @@ export const IconKeySchema = z.string().max(64).regex(ICON_KEY_PATTERN, 'must ma
  * Icon as stored: `{ key, badge? }`. A bare key string is accepted and
  * normalized first, so a bad key reports the key rule (not a bare union miss).
  */
-export const PluginIconSchema = z.preprocess(
+const PluginIconSchema = z.preprocess(
   (v) => (typeof v === 'string' ? { key: v } : v),
   z.object({ key: IconKeySchema, badge: IconKeySchema.optional() }).strict(),
 );

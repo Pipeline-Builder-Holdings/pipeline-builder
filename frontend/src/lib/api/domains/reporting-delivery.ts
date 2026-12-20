@@ -14,7 +14,7 @@
 import type { RunnerErrorCategory, RunnerHealth, RunnerStatus } from '@pipeline-builder/api-core/pipeline-runners';
 import type { ApiCore } from '../core';
 import { buildQuery } from '../util';
-import type { ReportBucketParams } from './reporting';
+import type { ReportWindowParams } from './reporting';
 import type { ApiResponse } from '@/types';
 
 interface RunOutcomeCounts {
@@ -90,18 +90,10 @@ export interface DeploymentCalendarReport {
   productionDeploys: { count: number; items: ProductionDeploy[] };
 }
 
-/** The query both reads take. */
-export type DeliveryReportParams = {
-  from?: string;
-  to?: string;
-  interval?: 'day' | 'week' | 'month';
-  includeDescendants?: boolean;
-} & ReportBucketParams;
-
 export function reportingDeliveryApi(core: ApiCore) {
   return {
     /** Run latency and runner reliability. `reports:read` (free). */
-    getRunnerReliability: async (params?: DeliveryReportParams, opts?: { signal?: AbortSignal }) => {
+    getRunnerReliability: async (params?: ReportWindowParams, opts?: { signal?: AbortSignal }) => {
       const res = await core.request<ApiResponse<{ runners: RunnerReliabilityReport }>>(
         `/api/reports/delivery/runners${buildQuery(params)}`, { signal: opts?.signal },
       );
@@ -109,7 +101,7 @@ export function reportingDeliveryApi(core: ApiCore) {
     },
 
     /** Deployment calendar and change volume. `advanced_reporting`. */
-    getDeploymentCalendar: async (params?: DeliveryReportParams, opts?: { signal?: AbortSignal }) => {
+    getDeploymentCalendar: async (params?: ReportWindowParams, opts?: { signal?: AbortSignal }) => {
       const res = await core.request<ApiResponse<{ calendar: DeploymentCalendarReport }>>(
         `/api/reports/delivery/calendar${buildQuery(params)}`, { signal: opts?.signal },
       );

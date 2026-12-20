@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect } from '@jest/globals';
+import { memorySecurityReportStore } from './helpers/memory-security-report-store.js';
 import { normalizeSecurityReport, SECURITY_REPORT_MAX_FINDINGS } from '../src/helpers/security-report.js';
-import { memorySecurityReportStore, summarizeReports } from '../src/services/security-report-store.js';
+import { summarizeReports } from '../src/services/security-report-store.js';
 
 describe('normalizeSecurityReport', () => {
   it('reads grype JSON: severities, fixability, KEV on a related record, de-duplicated matches', () => {

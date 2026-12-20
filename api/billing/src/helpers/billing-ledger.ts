@@ -9,7 +9,7 @@
  * docs/billing-discounts.md.
  */
 
-import { createLogger } from '@pipeline-builder/api-core';
+import { createLogger, isDuplicateKeyError } from '@pipeline-builder/api-core';
 import { incCounter } from '@pipeline-builder/api-server';
 import type { PipelineStage } from 'mongoose';
 import { recurringInvoicePeriod, type InvoiceLineLike } from './stripe-period.js';
@@ -136,7 +136,7 @@ async function bankReversal(invoiceId: string, status: LedgerStatus, netAmountPa
       { upsert: true },
     );
   } catch (err) {
-    if ((err as { code?: number }).code !== 11000) throw err;
+    if (!isDuplicateKeyError(err)) throw err;
     await BillingPendingReversal.updateOne({ _id: invoiceId }, { $set: { expiresAt }, ...amount });
   }
 }
@@ -298,7 +298,7 @@ export async function ingestStripeInvoice(orgId: string, invoice: StripeInvoiceL
       { upsert: true },
     );
   } catch (err) {
-    if ((err as { code?: number }).code !== 11000) throw err;
+    if (!isDuplicateKeyError(err)) throw err;
     await BillingInvoice.updateOne({ externalInvoiceId: invoice.id }, { $set: set });
   }
   incCounter('billing_invoice_ingested_total', { source: 'stripe' });
@@ -375,9 +375,9 @@ export interface BillingSummary {
   invoiceCount: number;
 }
 
-/** Optional [from,to] window on `periodStart`. */
-function windowFilter(orgId: string, from?: Date, to?: Date): Record<string, unknown> {
-  const filter: Record<string, unknown> = { orgId };
+/** Optional [from,to] window on `periodStart`, for one org (all of them when none is given). */
+function windowFilter(orgId: string | undefined, from?: Date, to?: Date): Record<string, unknown> {
+  const filter: Record<string, unknown> = orgId ? { orgId } : {};
   if (from || to) {
     const range: Record<string, Date> = {};
     if (from) range.$gte = from;
@@ -481,14 +481,7 @@ export interface AdminBillingSummary {
  */
 export async function getAdminBillingSummary(from?: Date, to?: Date, orgId?: string): Promise<AdminBillingSummary> {
   // Void / uncollectible invoices were never collected — not billed revenue.
-  const filter: Record<string, unknown> = { status: { $nin: [...UNCOLLECTED_STATUSES] } };
-  if (orgId) filter.orgId = orgId;
-  if (from || to) {
-    const range: Record<string, Date> = {};
-    if (from) range.$gte = from;
-    if (to) range.$lte = to;
-    filter.periodStart = range;
-  }
+  const filter = { ...windowFilter(orgId, from, to), status: { $nin: [...UNCOLLECTED_STATUSES] } };
   // Sum ENTIRELY in Mongo — a `$facet` computes the grand totals and the per-org
   // breakdown in one pass, so nothing but the aggregated rows crosses the wire.
   const [facet] = await BillingInvoice.aggregate<{

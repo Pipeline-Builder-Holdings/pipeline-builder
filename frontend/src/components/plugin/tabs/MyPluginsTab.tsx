@@ -67,7 +67,7 @@ export function MyPluginsTab({
 
       {canWrite && deletedView === 'deleted' ? (
         <>
-          <DeletedPluginBatches onChanged={mine.afterWrite} />
+          <DeletedPluginBatches onChanged={mine.afterWrite} canWriteRow={(r) => canWriteRow({ visibility: r.visibility, createdBy: r.createdBy })} />
           <RecentlyDeletedPanel resource="plugin" onRestored={mine.afterWrite} canRestoreRow={(r) => canWriteRow({ visibility: r.visibility, createdBy: r.createdBy })} />
         </>
       ) : (

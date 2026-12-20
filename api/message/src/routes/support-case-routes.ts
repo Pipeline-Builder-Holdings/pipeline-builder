@@ -30,8 +30,8 @@
 
 import {
   ErrorCode,
+  LIVE_SUPPORT_CASE_STATUSES,
   MESSAGE_PRIORITIES,
-  SYSTEM_ORG_ID,
   actorId,
   audited,
   getParam,
@@ -48,6 +48,7 @@ import {
   SUPPORT_CASE_STATUSES,
   TENANT_SUPPORT_CASE_STATUSES,
   TENANT_TERMINAL_SUPPORT_CASE_STATUSES,
+  type RemoteAuditAction,
   type SupportCaseStatus,
 } from '@pipeline-builder/api-core';
 import { createAuthenticatedWithOrgRoute, observe, withRoute } from '@pipeline-builder/api-server';
@@ -57,10 +58,6 @@ import {
   assignCases,
   closeCases,
   rateCase,
-  createCannedResponse,
-  deleteCannedResponse,
-  listCannedResponses,
-  updateCannedResponse,
   deleteCaseNote,
   findCaseByThread,
   isSupportContact,
@@ -71,6 +68,7 @@ import {
 } from '@pipeline-builder/pipeline-data';
 import { Router } from 'express';
 import { z } from 'zod';
+import { registerCannedResponseRoutes } from './support-canned-routes.js';
 import { authorizeCaseParticipant } from '../helpers/support-case-authz.js';
 import { resolveCasePage } from '../services/oncall-sweep.js';
 
@@ -95,11 +93,6 @@ const SupportSatisfactionSchema = z.object({
   comment: z.string().nullish().transform((c) => c?.trim().slice(0, CSAT_COMMENT_MAX) || null),
 }).strict();
 
-/** Bounds on a canned reply. The body matches the note bound — both are prose a
- *  staff member writes once, and a template is if anything shorter. */
-const CANNED_TITLE_MAX = 200;
-const CANNED_BODY_MAX = 5000;
-
 /**
  * Severities a tenant may choose at open, and staff may re-rank to: the message
  * priority vocabulary, because a case's severity IS its root message's priority
@@ -122,7 +115,8 @@ const TENANT_STATUSES: readonly string[] = TENANT_SUPPORT_CASE_STATUSES;
  * set). Reaching one must also RESOLVE a page already raised for the case — the
  * sweep only stops re-triggering it.
  */
-const PAGE_ENDING_STATUSES: readonly string[] = ['resolved', 'closed'] satisfies readonly SupportCaseStatus[];
+const PAGE_ENDING_STATUSES: readonly string[] = SUPPORT_CASE_STATUSES
+  .filter((s) => !(LIVE_SUPPORT_CASE_STATUSES as readonly SupportCaseStatus[]).includes(s));
 
 /**
  * REOPENING A CLOSED CASE IS STAFF ONLY. Both sides may close.
@@ -163,6 +157,25 @@ function parseAssignee(value: unknown): string | null | undefined {
   if (typeof value !== 'string') return undefined;
   const id = value.trim();
   return id && id.length <= ASSIGNEE_MAX ? id : undefined;
+}
+
+/** The audit row every case action writes: the case is the target, its org the affected one. */
+function auditCase(
+  action: RemoteAuditAction,
+  actor: { orgId: string; userId: string },
+  supportCase: { orgId: string; displayNumber: number },
+  threadId: string,
+  details: Record<string, unknown>,
+): void {
+  recordAudit({
+    action,
+    actorId: actorId({ userId: actor.userId }),
+    orgId: actor.orgId,
+    affectedOrgId: supportCase.orgId,
+    targetType: 'support_case',
+    targetId: threadId,
+    details: { caseNumber: supportCase.displayNumber, ...details },
+  });
 }
 
 export function createSupportCaseRoutes(): Router {
@@ -267,17 +280,9 @@ export function createSupportCaseRoutes(): Router {
       // re-triggering it — but only a `resolve` closes a page it already raised.
       if (PAGE_ENDING_STATUSES.includes(updated.status)) await resolveCasePage(supportCase.id);
 
-      recordAudit({
-        action: 'support.case.status',
-        actorId: actorId({ userId }),
-        orgId,
-        affectedOrgId: supportCase.orgId,
-        targetType: 'support_case',
-        targetId: threadId,
-        // `from`/`to` because the transition is the fact, not the end state —
-        // a case bouncing between awaiting states is the thing an auditor reads.
-        details: { caseNumber: supportCase.displayNumber, from: supportCase.status, to: status, byStaff: staff },
-      });
+      // `from`/`to` because the transition is the fact, not the end state —
+      // a case bouncing between awaiting states is the thing an auditor reads.
+      auditCase('support.case.status', { orgId, userId }, supportCase, threadId, { from: supportCase.status, to: status, byStaff: staff });
       ctx.log('COMPLETED', 'Support case status changed', { threadId, from: supportCase.status, to: status });
       return sendSuccess(res, 200, { status: updated.status, awaitingTotalSeconds: updated.awaitingTotalSeconds });
     }),
@@ -302,18 +307,10 @@ export function createSupportCaseRoutes(): Router {
       const applied = await setCaseSeverity(supportCase.id, severity, userId);
       if (!applied) return sendError(res, 404, 'No support case for that thread', ErrorCode.NOT_FOUND);
 
-      recordAudit({
-        action: 'support.case.severity',
-        actorId: actorId({ userId }),
-        orgId,
-        affectedOrgId: supportCase.orgId,
-        targetType: 'support_case',
-        targetId: threadId,
-        // The whole reason this action exists: a severity change moves which
-        // target applies, so the trail has to show who re-ranked it and from
-        // what — otherwise a downgrade before a breach is invisible.
-        details: { caseNumber: supportCase.displayNumber, from: supportCase.severity, to: severity },
-      });
+      // The whole reason this action exists: a severity change moves which
+      // target applies, so the trail has to show who re-ranked it and from
+      // what — otherwise a downgrade before a breach is invisible.
+      auditCase('support.case.severity', { orgId, userId }, supportCase, threadId, { from: supportCase.severity, to: severity });
       ctx.log('COMPLETED', 'Support case severity re-ranked', { threadId, from: supportCase.severity, to: severity });
       return sendSuccess(res, 200, { severity: applied });
     }),
@@ -342,15 +339,7 @@ export function createSupportCaseRoutes(): Router {
       const updated = await assignCase(supportCase.id, assignedTo, userId);
       if (!updated) return sendError(res, 404, 'No support case for that thread', ErrorCode.NOT_FOUND);
 
-      recordAudit({
-        action: 'support.case.assign',
-        actorId: actorId({ userId }),
-        orgId,
-        affectedOrgId: supportCase.orgId,
-        targetType: 'support_case',
-        targetId: threadId,
-        details: { caseNumber: supportCase.displayNumber, from: supportCase.assignedTo, to: assignedTo },
-      });
+      auditCase('support.case.assign', { orgId, userId }, supportCase, threadId, { from: supportCase.assignedTo, to: assignedTo });
       ctx.log('COMPLETED', 'Support case assigned', { threadId, to: assignedTo });
       return sendSuccess(res, 200, { assignedTo: updated.assignedTo });
     }),
@@ -396,146 +385,16 @@ export function createSupportCaseRoutes(): Router {
       const updated = await transferCaseToContact(supportCase.id, target, userId);
       if (!updated) return sendError(res, 404, 'No support case for that thread', ErrorCode.NOT_FOUND);
 
-      recordAudit({
-        action: 'support.case.transfer',
-        actorId: actorId({ userId }),
-        orgId,
-        affectedOrgId: supportCase.orgId,
-        targetType: 'support_case',
-        targetId: threadId,
-        // `createdBy` is untouched by a transfer and deliberately absent here:
-        // who RAISED the case never changes, and recording it as part of a
-        // handover would blur the one fact the trail must keep stable.
-        details: { caseNumber: supportCase.displayNumber, from: supportCase.tenantContact, to: target },
-      });
+      // `createdBy` is untouched by a transfer and deliberately absent here:
+      // who RAISED the case never changes, and recording it as part of a
+      // handover would blur the one fact the trail must keep stable.
+      auditCase('support.case.transfer', { orgId, userId }, supportCase, threadId, { from: supportCase.tenantContact, to: target });
       ctx.log('COMPLETED', 'Support case transferred', { threadId, to: target });
       return sendSuccess(res, 200, { tenantContact: updated.tenantContact });
     }),
   );
 
-  // --- Canned responses: STAFF ONLY, read and write --------------------------
-  //
-  // Not under `/support/:id` at all — a template belongs to no case. Every
-  // `/support/:id/<verb>` route above ends in a literal segment, so
-  // `/support/canned/:id` can only collide with one when a template id equals
-  // that verb — and template ids are uuids.
-  //
-  // System-wide rather than per-tenant: these are the vendor's own wording for
-  // recurring questions, authored once and reused across every customer, so the
-  // table carries no `org_id` and RLS does not apply to it. That is precisely
-  // why the READ is gated as hard as the writes — there is no tenancy boundary
-  // underneath to fall back on.
-  router.get(
-    '/support/canned',
-    ...createAuthenticatedWithOrgRoute(),
-    ...requireSystemOrgPermission('support_content:write'),
-    withRoute(async ({ res }) => sendSuccess(res, 200, { responses: await listCannedResponses() })),
-  );
-
-  router.post(
-    '/support/canned',
-    ...createAuthenticatedWithOrgRoute(),
-    ...requireSystemOrgPermission('support_content:write'),
-    audited('support.canned.write'),
-    withRoute(async ({ req, res, ctx, userId }) => {
-      const body = (req.body ?? {}) as { title?: unknown; body?: unknown };
-      const title = typeof body.title === 'string' ? body.title.trim() : '';
-      const text = typeof body.body === 'string' ? body.body.trim() : '';
-      if (!title || title.length > CANNED_TITLE_MAX) {
-        return sendBadRequest(res, `title is required and must be at most ${CANNED_TITLE_MAX} characters`, ErrorCode.VALIDATION_ERROR);
-      }
-      if (!text || text.length > CANNED_BODY_MAX) {
-        return sendBadRequest(res, `body is required and must be at most ${CANNED_BODY_MAX} characters`, ErrorCode.VALIDATION_ERROR);
-      }
-      const created = await createCannedResponse(title, text, userId);
-      recordAudit({
-        action: 'support.canned.write',
-        actorId: actorId({ userId }),
-        orgId: SYSTEM_ORG_ID,
-        targetType: 'support_canned_response',
-        targetId: created.id,
-        // The TITLE but not the body: the title identifies which template moved,
-        // and the body is the thing a reviewer would read in the template
-        // itself rather than in a trail.
-        details: { title, created: true },
-      });
-      ctx.log('COMPLETED', 'Canned response created', { id: created.id });
-      return sendSuccess(res, 201, { response: created });
-    }),
-  );
-
-  router.patch(
-    '/support/canned/:id',
-    ...createAuthenticatedWithOrgRoute(),
-    ...requireSystemOrgPermission('support_content:write'),
-    audited('support.canned.write'),
-    withRoute(async ({ req, res, ctx, userId }) => {
-      const id = getParam(req.params, 'id');
-      if (!id) return sendBadRequest(res, 'Template id is required', ErrorCode.MISSING_REQUIRED_FIELD);
-      const body = (req.body ?? {}) as { title?: unknown; body?: unknown };
-      const fields: { title?: string; body?: string } = {};
-      if (body.title !== undefined) {
-        // Measured AFTER trimming, as create measures it.
-        const title = typeof body.title === 'string' ? body.title.trim() : '';
-        if (!title || title.length > CANNED_TITLE_MAX) {
-          return sendBadRequest(res, `title must be a non-empty string of at most ${CANNED_TITLE_MAX} characters`, ErrorCode.VALIDATION_ERROR);
-        }
-        fields.title = title;
-      }
-      if (body.body !== undefined) {
-        const text = typeof body.body === 'string' ? body.body.trim() : '';
-        if (!text || text.length > CANNED_BODY_MAX) {
-          return sendBadRequest(res, `body must be a non-empty string of at most ${CANNED_BODY_MAX} characters`, ErrorCode.VALIDATION_ERROR);
-        }
-        fields.body = text;
-      }
-      if (fields.title === undefined && fields.body === undefined) {
-        return sendBadRequest(res, 'Nothing to change', ErrorCode.VALIDATION_ERROR);
-      }
-      const updated = await updateCannedResponse(id, fields, userId);
-      // 404 rather than 409 on a retired template: from the caller's side it is
-      // simply not there to edit, and resurrecting one should be a deliberate
-      // new row rather than a side effect of fixing a typo.
-      if (!updated) return sendError(res, 404, 'No such canned response', ErrorCode.NOT_FOUND);
-
-      recordAudit({
-        action: 'support.canned.write',
-        actorId: actorId({ userId }),
-        orgId: SYSTEM_ORG_ID,
-        targetType: 'support_canned_response',
-        targetId: id,
-        details: { fields: Object.keys(fields) },
-      });
-      ctx.log('COMPLETED', 'Canned response updated', { id, fields: Object.keys(fields) });
-      return sendSuccess(res, 200, { id });
-    }),
-  );
-
-  router.delete(
-    '/support/canned/:id',
-    ...createAuthenticatedWithOrgRoute(),
-    ...requireSystemOrgPermission('support_content:write'),
-    audited('support.canned.write'),
-    withRoute(async ({ req, res, ctx, userId }) => {
-      const id = getParam(req.params, 'id');
-      if (!id) return sendBadRequest(res, 'Template id is required', ErrorCode.MISSING_REQUIRED_FIELD);
-      // SOFT: a retired template is still the explanation of what a past reply
-      // said, and deleting the row would leave old correspondence unaccountable
-      // for its own wording.
-      const removed = await deleteCannedResponse(id, userId);
-      if (!removed) return sendError(res, 404, 'No such canned response', ErrorCode.NOT_FOUND);
-      recordAudit({
-        action: 'support.canned.write',
-        actorId: actorId({ userId }),
-        orgId: SYSTEM_ORG_ID,
-        targetType: 'support_canned_response',
-        targetId: id,
-        details: { retired: true },
-      });
-      ctx.log('COMPLETED', 'Canned response retired', { id });
-      return sendSuccess(res, 200, { id });
-    }),
-  );
+  registerCannedResponseRoutes(router);
 
   // --- CSAT: TENANT ONLY ----------------------------------------------------
   //
@@ -611,7 +470,7 @@ export function createSupportCaseRoutes(): Router {
     withRoute(async ({ req, res, ctx, orgId, userId }) => {
       const body = (req.body ?? {}) as { threadIds?: unknown; action?: unknown; assignedTo?: unknown };
       const threadIds = Array.isArray(body.threadIds)
-        ? body.threadIds.filter((v): v is string => typeof v === 'string' && v.length > 0)
+        ? [...new Set(body.threadIds.filter((v): v is string => typeof v === 'string' && v.length > 0))]
         : [];
       if (threadIds.length === 0) return sendBadRequest(res, 'threadIds must be a non-empty array', ErrorCode.VALIDATION_ERROR);
       if (threadIds.length > BULK_MAX) {
@@ -650,17 +509,11 @@ export function createSupportCaseRoutes(): Router {
       // coarser: a dispute is about one case, and "it was part of a batch of
       // thirty" is not an answer.
       for (const f of cases.filter((x) => movedSet.has(x.c.id))) {
-        recordAudit({
-          action: body.action === 'close' ? 'support.case.status' : 'support.case.assign',
-          actorId: actorId({ userId }),
-          orgId,
-          affectedOrgId: f.c.orgId,
-          targetType: 'support_case',
-          targetId: f.threadId,
-          details: body.action === 'close'
-            ? { caseNumber: f.c.displayNumber, from: f.c.status, to: 'closed', byStaff: true, bulk: true }
-            : { caseNumber: f.c.displayNumber, from: f.c.assignedTo, to: assignedTo, bulk: true },
-        });
+        if (body.action === 'close') {
+          auditCase('support.case.status', { orgId, userId }, f.c, f.threadId, { from: f.c.status, to: 'closed', byStaff: true, bulk: true });
+        } else {
+          auditCase('support.case.assign', { orgId, userId }, f.c, f.threadId, { from: f.c.assignedTo, to: assignedTo, bulk: true });
+        }
       }
 
       ctx.log('COMPLETED', 'Bulk support action', {
@@ -721,18 +574,10 @@ export function createSupportCaseRoutes(): Router {
       // outside the scope meant to contain it.
       const note = await addCaseNote(supportCase.id, supportCase.orgId, content.trim(), userId);
 
-      recordAudit({
-        action: 'support.case.note',
-        actorId: actorId({ userId }),
-        orgId,
-        affectedOrgId: supportCase.orgId,
-        targetType: 'support_case',
-        targetId: threadId,
-        // METADATA ONLY — never the note body. A staff note is internal
-        // assessment of a customer, and the central trail is read far more
-        // widely than the queue is.
-        details: { caseNumber: supportCase.displayNumber, noteId: note.id, length: content.trim().length },
-      });
+      // METADATA ONLY — never the note body. A staff note is internal
+      // assessment of a customer, and the central trail is read far more
+      // widely than the queue is.
+      auditCase('support.case.note', { orgId, userId }, supportCase, threadId, { noteId: note.id, length: content.trim().length });
       ctx.log('COMPLETED', 'Support case note added', { threadId, noteId: note.id });
       return sendSuccess(res, 201, { note });
     }),
@@ -757,15 +602,7 @@ export function createSupportCaseRoutes(): Router {
       const removed = await deleteCaseNote(supportCase.id, noteId, userId);
       if (!removed) return sendError(res, 404, 'No such note on that case', ErrorCode.NOT_FOUND);
 
-      recordAudit({
-        action: 'support.case.note',
-        actorId: actorId({ userId }),
-        orgId,
-        affectedOrgId: supportCase.orgId,
-        targetType: 'support_case',
-        targetId: threadId,
-        details: { caseNumber: supportCase.displayNumber, noteId, deleted: true },
-      });
+      auditCase('support.case.note', { orgId, userId }, supportCase, threadId, { noteId, deleted: true });
       ctx.log('COMPLETED', 'Support case note deleted', { threadId, noteId });
       return sendSuccess(res, 200, { noteId });
     }),

@@ -213,7 +213,7 @@ export const ECOSYSTEM_NOTIFY_TEXT_MAX = 10000;
 export const MAX_RECIPIENT_RULES = 50;
 
 /** At most this many users in one `org_members` rule. */
-export const ECOSYSTEM_ORG_MEMBERS_MAX = 100;
+const ECOSYSTEM_ORG_MEMBERS_MAX = 100;
 const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function nonEmptyString(v: unknown, max = 255): v is string {
@@ -306,7 +306,7 @@ export function parseEcosystemNotifyRequest(body: unknown): EcosystemNotifyReque
 }
 
 /** The UTC hour digests flush at ("daily digest email (09:00 UTC)"). */
-export const ECOSYSTEM_DIGEST_HOUR_UTC = 9;
+const ECOSYSTEM_DIGEST_HOUR_UTC = 9;
 
 /**
  * The next flush time for a digest cadence, strictly after `now`:

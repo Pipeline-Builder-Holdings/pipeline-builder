@@ -10,7 +10,8 @@
  *  - a rejection reason is only stored on a rejection;
  *  - the pre-expiry warning never stamps a row extended while its notice was in flight;
  *  - a due schedule never queues a second scan over one already pending/running;
- *  - a queued (pending) scan can be cancelled, and is then never claimed.
+ *  - a queued (pending) scan can be cancelled, and is then never claimed;
+ *  - subscribing again never switches an enforced rule off, and offset paging is total.
  */
 
 import { jest, describe, it, expect, beforeAll, afterAll, beforeEach } from '@jest/globals';
@@ -32,7 +33,9 @@ const { checkDueSchedules } = await import('../src/helpers/scan-scheduler.js');
 const { complianceScanService } = await import('../src/services/compliance-scan-service.js');
 const { executeScan } = await import('../src/helpers/scan-executor.js');
 const { queueScanInTx } = await import('../src/services/scan-queue.js');
+const { subscriptionService } = await import('../src/services/subscription-service.js');
 const { withTenantTx } = await import('@pipeline-builder/pipeline-data');
+const { SYSTEM_ORG_ID } = await import('@pipeline-builder/api-core');
 
 let tdb: TenantTestDb;
 type PGlite = TenantTestDb['pglite'];
@@ -207,5 +210,59 @@ describe('scan cancel', () => {
     await executeScan(scan.id);
     const { rows } = await owner((q) => q.query<{ status: string; started_at: Date | null }>('SELECT status, started_at FROM compliance_scans WHERE id = $1', [scan.id]));
     expect(rows[0]).toEqual({ status: 'cancelled', started_at: null });
+  });
+});
+
+describe('rule subscriptions', () => {
+  const published = (name: string) => owner(async (q) => {
+    const { rows } = await q.query<{ id: string }>(
+      "INSERT INTO compliance_rules (org_id, name, target, scope, created_by, updated_by) VALUES ($1, $2, 'pipeline', 'published', 'u', 'u') RETURNING id", [SYSTEM_ORG_ID, name],
+    );
+    return rows[0]!.id;
+  });
+
+  beforeEach(() => owner((q) => q.exec('DELETE FROM compliance_rule_subscriptions;')));
+
+  it('subscribing again to an ACTIVE subscription leaves it enforced (switching off needs compliance:write)', async () => {
+    const rule = await published('p-active');
+    await asOrg(() => subscriptionService.subscribe(ORG, rule, REVIEWER));
+    await asOrg(() => subscriptionService.setActive(ORG, rule, true, REVIEWER));
+
+    const again = await asOrg(() => subscriptionService.subscribe(ORG, rule, REQUESTER));
+    expect(again).toMatchObject({ ruleId: rule, isActive: true, subscribedBy: REVIEWER });
+    expect(await asOrg(() => subscriptionService.getSubscribedRuleIds(ORG))).toEqual([rule]);
+  });
+
+  it('subscribing after an unsubscribe starts inactive', async () => {
+    const rule = await published('p-back');
+    await asOrg(() => subscriptionService.subscribe(ORG, rule, REVIEWER));
+    await asOrg(() => subscriptionService.setActive(ORG, rule, true, REVIEWER));
+    await asOrg(() => subscriptionService.unsubscribe(ORG, rule, REVIEWER));
+    expect(await asOrg(() => subscriptionService.subscribe(ORG, rule, REQUESTER)))
+      .toMatchObject({ isActive: false, subscribedBy: REQUESTER, unsubscribedAt: null });
+  });
+
+  it('pages through subscriptions in one total order: oldest first, ties by id', async () => {
+    const rules: string[] = [];
+    for (const n of ['p1', 'p2', 'p3', 'p4']) rules.push(await published(n));
+    for (const r of rules) await asOrg(() => subscriptionService.subscribe(ORG, r, REVIEWER));
+    // Subscribed in the reverse of the order the rules were written in.
+    for (const [i, r] of rules.entries()) {
+      await owner((q) => q.query('UPDATE compliance_rule_subscriptions SET subscribed_at = $1 WHERE rule_id = $2', [new Date(Date.now() - i * DAY), r]));
+    }
+    const page = async (offset: number) =>
+      (await asOrg(() => subscriptionService.findByOrg(ORG, 2, offset))).subscriptions.map((x) => x.ruleId);
+    expect([...await page(0), ...await page(2)]).toEqual([...rules].reverse());
+  });
+});
+
+describe('exemption list paging', () => {
+  it('rows of one bulk request share a created_at: id breaks the tie, so pages neither repeat nor lose one', async () => {
+    const ids: string[] = [];
+    for (let i = 0; i < 8; i++) ids.push((await seedExemption()).id);
+    await owner((q) => q.query('UPDATE compliance_exemptions SET created_at = $1', [new Date()]));
+    const page = async (offset: number) =>
+      (await asOrg(() => complianceExemptionService.list({}, ORG, 4, offset))).exemptions.map((x) => x.id as string);
+    expect([...await page(0), ...await page(4)]).toEqual([...ids].sort());
   });
 });

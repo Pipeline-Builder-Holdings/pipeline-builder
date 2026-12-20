@@ -20,6 +20,7 @@ const store = new Map<string, Record<string, unknown>>();
 const mockCreate = jest.fn<(doc: Record<string, unknown>) => Promise<unknown>>();
 
 jest.unstable_mockModule('../src/models/saml-sp-key.js', () => ({
+  SAML_SP_SECRET_CONTEXT: 'saml-sp-keys',
   default: {
     findById: (id: string) => ({ lean: async () => store.get(id) ?? null }),
     create: (doc: Record<string, unknown>) => mockCreate(doc),

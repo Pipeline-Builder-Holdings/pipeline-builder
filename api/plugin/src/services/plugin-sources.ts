@@ -494,20 +494,6 @@ export async function retryPluginSourceOrphans(opts: { limit?: number; retryImag
 // Storage accounting
 // -----------------------------------------------------------------------------
 
-/**
- * Bytes of kept sources an org holds: every version row, live or soft-deleted
- * (a tombstone keeps its source for the restore window). What the storage view
- * adds to the registry's figure.
- */
-export async function orgSourceBytes(orgId: string): Promise<number> {
-  const p = schema.plugin;
-  const [row] = await withTenantTx((tx) => tx
-    .select({ bytes: sql<string | number | null>`COALESCE(SUM(${p.sourceSizeBytes}), 0)` })
-    .from(p)
-    .where(eq(p.orgId, orgId.toLowerCase())));
-  return Number(row?.bytes ?? 0);
-}
-
 /** Kept-source bytes per version id of one org (rows without a kept source are absent). */
 export async function sourceBytesByVersion(orgId: string): Promise<Map<string, { name: string; version: string; bytes: number }>> {
   const p = schema.plugin;

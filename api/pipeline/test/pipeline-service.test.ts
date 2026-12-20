@@ -497,7 +497,7 @@ describe('PipelineService purge teardown', () => {
   it('closes every exposure of a purged pipeline as removed, after the purge', async () => {
     mockCloseExposures.mockClear();
     await (new PipelineService() as any).onAfterPurge(['p1', 'p2']);
-    expect(mockCloseExposures.mock.calls).toEqual([['p1', 'removed', {}], ['p2', 'removed', {}]]);
+    expect(mockCloseExposures.mock.calls).toEqual([['p1', {}], ['p2', {}]]);
   });
 
   it('a close failure never fails the purge', async () => {
@@ -534,7 +534,7 @@ describe('PipelineService soft delete / restore exposure lifecycle', () => {
     const svc = new PipelineService() as any;
     svc.invalidateAndEmit = jest.fn(async () => undefined);
     await svc.onAfterDelete('p1', entity, 'user-1');
-    expect(mockCloseExposures).toHaveBeenCalledWith('p1', 'removed', { source: 'declared' });
+    expect(mockCloseExposures).toHaveBeenCalledWith('p1', { source: 'declared' });
   });
 
   it('a restore records the resolution again (which reopens the declared exposures)', async () => {
@@ -553,7 +553,7 @@ describe('PipelineService soft delete / restore exposure lifecycle', () => {
     const svc = new PipelineService() as any;
     svc.invalidateAndEmit = jest.fn(async () => undefined);
     await svc.onAfterDelete('P1', entity, 'user-1');
-    expect(mockCloseExposures).toHaveBeenCalledWith('p1', 'removed', { source: 'declared' });
+    expect(mockCloseExposures).toHaveBeenCalledWith('p1', { source: 'declared' });
     expect(svc.invalidateAndEmit).toHaveBeenCalledWith('deleted', 'p1', entity, 'user-1');
     await svc.onAfterRestore('P1', entity, 'user-1');
     expect(mockRecordResolution).toHaveBeenCalledWith('p1', 'org-1', undefined, entity.props);

@@ -18,7 +18,7 @@
 import type { TemplateInput } from '@/types';
 
 /** The input types a template may declare, in the order the editor offers them. */
-export const TEMPLATE_INPUT_TYPES = ['string', 'number', 'boolean'] as const;
+export const TEMPLATE_INPUT_TYPES = ['string', 'number', 'boolean'] as const satisfies readonly TemplateInput['type'][];
 
 /** A fresh, empty row. */
 export const BLANK_EDITABLE_INPUT: EditableInput = { name: '', label: '', type: 'string', required: false, default: '', options: '', description: '' };

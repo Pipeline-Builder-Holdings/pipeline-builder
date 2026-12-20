@@ -21,6 +21,15 @@ function props(tags: string[] | null, onBulkDelete = jest.fn<AnyFn>()) {
   };
 }
 
+describe('TagTable in a public/ repository', () => {
+  it('offers Copy but no delete: nobody may delete a published image here', () => {
+    render(<TagTable {...props(['v1'])} repo="public/acme/lint" />);
+    expect(screen.getByRole('button', { name: 'Copy v1' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Delete v1' })).toBeNull();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+  });
+});
+
 describe('TagTable selection', () => {
   it('drops selected tags that are no longer in the list after a refresh', () => {
     const onBulkDelete = jest.fn<AnyFn>();

@@ -98,7 +98,8 @@ jest.unstable_mockModule('../src/config.js', () => ({
   },
 }));
 
-const { calculatePeriodEnd, createBillingEvent, isVersionConflict, renewedPeriod, restartPeriod } = await import('../src/helpers/billing-helpers.js');
+const { calculatePeriodEnd, createBillingEvent, renewedPeriod, restartPeriod } = await import('../src/helpers/billing-helpers.js');
+const { isVersionConflict } = await import('../src/helpers/mongo-errors.js');
 const { buildSubscriptionResponse } = await import('../src/helpers/subscription-response.js');
 const {
   syncTierToQuotaService,

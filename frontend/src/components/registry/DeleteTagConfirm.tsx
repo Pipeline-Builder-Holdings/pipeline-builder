@@ -126,7 +126,7 @@ export function DeleteTagConfirm({ repo, tagRef, onClose, onDeleted }: DeleteTag
   const submit = () => { void del.run(tagRef); };
 
   return (
-    <Modal title="Delete tag" onClose={onClose} maxWidth="max-w-lg">
+    <Modal title="Delete tag" onClose={onClose} maxWidth="max-w-lg" busy={submitting}>
       <div className="space-y-3">
         <div className="text-sm text-fg-muted">
           You are about to delete the manifest pointed to by:

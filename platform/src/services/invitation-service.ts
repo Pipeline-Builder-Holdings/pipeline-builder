@@ -1,15 +1,17 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { createLogger } from '@pipeline-builder/api-core';
+import { createLogger, isDuplicateKeyError } from '@pipeline-builder/api-core';
 import { isAdminOrgRole } from '@pipeline-builder/api-core/wire-vocabulary';
 import mongoose from 'mongoose';
+import { ACCOUNT_EMAIL_UNVERIFIED, OAUTH_LINK_REQUIRES_SIGN_IN } from './auth-errors.js';
 import { INV_ORG_NOT_FOUND, INV_UNAUTHORIZED, INV_ADMIN_REQUIRES_ADMIN, INV_ALREADY_MEMBER, INV_ALREADY_SENT, INV_MAX_REACHED, INV_SEAT_LIMIT, INV_INVITER_NOT_FOUND, INV_NOT_FOUND, INV_ACCEPTED, INV_EXPIRED, INV_REVOKED, INV_USER_NOT_FOUND, INV_EMAIL_MISMATCH, INV_OAUTH_NOT_ALLOWED, INV_EMAIL_NOT_ALLOWED, INV_NOT_PENDING } from './invitation-errors.js';
 import { rolePermissionsFor } from './role-permissions.js';
 import { assignBuiltinAdminRole, assignRoles, ensureBaselineRole, partitionAssignableRoles, recomputeUserOrgRole } from './roles-service.js';
 import { config } from '../config/index.js';
 import { GRANTABLE_ORG_ROLES, type GrantableOrgRole } from '../constants/member-roles.js';
 import { INVITATION_STATUSES, INVITATION_TYPES, type InvitationStatus, type InvitationType } from '../constants/vocabulary.js';
+import { freeUsername } from '../helpers/free-username.js';
 import { resolveOrgAuthority } from '../helpers/org-authority.js';
 import { isAncestorOrg } from '../helpers/org-hierarchy.js';
 import { toOrgId } from '../helpers/org-id.js';
@@ -18,7 +20,6 @@ import { Invitation, type InvitationDocument, Organization, type OrganizationDoc
 import type { OAuthProviderName } from '../types/oauth-provider.js';
 import { emailService } from '../utils/email.js';
 import { generateInvitationToken, hashInvitationToken } from '../utils/invitation-token.js';
-import { isDuplicateKeyError } from '../utils/mongo-errors.js';
 import { withMongoTransaction } from '../utils/mongo-tx.js';
 import { escapeRegex } from '../utils/regex.js';
 
@@ -181,11 +182,19 @@ function getExpirationDate(): Date {
   return new Date(Date.now() + config.invitation.expirationDays * 24 * 60 * 60 * 1000);
 }
 
-/** The audit fields for an acceptance's Role grant, omitted when it named none. */
-function roleAuditFields(roles: AcceptedRoles): Pick<InvitationAuditInfo, 'grantedRoleIds' | 'droppedRoleIds'> {
+/** What an acceptance granted, for the caller's reply and the `invitation.accept`
+ *  audit row. No token — email, role and ids only. The Role ids are omitted when
+ *  the invitation named none. `userId` is the accepting account, which the OAuth
+ *  path resolves server-side (there is no `req.user`). */
+function acceptResult(invitation: InvitationDocument, user: UserDocument, roles: AcceptedRoles): InvitationAcceptResult {
   return {
+    invitationId: String(invitation._id),
+    organizationId: String(invitation.organizationId),
+    email: invitation.email,
+    role: roles.role,
     ...(roles.granted.length > 0 && { grantedRoleIds: roles.granted }),
     ...(roles.dropped.length > 0 && { droppedRoleIds: roles.dropped }),
+    userId: String(user._id),
   };
 }
 
@@ -342,11 +351,7 @@ class InvitationService {
       await user.save({ session });
     }
 
-    invitation.status = 'accepted';
-    invitation.acceptedAt = new Date();
-    invitation.acceptedBy = user._id;
-    invitation.acceptedVia = acceptedVia;
-    await invitation.save({ session });
+    await this.tombstoneAccepted(invitation, user, acceptedVia, session);
 
     // Seat capacity is enforced at SEND time (a pending invite reserves a seat),
     // but a cap reduction (billing downgrade) between send and accept can leave
@@ -399,12 +404,52 @@ class InvitationService {
       .catch(error => logger.error('Failed to send acceptance notification', { error }));
   }
 
+  /** The org an invitation is into, inside `session`. A soft-deleted org or team
+   *  (inside its restore window) takes no new members, so it reads as not found:
+   *  an invitation minted before the delete must not re-populate it. */
+  private async liveOrg(orgId: Parameters<typeof Organization.findById>[0], session: mongoose.ClientSession): Promise<OrganizationDocument> {
+    const org = await Organization.findById(orgId).session(session);
+    if (!org || (org as { deletedAt?: Date | null }).deletedAt) throw new Error(INV_ORG_NOT_FOUND);
+    return org;
+  }
+
   /**
-   * Tombstone an invitation as accepted (status + acceptedAt/By/Via) without
-   * creating a membership — used on the already-a-member path so the audit
-   * trail still records the click. See the callers for why this write must
-   * survive the transaction commit.
+   * Put `user` into the org the (already checked) invitation is for. Returns null
+   * when they are a member already: the invitation is still marked accepted, so
+   * the trail records the click, and {@link settle} reports it after commit —
+   * throwing here would roll that write back with the transaction.
+   *
+   * Everything comes back in the outcome, never in a variable outside the
+   * transaction body, so a retried attempt cannot leave its predecessor's behind.
    */
+  private async join(
+    invitation: InvitationDocument,
+    user: UserDocument,
+    via: 'email' | OAuthProviderName,
+    session: mongoose.ClientSession,
+  ): Promise<{ result: InvitationAcceptResult; notice: AcceptNotice | null } | null> {
+    const org = await this.liveOrg(invitation.organizationId, session);
+
+    const existingMembership = await UserOrganization.findOne({
+      userId: user._id, organizationId: org._id,
+    }).session(session);
+    if (existingMembership) {
+      await this.tombstoneAccepted(invitation, user, via, session);
+      return null;
+    }
+
+    const { notice, roles } = await this.processAcceptance(invitation, user, org, via, session);
+    return { result: acceptResult(invitation, user, roles), notice };
+  }
+
+  /** Post-commit half of {@link join}: refuse an existing member, or mail the inviter. */
+  private settle(outcome: Awaited<ReturnType<InvitationService['join']>>): InvitationAcceptResult {
+    if (!outcome) throw new Error(INV_ALREADY_MEMBER);
+    if (outcome.notice) this.notifyAccepted(outcome.notice);
+    return outcome.result;
+  }
+
+  /** Mark an invitation accepted (status + acceptedAt/By/Via). */
   private async tombstoneAccepted(
     invitation: InvitationDocument,
     user: UserDocument,
@@ -429,10 +474,7 @@ class InvitationService {
     // and the plaintext goes into the emailed link (never the database).
     const { token, tokenHash } = generateInvitationToken();
     const { invitation, inviterName, organizationName, allowedOAuthProviders } = await withMongoTransaction(async (session) => {
-      const org = await Organization.findById(toOrgId(input.orgId)).session(session);
-      // Same rule as accept: a soft-deleted org or team takes no new members, so
-      // an invitation into one could never be accepted.
-      if (!org || (org as { deletedAt?: Date | null }).deletedAt) throw new Error(INV_ORG_NOT_FOUND);
+      const org = await this.liveOrg(toOrgId(input.orgId), session);
 
       const isOwner = org.owner.toString() === input.inviterId;
       if (!isOwner && !input.inviterCanManage) {
@@ -550,16 +592,7 @@ class InvitationService {
    * etc. on the various failure cases.
    */
   async accept(token: string, userId: string, oauthProvider?: OAuthProviderName): Promise<InvitationAcceptResult> {
-    // `alreadyMember` is set inside the tx and acted on AFTER commit. If we
-    // threw INV_ALREADY_MEMBER from inside the tx body, withTransaction
-    // would roll back the `invitation.status = 'accepted'` write — losing
-    // the audit-trail tombstone we explicitly want to keep.
-    let result: InvitationAcceptResult | null = null;
-    // Reassigned on every transaction attempt, so a retry discards the previous
-    // attempt's notice and only the committed one is ever mailed.
-    let notice: AcceptNotice | null = null;
-    let acceptedRoles: AcceptedRoles = { role: 'member', granted: [], dropped: [] };
-    const alreadyMember = await withMongoTransaction(async (session) => {
+    const outcome = await withMongoTransaction(async (session) => {
       const invitation = await this.validateToken(token, session);
 
       const user = await User.findById(userId).session(session);
@@ -579,42 +612,9 @@ class InvitationService {
 
       if (user.email !== invitation.email) throw new Error(INV_EMAIL_MISMATCH);
 
-      const org = await Organization.findById(invitation.organizationId).session(session);
-      // A soft-deleted org (inside its restore window) is gone for joining: an
-      // invitation minted before the delete must not re-populate it.
-      if (!org || (org as { deletedAt?: Date | null }).deletedAt) throw new Error(INV_ORG_NOT_FOUND);
-
-      const existingMembership = await UserOrganization.findOne({
-        userId: user._id, organizationId: org._id,
-      }).session(session);
-
-      if (existingMembership) {
-        // Tombstone the invitation as accepted so the audit trail records
-        // the click, then signal the caller (outside the tx) to surface
-        // INV_ALREADY_MEMBER without rolling back the status update.
-        await this.tombstoneAccepted(invitation, user, oauthProvider || 'email', session);
-        return true;
-      }
-
-      const outcome = await this.processAcceptance(invitation, user, org, oauthProvider || 'email', session);
-      notice = outcome.notice;
-      acceptedRoles = outcome.roles;
-      // Facts the controller audits as `invitation.accept` (a privilege grant).
-      // No token — email + role + ids only.
-      result = {
-        invitationId: String(invitation._id),
-        organizationId: String(invitation.organizationId),
-        email: invitation.email,
-        role: acceptedRoles.role,
-        ...roleAuditFields(acceptedRoles),
-        userId,
-      };
-      return false;
+      return this.join(invitation, user, oauthProvider || 'email', session);
     });
-
-    if (alreadyMember) throw new Error(INV_ALREADY_MEMBER);
-    if (notice) this.notifyAccepted(notice);
-    return result!;
+    return this.settle(outcome);
   }
 
   /**
@@ -645,21 +645,15 @@ class InvitationService {
     if (!invitation.canAcceptViaEmail()) throw new Error(INV_EMAIL_NOT_ALLOWED);
     if (user.email !== invitation.email) throw new Error(INV_EMAIL_MISMATCH);
 
-    const org = await Organization.findById(invitation.organizationId).session(session);
-    if (!org || (org as { deletedAt?: Date | null }).deletedAt) throw new Error(INV_ORG_NOT_FOUND);
+    const org = await this.liveOrg(invitation.organizationId, session);
 
     // This method runs inside the CALLER's transaction (authService.register),
     // so it cannot mail after commit itself — the notice is handed up for the
     // caller to flush once its own transaction has committed.
     const { notice, roles } = await this.processAcceptance(invitation, user, org, 'email', session);
     return {
-      ...roleAuditFields(roles),
-      invitationId: String(invitation._id),
-      organizationId: String(invitation.organizationId),
+      ...acceptResult(invitation, user, roles),
       organizationName: org.name,
-      email: invitation.email,
-      role: roles.role,
-      userId: String(user._id),
       notifyAccepted: notice ? () => this.notifyAccepted(notice) : undefined,
     };
   }
@@ -675,12 +669,7 @@ class InvitationService {
     oauthProvider: OAuthProviderName,
     oauthData: { id: string; email: string; name?: string; picture?: string },
   ): Promise<InvitationAcceptResult> {
-    // Same already-member-after-commit pattern as `accept` — see comment there.
-    let result: InvitationAcceptResult | null = null;
-    // Same retry rule as `accept`: reassigned per attempt, mailed after commit.
-    let notice: AcceptNotice | null = null;
-    let acceptedRoles: AcceptedRoles = { role: 'member', granted: [], dropped: [] };
-    const alreadyMember = await withMongoTransaction(async (session) => {
+    const outcome = await withMongoTransaction(async (session) => {
       const invitation = await this.validateToken(token, session);
 
       if (!invitation.canAcceptViaOAuth(oauthProvider)) throw new Error(INV_OAUTH_NOT_ALLOWED);
@@ -694,21 +683,13 @@ class InvitationService {
       let user = await User.findOne({ [`oauth.${oauthProvider}.id`]: oauthData.id }).session(session);
       if (!user) {
         user = await User.findOne({ email: oauthData.email.toLowerCase() }).session(session);
-        // Key must match ACCOUNT_EMAIL_UNVERIFIED in auth-service.ts (mapped to
-        // 409 by OAUTH_ERROR_MAP, which the accept-oauth controller spreads in).
-        if (user && !user.isEmailVerified) throw new Error('ACCOUNT_EMAIL_UNVERIFIED');
+        if (user && !user.isEmailVerified) throw new Error(ACCOUNT_EMAIL_UNVERIFIED);
       }
 
       if (!user) {
-        // The local part may already be someone's username; probe for a free one.
-        const baseUsername = oauthData.email.split('@')[0].toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 30) || 'user';
-        let username = baseUsername;
-        for (let suffix = 1; await User.exists({ username }).session(session); suffix += 1) {
-          username = `${baseUsername}${suffix}`;
-        }
         user = new User({
           email: oauthData.email.toLowerCase(),
-          username,
+          username: await freeUsername([oauthData.email.split('@')[0]], { session }),
           isEmailVerified: true,
           tokenVersion: 0,
           oauth: { [oauthProvider]: { id: oauthData.id, email: oauthData.email, name: oauthData.name, picture: oauthData.picture, linkedAt: new Date() } },
@@ -716,49 +697,18 @@ class InvitationService {
         await user.save({ session });
       } else if (!user.oauth?.[oauthProvider as keyof typeof user.oauth]) {
         // Same rule as social login: never auto-link a provider onto an account
-        // a second factor protects (key must match auth-errors.ts — mapped to 409
-        // by OAUTH_ERROR_MAP, which the accept-oauth controller spreads in).
+        // a second factor protects.
         const { loadSignInMethods } = await import('../helpers/sign-in-methods.js');
         const methods = await loadSignInMethods(String(user._id), session);
-        if (methods.hasTotp || methods.passkeyCount > 0) throw new Error('OAUTH_LINK_REQUIRES_SIGN_IN');
+        if (methods.hasTotp || methods.passkeyCount > 0) throw new Error(OAUTH_LINK_REQUIRES_SIGN_IN);
         await User.findByIdAndUpdate(user._id, {
           $set: { [`oauth.${oauthProvider}`]: { id: oauthData.id, email: oauthData.email, name: oauthData.name, picture: oauthData.picture, linkedAt: new Date() } },
         }, { session });
       }
 
-      const org = await Organization.findById(invitation.organizationId).session(session);
-      // A soft-deleted org (inside its restore window) is gone for joining: an
-      // invitation minted before the delete must not re-populate it.
-      if (!org || (org as { deletedAt?: Date | null }).deletedAt) throw new Error(INV_ORG_NOT_FOUND);
-
-      const existingMembership = await UserOrganization.findOne({
-        userId: user._id, organizationId: org._id,
-      }).session(session);
-
-      if (existingMembership) {
-        await this.tombstoneAccepted(invitation, user, oauthProvider, session);
-        return true;
-      }
-
-      const outcome = await this.processAcceptance(invitation, user, org, oauthProvider, session);
-      notice = outcome.notice;
-      acceptedRoles = outcome.roles;
-      // The accepting user is resolved/created server-side here (no `req.user`),
-      // so surface their id for the controller's actor attribution.
-      result = {
-        invitationId: String(invitation._id),
-        organizationId: String(invitation.organizationId),
-        email: invitation.email,
-        role: acceptedRoles.role,
-        ...roleAuditFields(acceptedRoles),
-        userId: String(user._id),
-      };
-      return false;
+      return this.join(invitation, user, oauthProvider, session);
     });
-
-    if (alreadyMember) throw new Error(INV_ALREADY_MEMBER);
-    if (notice) this.notifyAccepted(notice);
-    return result!;
+    return this.settle(outcome);
   }
 
   /**

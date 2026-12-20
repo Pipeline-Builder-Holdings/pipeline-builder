@@ -7,6 +7,9 @@
  * alone), and a rebuilt base that fails its own smokeTest is discarded.
  */
 
+import { readFileSync } from 'fs';
+import { join } from 'path';
+
 import { describe, expect, it, jest } from '@jest/globals';
 import type { PluginScanFinding } from '@pipeline-builder/api-core';
 
@@ -49,6 +52,7 @@ function ports(over: Partial<RemediationPorts> = {}): RemediationPorts & { disca
     scan: async () => { throw new Error('unused'); },
     imageConfig: async () => ({ user: '', entrypoint: null, cmd: null, workingDir: '' }),
     layerIds: async () => [],
+    imageUser: async () => '',
     smokeTest: async () => undefined,
     resolveDigest: async () => `sha256:${'e'.repeat(64)}`,
     runTool: async () => undefined,
@@ -83,6 +87,18 @@ describe('the shared-base rebuild lock', () => {
     const redis = fakeRedis();
     await ensureSharedBaseRebuilt(BASE, [finding()], ports(), { redis, sleep: async () => undefined });
     expect([...redis.store.keys()].some((k) => k.endsWith(':lock'))).toBe(false);
+  });
+});
+
+describe('the rebuilt base image', () => {
+  it('REGRESSION: keeps the user the base declares, so dependants do not build (or end) as root', async () => {
+    let dockerfile = '';
+    const p = ports({
+      imageUser: async (ref) => { expect(ref).toBe(BASE.image); return '1000:1000'; },
+      build: async (b) => { dockerfile = readFileSync(join(b.contextDir, 'Dockerfile'), 'utf8'); return DIGEST; },
+    });
+    expect(await ensureSharedBaseRebuilt(BASE, [finding()], p, { redis: fakeRedis(), sleep: async () => undefined })).not.toBeNull();
+    expect(dockerfile.trim().split('\n').at(-1)).toBe('USER 1000:1000');
   });
 });
 

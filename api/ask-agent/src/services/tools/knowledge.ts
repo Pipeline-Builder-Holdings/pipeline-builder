@@ -145,6 +145,13 @@ type Candidate =
   | { kind: 'permission'; key: Permission; label: string; text: string }
   | { kind: 'plan'; key: PlanTier; label: string; text: string };
 
+/**
+ * What breaks a tie between kinds: a plan named outright outranks a feature
+ * sharing its word ("Team"); a feature outranks a permission that merely shares
+ * a word ("reports").
+ */
+const KIND_BIAS: Readonly<Record<Candidate['kind'], number>> = { plan: 1.5, feature: 1, limit: 0.5, permission: 0 };
+
 /** Everything `explain_capability` can explain, with the text it is matched on. A plan matches on its name only. */
 const CANDIDATES: readonly Candidate[] = [
   ...STANDARD_TIERS.map((key): Candidate => ({ kind: 'plan', key, label: PLAN_TIERS[key].label, text: '' })),
@@ -186,10 +193,7 @@ function matchScore(topic: string, c: Candidate): number {
     if (name.has(w)) score += 10;
     else if (desc.has(w)) score += 3;
   }
-  // A plan named outright outranks a feature sharing its word ("Team"); a feature
-  // outranks a permission that merely shares a word ("reports").
-  const bias = c.kind === 'plan' ? 1.5 : c.kind === 'feature' ? 1 : c.kind === 'limit' ? 0.5 : 0;
-  return score > 0 ? (score / tw.length) + bias : 0;
+  return score > 0 ? (score / tw.length) + KIND_BIAS[c.kind] : 0;
 }
 
 /** Below this a candidate is not a match, only a suggestion: at least one topic word in its description. */
@@ -383,6 +387,16 @@ async function explainPlan(tier: PlanTier, deps: AgentToolDeps) {
   };
 }
 
+/** The answer about one matched candidate. */
+function explainCandidate(c: Candidate, deps: AgentToolDeps) {
+  switch (c.kind) {
+    case 'plan': return explainPlan(c.key, deps);
+    case 'feature': return explainFeature(c.key, deps);
+    case 'limit': return explainLimit(c.key, deps);
+    case 'permission': return explainPermission(c.key, deps);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // explain_error
 // ---------------------------------------------------------------------------
@@ -513,10 +527,7 @@ export function knowledgeTools(deps: AgentToolDeps): ToolSet {
           };
         }
         const { c } = best;
-        const { docs, ...answer } = c.kind === 'plan' ? await explainPlan(c.key, deps)
-          : c.kind === 'feature' ? explainFeature(c.key, deps)
-            : c.kind === 'limit' ? explainLimit(c.key, deps)
-              : explainPermission(c.key, deps);
+        const { docs, ...answer } = await explainCandidate(c, deps);
         const others = ranked.slice(1, 4).filter((r) => r.score >= MATCH_FLOOR).map((r) => ({ kind: r.c.kind, key: r.c.key, label: r.c.label }));
         // The covering docs go out once, as the turn's sources.
         return { found: true, ...answer, ...(others.length > 0 ? { alsoMatched: others } : {}), sources: docs };

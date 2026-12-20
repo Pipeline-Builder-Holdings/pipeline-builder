@@ -52,9 +52,9 @@ import { remediationConfig } from '../config.js';
 import { enqueueApprovedRun, enqueueRemediationJob } from '../queue/plugin-remediation.js';
 import { EcosystemError, type Caller } from '../services/ecosystem/context.js';
 import { readRemediationArtifact, type ArtifactReader } from '../services/remediation/artifacts.js';
-import { toRemediationDto } from '../services/remediation/dto.js';
+import { remediationJobData, toRemediationDto } from '../services/remediation/dto.js';
 import { auditRemediation, countStage } from '../services/remediation/lifecycle.js';
-import { queuePriority } from '../services/remediation/queueing.js';
+import { requeuePriority } from '../services/remediation/queueing.js';
 import { recordRolloutStart } from '../services/remediation/rollout-start.js';
 import { startTenantRollout } from '../services/remediation/rollout.js';
 import {
@@ -191,7 +191,7 @@ export function createRemediationRoutes(): Router {
     if (row.stage !== 'awaiting_approval' || row.decidedAt) throw stageConflict(row.stage);
     const done = await updateRemediation(row.id, {
       stage: 'failed', outcome: 'rejected', decidedBy: caller.userId, decidedAt: new Date(), decisionReason: reason ?? null, finishedAt: new Date(),
-    }, ['awaiting_approval']);
+    }, ['awaiting_approval'], { undecided: true });
     if (!done) throw stageConflict('changing');
     countStage('failed', 'rejected');
     auditRemediation('plugin.remediation.rejected', done, { ...(reason ? { reason } : {}) }, caller.userId);
@@ -238,10 +238,7 @@ export function createRemediationRoutes(): Router {
     countStage('queued', null);
     auditRemediation('plugin.remediation.retried', next, { retryOf: row.id }, caller.userId);
     auditRemediation('plugin.remediation.started', next, { retryOf: row.id, findings: (row.targeted ?? []).map((f) => f.id).slice(0, 200) }, caller.userId);
-    const kev = (row.targeted ?? []).some((f) => f.kev === true);
-    await enqueueRemediationJob(next.orgId, {
-      kind: 'plugin-remediation', remediationId: next.id, orgId: next.orgId, pluginId: next.pluginId, pluginName: next.pluginName, fromVersion: next.fromVersion,
-    }, { jobId: pluginRemediationJobId(next.id), priority: queuePriority(next.orgId, { kev, maxEpss: 0, pipelineCount: 0 }) });
+    await enqueueRemediationJob(next.orgId, remediationJobData(next), { jobId: pluginRemediationJobId(next.id), priority: requeuePriority(next) });
     sendSuccess(res, 202, toRemediationDto(next));
   }));
 

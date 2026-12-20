@@ -27,7 +27,7 @@ interface TeamsTabProps {
 }
 
 /** The sortable columns. */
-export type TeamSortKey = 'name' | 'deployFrequency' | 'changeFailureRate' | 'leadTime' | 'timeToRestore' | 'successRate' | 'runs';
+type TeamSortKey = 'name' | 'deployFrequency' | 'changeFailureRate' | 'leadTime' | 'timeToRestore' | 'successRate' | 'runs';
 
 /** Display name: the team's name, else its id. */
 const nameOf = (r: TeamBenchmarkRow) => r.name ?? r.orgId;

@@ -341,8 +341,10 @@ function RequestChangeDialog({ listingName, what, onSubmit, onClose }: {
   return (
     <Modal
       title={`Request a change to ${listingName}?`}
-      onClose={() => { if (!busy) onClose(); }}
-      footer={<ModalFooter onCancel={onClose} onConfirm={() => void submit()} confirmLabel="Send request" loading={busy} />}
+      onClose={onClose}
+      dirty={!!note.trim()}
+      busy={busy}
+      footer={(requestClose) => <ModalFooter onCancel={requestClose} onConfirm={() => void submit()} confirmLabel="Send request" loading={busy} />}
     >
       <div className="space-y-3 text-sm">
         <p className="text-fg-muted">

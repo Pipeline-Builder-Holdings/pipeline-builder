@@ -18,9 +18,8 @@
 
 import type { RunnerKeyState } from '@pipeline-builder/api-core/pipeline-runners';
 import {
-  runWithTenantContext,
   schema,
-  withTenantTx,
+  type withTenantTx,
   type PipelineRunnerKeySettingsInsert,
   type PipelineRunnerKeySettingsRow,
   type PipelineRunnerPlatformSettingsRow,
@@ -28,6 +27,7 @@ import {
   type PipelineRunnerSigningKeyRow,
 } from '@pipeline-builder/pipeline-data';
 import { and, eq, inArray, isNotNull, lte, ne, sql } from 'drizzle-orm';
+import { asSystem as elevated } from '../helpers/system-sql.js';
 
 export type KeyRow = PipelineRunnerSigningKeyRow;
 export type KeyInsert = PipelineRunnerSigningKeyInsert;
@@ -79,9 +79,6 @@ export interface RunnerKeyStore {
   getPause(): Promise<PauseRow | null>;
   setPause(input: { paused: boolean; by: string | null; reason: string | null; at: Date }): Promise<PauseRow>;
 }
-
-const elevated = <T>(fn: Parameters<typeof withTenantTx<T>>[0]): Promise<T> =>
-  runWithTenantContext({ isSuperAdmin: true }, () => withTenantTx(fn));
 
 const K = schema.pipelineRunnerSigningKey;
 const S = schema.pipelineRunnerKeySettings;

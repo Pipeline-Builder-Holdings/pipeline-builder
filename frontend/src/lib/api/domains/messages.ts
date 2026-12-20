@@ -6,7 +6,7 @@ import { buildQuery } from '../util';
 import { ApiError } from '../errors';
 import type { MessageSentBy } from '@pipeline-builder/api-core';
 import type { MessageAttachmentUsage } from '@/types/storage-cleanup';
-import type { ApiResponse, CannedResponse, Message, MessageAttachment, MessageType, MessagePriority, SupportCaseNote, SupportCaseSummary, SupportQueueRow } from '@/types';
+import type { ApiResponse, PageInfo, CannedResponse, Message, MessageAttachment, MessageType, MessagePriority, SupportCaseNote, SupportCaseSummary, SupportQueueRow } from '@/types';
 
 /** One org the compose picker may offer (from `GET /messages/recipients/orgs`). */
 export interface RecipientOrg {
@@ -56,21 +56,13 @@ export type MessageListPaging = {
   sortOrder?: string;
 };
 
-type MessagePage = ApiResponse<{ messages: Message[]; pagination?: { total: number; limit: number; offset: number; hasMore: boolean } }>;
+type MessagePage = ApiResponse<{ messages: Message[]; pagination?: PageInfo }>;
 
 /**
  * A support-case list page request: `limit` (server default 100, max 1000) and
  * `cursor` — the previous page's `nextCursor`, sent back verbatim (it is opaque).
  */
 export interface SupportCasePageQuery { limit?: number; cursor?: string }
-
-function supportCasePageQs({ limit, cursor }: SupportCasePageQuery): string {
-  const qs = new URLSearchParams();
-  if (limit !== undefined) qs.set('limit', String(limit));
-  if (cursor) qs.set('cursor', cursor);
-  const q = qs.toString();
-  return q ? `?${q}` : '';
-}
 
 export function messagesApi(core: ApiCore) {
   return {
@@ -412,7 +404,7 @@ export function messagesApi(core: ApiCore) {
      */
     getSupportQueue: async (page: SupportCasePageQuery = {}) => {
       return core.request<ApiResponse<{ cases: SupportQueueRow[]; hasMore: boolean; nextCursor?: string }>>(
-        `/api/messages/support/queue${supportCasePageQs(page)}`,
+        `/api/messages/support/queue${buildQuery({ ...page })}`,
       );
     },
 
@@ -445,7 +437,7 @@ export function messagesApi(core: ApiCore) {
      */
     getSupportCases: async (page: SupportCasePageQuery = {}) => {
       return core.request<ApiResponse<{ cases: SupportCaseSummary[]; hasMore: boolean; nextCursor?: string }>>(
-        `/api/messages/support/cases${supportCasePageQs(page)}`,
+        `/api/messages/support/cases${buildQuery({ ...page })}`,
       );
     },
 

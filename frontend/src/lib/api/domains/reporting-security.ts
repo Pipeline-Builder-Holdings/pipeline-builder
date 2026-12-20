@@ -11,7 +11,7 @@
 
 import type { ApiCore } from '../core';
 import { buildQuery } from '../util';
-import type { ReportBucketParams } from './reporting';
+import type { ReportWindowParams } from './reporting';
 import type { ApiResponse } from '@/types';
 
 /** One bucket of the new-vs-fixed series. `period` is a local wall-clock bucket start. */
@@ -85,18 +85,10 @@ export interface ComplianceTrendReport {
   topRules: TopViolatedRule[];
 }
 
-/** The query both reads take. */
-export type SecurityReportParams = {
-  from?: string;
-  to?: string;
-  interval?: 'day' | 'week' | 'month';
-  includeDescendants?: boolean;
-} & ReportBucketParams;
-
 export function reportingSecurityApi(core: ApiCore) {
   return {
     /** Vulnerability exposure and time to fix. `advanced_reporting`. */
-    getVulnerabilityExposure: async (params?: SecurityReportParams, opts?: { signal?: AbortSignal }) => {
+    getVulnerabilityExposure: async (params?: ReportWindowParams, opts?: { signal?: AbortSignal }) => {
       const res = await core.request<ApiResponse<{ vulnerabilities: VulnerabilityExposureReport }>>(
         `/api/reports/security/vulnerabilities${buildQuery(params)}`, { signal: opts?.signal },
       );
@@ -104,7 +96,7 @@ export function reportingSecurityApi(core: ApiCore) {
     },
 
     /** Compliance trend: scan verdicts, exemptions, top violated rules. `advanced_reporting`. */
-    getComplianceTrend: async (params?: SecurityReportParams, opts?: { signal?: AbortSignal }) => {
+    getComplianceTrend: async (params?: ReportWindowParams, opts?: { signal?: AbortSignal }) => {
       const res = await core.request<ApiResponse<{ compliance: ComplianceTrendReport }>>(
         `/api/reports/security/compliance-trend${buildQuery(params)}`, { signal: opts?.signal },
       );

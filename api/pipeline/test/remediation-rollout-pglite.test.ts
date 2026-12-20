@@ -988,3 +988,163 @@ describe('a no-mapping rollback', () => {
     expect((await stateOf(rem))[p]).toBe('rolled_back');
   });
 });
+
+describe('rollout safety', () => {
+  const NONE: MovePlan = { kind: 'redeploy', steps: [], install: null };
+
+  /** `n` pipelines of ROOT on apply, started. */
+  async function started(n: number, live = engine) {
+    await settings(ROOT, { rollout: 'apply' });
+    const ids: string[] = [];
+    for (let i = 0; i < n; i += 1) ids.push(await pipelineOn(ROOT));
+    const rem = randomUUID();
+    await live.start(rem, startBody());
+    return { rem, ids };
+  }
+
+  it('a rejected install change also ends a waiting row whose plan has steps to pin: the install is never moved after the rejection', async () => {
+    await settings(ROOT, { rollout: 'apply' });
+    const p = await pipelineOn(ROOT);
+    const install = { id: 'inst-s', orgId: ROOT, gated: false };
+    plans.set(p, { ...STEP_PIN, install: { ...install, pendingChange: true } });
+    const rem = randomUUID();
+    await engine.start(rem, startBody());
+    expect((await stateOf(rem))[p]).toBe('waiting_change_request');
+    plans.set(p, { ...STEP_PIN, install });
+    advance(60_000);
+    await engine.tick();
+    expect(moveCalls).toEqual([]);
+    expect((await loadRows(rem))[0]).toMatchObject({ state: 'dismissed', error: 'change_request_rejected' });
+  });
+
+  it('steps to pin next to an approval-gated install: the steps move at once and the install gets its change request', async () => {
+    await settings(ROOT, { rollout: 'apply' });
+    const p = await pipelineOn(ROOT);
+    plans.set(p, { ...STEP_PIN, install: { id: 'inst-g', orgId: ROOT, gated: true } });
+    const rem = randomUUID();
+    await engine.start(rem, startBody());
+    expect((await stateOf(rem))[p]).toBe('queued');
+    expect(changeRequests).toEqual(['inst-g']);
+    // The request is now the install's pending change: it must not hold the step pins.
+    plans.set(p, { ...STEP_PIN, install: { id: 'inst-g', orgId: ROOT, gated: true, pendingChange: true } });
+    await engine.tick();
+    expect((await stateOf(rem))[p]).toBe('moved');
+  });
+
+  it('a rollback that throws holds the next wave, and does not stop the other rollbacks', async () => {
+    let failing = '';
+    const live = createRolloutEngine({
+      ...deps,
+      rollbackTarget: async (row) => { if (row.pipelineId === failing) throw new Error('db blip'); return { ok: true }; },
+    });
+    const { rem } = await started(7, live);
+    await live.tick();
+    const canary = (await loadRows(rem)).filter((r) => r.wave === 0);
+    failing = canary[0]!.pipelineId;
+    const other = canary[1]!.pipelineId;
+    await failAction(failing, ROOT);
+    await failAction(other, ROOT);
+    await finishRuns(rem);
+    advance(60_000);
+    await live.tick();
+    expect(await stateOf(rem)).toMatchObject({ [failing]: 'moved', [other]: 'rolled_back' });
+    expect((await loadRows(rem)).filter((r) => r.state === 'queued')).toHaveLength(2);
+
+    // Alone, the failed rollback still holds the batch.
+    const solo = await started(6, live);
+    await live.tick();
+    const queued = async () => (await loadRows(solo.rem)).filter((r) => r.state === 'queued').length;
+    const before = await queued();
+    expect(before).toBeGreaterThan(0);
+    failing = (await loadRows(solo.rem)).find((r) => r.wave === 0)!.pipelineId;
+    await failAction(failing, ROOT);
+    await finishRuns(solo.rem);
+    advance(60_000);
+    await live.tick();
+    expect(await queued()).toBe(before);
+    failing = '';
+    await live.tick();
+    expect(Object.values(await stateOf(solo.rem)).filter((s) => s === 'rolled_back')).toHaveLength(1);
+  });
+
+  it('a failed canary whose rollback is blocked pauses the rollout, whatever blocked it', async () => {
+    const { rem } = await started(7);
+    await engine.tick();
+    rollbackTarget = { ok: false, reason: 'previous_version_kev' };
+    const victim = (await loadRows(rem)).find((r) => r.wave === 0)!.pipelineId;
+    await failAction(victim, ROOT);
+    await finishRuns(rem);
+    advance(60_000);
+    await engine.tick();
+    const rows = await loadRows(rem);
+    expect(rows.find((r) => r.pipelineId === victim)).toMatchObject({ state: 'rollback_blocked', error: 'previous_version_kev' });
+    expect(rows.filter((r) => r.state === 'queued')).toHaveLength(2);
+    expect(reports.at(-1)!.body.summary).toMatchObject({ status: 'paused', pausedReason: 'canary_failed' });
+  });
+
+  it('a canary run that fails after the failure check is not taken as a settled wave in the same pass', async () => {
+    await settings(ROOT, { rollout: 'apply' });
+    const held = await pipelineOn(ROOT);
+    const pending = { kind: 'install_pin' as const, steps: [], install: { id: 'inst-r', orgId: ROOT, gated: false, pendingChange: true } };
+    plans.set(held, pending);
+    for (let i = 0; i < 6; i += 1) await pipelineOn(ROOT);
+    const rem = randomUUID();
+    let race: (() => Promise<void>) | null = null;
+    const live = createRolloutEngine({
+      ...deps,
+      plan: async (...args) => {
+        const run = race;
+        race = null;
+        await run?.();
+        return deps.plan(...args);
+      },
+    });
+    await live.start(rem, startBody());
+    await live.tick();
+    const victim = (await loadRows(rem)).find((r) => r.wave === 0)!.pipelineId;
+    // While the pass re-plans the waiting row, the canary fails and every run ends.
+    race = async () => { await failAction(victim, ROOT); await finishRuns(rem); };
+    advance(60_000);
+    await live.tick();
+    expect((await loadRows(rem)).filter((r) => r.state === 'queued')).toHaveLength(1);
+    await live.tick();
+    expect((await stateOf(rem))[victim]).toBe('rolled_back');
+    expect((await loadRows(rem)).filter((r) => r.state === 'queued')).toHaveLength(1);
+  });
+
+  it('a report the plugin service did not take is sent again although nothing is left to move', async () => {
+    const outcomes: Array<'ok' | 'failed'> = [];
+    const seen: string[] = [];
+    const live = createRolloutEngine({
+      ...deps,
+      report: async (_id, body) => { seen.push(body.summary.status); return outcomes.shift() ?? 'ok'; },
+    });
+    const { ids } = await started(1, live);
+    await live.tick();
+    await failAction(ids[0]!, ROOT);
+    advance(60_000);
+    outcomes.push('failed');
+    await live.tick();
+    const sent = seen.length;
+    await live.tick();
+    expect(seen).toHaveLength(sent + 1);
+    await live.tick();
+    expect(seen).toHaveLength(sent + 1);
+  });
+
+  it('a rollout cancelled while a pipeline is moving still records the move (and so its rollback watch)', async () => {
+    let onMove: (() => Promise<unknown>) | null = null;
+    const live = createRolloutEngine({
+      ...deps,
+      move: async (input) => { const result = await deps.move(input); await onMove?.(); return result; },
+    });
+    const { rem, ids } = await started(1, live);
+    onMove = () => live.cancel(rem);
+    await live.tick();
+    expect((await loadRows(rem))[0]).toMatchObject({ state: 'moved', toVersion: TO, wave: 0 });
+    expect((await loadRows(rem))[0]!.movedAt).not.toBeNull();
+
+    onMove = null;
+    plans.set(ids[0]!, NONE);
+  });
+});

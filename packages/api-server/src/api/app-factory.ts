@@ -18,7 +18,8 @@ import { requireMetricsScrapeToken } from './metrics-scrape-gate.js';
 import { metricsMiddleware, metricsHandler, incCounter, setGauge } from './metrics.js';
 import { createSharedRateLimitStore } from './rate-limit-store.js';
 import { countRateLimitRejection, rateLimitLogger } from './rate-limit-telemetry.js';
-import { readinessGuard, withReadinessState } from './readiness.js';
+import { readinessGuard, withReadinessState, type DependencyCheck } from './readiness.js';
+import { requestPath } from './request-path.js';
 import { installTerminalHandler } from './terminal-handler.js';
 import { currentTraceId } from './tracing.js';
 import { apiServerConfig } from '../config.js';
@@ -73,7 +74,7 @@ export interface CreateAppOptions {
    */
   logStream?: boolean;
   /** Health check dependency checker — if provided, /health reports dependency status */
-  checkDependencies?: () => Promise<Record<string, 'connected' | 'disconnected' | 'unknown'>>;
+  checkDependencies?: DependencyCheck;
   /**
    * Serve the OpenAPI spec at `/docs/openapi.json` and Swagger UI at `/docs`.
    *
@@ -334,12 +335,7 @@ function applyRequestTelemetry(app: Express): void {
     const start = Date.now();
     res.on('finish', () => {
       const duration = Date.now() - start;
-      // The path without its query string — a stray `?token=`/`?ticket=` must not
-      // be persisted verbatim on every request (mirrors the authz-denial
-      // auditor's strip). From `originalUrl`, not `req.path`: a router that
-      // answered never restored its mount prefix, so `req.path` here is the
-      // mount-relative remainder (`/abc` for `/pipelines/abc`).
-      const path = req.originalUrl.split('?')[0];
+      const path = requestPath(req);
       durationLogger.info(`${req.method} ${path} ${res.statusCode} ${duration}ms`, {
         method: req.method,
         path,

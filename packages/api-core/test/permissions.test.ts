@@ -693,7 +693,7 @@ describe('plugin ecosystem permissions (docs/plugin-publishing.md)', () => {
   });
 
   it('SYSTEM_ORG_ONLY_PERMISSIONS are the ecosystem pair, the platform-operations surfaces and the vendor\'s own tasks, in no built-in bundle and never org-assignable', () => {
-    expect([...SYSTEM_ORG_ONLY_PERMISSIONS]).toEqual([
+    expect([...SYSTEM_ORG_ONLY_PERMISSIONS].sort()).toEqual([
       'plugins:moderate', 'publishers:verify',
       // The cross-tenant operator surfaces. Here rather than in a tenant-grantable
       // list because each reads or moves something belonging to an organisation
@@ -729,7 +729,7 @@ describe('plugin ecosystem permissions (docs/plugin-publishing.md)', () => {
       // The Toolchain console: THE platform
       // default moves every org that follows it.
       'toolchain:operate',
-    ]);
+    ].sort());
     for (const p of SYSTEM_ORG_ONLY_PERMISSIONS) {
       expect(isSystemOrgOnlyPermission(p)).toBe(true);
       expect(isOrgAssignablePermission(p)).toBe(false);

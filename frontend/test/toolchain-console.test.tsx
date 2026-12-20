@@ -526,6 +526,27 @@ describe('Toolchain console: Canary', () => {
     await waitFor(() => expect(fns.getToolchainCanary.mock.calls.length).toBeGreaterThan(reads));
   });
 
+  it('thresholds the server would refuse cannot be applied', async () => {
+    await openCanary();
+    const apply = screen.getByRole('button', { name: 'Apply thresholds' });
+    fireEvent.change(screen.getByLabelText('Minimum synth runs'), { target: { value: '' } });
+    expect(apply).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Minimum synth runs'), { target: { value: '10' } });
+    expect(apply).toBeEnabled();
+    fireEvent.change(screen.getByLabelText('Maximum points over the default'), { target: { value: '101' } });
+    expect(apply).toBeDisabled();
+  });
+
+  it('a failed re-read with new thresholds says so, and does not call the old numbers theirs', async () => {
+    await openCanary();
+    fireEvent.change(screen.getByLabelText('Minimum synth runs'), { target: { value: '10' } });
+    fns.getToolchainCanary.mockRejectedValue(new ApiError('canary read failed', 500));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply thresholds' }));
+    expect(await screen.findByText(/canary read failed/)).toBeInTheDocument();
+    expect(screen.getByTestId('toolchain-gate')).not.toHaveTextContent('with your thresholds');
+    expect(screen.getByTestId('toolchain-gate-numbers')).toHaveTextContent('12 of 20 required');
+  });
+
   it('applied thresholds re-read the gate with them and carry into the promotion', async () => {
     await openCanary();
     fireEvent.change(screen.getByLabelText('Minimum synth runs'), { target: { value: '10' } });

@@ -17,6 +17,7 @@ import { RetryError } from '@/components/ui/RetryError';
 import { SectionCard } from '@/components/ui/SectionCard';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { useToast } from '@/components/ui/Toast';
+import { useIsDirty } from '@/hooks/useIsDirty';
 import { useEcosystemApprovers } from '@/hooks/useEcosystemApprovers';
 import { useFetch } from '@/hooks/useFetch';
 import api from '@/lib/api';
@@ -112,6 +113,8 @@ function RuleFormDialog({ rule, draft, initialError, onClose, onSave }: {
 }) {
   const [name, setName] = useState(draft?.name ?? rule?.name ?? '');
   const [c, setC] = useState<AutoRuleConditions>(draft?.conditions ?? rule?.conditions ?? EMPTY_CONDITIONS);
+  // A form sent back by a refusal holds typed work from the start.
+  const dirty = useIsDirty({ name, c }) || !!draft;
   const num = (v: string) => (v.trim() === '' ? undefined : Math.max(0, Math.floor(Number(v))));
   const problem = ruleProblem({ name, conditions: c });
   const valid = problem === null;
@@ -120,10 +123,11 @@ function RuleFormDialog({ rule, draft, initialError, onClose, onSave }: {
     <Modal
       title={rule ? `Edit rule: ${rule.name}` : 'New auto-approval rule'}
       onClose={onClose}
+      dirty={dirty}
       maxWidth="max-w-lg"
-      footer={(
+      footer={(requestClose) => (
         <ModalFooter
-          onCancel={onClose}
+          onCancel={requestClose}
           onConfirm={() => onSave({ name: name.trim(), conditions: c })}
           confirmLabel="Continue"
           confirmDisabled={!valid}

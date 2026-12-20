@@ -37,7 +37,7 @@ export function failureCategoryLabel(category: string): string {
 }
 
 /** What an unknown-lead-time reason means, and the one thing that fixes it. */
-export interface LeadTimeGapCopy {
+interface LeadTimeGapCopy {
   label: string;
   fix: string;
 }

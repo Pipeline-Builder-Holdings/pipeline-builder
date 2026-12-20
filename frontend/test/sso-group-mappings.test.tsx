@@ -170,3 +170,18 @@ describe('SsoGroupMappings', () => {
     expect(screen.getByPlaceholderText('platform-engineers')).toBeDisabled();
   });
 });
+
+describe('SsoGroupMappings: a failed load', () => {
+  it.each([
+    ['a thrown failure', () => listIdpGroupMappings.mockRejectedValueOnce(new Error('Service unavailable'))],
+    ['a refusal envelope', () => listIdpGroupMappings.mockResolvedValueOnce({ success: false, message: 'Service unavailable' })],
+  ])('%s offers a retry, never "no mappings yet"', async (_name, fail) => {
+    listIdpGroupMappings.mockResolvedValue({ success: true, data: { mappings: [mapping] } });
+    fail();
+    render(<SsoGroupMappings orgId="org-1" provider="generic-oidc" />);
+    expect(await screen.findByText('Service unavailable')).toBeInTheDocument();
+    expect(screen.queryByText(/No group mappings yet/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('platform-engineers')).toBeInTheDocument();
+  });
+});

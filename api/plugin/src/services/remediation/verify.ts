@@ -92,7 +92,10 @@ const canon = (v: unknown): string => JSON.stringify(v, (_k, x) => (x && typeof 
   : x));
 
 const contractUnchanged = (a: PluginContractShape, b: PluginContractShape): boolean => canon(a) === canon(b);
-const imageConfigUnchanged = (a: ImageConfigFacts, b: ImageConfigFacts): boolean => canon(a) === canon(b);
+/** Every way an image config says "root": unset, by name or by id (an overlay always ends in an explicit `USER root`). */
+const ROOT_USERS: ReadonlySet<string> = new Set(['', 'root', '0', 'root:root', '0:0', 'root:0', '0:root']);
+const effectiveConfig = (c: ImageConfigFacts): ImageConfigFacts => (ROOT_USERS.has(c.user.trim()) ? { ...c, user: 'root' } : c);
+const imageConfigUnchanged = (a: ImageConfigFacts, b: ImageConfigFacts): boolean => canon(effectiveConfig(a)) === canon(effectiveConfig(b));
 
 export function verifyCandidate(input: VerifyInput): VerifyResult {
   const { cleared, stillPresent } = clearedBy(input.targeted, input.scan.findings);

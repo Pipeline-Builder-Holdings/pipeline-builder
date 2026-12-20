@@ -12,11 +12,12 @@
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import { describe, expect, it, jest } from '@jest/globals';
 import { applyKeyInvalidation } from '../../src/runners/deps.js';
-import { ed25519Jwk, JwsVerifyError, okpThumbprint, signEdDsaJws, verifyEdDsaJws } from '../../src/runners/jws.js';
+import { ed25519Jwk, okpThumbprint, signEdDsaJws } from '../../src/runners/jws.js';
 import { generateOrgKey, promoteDueKeys, publicKeysForRunner, revokeOrgKey, rotateOrgKey, setOrgKeyMode } from '../../src/runners/keys.js';
 import { createOrgSignerCache, createRunRequestSigner, type ResolvedSigner } from '../../src/runners/signing.js';
 import { fakeKeyStore, keyedDeps } from '../helpers/key-fakes.js';
 import { claimsOf, headerOf, ORG, PARENT, runnerRow } from '../helpers/runner-fakes.js';
+import { JwsVerifyError, verifyEdDsaJws } from '../helpers/verify-jws.js';
 const NOW = Date.parse('2026-11-19T12:00:00Z');
 
 describe('EdDSA JWS helpers', () => {
@@ -201,6 +202,24 @@ describe('createOrgSignerCache', () => {
     expect(sources).toEqual(['poll', 'pubsub']);
     cache.invalidate(['never-cached']);
     expect(sources).toHaveLength(2);
+  });
+
+  it('an entry past its validUntil is resolved again although no version changed (a timed signing switch)', async () => {
+    let t = 0;
+    let kid = 'before';
+    const sources: string[] = [];
+    const resolve = jest.fn(async () => ({ ...resolved(kid, 1), ...(kid === 'before' ? { validUntil: 30_000 } : {}) }));
+    const cache = createOrgSignerCache({ resolve, version: async () => 1, now: () => t, ttlMs: 60_000, onInvalidate: (s) => sources.push(s) });
+    expect((await cache.signerFor('o')).kid).toBe('before');
+    kid = 'after';
+    t = 29_999;
+    expect((await cache.signerFor('o')).kid).toBe('before');
+    t = 30_000;
+    expect((await cache.signerFor('o')).kid).toBe('after');
+    t = 89_000;
+    expect((await cache.signerFor('o')).kid).toBe('after');
+    expect(resolve).toHaveBeenCalledTimes(2);
+    expect(sources).toEqual(['poll']);
   });
 
   it('concurrent first calls share one resolution; a resolution racing an invalidation is not cached; failures are not cached', async () => {

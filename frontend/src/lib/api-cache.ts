@@ -187,17 +187,19 @@ export const queries = {
    * listing with its install state), plus the org's shadowing report. `GET
    * /plugins` returns only the org's own rows, so Official and installed
    * listings reach the editor only through here. Each half fails soft on its
-   * own — a catalog outage must not take the editor's own-plugin list with it.
+   * own — a catalog outage must not take the editor's own-plugin list with it —
+   * but an answer with a failed half (`partial`) is asked for again next time.
    */
-  pluginCatalog: (): Query<{ entries: CatalogEntry[]; shadowing: ShadowingEntry[] }> => ({
+  pluginCatalog: (): Query<{ entries: CatalogEntry[]; shadowing: ShadowingEntry[]; partial: boolean }> => ({
     key: `${PREFIX.plugins}catalog`,
     run: async (signal) => {
       const [entries, shadowing] = await Promise.all([
-        api.getAllPluginCatalog({ signal }).catch(() => [] as CatalogEntry[]),
-        api.getPluginShadowing({ signal }).then((r) => r.data?.shadowing ?? []).catch(() => [] as ShadowingEntry[]),
+        api.getAllPluginCatalog({ signal }).catch(() => null),
+        api.getPluginShadowing({ signal }).then((r) => r.data?.shadowing ?? null).catch(() => null),
       ]);
-      return { entries, shadowing };
+      return { entries: entries ?? [], shadowing: shadowing ?? [], partial: !entries || !shadowing };
     },
+    keep: (answer) => !answer.partial,
     staleMs: config.queryCacheLongStaleMs,
   }),
 

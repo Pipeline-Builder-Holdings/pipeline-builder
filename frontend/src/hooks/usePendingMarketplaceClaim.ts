@@ -5,6 +5,7 @@ import { useEffect, useRef } from 'react';
 import type { Permission } from '@pipeline-builder/api-core/permissions';
 import { useToast } from '@/components/ui/Toast';
 import api, { ApiError } from '@/lib/api';
+import { SESSION_IDENTITY_CHANGED } from '@/lib/api/client/shared';
 import { formatError } from '@/lib/constants';
 
 /** Handle carrying a resolved AWS Marketplace registration across the sign-up /
@@ -32,7 +33,8 @@ export function stashMarketplaceRef(registrationRef: string, planName: string | 
 
 function readCookie(name: string): string | null {
   const value = typeof document !== 'undefined' ? document.cookie.match(new RegExp(`(?:^|; )${name}=([^;]*)`))?.[1] : undefined;
-  return value === undefined ? null : decodeURIComponent(value);
+  if (value === undefined) return null;
+  try { return decodeURIComponent(value); } catch { return null; } // not ours, or mangled
 }
 
 /** Read the stashed ref from either channel (sessionStorage first, cookie fallback). */
@@ -51,6 +53,18 @@ export function readMarketplaceRef(): { registrationRef: string; planName: strin
 export function clearMarketplaceRef(): void {
   try { sessionStorage.removeItem(MARKETPLACE_REF_KEY); } catch { /* ignore */ }
   try { document.cookie = `${MARKETPLACE_REF_KEY}=; path=/; max-age=0`; } catch { /* ignore */ }
+}
+
+/**
+ * Whether a failed claim says something final about the REGISTRATION (bad ref,
+ * already linked, org already subscribed, link expired). An outage (network,
+ * 5xx, 429) does not, and neither does a refusal of the caller: an expired or
+ * too-weak session (401), a missing permission (403), or the session moving to
+ * another org while the request was out.
+ */
+function refusesTheRegistration(e: unknown): boolean {
+  if (!(e instanceof ApiError) || e.code === SESSION_IDENTITY_CHANGED) return false;
+  return e.statusCode >= 400 && e.statusCode < 500 && ![401, 403, 429].includes(e.statusCode);
 }
 
 /**
@@ -80,9 +94,9 @@ export function clearMarketplaceRef(): void {
  *
  * Retry semantics: a `ran` ref prevents re-firing within a single mount (no
  * loop). The stash is cleared only on a DEFINITIVE outcome — success, or a
- * server rejection (4xx/409/410, e.g. already-linked). A TRANSIENT failure
- * (network / thrown error) leaves the stash intact so a later dashboard visit
- * retries instead of silently dropping the linkage.
+ * refusal of the registration itself (see `refusesTheRegistration`). Anything
+ * else leaves the stash intact so a later dashboard visit retries instead of
+ * silently dropping the linkage.
  */
 export function usePendingMarketplaceClaim(signedIn: boolean, can: (permission: Permission) => boolean): void {
   const toast = useToast();
@@ -111,10 +125,8 @@ export function usePendingMarketplaceClaim(signedIn: boolean, can: (permission: 
       .catch((e) => {
         // `api` throws on any non-2xx, so a definitive refusal (4xx: already
         // linked, org already subscribed, bad ref) lands HERE — consume the stash,
-        // or every later visit retries it and toasts the same error again. Only a
-        // transient failure (network, 5xx, 429) keeps it for a later retry.
-        const status = e instanceof ApiError ? e.statusCode : undefined;
-        if (status !== undefined && status >= 400 && status < 500 && status !== 429) clearMarketplaceRef();
+        // or every later visit retries it and toasts the same error again.
+        if (refusesTheRegistration(e)) clearMarketplaceRef();
         toast.error(formatError(e));
       });
   }, [signedIn, can, toast]);

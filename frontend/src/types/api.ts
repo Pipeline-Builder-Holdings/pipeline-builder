@@ -23,6 +23,14 @@ export interface AuthTokens {
   session?: { idleTimeoutMinutes: number; idleExpiresAt: string };
 }
 
+/** Where one page of an offset-paged list sits in the whole. */
+export interface PageInfo {
+  total: number;
+  limit: number;
+  offset: number;
+  hasMore: boolean;
+}
+
 /**
  * Standard API response envelope (matches backend).
  *

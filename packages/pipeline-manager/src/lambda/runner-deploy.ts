@@ -43,8 +43,9 @@ import {
   DEPLOY_JOB_ENV, DEPLOY_JOB_IMAGE_REPOSITORY, DEPLOY_STAGES, deployBuildState, deployGrantEncryptionContext, isDeployJobResultCode,
   type DeployBuildState, type DeployJobResultCode, type DeployStage, type RunClaims,
 } from '@pipeline-builder/api-core/pipeline-runners';
-import { envOf, errName, exportedOf, projectBuild, provisioningFailed, recentBuilds, type JobBuild } from './codebuild-job.js';
+import { envOf, exportedOf, projectBuild, provisioningFailed, recentBuilds, type JobBuild } from './codebuild-job.js';
 import type { Sender } from './pipeline-tag.js';
+import { errName } from '../utils/aws-error.js';
 
 /** The deploy half of the runner's configuration (all from the stack; `enabled: false` = EnableDeploy off). */
 export type DeployConfig =

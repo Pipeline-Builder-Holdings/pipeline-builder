@@ -3,7 +3,9 @@
 
 import { AppError, createLogger, ErrorCode, sendError, sendInternalError } from '@pipeline-builder/api-core';
 import type { Express, Request, Response } from 'express';
+import { requestPath } from './request-path.js';
 import { safeErrorForLog } from './safe-error.js';
+import { sendAppError } from './send-app-error.js';
 
 const logger = createLogger('unhandled-error');
 
@@ -39,7 +41,7 @@ function answerUnhandled(err: unknown, req: Request, res: Response): void {
   if (res.headersSent) {
     if (err !== undefined && err !== null) {
       logger.error('Unhandled request error after response started', {
-        requestId: req.requestId, method: req.method, path: req.originalUrl.split('?')[0], error: safeErrorForLog(err),
+        requestId: req.requestId, method: req.method, path: requestPath(req), error: safeErrorForLog(err),
       });
     }
     // A response cut off mid-body can only be ended by dropping the connection.
@@ -54,9 +56,7 @@ function answerUnhandled(err: unknown, req: Request, res: Response): void {
     return;
   }
   if (err instanceof AppError) {
-    const status = err.statusCode >= 400 && err.statusCode < 600 ? err.statusCode : 500;
-    if (err.details === undefined) sendError(res, status, err.message, err.code);
-    else sendError(res, status, err.message, err.code, err.details);
+    sendAppError(res, err);
     return;
   }
   const clientStatus = exposedClientStatus(err);
@@ -66,7 +66,7 @@ function answerUnhandled(err: unknown, req: Request, res: Response): void {
     return;
   }
   logger.error('Unhandled request error', {
-    requestId: req.requestId, method: req.method, path: req.originalUrl.split('?')[0], error: safeErrorForLog(err),
+    requestId: req.requestId, method: req.method, path: requestPath(req), error: safeErrorForLog(err),
   });
   sendInternalError(res, 'Internal server error', { requestId: req.requestId });
 }

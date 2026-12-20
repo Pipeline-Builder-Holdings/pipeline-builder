@@ -3,9 +3,9 @@
 
 /**
  * authorizeOrg against the REAL api-core auth gate (no api-core mock): a denied
- * system-admin-only mutation must reach the shared `authz.denied` auditor that
+ * cross-tenant mutation must reach the shared `authz.denied` auditor that
  * `wireServiceSecurity` registers at boot. The previous hand-rolled 403 skipped
- * the auditor, so probes of the admin-only quota routes left no audit trail.
+ * the auditor, so probes of the staff-only quota routes left no audit trail.
  */
 
 import { jest, describe, it, expect, beforeEach, afterAll } from '@jest/globals';
@@ -32,30 +32,30 @@ beforeEach(() => {
 
 afterAll(() => setAuthzDenialAuditor(undefined));
 
-describe('authorizeOrg({ requireSystemAdmin: true }) — audited denials', () => {
-  const middleware = authorizeOrg({ requireSystemAdmin: true });
+describe("authorizeOrg({ permission: 'quotas:manage' }) — audited denials", () => {
+  const middleware = authorizeOrg({ permission: 'quotas:manage' });
 
-  it('403s a non-admin mutation AND emits an authz.denied record', () => {
+  it('403s a mutation without the permission AND emits an authz.denied record', () => {
     const { req, res, next } = reqResNext('PUT', { sub: 'u1', email: 'u@x.io', organizationId: 'org-1' });
     middleware(req, res, next);
 
     expect(next).not.toHaveBeenCalled();
     expect(res.statusCode).toBe(403);
     expect(denials).toEqual([
-      expect.objectContaining({ actorId: 'u1', orgId: 'org-1', method: 'PUT', path: '/quotas/org-1', required: 'system-admin' }),
+      expect.objectContaining({ actorId: 'u1', orgId: 'org-1', method: 'PUT', path: '/quotas/org-1', required: 'quotas:manage' }),
     ]);
   });
 
-  it('403s (and audits) a cross-org non-admin DELETE', () => {
+  it('403s (and audits) a cross-org DELETE without the permission', () => {
     const { req, res, next } = reqResNext('DELETE', { sub: 'u2', organizationId: 'org-2' });
     middleware(req, res, next);
 
     expect(next).not.toHaveBeenCalled();
     expect(res.statusCode).toBe(403);
-    expect(denials).toEqual([expect.objectContaining({ actorId: 'u2', method: 'DELETE', required: 'system-admin' })]);
+    expect(denials).toEqual([expect.objectContaining({ actorId: 'u2', method: 'DELETE', required: 'quotas:manage' })]);
   });
 
-  it('still 401s an unauthenticated request before the admin gate', () => {
+  it('still 401s an unauthenticated request before the permission gate', () => {
     const { req, res, next } = reqResNext('PUT', undefined as unknown as Record<string, unknown>);
     middleware(req, res, next);
 

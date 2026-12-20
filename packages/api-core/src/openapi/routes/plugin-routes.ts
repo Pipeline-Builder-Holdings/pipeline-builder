@@ -1,24 +1,25 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { registry } from '../registry.js';
+import { DIRECTORY_SORTS, PUBLISHER_TIERS } from '../../types/wire-vocabulary.js';
+import { BEARER_AUTH, registerPath } from '../operations.js';
 
 const tags = ['Plugins'];
-const auth = [{ bearerAuth: [] }];
 
 const publicTags = ['Public plugin directory'];
 
 export function registerPluginRoutes(): void {
   // -- Anonymous public directory. No auth; nginx serves
   //    these at /api/public/* with credentials stripped. Off → every route 404s.
-  registry.registerPath({
+  registerPath({
     method: 'get',
     path: '/public/plugins',
     summary: 'Search the public plugin directory',
     description: 'Anonymous search and browse over publicly listed plugins, with facets. Query: `q` (full text + '
-      + 'typo-tolerant name match), `category`, `tier` (official | verified | community | unverified), `license`, '
-      + '`computeType`, `needsSecrets` (true | false), `minRating` (1-5), `sort` (relevance | rating | installs | '
-      + 'updated | name), `cursor` (from `nextCursor`), `limit` (capped at 60). Rate limited per client IP; '
+      + 'typo-tolerant name match), `category`, '
+      + `\`tier\` (${PUBLISHER_TIERS.join(' | ')}), \`license\`, `
+      + `\`computeType\`, \`needsSecrets\` (true | false), \`minRating\` (1-5), \`sort\` (${DIRECTORY_SORTS.join(' | ')}), `
+      + '`cursor` (from `nextCursor`), `limit` (capped at 60). Rate limited per client IP; '
       + 'publicly cacheable.',
     tags: publicTags,
     security: [],
@@ -30,7 +31,7 @@ export function registerPluginRoutes(): void {
     },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'get',
     path: '/public/plugins/categories',
     summary: 'Public directory categories',
@@ -40,7 +41,7 @@ export function registerPluginRoutes(): void {
     responses: { 200: { description: '`{ categories }`' }, 404: { description: 'The public directory is turned off' } },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'get',
     path: '/public/plugins/sitemap',
     summary: 'Public directory sitemap entries',
@@ -50,7 +51,7 @@ export function registerPluginRoutes(): void {
     responses: { 200: { description: '`{ entries }`' }, 404: { description: 'The public directory is turned off' } },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'get',
     path: '/public/plugins/{publisher}/{name}',
     summary: 'Public plugin page data',
@@ -61,7 +62,7 @@ export function registerPluginRoutes(): void {
     responses: { 200: { description: '`{ listing }`' }, 404: { description: 'Not a public listing' } },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'get',
     path: '/public/plugins/{publisher}/{name}/versions/{version}/sbom',
     summary: 'Download a listed version\'s SBOM',
@@ -77,18 +78,18 @@ export function registerPluginRoutes(): void {
     },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'get',
     path: '/plugins',
     summary: 'List plugins',
     description: 'List plugins with pagination, filtering, and sorting. `name` matches a case-insensitive substring; '
       + 'with `nameMatch=exact` it matches the whole name (one plugin\'s versions only).',
     tags,
-    security: auth,
+    security: BEARER_AUTH,
     responses: { 200: { description: 'Paginated list of plugins' }, 401: { description: 'Unauthorized' } },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'get',
     path: '/plugins/find',
     summary: 'Find a single plugin',
@@ -99,7 +100,7 @@ export function registerPluginRoutes(): void {
       + '`PLUGIN_DEPRECATED` / `PLUGIN_YANKED` notices ({ code, message }) for the resolved version. A read: '
       + 'it never moves an install\'s `resolvedVersion`.',
     tags,
-    security: auth,
+    security: BEARER_AUTH,
     responses: {
       200: { description: '`{ plugin, warnings }`' },
       404: { description: 'Not found' },
@@ -107,7 +108,7 @@ export function registerPluginRoutes(): void {
     },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'post',
     path: '/plugins/lookup',
     summary: 'Resolve a single plugin (synth)',
@@ -117,7 +118,7 @@ export function registerPluginRoutes(): void {
       + 'pipeline the org owns (what synth sends), with no version on the reference, records what an explicit '
       + 'install resolved to (`resolvedVersion`); without a context (a preview) it is a read and records nothing.',
     tags,
-    security: auth,
+    security: BEARER_AUTH,
     responses: {
       200: { description: '`{ plugin, warnings }`' },
       400: { description: 'Missing or invalid filter' },
@@ -126,7 +127,7 @@ export function registerPluginRoutes(): void {
     },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'get',
     path: '/plugins/plugin-usage',
     summary: 'Plugin usage across the org\'s pipelines',
@@ -138,7 +139,7 @@ export function registerPluginRoutes(): void {
       + '`truncated` (more than 50); another author\'s private pipeline is left out. With `name`, `versions` is that '
       + 'plugin\'s only, and the caller needs `pipelines:read` too. Without `name` the answer is `{ counts, versions }`.',
     tags,
-    security: auth,
+    security: BEARER_AUTH,
     responses: {
       200: { description: '`{ counts, versions }`, plus `{ pipelines, truncated }` with `name`' },
       400: { description: 'A repeated, empty or over-long `name` / `publisher`, or a `publisher` without a `name`' },
@@ -146,14 +147,14 @@ export function registerPluginRoutes(): void {
     },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'get',
     path: '/plugins/{id}/sbom',
     summary: 'Download a plugin image SBOM',
     description: 'The SPDX JSON SBOM of the plugin image, read from its signed in-toto attestation — so the '
       + 'document returned is exactly what the platform generated and signed at build time.',
     tags,
-    security: auth,
+    security: BEARER_AUTH,
     responses: {
       200: { description: 'SPDX JSON document (application/spdx+json, served as an attachment)' },
       404: { description: 'Plugin not found, or the plugin has no image' },
@@ -161,16 +162,16 @@ export function registerPluginRoutes(): void {
     },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'get',
     path: '/plugins/{id}',
     summary: 'Get plugin by ID',
     tags,
-    security: auth,
+    security: BEARER_AUTH,
     responses: { 200: { description: 'Plugin details' }, 404: { description: 'Not found' } },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'post',
     path: '/plugins',
     summary: 'Upload a plugin',
@@ -180,11 +181,11 @@ export function registerPluginRoutes(): void {
       + 'changelog, readme; `null` clears a field). When `metadata` is absent every value detected from the '
       + 'package is accepted. Execution-contract keys in `metadata` are refused with 400.',
     tags,
-    security: auth,
+    security: BEARER_AUTH,
     responses: { 202: { description: 'Plugin build queued' }, 400: { description: 'Validation error' }, 429: { description: 'Quota exceeded' } },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'post',
     path: '/plugins/inspect',
     summary: 'Inspect a plugin zip (dry run)',
@@ -194,11 +195,11 @@ export function registerPluginRoutes(): void {
       + 'that fails validation comes back blank with its `error`. Same zip bounds as upload; rate limited; '
       + 'requires plugins:write.',
     tags,
-    security: auth,
+    security: BEARER_AUTH,
     responses: { 200: { description: 'Detected catalog fields' }, 400: { description: 'Invalid zip or spec' }, 429: { description: 'Rate limited' } },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'put',
     path: '/plugins/{id}',
     summary: 'Update a plugin',
@@ -208,7 +209,7 @@ export function registerPluginRoutes(): void {
       + 'secrets, computeType, …) are refused with 400: they change only with a new version. A version that is '
       + 'frozen by a publish request or listed has its catalog details frozen (409).',
     tags,
-    security: auth,
+    security: BEARER_AUTH,
     responses: {
       200: { description: 'Plugin updated' },
       400: { description: 'Validation error, or an execution-contract key' },
@@ -217,7 +218,7 @@ export function registerPluginRoutes(): void {
     },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'delete',
     path: '/plugins/{id}',
     summary: 'Delete a plugin version',
@@ -226,7 +227,7 @@ export function registerPluginRoutes(): void {
       + 'publish request is never deletable. Deleting the default promotes the next default; the version\'s '
       + '`plugins` quota slot is refunded while its quota period is current.',
     tags,
-    security: auth,
+    security: BEARER_AUTH,
     responses: {
       200: { description: 'Plugin deleted (`promotedDefault` when a new default was chosen)' },
       401: { description: 'STEP_UP_REQUIRED — force delete without a step-up token' },
@@ -235,18 +236,18 @@ export function registerPluginRoutes(): void {
     },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'post',
     path: '/plugins/{id}/deprecate',
     summary: 'Deprecate a plugin version',
     description: 'Body `{ deprecated?: boolean (default true), message?: string }`. A deprecated version keeps '
       + 'resolving with a warning, and is no longer offered by AI plugin selection.',
     tags,
-    security: auth,
+    security: BEARER_AUTH,
     responses: { 200: { description: 'Updated version' }, 404: { description: 'Not found' } },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'post',
     path: '/plugins/{id}/yank',
     summary: 'Yank a plugin version',
@@ -254,47 +255,47 @@ export function registerPluginRoutes(): void {
       + 'exact pin still resolves with a warning. Yanking the default promotes the next one. A version published '
       + 'to the ecosystem is yanked through a publish request instead (409).',
     tags,
-    security: auth,
+    security: BEARER_AUTH,
     responses: { 200: { description: 'Yanked version (`promotedDefault` when a new default was chosen)' }, 404: { description: 'Not found' }, 409: { description: 'PLUGIN_VERSION_FROZEN' } },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'get',
     path: '/plugins/providers',
     summary: 'List AI providers',
     description: 'List AI providers for plugin generation: the Platform model (`platform-bedrock`), and `default`: `{ provider, model, window }` — the Platform model when it can serve right now, else null (disabled, outside its schedule window, or not configured), in which case a request must name a provider and key (409 `AI_PROVIDER_REQUIRED` otherwise) — and `window`: `{ state, message, resumesAt, closesAt }` with `state` one of `disabled` | `always-on` | `open` | `closed`, `resumesAt` (closed) and `closesAt` (open) ISO instants a picker times its edges by. A client must follow `default` and never pick an org key implicitly.',
     tags,
-    security: auth,
+    security: BEARER_AUTH,
     responses: { 200: { description: 'List of available AI providers with models' } },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'post',
     path: '/plugins/generate',
     summary: 'Generate plugin via AI',
     description: 'Generate a plugin configuration and Dockerfile from a natural language prompt.',
     tags,
-    security: auth,
+    security: BEARER_AUTH,
     responses: { 200: { description: 'Generated plugin configuration and Dockerfile' }, 400: { description: 'Validation error' } },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'post',
     path: '/plugins/generate/stream',
     summary: 'Stream plugin generation via AI',
     description: 'Generate plugin configuration from a natural language prompt. Streams partial results as SSE events.',
     tags,
-    security: auth,
+    security: BEARER_AUTH,
     responses: { 200: { description: 'SSE event stream of partial plugin objects' }, 400: { description: 'Validation error' } },
   });
 
-  registry.registerPath({
+  registerPath({
     method: 'post',
     path: '/plugins/deploy-generated',
     summary: 'Deploy AI-generated plugin',
-    description: 'Build Docker image from AI-generated Dockerfile and save plugin to database. Requires admin.',
+    description: 'Build Docker image from AI-generated Dockerfile and save plugin to database. Requires `plugins:write`.',
     tags,
-    security: auth,
-    responses: { 202: { description: 'Plugin build queued' }, 400: { description: 'Validation error' }, 403: { description: 'Admin required' }, 429: { description: 'Quota exceeded' } },
+    security: BEARER_AUTH,
+    responses: { 202: { description: 'Plugin build queued' }, 400: { description: 'Validation error' }, 403: { description: 'plugins:write required' }, 429: { description: 'Quota exceeded' } },
   });
 }

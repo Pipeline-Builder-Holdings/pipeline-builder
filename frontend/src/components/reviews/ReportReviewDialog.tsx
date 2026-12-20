@@ -8,6 +8,7 @@ import { Modal } from '@/components/ui/Modal';
 import { ModalFooter } from '@/components/ui/ModalFooter';
 import { Textarea } from '@/components/ui/Textarea';
 import { useMutation } from '@/hooks/useMutation';
+import { useIsDirty } from '@/hooks/useIsDirty';
 import api from '@/lib/api';
 import { REVIEW_REPORT_CATEGORIES } from '@pipeline-builder/api-core/wire-vocabulary';
 import { REPORT_CATEGORY_LABELS, REPORT_REASON_MAX, reviewErrorMessage } from '@/lib/plugin-reviews';
@@ -24,6 +25,7 @@ export function ReportReviewDialog({ reviewId, onReported, onClose }: {
 }) {
   const [category, setCategory] = useState<ReviewReportCategory | null>(null);
   const [reason, setReason] = useState('');
+  const dirty = useIsDirty({ category, reason });
   const name = useId();
   const reasonId = useId();
 
@@ -44,11 +46,13 @@ export function ReportReviewDialog({ reviewId, onReported, onClose }: {
   return (
     <Modal
       title="Report this review"
-      onClose={() => { if (!busy) onClose(); }}
+      onClose={onClose}
+      dirty={dirty}
+      busy={busy}
       maxWidth="max-w-lg"
-      footer={(
+      footer={(requestClose) => (
         <ModalFooter
-          onCancel={onClose}
+          onCancel={requestClose}
           onConfirm={() => void submit()}
           confirmLabel="Send report"
           loading={busy}

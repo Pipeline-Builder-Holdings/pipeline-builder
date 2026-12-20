@@ -32,8 +32,11 @@ export function setReady(ready: boolean): void {
   serviceReady = ready;
 }
 
+/** Each probed dependency's status, by name. */
+export type DependencyStatuses = Record<string, 'connected' | 'disconnected' | 'unknown'>;
+
 /** A `checkDependencies` callback, as `createHealthRouter` takes it. */
-export type DependencyCheck = () => Promise<Record<string, 'connected' | 'disconnected' | 'unknown'>>;
+export type DependencyCheck = () => Promise<DependencyStatuses>;
 
 /**
  * Wrap a `checkDependencies` callback so `/ready` also reports the readiness

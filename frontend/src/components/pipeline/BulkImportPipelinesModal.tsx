@@ -99,6 +99,8 @@ export default function BulkImportPipelinesModal({ onClose, onImported }: {
     onError: (_err, message) => setError(message),
   });
   const creating = importMutation.pending;
+  // Pasted specs no request has answered for yet (an answered batch shows its outcomes below).
+  const dirty = !!text.trim() && !result;
 
   const handleImport = async () => {
     setError(null);
@@ -115,18 +117,20 @@ export default function BulkImportPipelinesModal({ onClose, onImported }: {
   return (
     <Modal
       title="Bulk import pipelines"
-      onClose={() => creating ? undefined : onClose()}
+      onClose={onClose}
+      dirty={dirty}
+      busy={creating}
       maxWidth="max-w-2xl"
-      footer={
+      footer={(requestClose) => (
         <div className="flex items-center justify-end gap-2">
-          <Button variant="secondary" onClick={onClose} disabled={creating}>
+          <Button variant="secondary" onClick={requestClose} disabled={creating}>
             Close
           </Button>
           <Button onClick={handleImport} disabled={creating || !text.trim()}>
             {creating ? 'Importing…' : 'Import'}
           </Button>
         </div>
-      }
+      )}
     >
       <div className="space-y-3 text-sm">
         <p className="text-fg-muted">
@@ -136,7 +140,7 @@ export default function BulkImportPipelinesModal({ onClose, onImported }: {
         <Textarea
           id={`${uid}-specs`}
           value={text}
-          onChange={(e) => { setText(e.target.value); setError(null); }}
+          onChange={(e) => { setText(e.target.value); setError(null); setResult(null); }}
           placeholder={'[\n  { "project": "web", "props": { /* BuilderProps */ } }\n]'}
           rows={12}
           className="font-mono text-xs w-full"

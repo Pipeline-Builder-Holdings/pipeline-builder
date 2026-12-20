@@ -11,7 +11,7 @@ import { rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { useTempHome } from './helpers/temp-home.js';
 
 const HOME = useTempHome('pm-step-exemption-');
@@ -63,6 +63,7 @@ afterAll(async () => {
 });
 
 const { stepExemption, buildStepExemptionRequest } = await import('../src/commands/step-exemption.js');
+const { setMachineOutput } = await import('../src/utils/output-utils.js');
 const { Command } = await import('commander');
 
 const logged: string[] = [];
@@ -113,6 +114,26 @@ describe('exemption list', () => {
     expect(await run(['list', '-p', PIPE, '--active', '--format', 'json'])).toBeUndefined();
     expect(seen.map((s) => s.url)).toEqual([`/api/pipelines/${PIPE}/step-exemptions`, `/api/pipelines/${PIPE}/step-exemptions?active=true`]);
     expect(logged.join('\n')).toContain('Security/npm-audit');
+  });
+});
+
+describe('exemption list --format', () => {
+  afterEach(() => setMachineOutput(false));
+
+  it('prints only the document on stdout for a machine format', async () => {
+    const out: string[] = [];
+    jest.spyOn(console, 'log').mockImplementation((...a: unknown[]) => { out.push(a.map(String).join(' ')); });
+    expect(await run(['list', '-p', PIPE, '--format', 'json'])).toBeUndefined();
+    expect(JSON.parse(out.join('\n'))).toEqual([expect.objectContaining({ stepKey: 'Security/npm-audit' })]);
+  });
+
+  it('refuses a format it does not know, calling nothing', async () => {
+    jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const program = new Command();
+    program.exitOverride();
+    stepExemption(program);
+    await expect(program.parseAsync(['node', 'pm', 'exemption', 'list', '-p', PIPE, '--format', 'xml'])).rejects.toBeDefined();
+    expect(seen).toHaveLength(0);
   });
 });
 

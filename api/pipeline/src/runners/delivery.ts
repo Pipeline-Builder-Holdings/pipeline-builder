@@ -65,6 +65,8 @@ export type ReplyVerdict =
     inspectionBuildId?: string;
     /** `inspection_status` (inspect_connection_status): the build's state, and its snapshot once it succeeded. */
     inspection?: InspectionStatus;
+    /** A candidate that is not pinned yet: the AWS account and home region its reply came from, for the caller to store. */
+    pin?: Required<Pick<RunnerRow, 'awsAccountId' | 'awsHomeRegion'>>;
   }
   /**
    * Try again later. `transport` failures count against the runner's health;
@@ -218,7 +220,8 @@ export interface DeliveryOptions {
   /**
    * The row carries a URL that is not stored yet (a URL change being verified):
    * a reply from another AWS account is refused (RUNNER_ACCOUNT_CHANGED) but
-   * never flags the stored connector, whose own URL keeps working.
+   * never flags the stored connector, whose own URL keeps working. Nothing is
+   * written: a new pin is returned as the verdict's `pin`.
    */
   candidate?: boolean;
 }
@@ -303,7 +306,9 @@ async function checkIdentity(deps: RunnerDeps, runner: RunnerRow, requestId: str
   const account = identity.accountId;
   const home = identity.homeRegion;
   if (!runner.awsAccountId) {
-    await deps.store.updateRunner(runner.id, { awsAccountId: account, awsHomeRegion: home });
+    const pin = { awsAccountId: account, awsHomeRegion: home };
+    if (opts.candidate) return rest.kind === 'success' ? { ...rest, pin } : rest;
+    await deps.store.updateRunner(runner.id, pin);
   } else if (account !== runner.awsAccountId || home !== runner.awsHomeRegion) {
     // The account and home region are pinned TOGETHER: either changing flags the connector
     // (not for a candidate URL: refusing it is enough, the stored one is untouched).

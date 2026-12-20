@@ -87,22 +87,6 @@ function logRefusedInsert(row: Pick<PluginRemediationInsert, 'orgId' | 'pluginId
   logger.error('Remediation insert refused: a version it names is not the row\'s org', { orgId: row.orgId, pluginId: row.pluginId, toPluginId: row.toPluginId ?? null });
 }
 
-/**
- * Insert a queued remediation. Null when an idempotency index refused it
- * (already live / building for that version), or when a version it names is
- * not the row's org's (logged).
- */
-export async function insertRemediation(row: PluginRemediationInsert): Promise<PluginRemediation | null> {
-  const rows = await elevatedTx(async (tx) => {
-    if (!await pluginsBelongToRowOrg(tx, row)) {
-      logRefusedInsert(row);
-      return [];
-    }
-    return tx.insert(R()).values(row).onConflictDoNothing().returning();
-  }) as PluginRemediation[];
-  return rows[0] ?? null;
-}
-
 /** Whether ANY remediation (whatever its stage) exists for this version and findings set. */
 export async function remediationExistsFor(pluginId: string, findingsHash: string): Promise<boolean> {
   const rows = await elevatedTx((tx) => tx.select({ id: R().id }).from(R())

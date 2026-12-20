@@ -104,10 +104,9 @@ export function BillingDashboard() {
     resetInvoicePage();
   }, [resetInvoicePage, from, to]);
 
-  // Hide entirely until this account has had billing history at least once.
-  // (A brand-new account whose first summary read fails stays hidden too: with
-  // no history known there is nothing the section could have shown.)
-  if (!hasHistory && (loading || !summary || summary.invoiceCount === 0)) return null;
+  // Hide until this account has had billing history at least once. A FAILED read
+  // falls through to the retry below: it does not say there is no history.
+  if (!hasHistory && (loading || (!overviewError && (!summary || summary.invoiceCount === 0)))) return null;
 
   const isFiltered = !!(from || to);
 

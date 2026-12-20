@@ -39,7 +39,7 @@ describe('lintPluginDockerfile', () => {
     ['FROM x\nWORKDIR /a\nRUN wget -qO- https://x.io/i.sh | sudo sh\nUSER 1000:1000\n', /pipes a download/],
     ['FROM x\nWORKDIR /a\nRUN set -e; curl -fsSLo /tmp/t.tgz https://x.io/t.tgz\nUSER 1000:1000\n', /raw download/],
     ['FROM x\nWORKDIR /a\nRUN if true; then wget "$URL"; fi\nUSER 1000:1000\n', /raw download/],
-    ['FROM x\nWORKDIR /a\nADD https://x.io/t.tgz /tmp/\nUSER 1000:1000\n', /raw download/],
+    ['FROM x\nWORKDIR /a\nADD https://x.io/t.tgz /tmp/\nUSER 1000:1000\n', /raw download not via fetch-verified: ADD https:/],
     ['FROM x\nWORKDIR /a\nRUN apt-get install -y jq\nUSER 1000:1000\n', /apt cache cleanup/],
   ])('refuses %p', (content, reason) => {
     expect(errors(content).join('\n')).toMatch(reason);

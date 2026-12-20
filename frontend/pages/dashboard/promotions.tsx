@@ -35,20 +35,20 @@ import api from '@/lib/api';
 import { TIER_KEYS } from '@/lib/tiers';
 import type { Promotion, PromotionInput } from '@/lib/api/domains/billing';
 
-const EVENTS = [
-  { value: 'subscription_created', label: 'On signup' },
-  { value: 'plan_change', label: 'On plan change' },
-  { value: 'manual', label: 'Manual only' },
-  { value: 'referral', label: 'Referral (two-sided)' },
-] as const;
+type PromotionEvent = Promotion['trigger']['event'];
+
+/** What triggers a promotion's grant, in the order the form offers it. */
+const PROMOTION_EVENTS = {
+  subscription_created: 'On signup',
+  plan_change: 'On plan change',
+  manual: 'Manual only',
+  referral: 'Referral (two-sided)',
+} as const satisfies Record<PromotionEvent, string>;
+const PROMOTION_EVENT_IDS = Object.keys(PROMOTION_EVENTS) as PromotionEvent[];
 
 /** Human-readable grant amount, e.g. "$50.00" or "20%". */
 function formatAmount(p: Promotion): string {
   return p.unit === 'percent' ? `${p.value}%` : formatCents(p.value, p.currency);
-}
-
-function eventLabel(event: Promotion['trigger']['event']): string {
-  return EVENTS.find((e) => e.value === event)?.label ?? event;
 }
 
 /** Labeled form field (Input has no `label` prop). The single control child is
@@ -114,7 +114,7 @@ export default function PromotionsPage() {
   const [unit, setUnit] = useState<'dollar' | 'percent'>('dollar');
   const [kind, setKind] = useState<'onetime' | 'recurring'>('onetime');
   const [value, setValue] = useState('');
-  const [event, setEvent] = useState<Promotion['trigger']['event']>('subscription_created');
+  const [event, setEvent] = useState<PromotionEvent>('subscription_created');
   const [referrerValue, setReferrerValue] = useState('');
   const [tiers, setTiers] = useState<string[]>([]);
   const [firstOnly, setFirstOnly] = useState(false);
@@ -319,7 +319,7 @@ export default function PromotionsPage() {
       ),
     },
     { id: 'amount', header: 'Grant', render: (p) => <span className="font-mono">{formatAmount(p)}</span> },
-    { id: 'trigger', header: 'Trigger', render: (p) => <span className="text-sm">{eventLabel(p.trigger.event)}{p.kind === 'recurring' ? ' · recurring' : ''}</span> },
+    { id: 'trigger', header: 'Trigger', render: (p) => <span className="text-sm">{PROMOTION_EVENTS[p.trigger.event] ?? p.trigger.event}{p.kind === 'recurring' ? ' · recurring' : ''}</span> },
     {
       id: 'budget', header: 'Budget',
       render: (p) => {
@@ -437,8 +437,8 @@ export default function PromotionsPage() {
               </Select>
             </Field>
             <Field label="Trigger">
-              <Select className="w-full" value={event} onChange={(e) => setEvent(e.target.value as Promotion['trigger']['event'])}>
-                {EVENTS.map((ev) => <option key={ev.value} value={ev.value}>{ev.label}</option>)}
+              <Select className="w-full" value={event} onChange={(e) => setEvent(e.target.value as PromotionEvent)}>
+                {PROMOTION_EVENT_IDS.map((id) => <option key={id} value={id}>{PROMOTION_EVENTS[id]}</option>)}
               </Select>
             </Field>
             {event === 'referral' && (

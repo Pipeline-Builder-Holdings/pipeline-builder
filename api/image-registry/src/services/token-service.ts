@@ -6,6 +6,7 @@ import { createLogger, createQuotaService, emitCounter, enforcedQuotaLimit, form
 import jwt from 'jsonwebtoken';
 import type { Identity } from './auth-resolver.js';
 import { pushFreezeActive } from './blob-gc-window.js';
+import { certificateBlocks } from './certificate-pem.js';
 import { inLibraryNamespace, inPublicNamespace, inQuarantineNamespace, inRegistryMetaNamespace, inSystemNamespace, isRepositoryName, orgNamespace, QUARANTINE_PREFIX } from './namespaces.js';
 import { parentPublicPlugins } from './parent-public-plugins.js';
 import type { RegistryScope } from './scope.js';
@@ -253,11 +254,9 @@ export function authorizeScope(identity: Identity, requested: RequestedScope, ct
  * fails fast at startup instead of silently shipping a malformed x5c that the registry
  * rejects on every token. Computed once at startup.
  */
-const CERTIFICATE_BLOCKS = /-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g;
-
 function certsToX5c(pem: string): string[] {
-  const blocks = pem.match(CERTIFICATE_BLOCKS);
-  if (!blocks?.length) {
+  const blocks = certificateBlocks(pem);
+  if (blocks.length === 0) {
     throw new Error(
       'REGISTRY_TOKEN_CERTIFICATE must be an x509 certificate PEM (no CERTIFICATE block found) — '
         + 'registry v3 verifies the token via its x5c cert chain, not a bare public key.',
@@ -280,7 +279,7 @@ const x5c = certsToX5c(config.tokenSigning.certificatePem);
  * that.
  */
 function assertSigningKeyMatchesLeaf(): void {
-  const leaf = config.tokenSigning.certificatePem.match(CERTIFICATE_BLOCKS)?.[0];
+  const leaf = certificateBlocks(config.tokenSigning.certificatePem)[0];
   if (!leaf) return; // certsToX5c already threw for a cert-less PEM.
   // createPublicKey reads a certificate PEM as well as a private key, so one
   // SPKI comparison covers both sides.

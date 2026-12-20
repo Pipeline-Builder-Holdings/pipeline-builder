@@ -85,6 +85,9 @@ export interface PromotionSpend {
   driftCents: number;
 }
 
+/** What cancel and reactivate answer with: the renewal fields they changed, not the whole subscription. */
+type SubscriptionRenewal = Pick<Subscription, 'id' | 'status' | 'cancelAtPeriodEnd' | 'currentPeriodEnd'>;
+
 export function billingApi(core: ApiCore) {
   return {
     // ============================================
@@ -150,7 +153,7 @@ export function billingApi(core: ApiCore) {
      * silent for the right cause rather than just rendering nothing.
      */
     getCrossover: async (opts?: { signal?: AbortSignal }) => {
-      return core.request<ApiResponse<{ crossover: CrossoverVerdict | null; currency: string }>>(
+      return core.request<ApiResponse<{ crossover: CrossoverVerdict | null; currency?: string }>>(
         '/api/billing/crossover',
         { signal: opts?.signal },
       );
@@ -172,7 +175,7 @@ export function billingApi(core: ApiCore) {
      */
     getPlanPreview: async (tier: string, interval?: BillingInterval, opts?: { signal?: AbortSignal }) => {
       return core.request<ApiResponse<{ preview: PlanChangePreview | null }>>(
-        `/api/billing/plan-preview?tier=${encodeURIComponent(tier)}${interval ? `&interval=${encodeURIComponent(interval)}` : ''}`,
+        `/api/billing/plan-preview${buildQuery({ tier, interval })}`,
         { signal: opts?.signal },
       );
     },
@@ -237,12 +240,7 @@ export function billingApi(core: ApiCore) {
 
     /** What the agent has been doing, one filtered page (`GET /billing/admin/offers`). */
     listAdminOffers: async (params?: AdminOfferFilter, opts?: { signal?: AbortSignal }) => {
-      const qs = new URLSearchParams();
-      for (const [k, v] of Object.entries(params ?? {})) {
-        if (v !== undefined && v !== '') qs.set(k, String(v));
-      }
-      const suffix = qs.toString() ? `?${qs.toString()}` : '';
-      return core.request<ApiResponse<AdminOfferPage>>(`/api/billing/admin/offers${suffix}`, { signal: opts?.signal });
+      return core.request<ApiResponse<AdminOfferPage>>(`/api/billing/admin/offers${buildQuery({ ...params })}`, { signal: opts?.signal });
     },
 
     /** The fleet-wide counts and the lift (`GET /billing/admin/offers/summary`), read once per visit. */
@@ -345,7 +343,7 @@ export function billingApi(core: ApiCore) {
 
     /** Bind a resolved AWS Marketplace registration to the current org (authenticated). */
     claimMarketplaceRegistration: async (registrationRef: string) => {
-      return core.request<ApiResponse<{ subscription: Subscription }>>('/api/billing/marketplace/claim', {
+      return core.request<ApiResponse<{ subscription: Pick<Subscription, 'id' | 'orgId' | 'planId' | 'planName' | 'status'> }>>('/api/billing/marketplace/claim', {
         method: 'POST',
         body: JSON.stringify({ registrationRef }),
       });
@@ -362,7 +360,7 @@ export function billingApi(core: ApiCore) {
     /** Cancel subscription at end of current period. Step-up gated: confirm in
      *  a `StepUpModal` first and forward its token. */
     cancelSubscription: async (id: string, stepUpToken?: string) => {
-      return core.request<ApiResponse<{ subscription: Subscription; message: string }>>(`/api/billing/subscriptions/${encodeURIComponent(id)}/cancel`, {
+      return core.request<ApiResponse<{ subscription: SubscriptionRenewal; message: string }>>(`/api/billing/subscriptions/${encodeURIComponent(id)}/cancel`, {
         method: 'POST',
         headers: core.stepUpHeader(stepUpToken),
       });
@@ -370,7 +368,7 @@ export function billingApi(core: ApiCore) {
 
     /** Reactivate a canceled subscription. */
     reactivateSubscription: async (id: string) => {
-      return core.request<ApiResponse<{ subscription: Subscription; message: string }>>(`/api/billing/subscriptions/${encodeURIComponent(id)}/reactivate`, {
+      return core.request<ApiResponse<{ subscription: SubscriptionRenewal; message: string }>>(`/api/billing/subscriptions/${encodeURIComponent(id)}/reactivate`, {
         method: 'POST',
       });
     },

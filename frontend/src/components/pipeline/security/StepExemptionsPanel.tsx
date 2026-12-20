@@ -41,6 +41,7 @@ import {
 } from '@/components/step-exemptions/StepExemptionReview';
 import { useFetch } from '@/hooks/useFetch';
 import { useMutation } from '@/hooks/useMutation';
+import { useIsDirty } from '@/hooks/useIsDirty';
 import { StepExemptionBadge, type PipelineStepExemptionsRead } from './step-exemption-read';
 import api from '@/lib/api';
 import { isFailOnlyCategory } from '@pipeline-builder/api-core/plugin-catalog';
@@ -116,6 +117,7 @@ function RequestStepExemptionModal({ pipelineId, steps, onClose, onRequested }: 
   const freeText = steps.filter((s) => s.stepKey !== 'synth' && !!s.plugin).length === 0;
   const options = useStepOptions(steps);
   const [form, setForm] = useState({ stepKey: '', reason: '', days: '7' });
+  const dirty = useIsDirty(form);
   const send = useMutation({
     fn: async (body: { stepKey: string; reason: string; days: number }) => {
       const res = await api.requestPipelineStepExemption(pipelineId, body);
@@ -140,11 +142,13 @@ function RequestStepExemptionModal({ pipelineId, steps, onClose, onRequested }: 
   return (
     <Modal
       title="Request a scan-step exemption"
-      onClose={() => { if (!pending) onClose(); }}
+      onClose={onClose}
+      dirty={dirty}
+      busy={pending}
       maxWidth="max-w-lg"
-      footer={(
+      footer={(requestClose) => (
         <ModalFooter
-          onCancel={onClose}
+          onCancel={requestClose}
           onConfirm={() => { void submit(); }}
           confirmLabel="Request exemption"
           loading={pending}

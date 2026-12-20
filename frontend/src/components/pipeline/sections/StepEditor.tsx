@@ -16,7 +16,7 @@ import { isFailOnlyCategory } from '@pipeline-builder/api-core/plugin-catalog';
 import { useStepPluginCategory } from '@/hooks/useStepPluginCategory';
 
 /** Props for {@link StepEditor}. */
-export interface StepEditorProps {
+interface StepEditorProps {
   /** Current step configuration state. */
   step: FormStep;
   /** Callback with the updated step whenever any field changes. */

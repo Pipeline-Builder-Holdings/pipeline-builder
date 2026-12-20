@@ -2,7 +2,7 @@
 
 import { RULE_TARGET_IDS, RULE_TARGET_LABELS, RULE_SCOPE_IDS, RULE_SCOPE_META, RULE_SEVERITY_IDS, SEVERITY_CONFIG } from '@/lib/compliance-styles';
 import { useState, useId } from 'react';
-import { ArrowLeft, Plus, Trash2, FlaskConical, CheckCircle, AlertTriangle, XCircle, BarChart3, Loader2 } from 'lucide-react';
+import { ArrowLeft, Plus, Trash2, FlaskConical, BarChart3, Loader2 } from 'lucide-react';
 import api from '@/lib/api';
 import { expectedUpdatedAtOf, isConcurrencyConflict } from '@/lib/api/concurrency';
 import { Checkbox } from '@/components/ui/Checkbox';
@@ -16,6 +16,7 @@ import { useAuthGuard } from '@/hooks/useAuthGuard';
 import { isSystemOrgActive } from '@/lib/ecosystem-access';
 import { useRowIds } from '@/hooks/useRowIds';
 import { useMutation } from '@/hooks/useMutation';
+import { CheckResult } from './CheckResult';
 import { RuleImpactPanel, type RuleImpact } from './RuleImpactPanel';
 import type { ComplianceRule, ComplianceRuleCreate, ComplianceRuleUpdate, RuleCondition, RuleTarget, RuleSeverity, RuleOperator, RuleConditionMode, RuleScope, ComplianceCheckResult } from '@/types/compliance';
 import { formatError } from '@/lib/constants';
@@ -137,7 +138,7 @@ function FieldHint({ id, target, field }: { id: string; target: RuleTarget; fiel
 }
 
 function parseValue(str: string): unknown {
-  if (!str) return undefined;
+  if (!str.trim()) return undefined;
   try { return JSON.parse(str); } catch { return str; }
 }
 
@@ -182,7 +183,7 @@ export default function RuleEditor({ rule, onSave, onCancel }: RuleEditorProps) 
       const tags = form.tags ? form.tags.split(',').map(t => t.trim()).filter(Boolean) : [];
       const conditions: RuleCondition[] | undefined = form.useConditions && form.conditions.length > 0
         ? form.conditions.map(c => ({
-          field: c.field, operator: c.operator,
+          field: c.field.trim(), operator: c.operator,
           ...(NO_VALUE_OPS.has(c.operator) ? {} : { value: parseValue(c.value) }),
           ...(c.dependsOnRule ? { dependsOnRule: c.dependsOnRule } : {}),
         }))
@@ -215,9 +216,10 @@ export default function RuleEditor({ rule, onSave, onCancel }: RuleEditorProps) 
           // in force and the single field never evaluated.
           conditions: form.useConditions ? conditions : [],
           ...(!form.useConditions ? {
-            field: form.field || undefined,
+            field: form.field.trim() || undefined,
             operator: form.operator,
-            value: parseValue(form.value),
+            // `null` clears: a left-out value keeps the stored one in force.
+            value: (NO_VALUE_OPS.has(form.operator) ? undefined : parseValue(form.value)) ?? null,
           } : {}),
           // The version this edit was based on: a concurrent edit is a 412, not an overwrite.
           expectedUpdatedAt: expectedUpdatedAtOf(baseRule),
@@ -241,9 +243,9 @@ export default function RuleEditor({ rule, onSave, onCancel }: RuleEditorProps) 
           conditionMode: form.useConditions ? form.conditionMode : undefined,
           conditions,
           ...(!form.useConditions ? {
-            field: form.field || undefined,
+            field: form.field.trim() || undefined,
             operator: form.operator,
-            value: parseValue(form.value),
+            value: NO_VALUE_OPS.has(form.operator) ? undefined : parseValue(form.value),
           } : {}),
         };
         const res = await api.createComplianceRule(data);
@@ -271,6 +273,7 @@ export default function RuleEditor({ rule, onSave, onCancel }: RuleEditorProps) 
       if (!res.success || !res.data?.rule) throw new Error(res.message || 'Failed to reload rule');
       setBaseRule(res.data.rule);
       setForm(ruleToForm(res.data.rule));
+      setImpactResult(null); // counted against the version this reload replaces
       setConflict(false);
       setError(null);
     } catch (err) {
@@ -307,7 +310,22 @@ export default function RuleEditor({ rule, onSave, onCancel }: RuleEditorProps) 
     await save.run();
   };
 
-  const handleDryRun = async () => {
+  const dryRun = useMutation({
+    fn: async (target: RuleTarget, attrs: Record<string, unknown>) => {
+      const res = target === 'pipeline'
+        ? await api.dryRunPipelineComplianceAttributes(attrs)
+        : await api.dryRunPluginCompliance(attrs);
+      if (!res.success || !res.data) throw new Error(res.message || 'Dry-run failed');
+      return res.data;
+    },
+    // A result belongs to the sample (and target) it was run on.
+    scopeKey: `${form.target}\u0000${dryRunAttrs}`,
+    errorFallback: 'Dry-run failed',
+    onSuccess: (result) => setDryRunResult(result),
+    onError: (_err, message) => setError(message),
+  });
+
+  const handleDryRun = () => {
     setDryRunResult(null);
     setError(null);
     // Parse the JSON separately so a genuine request/server failure isn't
@@ -319,15 +337,7 @@ export default function RuleEditor({ rule, onSave, onCancel }: RuleEditorProps) 
       setError('Invalid JSON for dry-run attributes');
       return;
     }
-    try {
-      const res = form.target === 'pipeline'
-        ? await api.dryRunPipelineComplianceAttributes(attrs)
-        : await api.dryRunPluginCompliance(attrs);
-      if (res.success && res.data) setDryRunResult(res.data);
-      else setError(res.message || 'Dry-run failed');
-    } catch (err) {
-      setError(formatError(err, 'Dry-run failed'));
-    }
+    void dryRun.run(form.target, attrs);
   };
 
   // Preview how many of the org's existing entities would fail this rule right
@@ -375,7 +385,7 @@ export default function RuleEditor({ rule, onSave, onCancel }: RuleEditorProps) 
           </div>
           <div>
             <label htmlFor="rule-target" className="block text-xs font-medium text-fg-muted mb-1">Target *</label>
-            <Select id="rule-target" value={form.target} onChange={e => set('target', e.target.value as RuleTarget)} disabled={isEdit}>
+            <Select id="rule-target" value={form.target} onChange={e => { set('target', e.target.value as RuleTarget); setDryRunResult(null); }} disabled={isEdit}>
               {RULE_TARGET_IDS.map((t) => <option key={t} value={t}>{RULE_TARGET_LABELS[t]}</option>)}
             </Select>
           </div>
@@ -441,11 +451,11 @@ export default function RuleEditor({ rule, onSave, onCancel }: RuleEditorProps) 
           <div role="radiogroup" aria-labelledby={`${uid}-rule-mode`} className="flex items-center gap-4 mb-3">
             <span className="text-sm font-medium text-fg-muted" id={`${uid}-rule-mode`}>Rule Mode:</span>
             <label className="flex items-center gap-1.5 text-sm">
-              <input type="radio" checked={!form.useConditions} onChange={() => set('useConditions', false)} className="text-brand" />
+              <input type="radio" name={`${uid}-rule-mode`} checked={!form.useConditions} onChange={() => set('useConditions', false)} className="text-brand" />
               Single Field
             </label>
             <label className="flex items-center gap-1.5 text-sm">
-              <input type="radio" checked={form.useConditions} onChange={() => set('useConditions', true)} className="text-brand" />
+              <input type="radio" name={`${uid}-rule-mode`} checked={form.useConditions} onChange={() => set('useConditions', true)} className="text-brand" />
               Multi-Condition
             </label>
           </div>
@@ -541,46 +551,17 @@ export default function RuleEditor({ rule, onSave, onCancel }: RuleEditorProps) 
           <div className="flex gap-2">
             <Textarea
               value={dryRunAttrs}
-              onChange={e => setDryRunAttrs(e.target.value)}
+              onChange={e => { setDryRunAttrs(e.target.value); setDryRunResult(null); }}
+              aria-label="Sample attributes (JSON)"
               className="flex-1 font-mono"
               rows={2}
               placeholder='{"name": "my-plugin", "computeType": "LAMBDA"}'
             />
-            <Button variant="indigo" size="sm" onClick={handleDryRun} className="self-end">
+            <Button variant="indigo" size="sm" onClick={handleDryRun} disabled={dryRun.pending} className="self-end">
               Test
             </Button>
           </div>
-          {dryRunResult && (
-            <div className="mt-2 p-3 rounded-lg bg-surface-muted text-sm">
-              <div className="flex items-center gap-4 mb-2">
-                <span className="flex items-center gap-1">
-                  {dryRunResult.passed ? <CheckCircle className="h-4 w-4 text-success" /> : <XCircle className="h-4 w-4 text-danger" />}
-                  {dryRunResult.passed ? 'Passed' : 'Failed'}
-                </span>
-                <span className="text-xs text-fg-muted">{dryRunResult.rulesEvaluated} rules evaluated</span>
-              </div>
-              {dryRunResult.violations.length > 0 && (
-                <div className="space-y-1">
-                  {dryRunResult.violations.map((v, i) => (
-                    <div key={i} className="flex items-center gap-2 text-xs">
-                      <XCircle className="h-3 w-3 text-danger shrink-0" />
-                      <span className="text-danger">{v.ruleName}: {v.message}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-              {dryRunResult.warnings.length > 0 && (
-                <div className="space-y-1 mt-1">
-                  {dryRunResult.warnings.map((w, i) => (
-                    <div key={i} className="flex items-center gap-2 text-xs">
-                      <AlertTriangle className="h-3 w-3 text-warning shrink-0" />
-                      <span className="text-warning">{w.ruleName}: {w.message}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
+          {dryRunResult && <CheckResult result={dryRunResult} passed="Passed" failed="Failed" className="mt-2" />}
         </div>
 
         {/* Impact preview — how many existing org entities the (saved) rule would fail */}

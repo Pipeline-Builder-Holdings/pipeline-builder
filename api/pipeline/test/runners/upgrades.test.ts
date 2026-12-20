@@ -16,10 +16,11 @@ import {
   DEPLOY_JOB_PROTOCOL_VERSION, RUNNER_UPGRADE_DEADLINE_MS, RUNNER_UPGRADE_POLL_MS, RUNNER_UPGRADES_PER_HOUR, upgradeProjectName,
 } from '@pipeline-builder/api-core/pipeline-runners';
 import { planUndeploy } from '../../src/helpers/undeploy-on-purge.js';
+import { upgradeDto } from '../../src/runners/admin.js';
 import { deployTargets, startDeploy } from '../../src/runners/deploy-routing.js';
 import { runSweep } from '../../src/runners/lifecycle.js';
 import { RunnerRouteError } from '../../src/runners/routing.js';
-import { listRunnerFleet, pollRunnerUpgrades, queuedUpgradeDto, readRunnerUpgrade, requestRunnerUpgrade, upgradeDto } from '../../src/runners/upgrades.js';
+import { listRunnerFleet, pollRunnerUpgrades, queuedUpgradeDto, readRunnerUpgrade, requestRunnerUpgrade } from '../../src/runners/upgrades.js';
 import { claimsOf, ORG, PARENT, PIPE, reply, runnerRow, testDeps, type TestDeps } from '../helpers/runner-fakes.js';
 
 const HOUR = 3_600_000;

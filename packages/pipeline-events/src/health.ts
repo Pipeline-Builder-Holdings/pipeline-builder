@@ -4,7 +4,7 @@
 import { correlationHeaders } from '@pipeline-builder/pipeline-core/runtime';
 import { getAuthToken } from './auth.js';
 import { loadEventsConfig } from './config.js';
-import { arnRef, BoundedMap, CACHE_MAX_ENTRIES, dnsSuffixForPartition, fetchWithTimeout, loadSdk, log } from './util.js';
+import { arnRef, BoundedMap, CACHE_MAX_ENTRIES, dnsSuffixForPartition, fetchWithTimeout, loadSdk, log, regionalSdk, type SdkClient } from './util.js';
 
 // Delivery health + self-healing DLQ redrive.
 // After a batch REACHED the ingest — delivered, or refused outright — we (throttled, best-effort):
@@ -23,15 +23,14 @@ import { arnRef, BoundedMap, CACHE_MAX_ENTRIES, dnsSuffixForPartition, fetchWith
 //   sqs:GetQueueAttributes, sqs:ListMessageMoveTasks, sqs:StartMessageMoveTask (on the DLQ)
 //   cloudwatch:GetMetricStatistics (resource "*") — the DLQ's oldest-message age
 
-interface SqsClientLike { send(command: unknown): Promise<unknown> }
 interface SqsModule {
-  SQSClient: new (config: { region: string }) => SqsClientLike;
+  SQSClient: new (config: { region: string }) => SdkClient;
   GetQueueAttributesCommand: new (input: { QueueUrl: string; AttributeNames: string[] }) => unknown;
   ListMessageMoveTasksCommand: new (input: { SourceArn: string }) => unknown;
   StartMessageMoveTaskCommand: new (input: { SourceArn: string; DestinationArn?: string }) => unknown;
 }
 interface CloudWatchModule {
-  CloudWatchClient: new (config: { region: string }) => SqsClientLike;
+  CloudWatchClient: new (config: { region: string }) => SdkClient;
   GetMetricStatisticsCommand: new (input: {
     Namespace: string;
     MetricName: string;
@@ -42,30 +41,8 @@ interface CloudWatchModule {
     Statistics: string[];
   }) => unknown;
 }
-let sqsMod: SqsModule | undefined;
-let cwMod: CloudWatchModule | undefined;
-let cwClientsByRegion: Map<string, SqsClientLike> | undefined;
-async function cwClient(region: string): Promise<SqsClientLike> {
-  if (!cwMod) cwMod = await loadSdk<CloudWatchModule>('@aws-sdk/client-cloudwatch');
-  if (!cwClientsByRegion) cwClientsByRegion = new Map();
-  let client = cwClientsByRegion.get(region);
-  if (!client) {
-    client = new cwMod.CloudWatchClient({ region });
-    cwClientsByRegion.set(region, client);
-  }
-  return client;
-}
-let sqsClientsByRegion: Map<string, SqsClientLike> | undefined;
-async function sqsClient(region: string): Promise<SqsClientLike> {
-  if (!sqsMod) sqsMod = await loadSdk<SqsModule>('@aws-sdk/client-sqs');
-  if (!sqsClientsByRegion) sqsClientsByRegion = new Map();
-  let client = sqsClientsByRegion.get(region);
-  if (!client) {
-    client = new sqsMod.SQSClient({ region });
-    sqsClientsByRegion.set(region, client);
-  }
-  return client;
-}
+const cloudWatch = regionalSdk<CloudWatchModule>('@aws-sdk/client-cloudwatch', (mod, region) => new mod.CloudWatchClient({ region }));
+const sqs = regionalSdk<SqsModule>('@aws-sdk/client-sqs', (mod, region) => new mod.SQSClient({ region }));
 
 // Delivery-health counters are attributed PER RESOLVED ORG, keyed by the
 // pipeline's OrgId tag ('' bucket = pipeline with no OrgId tag). The forwarder is
@@ -108,9 +85,8 @@ function deriveQueues(mainQueueArn: string | undefined): { region: string; mainA
  *  queue attribute (asking for it makes SQS reject the whole call with
  *  InvalidAttributeName, which left depth stuck at 0 and the redrive never ran). */
 async function dlqDepth(region: string, dlqUrl: string): Promise<number> {
-  if (!sqsMod) sqsMod = await loadSdk<SqsModule>('@aws-sdk/client-sqs');
-  const client = await sqsClient(region);
-  const out = await client.send(new sqsMod.GetQueueAttributesCommand({
+  const { client, mod } = await sqs(region);
+  const out = await client.send(new mod.GetQueueAttributesCommand({
     QueueUrl: dlqUrl,
     AttributeNames: ['ApproximateNumberOfMessages'],
   })) as { Attributes?: { ApproximateNumberOfMessages?: string } };
@@ -123,10 +99,9 @@ async function dlqDepth(region: string, dlqUrl: string): Promise<number> {
  *  15 minutes). `undefined` when there is no datapoint yet (SQS publishes with a
  *  short delay) — the caller treats an unknown age as "don't redrive". */
 async function dlqOldestAgeSec(region: string, dlqName: string): Promise<number | undefined> {
-  if (!cwMod) cwMod = await loadSdk<CloudWatchModule>('@aws-sdk/client-cloudwatch');
-  const client = await cwClient(region);
+  const { client, mod } = await cloudWatch(region);
   const end = new Date();
-  const out = await client.send(new cwMod.GetMetricStatisticsCommand({
+  const out = await client.send(new mod.GetMetricStatisticsCommand({
     Namespace: 'AWS/SQS',
     MetricName: 'ApproximateAgeOfOldestMessage',
     Dimensions: [{ Name: 'QueueName', Value: dlqName }],
@@ -142,18 +117,16 @@ async function dlqOldestAgeSec(region: string, dlqName: string): Promise<number 
 }
 
 async function hasActiveMoveTask(region: string, dlqArn: string): Promise<boolean> {
-  if (!sqsMod) sqsMod = await loadSdk<SqsModule>('@aws-sdk/client-sqs');
-  const client = await sqsClient(region);
-  const out = await client.send(new sqsMod.ListMessageMoveTasksCommand({ SourceArn: dlqArn })) as {
+  const { client, mod } = await sqs(region);
+  const out = await client.send(new mod.ListMessageMoveTasksCommand({ SourceArn: dlqArn })) as {
     Results?: Array<{ Status?: string }>;
   };
   return (out.Results ?? []).some(t => t.Status === 'RUNNING');
 }
 
 async function startMoveTask(region: string, dlqArn: string, mainArn: string): Promise<void> {
-  if (!sqsMod) sqsMod = await loadSdk<SqsModule>('@aws-sdk/client-sqs');
-  const client = await sqsClient(region);
-  await client.send(new sqsMod.StartMessageMoveTaskCommand({ SourceArn: dlqArn, DestinationArn: mainArn }));
+  const { client, mod } = await sqs(region);
+  await client.send(new mod.StartMessageMoveTaskCommand({ SourceArn: dlqArn, DestinationArn: mainArn }));
 }
 
 /** POST one org's ingest-health signal. Returns true only on a confirmed 2xx so the
@@ -239,7 +212,7 @@ export async function reportHealthAndRedrive(baseUrl: string, mainQueueArn: stri
       // past the ceiling — that message keeps failing and would loop DLQ→main→DLQ.
       // An UNKNOWN age (no metric datapoint yet, or the read failed) also skips:
       // the guard must fail safe. The next tick retries, since lastRedriveAt is
-      // only set when a move task actually starts.
+      // only set when a move task is actually attempted.
       let oldestAgeSec: number | undefined;
       try {
         oldestAgeSec = await dlqOldestAgeSec(q.region, q.dlqName);
@@ -293,11 +266,11 @@ export function recordRefused(events: ReadonlyArray<{ orgId: string | null }>): 
 // -- The account connector's last-event stamp ----------------------------------
 
 interface SsmModule {
-  SSMClient: new (cfg: Record<string, unknown>) => { send: (cmd: unknown) => Promise<unknown> };
+  SSMClient: new (cfg: Record<string, unknown>) => SdkClient;
   PutParameterCommand: new (input: { Name: string; Value: string; Type: string; Overwrite: boolean }) => unknown;
 }
 let ssmMod: SsmModule | undefined;
-let ssm: { send: (cmd: unknown) => Promise<unknown> } | undefined;
+let ssm: SdkClient | undefined;
 let lastStampAt = 0;
 /**
  * Stamp `LAST_EVENT_PARAMETER` (the account connector stack's SSM parameter)

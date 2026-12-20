@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The BullMQ job states the build queues care about, named once.
+ * The BullMQ job states and job kinds the build queues care about, named once.
  *
  * `prioritized` is the one that keeps getting left out: a job added with a
  * `priority` (every remediation job) waits in BullMQ's prioritized set, NOT in
@@ -11,7 +11,8 @@
  * reconciliation.
  */
 
-import type { JobType } from 'bullmq';
+import { PLUGIN_REMEDIATION_JOB_NAME } from '@pipeline-builder/api-core';
+import type { Job, JobType } from 'bullmq';
 
 /** Queued and not yet running. */
 export const QUEUED_JOB_STATES = ['waiting', 'prioritized', 'delayed', 'waiting-children'] as const satisfies readonly JobType[];
@@ -24,6 +25,19 @@ export const LIVE_JOB_STATES = [...QUEUED_JOB_STATES, ...RUNNING_JOB_STATES] as 
 
 /** Every state the queue-depth gauge reports (bounded label values). */
 export const GAUGE_JOB_STATES = ['waiting', 'prioritized', 'active', 'completed', 'failed', 'delayed'] as const satisfies readonly JobType[];
+
+/** The DLQ's state sets, each its own BullMQ set (nothing there is prioritized). */
+export const DLQ_JOB_STATES = ['waiting', 'delayed', 'active', 'completed', 'failed'] as const satisfies readonly JobType[];
+
+/**
+ * Whether a build-queue job is a nightly CVE remediation rather than a build.
+ * A remediation holds no `plugins` quota slot by design (its fix versions are
+ * stored with `quota_reset_at` NULL, so they are never counted and never
+ * refunded) and no build context, and its data has no `pluginRecord`.
+ */
+export function isRemediationJob(job: Pick<Job<unknown>, 'name' | 'data'>): boolean {
+  return job.name === PLUGIN_REMEDIATION_JOB_NAME || (job.data as { kind?: unknown } | undefined)?.kind === 'plugin-remediation';
+}
 
 /**
  * The tier-queue job id a DLQ record hands its build back under. Fixed per

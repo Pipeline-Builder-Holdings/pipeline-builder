@@ -30,3 +30,21 @@ describe('RepositoryList namespace header', () => {
     expect(screen.queryByRole('button', { name: 'system/app' })).not.toBeInTheDocument();
   });
 });
+
+describe('RepositoryList delete', () => {
+  it('is offered on an org repository, never on an append-only public/ one', () => {
+    const mixed = [
+      { namespace: 'org-a', repos: [{ name: 'org-a/app' }] },
+      { namespace: 'public', repos: [{ name: 'public/acme/lint' }] },
+    ] as unknown as RegistryRepoGroup[];
+    render(
+      <RepositoryList
+        groups={mixed} selectedRepo={null} loading={false} error={null} hasMore={false}
+        filter="" onFilterChange={jest.fn<AnyFn>()} onSelect={jest.fn<AnyFn>()} onLoadMore={jest.fn<AnyFn>()}
+        onRefresh={jest.fn<AnyFn>()} onDelete={jest.fn<AnyFn>()} canPurge
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Delete repository org-a/app' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Delete repository public/acme/lint' })).toBeNull();
+  });
+});

@@ -108,6 +108,13 @@ describe('resolveNetwork', () => {
       expect(resolved.subnetSelection.availabilityZones).toEqual(['us-east-1a', 'us-east-1b']);
     });
 
+    it('refuses an unknown subnetType instead of picking private subnets for it', () => {
+      expect(() => resolveNetwork(stack, id, {
+        type: 'vpcId',
+        options: { vpcId: 'vpc-12345', subnetType: 'public' as never },
+      })).toThrow(/subnet type "public".*PRIVATE_WITH_EGRESS/);
+    });
+
     it('selects by subnetGroupName alone, without the default subnetType CDK refuses alongside it', () => {
       const network: NetworkConfig = {
         type: 'vpcId',

@@ -22,6 +22,7 @@
 import { z } from 'zod';
 import { CASCADE_LEG_AUTH, CascadeOrgParams, OrgPurgeResponse } from './cascade.js';
 import { defineInternalEndpoint } from './define.js';
+import { postureCount, stringList } from './fields.js';
 
 /**
  * The entity-event body. Producers send their whole `EntityEvent` (its
@@ -45,12 +46,6 @@ const EntitlementOrgParams = z.object({
 
 const BILLING_ENTITLEMENT_AUTH = "billing's own service token (no user token, however privileged). "
   + 'The org is the PATH param — the account root billing resolved — not the token org.';
-
-/** A non-negative finite count; anything else reads as 0 (the panel renders it). */
-const postureCount = z.unknown().optional().transform((v): number => {
-  const n = typeof v === 'number' ? v : Number(v ?? 0);
-  return Number.isFinite(n) && n >= 0 ? n : 0;
-});
 
 /** The latest completed scan, or null when there is none (or `at` is not a string). */
 const postureLastScan = z.unknown().optional().transform((v) => {
@@ -171,9 +166,7 @@ export const COMPLIANCE_INTERNAL = {
     response: z.object({
       activeRules: postureCount,
       activeExemptions: postureCount,
-      frameworks: z.unknown().optional().transform((v): string[] => (
-        Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
-      )),
+      frameworks: stringList,
       lastScan: postureLastScan,
     }),
   }),

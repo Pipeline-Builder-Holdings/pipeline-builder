@@ -1,11 +1,10 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { sendSuccess } from '@pipeline-builder/api-core';
+import { sendSuccess, effectiveRetentionDays, maxRangeDaysFor, retentionOrgIdFor } from '@pipeline-builder/api-core';
 import { withRoute } from '@pipeline-builder/api-server';
 import { reportingService } from '@pipeline-builder/pipeline-data';
 import { Router } from 'express';
-import { effectiveRetentionDays, maxRangeDaysFor, retentionOrgIdFor } from '../helpers/retention-cap.js';
 
 /**
  * The org's EFFECTIVE report retention, read-only. Mounted under

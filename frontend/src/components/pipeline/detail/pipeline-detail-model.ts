@@ -26,14 +26,16 @@ export interface PipelineExecution {
   failure?: ExecutionFailure | null;
 }
 
-/** Map a rolled-up execution status to a Badge color. */
-export function statusColor(status: string): BadgeColor {
-  if (status === 'succeeded') return 'green';
-  if (status === 'failed') return 'red';
-  if (status === 'in-progress') return 'yellow';
-  return 'gray'; // canceled / unknown
-}
+const STATUS_COLORS: ReadonlyMap<string, BadgeColor> = new Map([
+  ['succeeded', 'green'],
+  ['failed', 'red'],
+  ['in-progress', 'yellow'],
+]);
 
+/** Map a rolled-up execution status to a Badge color (gray: canceled, or one this build does not know). */
+export function statusColor(status: string): BadgeColor {
+  return STATUS_COLORS.get(status) ?? 'gray';
+}
 
 /** The plugin refs a failure names (`plugins` may be strings or `{ plugin, version }` objects). */
 export function failurePlugins(f: ExecutionFailure): string[] {

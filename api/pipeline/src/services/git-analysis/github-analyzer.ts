@@ -38,13 +38,14 @@ export interface GitHubReader {
   contents(path: string, ref: string, opts?: { file?: boolean }): Promise<GitHubResponse>;
 }
 
+/** GitHub's request headers, with `token` as a Bearer header when given. */
+function githubHeaders(token?: string): Record<string, string> {
+  return { 'Accept': 'application/vnd.github+json', 'User-Agent': 'pipeline-builder', ...(token ? { Authorization: `Bearer ${token}` } : {}) };
+}
+
 /** The reads through the SSRF-safe `fetchWithTimeout`, with `token` as a Bearer header when given. */
 function directGitHubReader(parsed: ParsedGitUrl, token?: string): GitHubReader {
-  const headers: Record<string, string> = {
-    'Accept': 'application/vnd.github+json',
-    'User-Agent': 'pipeline-builder',
-  };
-  if (token) headers.Authorization = `Bearer ${token}`;
+  const headers = githubHeaders(token);
   // Encode each path segment — an SSH URL like `git@github.com:../../x/y` parses
   // to owner/repo segments containing `..`/`/`; without encoding they would
   // path-traverse within api.github.com to an arbitrary endpoint.
@@ -79,8 +80,7 @@ const MOVED_REPO_LOCATION = /^https:\/\/api\.github\.com\/repositories\/(\d{1,20
 async function currentGitHubRepoUrl(location: string | undefined, token?: string): Promise<string | undefined> {
   const id = location ? MOVED_REPO_LOCATION.exec(location)?.[1] : undefined;
   if (!id) return undefined;
-  const headers: Record<string, string> = { 'Accept': 'application/vnd.github+json', 'User-Agent': 'pipeline-builder' };
-  if (token) headers.Authorization = `Bearer ${token}`;
+  const headers = githubHeaders(token);
   try {
     const res = await fetchWithTimeout(`${GITHUB_API_BASE_URL}/repositories/${id}`, { headers });
     if (!res.ok) return undefined;

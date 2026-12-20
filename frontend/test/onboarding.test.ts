@@ -1,6 +1,8 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, it, expect } from '@jest/globals';
 import { usableRunnerCount } from '../src/lib/pipeline-runners';
 import {
@@ -170,5 +172,14 @@ describe('usableRunnerCount (the dashboard\'s "Install a runner" signal)', () =>
   it('unknown while runners are unavailable (paused): the server lists none then', () => {
     expect(usableRunnerCount({ available: false, own: [], inherited: [] })).toBeNull();
     expect(usableRunnerCount(null)).toBeNull();
+  });
+});
+
+describe('the plugin count', () => {
+  it('is the number of plugins the repository ships', () => {
+    const root = join(__dirname, '..', '..', 'deploy', 'plugins');
+    const dirs = (path: string) => readdirSync(path, { withFileTypes: true }).filter((d) => d.isDirectory() && !d.name.startsWith('_')).map((d) => join(path, d.name));
+    const shipped = dirs(root).flatMap(dirs).filter((dir) => existsSync(join(dir, 'plugin-spec.yaml'))).length;
+    expect(readFileSync(join(__dirname, '..', 'src', 'lib', 'onboarding.ts'), 'utf8')).toContain(`'${shipped} pre-built plugins for`);
   });
 });

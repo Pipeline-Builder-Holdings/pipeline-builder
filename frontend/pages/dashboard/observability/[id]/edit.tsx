@@ -18,6 +18,7 @@ import { IconButton } from '@/components/ui/IconButton';
 import { LinkButton } from '@/components/ui/LinkButton';
 import { Input } from '@/components/ui/Input';
 import { AddPanelModal } from '@/components/observability/AddPanelModal';
+import { PANEL_SPANS } from '@/components/observability/Panel';
 import { useDashboardDraft } from '@/hooks/internal/useDashboardDraft';
 import { Select } from '@/components/ui/Select';
 import { Textarea } from '@/components/ui/Textarea';
@@ -374,7 +375,7 @@ export default function DashboardEditPage() {
                     aria-label={`Panel ${i + 1} column span`}
                     className="px-2 py-1 text-xs border border-default rounded bg-surface"
                   >
-                    {[3, 4, 6, 8, 9, 12].map(s => <option key={s} value={s}>span {s}</option>)}
+                    {PANEL_SPANS.map((s) => <option key={s} value={s}>span {s}</option>)}
                   </Select>
                   <IconButton
                     onClick={() => removePanel(i)}

@@ -19,7 +19,7 @@ export const MessagePrioritySchema = z.enum(MESSAGE_PRIORITIES);
 /**
  * Sender filter, relative to the viewer (see `MESSAGE_SENT_BY`).
  */
-export const MessageSentBySchema = z.enum(MESSAGE_SENT_BY);
+const MessageSentBySchema = z.enum(MESSAGE_SENT_BY);
 
 /**
  * Channel/inbox-bucket schema. Open-ended string up to 50 chars so we
@@ -27,7 +27,7 @@ export const MessageSentBySchema = z.enum(MESSAGE_SENT_BY);
  * migration. Constrained to a-z/0-9/dash/underscore for URL safety and
  * to keep filter conditions trivially indexable.
  */
-export const MessageChannelSchema = z.string().min(1).max(50).regex(/^[a-z0-9_-]+$/);
+const MessageChannelSchema = z.string().min(1).max(50).regex(/^[a-z0-9_-]+$/);
 
 /**
  * Narrowing by a SPECIFIC party, shared by the list query and the bulk hide:
@@ -85,7 +85,7 @@ export const MESSAGE_SUBJECT_MAX = 500;
 export const MESSAGE_CONTENT_MAX = 32768;
 
 /** Max attachments linkable to a single message/reply. */
-export const MESSAGE_MAX_ATTACHMENTS = 5;
+const MESSAGE_MAX_ATTACHMENTS = 5;
 
 /**
  * Max attachment size (MiB) — env-overridable. The upload route enforces this
@@ -130,7 +130,7 @@ export const MESSAGE_ATTACHMENT_ALLOWED_MIME: ReadonlySet<string> = new Set([
  * (image/svg+xml, text/html, …) is never rescued by a spoofed extension. Still
  * excludes .html/.svg/.js/.exe/… (never listed here).
  */
-export const MESSAGE_ATTACHMENT_ALLOWED_EXT: ReadonlySet<string> = new Set([
+const MESSAGE_ATTACHMENT_ALLOWED_EXT: ReadonlySet<string> = new Set([
   '.png', '.jpg', '.jpeg', '.gif', '.webp',
   '.pdf', '.txt', '.csv', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx',
   '.zip', '.gz', '.tgz', '.tar', '.json', '.yaml', '.yml',

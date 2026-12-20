@@ -10,6 +10,20 @@ export type ServiceAccountAction =
   | { kind: 'roles'; accountId: string; accountName: string; roleIds: string[]; roleNames: string[] }
   | { kind: 'delete'; accountId: string; name: string; keyCount: number };
 
+type ActionKind = ServiceAccountAction['kind'];
+
+/** What each action says once it is done, and when the API refuses it without a reason. */
+export const ACTION_OUTCOME: {
+  [K in ActionKind]: { done: (action: Extract<ServiceAccountAction, { kind: K }>) => string; failed: string }
+} = {
+  create: { done: () => 'Service account created', failed: 'Failed to create service account' },
+  details: { done: () => 'Service account updated', failed: 'Failed to update service account' },
+  key: { done: (a) => `Key created for ${a.accountName}`, failed: 'Failed to create key' },
+  toggle: { done: (a) => (a.disabled ? 'Service account disabled' : 'Service account enabled'), failed: 'Failed to update service account' },
+  roles: { done: () => 'Roles updated', failed: 'Failed to update roles' },
+  delete: { done: (a) => `${a.name} deleted`, failed: 'Failed to delete service account' },
+};
+
 /**
  * Parse the token-budget field: empty = unlimited (-1), otherwise a whole number
  * of exchanges per period, at least 1 — the same rule as the API's schema.

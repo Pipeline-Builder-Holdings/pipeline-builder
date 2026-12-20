@@ -39,6 +39,7 @@ import {
 import { runWithTenantContext, schema, withTenantTx } from '@pipeline-builder/pipeline-data';
 import { and, eq, gt, inArray, isNull, lte } from 'drizzle-orm';
 import { DAY_MS } from './compliance-vocabulary.js';
+import { noticeBody } from './notice-body.js';
 import { inAppChannel } from './notification-channels.js';
 import { config } from '../config.js';
 
@@ -137,10 +138,9 @@ export async function warnExpiringExemptions(now: Date = new Date()): Promise<nu
       messageType: 'conversation',
       priority: 'high',
       subject: `${rows.length} compliance exemption${rows.length === 1 ? '' : 's'} expire${rows.length === 1 ? 's' : ''} soon`,
-      body: `These exemptions lapse within ${EXPIRY_WARN_DAYS} days. Once one does, the rule it waives applies again and `
+      body: noticeBody(`These exemptions lapse within ${EXPIRY_WARN_DAYS} days. Once one does, the rule it waives applies again and `
         + 'can block the entity. Fix the entity before then, or have an approver extend the exemption\'s expiry '
-        + '(a second person — the requester cannot extend their own).\n\n'
-        + rows.map(describeRow).join('\n'),
+        + '(a second person — the requester cannot extend their own).\n\n', rows.map(describeRow)),
       payload: { event: 'compliance.exemption.expiring', orgId, ids: rows.map((r) => r.id) },
     }, {});
     if (!result.ok) {

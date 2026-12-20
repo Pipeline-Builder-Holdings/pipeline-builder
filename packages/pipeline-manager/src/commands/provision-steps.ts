@@ -25,6 +25,7 @@ import { matchIssues } from '../agent/troubleshoot.js';
 import { cliEnv, shellQuote } from '../config/cli.constants.js';
 import { ValidationError } from '../utils/error-handler.js';
 import { printSection, printKeyValue, printInfo, printWarning, printError, printSuccess } from '../utils/output-utils.js';
+import { readAllStdin } from '../utils/stdin.js';
 
 /**
  * The `provision` command's STEPS: one exported function per phase of a
@@ -52,13 +53,6 @@ import { printSection, printKeyValue, printInfo, printWarning, printError, print
  */
 export const INIT_MODES = ['auto', 'manual', 'skip'] as const;
 export type InitMode = (typeof INIT_MODES)[number];
-
-/** All of stdin, as text. */
-async function readAllStdin(): Promise<string> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk as Buffer));
-  return Buffer.concat(chunks).toString('utf8');
-}
 
 /**
  * The admin credentials `provision` forwards to register, as env. The password comes

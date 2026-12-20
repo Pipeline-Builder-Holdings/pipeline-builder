@@ -160,21 +160,27 @@ export function PluginSecurityNotificationSettings({ orgId, canEdit, readOnly }:
     || secret.trim() !== '' || clearSecret || newEmail.trim() !== ''
   );
 
-  /** A write that returns the stored preferences; applied when they come back. */
-  const prefsWrite = (errorFallback: string, success: (body: PluginSecurityNotificationPrefsWrite) => string) => ({
+  /** A write that returns the stored preferences. A save re-seeds the form from
+   *  them; the external address's own buttons only update what is stored, so
+   *  unsaved edits elsewhere on the card survive them. */
+  const prefsWrite = (
+    errorFallback: string,
+    success: (body: PluginSecurityNotificationPrefsWrite) => string,
+    onStored: (p: PluginSecurityNotificationPrefs) => void,
+  ) => ({
     fn: (body: PluginSecurityNotificationPrefsWrite) => api.updatePluginSecurityNotifications(body),
     scopeKey: orgId,
     errorFallback,
     onSuccess: (res: Awaited<ReturnType<typeof api.updatePluginSecurityNotifications>>, body: PluginSecurityNotificationPrefsWrite) => {
-      if (res.data?.preferences) apply(res.data.preferences);
+      if (res.data?.preferences) onStored(res.data.preferences);
       toast.success(success(body));
     },
   });
   const saveM = useMutation(prefsWrite('Could not save the notification settings', (body) => (body.externalEmail
     ? 'Saved. We sent a confirmation link to the new address; it gets nothing until it is confirmed.'
-    : 'Plugin security notifications saved')));
-  const removeM = useMutation(prefsWrite('Could not remove the address', () => 'External address removed'));
-  const resendM = useMutation(prefsWrite('Could not resend the confirmation', () => 'Confirmation link sent again'));
+    : 'Plugin security notifications saved'), apply));
+  const removeM = useMutation(prefsWrite('Could not remove the address', () => 'External address removed', setPrefs));
+  const resendM = useMutation(prefsWrite('Could not resend the confirmation', () => 'Confirmation link sent again', setPrefs));
   const testM = useMutation({
     fn: () => api.sendPluginSecurityNotificationTest(),
     scopeKey: orgId,

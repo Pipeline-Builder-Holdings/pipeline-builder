@@ -3,7 +3,7 @@
 
 import { Select } from '@/components/ui/Select';
 import { useRowIds } from '@/hooks/useRowIds';
-import { coerceEntryValue, TemplateValueHint, useTemplateValueStyle } from './entry-value';
+import { ENTRY_TYPE_OPTIONS, coerceEntryValue, TemplateValueHint, useTemplateValueStyle } from './entry-value';
 import type { MetadataEntry } from '@/types/form-types';
 
 interface VarsEditorProps {
@@ -106,9 +106,7 @@ function VarRow({
           />
         )}
         <Select aria-label={`${name} type`} value={entry.type} onChange={(e) => onTypeChange(e.target.value)} disabled={disabled} className={`${inputCls} border-default`}>
-          <option value="string">String</option>
-          <option value="number">Number</option>
-          <option value="boolean">Boolean</option>
+          {ENTRY_TYPE_OPTIONS}
         </Select>
         <button
           type="button"

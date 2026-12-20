@@ -405,6 +405,11 @@ async function resolveOnChain(db: ToolchainDb, chain: readonly string[], release
   return answer(await loadReleaseHalves(db, platform), 'default');
 }
 
+/** `self` and its ancestors — walked (outside the transaction) only when some org has a setting. */
+async function settingsChain(deps: ManagedToolchainDeps, self: string): Promise<string[]> {
+  return await deps.read((db) => anyOrgSettings(db)) ? toolchainOrgChain(self, deps.getParent) : [self];
+}
+
 /** {@link resolveManagedToolchain} with injected reads and hierarchy (tests). */
 export async function resolveManagedToolchainWith(
   deps: ManagedToolchainDeps,
@@ -412,9 +417,7 @@ export async function resolveManagedToolchainWith(
   opts: { releasePin?: string } = {},
 ): Promise<ManagedToolchainResolution> {
   const self = caller.orgId.toLowerCase();
-  // Walk the hierarchy only when some org has a setting (and outside the transaction).
-  const walk = await deps.read((db) => anyOrgSettings(db));
-  const chain = walk ? await toolchainOrgChain(self, deps.getParent) : [self];
+  const chain = await settingsChain(deps, self);
   return deps.read((db) => resolveOnChain(db, chain, opts.releasePin));
 }
 
@@ -435,9 +438,7 @@ export async function isEligibleReleaseWith(deps: ManagedToolchainDeps, orgId: s
   const halves = await deps.read((db) => loadReleaseHalves(db, releaseVersion));
   if (releaseLifecycleProblems(halves).length > 0) return false;
   if (await deps.read((db) => wasPlatformDefault(db, releaseVersion))) return true;
-  const walk = await deps.read((db) => anyOrgSettings(db));
-  if (!walk) return false;
-  const chain = await toolchainOrgChain(self, deps.getParent);
+  const chain = await settingsChain(deps, self);
   const canary = await deps.read((db) => nearestOnChain(db, schema.toolchainRollout, chain));
   return canary?.releaseVersion === releaseVersion;
 }
@@ -477,8 +478,7 @@ export interface OrgToolchainOverview {
 /** {@link readOrgToolchainOverview} with injected reads and hierarchy (tests). */
 export async function readOrgToolchainOverviewWith(deps: ManagedToolchainDeps, orgId: string): Promise<OrgToolchainOverview> {
   const self = orgId.toLowerCase();
-  const walk = await deps.read((db) => anyOrgSettings(db));
-  const chain = walk ? await toolchainOrgChain(self, deps.getParent) : [self];
+  const chain = await settingsChain(deps, self);
   return deps.read(async (db) => {
     const rows = await db.select().from(schema.orgToolchainDefault)
       .where(inArray(sql<string>`lower(${schema.orgToolchainDefault.orgId})`, chain)) as OrgToolchainDefault[];
@@ -547,8 +547,7 @@ export interface EligibleToolchainReleases {
 /** {@link listEligibleReleases} with injected reads and hierarchy (tests). */
 export async function listEligibleReleasesWith(deps: ManagedToolchainDeps, orgId: string): Promise<EligibleToolchainReleases> {
   const self = orgId.toLowerCase();
-  const walk = await deps.read((db) => anyOrgSettings(db));
-  const chain = walk ? await toolchainOrgChain(self, deps.getParent) : [self];
+  const chain = await settingsChain(deps, self);
   return deps.read(async (db) => {
     const [releases, rows, history, platformDefault, canary, chainDefault] = await Promise.all([
       db.select().from(schema.toolchainRelease) as Promise<ToolchainRelease[]>,

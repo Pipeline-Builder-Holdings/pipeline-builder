@@ -20,7 +20,7 @@ interface ComplianceAuditFilters {
   dateTo: string;
 }
 
-export interface UseComplianceAuditResult {
+interface UseComplianceAuditResult {
   entries: ComplianceAuditEntry[];
   /** False until the first read settles — until then `entries` is no claim
    *  that the log is empty. */

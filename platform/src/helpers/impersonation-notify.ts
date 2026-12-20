@@ -20,6 +20,7 @@ import { createLogger } from '@pipeline-builder/api-core';
 import { ADMIN_ORG_ROLES } from '@pipeline-builder/api-core/wire-vocabulary';
 import { sendInAppNotification, sendInAppNotificationConfirmed } from './in-app-notify.js';
 import { toOrgId } from './org-id.js';
+import { personName } from './person-name.js';
 import { describeDuration, IMPERSONATION_REQUEST_TTL_MS } from '../constants/impersonation.js';
 import { Organization, User, UserOrganization } from '../models/index.js';
 
@@ -47,10 +48,7 @@ export async function notifyTeamOfAncestorImpersonation(input: {
     ]);
     if (!org || admins.length === 0) return;
 
-    const who = (u: unknown) =>
-      (u as { username?: string; email?: string } | null)?.username
-      ?? (u as { email?: string } | null)?.email
-      ?? 'a user';
+    const who = (u: unknown) => personName(u, 'a user');
 
     // One message per admin: the in-app route targets a single recipient, and
     // "first to see it" is not a thing here — every admin is being informed,
@@ -105,10 +103,7 @@ export async function notifyOrgOfBreakglass(input: {
     ]);
     if (!org || admins.length === 0) return { attempted: 0, delivered: 0 };
 
-    const who = (u: unknown) =>
-      (u as { username?: string } | null)?.username
-      ?? (u as { email?: string } | null)?.email
-      ?? 'a user';
+    const who = (u: unknown) => personName(u, 'a user');
 
     const content =
       `EMERGENCY ACCESS: ${who(requester)} ${input.awaitingSecondSysadmin ? 'has requested' : 'has taken'} `
@@ -163,10 +158,7 @@ export async function notifyRequesterOfDecision(input: {
     const recipientOrgId = (requester as { lastActiveOrgId?: unknown } | null)?.lastActiveOrgId;
     if (!requester || recipientOrgId == null) return;
 
-    const who = (u: unknown) =>
-      (u as { username?: string } | null)?.username
-      ?? (u as { email?: string } | null)?.email
-      ?? 'someone';
+    const who = (u: unknown) => personName(u, 'someone');
     const what = input.breakglass ? 'emergency access to' : 'your request to view';
     const account = `${who(target)}'s account`;
 

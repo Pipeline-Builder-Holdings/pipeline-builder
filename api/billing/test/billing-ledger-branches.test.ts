@@ -152,6 +152,13 @@ describe('reverseLedgerInvoice', () => {
     );
   });
 
+  it('rethrows a banking error that is not the outranked-status key conflict', async () => {
+    BillingInvoice.findOneAndUpdate.mockResolvedValue(null);
+    BillingPendingReversal.updateOne.mockRejectedValueOnce(new Error('mongo down'));
+    await expect(ledger.reverseLedgerInvoice('in_x', 'refunded', 0)).rejects.toThrow('mongo down');
+    expect(BillingPendingReversal.updateOne).toHaveBeenCalledTimes(1);
+  });
+
   it('applies directly when the invoice was ingested between the miss and the bank', async () => {
     // Miss (precedence write), miss (amount-only fallback: no row), then the re-look hits.
     BillingInvoice.findOneAndUpdate.mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValueOnce({ orgId: 'org_1' });
@@ -181,6 +188,13 @@ describe('ingestStripeInvoice — banked reversals', () => {
     BillingInvoice.findOneAndUpdate.mockResolvedValue({ orgId: 'org_1' });
     await ledger.ingestStripeInvoice('org_1', { id: 'in_v', status: 'paid' } as any);
     expect(BillingInvoice.findOneAndUpdate).toHaveBeenCalledWith({ externalInvoiceId: 'in_v', status: { $in: ['open', 'paid', 'void', 'uncollectible'] } }, { $set: { status: 'void' } }, { new: true });
+  });
+
+  it('deletes a banked reversal that carries no version by its id alone', async () => {
+    banked.mockResolvedValue({ status: 'refunded', amountPaidCents: 300 });
+    BillingInvoice.findOneAndUpdate.mockResolvedValue({ orgId: 'org_1' });
+    await ledger.ingestStripeInvoice('org_1', { id: 'in_b', status: 'paid' } as any);
+    expect(BillingPendingReversal.deleteOne).toHaveBeenCalledWith({ _id: 'in_b' });
   });
 
   it('does nothing extra when no reversal is banked', async () => {

@@ -195,6 +195,10 @@ export default function DashboardPage() {
     ];
   }, [executions, pluginSummary, pipelineCount]);
 
+  const timelineSummary = useMemo(() => {
+    const sum = (k: 'succeeded' | 'failed' | 'canceled') => timeline.reduce((n, e) => n + e[k], 0);
+    return `Runs per day: ${sum('succeeded')} passed, ${sum('failed')} failed, ${sum('canceled')} canceled`;
+  }, [timeline]);
   const timelineMax = useMemo(
     () => Math.max(1, ...timeline.map(e => e.succeeded + e.failed + e.canceled)),
     [timeline],
@@ -446,8 +450,14 @@ export default function DashboardPage() {
               </div>
             </div>
 
-            <div className="flex items-end gap-1.5 h-20">
-              {timeline.map((entry) => {
+            {/* Every box from here to the bars has a definite height, or the
+                bars' percentage heights resolve to nothing. */}
+            <div
+              className={`flex h-20 ${timeline.length > 7 ? 'gap-px' : 'gap-1.5'}`}
+              role="img"
+              aria-label={timelineSummary}
+            >
+              {timeline.map((entry, i) => {
                 const total = entry.succeeded + entry.failed + entry.canceled;
                 const height = total > 0 ? Math.max(8, (total / timelineMax) * 100) : 4;
                 // Stacked from the bottom: failed, canceled, passed. Canceled
@@ -461,20 +471,26 @@ export default function DashboardPage() {
                 // Anchor the date-only period at local midnight (append T00:00:00)
                 // so `toLocaleDateString` doesn't shift the weekday back a day for
                 // users in negative-UTC offsets (parsing "2026-08-01" alone is UTC).
-                const day = new Date(`${entry.period}T00:00:00`).toLocaleDateString(undefined, { weekday: 'short' });
+                // Past a week the columns are too narrow for a label each, so
+                // about seven dates are spread along the axis instead.
+                const everyNth = Math.ceil(timeline.length / 7);
+                const day = new Date(`${entry.period}T00:00:00`).toLocaleDateString(
+                  undefined, everyNth === 1 ? { weekday: 'short' } : { month: 'short', day: 'numeric' });
 
                 return (
-                  <div key={entry.period} className="flex-1 flex flex-col items-center gap-1">
-                    <div
-                      className="w-full rounded-md overflow-hidden flex flex-col-reverse bg-surface-muted"
-                      style={{ height: `${height}%` }}
-                      title={total > 0 ? `${entry.succeeded} passed, ${entry.failed} failed, ${entry.canceled} canceled` : 'No runs'}
-                    >
-                      {segments.map(([kind, n, cls]) => (
-                        <div key={kind} data-segment={kind} className={cls} style={{ height: `${(n / total) * 100}%` }} />
-                      ))}
+                  <div key={entry.period} className="h-full min-w-0 flex-1 flex flex-col gap-1">
+                    <div className="min-h-0 flex-1 flex items-end">
+                      <div
+                        className="w-full rounded-md overflow-hidden flex flex-col-reverse bg-surface-muted"
+                        style={{ height: `${height}%` }}
+                        title={total > 0 ? `${entry.succeeded} passed, ${entry.failed} failed, ${entry.canceled} canceled` : 'No runs'}
+                      >
+                        {segments.map(([kind, n, cls]) => (
+                          <div key={kind} data-segment={kind} className={cls} style={{ height: `${(n / total) * 100}%` }} />
+                        ))}
+                      </div>
                     </div>
-                    <span className="text-2xs text-fg-subtle">{day}</span>
+                    <span className="h-4 text-center whitespace-nowrap text-2xs text-fg-subtle">{i % everyNth === 0 ? day : ''}</span>
                   </div>
                 );
               })}

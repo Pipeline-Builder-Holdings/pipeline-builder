@@ -58,11 +58,6 @@ export function autoRemovalProtection(v: AutoRemovalFacts): AutoRemovalProtectio
   return null;
 }
 
-/** Shorthand: whether {@link autoRemovalProtection} protects `v`. */
-export function isProtectedFromAutoRemoval(v: AutoRemovalFacts): boolean {
-  return autoRemovalProtection(v) !== null;
-}
-
 /** Count (and log) an automatic removal that was skipped. */
 export function recordAutoRemovalSkip(reason: AutoRemovalProtection, context: { path: string; orgId?: string; name?: string; version?: string }, count = 1): void {
   // Lazily: this module is on the plugin service's import graph, which some

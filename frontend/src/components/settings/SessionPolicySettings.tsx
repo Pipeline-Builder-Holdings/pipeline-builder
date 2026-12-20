@@ -14,11 +14,11 @@ import { InlineLoading } from '@/components/ui/Loading';
 import { RetryError } from '@/components/ui/RetryError';
 import { SectionCard } from '@/components/ui/SectionCard';
 import { useFetch } from '@/hooks/useFetch';
-import { useMutation } from '@/hooks/useMutation';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
 import type { OrgSessionPolicy } from '@/types';
 import { useResetOnChange } from '@/hooks/useResetOnChange';
+import { useStepUpSave } from './useStepUpSave';
 
 /** The most an org may store for either bound (platform `SESSION_POLICY_MAX_DAYS`). */
 const SESSION_POLICY_MAX_DAYS = 365;
@@ -94,14 +94,11 @@ const days = (n: number) => `${n} day${n === 1 ? '' : 's'}`;
 export function SessionPolicySettings({ orgId, readOnly }: { orgId: string; readOnly: boolean }) {
   const [maxAgeDraft, setMaxAgeDraft] = useState('');
   const [idleDraft, setIdleDraft] = useState<IdleDraft>({ choice: '', custom: '' });
-  const [confirmingSave, setConfirmingSave] = useState(false);
   // The settings page stays mounted across an org switch, so a new `orgId`
-  // arrives in place: drop the previous org's drafts and open confirmation at
-  // once — left set, the confirmation pops up at this org's first edit.
+  // arrives in place: the previous org's draft is not an edit of this one.
   useResetOnChange(orgId, () => {
     setMaxAgeDraft('');
     setIdleDraft({ choice: '', custom: '' });
-    setConfirmingSave(false);
   });
 
   const read = useFetch(
@@ -141,34 +138,21 @@ export function SessionPolicySettings({ orgId, readOnly }: { orgId: string; read
     || ('idleTimeoutMinutes' in body && lengthens(policy.own.idleTimeoutMinutes, idle.value))
   );
 
-  const save = useMutation({
-    fn: async (patch: typeof body, stepUpToken: string) => {
-      const res = await api.updateSessionPolicy(orgId, patch, stepUpToken);
-      if (!res.success) throw new Error(res.message || 'Could not save the session policy');
-      return res;
-    },
-    scopeKey: orgId,
+  const save = useStepUpSave({
+    orgId,
+    save: (stepUpToken) => api.updateSessionPolicy(orgId, body, stepUpToken),
     errorFallback: 'Could not save the session policy',
-    toast: { success: (res) => res.message || 'Session policy saved' },
-    onSuccess: () => { void read.refetch(); },
-    onStepUpResumed: () => { void read.refetch(); },
+    successMessage: 'Session policy saved',
+    onSaved: () => { void read.refetch(); },
   });
-
-  const confirm = async (stepUpToken: string) => {
-    try {
-      await save.run(body, stepUpToken);
-    } finally {
-      setConfirmingSave(false);
-    }
-  };
 
   const editMaxAge = (value: string) => {
     setMaxAgeDraft(value);
-    save.reset();
+    save.setError(null);
   };
   const editIdle = (next: Partial<IdleDraft>) => {
     setIdleDraft((d) => ({ ...d, ...next }));
-    save.reset();
+    save.setError(null);
   };
 
   const summary = () => {
@@ -296,7 +280,7 @@ export function SessionPolicySettings({ orgId, readOnly }: { orgId: string; read
               readOnly={readOnly}
               disabled={!dirty || invalid}
               loading={save.pending}
-              onClick={() => setConfirmingSave(true)}
+              onClick={save.request}
             >
               Save
             </Button>
@@ -304,7 +288,7 @@ export function SessionPolicySettings({ orgId, readOnly }: { orgId: string; read
         </div>
       )}
 
-      {confirmingSave && dirty && (
+      {save.confirming && dirty && (
         <StepUpModal
           title={loosening ? 'Lengthen sessions?' : 'Save the session policy?'}
           action={summary()}
@@ -315,8 +299,8 @@ export function SessionPolicySettings({ orgId, readOnly }: { orgId: string; read
                 : 'Members whose session is older, or idler, than the new limit will be asked to sign in again.'}
             </p>
           )}
-          onConfirmed={confirm}
-          onClose={() => setConfirmingSave(false)}
+          onConfirmed={save.confirm}
+          onClose={save.cancel}
         />
       )}
     </SectionCard>

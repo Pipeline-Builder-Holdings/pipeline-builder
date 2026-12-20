@@ -54,6 +54,11 @@ describe('marketplace ref storage helpers', () => {
     }
   });
 
+  it('reads a cookie that is not valid percent-encoding as no ref, instead of throwing', () => {
+    document.cookie = 'pb_marketplace_ref=%E0%A4%A; path=/';
+    expect(readMarketplaceRef()).toBeNull();
+  });
+
   it('clear removes the ref from both channels', () => {
     stashMarketplaceRef('ref-1', null);
     clearMarketplaceRef();
@@ -119,6 +124,21 @@ describe('usePendingMarketplaceClaim', () => {
     claim.mockRejectedValue(new ApiError('Service unavailable', 503));
     stashMarketplaceRef('ref-1', 'Team');
     renderHook(() => usePendingMarketplaceClaim(authState.isInitialized && authState.isAuthenticated, canManageBilling));
+    await waitFor(() => expect(error).toHaveBeenCalled());
+    expect(readMarketplaceRef()).toEqual({ registrationRef: 'ref-1', planName: 'Team' });
+  });
+
+  // A refusal of the SESSION or the PERSON says nothing about the registration:
+  // the purchase must still be linkable once they sign back in.
+  it.each([
+    ['an expired session', new ApiError('Session expired', 401, 'TOKEN_REVOKED')],
+    ['a missing second factor', new ApiError('MFA required', 401, 'MFA_REQUIRED')],
+    ['a session that moved to another org mid-request', new ApiError('Your session changed', 409, 'SESSION_IDENTITY_CHANGED')],
+    ['a lost permission', new ApiError('Forbidden', 403, 'INSUFFICIENT_PERMISSIONS')],
+  ])('KEEPS the ref when the claim is refused for %s', async (_why, refusal) => {
+    claim.mockRejectedValue(refusal);
+    stashMarketplaceRef('ref-1', 'Team');
+    renderHook(() => usePendingMarketplaceClaim(true, canManageBilling));
     await waitFor(() => expect(error).toHaveBeenCalled());
     expect(readMarketplaceRef()).toEqual({ registrationRef: 'ref-1', planName: 'Team' });
   });

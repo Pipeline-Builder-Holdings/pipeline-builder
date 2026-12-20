@@ -89,6 +89,20 @@ function reportEditNeeds(output: Record<string, unknown>): Permission[] {
   return current && proposed ? reportEditPermissions(current, proposed, changed) : ['reports:write'];
 }
 
+type Tool = ToolSet[string];
+
+/** `tools` with each tool replaced by `wrap`'s. */
+function mapTools(tools: ToolSet, wrap: (name: string, t: Tool) => Tool): ToolSet {
+  return Object.fromEntries(Object.entries(tools).map(([name, t]) => [name, wrap(name, t)]));
+}
+
+/** `t` with its `execute` run inside `around`; a tool without one is returned as it is. */
+function wrapExecute(t: Tool, around: (run: () => Promise<unknown>) => Promise<unknown>): Tool {
+  const { execute } = t as { execute?: (...a: unknown[]) => Promise<unknown> };
+  if (typeof execute !== 'function') return t;
+  return { ...t, execute: (...args: unknown[]) => around(() => execute(...args)) } as Tool;
+}
+
 /**
  * Tell each draft whether the CALLER can apply it.
  *
@@ -105,26 +119,14 @@ function reportEditNeeds(output: Record<string, unknown>): Permission[] {
  * the owning service, which re-checks.
  */
 function withAppliability(tools: ToolSet, holds: (p: Permission) => boolean): ToolSet {
-  const out: ToolSet = {};
-  for (const [name, t] of Object.entries(tools)) {
-    const execute = (t as { execute?: (...a: unknown[]) => Promise<unknown> }).execute;
-    if (askTool(name)?.role !== 'propose' || typeof execute !== 'function') {
-      out[name] = t;
-      continue;
-    }
-    out[name] = {
-      ...t,
-      execute: async (...args: unknown[]) => {
-        const result = await execute(...args);
-        if (!result || typeof result !== 'object' || Array.isArray(result)) return result;
-        const needed = commitPermissions(result as Record<string, unknown>);
-        if (needed.length === 0) return result;
-        const missing = needed.filter((perm) => !holds(perm));
-        return { ...result, appliable: { ok: missing.length === 0, requires: needed, missing } };
-      },
-    } as ToolSet[string];
-  }
-  return out;
+  return mapTools(tools, (name, t) => (askTool(name)?.role !== 'propose' ? t : wrapExecute(t, async (run) => {
+    const result = await run();
+    if (!result || typeof result !== 'object' || Array.isArray(result)) return result;
+    const needed = commitPermissions(result as Record<string, unknown>);
+    if (needed.length === 0) return result;
+    const missing = needed.filter((perm) => !holds(perm));
+    return { ...result, appliable: { ok: missing.length === 0, requires: needed, missing } };
+  })));
 }
 
 /**
@@ -150,27 +152,23 @@ export const MODEL_RESULT_MAX_CHARS = 32_000;
  * hands back.
  */
 function withModelRedaction(tools: ToolSet): ToolSet {
-  const out: ToolSet = {};
-  for (const [name, t] of Object.entries(tools)) {
-    out[name] = {
-      ...t,
-      toModelOutput: ({ output }: { output: unknown }) => {
-        const redacted = redactForModel(output);
-        const text = typeof redacted === 'string' ? redacted : (JSON.stringify(redacted ?? null) ?? 'null');
-        if (text.length > MODEL_RESULT_MAX_CHARS) {
-          return {
-            type: 'text' as const,
-            value: `${text.slice(0, MODEL_RESULT_MAX_CHARS)}\n[TRUNCATED: this result was ${text.length} characters and only the first ${MODEL_RESULT_MAX_CHARS} are shown. `
-              + 'Do not guess at the rest: narrow the query (one pipeline, a shorter window, a filter) and call the tool again.]',
-          };
-        }
-        return typeof redacted === 'string'
-          ? { type: 'text' as const, value: redacted }
-          : { type: 'json' as const, value: JSON.parse(text) };
-      },
-    } as ToolSet[string];
-  }
-  return out;
+  return mapTools(tools, (_name, t) => ({
+    ...t,
+    toModelOutput: ({ output }: { output: unknown }) => {
+      const redacted = redactForModel(output);
+      const text = typeof redacted === 'string' ? redacted : (JSON.stringify(redacted ?? null) ?? 'null');
+      if (text.length > MODEL_RESULT_MAX_CHARS) {
+        return {
+          type: 'text' as const,
+          value: `${text.slice(0, MODEL_RESULT_MAX_CHARS)}\n[TRUNCATED: this result was ${text.length} characters and only the first ${MODEL_RESULT_MAX_CHARS} are shown. `
+            + 'Do not guess at the rest: narrow the query (one pipeline, a shorter window, a filter) and call the tool again.]',
+        };
+      }
+      return typeof redacted === 'string'
+        ? { type: 'text' as const, value: redacted }
+        : { type: 'json' as const, value: JSON.parse(text) };
+    },
+  }) as Tool);
 }
 
 /**
@@ -186,27 +184,15 @@ function withModelRedaction(tools: ToolSet): ToolSet {
  * provider text.
  */
 function withSafeFailures(tools: ToolSet, signal: AbortSignal | undefined): ToolSet {
-  const out: ToolSet = {};
-  for (const [name, t] of Object.entries(tools)) {
-    const execute = (t as { execute?: (...a: unknown[]) => Promise<unknown> }).execute;
-    if (typeof execute !== 'function') {
-      out[name] = t;
-      continue;
+  return mapTools(tools, (name, t) => wrapExecute(t, async (run) => {
+    try {
+      return await run();
+    } catch (err) {
+      const ended = signal?.aborted || (err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError'));
+      if (ended) throw err;
+      throw new Error(`${name} failed (${aiErrorCode(err)}). Tell the user this step failed; do not repeat it in this reply.`, { cause: err });
     }
-    out[name] = {
-      ...t,
-      execute: async (...args: unknown[]) => {
-        try {
-          return await execute(...args);
-        } catch (err) {
-          const ended = signal?.aborted || (err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError'));
-          if (ended) throw err;
-          throw new Error(`${name} failed (${aiErrorCode(err)}). Tell the user this step failed; do not repeat it in this reply.`, { cause: err });
-        }
-      },
-    } as ToolSet[string];
-  }
-  return out;
+  }));
 }
 
 /**

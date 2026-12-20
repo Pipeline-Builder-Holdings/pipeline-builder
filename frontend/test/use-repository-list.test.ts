@@ -38,6 +38,25 @@ describe('useRepositoryList', () => {
     expect(result.current.hasMore).toBe(false);
   });
 
+  it('a refresh supersedes a page still loading: its rows and cursor never land on the new list', async () => {
+    let answerOldPage!: (v: unknown) => void;
+    listImages.mockReset();
+    listImages
+      .mockResolvedValueOnce({ success: true, data: { repositories: ['org-a/one'], next: 'c1' } })
+      .mockReturnValueOnce(new Promise((r) => { answerOldPage = r; }))
+      .mockResolvedValueOnce({ success: true, data: { repositories: ['org-a/one'], next: 'c1' } });
+    const { result } = renderHook(() => useRepositoryList());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    act(() => { void result.current.loadMore(); });
+    await act(async () => { await result.current.refresh(); });
+    await act(async () => { answerOldPage({ success: true, data: { repositories: ['org-a/two'], next: 'c2' } }); });
+
+    expect(result.current.repos.map((r) => r.name)).toEqual(['org-a/one']);
+    await act(async () => { await result.current.loadMore(); });
+    expect(listImages).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: 'c1' }));
+  });
+
   it('lists nothing while disabled (a viewer behind AccessDenied), then loads once enabled', async () => {
     listImages.mockReset();
     listImages.mockResolvedValue({ success: true, data: { repositories: ['system/app'] } });

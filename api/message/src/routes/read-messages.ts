@@ -16,7 +16,7 @@ import {
 } from '@pipeline-builder/api-core';
 import { withRoute, createAuthenticatedWithOrgRoute } from '@pipeline-builder/api-server';
 import { listActiveSupportContacts, listOrgCases, listQueue, SUPPORT_CASE_PAGE_MAX, type MessageFilter, type SupportCasePageOptions } from '@pipeline-builder/pipeline-data';
-import { Router } from 'express';
+import { Router, type Response } from 'express';
 import { config } from '../config.js';
 import { inboxFilterFields } from '../helpers/inbox-filters.js';
 import { enrichOneWithOrgNames, enrichWithOrgNames } from '../helpers/org-names.js';
@@ -43,6 +43,22 @@ function casePageQuery(query: Record<string, unknown>): SupportCasePageOptions {
 function csvCell(value: unknown): string {
   const text = String(value ?? '');
   return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+/** The single-type inbox tabs. */
+const TAB_LISTS = {
+  announcements: { label: 'Announcements', find: (...args: Parameters<typeof messageService.findAnnouncements>) => messageService.findAnnouncements(...args) },
+  conversations: { label: 'Conversations', find: (...args: Parameters<typeof messageService.findConversations>) => messageService.findConversations(...args) },
+} as const;
+
+/**
+ * Send one page of messages, each row labelled with the counterparty org's NAME
+ * (the UI renders names, not ids). Best-effort: a resolution failure leaves the
+ * id for the client to show.
+ */
+async function sendMessagePage(res: Response, page: Awaited<ReturnType<typeof messageService.findPaginated>>): Promise<void> {
+  const { data, total, limit, offset, hasMore } = page;
+  sendPaginatedNested(res, 'messages', await enrichWithOrgNames(data), { total, limit, offset, hasMore });
 }
 
 /**
@@ -109,65 +125,36 @@ export function createReadMessageRoutes(): Router {
 
     ctx.log('COMPLETED', 'Messages fetched', { count: result.data.length, total: result.total });
 
-    // Label each row with the counterparty org's NAME (the UI renders names, not
-    // ids). Best-effort: a resolution failure leaves the id for the client to show.
-    const messages = await enrichWithOrgNames(result.data);
-    return sendPaginatedNested(res, 'messages', messages, {
-      total: result.total, limit: result.limit, offset: result.offset, hasMore: result.hasMore,
-    });
+    return sendMessagePage(res, result);
   }));
 
-  // GET /messages/announcements — List announcements (paginated + hard-capped,
-  // mirroring the `/` inbox — the service clamps limit to MAX_PAGE_LIMIT so this
-  // can never fetch/cache an unbounded set).
+  // GET /messages/announcements and /messages/conversations — one message type
+  // (paginated + hard-capped, mirroring the `/` inbox — the service clamps limit
+  // to MAX_PAGE_LIMIT so these can never fetch/cache an unbounded set).
   //
-  // This is the endpoint the UI's "Announcements" tab drives. It accepts the same
-  // `search` / `isRead` / `priority` / `channel` / `sentBy` filters the `/` inbox does, so a
-  // tab is filtered SERVER-side over the whole corpus (with its own
-  // `total`/`hasMore`) instead of client-side over whichever inbox pages
+  // These drive the UI's "Announcements" and "Conversations" tabs. They accept
+  // the same `search` / `isRead` / `priority` / `channel` / `sentBy` filters the
+  // `/` inbox does, so a tab is filtered SERVER-side over the whole corpus (with
+  // its own `total`/`hasMore`) instead of client-side over whichever inbox pages
   // happened to be loaded.
-  router.get('/announcements', ...protect, requirePermission('messages:read'), withRoute(async ({ req, res, ctx, orgId }) => {
+  const listTab = (tab: keyof typeof TAB_LISTS) => withRoute(async ({ req, res, ctx, orgId }) => {
+    const { find, label } = TAB_LISTS[tab];
     const { limit, offset, sortBy, sortOrder } = parsePaginationParams(req.query);
     const validation = validateQuery(req, MessageFilterSchema);
     if (!validation.ok) {
       return sendBadRequest(res, validation.error, ErrorCode.VALIDATION_ERROR);
     }
     const filters = inboxFilterFields(validation.value);
-    ctx.log('INFO', 'Fetching announcements', { orgId, ...filters, search: filters.search ? '(set)' : undefined });
-    const result = await messageService.findAnnouncements(orgId, {
+    ctx.log('INFO', `Fetching ${tab}`, { orgId, ...filters, search: filters.search ? '(set)' : undefined });
+    const result = await find(orgId, {
       limit, offset, sortBy: sortBy || 'createdAt', sortOrder: sortOrder || 'desc',
     }, filters);
 
-    ctx.log('COMPLETED', 'Announcements fetched', { count: result.data.length });
-
-    const messages = await enrichWithOrgNames(result.data);
-    return sendPaginatedNested(res, 'messages', messages, {
-      total: result.total, limit: result.limit, offset: result.offset, hasMore: result.hasMore,
-    });
-  }));
-
-  // GET /messages/conversations — List conversations (paginated + hard-capped).
-  // Drives the UI's "Conversations" tab; same server-side filters as
-  // /announcements above.
-  router.get('/conversations', ...protect, requirePermission('messages:read'), withRoute(async ({ req, res, ctx, orgId }) => {
-    const { limit, offset, sortBy, sortOrder } = parsePaginationParams(req.query);
-    const validation = validateQuery(req, MessageFilterSchema);
-    if (!validation.ok) {
-      return sendBadRequest(res, validation.error, ErrorCode.VALIDATION_ERROR);
-    }
-    const filters = inboxFilterFields(validation.value);
-    ctx.log('INFO', 'Fetching conversations', { orgId, ...filters, search: filters.search ? '(set)' : undefined });
-    const result = await messageService.findConversations(orgId, {
-      limit, offset, sortBy: sortBy || 'createdAt', sortOrder: sortOrder || 'desc',
-    }, filters);
-
-    ctx.log('COMPLETED', 'Conversations fetched', { count: result.data.length });
-
-    const messages = await enrichWithOrgNames(result.data);
-    return sendPaginatedNested(res, 'messages', messages, {
-      total: result.total, limit: result.limit, offset: result.offset, hasMore: result.hasMore,
-    });
-  }));
+    ctx.log('COMPLETED', `${label} fetched`, { count: result.data.length });
+    return sendMessagePage(res, result);
+  });
+  router.get('/announcements', ...protect, requirePermission('messages:read'), listTab('announcements'));
+  router.get('/conversations', ...protect, requirePermission('messages:read'), listTab('conversations'));
 
   // GET /messages/unread/count — Get unread count. The console polls this, so it
   // is on api-core's fleet-wide QUOTA_EXEMPT_ROUTES: the prefix quota mount
@@ -402,7 +389,6 @@ export function createReadMessageRoutes(): Router {
     if (!message) {
       return sendEntityNotFound(res, 'Message');
     }
-
 
     return sendSuccess(res, 200, { message: await enrichOneWithOrgNames(message) });
   }));

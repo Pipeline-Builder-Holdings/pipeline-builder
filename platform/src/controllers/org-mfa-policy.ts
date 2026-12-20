@@ -32,9 +32,10 @@
  * whole org out to relax a control.
  */
 
-import { createLogger, getParam, refuseWeakSession, sendError, sendSuccess } from '@pipeline-builder/api-core';
+import { createLogger, refuseWeakSession, sendError, sendSuccess } from '@pipeline-builder/api-core';
+import { administeredOrgId } from '../helpers/administered-org.js';
 import { audit } from '../helpers/audit.js';
-import { canManageOrgScope, ensureAuthenticated, forbid, withController } from '../helpers/controller-helper.js';
+import { withController } from '../helpers/controller-helper.js';
 import { resolveEffectiveMfaPolicy } from '../helpers/mfa-policy.js';
 import { incCounter } from '../observability/metrics.js';
 import { refreshAdminPolicyClaims } from '../services/admin-mfa-claims.js';
@@ -45,11 +46,8 @@ import { updateMfaPolicySchema, validateBody } from '../utils/validation.js';
 const logger = createLogger('org-mfa-policy');
 
 export const getMfaPolicy = withController('Get MFA policy', async (req, res) => {
-  if (!ensureAuthenticated(req, res)) return;
-  const id = getParam(req.params, 'id')!;
-  if (!(await canManageOrgScope(req, id))) {
-    return forbid(req, res, 'org-admin', 'You can only view the policy of an organization you administer');
-  }
+  const id = await administeredOrgId(req, res, 'view the policy of an organization you administer');
+  if (!id) return;
   if (!(await orgExists(id))) return sendError(res, 404, 'Organization not found');
 
   // Both the org's OWN setting and what actually governs: a team's policy can be
@@ -61,11 +59,8 @@ export const getMfaPolicy = withController('Get MFA policy', async (req, res) =>
 });
 
 export const updateMfaPolicy = withController('Update MFA policy', async (req, res) => {
-  if (!ensureAuthenticated(req, res)) return;
-  const id = getParam(req.params, 'id')!;
-  if (!(await canManageOrgScope(req, id))) {
-    return forbid(req, res, 'org-admin', 'You can only change the policy of an organization you administer');
-  }
+  const id = await administeredOrgId(req, res, 'change the policy of an organization you administer');
+  if (!id) return;
 
   const body = validateBody(updateMfaPolicySchema, req.body, res);
   if (!body) return;

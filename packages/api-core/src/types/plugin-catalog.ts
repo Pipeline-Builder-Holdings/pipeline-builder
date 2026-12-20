@@ -145,7 +145,7 @@ export function policyEnvProblem(key: string, rule: PluginPolicyEnvRule, value: 
 }
 
 /** Words in a plugin's name or keywords that say it is a scanner. */
-export const SCANNER_HINT_WORDS = ['sast', 'vuln', 'vulnerability', 'vulnerabilities', 'secret', 'secrets', 'cve', 'scan', 'scanner', 'scanning'] as const;
+const SCANNER_HINT_WORDS = ['sast', 'vuln', 'vulnerability', 'vulnerabilities', 'secret', 'secrets', 'cve', 'scan', 'scanner', 'scanning'] as const;
 
 /**
  * A warning when a plugin's name or keywords look like a scanner but its
@@ -171,8 +171,8 @@ export type HealthComponent = (typeof HEALTH_COMPONENTS)[number];
 
 /** Display band for a score: good ≥ 80, fair ≥ 50, poor below, unknown when null. */
 export type HealthBand = 'good' | 'fair' | 'poor' | 'unknown';
-export const HEALTH_BAND_GOOD = 80;
-export const HEALTH_BAND_FAIR = 50;
+const HEALTH_BAND_GOOD = 80;
+const HEALTH_BAND_FAIR = 50;
 
 export function healthBand(score: number | null | undefined): HealthBand {
   if (score === null || score === undefined || !Number.isFinite(score)) return 'unknown';

@@ -21,7 +21,8 @@ import { useReportDraftName, type PipelineDraftName } from '@/components/pipelin
 import { usePipelineIdentity } from '@/hooks/usePipelineIdentity';
 import { IDLE_PIPELINE_CHECK, useReportCheckDraft, type CheckDraft, type PipelineCheckState } from '@/hooks/usePipelineCheck';
 import { refineStream } from '@/lib/refine-draft';
-import { useGeneratedDraft, type GeneratedDraftResult } from '@/hooks/internal/useGeneratedDraft';
+import { useGeneratedDraft, type DraftSnapshot, type GeneratedDraftResult } from '@/hooks/internal/useGeneratedDraft';
+import { ReplaceDraftDialog } from '@/components/pipeline/ReplaceDraftDialog';
 import { codestarRepoGitUrl, draftSource, type SourcePick } from '@/lib/pipeline-source-draft';
 import type { SourceSummary } from '@/lib/source-options';
 import { SourceConnectionPicker } from '@/components/pipeline/SourceConnectionPicker';
@@ -149,7 +150,18 @@ const PromptGenerateTab = forwardRef<PromptGenerateTabRef, PromptGenerateTabProp
     // stream loop stops consuming + stops calling setState on a dead component.
     const cancelledRef = useUnmountedRef();
 
-    const handleGenerate = async () => {
+    // The last run produced no draft and the one before it was put back.
+    const [keptPrevious, setKeptPrevious] = useState(false);
+    const keepPrevious = (before: DraftSnapshot | null) => {
+      if (!before) return;
+      generated.restore(before);
+      setKeptPrevious(true);
+    };
+    // A regeneration over a draft edited in the review asks first.
+    const [confirmRegenerate, setConfirmRegenerate] = useState(false);
+    const handleGenerate = () => { if (generated.edited) setConfirmRegenerate(true); else void runGenerate(); };
+
+    const runGenerate = async () => {
       if (!prompt.trim()) {
         setError('Please describe the pipeline you want to generate.');
         return;
@@ -159,8 +171,11 @@ const PromptGenerateTab = forwardRef<PromptGenerateTabRef, PromptGenerateTabProp
         return;
       }
 
+      // What the run replaces, put back if it produces no draft.
+      const before = generated.snapshot();
+      let produced = false;
+      setKeptPrevious(false);
       generated.reset();
-      plugins.reset();
 
       await generate<GeneratedDraftResult>({
         stream: (signal) => api.streamPipelineFromPrompt(prompt.trim(), ai.selectedProvider, ai.selectedModel, { ...ai.credentials, signal }),
@@ -168,9 +183,13 @@ const PromptGenerateTab = forwardRef<PromptGenerateTabRef, PromptGenerateTabProp
         onPartial: generated.onPartial,
         onEvent: plugins.onEvent,
         onDone: (data) => {
+          produced = true;
+          // The previous draft's proposal goes with it; this draft's follows `done`.
+          plugins.reset();
           generated.accept(data, 'generate');
           draftOutcome.offered('pipeline-generate', data.props, data.draftId);
         },
+        onSettled: () => { if (!produced) keepPrevious(before); },
       });
     };
 
@@ -178,11 +197,15 @@ const PromptGenerateTab = forwardRef<PromptGenerateTabRef, PromptGenerateTabProp
     const handleRefine = async (instruction: string) => {
       const current = withOverrides();
       if (!current || !instruction.trim()) return;
+      const before = generated.snapshot();
+      let produced = false;
+      setKeptPrevious(false);
       await generate<GeneratedDraftResult>({
         stream: (signal) => refineStream(ai, instruction.trim(), current, signal),
         cancelledRef,
         onEvent: plugins.onEvent,
         onDone: (data) => {
+          produced = true;
           // The proposal was for the draft this one replaces; the new draft's
           // missing-plugins event (if it references any) follows `done`.
           plugins.reset();
@@ -191,6 +214,7 @@ const PromptGenerateTab = forwardRef<PromptGenerateTabRef, PromptGenerateTabProp
           // discarded and its outcome is reported under its own id.
           draftOutcome.offered('pipeline-generate', data.props, data.draftId);
         },
+        onSettled: () => { if (!produced) keepPrevious(before); },
       });
     };
 
@@ -252,7 +276,7 @@ const PromptGenerateTab = forwardRef<PromptGenerateTabRef, PromptGenerateTabProp
         {/* After a failed generation the error is the ONE panel, with Regenerate. */}
         <ErrorAlert
           message={error || ai.error}
-          onRetry={failed && error && !disabled && !generating && !ai.aiDisabled && ai.ready && !quotaBlocked && prompt.trim() ? () => { void handleGenerate(); } : undefined}
+          onRetry={failed && error && !disabled && !generating && !ai.aiDisabled && ai.ready && !quotaBlocked && prompt.trim() ? handleGenerate : undefined}
           retryLabel="Regenerate"
         />
 
@@ -294,7 +318,8 @@ const PromptGenerateTab = forwardRef<PromptGenerateTabRef, PromptGenerateTabProp
           generatorWarnings={validationWarnings}
           tabProblems={tabProblems}
           incomplete={incomplete}
-          onRegenerate={() => { void handleGenerate(); }}
+          keptPrevious={keptPrevious}
+          onRegenerate={handleGenerate}
           onEditJson={editJson}
           onRefine={(instruction) => { void handleRefine(instruction); }}
           aiBlocked={ai.aiDisabled || !ai.ready || quotaBlocked}
@@ -311,6 +336,14 @@ const PromptGenerateTab = forwardRef<PromptGenerateTabRef, PromptGenerateTabProp
           />
         </GeneratedConfigReview>
         {generatedProps && <AIServedBy servedBy={servedBy} usage={usage} />}
+        {confirmRegenerate && (
+          <ReplaceDraftDialog
+            onConfirm={() => { setConfirmRegenerate(false); void runGenerate(); }}
+            onCancel={() => setConfirmRegenerate(false)}
+          >
+            Regenerating replaces this draft with a new one, and the changes you made to it here — plugins swapped, steps removed, the project name — go with it.
+          </ReplaceDraftDialog>
+        )}
       </div>
     );
   },

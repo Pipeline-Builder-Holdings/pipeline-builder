@@ -244,6 +244,7 @@ function ReasonDialog({ title, confirmLabel, onConfirm, onClose }: {
       title={title}
       onClose={onClose}
       dirty={reason.trim().length > 0}
+      busy={submit.pending}
       footer={(requestClose) => (
         <ModalFooter
           onCancel={requestClose}

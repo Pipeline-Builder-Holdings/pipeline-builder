@@ -11,10 +11,8 @@
  * with the server's own pagination and total.
  */
 
-export type AuditQuickFilterKey = 'ecosystem' | 'moderation' | 'remediation' | 'exemptions' | 'cleanup';
-
 export interface AuditQuickFilter {
-  key: AuditQuickFilterKey;
+  key: string;
   label: string;
   title: string;
   /** `foo.` = prefix match; anything else = exact action. */
@@ -22,7 +20,7 @@ export interface AuditQuickFilter {
 }
 
 /** The group definitions — the single source of truth. */
-export const AUDIT_QUICK_FILTERS: Readonly<Record<AuditQuickFilterKey, AuditQuickFilter>> = {
+export const AUDIT_QUICK_FILTERS = {
   ecosystem: {
     key: 'ecosystem',
     label: 'Ecosystem',
@@ -113,10 +111,12 @@ export const AUDIT_QUICK_FILTERS: Readonly<Record<AuditQuickFilterKey, AuditQuic
       'toolchain.release.delete',
     ],
   },
-};
+} as const satisfies Record<string, AuditQuickFilter>;
+
+export type AuditQuickFilterKey = keyof typeof AUDIT_QUICK_FILTERS;
 
 export function isAuditQuickFilterKey(v: string | undefined): v is AuditQuickFilterKey {
-  return v === 'ecosystem' || v === 'moderation' || v === 'remediation' || v === 'exemptions' || v === 'cleanup';
+  return v !== undefined && Object.hasOwn(AUDIT_QUICK_FILTERS, v);
 }
 
 /** The `actions` query value for a group. */

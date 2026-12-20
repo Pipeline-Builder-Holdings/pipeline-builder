@@ -55,7 +55,7 @@ import { ASK_PROVENANCE, commitTargetFor, declined } from '../proposals.js';
 import { restoreSecrets } from '../secret-redaction.js';
 import type { AgentToolDeps, ToolMeta } from '../tool-deps.js';
 import { ResourceId } from '../tool-deps.js';
-import { asRecord, buildDiff, schemaProblems, settleRead, unwrap } from '../tool-helpers.js';
+import { asRecord, buildDiff, isoTimestampOf, schemaProblems, settleRead, unwrap } from '../tool-helpers.js';
 import { unavailableText } from './shapes.js';
 
 /**
@@ -72,46 +72,82 @@ const TEMPLATE_EDIT_FIELDS = ['name', 'description', 'keywords', 'category', 'pr
 /** Editable plugin fields: the descriptive catalog table, and nothing else. */
 const PLUGIN_EDIT_FIELDS = PLUGIN_CATALOG_FIELDS;
 
-/** Each edit kind's update route, from api-core's commit table. */
-export const EDIT_COMMITS: Readonly<Record<EditProposal['kind'], CommitTarget>> = {
-  'pipeline-edit': commitTargetFor('pipeline-edit', 'PUT', 'pipelines:write'),
-  'plugin-edit': commitTargetFor('plugin-edit', 'PUT', 'plugins:write'),
-  'template-edit': commitTargetFor('template-edit', 'PUT', 'templates:write'),
-};
-
-/**
- * The body schema of each commit route — the api-core schema `PUT /pipelines/:id`,
- * `PUT /plugins/:id` and `PUT /pipeline-templates/:id` validate with. The commit
- * payload (`pick(proposed, changedFields)`) is checked against it before the
- * draft is offered, so a value the route would 400 (a role shape the pipeline
- * validator refuses, a template input with no `type`) is declined here, where
- * the model can correct it, instead of failing when the user presses Apply.
- */
-interface PayloadSchema {
-  safeParse(v: unknown): { success: true } | { success: false; error: Parameters<typeof schemaProblems>[0] };
+/** What one kind of edit reads, may change, and commits to. */
+interface EditSpec {
+  /** The tool that proposes it (named in the refused-field audit). */
+  toolName: AskToolName;
+  /** Which peer holds the entity, and its path there (`<path>/:id`). */
+  peer: 'pipeline' | 'plugin';
+  path: string;
+  /** The key the read's reply nests the entity under. */
+  envelope: string;
+  /** The fields a change may name. */
+  fields: readonly string[];
+  /** The update route, from api-core's commit table. */
+  commit: CommitTarget;
+  /**
+   * The api-core body schema the update route validates with. The commit payload
+   * (`pick(proposed, changedFields)`) is checked against it before the draft is
+   * offered, so a value the route would 400 (a role shape the pipeline validator
+   * refuses, a template input with no `type`) is declined here, where the model
+   * can correct it, instead of failing when the user presses Apply.
+   */
+  payload: { safeParse(v: unknown): { success: true } | { success: false; error: Parameters<typeof schemaProblems>[0] } };
+  /** The entity fields its card is titled with, first present wins (else its id). */
+  label: readonly string[];
 }
+
+/** Every edit kind. */
+const EDITS: Readonly<Record<EditProposal['kind'], EditSpec>> = {
+  'pipeline-edit': {
+    toolName: 'propose_pipeline_edit',
+    peer: 'pipeline',
+    path: '/pipelines',
+    envelope: 'pipeline',
+    fields: PIPELINE_EDIT_FIELDS,
+    commit: commitTargetFor('pipeline-edit', 'PUT', 'pipelines:write'),
+    payload: PipelineUpdateSchema,
+    label: ['pipelineName', 'project'],
+  },
+  'plugin-edit': {
+    toolName: 'propose_plugin_edit',
+    peer: 'plugin',
+    path: '/plugins',
+    envelope: 'plugin',
+    fields: PLUGIN_EDIT_FIELDS,
+    commit: commitTargetFor('plugin-edit', 'PUT', 'plugins:write'),
+    payload: PluginUpdateSchema,
+    label: ['name'],
+  },
+  'template-edit': {
+    toolName: 'propose_template_edit',
+    peer: 'pipeline',
+    path: '/pipeline-templates',
+    envelope: 'template',
+    fields: TEMPLATE_EDIT_FIELDS,
+    commit: commitTargetFor('template-edit', 'PUT', 'templates:write'),
+    payload: PipelineTemplateUpdateSchema,
+    label: ['name'],
+  },
+};
 
 /** The `changes` object the model supplies. Field names are checked against the tool's allowlist. */
 const ChangesSchema = z
   .record(z.string(), z.any())
   .describe('Only the fields to change, keyed by field name, each carrying its COMPLETE new value');
 
+/** An edit tool's input: the entity (`id` described for the model), the change, and why. */
+const editInput = (id: string) => z.object({
+  id: ResourceId.describe(id),
+  changes: ChangesSchema,
+  reason: z.string().max(500).optional().describe('One sentence: what this change does and why'),
+});
+type EditInput = z.infer<ReturnType<typeof editInput>>;
+
 /** Pull `{ pipeline: … }` / `{ plugin: … }` / `{ template: … }` out, tolerating a bare body. */
 function named(value: unknown, key: string): Record<string, unknown> {
   const rec = asRecord(value);
   return key in rec ? asRecord(rec[key]) : rec;
-}
-
-/**
- * The optimistic-concurrency token of the base read: its `updatedAt`, as the
- * ISO string the update routes compare (at millisecond precision). Omitted when
- * the read carried no usable timestamp.
- */
-function baseUpdatedAtOf(current: Record<string, unknown>): { baseUpdatedAt?: string } {
-  const v = current.updatedAt;
-  if (typeof v !== 'string' && !(v instanceof Date)) return {};
-  const d = new Date(v);
-  return Number.isNaN(d.getTime()) ? {} : { baseUpdatedAt: d.toISOString() };
 }
 
 /** What each tool needs to be offered, and whose rows it reads (rule R5). */
@@ -123,90 +159,83 @@ export const editToolMeta = {
 } as const satisfies Partial<Record<AskToolName, ToolMeta>>;
 
 export function editTools(deps: AgentToolDeps): ToolSet {
-  const { pipeline, plugin, onRefusedFields } = deps;
+  const { onRefusedFields } = deps;
 
   /**
    * The shared body of every edit tool: read → diff → refuse what is off the
    * allowlist → decline an empty diff → hand back both sides.
    */
-  async function proposeEdit(opts: {
-    kind: EditProposal['kind'];
-    toolName: string;
-    id: string;
-    read: () => Promise<Record<string, unknown>>;
-    allowed: readonly string[];
-    changes: Record<string, unknown>;
-    reason?: string;
-    commit: CommitTarget;
-    /** The commit route's body schema. */
-    payload: PayloadSchema;
-    label: (current: Record<string, unknown>) => string;
-  }): Promise<EditProposal | DeclinedProposal> {
-    const noun = opts.kind.replace('-edit', '');
-    const read = await settleRead(opts.read);
-    if (!read.ok) return declined(opts.kind, `Could not read the current ${noun}: ${unavailableText(read.unavailable)}`);
+  async function proposeEdit(
+    kind: EditProposal['kind'],
+    { id, changes, reason }: EditInput,
+  ): Promise<{ declined: DeclinedProposal } | { proposal: EditProposal; current: Record<string, unknown> }> {
+    const spec = EDITS[kind];
+    const noun = kind.replace('-edit', '');
+    const decline = (why: string, refusedFields?: string[]) => ({ declined: { ...declined(kind, why), ...(refusedFields ? { refusedFields } : {}) } });
+    const read = await settleRead(async () => named(unwrap(await deps[spec.peer].get(`${spec.path}/${encodeURIComponent(id)}`)), spec.envelope));
+    if (!read.ok) return decline(`Could not read the current ${noun}: ${unavailableText(read.unavailable)}`);
     const current = read.value;
 
     // Put the real secrets back where the model left placeholders — before the
     // diff, so an untouched secret is not a change and a placeholder is never
     // proposed (let alone applied) in its place.
-    const secrets = restoreSecrets(opts.changes, current);
+    const secrets = restoreSecrets(asRecord(changes), current);
     if (secrets.unknownPlaceholders.length > 0) {
-      return declined(opts.kind,
+      return decline(
         `The change carries a redacted secret value that matches nothing in the current ${noun} (${secrets.unknownPlaceholders.join(', ')}). `
         + `Secret values are never shown to the assistant: keep each [REDACTED:…] placeholder exactly as the ${noun} was read, or read it again first.`);
     }
     if (secrets.misplacedPlaceholders.length > 0) {
-      return declined(opts.kind,
+      return decline(
         `A redacted secret value can only stay where a secret belongs (${secrets.misplacedPlaceholders.join(', ')}). `
         + 'Leave each [REDACTED:…] placeholder in a secret field (env, buildArgs, a token/secret/password key); it is never copied into another field.');
     }
     if (secrets.duplicatedPlaceholders.length > 0) {
-      return declined(opts.kind,
+      return decline(
         `A redacted secret value was copied into more places than it occurs in the current ${noun} (${secrets.duplicatedPlaceholders.join(', ')}). `
         + 'Each [REDACTED:…] placeholder may stay where it was or move with its step, never be duplicated into another field; the user adds a secret in the editor.');
     }
     if (secrets.overwrittenSecrets.length > 0) {
-      return declined(opts.kind,
+      return decline(
         `Secret values cannot be changed through the assistant (${secrets.overwrittenSecrets.join(', ')}). `
         + `Leave each [REDACTED:…] placeholder as it was read; the user changes a secret in the ${noun} editor.`);
     }
 
-    const diff = buildDiff(current, secrets.value as Record<string, unknown>, opts.allowed);
-    if (diff.refusedFields.length > 0) onRefusedFields(opts.toolName, diff.refusedFields);
+    const diff = buildDiff(current, secrets.value as Record<string, unknown>, spec.fields);
+    if (diff.refusedFields.length > 0) onRefusedFields(spec.toolName, diff.refusedFields);
 
     if (diff.changedFields.length === 0) {
       const why = diff.refusedFields.length > 0
-        ? `None of the requested fields is editable here. Editable: ${opts.allowed.join(', ')}.`
+        ? `None of the requested fields is editable here. Editable: ${spec.fields.join(', ')}.`
         : 'The requested values already match the current ones — nothing to change.';
-      return { ...declined(opts.kind, why), refusedFields: diff.refusedFields };
+      return decline(why, diff.refusedFields);
     }
 
     // Exactly what Apply sends (secrets restored), judged by the route that receives it.
-    const verdict = opts.payload.safeParse(diff.proposed);
+    const verdict = spec.payload.safeParse(diff.proposed);
     if (!verdict.success) {
-      return {
-        ...declined(opts.kind, `The change is not one the ${noun} update API accepts: ${schemaProblems(verdict.error)}. Correct those fields and propose it again.`),
-        refusedFields: diff.refusedFields,
-      };
+      return decline(`The change is not one the ${noun} update API accepts: ${schemaProblems(verdict.error)}. Correct those fields and propose it again.`, diff.refusedFields);
     }
 
-    return {
-      kind: opts.kind,
-      id: opts.id,
-      target: opts.label(current),
+    const label = spec.label.map((f) => current[f]).find((v) => v !== undefined && v !== null);
+    const baseUpdatedAt = isoTimestampOf(current.updatedAt);
+    const proposal: EditProposal = {
+      kind,
+      id,
+      target: String(label ?? id),
       changedFields: diff.changedFields,
       current: diff.current,
       proposed: diff.proposed,
       changedPaths: diff.changedPaths,
-      commit: opts.commit,
-      description: opts.reason,
+      commit: spec.commit,
+      description: reason,
       refusedFields: diff.refusedFields,
       ...(secrets.addedSecrets.length > 0 ? { addedSecrets: secrets.addedSecrets } : {}),
       ...(secrets.relocatedSecrets.length > 0 ? { relocatedSecrets: secrets.relocatedSecrets } : {}),
-      ...baseUpdatedAtOf(current),
+      ...(baseUpdatedAt !== null ? { baseUpdatedAt } : {}),
       provenance: ASK_PROVENANCE,
     };
+    return { proposal, current };
   }
 
   return {
@@ -220,29 +249,11 @@ export function editTools(deps: AgentToolDeps): ToolSet {
         + 'keywords quoted as JSON strings; pass a changed one as plain text, without the quotes. Returns a reviewable '
         + 'before/after diff, checked as the update route will check it; '
         + `nothing is changed until the user applies it. Editable fields: ${PIPELINE_EDIT_FIELDS.join(', ')}.`,
-      inputSchema: z.object({
-        id: ResourceId.describe('The pipeline id'),
-        changes: ChangesSchema,
-        reason: z.string().max(500).optional().describe('One sentence: what this change does and why'),
-      }),
-      execute: async ({ id, changes, reason }) => {
-        let currentDoc: Record<string, unknown> = {};
-        const proposal = await proposeEdit({
-          kind: 'pipeline-edit',
-          toolName: 'propose_pipeline_edit',
-          id,
-          read: async () => {
-            currentDoc = named(unwrap(await pipeline.get(`/pipelines/${encodeURIComponent(id)}`)), 'pipeline');
-            return currentDoc;
-          },
-          allowed: PIPELINE_EDIT_FIELDS,
-          changes: asRecord(changes),
-          reason,
-          commit: EDIT_COMMITS['pipeline-edit'],
-          payload: PipelineUpdateSchema,
-          label: (c) => String(c.pipelineName ?? c.project ?? id),
-        });
-        if (!('changedFields' in proposal)) return proposal;
+      inputSchema: editInput('The pipeline id'),
+      execute: async (input) => {
+        const edit = await proposeEdit('pipeline-edit', input);
+        if ('declined' in edit) return edit.declined;
+        const { proposal, current } = edit;
         // Every editable field (name, description, keywords, props) is one a
         // rule can read, so every edit is dry-run — and against the pipeline AS
         // IT WILL BE, its stored visibility/owner/labels included, exactly the
@@ -251,8 +262,8 @@ export function editTools(deps: AgentToolDeps): ToolSet {
         // refusal (a frozen name, a contract or template rule, an unresolved
         // plugin) is on the card before the click, not a failed Apply.
         const [compliance, validation] = await Promise.all([
-          checkDraft(deps, 'pipeline', pickRuleAttributes('pipeline', { ...currentDoc, ...proposal.proposed })),
-          checkPipelineEdit(deps, id, proposal.proposed),
+          checkDraft(deps, 'pipeline', pickRuleAttributes('pipeline', { ...current, ...proposal.proposed })),
+          checkPipelineEdit(deps, input.id, proposal.proposed),
         ]);
         return { ...proposal, compliance, validation };
       },
@@ -265,29 +276,11 @@ export function editTools(deps: AgentToolDeps): ToolSet {
         + 'nothing is changed until the user applies it. What a plugin RUNS (commands, env, secrets, compute '
         + 'type, name, version) is NOT editable — that is a new version with a new image, so propose a new '
         + `plugin instead. Editable fields: ${PLUGIN_EDIT_FIELDS.join(', ')}.`,
-      inputSchema: z.object({
-        id: ResourceId.describe('The plugin id'),
-        changes: ChangesSchema,
-        reason: z.string().max(500).optional().describe('One sentence: what this change does and why'),
-      }),
-      execute: async ({ id, changes, reason }) => {
-        let currentDoc: Record<string, unknown> = {};
-        const proposal = await proposeEdit({
-          kind: 'plugin-edit',
-          toolName: 'propose_plugin_edit',
-          id,
-          read: async () => {
-            currentDoc = named(unwrap(await plugin.get(`/plugins/${encodeURIComponent(id)}`)), 'plugin');
-            return currentDoc;
-          },
-          allowed: PLUGIN_EDIT_FIELDS,
-          changes: asRecord(changes),
-          reason,
-          commit: EDIT_COMMITS['plugin-edit'],
-          payload: PluginUpdateSchema,
-          label: (c) => String(c.name ?? id),
-        });
-        if (!('changedFields' in proposal)) return proposal;
+      inputSchema: editInput('The plugin id'),
+      execute: async (input) => {
+        const edit = await proposeEdit('plugin-edit', input);
+        if ('declined' in edit) return edit.declined;
+        const { proposal, current } = edit;
         // Catalog fields such as `keywords` and `category` are readable by
         // compliance rules, so the edited spec is dry-run like any other draft —
         // the WHOLE spec as it would stand after the edit, its STORED visibility
@@ -297,7 +290,7 @@ export function editTools(deps: AgentToolDeps): ToolSet {
         // (name, publisher, compute type…) reading absent.
         return {
           ...proposal,
-          compliance: await checkDraft(deps, 'plugin', pickRuleAttributes('plugin', { ...currentDoc, ...proposal.proposed })),
+          compliance: await checkDraft(deps, 'plugin', pickRuleAttributes('plugin', { ...current, ...proposal.proposed })),
         };
       },
     }),
@@ -310,36 +303,18 @@ export function editTools(deps: AgentToolDeps): ToolSet {
         + 'template is validated exactly as the update API will validate it (unknown scope roots, reference '
         + 'cycles, undeclared {{ vars.X }}). Returns a reviewable before/after diff; nothing is changed until '
         + `the user applies it. Editable fields: ${TEMPLATE_EDIT_FIELDS.join(', ')}.`,
-      inputSchema: z.object({
-        id: ResourceId.describe('The template id (from list_templates)'),
-        changes: ChangesSchema,
-        reason: z.string().max(500).optional().describe('One sentence: what this change does and why'),
-      }),
-      execute: async ({ id, changes, reason }) => {
-        let currentDoc: Record<string, unknown> = {};
-        const proposal = await proposeEdit({
-          kind: 'template-edit',
-          toolName: 'propose_template_edit',
-          id,
-          read: async () => {
-            currentDoc = named(unwrap(await pipeline.get(`/pipeline-templates/${encodeURIComponent(id)}`)), 'template');
-            return currentDoc;
-          },
-          allowed: TEMPLATE_EDIT_FIELDS,
-          changes: asRecord(changes),
-          reason,
-          commit: EDIT_COMMITS['template-edit'],
-          payload: PipelineTemplateUpdateSchema,
-          label: (c) => String(c.name ?? id),
-        });
-        if (!('changedFields' in proposal)) return proposal;
+      inputSchema: editInput('The template id (from list_templates)'),
+      execute: async (input) => {
+        const edit = await proposeEdit('template-edit', input);
+        if ('declined' in edit) return edit.declined;
+        const { proposal, current } = edit;
         const touchesBody = proposal.changedFields.includes('props') || proposal.changedFields.includes('inputs');
         if (!touchesBody) return proposal;
         // Validate the MERGED document: changing only `inputs` can leave a
         // placeholder in the untouched `props` undeclared, and changing only
         // `props` can introduce a placeholder the untouched `inputs` never
         // declared. Either way the update API would 400.
-        const merged = { ...currentDoc, ...proposal.proposed };
+        const merged = { ...current, ...proposal.proposed };
         return {
           ...proposal,
           validation: validateTemplateDraft(asRecord(merged)),

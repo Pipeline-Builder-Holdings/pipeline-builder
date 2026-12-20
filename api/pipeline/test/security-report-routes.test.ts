@@ -11,6 +11,7 @@ import { jest, describe, it, expect, beforeEach, afterAll } from '@jest/globals'
 import { getRouteGates } from '@pipeline-builder/api-core';
 import type { AnyFn } from '@pipeline-builder/api-core/testing';
 import { stubModule } from '@pipeline-builder/api-core/testing';
+import { memorySecurityReportStore } from './helpers/memory-security-report-store.js';
 import { apiCoreMock } from './helpers/mock-api-core.js';
 
 const mockRecordAudit = jest.fn<AnyFn>();
@@ -37,7 +38,7 @@ jest.unstable_mockModule('../src/services/pipeline-service.js', () => ({
 }));
 
 const { createSecurityReportRoutes, requireReportUploader } = await import('../src/routes/security-report-routes.js');
-const { memorySecurityReportStore, setSecurityReportStoreForTests } = await import('../src/services/security-report-store.js');
+const { setSecurityReportStoreForTests } = await import('../src/services/security-report-store.js');
 
 const res = () => {
   const r: any = { status: jest.fn<AnyFn>(), json: jest.fn<AnyFn>(), setHeader: jest.fn<AnyFn>(), headersSent: false };

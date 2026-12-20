@@ -68,9 +68,12 @@ const PIPELINE_EVENTS = {
 /** Notified when the metadata names no events. */
 const DEFAULT_PIPELINE_EVENTS: readonly NotificationEventName[] = ['FAILED', 'SUCCEEDED'];
 
+/** A trimmed non-blank string, as the operations-metadata check reads one; else undefined. */
+const text = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() ? value.trim() : undefined);
+
 function parseNotificationEvents(value: unknown): readonly string[] {
   if (Array.isArray(value)) return value;
-  if (typeof value === 'string') return value.split(',').map(s => s.trim());
+  if (text(value)) return String(value).split(',').map(s => s.trim());
   return DEFAULT_PIPELINE_EVENTS;
 }
 
@@ -561,24 +564,18 @@ export class PipelineBuilder extends Construct {
       // Scoped to exactly this org's platform secret (core/secret-arn.ts). The
       // synth reads it with a region-less SDK client (CodeBuild's own region)
       // by NAME, which only ever resolves in the build's own account and region.
-      if (platformSecretName) {
-        this.pipeline.synthProject.addToRolePolicy(new PolicyStatement({
-          effect: Effect.ALLOW,
-          actions: ['secretsmanager:GetSecretValue'],
-          resources: [secretArnForName(platformSecretName)],
-        }));
-      }
-      // Same grant for the registration key, and on the SYNTH project only: it
-      // is the one step that registers. Its NAME rides the pipeline-wide
+      // The registration key gets the same grant, on the SYNTH project only: it is
+      // the one step that registers. Its NAME rides the pipeline-wide
       // environment (resolveDefaults), not a SECRETS_MANAGER variable, so a
       // missing key skips the registration with a warning instead of failing
       // the build at DOWNLOAD_SOURCE — and a step without this grant cannot
       // read it.
-      if (registrationSecretName) {
+      for (const secretName of [platformSecretName, registrationSecretName]) {
+        if (!secretName) continue;
         this.pipeline.synthProject.addToRolePolicy(new PolicyStatement({
           effect: Effect.ALLOW,
           actions: ['secretsmanager:GetSecretValue'],
-          resources: [secretArnForName(registrationSecretName)],
+          resources: [secretArnForName(secretName)],
         }));
       }
 
@@ -596,9 +593,9 @@ export class PipelineBuilder extends Construct {
       }
 
       // ── SNS Notifications ──
-      const notificationTopicArn = meta[MetadataKeys.NOTIFICATION_TOPIC_ARN];
+      const notificationTopicArn = text(meta[MetadataKeys.NOTIFICATION_TOPIC_ARN]);
       const executionEvents = isTrue(meta[MetadataKeys.ENABLE_EXECUTION_EVENTS]);
-      const topic = typeof notificationTopicArn === 'string'
+      const topic = notificationTopicArn
         ? sns.Topic.fromTopicArn(this, 'NotificationTopic', notificationTopicArn)
         : undefined;
       // With execution events on, the ExecutionEventRule below forwards every
@@ -615,7 +612,7 @@ export class PipelineBuilder extends Construct {
 
       // ── Scheduled Execution ──
       if (props.synth.source.options?.trigger === TriggerType.SCHEDULE || props.schedule) {
-        const expr = props.schedule || (props.synth.source.options as { schedule?: string })?.schedule || 'rate(1 day)';
+        const expr = text(props.schedule) ?? text((props.synth.source.options as { schedule?: string })?.schedule) ?? 'rate(1 day)';
         new events.Rule(this, 'ScheduleRule', {
           schedule: events.Schedule.expression(expr),
           targets: [new targets.CodePipeline(cdkPipeline)],
@@ -625,22 +622,20 @@ export class PipelineBuilder extends Construct {
       // ── Execution Event Tracking (forward pipeline state changes to SNS) ──
       // `isTrue`, not truthiness: `"false"` is a truthy string, so the metadata
       // `"aws:cdk:operations:executionevents": "false"` would CREATE the rule.
-      if (executionEvents && typeof notificationTopicArn === 'string') {
+      if (executionEvents && topic) {
         new events.Rule(this, 'ExecutionEventRule', {
           eventPattern: {
             source: ['aws.codepipeline'],
             detailType: ['CodePipeline Pipeline Execution State Change'],
             resources: [cdkPipeline.pipelineArn],
           },
-          targets: [new targets.SnsTopic(
-            sns.Topic.fromTopicArn(this, 'ExecutionEventTopic', notificationTopicArn),
-          )],
+          targets: [new targets.SnsTopic(topic)],
         });
       }
 
       // ── Pipeline Metrics & Alarms ──
       // Same trap: `"aws:cdk:operations:metrics": "false"` would create the alarm.
-      const enableMetrics = isTrue(this.config.metadata.merged[MetadataKeys.ENABLE_METRICS]);
+      const enableMetrics = isTrue(meta[MetadataKeys.ENABLE_METRICS]);
       if (enableMetrics) {
         const alarm = new cloudwatch.Alarm(this, 'PipelineFailureAlarm', {
           metric: new cloudwatch.Metric({
@@ -674,9 +669,7 @@ export class PipelineBuilder extends Construct {
    */
   private buildArtifactBucket(): s3.IBucket | undefined {
     const meta = this.config.metadata.merged;
-    const kmsKeyArn = typeof meta[MetadataKeys.KMS_KEY_ARN] === 'string'
-      ? (meta[MetadataKeys.KMS_KEY_ARN] as string)
-      : undefined;
+    const kmsKeyArn = text(meta[MetadataKeys.KMS_KEY_ARN]);
     const retentionDays = asInt(meta[MetadataKeys.ARTIFACT_RETENTION_DAYS]);
 
     if (!kmsKeyArn && retentionDays === undefined) return undefined;

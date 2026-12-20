@@ -20,13 +20,12 @@ import { Router, type RequestHandler } from 'express';
 import { bodyFrom, ecosystemRoute, param } from './ecosystem-route.js';
 import { shapePlugin } from '../helpers/plugin-helpers.js';
 import { EcosystemError } from '../services/ecosystem/context.js';
+import { isUuid } from '../services/ecosystem/util.js';
 import { tidyOperatorEnabled } from '../services/tidy/config.js';
 import { tidyPreview } from '../services/tidy/pass.js';
 import { isPluginName, NeverTidyWriteSchema, readTidySettings, TidySettingsWriteSchema, writeTidySettings } from '../services/tidy/settings.js';
 import { readTidySummary } from '../services/tidy/summary.js';
 import { keepVersion, setNeverTidy } from '../services/tidy/usage.js';
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** The tidy routes (mounted at `/plugins`). */
 export function createTidyRoutes(): Router {
@@ -76,7 +75,7 @@ export function createTidyRoutes(): Router {
 
   router.post('/tidy/versions/:id/keep', write, audited('plugin.tidy.kept') as RequestHandler, ecosystemRoute(async ({ req, res, caller }) => {
     const id = param(req, 'id');
-    if (!UUID.test(id)) throw new EcosystemError(ErrorCode.VALIDATION_ERROR, 'id must be a plugin version id');
+    if (!isUuid(id)) throw new EcosystemError(ErrorCode.VALIDATION_ERROR, 'id must be a plugin version id');
     const kept = await keepVersion(caller.orgId, id, caller.userId);
     if (!kept) throw new EcosystemError(ErrorCode.NOT_FOUND, 'No version of yours with that id.');
     sendSuccess(res, 200, { plugin: shapePlugin(kept) });

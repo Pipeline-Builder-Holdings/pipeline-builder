@@ -40,6 +40,9 @@ export function summarizeBuildFailure(error: Error, isTimeout: boolean): { messa
   return { message: `Build failed (${reason}): ${maskSecrets(error.message)}`, reason, tail: [] };
 }
 
+/** Whether a failure message reads as a timeout (the `plugin.build.timeout` audit and the `timeout` metric label). */
+export const isTimeoutMessage = (message: string): boolean => /timed out|timeout/i.test(message);
+
 /**
  * Whether BullMQ treats `error` as unrecoverable. It checks the class OR the
  * name (`err.name == 'UnrecoverableError'`), and the name form is used on

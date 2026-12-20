@@ -257,6 +257,23 @@ const METRIC_CAPABLE_OPERATORS = new Set<string>(['and', 'or', 'unless', 'offset
 const OPERAND_AFTER = new Set<string>(['and', 'or', 'unless', 'atan2', 'bool', 'on', 'ignoring', 'group_left', 'group_right']);
 
 /**
+ * Reject mismatched `(` / `[`. Prometheus would refuse the rule — and with it
+ * the materialized file every org's rules share. (`{` is checked by
+ * {@link parseLabelset}.)
+ */
+function assertBalanced(tokens: Token[]): void {
+  const open: string[] = [];
+  for (const t of tokens) {
+    if (isTok(t, '(') || isTok(t, '[')) {
+      open.push(t.text);
+    } else if (isTok(t, ')') || isTok(t, ']')) {
+      if (open.pop() !== (t.text === ')' ? '(' : '[')) throw new PromQLRewriteError(`Unbalanced "${t.text}" at position ${t.start}`);
+    }
+  }
+  if (open.length > 0) throw new PromQLRewriteError(`Unbalanced "${open[open.length - 1]}" in expression`);
+}
+
+/**
  * Find every metric selector in the expression.
  *
  * `expectOperand` tracks whether the next token starts an operand (after `(`,
@@ -268,6 +285,7 @@ const OPERAND_AFTER = new Set<string>(['and', 'or', 'unless', 'atan2', 'bool', '
  */
 function findSelectors(expr: string): Selector[] {
   const tokens = tokenize(expr);
+  assertBalanced(tokens);
   const out: Selector[] = [];
   let bracketDepth = 0;
   let expectOperand = true;

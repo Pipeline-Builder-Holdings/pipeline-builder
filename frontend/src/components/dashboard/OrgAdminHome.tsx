@@ -34,6 +34,7 @@ import { useFeatures } from '@/hooks/useFeatures';
 import { useOrgHierarchy } from '@/hooks/useOrgHierarchy';
 import { useAuth } from '@/hooks/useAuth';
 import { useFetch } from '@/hooks/useFetch';
+import { subscriptionStatusLabel } from '@/lib/subscription-status';
 import { OrgSecurityCard } from '@/components/security/OrgSecurityCard';
 import { hasPermission } from '@/lib/auth-helpers';
 import api from '@/lib/api';
@@ -145,6 +146,7 @@ export function OrgAdminHome({ organizationId }: Props) {
           </div>
         </div>
         {loading && !quotas && <LoadingSpinner size="sm" />}
+        {home.data && !quotas && <p className="text-sm text-fg-muted">Couldn&apos;t load your quotas.</p>}
         {quotas && (
           <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
             {/* The curated subset, one tile per type, labelled from api-core's quota catalog. */}
@@ -244,7 +246,9 @@ export function OrgAdminHome({ organizationId }: Props) {
             </h3>
             <Link href="/dashboard/compliance" className="action-link text-xs">All rules →</Link>
           </div>
-          {complianceFailed ? (
+          {loading && !home.data ? (
+            <LoadingSpinner size="sm" />
+          ) : complianceFailed ? (
             <p className="text-sm text-fg-muted">Couldn&apos;t load recent compliance activity.</p>
           ) : blockedEntries.length === 0 ? (
             <div className="rounded-md bg-success-bg px-3 py-3 text-sm text-success flex items-center gap-2">
@@ -304,8 +308,8 @@ export function OrgAdminHome({ organizationId }: Props) {
             </div>
             <div className="rounded-md bg-surface-muted px-3 py-2">
               <div className="text-xs text-fg-muted">Status</div>
-              <div className="text-base font-medium text-fg capitalize">
-                {subscription.status}
+              <div className="text-base font-medium text-fg">
+                {subscriptionStatusLabel(subscription.status)}
                 {subscription.cancelAtPeriodEnd && (
                   <Badge color="yellow">cancels at period end</Badge>
                 )}

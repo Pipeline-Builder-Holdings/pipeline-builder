@@ -103,14 +103,27 @@ describe('creating an email destination', () => {
     expect(body(res).data.verificationEmail).toBe('sent');
   });
 
-  it('verifies an active member\'s address at once, sending nothing', async () => {
+  it('leaves a row unverified when its address changed while the member check ran', async () => {
+    // A concurrent edit replaced the target (and the token) mid-request. Marking
+    // the ROW verified by id then confirmed an address nobody had confirmed.
     sendAlertVerifyEmail.mockResolvedValue('member');
+    svc.confirmByTokenHash.mockResolvedValue(null);
     const res = mockRes();
     await call(ctl.createAlertDestination, { user, body: { channel: 'email', label: 'Me', target: 'admin@acme.test' } }, res);
 
-    const fields = svc.update.mock.calls[0]![1] as { verifiedAt: Date; verifyTokenHash: null };
-    expect(fields.verifiedAt).toBeInstanceOf(Date);
-    expect(fields.verifyTokenHash).toBeNull();
+    expect(svc.update).not.toHaveBeenCalled();
+    expect(body(res).data.destination.verifiedAt).toBeNull();
+  });
+
+  it('verifies an active member\'s address at once, sending nothing', async () => {
+    sendAlertVerifyEmail.mockResolvedValue('member');
+    svc.confirmByTokenHash.mockResolvedValue({ id: 'd-1', orgId: 'org-a', channel: 'email', verifiedAt: new Date() });
+    const res = mockRes();
+    await call(ctl.createAlertDestination, { user, body: { channel: 'email', label: 'Me', target: 'admin@acme.test' } }, res);
+
+    const stored = svc.create.mock.calls[0]![0] as { verifyTokenHash: string };
+    expect(svc.confirmByTokenHash).toHaveBeenCalledWith(stored.verifyTokenHash);
+    expect(body(res).data.destination.verifiedAt).toBeInstanceOf(Date);
     expect(body(res).data.verificationEmail).toBe('member');
   });
 

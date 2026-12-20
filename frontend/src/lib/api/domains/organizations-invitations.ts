@@ -3,7 +3,7 @@
 
 import type { ApiCore } from '../core';
 import { buildQuery } from '../util';
-import type { ApiResponse, Invitation, InvitationDelivery, InvitationStatus } from '@/types';
+import type { ApiResponse, PageInfo, Invitation, InvitationDelivery, InvitationStatus } from '@/types';
 import type { OrgRole } from '@pipeline-builder/api-core/wire-vocabulary';
 
 /**
@@ -21,7 +21,7 @@ export function organizationInvitationsApi(core: ApiCore) {
       /** A team in the active org's subtree, to list THAT team's invitations. */
       targetOrgId?: string;
     }, opts?: { signal?: AbortSignal }) => {
-      return core.request<ApiResponse<{ invitations: Invitation[]; pagination?: { total: number; offset: number; limit: number; hasMore: boolean } }>>(`/api/invitation${buildQuery(params)}`, { signal: opts?.signal });
+      return core.request<ApiResponse<{ invitations: Invitation[]; pagination?: PageInfo }>>(`/api/invitation${buildQuery(params)}`, { signal: opts?.signal });
     },
 
     /** Public preview of an invitation by its token (GET /invitation/:token).
@@ -86,7 +86,7 @@ export function organizationInvitationsApi(core: ApiCore) {
     },
 
     revokeInvitation: async (invitationId: string) => {
-      return core.request<ApiResponse<{ message: string }>>(`/api/invitation/${encodeURIComponent(invitationId)}`, {
+      return core.request<ApiResponse<undefined>>(`/api/invitation/${encodeURIComponent(invitationId)}`, {
         method: 'DELETE',
       });
     },

@@ -74,7 +74,7 @@ async function refuseIfInUse(
  * Long enough for a bulk delete of many tags in one sitting, short enough that a
  * session lifted hours ago cannot delete anything.
  */
-export const MANIFEST_DELETE_MAX_AUTH_AGE_S = 15 * 60;
+const MANIFEST_DELETE_MAX_AUTH_AGE_S = 15 * 60;
 
 /**
  * Register the destructive routes (each gated on `registry:purge`):

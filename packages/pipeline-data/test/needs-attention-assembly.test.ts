@@ -90,7 +90,7 @@ const row = (over: Record<string, unknown> = {}) => ({
 /** The stored-threshold read, which is a plain select on `dora_settings`. */
 function storedThresholds(value: Record<string, number> | null): void {
   mockSelect.mockReturnValue({
-    from: () => ({ where: () => ({ limit: () => Promise.resolve(value === null ? [] : [{ t: value }]) }) }),
+    from: () => ({ where: () => ({ limit: () => Promise.resolve(value === null ? [] : [{ value: value }]) }) }),
   });
 }
 
@@ -212,7 +212,7 @@ describe('getNeedsAttention', () => {
 
   it('falls back when the stored value is not an object', async () => {
     mockSelect.mockReturnValue({
-      from: () => ({ where: () => ({ limit: () => Promise.resolve([{ t: 'nonsense' }]) }) }),
+      from: () => ({ where: () => ({ limit: () => Promise.resolve([{ value: 'nonsense' }]) }) }),
     });
     const result = await service.getNeedsAttention(SCOPE) as { thresholds: NeedsAttentionThresholds };
     expect(result.thresholds.successRatePct).toBe(90);

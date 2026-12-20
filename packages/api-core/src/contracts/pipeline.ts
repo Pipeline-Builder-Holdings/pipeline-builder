@@ -18,14 +18,14 @@
 import { z } from 'zod';
 import { CASCADE_LEG_AUTH, CascadeOrgParams, OrgPurgeResponse } from './cascade.js';
 import { defineInternalEndpoint } from './define.js';
+import { orgIdField } from './fields.js';
 import { PerOrgKmsConfigSchema } from './platform.js';
 import { CODEPIPELINE_NAME_MAX_LENGTH, CODEPIPELINE_NAME_PATTERN } from '../types/pipeline-naming.js';
 import { AWS_REGION_PATTERN } from '../types/pipeline-runners.js';
 import { PIPELINE_REMEDIATION_UPGRADE_STATES, PLUGIN_REMEDIATION_ROLLOUTS } from '../types/plugin-remediation.js';
+import { EXACT_SEMVER_PATTERN } from '../utils/semver.js';
 
-const ORG_ID = /^[a-f0-9]{24}$/i;
-const ORG_ID_MESSAGE = 'orgId must be an organization id';
-const VERSION = /^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?(\+[a-zA-Z0-9.-]+)?$/;
+const orgIdValue = orgIdField();
 const REMEDIATION_AUTH = 'plugin service token (the remediation job, as SYSTEM_PLUGIN_REMEDIATION). Runs under a sysadmin tenant '
   + 'context scoped to the named org (or, for an Official listing fix, every org installing the listing); every pipeline move '
   + 'goes through the normal upgrade write path (template validation, contract check, compliance, resolution recording) and is '
@@ -79,7 +79,7 @@ export const PIPELINE_INTERNAL = {
       + 'Runs under a sysadmin tenant context.',
     params: z.object({}),
     body: z.object({
-      orgId: z.string({ error: ORG_ID_MESSAGE }).regex(ORG_ID, ORG_ID_MESSAGE).transform((s) => s.toLowerCase()).optional(),
+      orgId: orgIdValue.optional(),
       previousKmsConfig: PerOrgKmsConfigSchema.nullable().optional(),
     }).strict(),
     response: z.object({
@@ -115,12 +115,12 @@ export const PIPELINE_INTERNAL = {
     auth: REMEDIATION_AUTH,
     params: RemediationParams,
     body: z.object({
-      orgId: z.string().regex(ORG_ID, ORG_ID_MESSAGE).transform((s) => s.toLowerCase()).nullable(),
+      orgId: orgIdValue.nullable(),
       plugin: z.string().min(1).max(255),
       /** The listing publisher handle for a listed plugin; null for an org's own plugin. */
       publisher: z.string().min(1).max(64).nullable(),
-      fromVersion: z.string().regex(VERSION),
-      toVersion: z.string().regex(VERSION),
+      fromVersion: z.string().regex(EXACT_SEMVER_PATTERN),
+      toVersion: z.string().regex(EXACT_SEMVER_PATTERN),
       toPluginId: z.string().uuid(),
       /** Advisory ids the fix clears (proposal and notice copy). */
       advisoryIds: z.array(z.string().min(1).max(64)).max(500),
@@ -188,7 +188,7 @@ export const PIPELINE_INTERNAL = {
       + '`allowedOrgIds`, soft-deleted, or already registered to another org is never registered.',
     params: z.object({}),
     body: z.object({
-      allowedOrgIds: z.array(z.string().regex(ORG_ID, ORG_ID_MESSAGE).transform((s) => s.toLowerCase())).min(1).max(MAX_FIRST_EVENT_ORGS),
+      allowedOrgIds: z.array(orgIdValue).min(1).max(MAX_FIRST_EVENT_ORGS),
       pipelines: z.array(z.object({
         pipelineId: z.string().uuid(),
         // Recorded as the registry row's region and later signed into runner hints:

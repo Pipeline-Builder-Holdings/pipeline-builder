@@ -38,11 +38,6 @@ function toCodeBuildEnvVars(env: Record<string, string>): Record<string, { value
   );
 }
 
-/**
- * Build SECRETS_MANAGER-type environment variables from plugin secret declarations.
- * Uses naming convention: pipeline-builder/{orgId}/{secretName}
- * Each org manages these secrets in their own AWS Secrets Manager.
- */
 const VALID_SECRET_NAME = /^[a-zA-Z0-9/_+=.@-]+$/;
 
 /**
@@ -55,6 +50,11 @@ const VALID_SECRET_NAME = /^[a-zA-Z0-9/_+=.@-]+$/;
  */
 const REGISTRY_CREDENTIAL_SECRET = 'registry-push';
 
+/**
+ * Build SECRETS_MANAGER-type environment variables from plugin secret declarations.
+ * Uses naming convention: pipeline-builder/{orgId}/{secretName}
+ * Each org manages these secrets in their own AWS Secrets Manager.
+ */
 function toSecretEnvVars(
   secrets: Array<{ name: string; required: boolean }>,
   orgId: string,

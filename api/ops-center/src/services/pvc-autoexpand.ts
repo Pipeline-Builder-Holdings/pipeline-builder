@@ -44,6 +44,7 @@
  */
 
 import { createLogger, errorMessage } from '@pipeline-builder/api-core';
+import { nextStepGi } from './stepped-growth.js';
 import { incCounter, setGauge } from '../observability/metrics.js';
 import { claimCooldown, COOLDOWN_UNAVAILABLE } from '../utils/cooldown.js';
 import { k8sRequest } from '../utils/k8s-client.js';
@@ -127,30 +128,6 @@ export function parseQuantityToBytes(q: string): number | null {
   return n * (binary[suffix] ?? decimal[suffix] ?? 1);
 }
 
-/**
- * The next size, or null when the claim must not grow.
- *
- * Rounds UP to a whole GiB: EBS allocates in whole GiB anyway, and a fractional
- * request would be rounded by the CSI driver into a size this code did not
- * choose — which would then disagree with the ceiling arithmetic.
- */
-export function nextSizeGi(
-  currentBytes: number,
-  originalBytes: number,
-  cfg: Pick<AutoExpandConfig, 'stepFactor' | 'ceilingFactor' | 'maxGi'>,
-): { toGi: number } | { atCeiling: true; ceilingGi: number } {
-  const currentGi = currentBytes / GIB;
-  const ceilingGi = Math.min((originalBytes / GIB) * cfg.ceilingFactor, cfg.maxGi);
-  // Already at or past the ceiling: never submit, and let the caller alert.
-  if (currentGi >= ceilingGi) return { atCeiling: true, ceilingGi };
-  const stepped = Math.ceil(currentGi * cfg.stepFactor);
-  const toGi = Math.min(stepped, Math.floor(ceilingGi));
-  // Clamping to the ceiling can land on the current size; growth must be strict
-  // because neither EBS nor Kubernetes can undo an expansion.
-  if (toGi <= currentGi) return { atCeiling: true, ceilingGi };
-  return { toGi };
-}
-
 interface PvcBody {
   metadata?: { annotations?: Record<string, string>; labels?: Record<string, string>; ownerReferences?: { kind: string }[] };
   spec?: { resources?: { requests?: { storage?: string } }; storageClassName?: string };
@@ -221,7 +198,7 @@ export async function expandClaim(
     const originalPinned = pinnedBytes !== null && pinnedBytes > 0;
     const originalBytes = originalPinned ? pinnedBytes : currentBytes;
 
-    const decision = nextSizeGi(currentBytes, originalBytes, cfg);
+    const decision = nextStepGi(currentBytes / GIB, originalBytes / GIB, cfg);
     if ('atCeiling' in decision) {
       incCounter('pvc_autoexpand_total', { ...labels, result: 'at-ceiling' });
       // A gauge, not just a counter: "this claim is pinned at its ceiling" is a

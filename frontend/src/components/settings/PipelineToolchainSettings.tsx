@@ -18,6 +18,7 @@ import { StepUpModal } from '@/components/admin/StepUpModal';
 import { useToast } from '@/components/ui/Toast';
 import { useAuth } from '@/hooks/useAuth';
 import { useFetch } from '@/hooks/useFetch';
+import { useMutation } from '@/hooks/useMutation';
 import { useOrgHierarchy } from '@/hooks/useOrgHierarchy';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
@@ -58,6 +59,8 @@ interface PendingWrite {
   reason?: string;
   /** What the confirmation calls it. */
   action: string;
+  /** What the toast says once it is stored. */
+  done: string;
 }
 
 /**
@@ -105,7 +108,6 @@ export function PipelineToolchainSettings({ canEdit, readOnly }: { canEdit: bool
   const [draft, setDraft] = useState<string>(FOLLOW);
   const [reason, setReason] = useState('');
   const [pending, setPending] = useState<PendingWrite | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [showOlder, setShowOlder] = useState(false);
   // The selection the list sorts by is frozen while the older releases are open,
   // so a release chosen there stays put instead of jumping up under the pointer.
@@ -122,7 +124,6 @@ export function PipelineToolchainSettings({ canEdit, readOnly }: { canEdit: bool
     setDraft(FOLLOW);
     setReason('');
     setPending(null);
-    setError(null);
     setShowOlder(false);
     setListedSelection(FOLLOW);
     setOlderLimit(OLDER_PAGE);
@@ -142,6 +143,35 @@ export function PipelineToolchainSettings({ canEdit, readOnly }: { canEdit: bool
     onSuccess: (v) => { if (v) setDraft(v.view.orgDefault?.releaseVersion ?? FOLLOW); },
   });
   const data = read.data;
+
+  const landed = (write: PendingWrite, warnings: Parameters<typeof warningMessages>[0]) => {
+    toast.success(write.done);
+    for (const w of warningMessages(warnings)) toast.warning(w);
+    setReason('');
+    return read.refetch();
+  };
+  const writeM = useMutation({
+    fn: async (write: PendingWrite, stepUpToken: string) => {
+      if (write.releaseVersion === null) {
+        await api.clearToolchainOrgDefault(stepUpToken);
+        return undefined;
+      }
+      const res = await api.setToolchainOrgDefault(
+        { releaseVersion: write.releaseVersion, ...(write.reason ? { reason: write.reason } : {}) },
+        stepUpToken,
+      );
+      return res.data?.warnings;
+    },
+    scopeKey: orgId,
+    formatError: (err) => toolchainErrorMessage(err, 'Could not change the organization default'),
+    onSuccess: async (writeWarnings, write) => { await landed(write, writeWarnings); },
+    // A token that raced its expiry is refused again and the global dialog
+    // replays the write: the default moved all the same.
+    onStepUpResumed: (replay, write) => {
+      void landed(write, (replay as Awaited<ReturnType<typeof api.setToolchainOrgDefault>>).data?.warnings);
+    },
+  });
+  const { error } = writeM;
 
   const editable = canEdit && !readOnly;
 
@@ -202,26 +232,16 @@ export function PipelineToolchainSettings({ canEdit, readOnly }: { canEdit: bool
   const previous = history.find((h) => h.releaseVersion !== ownOrNull);
 
   const run = async (write: PendingWrite, stepUpToken: string) => {
-    setError(null);
     try {
-      if (write.releaseVersion === null) {
-        await api.clearToolchainOrgDefault(stepUpToken);
-        toast.success(isTeam ? `Now inheriting from ${rootName}` : 'Now following the platform default');
-      } else {
-        const res = await api.setToolchainOrgDefault(
-          { releaseVersion: write.releaseVersion, ...(write.reason ? { reason: write.reason } : {}) },
-          stepUpToken,
-        );
-        toast.success(`Organization default set to ${write.releaseVersion}`);
-        for (const w of warningMessages(res.data?.warnings)) toast.warning(w);
-      }
-      setReason('');
-      await read.refetch();
-    } catch (err) {
-      setError(toolchainErrorMessage(err, 'Could not change the organization default'));
+      await writeM.run(write, stepUpToken);
     } finally {
       setPending(null);
     }
+  };
+
+  const doneText = (releaseVersion: string | null) => {
+    if (releaseVersion !== null) return `Organization default set to ${releaseVersion}`;
+    return isTeam ? `Now inheriting from ${rootName}` : 'Now following the platform default';
   };
 
   const save = () => {
@@ -232,6 +252,7 @@ export function PipelineToolchainSettings({ canEdit, readOnly }: { canEdit: bool
       action: releaseVersion === null
         ? (isTeam ? `Inherit the toolchain from ${rootName}` : 'Follow the platform toolchain default')
         : `Set the organization toolchain default to ${releaseVersion}`,
+      done: doneText(releaseVersion),
     });
   };
 
@@ -243,6 +264,7 @@ export function PipelineToolchainSettings({ canEdit, readOnly }: { canEdit: bool
       action: previous.releaseVersion === null
         ? 'Revert to following the platform toolchain default'
         : `Revert the organization toolchain default to ${previous.releaseVersion}`,
+      done: doneText(previous.releaseVersion),
     });
   };
 

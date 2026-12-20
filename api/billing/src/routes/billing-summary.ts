@@ -19,7 +19,7 @@ import {
 } from '@pipeline-builder/api-core';
 import { withRoute } from '@pipeline-builder/api-server';
 import { Router } from 'express';
-import type { RequestHandler } from 'express';
+import type { Request, RequestHandler, Response } from 'express';
 import { config } from '../config.js';
 import { billingServiceAuth, getBillingTimeout } from '../helpers/billing-helpers.js';
 import { getBillingSummary, listBillingInvoices, getAdminBillingSummary } from '../helpers/billing-ledger.js';
@@ -27,8 +27,22 @@ import { allocateCosts } from '../helpers/cost-allocation.js';
 import { fetchSeatUsage } from '../helpers/downstream-client.js';
 import { getTeamUsage } from '../helpers/team-usage.js';
 
-const logger = createLogger('billing-summary');
+/** Lets a system admin call these routes for another org (`x-org-id`). Kept a literal in each
+ *  route file: api-core's org-header-override-allowlist test reviews its use per file. */
 const AUTH_OPTS = { allowOrgHeaderOverride: true } as const;
+
+const logger = createLogger('billing-summary');
+
+/** The optional `?from=&to=` window, or null once a malformed date has been answered with a 400. */
+function dateWindow(req: Request, res: Response): { from?: Date; to?: Date } | null {
+  const from = parseOptionalDate(req.query.from);
+  const to = parseOptionalDate(req.query.to);
+  if (from === null || to === null) {
+    sendError(res, 400, 'from/to must be ISO dates', ErrorCode.VALIDATION_ERROR);
+    return null;
+  }
+  return { from, to };
+}
 
 /**
  * Resolve the org→team subtree `[self, …descendants]` for a rollup — but only
@@ -36,7 +50,7 @@ const AUTH_OPTS = { allowOrgHeaderOverride: true } as const;
  * Otherwise just the caller's own org. Shared by the allocation + usage routes
  * so their rollup authz can never drift.
  */
-async function resolveSubtreeOrgIds(req: import('express').Request, orgId: string): Promise<string[]> {
+async function resolveSubtreeOrgIds(req: Request, orgId: string): Promise<string[]> {
   const wantsRollup = req.query.includeDescendants === 'true' && userHasPermission(req, 'reports:rollup');
   if (!wantsRollup) return [orgId];
   const descendants = await fetchOrgDescendants(orgId, {
@@ -64,17 +78,17 @@ export function createBillingSummaryRoutes(): Router {
   const router: Router = Router();
 
   router.get('/summary', requireAuth(AUTH_OPTS) as RequestHandler, requirePermission('billing:read') as RequestHandler, withRoute(async ({ req, res, orgId }) => {
-    const from = parseOptionalDate(req.query.from);
-    const to = parseOptionalDate(req.query.to);
-    if (from === null || to === null) return sendError(res, 400, 'from/to must be ISO dates', ErrorCode.VALIDATION_ERROR);
+    const window = dateWindow(req, res);
+    if (!window) return;
+    const { from, to } = window;
     logger.debug('Billing summary requested', { orgId });
     return sendSuccess(res, 200, await getBillingSummary(orgId, from, to));
   }));
 
   router.get('/invoices', requireAuth(AUTH_OPTS) as RequestHandler, requirePermission('billing:read') as RequestHandler, withRoute(async ({ req, res, orgId }) => {
-    const from = parseOptionalDate(req.query.from);
-    const to = parseOptionalDate(req.query.to);
-    if (from === null || to === null) return sendError(res, 400, 'from/to must be ISO dates', ErrorCode.VALIDATION_ERROR);
+    const window = dateWindow(req, res);
+    if (!window) return;
+    const { from, to } = window;
     const { limit, offset } = parsePage(req.query as Record<string, unknown>, { def: 50, max: 200 });
     return sendSuccess(res, 200, await listBillingInvoices(orgId, from, to, limit, offset));
   }));
@@ -85,9 +99,9 @@ export function createBillingSummaryRoutes(): Router {
   // service) + `?includeDescendants=true`; otherwise it allocates the caller's
   // own org only.
   router.get('/summary/allocation', requireAuth(AUTH_OPTS) as RequestHandler, requirePermission('billing:read') as RequestHandler, withRoute(async ({ req, res, orgId }) => {
-    const from = parseOptionalDate(req.query.from);
-    const to = parseOptionalDate(req.query.to);
-    if (from === null || to === null) return sendError(res, 400, 'from/to must be ISO dates', ErrorCode.VALIDATION_ERROR);
+    const window = dateWindow(req, res);
+    if (!window) return;
+    const { from, to } = window;
     const driver = parseQueryString(req.query.driver) || 'seats';
     if (driver !== 'seats') return sendError(res, 400, `Unsupported allocation driver "${driver}"`, ErrorCode.VALIDATION_ERROR);
 
@@ -128,9 +142,9 @@ export function createBillingSummaryRoutes(): Router {
   // GET /billing/admin/summary — cross-account finance aggregate + per-org
   // discount/credit impact. `?orgId=` narrows to one account.
   router.get('/admin/summary', requireAuth(AUTH_OPTS) as RequestHandler, ...requireSystemOrgPermission('subscriptions:read'), withRoute(async ({ req, res }) => {
-    const from = parseOptionalDate(req.query.from);
-    const to = parseOptionalDate(req.query.to);
-    if (from === null || to === null) return sendError(res, 400, 'from/to must be ISO dates', ErrorCode.VALIDATION_ERROR);
+    const window = dateWindow(req, res);
+    if (!window) return;
+    const { from, to } = window;
     const orgId = parseQueryString(req.query.orgId);
     return sendSuccess(res, 200, await getAdminBillingSummary(from, to, orgId));
   }));

@@ -35,6 +35,7 @@ import { INSPECT_MAX_REPLY_BYTES, type RunInspectConnectionClaim } from '@pipeli
 import { parseRepositorySnapshot, SOURCE_CONNECTION_PROVIDERS, type InspectionStatus } from '@pipeline-builder/api-core/pipeline-source';
 import type { Sender } from './pipeline-tag.js';
 import { checkConnection } from './runner-sources.js';
+import { errName } from '../utils/aws-error.js';
 
 /** The stack's inspect project and results bucket, and the region they live in (the stack's). */
 export interface InspectConnectionConfig {
@@ -56,7 +57,6 @@ type StartClaim = Extract<RunInspectConnectionClaim, { kind: 'start' }>;
 type StatusClaim = Extract<RunInspectConnectionClaim, { kind: 'status' }>;
 type StopClaim = Extract<RunInspectConnectionClaim, { kind: 'stop' }>;
 
-const errName = (err: unknown): string => String((err as { name?: string })?.name ?? '');
 
 /** A build's result object: its uuid (the build id after the project name), `.json`. */
 function resultKey(buildId: string): string {

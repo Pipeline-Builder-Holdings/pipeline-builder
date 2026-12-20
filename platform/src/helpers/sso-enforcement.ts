@@ -161,6 +161,50 @@ export async function requireOwnOrgSso(
   return true;
 }
 
+/** What stands between a stored IdP config and using it. */
+type LoginGate = 'protocol' | 'enabled' | 'entitled';
+
+/** The typed error each gate refuses with, per protocol's error map. */
+const GATE_ERRORS = {
+  oidc: {
+    missing: 'OIDC_NOT_CONFIGURED',
+    protocol: 'OIDC_PROTOCOL_MISMATCH',
+    enabled: 'OIDC_DISABLED',
+    entitled: 'OIDC_NOT_ENTITLED',
+  },
+  saml: {
+    missing: 'SAML_NOT_CONFIGURED',
+    protocol: 'SAML_PROTOCOL_MISMATCH',
+    enabled: 'SAML_DISABLED',
+    entitled: 'SAML_NOT_ENTITLED',
+  },
+} as const satisfies Record<IdpProtocol, Record<LoginGate | 'missing', string>>;
+
+/**
+ * Run `gates` in order over `cfg` as a config for `protocol`, throwing the first
+ * refusal. The order is the caller's: it decides which of several problems is
+ * reported. Returns only what the login flow uses — the gating flags stay behind.
+ */
+async function gatedConfig<C extends { enabled: boolean; protocol: IdpProtocol }>(
+  orgId: string,
+  protocol: IdpProtocol,
+  cfg: C | null,
+  gates: readonly LoginGate[],
+): Promise<Omit<C, 'enabled' | 'protocol'>> {
+  const errors = GATE_ERRORS[protocol];
+  if (!cfg) throw new Error(errors.missing);
+  const open: Record<LoginGate, () => boolean | Promise<boolean>> = {
+    protocol: () => cfg.protocol === protocol,
+    enabled: () => cfg.enabled,
+    entitled: () => isSsoEntitled(orgId),
+  };
+  for (const gate of gates) {
+    if (!(await open[gate]())) throw new Error(errors[gate]);
+  }
+  const { enabled: _enabled, protocol: _protocol, ...loginCfg } = cfg;
+  return loginCfg;
+}
+
 /**
  * Which protocol an org's ENFORCED IdP speaks, or a typed
  * {@link import('../services/oidc-service.js').OIDC_ERROR_MAP} error describing
@@ -169,10 +213,8 @@ export async function requireOwnOrgSso(
  */
 export async function getEnforcedIdpProtocol(orgId: string): Promise<IdpProtocol> {
   const cfg = await orgIdpService.findByOrg(orgId);
-  if (!cfg) throw new Error('OIDC_NOT_CONFIGURED');
-  if (!cfg.enabled) throw new Error('OIDC_DISABLED');
-  if (!(await isSsoEntitled(orgId))) throw new Error('OIDC_NOT_ENTITLED');
-  return cfg.protocol;
+  await gatedConfig(orgId, 'oidc', cfg, ['enabled', 'entitled']);
+  return cfg!.protocol;
 }
 
 /**
@@ -185,14 +227,7 @@ export async function getEnforcedIdpProtocol(orgId: string): Promise<IdpProtocol
  * and this org does not speak it.
  */
 export async function getEnforcedLoginConfig(orgId: string): Promise<OidcLoginConfig> {
-  const cfg = await orgIdpService.getLoginConfig(orgId);
-  if (!cfg) throw new Error('OIDC_NOT_CONFIGURED');
-  if (!cfg.enabled) throw new Error('OIDC_DISABLED');
-  if (!(await isSsoEntitled(orgId))) throw new Error('OIDC_NOT_ENTITLED');
-  if (cfg.protocol === 'saml') throw new Error('OIDC_PROTOCOL_MISMATCH');
-  // Strip the flags — the login config carries only what the flow uses.
-  const { enabled: _enabled, protocol: _protocol, ...loginCfg } = cfg;
-  return loginCfg;
+  return gatedConfig(orgId, 'oidc', await orgIdpService.getLoginConfig(orgId), ['enabled', 'entitled', 'protocol']);
 }
 
 /**
@@ -203,13 +238,7 @@ export async function getEnforcedLoginConfig(orgId: string): Promise<OidcLoginCo
  * inside the existing SSO entitlement rather than as an add-on of its own.
  */
 export async function getEnforcedSamlConfig(orgId: string): Promise<SamlLoginConfig> {
-  const cfg = await orgIdpService.getSamlLoginConfig(orgId);
-  if (!cfg) throw new Error('SAML_NOT_CONFIGURED');
-  if (cfg.protocol !== 'saml') throw new Error('SAML_PROTOCOL_MISMATCH');
-  if (!cfg.enabled) throw new Error('SAML_DISABLED');
-  if (!(await isSsoEntitled(orgId))) throw new Error('SAML_NOT_ENTITLED');
-  const { enabled: _enabled, protocol: _protocol, ...loginCfg } = cfg;
-  return loginCfg;
+  return gatedConfig(orgId, 'saml', await orgIdpService.getSamlLoginConfig(orgId), ['protocol', 'enabled', 'entitled']);
 }
 
 /**
@@ -218,22 +247,12 @@ export async function getEnforcedSamlConfig(orgId: string): Promise<SamlLoginCon
  * switched on (that is the point of testing it). Entitlement still applies.
  */
 export async function getTestableLoginConfig(orgId: string): Promise<OidcLoginConfig> {
-  const cfg = await orgIdpService.getLoginConfig(orgId);
-  if (!cfg) throw new Error('OIDC_NOT_CONFIGURED');
-  if (!(await isSsoEntitled(orgId))) throw new Error('OIDC_NOT_ENTITLED');
-  if (cfg.protocol === 'saml') throw new Error('OIDC_PROTOCOL_MISMATCH');
-  const { enabled: _enabled, protocol: _protocol, ...loginCfg } = cfg;
-  return loginCfg;
+  return gatedConfig(orgId, 'oidc', await orgIdpService.getLoginConfig(orgId), ['entitled', 'protocol']);
 }
 
 /** The SAML twin of {@link getTestableLoginConfig}. */
 export async function getTestableSamlConfig(orgId: string): Promise<SamlLoginConfig> {
-  const cfg = await orgIdpService.getSamlLoginConfig(orgId);
-  if (!cfg) throw new Error('SAML_NOT_CONFIGURED');
-  if (cfg.protocol !== 'saml') throw new Error('SAML_PROTOCOL_MISMATCH');
-  if (!(await isSsoEntitled(orgId))) throw new Error('SAML_NOT_ENTITLED');
-  const { enabled: _enabled, protocol: _protocol, ...loginCfg } = cfg;
-  return loginCfg;
+  return gatedConfig(orgId, 'saml', await orgIdpService.getSamlLoginConfig(orgId), ['protocol', 'entitled']);
 }
 
 /**
@@ -243,11 +262,7 @@ export async function getTestableSamlConfig(orgId: string): Promise<SamlLoginCon
  * just disabled SSO or lost its entitlement.
  */
 export async function getSamlConfigForLogout(orgId: string): Promise<SamlLoginConfig> {
-  const cfg = await orgIdpService.getSamlLoginConfig(orgId);
-  if (!cfg) throw new Error('SAML_NOT_CONFIGURED');
-  if (cfg.protocol !== 'saml') throw new Error('SAML_PROTOCOL_MISMATCH');
-  const { enabled: _enabled, protocol: _protocol, ...loginCfg } = cfg;
-  return loginCfg;
+  return gatedConfig(orgId, 'saml', await orgIdpService.getSamlLoginConfig(orgId), ['protocol']);
 }
 
 /** The org whose SSO covers an email's domain (see {@link findSsoCoverageForEmail}). */

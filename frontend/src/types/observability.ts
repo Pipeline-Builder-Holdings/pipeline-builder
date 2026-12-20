@@ -1,8 +1,9 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { AuditActivityRange } from '@pipeline-builder/api-core';
+import type { AuditActivityRange, Visibility } from '@pipeline-builder/api-core';
 import type { AlertChannel, AlertRuleSeverity } from '@pipeline-builder/api-core/wire-vocabulary';
+import type { PageInfo } from './api';
 
 /** Quick-pick window for observability panels: api-core's `AUDIT_ACTIVITY_RANGES`,
  *  the vocabulary ops-center's catalog accepts. `RangePicker` keys its buttons off
@@ -249,7 +250,7 @@ export interface AlertRulesResponse {
 
 /** `GET /observability/alert-rules` — one page of the live list. */
 export interface AlertRulesPageResponse extends AlertRulesResponse {
-  pagination: { total: number; offset: number; limit: number; hasMore: boolean };
+  pagination: PageInfo;
 }
 
 export interface AlertRuleResponse {
@@ -292,9 +293,9 @@ export const DASHBOARD_VISIBILITIES = {
   private: { label: 'Private (only me)', sysadminOnly: false },
   org: { label: 'Org (anyone in my organization)', sysadminOnly: false },
   public: { label: 'Public (every authenticated user)', sysadminOnly: true },
-} as const satisfies Record<string, { label: string; sysadminOnly: boolean }>;
+} as const satisfies Record<Visibility, { label: string; sysadminOnly: boolean }>;
 
-export type DashboardVisibility = keyof typeof DASHBOARD_VISIBILITIES;
+export type DashboardVisibility = Visibility;
 
 /**
  * The visibilities a viewer may pick: every non-sysadmin one, the sysadmin-only

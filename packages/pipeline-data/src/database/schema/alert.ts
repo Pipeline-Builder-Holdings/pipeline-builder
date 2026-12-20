@@ -95,12 +95,10 @@ export const orgAlertDestination = pgTable('org_alert_destinations', {
  * rules across all orgs (deleted=null) into one document; Prometheus polls
  * or a sidecar copies it into the rules dir.
  *
- * Tenancy + safety * - `expr` is user-authored PromQL. The CRUD route enforces that the
- * expression substring-contains `org_id="<orgId>"` so an operator can't
- * write rules that fire on other orgs' metrics. This is a coarse gate
- * (a malformed expression can still be syntactically wrong) but it
- * closes the cross-tenant data leak. Real PromQL parsing + automatic
- * org_id injection is a follow-on.
+ * Tenancy + safety
+ * - `expr` is user-authored PromQL. The API parses it and injects an
+ * `org_id="<orgId>"` matcher into every selector, so a rule can't fire on
+ * another org's metrics. Types and function arity are not checked.
  * - The materialized rule carries `labels.org_id = <orgId>` so the
  * alertmanager-relay routes firing alerts to the right org's
  * destinations (matches the alert-relay model).
@@ -120,7 +118,7 @@ export const orgAlertRule = pgTable('org_alert_rules', {
    * materialization time (`OrgRule_<escaped orgId>__<escaped name>`, see
    * ops-center's `toPromAlertName`), so names never collide across orgs. */
   name: varchar('name', { length: 100 }).notNull(),
-  /** PromQL expression. MUST substring-contain `org_id="<orgId>"`. */
+  /** PromQL expression, stored with the `org_id="<orgId>"` matcher the API injects. */
   expr: text('expr').notNull(),
   /** `for: 5m` style duration. Validated against Prom's duration regex. */
   forDuration: varchar('for_duration', { length: 20 }).default('5m').notNull(),
